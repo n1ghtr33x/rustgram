@@ -3,7 +3,7 @@
 //! has put there.
 
 use crate::{
-    messages::interact::web_address,
+    messages::interact::{is_telegram, web_address},
     messages::rich::{Entity, Kind, Link},
     telegram::written::{self, Written},
 };
@@ -24,6 +24,10 @@ use windows::{
 /// Where a piece of formatting is, in UTF-16 units as Telegram Desktop counts,
 /// and its name there.
 type Tag = (usize, usize, String);
+
+/// How many pieces of formatting are taken from the clipboard at most. Any
+/// program can write there, and joining the pieces takes time by their square.
+const MOST: usize = 4096;
 
 /// Telegram Desktop's name for a kind of formatting: `InputField::kTag...`.
 fn name(kind: &Kind) -> Option<String> {
@@ -67,10 +71,10 @@ fn kinds(names: &str) -> Vec<Kind> {
                 } else if let Some(user) = name.strip_prefix("mention://") {
                     // Telegram Desktop adds its key for the user and whose key it is.
                     Kind::Link(Link::User(user.split(['.', ':']).next()?.parse().ok()?))
-                } else if name.starts_with("tg://") {
-                    Kind::Link(Link::Hidden(name.into()))
                 } else {
-                    Kind::Link(Link::Hidden(web_address(name)?))
+                    // The addresses that the box for a link takes
+                    let inside = || is_telegram(name).then(|| name.trim().to_string());
+                    Kind::Link(Link::Hidden(web_address(name).or_else(inside)?))
                 }
             }
         })
@@ -78,16 +82,16 @@ fn kinds(names: &str) -> Vec<Kind> {
     names.split('\\').filter_map(kind).collect()
 }
 
-/// The byte offset of a number of UTF-16 units, if no sign is cut in two.
-fn offset(text: &str, units: usize) -> Option<usize> {
-    let mut passed = 0;
+/// The byte offset of every number of UTF-16 units; none where a sign would
+/// be cut in two.
+fn offsets(text: &str) -> Vec<Option<usize>> {
+    let mut places = Vec::with_capacity(text.len() + 1);
     for (at, ch) in text.char_indices() {
-        if passed >= units {
-            return (passed == units).then_some(at);
-        }
-        passed += ch.len_utf16();
+        places.push(Some(at));
+        places.extend((1..ch.len_utf16()).map(|_| None));
     }
-    (passed == units).then_some(text.len())
+    places.push(Some(text.len()));
+    places
 }
 
 fn units(text: &str) -> usize {
@@ -102,14 +106,22 @@ fn tags(written: &Written) -> Vec<Tag> {
 }
 
 fn formatted(text: String, tags: &[Tag]) -> Written {
+    let places = offsets(&text);
+    // Telegram Desktop takes no more tags than the text has units either.
+    if tags.len() > MOST.min(places.len() - 1) {
+        return text.into();
+    }
+    let place = |units: usize| places.get(units).copied().flatten();
     let mut found: Vec<Entity> = Vec::new();
     for (start, length, names) in tags {
-        let (Some(start), Some(end)) = (offset(&text, *start), offset(&text, start + length)) else {
-            continue;
-        };
-        for kind in kinds(names).into_iter().filter(|_| start < end) {
-            // Telegram Desktop cuts a quote where the formatting inside it changes.
-            match found.iter_mut().find(|entity| entity.kind == kind && entity.range.end == start) {
+        let end = start.checked_add(*length).and_then(place);
+        let (Some(start), Some(end)) = (place(*start), end) else { continue };
+        let room = MOST.saturating_sub(found.len());
+        for kind in kinds(names).into_iter().filter(|_| start < end).take(room) {
+            // Telegram Desktop cuts a quote where the formatting inside it
+            // changes; the piece before is among the last ones.
+            let before = |entity: &&mut Entity| entity.kind == kind && entity.range.end == start;
+            match found.iter_mut().rev().take(16).find(before) {
                 Some(entity) => entity.range.end = end,
                 None => found.push(Entity { range: start..end, kind }),
             }
@@ -176,7 +188,8 @@ fn desktop_tags(mut data: &[u8]) -> Vec<Tag> {
             name.chunks_exact(2).map(|pair| u16::from_be_bytes([pair[0], pair[1]])).collect();
         Some((start, length, String::from_utf16_lossy(&name)))
     }
-    let count = number(&mut data).unwrap_or(0);
+    // One more than is taken, so that too many are seen to be too many.
+    let count = number(&mut data).unwrap_or(0).min(MOST + 1);
     (0..count).map_while(|_| tag(&mut data)).collect()
 }
 
@@ -284,9 +297,23 @@ mod tests {
         // What is cut short gives the tags before the cut.
         assert_eq!(desktop_tags(&data[..data.len() - 1]).len(), 2);
         assert_eq!(desktop_tags(&[]).len(), 0);
-        // A tag outside the text or in the middle of a sign is left out.
-        let wrong = [(4, 1, "**".to_string()), (40, 2, "__".to_string())];
-        assert!(formatted(text, &wrong).entities.is_empty());
+        // A tag outside the text or in the middle of a sign is left out, and
+        // so is one whose end cannot even be counted.
+        let wrong = [
+            (4, 1, "**".to_string()),
+            (40, 2, "__".to_string()),
+            (3, usize::MAX, "~~".to_string()),
+        ];
+        assert!(formatted(text.clone(), &wrong).entities.is_empty());
+        // More tags than the text has units are not formatting at all.
+        let many = vec![(0, 1, "**".to_string()); 20];
+        assert!(formatted(text.clone(), &many).entities.is_empty());
+        assert_eq!(formatted(text.clone(), &many[..2]).entities.len(), 1);
+        // One name may not stand for kinds without end.
+        let long = [(0, 2, "**\\".repeat(MOST * 2))];
+        assert_eq!(formatted(text, &long).entities.len(), 1);
+        let endless = [(MOST as u32 * 2).to_be_bytes().to_vec(), packed(0, 1, "**").repeat(MOST * 2)];
+        assert_eq!(desktop_tags(&endless.concat()).len(), MOST + 1);
     }
 
     #[test]
@@ -298,6 +325,8 @@ mod tests {
         assert_eq!(kinds("mention://123.456:789"), [Kind::Link(Link::User(123))]);
         assert_eq!(kinds("https://t.me/a"), [link("https://t.me/a")]);
         assert_eq!(kinds("tg://resolve?domain=a"), [link("tg://resolve?domain=a")]);
+        assert_eq!(kinds("tg:resolve?domain=a"), [link("tg:resolve?domain=a")]);
+        assert_eq!(kinds("example.com"), [link("http://example.com")]);
         assert!(kinds("custom-date://1700000000\\iv-marked\\#anchor").is_empty());
         for kind in [Kind::Bold, Kind::Quote(true), Kind::Code, Kind::Custom(9), Kind::Underline] {
             assert_eq!(kinds(&name(&kind).unwrap()), [kind]);

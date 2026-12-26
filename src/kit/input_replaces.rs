@@ -3,12 +3,12 @@
 
 use std::{collections::HashMap, sync::LazyLock};
 
-/// The first replacements of `InstantReplaces::Default`.
-const SIGNS: [(&str, &str); 6] = [
+/// The first replacements of `InstantReplaces::Default`. Its `:shrug:` is
+/// not here: the emoji of that name is added after it and takes its place.
+const SIGNS: [(&str, &str); 5] = [
     ("--", "\u{2014}"),
     ("<<", "\u{AB}"),
     (">>", "\u{BB}"),
-    (":shrug:", "\u{AF}\\_(\u{30C4})_/\u{AF}"),
     (":o ", "\u{1F628}"),
     ("xD ", "\u{1F606}"),
 ];
@@ -48,7 +48,6 @@ mod tests {
         assert_eq!(find("слово>", '>'), Some((1, "\u{BB}")));
         assert_eq!(find("ну :o", ' '), Some((2, "\u{1F628}")));
         assert_eq!(find("xD", ' '), Some((2, "\u{1F606}")));
-        assert_eq!(find(":shrug", ':').map(|(gone, _)| gone), Some(6));
         // Only the very signs, in their case.
         assert_eq!(find("так", '-'), None);
         assert_eq!(find("xd", ' '), None);
@@ -59,6 +58,8 @@ mod tests {
     fn emoji_are_typed_by_name() {
         assert_eq!(find("я :grinning", ':'), Some((9, "\u{1F600}")));
         assert_eq!(find(":+1", ':'), Some((3, "\u{1F44D}")));
+        // The emoji and not the shrug of signs, which Telegram Desktop adds first.
+        assert_eq!(find(":shrug", ':'), Some((6, "\u{1F937}")));
         assert_eq!(find(":no_such_emoji", ':'), None);
         assert_eq!(find("grinning", ':'), None);
         assert_eq!(find(":grinning", ';'), None);

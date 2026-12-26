@@ -3,6 +3,7 @@
 //! arrows, for deleting by words and for double and triple clicks.
 
 use std::ops::Range;
+use unicode_segmentation::UnicodeSegmentation;
 
 /// The signs that part words besides spaces: `QTextEngine::atWordSeparator`.
 fn separator(ch: char) -> bool {
@@ -40,41 +41,57 @@ fn forth(after: &str) -> usize {
     after.len() - rest.len()
 }
 
+/// The start of the sign that a place of a paragraph is in. An emoji made of
+/// several signs is not cut, even when one of them parts words: the keys
+/// with `#` and `*` are such.
+fn floor(line: &str, at: usize) -> usize {
+    let starts = line.grapheme_indices(true).map(|(start, _)| start).chain([line.len()]);
+    starts.take_while(|start| *start <= at).last().unwrap_or(0)
+}
+
+/// The end of that sign.
+fn ceil(line: &str, at: usize) -> usize {
+    let ends = line.grapheme_indices(true).map(|(start, sign)| start + sign.len());
+    std::iter::once(0).chain(ends).find(|end| *end >= at).unwrap_or(line.len())
+}
+
 /// Where Ctrl+Left takes the cursor. From the start of a paragraph it goes to
 /// the end of the one before.
 pub fn before(text: &str, at: usize) -> usize {
-    let start = paragraph(text, at).start;
-    if at == start {
+    let line = paragraph(text, at);
+    if at == line.start {
         return at.saturating_sub(1);
     }
-    start + back(&text[start..at])
+    line.start + floor(&text[line.clone()], back(&text[line.start..at]))
 }
 
 /// Where Ctrl+Right takes the cursor: past the word and the spaces after it.
 /// From the end of a paragraph it goes to the start of the next one.
 pub fn after(text: &str, at: usize) -> usize {
-    let end = paragraph(text, at).end;
-    if at == end {
+    let line = paragraph(text, at);
+    if at == line.end {
         return (at + 1).min(text.len());
     }
-    let rest = &text[at + forth(&text[at..end])..end];
-    end - rest.trim_start_matches(char::is_whitespace).len()
+    let (rest, from) = (&text[line.clone()], at - line.start);
+    let word = ceil(rest, from + forth(&rest[from..]));
+    line.end - rest[word..].trim_start_matches(char::is_whitespace).len()
 }
 
 /// The word that a double click at a place takes.
 pub fn word(text: &str, at: usize) -> Range<usize> {
     let line = paragraph(text, at);
-    let start = if at == line.start {
-        at
-    } else if at == line.end && !text[..at].ends_with(letter) {
+    let (rest, from) = (&text[line.clone()], at - line.start);
+    let start = if from == 0 {
+        0
+    } else if from == rest.len() && !rest.ends_with(letter) {
         // After the last space or sign of a paragraph there is no word.
-        at
+        from
     } else {
         // One sign further and back, so that the start of a word is its own.
-        let next = text[at..line.end].chars().next().map_or(0, char::len_utf8);
-        line.start + back(&text[line.start..at + next])
+        let next = rest[from..].chars().next().map_or(0, char::len_utf8);
+        floor(rest, back(&rest[..from + next]))
     };
-    start..start + forth(&text[start..line.end])
+    line.start + start..line.start + ceil(rest, start + forth(&rest[start..]))
 }
 
 #[cfg(test)]
@@ -143,6 +160,15 @@ mod tests {
         assert_eq!(right("да |😀👍 нет"), "да 😀👍 |нет");
         // A family is one emoji of many signs: no step ends inside it.
         assert_eq!(left("я 👨‍👩‍👧|"), "я |👨‍👩‍👧");
+    }
+
+    #[test]
+    fn a_key_with_a_sign_is_not_cut() {
+        // "#" parts words, but with the two signs after it it is one emoji.
+        assert_eq!(left("a #\u{FE0F}\u{20E3}|"), "a |#\u{FE0F}\u{20E3}");
+        assert_eq!(right("a |#\u{FE0F}\u{20E3} b"), "a #\u{FE0F}\u{20E3} |b");
+        assert_eq!(left("a *\u{FE0F}\u{20E3} |b"), "a |*\u{FE0F}\u{20E3} b");
+        assert_eq!(clicked("a |*\u{FE0F}\u{20E3} b"), "*\u{FE0F}\u{20E3}");
     }
 
     #[test]

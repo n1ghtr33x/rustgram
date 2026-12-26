@@ -26,8 +26,11 @@ struct Entry {
     typing: Option<usize>,
 }
 
-// ponytail: every step keeps the whole text; keep only the changed part if
-// fields ever hold megabytes.
+/// How many steps are kept; the oldest go first.
+const MOST: usize = 500;
+
+// ponytail: every step keeps the whole text, so up to MOST copies of it;
+// keep only the changed part if fields ever hold megabytes.
 #[derive(Default)]
 pub struct History {
     undo: Vec<Entry>,
@@ -56,6 +59,9 @@ impl History {
             return;
         }
         self.undo.push(Entry { text: before(), back, forth, typing });
+        if self.undo.len() > MOST {
+            self.undo.remove(0);
+        }
     }
 
     /// The text before the last step and where the cursor goes. `now` is kept
@@ -63,6 +69,11 @@ impl History {
     pub fn undo(&mut self, now: &Written) -> Option<(Written, usize)> {
         let Entry { text, back, forth, .. } = self.undo.pop()?;
         self.redo.push(Entry { text: now.clone(), back, forth, typing: None });
+        // What is typed now does not go on with the step before, as in Qt:
+        // the letters that were taken back still stand between them.
+        if let Some(last) = self.undo.last_mut() {
+            last.typing = None;
+        }
         Some((text, back))
     }
 
@@ -172,11 +183,18 @@ mod tests {
         field.cursor = 1;
         field.key("b");
         assert_eq!(field.text, "abc");
+        // Back at the end the typing does not go on: "b" was typed between.
+        field.cursor = 3;
+        field.key("d");
+        assert!(field.undo());
+        assert_eq!((field.text.as_str(), field.cursor), ("abc", 3));
         assert!(field.undo());
         assert_eq!((field.text.as_str(), field.cursor), ("ac", 1));
-        // Back at the end the typing goes on, as in Qt.
+        // Nor after a step was taken back.
         field.cursor = 2;
         field.key("d");
+        assert!(field.undo());
+        assert_eq!(field.text, "ac");
         assert!(field.undo());
         assert_eq!(field.text, "");
     }
@@ -189,10 +207,23 @@ mod tests {
         field.key("!");
         assert!(!field.redo());
         assert_eq!(field.text, "one!");
-        // The mark joined the word it was typed after.
+        // The mark is a step of its own after the word.
         assert!(field.undo());
-        assert_eq!(field.text, "");
+        assert_eq!(field.text, "one");
         field.history.clear();
         assert!(!field.history.can_undo() && !field.history.can_redo());
+    }
+
+    #[test]
+    fn the_oldest_steps_are_forgotten() {
+        let mut field = Field::default();
+        for _ in 0..MOST + 20 {
+            field.key(" ");
+        }
+        let mut steps = 0;
+        while field.undo() {
+            steps += 1;
+        }
+        assert_eq!((steps, field.text.len()), (MOST, 20));
     }
 }
