@@ -1,2 +1,5 @@
 # Every new colour adds a line here, in any order.
 assets/themes/claude.tdesktop-theme merge=union
+# So does every new string of our own.
+assets/lang/own.ru.strings merge=union
+assets/lang/own.en.strings merge=union
