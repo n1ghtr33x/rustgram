@@ -17,6 +17,7 @@ use gpui::{
 use std::{
     cell::{Cell, RefCell},
     path::PathBuf,
+    rc::Rc,
 };
 
 thread_local! {
@@ -175,32 +176,41 @@ pub fn popup(
     }
     let focus = MENU_FOCUS.with_borrow(|focus| focus.clone()).filter(|_| !leaving);
     let items = items.into_iter().map(move |item| if leaving { item } else { key_stop(item, "windowBgOver") });
-    deferred(
-        anchored().position(at).snap_to_window().child(anim::show(
-            SharedString::from(format!("popup-{}-{}", at.x.as_f32(), at.y.as_f32())),
-            anim::QUICK,
-            div()
-                // The focus is for the arrows; a click must not bring it here,
-                // where it would stay after the menu is gone.
-                .when_some(focus, |el, focus| el.track_focus(&focus))
-                .on_any_mouse_down(|_, window, _| window.prevent_default())
-                .relative()
-                .occlude()
-                .min_w(px(156.)) // widthMin
-                .py(px(5.)) // scrollPadding
-                .rounded(px(8.))
-                .bg(c("boxBg"))
-                .text_color(c("windowFg"))
-                .whitespace_nowrap()
-                .shadow_lg()
-                .on_mouse_down_out(close)
-                .children(items)
-                .children(anim::shield()),
-            |el, t| el.opacity(t).top(px(-10. * (1. - t))),
-        )),
-    )
-    .with_priority(1)
-    .into_any_element()
+    // defaultPopupMenu: it opens from the corner at the pointer in showDuration
+    // and fades away in duration, which is what a ghost takes.
+    let seen = Rc::new(Cell::new((1., 1.)));
+    let body = anim::show_as(
+        SharedString::from(format!("popup-{}-{}", at.x.as_f32(), at.y.as_f32())),
+        200,
+        anim::linear,
+        div()
+            // The focus is for the arrows; a click must not bring it here,
+            // where it would stay after the menu is gone.
+            .when_some(focus, |el, focus| el.track_focus(&focus))
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
+            .relative()
+            .occlude()
+            .min_w(px(156.)) // widthMin
+            .py(px(5.)) // scrollPadding
+            .text_color(c("windowFg"))
+            .whitespace_nowrap()
+            .on_mouse_down_out(close)
+            .children(items)
+            .children(anim::shield()),
+        {
+            let seen = seen.clone();
+            move |el, t| {
+                let (time, fade) = if leaving { (1., t) } else { (t, 1.) };
+                seen.set((time, fade));
+                el.opacity(anim::unfolded_alpha(time) * fade)
+            }
+        },
+    );
+    // popup_menu.cpp puts a menu that has no room on the other side of the
+    // pointer, which is what `anchored` does unless told to snap.
+    deferred(anchored().position(at).child(anim::unfold(body, at, seen, c("boxBg"))))
+        .with_priority(1)
+        .into_any_element()
 }
 
 impl Rustgram {
