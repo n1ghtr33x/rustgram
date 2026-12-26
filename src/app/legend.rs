@@ -291,7 +291,7 @@ impl Rustgram {
             .cursor_pointer()
             .hover(|s| s.bg(c("windowBgOver")))
             .child(icon("box_button_close", c("boxTitleCloseFg"), scale))
-            .on_click(cx.listener(|this, _, _, cx| drop(this.close_legend(cx))));
+            .on_click(cx.listener(|this, _, _, cx| _ = this.close_legend(cx)));
         let plate = div()
             .w(px(width))
             .h(px(height))
@@ -340,7 +340,7 @@ impl Rustgram {
             .items_center()
             .justify_center()
             .bg(c("layerBg"))
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| drop(this.close_legend(cx))))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| _ = this.close_legend(cx)))
             .child(plate);
         Some(anim::show("legend-in", anim::QUICK, whole, |el, t| el.opacity(t)).into_any_element())
     }
