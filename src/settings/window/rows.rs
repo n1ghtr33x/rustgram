@@ -46,7 +46,7 @@ pub fn radio(on: bool) -> Div {
 
 /// settingsButtonNoIcon
 pub fn plain_row(id: impl Into<SharedString>) -> Stateful<Div> {
-    div()
+    let row = div()
         .id(id.into())
         .relative()
         .flex_none()
@@ -59,7 +59,10 @@ pub fn plain_row(id: impl Into<SharedString>) -> Stateful<Div> {
         .gap(px(12.))
         .cursor_pointer()
         .hover(|s| s.bg(c("windowBgOver")))
-        .child(crate::kit::anim::ripple("ripple", None))
+        .child(crate::kit::anim::ripple("ripple", None));
+    // settings_key_navigation.cpp: the arrows go from row to row, and Enter
+    // or the space bar press the one they are at.
+    crate::ui::key_stop(row, "windowBgOver")
 }
 
 pub fn row(id: impl Into<SharedString>, label: impl Into<SharedString>, value: String) -> Stateful<Div> {

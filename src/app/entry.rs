@@ -51,6 +51,8 @@ impl Want {
 impl Rustgram {
     pub fn show_entry(&mut self, want: Want, words: String, cx: &mut Context<Self>) {
         let field = cx.new(|cx| TextInput::new(want.hint(), cx));
+        // Tab comes back to the field from the links below it.
+        let _ = field.focus_handle(cx).tab_stop(true);
         cx.subscribe(&field, |this, _, event, cx| match event {
             InputEvent::Submitted => this.submit_entry(cx),
             InputEvent::Changed => {
