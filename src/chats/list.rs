@@ -9,7 +9,7 @@ use crate::{
     kit::theme::c,
     telegram::model::{ALL, ARCHIVE, Chat, ChatKind},
     telegram::td::list_of,
-    ui::{LINE, Rustgram, badge, menu_item, popup},
+    ui::{LINE, Rustgram, active_button, badge, menu_item, popup},
 };
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Div, Focusable, FontWeight, MouseButton,
@@ -154,6 +154,8 @@ impl Rustgram {
             .items_center()
             .justify_center()
             .cursor_pointer()
+            // The chat below it is not clicked.
+            .occlude()
             .shadow_md()
             .bg(c("historyToDownBg"))
             .hover(|s| s.bg(c("historyToDownBgOver")))
@@ -176,9 +178,16 @@ impl Rustgram {
     /// What an empty list says, in a block of dialogsEmptyHeight.
     pub fn chats_empty(&self, cx: &mut Context<Self>) -> Div {
         let folder = self.folder;
+        let block = div().px(px(10.)).flex().flex_col().items_center().justify_center().text_center();
+        if folder == ALL {
+            // dialogEmptyButtonLabel and dialogEmptyButton, without the moving picture
+            let new = active_button("empty-new", t("lng_no_conversations_button"))
+                .mt(px(12.)) // dialogEmptyButtonSkip
+                .on_click(cx.listener(|this, _, window, cx| this.ask_contacts(window, cx)));
+            let words = div().font_weight(FontWeight::SEMIBOLD).text_color(c("windowFg"));
+            return block.pt(px(40.)).child(words.child(t("lng_no_conversations"))).child(new);
+        }
         let (words, link) = match folder {
-            _ if self.recent.list.asking.contains(&folder) => (t("lng_contacts_loading"), None),
-            ALL => (t("lng_no_conversations"), Some(t("lng_no_conversations_button"))),
             ARCHIVE => (t("lng_no_chats"), None),
             _ => (t("lng_no_chats_filter"), Some(t("lng_filters_context_edit"))),
         };
@@ -190,22 +199,9 @@ impl Rustgram {
                 .text_color(c("windowActiveTextFg"))
                 .hover(|s| s.underline())
                 .child(link)
-                .on_click(cx.listener(move |this, _, window, cx| match folder {
-                    ALL => this.ask_contacts(window, cx),
-                    _ => this.edit_folder(folder, window, cx),
-                }))
+                .on_click(cx.listener(move |this, _, window, cx| this.edit_folder(folder, window, cx)))
         });
-        div()
-            .h(px(160.))
-            .px(px(10.))
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .text_center()
-            .text_color(c("windowSubTextFg"))
-            .child(words)
-            .children(link)
+        block.h(px(160.)).text_color(c("windowSubTextFg")).child(words).children(link)
     }
 
     /// Rows of grey shapes while the first chats are on their way.

@@ -235,19 +235,26 @@ pub struct RowTopics {
     pub jump: Option<i32>,
 }
 
+/// TopicsView::prepare: the topics that were written in last, with the one
+/// of the last message in front. That one can be jumped to while something
+/// in it is unread.
+fn recent_topics(known: &[Topic], front: Option<i32>) -> (Vec<&Topic>, Option<i32>) {
+    let mut recent: Vec<&Topic> = known.iter().filter(|topic| !topic.hidden).collect();
+    recent.sort_by_key(|topic| Reverse(topic.last.as_ref().map_or(0, |last| last.date)));
+    let front = front.and_then(|id| recent.iter().position(|topic| topic.id == id));
+    if let Some(at) = front {
+        recent[..=at].rotate_right(1);
+    }
+    let jump = front.map(|_| recent[0]).filter(|topic| topic.unread > 0).map(|topic| topic.id);
+    (recent, jump)
+}
+
 impl Rustgram {
-    /// TopicsView::prepare: the topics that were written in last. The one of
-    /// the last message comes first.
+    /// The names of the last topics of a forum for its row.
     pub fn forum_row_topics(&self, chat: &Chat, active: bool, scale: f32) -> RowTopics {
         let known = self.forums.topics.get(&chat.id).map(Vec::as_slice).unwrap_or_default();
-        let mut recent: Vec<&Topic> = known.iter().filter(|topic| !topic.hidden).collect();
-        recent.sort_by_key(|topic| Reverse(topic.last.as_ref().map_or(0, |last| last.date)));
         let front = chat.last.as_ref().map(|last| (last.thread as i32).max(GENERAL));
-        let front = front.and_then(|id| recent.iter().position(|topic| topic.id == id));
-        if let Some(at) = front {
-            recent[..=at].rotate_right(1);
-        }
-        let jump = front.map(|_| recent[0]).filter(|topic| topic.unread > 0).map(|topic| topic.id);
+        let (recent, jump) = recent_topics(known, front);
         let titles = recent.iter().take(6).map(|topic| {
             let own = crate::ui::custom_picture(
                 topic.emoji,
@@ -1037,6 +1044,24 @@ impl Rustgram {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_row_names_the_topic_of_the_last_message_first() {
+        let topic = |id, date, unread| {
+            let last = Some(Message { date, ..Message::default() });
+            Topic { id, unread, last, ..Topic::default() }
+        };
+        let known = [topic(1, 10, 0), topic(2, 30, 2), topic(3, 20, 0), Topic { hidden: true, ..topic(4, 40, 1) }];
+        let ids = |front| {
+            let (recent, jump) = recent_topics(&known, front);
+            (recent.iter().map(|topic| topic.id).collect::<Vec<_>>(), jump)
+        };
+        assert_eq!(ids(None), (vec![2, 3, 1], None));
+        // Nothing is unread in the third one, so there is nowhere to jump.
+        assert_eq!(ids(Some(3)), (vec![3, 2, 1], None));
+        assert_eq!(ids(Some(2)), (vec![2, 3, 1], Some(2)));
+        assert_eq!(ids(Some(4)), (vec![2, 3, 1], None));
+    }
 
     #[test]
     fn topics_keep_their_order() {
