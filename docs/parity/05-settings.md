@@ -172,13 +172,13 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Выбор встроенной темы плитками с превью | settings/sections/settings_chat.cpp:723 | settings/window/main_page.rs:291 | частично | Список из двух переключателей без превью | S | вид |
-| Светлые темы Classic и Day | window/themes/window_themes_embedded.cpp:360; window/themes/window_themes_embedded.cpp:371 | — | нет | В программу вшиты только base.palette, night и claude (kit/theme.rs:16); нужны палитры, проверка контраста и всех значков на светлом | M | вид |
-| Тёмные темы Tinted и Night | window/themes/window_themes_embedded.cpp:382; window/themes/window_themes_embedded.cpp:393 | settings/window/main_page.rs:293; kit/theme.rs:22 | частично | Есть Tinted («Синяя ночная») и своя тёплая тема; нет зелёной Night (night-green) | S | вид |
+| Выбор встроенной темы плитками с превью | settings/sections/settings_chat.cpp:723 | settings/window/themes.rs:37; settings/window/main_page.rs:297 | есть | – | – | вид |
+| Светлые темы Classic и Day | window/themes/window_themes_embedded.cpp:360; window/themes/window_themes_embedded.cpp:371 | kit/theme.rs:74; kit/theme.rs:75 | есть | – | – | вид |
+| Тёмные темы Tinted и Night | window/themes/window_themes_embedded.cpp:382; window/themes/window_themes_embedded.cpp:393 | kit/theme.rs:76; kit/theme.rs:77 | есть | – | – | вид |
 | Акцентный цвет темы: готовые и свой | settings/sections/settings_chat.cpp:737; settings/sections/settings_chat.cpp:1968 | — | нет | Кружки цветов, окно своего цвета, пересчёт палитры от акцента (window/themes/window_themes_embedded.cpp:400) | M | вид |
 | Системный акцентный цвет Windows | settings/sections/settings_chat.cpp:746 | — | нет | Чтение цвета Windows и выключатель | S | вид |
-| Авто-ночной режим по теме системы | settings/sections/settings_chat.cpp:778; window/themes/window_theme.cpp:1322 | — | нет | Слежение за тёмным режимом Windows; имеет смысл после светлой темы | S | вид |
-| Ночной режим из главного меню | window/window_main_menu.cpp:819 | — | нет | Переключатель в меню слева; сейчас тема меняется только в настройках чатов | S | вид |
+| Авто-ночной режим по теме системы | settings/sections/settings_chat.cpp:778; window/themes/window_theme.cpp:1322 | settings/window/themes.rs:96; main.rs:126; kit/theme.rs:125 | частично | В предупреждении о включённом авто-режиме (settings/window/themes.rs:122) только «Закрыть»: кнопке «Отключить» (window/themes/window_theme.cpp:1517) нужен вариант Dialog в kit/boxes.rs | S | вид |
+| Ночной режим из главного меню | window/window_main_menu.cpp:819 | people/profile.rs:1248; settings/window/themes.rs:138 | есть | – | – | вид |
 | Шрифт интерфейса | settings/sections/settings_chat.cpp:787; settings/sections/settings_chat.cpp:2205 | — | нет | Выбор системного или своего шрифта с превью; шрифт зашит (ui::FONT) | M | вид |
 | Облачные темы: список, применить, «показать все» | settings/sections/settings_chat.cpp:804; settings/sections/settings_chat.cpp:2075 | — | нет | Загрузка тем аккаунта, плитки, меню «поделиться, изменить, удалить» (window/themes/window_themes_cloud_list.cpp:802) | L | редкое |
 | Применение файла .tdesktop-theme или .tdesktop-palette | window/themes/window_theme.cpp:1373; media/view/media_view_overlay_widget.cpp:5745 | — | нет | Разбор палитры уже есть (kit/theme.rs:37), но темы только вшитые; нужны загрузка zip-темы с фоном, превью и «применить» | M | редкое |

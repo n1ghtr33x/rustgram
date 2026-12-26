@@ -281,6 +281,8 @@ impl Rustgram {
 
     fn room_buttons(&self, group: &Group, info: &Info, scale: f32, cx: &mut Context<Self>) -> Div {
         let round = |id, name, color: &str, label: &'static str| {
+            // White is not seen on what is light by day.
+            let fg = if color == "windowBgOver" { "windowBoldFg" } else { "windowFgActive" };
             div()
                 .id(id)
                 .w(px(78.))
@@ -298,8 +300,7 @@ impl Rustgram {
                         .flex()
                         .items_center()
                         .justify_center()
-                        // White is not seen on what is light by day.
-                        .child(icon(name, c(if color == "windowBgOver" { "windowBoldFg" } else { "windowFgActive" }), scale)),
+                        .child(icon(name, c(fg), scale)),
                 )
                 .child(div().text_size(px(12.)).child(label))
         };

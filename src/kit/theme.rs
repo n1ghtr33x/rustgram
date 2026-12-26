@@ -300,8 +300,15 @@ mod tests {
         assert_eq!((themes.theme(), themes.day, themes.dark), (Theme::Night, Theme::Classic, true));
         themes.choose(Theme::Day);
         assert_eq!((themes.theme(), themes.night), (Theme::Day, Theme::Night));
-        // Windows is asked only by the automatic night mode.
+        // Windows decides only in the automatic night mode. No other test asks it.
+        note_system(WindowAppearance::Dark);
+        themes.follow_system();
+        assert_eq!(themes.theme(), Theme::Night);
+        note_system(WindowAppearance::Light);
+        themes.follow_system();
+        assert_eq!(themes.theme(), Theme::Day);
         themes.auto = false;
+        note_system(WindowAppearance::Dark);
         themes.follow_system();
         assert_eq!(themes.theme(), Theme::Day);
         assert_eq!(Themes::default().theme(), Theme::Claude);

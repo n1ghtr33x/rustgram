@@ -126,8 +126,6 @@ fn main() {
                 cx.observe_window_appearance(window, |shell: &mut accounts::Shell, window, cx| {
                     kit::theme::note_system(window.appearance());
                     shell.view().update(cx, |app, cx| app.theme_follow_system(cx));
-                    // Notifications have windows of their own.
-                    cx.refresh_windows();
                 })
                 .detach();
                 if let Some(open) = demo {

@@ -5,7 +5,7 @@ use super::*;
 use crate::{
     kit::boxes::Dialog,
     kit::lang::t,
-    kit::theme::{Theme, c},
+    kit::theme::{Theme, Themes, c},
     ui::Rustgram,
 };
 use gpui::{AnimationExt, Context, Div, Hsla, Stateful, Window, div, px, rgb};
@@ -100,15 +100,21 @@ impl Rustgram {
         };
         row("auto-night", t("lng_settings_auto_night_mode"), value.into()).on_click(cx.listener(
             |this, _, _, cx| {
-                this.change_layout(
-                    |layout| {
-                        layout.themes.auto = !layout.themes.auto;
-                        layout.themes.follow_system();
+                this.theme_change(
+                    |themes| {
+                        themes.auto = !themes.auto;
+                        themes.follow_system();
                     },
                     cx,
                 )
             },
         ))
+    }
+
+    /// Notifications have windows of their own, which change with the main one.
+    fn theme_change(&mut self, change: impl FnOnce(&mut Themes), cx: &mut Context<Self>) {
+        self.change_layout(|layout| change(&mut layout.themes), cx);
+        cx.refresh_windows();
     }
 
     /// Whether the user may turn day into night: not while Windows does that,
@@ -124,21 +130,21 @@ impl Rustgram {
     /// A tile: the theme takes its place in the day or in the night.
     fn theme_choose(&mut self, theme: Theme, window: &mut Window, cx: &mut Context<Self>) {
         if theme.is_dark() == self.layout.themes.dark || self.theme_may_turn(window, cx) {
-            self.change_layout(|layout| layout.themes.choose(theme), cx);
+            self.theme_change(|themes| themes.choose(theme), cx);
         }
     }
 
     /// «Night Mode» of the main menu
     pub fn theme_toggle_night(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.theme_may_turn(window, cx) {
-            self.change_layout(|layout| layout.themes.dark = !layout.themes.dark, cx);
+            self.theme_change(|themes| themes.dark = !themes.dark, cx);
         }
     }
 
     /// Windows has become dark or light.
     pub fn theme_follow_system(&mut self, cx: &mut Context<Self>) {
         if self.layout.themes.auto {
-            self.change_layout(|layout| layout.themes.follow_system(), cx);
+            self.theme_change(Themes::follow_system, cx);
         }
     }
 }
