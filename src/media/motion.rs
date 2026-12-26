@@ -762,6 +762,10 @@ mod tests {
     #[test]
     #[ignore = "rewrites assets/demo"]
     fn write_demo_files() {
+        // `--include-ignored` alone must not rewrite files that git tracks.
+        if std::env::var_os("RUSTGRAM_WRITE_DEMO").is_none() {
+            return;
+        }
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join("demo");
         // A ball that jumps, on a transparent background
         const SIDE: usize = 256;
