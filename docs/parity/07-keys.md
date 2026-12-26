@@ -185,25 +185,25 @@
 
 | Сочетание | Действие | Контекст | Эталон | Rustgram | Статус | Русская раскладка в Rustgram | Чего не хватает | Объём |
 |---|---|---|---|---|---|---|---|---|
-| Esc | Закрыть просмотр | просмотр | media/view/media_view_overlay_widget.cpp:7894-7899 | media/viewer.rs:220 | есть | работает (не буква) | | – |
-| ←, → | Предыдущее и следующее | просмотр | media/view/media_view_overlay_widget.cpp:7914-7918, 7939-7946 | media/viewer.rs:221-222, 200-208 | есть | работает (не буква) | | – |
-| Space, Enter | Пауза и воспроизведение; открыть документ | просмотр видео | media/view/media_view_overlay_widget.cpp:7904-7913 | media/viewer.rs:223, 232-237 | частично | работает (не буква) | Enter не обрабатывается | S |
-| K | Пауза и воспроизведение | видео | media/view/media_view_overlay_widget.cpp:7814-7816 | — | нет | — | клавиша | S |
-| Удержание Space | Скорость 2×, пока клавиша нажата | видео | media/view/media_view_overlay_widget.cpp:7817-7822, 7960-7972; boxes/keys_legend.cpp:272-273 | — | нет | — | нужны отпускание клавиши (on_key_up) и смена скорости | M |
-| J, L | Перемотка назад и вперёд длинным шагом | видео | media/view/media_view_overlay_widget.cpp:7823-7830 | — | нет | — | клавиши | S |
-| «,» и «.» | Шаг на кадр назад и вперёд на паузе | видео | media/view/media_view_overlay_widget.cpp:7831-7844 | — | нет | — | покадровый шаг в плеере (media/player.rs) | M |
-| Alt+←, Alt+→ | Предыдущая и следующая глава по таймкодам | видео с главами | media/view/media_view_overlay_widget.cpp:7845-7872 | — | нет | — | главы видео | M |
-| Ctrl+F | Видео на весь экран | видео | media/view/media_view_overlay_widget.cpp:9296-9298; boxes/keys_legend.cpp:284-285 | media/viewer.rs:224 | частично | работает (буква по VK латинская) | срабатывает на F с любыми модификаторами и на F11; переключает полноэкранность окна (app/hidden.rs:50-54), отдельного режима «видео во весь экран» нет | S |
-| Alt+Enter, Ctrl+Enter | Видео на весь экран | видео | media/view/media_view_overlay_widget.cpp:7809-7813 | — | нет | — | клавиши | S |
-| Команда «Toggle video fullscreen» (без сочетания) | То же, настраиваемое | видео | media/view/media_view_overlay_widget.cpp:746-747 | — | нет | — | команда | S |
-| Esc в полноэкранном видео | Выйти из полноэкранного, не закрывая просмотр | видео на весь экран | media/view/media_view_overlay_widget.cpp:7873-7876 | media/viewer.rs:220 | частично | работает (не буква) | Esc сразу закрывает просмотр | S |
-| 0…9 в полноэкранном видео | Перейти к 0–90 % длительности | видео на весь экран | media/view/media_view_overlay_widget.cpp:7877-7883 | — | нет | — | в Rustgram «0» сбрасывает масштаб (media/viewer.rs:225) | S |
-| ←, → в полноэкранном видео | Перемотка коротким шагом | видео на весь экран | media/view/media_view_overlay_widget.cpp:7884-7889 | — | нет | — | в Rustgram стрелки всегда листают | S |
-| Ctrl+C | Копировать фото (или выделенный распознанный текст) | просмотр | media/view/media_view_overlay_widget.cpp:7900-7903 | kit/input.rs:50; ui/frame.rs:323-325; media/viewer.rs:240-249 | есть | работает (буква по VK латинская) | | – |
-| Ctrl+S | Сохранить как… | просмотр | media/view/media_view_overlay_widget.cpp:7795-7798; boxes/keys_legend.cpp:312-313 | — | нет | — | сочетание; сохранение есть кнопкой (media/viewer.rs:469) | S |
-| H, V | Отразить фото по горизонтали и вертикали | фото | media/view/media_view_overlay_widget.cpp:7919-7938 | — | нет | — | отражение картинки | S |
-| Ctrl и «+», «=», «*», «]»; Ctrl и «−» | Увеличить и уменьшить | просмотр | media/view/media_view_overlay_widget.cpp:7946-7954 | — | нет | — | клавиши масштаба; масштаб есть колесом | S |
-| Ctrl+0 | Сбросить масштаб | просмотр | media/view/media_view_overlay_widget.cpp:9299-9301; boxes/keys_legend.cpp:308-309 | media/viewer.rs:225 | есть | работает (цифра) | | – |
+| Esc | Закрыть просмотр | просмотр | media/view/media_view_overlay_widget.cpp:7894-7899 | media/viewer.rs:899, :913, :930 | есть | работает (не буква) | | – |
+| ←, → | Предыдущее и следующее | просмотр | media/view/media_view_overlay_widget.cpp:7914-7918, 7939-7946 | media/viewer.rs:939, :692 | есть | работает (не буква) | | – |
+| Space, Enter | Пауза и воспроизведение; открыть документ | просмотр видео | media/view/media_view_overlay_widget.cpp:7904-7913 | media/viewer.rs:904, :938, :956 | есть | работает (не буква) | – | – |
+| K | Пауза и воспроизведение | видео | media/view/media_view_overlay_widget.cpp:7814-7816 | media/viewer.rs:902 | есть | работает (буква по VK латинская) | – | – |
+| Удержание Space | Скорость 2×, пока клавиша нажата | видео | media/view/media_view_overlay_widget.cpp:7817-7822, 7960-7972; boxes/keys_legend.cpp:272-273 | media/viewer.rs:904, :956; media/viewer_film.rs:300, :328 | есть | работает (не буква) | – | – |
+| J, L | Перемотка назад и вперёд длинным шагом | видео | media/view/media_view_overlay_widget.cpp:7823-7830 | media/viewer.rs:909 | есть | работает (буква по VK латинская) | – | – |
+| «,» и «.» | Шаг на кадр назад и вперёд на паузе | видео | media/view/media_view_overlay_widget.cpp:7831-7844 | media/viewer.rs:985; media/player.rs:165 | частично | знаки зависят от раскладки: привязывать по месту клавиши | шаг есть, клавиши не привязаны: нужны строки в app/keys.rs, которые зовут `viewer_frame_step` | S |
+| Alt+←, Alt+→ | Предыдущая и следующая глава по таймкодам | видео с главами | media/view/media_view_overlay_widget.cpp:7845-7872 | media/viewer_film.rs:436 | частично | работает (не буква) | главы есть, клавиши не привязаны: нужны строки в app/keys.rs, которые зовут `viewer_chapter`; сейчас Alt+стрелка листает | S |
+| Ctrl+F | Видео на весь экран | видео | media/view/media_view_overlay_widget.cpp:9296-9298; boxes/keys_legend.cpp:284-285 | media/viewer.rs:926, :947, :813 | частично | работает (буква по VK латинская) | режим «видео во весь экран» есть; срабатывает и на F без Ctrl; F11 по-прежнему переключает полноэкранность окна | S |
+| Alt+Enter, Ctrl+Enter | Видео на весь экран | видео | media/view/media_view_overlay_widget.cpp:7809-7813 | media/viewer.rs:813 | нет | — | клавиши: нужны строки в app/keys.rs, которые зовут `viewer_full`; сейчас Enter с ними ставит паузу | S |
+| Команда «Toggle video fullscreen» (без сочетания) | То же, настраиваемое | видео | media/view/media_view_overlay_widget.cpp:746-747 | media/viewer.rs:813 | нет | — | команда в app/keys.rs, которая зовёт `viewer_full` | S |
+| Esc в полноэкранном видео | Выйти из полноэкранного, не закрывая просмотр | видео на весь экран | media/view/media_view_overlay_widget.cpp:7873-7876 | media/viewer.rs:913 | есть | работает (не буква) | – | – |
+| 0…9 в полноэкранном видео | Перейти к 0–90 % длительности | видео на весь экран | media/view/media_view_overlay_widget.cpp:7877-7883 | media/viewer.rs:918 | есть | работает (цифра) | – | – |
+| ←, → в полноэкранном видео | Перемотка коротким шагом | видео на весь экран | media/view/media_view_overlay_widget.cpp:7884-7889 | media/viewer.rs:922 | есть | работает (не буква) | – | – |
+| Ctrl+C | Копировать фото (или выделенный распознанный текст) | просмотр | media/view/media_view_overlay_widget.cpp:7900-7903 | kit/input.rs:50; ui/frame.rs:323-325; media/viewer.rs:1003 | есть | работает (буква по VK латинская) | | – |
+| Ctrl+S | Сохранить как… | просмотр | media/view/media_view_overlay_widget.cpp:7795-7798; boxes/keys_legend.cpp:312-313 | media/viewer_menu.rs:347 | нет | — | сочетание: нужна строка в app/keys.rs, которая зовёт `viewer_save_as`; сохранение есть кнопкой и пунктом меню | S |
+| H, V | Отразить фото по горизонтали и вертикали | фото | media/view/media_view_overlay_widget.cpp:7919-7938 | media/viewer.rs:945-946, :836 | есть | работает (буква по VK латинская) | – | – |
+| Ctrl и «+», «=», «*», «]»; Ctrl и «−» | Увеличить и уменьшить | просмотр | media/view/media_view_overlay_widget.cpp:7946-7954 | media/viewer.rs:793 | нет | — | клавиши масштаба: нужны строки в app/keys.rs, которые зовут `viewer_zoom`; масштаб есть колесом | S |
+| Ctrl+0 | Сбросить масштаб | просмотр | media/view/media_view_overlay_widget.cpp:9299-9301; boxes/keys_legend.cpp:308-309 | media/viewer.rs:949 | есть | работает (цифра) | | – |
 
 ### Истории
 
@@ -387,19 +387,19 @@
 
 | Жест | Действие | Контекст | Эталон | Rustgram | Статус | Чего не хватает | Объём |
 |---|---|---|---|---|---|---|---|
-| Колесо | Предыдущее и следующее медиа | просмотр | media/view/media_view_overlay_widget.cpp:7984-8003 | — | нет | в Rustgram колесо занято масштабом (media/viewer.rs:385-407) | S |
-| Ctrl+колесо | Масштаб вокруг курсора | просмотр | media/view/media_view_overlay_widget.cpp:7990-7991, 7998-7999; boxes/keys_legend.cpp:304-305 | media/viewer.rs:385-407 | частично | масштаб без Ctrl; Ctrl не проверяется | S |
-| Щипок на тачпаде | Масштаб | просмотр | media/view/media_view_overlay_widget.cpp:8060-8085 | — | нет | gpui знает жест (gpui_platform_windows-0.3.0/src/direct_manipulation.rs:133), просмотр его не слушает | M |
-| Средняя кнопка | Вписать в экран (сброс масштаба) | просмотр | media/view/media_view_overlay_widget.cpp:8579-8580; boxes/keys_legend.cpp:316-317 | — | нет | обработка средней кнопки | S |
-| Двойной клик по видео | На весь экран | видео | media/view/media_view_overlay_widget.cpp:8585-8610; boxes/keys_legend.cpp:320-321 | — | нет | двойной клик; сейчас клик ставит паузу (media/viewer.rs:377-378) | S |
-| Клик по видео | Пауза и воспроизведение | видео | media/view/media_view_overlay_widget.cpp:8552-8560, 9069 | media/viewer.rs:377-378 | есть | | – |
-| Удержание на видео, затем движение | Ускорение, пока держишь; движением выбирается скорость | видео | media/view/media_view_overlay_widget.cpp:8555-8560; boxes/keys_legend.cpp:324-325 | — | нет | смена скорости по удержанию | M |
-| Перетаскивание увеличенного фото | Сдвиг картинки | просмотр | media/view/media_view_overlay_widget.cpp:8566-8574 | media/viewer.rs:348-370 | есть | | – |
-| Клик по левому и правому краю | Листать | просмотр | media/view/media_view_overlay_widget.cpp:8532-8534 | media/viewer.rs:432-439 | есть | | – |
-| Клик мимо картинки | Закрыть | просмотр | media/view/media_view_overlay_widget.cpp:9044 | media/viewer.rs:379-382 | есть | | – |
-| Клик и протяжка по полосе видео | Перемотка | видео | media/view/media_view_playback_controls.cpp:129-135 | media/playback.rs:367-395; media/viewer.rs:574 | есть | | – |
-| Свайп влево и вправо (тачпад) | Листать медиа | просмотр | media/view/media_view_overlay_widget.cpp:8010-8052 | — | нет | распознавание жеста | M |
-| Правая кнопка | Меню просмотра | просмотр | media/view/media_view_overlay_widget.cpp:9144 | — | нет | в media/viewer.rs нет обработчика правой кнопки | S |
+| Колесо | Предыдущее и следующее медиа | просмотр | media/view/media_view_overlay_widget.cpp:7984-8003 | media/viewer.rs:1165 | есть | – | – |
+| Ctrl+колесо | Масштаб вокруг курсора | просмотр | media/view/media_view_overlay_widget.cpp:7990-7991, 7998-7999; boxes/keys_legend.cpp:304-305 | media/viewer.rs:1165, :793 | есть | – | – |
+| Щипок на тачпаде | Масштаб | просмотр | media/view/media_view_overlay_widget.cpp:8060-8085 | media/viewer.rs:1200 | есть | на настоящем тачпаде не проверено | – |
+| Средняя кнопка | Вписать в экран (сброс масштаба) | просмотр | media/view/media_view_overlay_widget.cpp:8579-8580; boxes/keys_legend.cpp:316-317 | media/viewer.rs:1491 | есть | – | – |
+| Двойной клик по видео | На весь экран | видео | media/view/media_view_overlay_widget.cpp:8585-8610; boxes/keys_legend.cpp:320-321 | media/viewer.rs:1100 | есть | – | – |
+| Клик по видео | Пауза и воспроизведение | видео | media/view/media_view_overlay_widget.cpp:8552-8560, 9069 | media/viewer.rs:1089, :1145 | есть | | – |
+| Удержание на видео, затем движение | Ускорение, пока держишь; движением выбирается скорость | видео | media/view/media_view_overlay_widget.cpp:8555-8560; boxes/keys_legend.cpp:324-325 | media/viewer.rs:1089; media/viewer_film.rs:300, :347 | есть | – | – |
+| Перетаскивание увеличенного фото | Сдвиг картинки | просмотр | media/view/media_view_overlay_widget.cpp:8566-8574 | media/viewer.rs:1114 | есть | | – |
+| Клик по левому и правому краю | Листать | просмотр | media/view/media_view_overlay_widget.cpp:8532-8534 | media/viewer.rs:1390, :1597 | есть | | – |
+| Клик мимо картинки | Закрыть | просмотр | media/view/media_view_overlay_widget.cpp:9044 | media/viewer.rs:1145 | есть | | – |
+| Клик и протяжка по полосе видео | Перемотка | видео | media/view/media_view_playback_controls.cpp:129-135 | media/viewer_film.rs:177, :646 | есть | | – |
+| Свайп влево и вправо (тачпад) | Листать медиа | просмотр | media/view/media_view_overlay_widget.cpp:8010-8052 | media/viewer.rs:1165 | частично | жест листает после 80px; нет кружка-индикатора; на настоящем тачпаде не проверено | S |
+| Правая кнопка | Меню просмотра | просмотр | media/view/media_view_overlay_widget.cpp:9144 | media/viewer.rs:1480; media/viewer_menu.rs:231 | есть | – | – |
 | Окно «картинка в картинке» | Перетаскивать, менять размер, двойной клик | видео | media/view/media_view_pip.cpp:1018 | — | нет | нет режима «картинка в картинке» | L |
 | Клик по левой и правой части истории | Предыдущая и следующая | истории | media/view/media_view_overlay_widget.cpp:8535-8540 | stories/story.rs:643-649 | есть | | – |
 | Удержание на истории | Пауза, пока держишь | истории | media/view/media_view_overlay_widget.cpp:8553-8554; media/stories/media_stories_controller.cpp:1527 | — | нет | пауза только кнопкой (stories/story.rs:696) | S |
