@@ -38,6 +38,13 @@ pub struct Switcher {
     selected: Option<usize>,
 }
 
+impl Switcher {
+    /// Whether the chats are on offer: no other keys are heard then.
+    pub fn is_open(&self) -> bool {
+        !self.list.is_empty()
+    }
+}
+
 /// Where the keys can take the choice
 #[derive(Clone, Copy, Debug)]
 enum Way {
@@ -214,7 +221,9 @@ impl Rustgram {
     /// of keys is asked, because Ctrl+Q would end the program.
     pub fn switcher_key(&mut self, keystroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let held = keystroke.modifiers;
-        if cx.global::<Keys>().switcher.list.is_empty() || held.alt || held.platform {
+        // Ctrl on its own is no key, and Tab is a row of the table.
+        let other = keystroke.is_modifier_key() || keystroke.key == "tab" || held.alt || held.platform;
+        if !cx.global::<Keys>().switcher.is_open() || other {
             return false;
         }
         match keystroke.key.as_str() {
@@ -226,8 +235,8 @@ impl Rustgram {
             "down" => self.switcher_move(Way::Down, window, cx),
             // A letter is the same key in every layout.
             "q" => self.switcher_forget(cx),
-            // Tab is a row of the table.
-            _ => return false,
+            // HandleEvent: no command is run while the chats are on offer.
+            _ => {}
         }
         true
     }

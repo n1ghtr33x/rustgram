@@ -29,14 +29,17 @@ enum Pressed {
 }
 
 /// AllowWithoutModifiers: only the keys that write nothing and move nothing
-/// may be a combination on their own.
-fn pressed(key: &str, modified: bool, is_modifier: bool) -> Pressed {
+/// may be a combination on their own. `strong` is Ctrl or Alt. Telegram
+/// Desktop takes Shift for a modifier like them; here a key with Shift alone
+/// is taken only if it may stand alone as well, or a capital letter could
+/// become a combination and be lost to every text field.
+fn pressed(key: &str, strong: bool, shift: bool, is_modifier: bool) -> Pressed {
     let function = key.len() > 1 && key.starts_with('f') && key[1..].bytes().all(|b| b.is_ascii_digit());
     let alone = function || matches!(key, "back" | "forward" | "menu");
     match key {
         _ if is_modifier => Pressed::Waiting,
-        "backspace" | "delete" if !modified => Pressed::Cleared,
-        _ if modified || alone => Pressed::Keys,
+        "backspace" | "delete" if !strong && !shift => Pressed::Cleared,
+        _ if strong || alone => Pressed::Keys,
         _ => Pressed::Cancelled,
     }
 }
@@ -52,8 +55,8 @@ impl Rustgram {
             return false;
         }
         let held = keystroke.modifiers;
-        let modified = held.control || held.alt || held.shift || held.platform;
-        let now = match pressed(&keystroke.key, modified, keystroke.is_modifier_key()) {
+        let strong = held.control || held.alt;
+        let now = match pressed(&keystroke.key, strong, held.shift, keystroke.is_modifier_key()) {
             Pressed::Waiting => return true,
             Pressed::Cancelled => return self.record_shortcut(command, at, None, false, cx),
             Pressed::Cleared => None,
@@ -181,7 +184,7 @@ impl Rustgram {
         // its button in the row of the questions and answers.
         let mut body = vec![
             row("keys-legend", t("lng_keys_legend_title"), String::new())
-                .on_click(cx.listener(|this, _, window, cx| drop(this.toggle_legend(window, cx))))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_legend(cx)))
                 .into_any_element(),
         ];
         if !shortcuts.is_usual() {
@@ -240,17 +243,21 @@ mod tests {
 
     #[test]
     fn a_row_takes_only_keys_that_may_be_a_combination() {
-        assert_eq!(pressed("control", true, true), Pressed::Waiting);
-        assert_eq!(pressed("l", true, false), Pressed::Keys);
-        assert_eq!(pressed("backspace", true, false), Pressed::Keys);
-        assert_eq!(pressed("f5", false, false), Pressed::Keys);
-        assert_eq!(pressed("f12", false, false), Pressed::Keys);
-        assert_eq!(pressed("back", false, false), Pressed::Keys);
-        assert_eq!(pressed("backspace", false, false), Pressed::Cleared);
-        assert_eq!(pressed("delete", false, false), Pressed::Cleared);
-        // A letter would be lost to every text field, and so would an arrow.
+        assert_eq!(pressed("control", true, false, true), Pressed::Waiting);
+        assert_eq!(pressed("l", true, false, false), Pressed::Keys);
+        assert_eq!(pressed("l", true, true, false), Pressed::Keys);
+        assert_eq!(pressed("backspace", true, false, false), Pressed::Keys);
+        assert_eq!(pressed("f5", false, false, false), Pressed::Keys);
+        assert_eq!(pressed("f12", false, true, false), Pressed::Keys);
+        assert_eq!(pressed("back", false, false, false), Pressed::Keys);
+        assert_eq!(pressed("backspace", false, false, false), Pressed::Cleared);
+        assert_eq!(pressed("delete", false, false, false), Pressed::Cleared);
+        // A letter would be lost to every text field, and so would an arrow,
+        // with Shift as without it.
         for key in ["escape", "f", "a", "1", "space", "enter", "up", "forwards", "home", "tab"] {
-            assert_eq!(pressed(key, false, false), Pressed::Cancelled, "{key}");
+            assert_eq!(pressed(key, false, false, false), Pressed::Cancelled, "{key}");
+            assert_eq!(pressed(key, false, true, false), Pressed::Cancelled, "{key}");
         }
+        assert_eq!(pressed("backspace", false, true, false), Pressed::Cancelled);
     }
 }

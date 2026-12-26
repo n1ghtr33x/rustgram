@@ -120,6 +120,10 @@ impl Rustgram {
                 // A new page starts at its top.
                 div()
                     .id(SharedString::from(format!("settings-{page:?}")))
+                    // Tab and the arrows stay among the rows of the page; a
+                    // click gives this focus nothing.
+                    .track_focus(&crate::ui::page_focus(cx))
+                    .on_any_mouse_down(|_, window, _| window.prevent_default())
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()

@@ -1,9 +1,9 @@
-//! The window with all the keys, which Shift+? shows and hides:
+//! The window with all the keys, which the sign «?» shows and hides:
 //! boxes/keys_legend.cpp, with the sizes of keys_legend.style. It lists the
 //! keys that work here, with the combinations that the user has given them.
 
 use crate::{
-    app::keys::{Command, Keys, Shortcuts, caps, typing},
+    app::keys::{Command, Keys, Shortcuts, caps},
     kit::anim,
     kit::icons::icon,
     kit::lang::t,
@@ -195,16 +195,11 @@ fn cap(key: &str, window: &Window) -> Div {
 }
 
 impl Rustgram {
-    /// Shift+? shows the keys, or hides them again: HandleKeysLegendHotkey.
-    /// A text field keeps its question mark.
-    pub fn toggle_legend(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let open = cx.global::<Keys>().legend;
-        if !open && typing(window) {
-            return false;
-        }
-        cx.global_mut::<Keys>().legend = !open;
+    /// The sign «?» shows the keys, or hides them again: ShowKeysLegend.
+    pub fn toggle_legend(&mut self, cx: &mut Context<Self>) {
+        let keys = cx.global_mut::<Keys>();
+        keys.legend = !keys.legend;
         cx.notify();
-        true
     }
 
     /// Whether the window with the keys was open.

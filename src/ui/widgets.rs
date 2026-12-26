@@ -14,12 +14,20 @@ use gpui::{
     AnyElement, App, Context, Div, FocusHandle, FontWeight, Hsla, MouseButton, ObjectFit, Pixels, Point,
     SharedString, Stateful, Window, anchored, deferred, div, img, linear_color_stop, linear_gradient, px,
 };
-use std::{cell::RefCell, path::PathBuf};
+use std::{
+    cell::{Cell, RefCell},
+    path::PathBuf,
+};
 
 thread_local! {
     /// The focus of the open menu: the arrows go from one of its entries to
     /// the next. A window has one menu at a time.
     static MENU_FOCUS: RefCell<Option<FocusHandle>> = const { RefCell::new(None) };
+    /// Whether the frame that is being made has a menu in it
+    static MENU_DRAWN: Cell<bool> = const { Cell::new(false) };
+    /// The focus around the rows of the settings, so that Tab and the arrows
+    /// stay among them
+    static PAGE_FOCUS: RefCell<Option<FocusHandle>> = const { RefCell::new(None) };
 }
 
 /// The focus that every menu is drawn with
@@ -27,9 +35,26 @@ pub fn menu_focus(cx: &App) -> FocusHandle {
     MENU_FOCUS.with_borrow_mut(|focus| focus.get_or_insert_with(|| cx.focus_handle()).clone())
 }
 
+/// The focus that the page of the settings is drawn with
+pub fn page_focus(cx: &App) -> FocusHandle {
+    PAGE_FOCUS.with_borrow_mut(|focus| focus.get_or_insert_with(|| cx.focus_handle()).clone())
+}
+
+/// A new frame begins, and no menu has been drawn into it yet.
+pub fn begin_menus() {
+    MENU_DRAWN.set(false);
+}
+
+/// Whether a menu is in the window, so that the keys are its own. Every menu
+/// is drawn by `popup`; one that is fading away has no keys any more.
+pub fn menu_shown(window: &Window, cx: &App) -> bool {
+    menu_focus(cx).is_rendered(window)
+}
+
 /// Lets the keys reach a button: Tab and the arrows stop at it, and Enter or
-/// the space bar press it. A click leaves the focus where it was: an element
-/// that can have the focus would take it otherwise.
+/// the space bar press it. A click leaves the focus where it was, as the
+/// buttons of Telegram Desktop do: an element that can have the focus would
+/// take it otherwise, out of the text field beside it.
 pub fn key_stop(button: Stateful<Div>, over: &'static str) -> Stateful<Div> {
     button
         .tab_index(0)
@@ -142,9 +167,14 @@ pub fn popup(
     close: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     // menu.cpp and popup_menu.cpp: the arrows go through the entries, and
-    // Enter or the space bar press the one they are at.
-    let focus = MENU_FOCUS.with_borrow(|focus| focus.clone());
-    let items = items.into_iter().map(|item| key_stop(item, "windowBgOver"));
+    // Enter or the space bar press the one they are at. A menu that is
+    // fading away has no keys: the focus is elsewhere by then.
+    let leaving = anim::shield().is_some();
+    if !leaving {
+        MENU_DRAWN.set(true);
+    }
+    let focus = MENU_FOCUS.with_borrow(|focus| focus.clone()).filter(|_| !leaving);
+    let items = items.into_iter().map(move |item| if leaving { item } else { key_stop(item, "windowBgOver") });
     deferred(
         anchored().position(at).snap_to_window().child(anim::show(
             SharedString::from(format!("popup-{}-{}", at.x.as_f32(), at.y.as_f32())),
@@ -174,27 +204,8 @@ pub fn popup(
 }
 
 impl Rustgram {
-    /// Whether a menu is open: the arrows, Enter and the space bar are its own.
-    pub fn key_has_menu(&self) -> bool {
-        self.menu.is_some()
-            || self.chat_menu.is_some()
-            || self.folder_menu.is_some()
-            || self.field_menu.is_some()
-            || self.send_menu.is_some()
-            || self.filter_menu.is_some()
-            || self.member_menu.is_some()
-            || self.thing_menu.is_some()
-            || self.profile_menu.is_some()
-            || self.commands_open.is_some()
-            || self.recent.menu.is_some()
-            || self.albums.menu.is_some()
-            || self.sets.menu.is_some()
-            || self.forums.menu.is_some()
-            || self.chat_list.archive_menu.is_some()
-    }
-
-    /// A key while a menu is open. The entry with the focus is pressed by
-    /// GPUI itself when Enter or the space bar goes up.
+    /// A key while a menu is in the window. popup_menu.cpp takes the whole
+    /// keyboard: nothing behind the menu gets a key.
     pub fn menu_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let menu = menu_focus(cx);
         let inside = menu.contains_focused(window, cx);
@@ -207,31 +218,35 @@ impl Rustgram {
                     window.focus(&menu, cx);
                 }
                 step_focus(key == "down", &menu, window, cx);
+                let entry = window.focused(cx);
+                cx.global_mut::<Keys>().menu_entry = entry;
+                cx.notify();
             }
-            // Without an entry there is nothing to press, and nothing behind
-            // the menu may take the key.
-            "enter" | "space" => return !inside,
-            _ => return false,
+            // The entry with the focus is pressed by GPUI itself when the
+            // key goes up.
+            "enter" | "space" if inside => return false,
+            _ => {}
         }
-        cx.notify();
         true
     }
 
     /// Gives the focus back after a menu that the arrows went into is gone.
+    /// Called at the end of every frame, when it is known whether the frame
+    /// has a menu.
     pub fn key_leave_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.key_has_menu() {
+        let keys = cx.global::<Keys>();
+        if MENU_DRAWN.get() || (keys.before_menu.is_none() && keys.menu_entry.is_none()) {
             return;
         }
-        let menu = menu_focus(cx);
+        let keys = cx.global_mut::<Keys>();
+        let (before, entry) = (keys.before_menu.take(), keys.menu_entry.take());
         let now = window.focused(cx);
-        let inside = now.as_ref().is_some_and(|now| *now == menu || menu.contains(now, window));
-        let went = cx.global::<Keys>().before_menu.is_some();
-        // An entry may have given the focus to something of its own.
-        if inside || (went && now.is_none()) {
-            let before = cx.global_mut::<Keys>().before_menu.take();
+        // An entry may have given the focus to something of its own; a click
+        // has given it to the window already.
+        if now.is_none() || now == entry || now == Some(menu_focus(cx)) {
             window.focus(&before.unwrap_or_else(|| self.root_focus.clone()), cx);
-        } else if went {
-            cx.global_mut::<Keys>().before_menu = None;
+            // A frame is being made, so GPUI asks for no other one by itself.
+            window.request_animation_frame();
         }
     }
 }

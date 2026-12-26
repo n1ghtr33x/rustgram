@@ -81,7 +81,9 @@ impl Rustgram {
             // The field has Home and End for its own text.
             ("home", _) if !search => 0,
             ("end", _) if !search => usize::MAX,
-            // Widget::submit: the chosen row, or else the first one.
+            // Widget::submit: the chosen row, or else the first one. A key
+            // that is held was pressed for something else.
+            ("enter", _) if Keys::repeats(cx) => return true,
             ("enter", at) => {
                 let Some(id) = chats.get(at.unwrap_or(0)).copied() else { return false };
                 let listed = !self.search.read(cx).text().trim().is_empty() || !self.recent_chats().is_empty();
@@ -89,10 +91,17 @@ impl Rustgram {
                     self.add_recent(id, cx);
                 }
                 self.open(id, window, cx);
+                // Held on, it would send what is written in the chat.
+                Keys::spend(cx);
                 return true;
             }
-            // Backspace or Tab in the empty field leave the search.
+            // Backspace or Tab in the empty field leave the search. Held on,
+            // Backspace would go on to delete what is written in the chat.
             ("backspace" | "tab", _) if search && self.search.read(cx).text().is_empty() => {
+                if Keys::repeats(cx) {
+                    return true;
+                }
+                Keys::spend(cx);
                 self.recent = self.recent.closed();
                 let writes = self.selected.is_some() && self.can_write();
                 let next = if writes { self.composer.focus_handle(cx) } else { self.root_focus.clone() };

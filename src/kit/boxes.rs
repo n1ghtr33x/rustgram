@@ -360,6 +360,8 @@ impl Rustgram {
                 if let Some((id, pick)) = chosen {
                     pick(self, id, window, cx);
                 }
+                // Held on, Enter would press the button of the next box.
+                Keys::spend(cx);
                 return true;
             }
             _ => return false,
@@ -1136,6 +1138,9 @@ impl Rustgram {
                     if event.keystroke.key == "enter" && !paying && own {
                         cx.stop_propagation();
                         this.confirm(window, cx);
+                        // Held on, Enter would send what is in the field
+                        // that gets the focus next.
+                        Keys::spend(cx);
                     }
                 }))
                 .absolute()

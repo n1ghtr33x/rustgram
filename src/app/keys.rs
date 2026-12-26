@@ -77,8 +77,6 @@ pub enum Command {
     // widgets and not from its table of commands, so nobody can change them.
     /// The switcher of chats, forwards or backwards
     Switch(bool),
-    /// The window with all the keys
-    Legend,
     /// Answers the message above, or else the one below.
     Reply(bool),
     Attach,
@@ -138,7 +136,6 @@ impl Command {
             Self::ShowChatPreview => "show_chat_preview",
             Self::ShowAdminLog => "show_admin_log",
             Self::Switch(_)
-            | Self::Legend
             | Self::Reply(_)
             | Self::Attach
             | Self::Found(_)
@@ -201,7 +198,6 @@ impl Command {
             // The settings do not list them.
             Self::CloseOtherWindows
             | Self::Switch(_)
-            | Self::Legend
             | Self::Reply(_)
             | Self::Attach
             | Self::Found(_)
@@ -321,11 +317,12 @@ fn defaults() -> Vec<(String, Command)> {
 }
 
 /// The keys that no setting changes, in the place where Telegram Desktop
-/// reads them. The last ones are keys of text fields too.
+/// reads them. The last ones are keys of text fields too. The window with all
+/// the keys is not here: it opens by the sign «?» and not by a key
+/// (`ui/frame.rs`).
 const FIXED: &[(&str, Command)] = &[
     ("ctrl-tab", Command::Switch(true)),
     ("ctrl-shift-tab", Command::Switch(false)),
-    ("shift-/", Command::Legend),
     ("ctrl-up", Command::Reply(true)),
     ("ctrl-down", Command::Reply(false)),
     ("ctrl-o", Command::Attach),
@@ -345,7 +342,7 @@ const LIMIT: usize = 256;
 const CUSTOM: &str = "shortcuts-custom.txt";
 const USUAL: &str = "shortcuts-default.txt";
 const HEADER: &str = "# The key combinations of Rustgram that differ from the usual ones.\n\
-                      # Settings > Chat Settings > Keyboard shortcuts changes them.\n\
+                      # Settings > Keyboard shortcuts changes them.\n\
                       # A line is `keys = commands`; keys without commands do nothing.\n\
                       # shortcuts-default.txt names every command.\n";
 
@@ -356,6 +353,18 @@ fn parts(keys: &str) -> (&str, &str) {
         None if keys == "-" => ("", "-"),
         None => keys.rsplit_once('-').unwrap_or(("", keys)),
     }
+}
+
+/// Whether GPUI tells of such a key: a letter or a sign, or one of the names
+/// of `parse_immutable` in its `events.rs` for Windows.
+fn is_key(key: &str) -> bool {
+    const NAMED: [&str; 18] = [
+        "space", "backspace", "enter", "tab", "up", "down", "right", "left", "home", "end", "pageup",
+        "pagedown", "back", "forward", "escape", "insert", "delete", "menu",
+    ];
+    let number = key.strip_prefix('f').filter(|number| !number.starts_with('0'));
+    let function = number.and_then(|number| number.parse::<u8>().ok()).is_some_and(|n| (1..=24).contains(&n));
+    key.chars().count() == 1 || NAMED.contains(&key) || function
 }
 
 /// Writes keys the one way that the table knows: `ctrl-alt-shift-key`, the
@@ -377,7 +386,7 @@ pub fn spell(keys: &str) -> Option<String> {
         "ins" => "insert",
         key => key,
     };
-    if key.is_empty() || key.contains(char::is_whitespace) {
+    if key.contains(char::is_whitespace) || !is_key(key) {
         return None;
     }
     let held: String =
@@ -417,6 +426,10 @@ pub fn show(keys: &str) -> String {
 /// A pressed key written as the table writes its keys: by its place on the
 /// English layout. Nothing for a modifier on its own.
 pub fn place(keystroke: &Keystroke, cx: &App) -> Option<String> {
+    place_by(keystroke, &**cx.keyboard_mapper())
+}
+
+fn place_by(keystroke: &Keystroke, mapper: &dyn PlatformKeyboardMapper) -> Option<String> {
     let held = keystroke.modifiers;
     if keystroke.is_modifier_key() || held.platform || held.function {
         return None;
@@ -431,7 +444,6 @@ pub fn place(keystroke: &Keystroke, cx: &App) -> Option<String> {
         return Some(spelled(held.shift, key));
     }
     // A sign is found by asking where each key of the English layout is now.
-    let mapper = cx.keyboard_mapper();
     for sign in "`1234567890-=[]\\;',./".chars() {
         for shift in [false, true] {
             let mut asked = Keystroke { modifiers: held, key: sign.to_string(), key_char: None };
@@ -668,6 +680,14 @@ pub struct Keys {
     held: Option<(Keystroke, Instant)>,
     /// Whether the key that is being looked at is held and has come again
     repeated: bool,
+    /// The key that is held has moved the focus elsewhere: when it comes
+    /// again, it is not a key of the new place.
+    spent: bool,
+    /// The file of the user is there and could not be read, so nothing is
+    /// written over it.
+    frozen: bool,
+    /// The chat that was open in the last frame
+    opened: Option<i64>,
     /// The row of the settings that waits for its new keys: a command and
     /// which of its combinations
     pub recording: Option<(Command, usize)>,
@@ -682,20 +702,26 @@ pub struct Keys {
     pub switcher: crate::app::switcher::Switcher,
     /// Whether the window with all the keys is open
     pub legend: bool,
-    /// What had the focus before the arrows went into a menu
+    /// What had the focus before the arrows went into a menu, and the entry
+    /// of the menu that they are at
     pub before_menu: Option<FocusHandle>,
+    pub menu_entry: Option<FocusHandle>,
     pub picker: Picker,
-    /// What was put aside with its answer, by chat and thread
-    stash: HashMap<(i64, i64), (Written, Option<Message>)>,
+    /// What was put aside with its answer, by account, chat and thread
+    stash: HashMap<(u32, i64, i64), (Written, Option<Message>)>,
 }
 
 impl Global for Keys {}
 
 impl Keys {
     /// Remembers the user's keys and makes the table of them.
+    /// As Telegram Desktop does it, the whole file is written anew: what the
+    /// user wrote there by hand and nobody understood is gone.
     pub fn save(cx: &mut App) {
-        let text = cx.global::<Self>().shortcuts.text();
-        if let Some(path) = file(CUSTOM)
+        let keys = cx.global::<Self>();
+        let (text, frozen) = (keys.shortcuts.text(), keys.frozen);
+        if !frozen
+            && let Some(path) = file(CUSTOM)
             && let Err(error) = fs::write(path, HEADER.to_string() + &text)
         {
             eprintln!("{CUSTOM}: {error}");
@@ -707,14 +733,35 @@ impl Keys {
     pub fn released(cx: &mut App) {
         cx.global_mut::<Self>().held = None;
     }
+
+    /// Whether the key that is being looked at is held and has come again.
+    pub fn repeats(cx: &App) -> bool {
+        cx.global::<Self>().repeated
+    }
+
+    /// The key has moved the focus elsewhere. Until it is let go, it does
+    /// nothing more: in the new place it would be another key.
+    pub fn spend(cx: &mut App) {
+        cx.global_mut::<Self>().spent = true;
+    }
 }
 
 /// Reads the user's keys and binds the table.
 pub fn bind(cx: &mut App) {
     let mut shortcuts = Shortcuts::default();
-    if let Some(text) = file(CUSTOM).and_then(|path| fs::read_to_string(path).ok()) {
-        shortcuts.read(&text);
-    }
+    let frozen = match file(CUSTOM).map(fs::read_to_string) {
+        Some(Ok(text)) => {
+            shortcuts.read(&text);
+            false
+        }
+        // No file yet: the keys are the usual ones.
+        Some(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Some(Err(error)) => {
+            eprintln!("{CUSTOM}: {error}");
+            true
+        }
+        None => false,
+    };
     // The list of the usual keys is written again when the program is another.
     if let Some(path) = file(USUAL) {
         let text = usual_text();
@@ -722,7 +769,7 @@ pub fn bind(cx: &mut App) {
             let _ = fs::write(path, text);
         }
     }
-    cx.set_global(Keys { shortcuts, ..Keys::default() });
+    cx.set_global(Keys { shortcuts, frozen, ..Keys::default() });
     load(cx);
     cx.on_keyboard_layout_change(rebind).detach();
     cx.intercept_keystrokes(first).detach();
@@ -758,6 +805,10 @@ fn first(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     let again = |(key, at): &(Keystroke, Instant)| *key == event.keystroke && now - *at < REPEAT;
     keys.repeated = keys.held.as_ref().is_some_and(again);
     keys.held = Some((event.keystroke.clone(), now));
+    keys.spent &= keys.repeated;
+    if keys.spent {
+        return cx.stop_propagation();
+    }
     if shell.read(cx).lock.is_some() {
         return;
     }
@@ -779,6 +830,13 @@ pub fn typed(keystroke: &Keystroke) -> Option<&str> {
     (!text.is_empty() && !text.chars().any(char::is_control)).then_some(text)
 }
 
+/// The commands of one key in the order in which they are asked: Request::check.
+fn ordered(commands: &[Command]) -> Vec<Command> {
+    let mut commands = commands.to_vec();
+    commands.sort_by_key(|command| std::cmp::Reverse(command.rank()));
+    commands
+}
+
 /// The neighbour in a list that ends: nobody is beyond its edges. Without a
 /// place in it the way down begins at the top.
 fn beside(list: &[i64], now: Option<i64>, step: isize) -> Option<i64> {
@@ -793,8 +851,33 @@ impl Rustgram {
     pub fn follow_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Every menu is drawn with this focus, so it has to be there first.
         crate::ui::menu_focus(cx);
-        self.key_leave_menu(window, cx);
+        crate::ui::begin_menus();
+        // Whether what has the focus is still there is known when the frame
+        // is drawn.
+        cx.defer_in(window, |this, window, cx| this.key_mend_focus(window, cx));
         self.switcher_note_chat(cx);
+        // A chat that is opened takes the choice of the arrows away, or the
+        // keys would go on to mean a chat that was chosen long ago.
+        if cx.global::<Keys>().opened != self.selected {
+            let keys = cx.global_mut::<Keys>();
+            keys.opened = self.selected;
+            if self.selected.is_some() {
+                keys.cursor = None;
+            }
+        }
+    }
+
+    /// What had the focus may be gone from the window: a button that the
+    /// keys had come to loses the focus when it is drawn no more, and a text
+    /// field that is hidden keeps it. GPUI then tells nothing in the window
+    /// about the keys, not even Esc. So the focus goes to the open box, or
+    /// else to the window itself.
+    fn key_mend_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.focused(cx).is_some_and(|focus| focus.is_rendered(window)) {
+            return;
+        }
+        let boxed = self.dialog.is_some() && self.dialog_focus.is_rendered(window);
+        window.focus(if boxed { &self.dialog_focus } else { &self.root_focus }, cx);
     }
 
     /// The keys that are taken before the table is asked: those of a row of
@@ -810,13 +893,16 @@ impl Rustgram {
     /// one go on to the text fields and to the listeners of the window.
     pub fn run(&mut self, commands: &[Command], window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(first) = commands.first() else { return false };
+        let keys = cx.global::<Keys>();
+        // HandleEvent: while the switcher is open, only its own keys are heard.
+        if keys.switcher.is_open() && !matches!(first, Command::Switch(_)) {
+            return false;
+        }
         // setAutoRepeat(false): the key is taken, and nothing is done again.
-        if cx.global::<Keys>().repeated && !first.repeats() {
+        if keys.repeated && !first.repeats() {
             return true;
         }
-        let mut commands = commands.to_vec();
-        commands.sort_by_key(|command| std::cmp::Reverse(command.rank()));
-        commands.into_iter().any(|command| self.run_one(command, window, cx))
+        ordered(commands).into_iter().any(|command| self.run_one(command, window, cx))
     }
 
     /// Something lies over the chats and takes their commands: isLayerShown.
@@ -871,7 +957,6 @@ impl Rustgram {
         }
         match command {
             Plain(key) => return self.window_key(key, false, window, cx),
-            Legend => return self.toggle_legend(window, cx),
             Switch(forward) => return self.switcher_tab(forward, window, cx),
             Back => return self.key_step_out(window, cx),
             _ => {}
@@ -946,9 +1031,16 @@ impl Rustgram {
             }
             ToggleWebPagePreview => return in_chat && self.toggle_link_page(cx),
             StashMessage => return in_chat && self.key_stash_message(cx),
-            // ponytail: a recording that needs no holding is begun by
-            // `media/record_bar.rs` alone, which belongs to another task.
-            RecordVoice | RecordRound => return false,
+            // HistoryWidget::setupShortcuts: while the open chat shows the
+            // button that records, these keys are its own, and the list of
+            // chats does not get them.
+            // ponytail: the keys are taken and nothing is recorded yet. A
+            // recording that needs no holding is begun by `media/record_bar.rs`
+            // alone, which belongs to another task.
+            RecordVoice | RecordRound => {
+                let idle = self.editing.is_none() && !self.finder.open;
+                return in_chat && idle && self.can_write() && self.composer.read(cx).text().is_empty();
+            }
             ReadChat => {
                 let Some(id) = cursor else { return false };
                 if self.chat(id).is_some_and(|chat| chat.is_unread()) {
@@ -999,7 +1091,7 @@ impl Rustgram {
             MediaPlay | MediaPause | MediaPlayPause | MediaStop | MediaPrevious | MediaNext => {
                 return false;
             }
-            MediaViewerFullscreen | Plain(_) | Legend | Switch(_) | Back => return false,
+            MediaViewerFullscreen | Plain(_) | Switch(_) | Back => return false,
         }
         cx.notify();
         true
@@ -1030,8 +1122,13 @@ impl Rustgram {
     /// A key without modifiers. Returns whether the window had a use for it:
     /// otherwise it belongs to the text field with the focus, if there is one.
     pub fn window_key(&mut self, key: &str, shift: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.key_has_menu() {
+        if crate::ui::menu_shown(window, cx) {
             return self.menu_key(key, window, cx);
+        }
+        // With Shift it is another key: `Key_Up && !commonModifiers` of
+        // history_widget.cpp. Tab goes back with it, and a page is a page.
+        if shift && !matches!(key, "tab" | "pageup" | "pagedown") {
+            return false;
         }
         if self.dialog.is_some() {
             return self.dialog_key(key, shift, window, cx);
@@ -1054,9 +1151,10 @@ impl Rustgram {
             // The chosen messages are deleted after a question:
             // history_inner_widget.cpp.
             "delete" | "backspace" if chosen => self.delete_chosen(window, cx),
-            // The field searches while the user writes; Enter does it at
-            // once, and F3 goes through what was found.
-            "enter" if finder => self.find(cx),
+            // The field searches while the user writes; Enter searches anew
+            // at once, as requestSearch of history_view_compose_search.cpp
+            // does, and F3 goes through what was found.
+            "enter" if finder => self.search_inside(cx),
             "up" if composer => return self.key_edit_last(window, cx),
             _ if search || (root && self.selected.is_none()) => {
                 return self.list_key(key, search, window, cx);
@@ -1185,7 +1283,7 @@ impl Rustgram {
         if !self.can_write() || self.editing.is_some() {
             return false;
         }
-        let key = (chat, self.thread.as_ref().map_or(0, |thread| thread.root));
+        let key = (self.number, chat, self.thread.as_ref().map_or(0, |thread| thread.root));
         let written = self.composer.read(cx).written();
         let kept = cx.global_mut::<Keys>().stash.remove(&key);
         if kept.is_none() && written.text.is_empty() {
@@ -1232,11 +1330,14 @@ mod tests {
         let mut seen = HashSet::new();
         let mut fields = HashSet::new();
         for (keys, context, _) in table(&Shortcuts::default()) {
+            // GPUI reads the row, and its key is one that Windows tells of.
+            let row: &'static str = Box::leak(keys.clone().into_boxed_str());
+            let keystroke = Keystroke::parse(row).expect(row);
+            assert!(is_key(&keystroke.key), "{keys}: GPUI has no such key");
             // One way to write a key, and a sign is written as its key with
             // shift: `ctrl->` and `ctrl-shift-.` are one key.
             assert_eq!(spell(&keys).as_deref(), Some(keys.as_str()), "{keys}");
-            let key = caps(&keys).pop().unwrap();
-            assert!(!"~!@#$%^&*()_+{}|:\"<>?".contains(key.as_str()), "{keys}: write the key and shift");
+            assert!(!"~!@#$%^&*()_+{}|:\"<>?".contains(keystroke.key.as_str()), "{keys}: write the key and shift");
             assert!(seen.insert((context, keys.clone())), "{keys} is in the table twice");
             if context.is_some() {
                 fields.insert(keys);
@@ -1259,6 +1360,9 @@ mod tests {
             let name = command.name().expect("a command of the settings has a name");
             assert_eq!(Command::named(&name), Some(command), "{name}");
         }
+        // That every command is done by something is the compiler's care:
+        // `run_one` has no arm for «all the rest». Here are its words.
+        assert!(listed.iter().all(|command| !command.label().is_empty()));
         let names: HashSet<String> = listed.iter().filter_map(|command| command.name()).collect();
         assert_eq!(names.len(), listed.len());
         for (keys, command) in defaults() {
@@ -1285,14 +1389,72 @@ mod tests {
         assert_eq!(spell("ctrl+-").as_deref(), Some("ctrl--"));
         assert_eq!(spell("-").as_deref(), Some("-"));
         assert_eq!(spell("f5").as_deref(), Some("f5"));
-        for bad in ["", "ctrl-", "meta-w", "ctrl-a b"] {
+        // `pgdn` is no key that GPUI tells of, nor is `f25`.
+        for bad in ["", "ctrl-", "meta-w", "ctrl-a b", "ctrl-pgdn", "f25", "f0", "ctrl-return2"] {
             assert_eq!(spell(bad), None, "{bad}");
         }
+        assert_eq!(spell("ctrl-f24").as_deref(), Some("ctrl-f24"));
+        assert_eq!(spell("ctrl-esc").as_deref(), Some("ctrl-escape"));
         assert_eq!(caps("ctrl-shift-down"), ["Ctrl", "Shift", "↓"]);
         assert_eq!(caps("ctrl--"), ["Ctrl", "-"]);
         assert_eq!(show("ctrl-alt-home"), "Ctrl+Alt+Home");
         assert_eq!(show("ctrl-pagedown"), "Ctrl+PgDown");
         assert_eq!(show("f4"), "F4");
+    }
+
+    #[test]
+    fn a_pressed_key_is_written_by_its_place() {
+        // This mapper leaves every key where the English layout has it.
+        let mapper = gpui::DummyKeyboardMapper;
+        let place = |keys: &'static str| place_by(&Keystroke::parse(keys).unwrap(), &mapper);
+        assert_eq!(place("ctrl-shift-l").as_deref(), Some("ctrl-shift-l"));
+        assert_eq!(place("shift-alt-ctrl-pagedown").as_deref(), Some("ctrl-alt-shift-pagedown"));
+        assert_eq!(place("f5").as_deref(), Some("f5"));
+        assert_eq!(place("ctrl-]").as_deref(), Some("ctrl-]"));
+        assert_eq!(place("alt-shift-1").as_deref(), Some("alt-shift-1"));
+        // A modifier on its own, the key of Windows, and a sign that no key
+        // of the English layout writes
+        assert_eq!(place("ctrl"), None);
+        assert_eq!(place("win-l"), None);
+        assert_eq!(place("ctrl-ъ"), None);
+        // What is written down is a row that the table takes.
+        for keys in ["ctrl-shift-l", "ctrl-]", "f5"] {
+            assert_eq!(spell(&place(keys).unwrap()).as_deref(), Some(keys));
+        }
+    }
+
+    #[test]
+    fn a_key_writes_what_a_field_would_take() {
+        let key = |keys: &'static str, text: Option<&str>| Keystroke {
+            key_char: text.map(String::from),
+            ..Keystroke::parse(keys).unwrap()
+        };
+        assert_eq!(typed(&key("a", Some("a"))), Some("a"));
+        assert_eq!(typed(&key("shift-a", Some("A"))), Some("A"));
+        assert_eq!(typed(&key("space", Some(" "))), Some(" "));
+        // Enter and Tab write signs that no field wants, a key with Ctrl
+        // writes nothing, and an arrow has no sign at all.
+        assert_eq!(typed(&key("enter", Some("\r"))), None);
+        assert_eq!(typed(&key("tab", Some("\t"))), None);
+        assert_eq!(typed(&key("ctrl-a", Some("a"))), None);
+        assert_eq!(typed(&key("alt-a", Some("a"))), None);
+        assert_eq!(typed(&key("up", None)), None);
+    }
+
+    #[test]
+    fn the_open_chat_and_the_folders_are_asked_first() {
+        use Command::*;
+        // The keys of one combination, as the table has them
+        let usual = Shortcuts::default();
+        assert_eq!(ordered(usual.commands("ctrl-r")), [RecordVoice, ReadChat]);
+        assert_eq!(ordered(usual.commands("ctrl-1")), [ShowAllChats, ChatPinned(1)]);
+        assert_eq!(ordered(usual.commands("ctrl-8")), [ShowFolderLast, ChatPinned(8)]);
+        // Commands of one rank keep the order of the table.
+        assert_eq!(ordered(&[Search, Lock, RecordRound, ShowFolder(2)]), [RecordRound, ShowFolder(2), Search, Lock]);
+        assert!(ordered(&[]).is_empty());
+        // Only what moves or writes is done again while a key is held.
+        assert!(ChatNext.repeats() && Plain("up").repeats() && Switch(true).repeats());
+        assert!(!Lock.repeats() && !ChatSelf.repeats() && !StashMessage.repeats());
     }
 
     #[test]

@@ -234,7 +234,7 @@ impl Render for Rustgram {
                 el.opacity(t).bottom(px(64. - 16. * (1. - t)))
             })
         }));
-        div()
+        let frame = div()
             .track_focus(&self.root_focus)
             .size_full()
             .flex()
@@ -261,6 +261,17 @@ impl Render for Rustgram {
                 } else if this.window_key(&keystroke.key, held.shift, window, cx)
                     || this.key_type_away(keystroke, window, cx)
                 {
+                    cx.stop_propagation();
+                } else if keystroke.key_char.as_deref() == Some("?") && !typing(window) {
+                    // HandleKeysLegendHotkey looks at the sign that the press
+                    // writes and not at its key, so this is the one key that
+                    // is not told by its place: in the Russian layout it is
+                    // Shift+7. A text field keeps its question mark, also the
+                    // field that the sign has just been sent to, and a key
+                    // that is held does not open and close it again.
+                    if !event.is_held {
+                        this.toggle_legend(cx);
+                    }
                     cx.stop_propagation();
                 }
             }))
@@ -335,7 +346,10 @@ impl Render for Rustgram {
             .children(dialog)
             .children(self.render_legend(window, scale, cx))
             .children(self.render_switcher(window, scale, cx))
-            .children(notice)
+            .children(notice);
+        // Only now is it known whether the frame has a menu.
+        self.key_leave_menu(window, cx);
+        frame
     }
 }
 
@@ -418,8 +432,11 @@ impl Rustgram {
             // Widget::escape of dialogs_widget.cpp: the search goes first.
         } else if self.selected.is_some() && !search {
             // HistoryWidget::escape: with nothing else to close, the chat.
-            self.leave_chat(cx);
-            window.focus(&self.root_focus, cx);
+            // From the comments it is the way back to their post.
+            self.go_back(window, cx);
+            if self.selected.is_none() {
+                window.focus(&self.root_focus, cx);
+            }
         } else if self.forums.open.take().is_some() {
             cx.notify();
         } else if self.folder == ARCHIVE {
@@ -438,7 +455,7 @@ impl Rustgram {
     /// The key that leads back: out of what lies over the chats, and then
     /// out of the chat. Returns whether there was a way back.
     pub fn key_step_out(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.key_has_menu() || self.keys_covered(cx) {
+        if menu_shown(window, cx) || self.keys_covered(cx) {
             self.key_escape(window, cx);
         } else if self.profile.take().is_some() {
             cx.notify();
@@ -454,7 +471,10 @@ impl Rustgram {
     /// that it is meant for: the message, or without a chat the search.
     fn key_type_away(&mut self, keystroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(text) = typed(keystroke) else { return false };
-        if !self.root_focus.is_focused(window) || self.key_has_menu() || self.keys_covered(cx) {
+        // While something is recorded, the bar of the recording stands in
+        // the place of the field.
+        let busy = self.recordings.current.is_some() || self.keys_covered(cx);
+        if !self.root_focus.is_focused(window) || busy {
             return false;
         }
         let field = match self.selected {
@@ -474,7 +494,8 @@ impl Rustgram {
 
     /// Ctrl+V while nothing has the focus pastes where a letter would go.
     fn key_paste_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let nowhere = !self.root_focus.is_focused(window) || self.key_has_menu() || self.keys_covered(cx);
+        let busy = self.recordings.current.is_some() || menu_shown(window, cx) || self.keys_covered(cx);
+        let nowhere = !self.root_focus.is_focused(window) || busy;
         let field = match self.selected {
             _ if nowhere => None,
             None if self.layout.collapsed && !is_single(window) => None,
@@ -518,11 +539,16 @@ impl Rustgram {
         if writing && let Some(field) = window.focused(cx) {
             let _ = field.tab_stop(true);
         }
+        // The keys stay among the rows of the settings: what lies under them
+        // has stops too. A page for signing in has the window to itself.
+        // ponytail: a row that the arrows come to outside of what is seen is
+        // not scrolled to; GPUI does not tell where the focus is drawn.
+        let page = self.settings.is_some().then(|| page_focus(cx));
         for _ in 0..i32::abs(steps) {
-            if steps > 0 {
-                window.focus_next(cx);
-            } else {
-                window.focus_prev(cx);
+            match &page {
+                Some(page) => step_focus(steps > 0, page, window, cx),
+                None if steps > 0 => window.focus_next(cx),
+                None => window.focus_prev(cx),
             }
         }
         cx.notify();

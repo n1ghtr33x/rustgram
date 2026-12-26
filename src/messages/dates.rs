@@ -78,7 +78,6 @@ impl Rustgram {
         self.ask(Dialog::Dates { year, month, day, pick: None }, window, cx);
     }
 
-    /// The date of the message at the top of what is visible.
     /// The arrows and the keys for pages turn the months, and Home and End go
     /// to the first and to the last one: CalendarBox::keyPressEvent.
     pub fn dates_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
@@ -97,6 +96,7 @@ impl Rustgram {
         true
     }
 
+    /// The date of the message at the top of what is visible.
     pub fn date_in_view(&self) -> i64 {
         let top = self.list.logical_scroll_top().item_ix;
         let dates = self.rows.iter().enumerate().filter_map(|(at, row)| match row {
