@@ -13,7 +13,7 @@ use std::{
     time::SystemTime,
 };
 
-/// Dark enough for white text on them
+/// Dark enough for the night; a theme of the day shows them as light as these are dark.
 const GRADIENTS: [(u32, u32); 5] = [
     (0x4a2f26, 0x1f1b1a),
     (0x24402f, 0x161d1a),
@@ -21,7 +21,7 @@ const GRADIENTS: [(u32, u32); 5] = [
     (0x43294a, 0x1d1820),
     (0x4a4024, 0x1e1c17),
 ];
-/// How much darker a picture becomes, so that the messages stand out
+/// How much darker a picture becomes at night, so that the messages stand out
 const SHADE: f32 = 0.35;
 /// The longest side of a stored picture
 const SIDE: u32 = 2560;
@@ -52,9 +52,13 @@ impl Backdrop {
     }
 }
 
-fn gradient(el: Div, n: usize) -> Div {
+fn gradient(el: Div, n: usize, dark: bool) -> Div {
     let (from, to) = GRADIENTS[n.min(GRADIENTS.len() - 1)];
-    let stop = |color: u32, at: f32| linear_color_stop(Hsla::from(rgb(color)), at);
+    let stop = |color: u32, at: f32| {
+        let color = Hsla::from(rgb(color));
+        let color = if dark { color } else { Hsla { l: 1. - color.l * 1.4, ..color } };
+        linear_color_stop(color, at)
+    };
     el.bg(linear_gradient(150., stop(from, 0.), stop(to, 1.)))
 }
 
@@ -62,10 +66,12 @@ fn gradient(el: Div, n: usize) -> Div {
 pub fn layer(layout: &Layout) -> Option<Div> {
     let base = div().absolute().inset_0().overflow_hidden();
     Some(match layout.backdrop.as_ref()? {
-        Backdrop::Gradient(n) => gradient(base, *n),
+        Backdrop::Gradient(n) => gradient(base, *n, layout.themes.dark),
         Backdrop::Picture(name) => base
             .child(img(layout.folder().join(name)).size_full().object_fit(ObjectFit::Cover))
-            .child(div().absolute().inset_0().bg(gpui::black().opacity(SHADE))),
+            .when(layout.themes.dark, |el| {
+                el.child(div().absolute().inset_0().bg(gpui::black().opacity(SHADE)))
+            }),
     })
 }
 
@@ -137,7 +143,7 @@ impl Rustgram {
         for n in 0..GRADIENTS.len() {
             let this_one = Backdrop::Gradient(n);
             let on = now == Some(&this_one);
-            let fill = gradient(div().absolute().inset_0().rounded(px(6.)), n);
+            let fill = gradient(div().absolute().inset_0().rounded(px(6.)), n, self.layout.themes.dark);
             row = row.child(tile(n + 1, on).child(fill).on_click(cx.listener(
                 move |this, _, _, cx| this.set_backdrop(Some(this_one.clone()), cx),
             )));

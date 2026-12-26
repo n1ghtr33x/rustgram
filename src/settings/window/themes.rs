@@ -1,0 +1,150 @@
+//! The themes: their tiles in the settings of chats, the night mode of the main
+//! menu, and the automatic night mode that follows Windows.
+
+use super::*;
+use crate::{
+    kit::boxes::Dialog,
+    kit::lang::t,
+    kit::theme::{Theme, Themes, c},
+    ui::Rustgram,
+};
+use gpui::{AnimationExt, Context, Div, Hsla, Stateful, Window, div, px, rgb};
+
+/// defaultRadio as CloudListCheck paints it over a tile: a ring of 20 with a
+/// dot of 10, settingsThemeRadioBottom above the lower edge.
+fn tile_radio(theme: Theme, color: Hsla, on: bool) -> Div {
+    let ring = color.opacity(if on { 1. } else { 192. / 255. });
+    let dot = div().rounded_full().bg(color).with_spring(
+        format!("theme-radio-{}", theme.name()),
+        crate::kit::anim::spring(on),
+        |el, p| el.size(px(10. * p.0.clamp(0., 1.))),
+    );
+    div().absolute().left_0().right_0().bottom(px(13.)).flex().justify_center().child(
+        div()
+            .size(px(20.))
+            .rounded_full()
+            .border_2()
+            .border_color(ring)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(dot),
+    )
+}
+
+impl Rustgram {
+    /// SetupDefaultThemes: a tile of settingsTheme for every theme, spread over the row.
+    pub fn theme_tiles(&self, cx: &mut Context<Self>) -> Div {
+        let now = self.layout.themes.theme();
+        let tile = |theme: Theme| -> Stateful<Div> {
+            let on = theme == now;
+            let name = match theme {
+                Theme::Classic => t("lng_settings_theme_classic"),
+                Theme::Day => t("lng_settings_theme_day"),
+                Theme::Tinted => t("lng_settings_theme_tinted"),
+                Theme::Night => t("lng_settings_theme_night"),
+                Theme::Claude => t("own_theme_claude"),
+            };
+            let [back, sent, received, radio] = theme.preview().map(|color| Hsla::from(rgb(color)));
+            // settingsThemeBubbleSize, settingsThemeBubbleRadius
+            let bubble = |color: Hsla| div().absolute().w(px(40.)).h(px(14.)).rounded(px(2.)).bg(color);
+            div()
+                .id(theme.name())
+                .flex_1()
+                .min_w_0()
+                .max_w(px(80.)) // settingsThemePreviewSize
+                .flex()
+                .flex_col()
+                .items_center()
+                .cursor_pointer()
+                .child(
+                    div()
+                        .relative()
+                        .w_full()
+                        .h(px(92.))
+                        .rounded(px(6.)) // roundRadiusLarge
+                        .bg(back)
+                        // settingsThemeBubblePosition, settingsThemeBubbleSkip
+                        .child(bubble(received).left(px(6.)).top(px(8.)))
+                        .child(bubble(sent).right(px(6.)).top(px(28.)))
+                        .child(tile_radio(theme, radio, on)),
+                )
+                .child(
+                    // textPosition is 99 below the top of the tile.
+                    div()
+                        .mt(px(7.))
+                        .max_w_full()
+                        .truncate()
+                        .text_color(c(if on { "windowActiveTextFg" } else { "windowSubTextFg" }))
+                        .child(name),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| this.theme_choose(theme, window, cx)))
+        };
+        // settingsThemesTopSkip, the sides of settingsButtonNoIcon, settingsThemeMinSkip
+        div()
+            .flex_none()
+            .px(px(22.))
+            .pt(px(10.))
+            .pb(px(8.))
+            .flex()
+            .justify_between()
+            .gap(px(4.))
+            .children(Theme::ALL.map(tile))
+    }
+
+    /// The row under the tiles: whether Windows turns the night mode on and off.
+    pub fn theme_auto_row(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let value = match self.layout.themes.auto {
+            true => t("lng_settings_auto_night_mode_on"),
+            false => t("lng_settings_auto_night_mode_off"),
+        };
+        row("auto-night", t("lng_settings_auto_night_mode"), value.into()).on_click(cx.listener(
+            |this, _, _, cx| {
+                this.theme_change(
+                    |themes| {
+                        themes.auto = !themes.auto;
+                        themes.follow_system();
+                    },
+                    cx,
+                )
+            },
+        ))
+    }
+
+    /// Notifications have windows of their own, which change with the main one.
+    fn theme_change(&mut self, change: impl FnOnce(&mut Themes), cx: &mut Context<Self>) {
+        self.change_layout(|layout| change(&mut layout.themes), cx);
+        cx.refresh_windows();
+    }
+
+    /// Whether the user may turn day into night: not while Windows does that,
+    /// nightModeChangeAllowed. Otherwise says what stands in the way.
+    fn theme_may_turn(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.layout.themes.auto {
+            self.drawer = false;
+            self.ask(Dialog::Notice(t("lng_settings_auto_night_warning").into()), window, cx);
+        }
+        !self.layout.themes.auto
+    }
+
+    /// A tile: the theme takes its place in the day or in the night.
+    fn theme_choose(&mut self, theme: Theme, window: &mut Window, cx: &mut Context<Self>) {
+        if theme.is_dark() == self.layout.themes.dark || self.theme_may_turn(window, cx) {
+            self.theme_change(|themes| themes.choose(theme), cx);
+        }
+    }
+
+    /// «Night Mode» of the main menu
+    pub fn theme_toggle_night(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.theme_may_turn(window, cx) {
+            self.theme_change(|themes| themes.dark = !themes.dark, cx);
+        }
+    }
+
+    /// Windows has become dark or light.
+    pub fn theme_follow_system(&mut self, cx: &mut Context<Self>) {
+        if self.layout.themes.auto {
+            self.theme_change(Themes::follow_system, cx);
+        }
+    }
+}

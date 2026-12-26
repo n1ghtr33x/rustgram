@@ -196,7 +196,9 @@ impl Rustgram {
     }
 
     pub fn own_bubble(&self, chat: i64) -> Option<Hsla> {
-        self.look_of(chat)?.bubble
+        let bubble = self.look_of(chat)?.bubble?;
+        // By day the words are dark, so the colour is as light as it was dark.
+        Some(if self.layout.themes.dark { bubble } else { Hsla { l: 1. - bubble.l / 2., ..bubble } })
     }
 
     pub fn may_look(&self, id: i64) -> bool {

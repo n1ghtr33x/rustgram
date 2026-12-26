@@ -21,6 +21,7 @@ mod notifications;
 mod privacy;
 mod rows;
 mod storage;
+mod themes;
 
 pub use account_page::*;
 pub use rows::*;

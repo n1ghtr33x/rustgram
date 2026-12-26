@@ -756,8 +756,8 @@ impl Rustgram {
                 .min_w_0()
                 .min_h(px(42.))
                 .rounded(px(21.)) // storiesComposeRadius
-                .bg(c("historyComposeAreaBg"))
-                .text_color(c("historyComposeAreaFg"))
+                .bg(c("groupCallMembersBg"))
+                .text_color(c("groupCallMembersFg"))
                 .px(px(18.))
                 .py(px(12.))
                 .child(div().max_h(px(90.)).overflow_hidden().child(input))
@@ -829,7 +829,7 @@ impl Rustgram {
                                     .flex_none()
                                     .size(px(42.))
                                     .rounded(px(21.))
-                                    .bg(c("historyComposeAreaBg"))
+                                    .bg(c("groupCallMembersBg"))
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -837,7 +837,7 @@ impl Rustgram {
                                     .child(if liked {
                                         icon("chat_input_liked", c("attentionButtonFg"), scale)
                                     } else {
-                                        icon("chat_input_like", c("historyComposeIconFg"), scale)
+                                        icon("chat_input_like", c("groupCallMemberInactiveIcon"), scale)
                                     })
                                     .on_click(cx.listener(|this, _, _, cx| this.like_story(cx))),
                             ),

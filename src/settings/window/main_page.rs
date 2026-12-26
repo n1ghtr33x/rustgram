@@ -5,9 +5,10 @@ use crate::{
     kit::boxes::Dialog,
     kit::emoji,
     kit::icons::icon,
+    kit::lang::t,
     app::layout::is_single,
     telegram::model::{self, plural},
-    kit::theme::{Theme, c},
+    kit::theme::c,
     ui::{Rustgram, avatar},
 };
 use gpui::{
@@ -216,6 +217,7 @@ impl Rustgram {
 
     pub fn chats_page(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let backdrop = self.backdrop_row(cx);
+        let (tiles, auto_night) = (self.theme_tiles(cx), self.theme_auto_row(cx));
         let layout = &self.layout;
         let size = layout.text_size();
         let step = |id: &'static str, label: &'static str, to: u32| {
@@ -251,24 +253,27 @@ impl Rustgram {
             .child(step("text-larger", "+", size + 1).on_click(cx.listener(move |this, _, _, cx| {
                 this.set_text_size(size + 1, cx)
             })));
-        let sample = div().flex_none().px(px(22.)).pt(px(8.)).pb(px(14.)).flex().child(
-            div()
-                .px(px(11.))
-                .py(px(8.))
-                .rounded(px(12.))
-                .bg(c("msgInBg"))
-                .text_color(c("historyTextInFg"))
-                .text_size(px(size as f32))
-                .line_height(px(crate::messages::rich::line_height()))
-                .child("Так будут выглядеть сообщения"),
-        );
-        let theme = |id: &'static str, label, to: Theme| {
-            choice(id, label, layout.theme == to)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.change_layout(|layout| layout.theme = to, cx)
-                }))
-                .into_any_element()
-        };
+        // What is behind the messages: a white message is not seen on a white page.
+        let sample = div()
+            .flex_none()
+            .mx(px(22.))
+            .mt(px(8.))
+            .mb(px(14.))
+            .p(px(10.))
+            .rounded(px(8.))
+            .bg(c("chatBg"))
+            .flex()
+            .child(
+                div()
+                    .px(px(11.))
+                    .py(px(8.))
+                    .rounded(px(12.))
+                    .bg(c("msgInBg"))
+                    .text_color(c("historyTextInFg"))
+                    .text_size(px(size as f32))
+                    .line_height(px(crate::messages::rich::line_height()))
+                    .child("Так будут выглядеть сообщения"),
+            );
         let double = |id: &'static str, label, quick: bool| {
             choice(id, label, layout.quick == quick)
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -288,9 +293,9 @@ impl Rustgram {
                 .into_any_element()
         };
         vec![
-            head("Тема").into_any_element(),
-            theme("theme-claude", "Тёплая, как у Claude", Theme::Claude),
-            theme("theme-night", "Синяя ночная, как в Telegram", Theme::Night),
+            head(t("lng_settings_themes")).into_any_element(),
+            tiles.into_any_element(),
+            auto_night.into_any_element(),
             gap().into_any_element(),
             head("Фон чатов").into_any_element(),
             backdrop.into_any_element(),

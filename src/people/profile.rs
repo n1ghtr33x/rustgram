@@ -373,6 +373,8 @@ impl Rustgram {
         let tint = crate::people::tints::behind(badge_of);
         let tinted = tint.is_some();
         let button_bg = if tinted { gpui::black().opacity(0.22) } else { c("windowBg") };
+        // A chosen colour is dark in every theme.
+        let fg = c(if tinted { "windowFgActive" } else { "windowBoldFg" });
         let action = |id: &'static str, name: &'static str, label: &'static str| {
             div()
                 .id(id)
@@ -393,14 +395,14 @@ impl Rustgram {
                         .h(px(24.))
                         .flex()
                         .items_center()
-                        .child(icon(name, c("windowBoldFg"), scale)),
+                        .child(icon(name, fg, scale)),
                 )
                 .child(
                     div()
                         .text_size(px(11.))
                         .line_height(px(15.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(c("windowBoldFg"))
+                        .text_color(fg)
                         .child(label),
                 )
         };
@@ -440,7 +442,7 @@ impl Rustgram {
                     .text_size(px(14.))
                     .line_height(px(20.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(c("windowBoldFg"))
+                    .text_color(fg)
                     .child(div().min_w_0().truncate().child(emoji::text(&name)))
                     .children(self.badge(badge_of, false, scale)),
             )
@@ -448,7 +450,7 @@ impl Rustgram {
                 centred()
                     .mt(px(1.))
                     .text_color(match (tinted, online) {
-                        (true, _) => c("windowBoldFg").opacity(0.75),
+                        (true, _) => fg.opacity(0.75),
                         (_, true) => c("windowActiveTextFg"),
                         _ => c("windowSubTextFg"),
                     })
@@ -1240,6 +1242,19 @@ impl Rustgram {
                                         this.open_settings(window, cx)
                                     }),
                                 ),
+                            )
+                            .child(
+                                // itemToggleShift leaves 17 to the right of the switch.
+                                item("menu-night", "menu_night_mode", crate::kit::lang::t("lng_menu_night_mode"))
+                                    .child(
+                                        crate::settings::window::switch("menu-night-switch", self.layout.themes.dark)
+                                            .absolute()
+                                            .right(px(17.))
+                                            .top(px(11.)),
+                                    )
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.theme_toggle_night(window, cx)
+                                    })),
                             ),
                     ),
             )
