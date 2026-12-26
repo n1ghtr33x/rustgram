@@ -87,6 +87,8 @@ fn table() -> Vec<Row> {
         row("ctrl-enter", field, input::Send),
         row("shift-enter", field, input::Newline),
     ];
+    // For the time being: the keys that the field has added itself.
+    table.extend(input::keys().into_iter().map(|(keys, action)| (keys, field, action)));
     table.extend(KEYS.iter().map(|(keys, command)| row(keys, None, Key(*command))));
     table
 }
