@@ -486,14 +486,14 @@ impl Rustgram {
                     ))
                         .child(
                             div()
+                                .id("composer-field")
                                 .flex_1()
                                 .min_w_0()
                                 .my(px(14.))
                                 .max_h(px(224.)) // historyComposeFieldMaxHeight
-                                .flex()
-                                .flex_col()
-                                .justify_end()
-                                .overflow_hidden()
+                                // A taller text is scrolled, and the field keeps its cursor in sight.
+                                .overflow_y_scroll()
+                                .track_scroll(self.composer.read(cx).scroll())
                                 .text_color(c("historyComposeAreaFg"))
                                 // The suggestions get these keys before the field.
                                 .capture_action(cx.listener(|this, _: &input::Up, _, cx| {
