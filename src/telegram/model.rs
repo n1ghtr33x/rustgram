@@ -551,6 +551,24 @@ pub struct Chat {
     /// The theme and the wallpaper of this chat alone
     pub look: String,
     pub wall: Option<crate::chats::wall::Wall>,
+    /// A bot, and whether it has an app of its own to open
+    pub bot: bool,
+    pub main_app: bool,
+    /// Whether somebody is in its call now
+    pub calling: bool,
+    /// Whether the user pays stars to be in the channel
+    pub subscribed: bool,
+    /// Why Telegram has put it above the other chats
+    pub promo: Option<Promo>,
+}
+
+/// A chat that stands on top without the user having put it there
+#[derive(Clone, Debug, PartialEq)]
+pub enum Promo {
+    /// The channel of those who run the proxy
+    Proxy,
+    /// An announcement, with its words
+    News(String),
 }
 
 impl Chat {
@@ -596,6 +614,11 @@ impl Chat {
             keyboard_message: 0,
             look: String::new(),
             wall: None,
+            bot: false,
+            main_app: false,
+            calling: false,
+            subscribed: false,
+            promo: None,
         }
     }
 
@@ -870,6 +893,7 @@ fn mark(message: &mut Message, part: &str, kind: Kind) {
 }
 
 fn demo_bot(bot: &mut Chat) {
+    bot.bot = true;
     bot.status = "бот".into();
     bot.app = Some(("Карта".into(), crate::bots::webapp::DEMO.into()));
     bot.commands = [("start", "Начать сначала"), ("weather", "Погода сейчас"), ("help", "Что умеет бот")]
@@ -1287,6 +1311,7 @@ pub fn demo() -> Vec<Chat> {
     }
     // Only its post leads there.
     chats.push(comments);
+    chats.extend(crate::chats::rows::demo());
     for chat in &mut chats {
         chat.loaded = true;
         chat.start = 0;

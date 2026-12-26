@@ -71,6 +71,11 @@ impl Rustgram {
                 },
             )));
         };
+        // An announcement that Telegram has put on top can be sent away.
+        if matches!(chat.promo, Some(crate::telegram::model::Promo::News(_))) {
+            let words = crate::kit::lang::t("lng_context_hide_psa");
+            add("chat-hide-news", "menu_remove", words, |this, id, cx| this.hide_news_chat(id, cx));
+        }
         let archived = chat.lists.contains_key(&ARCHIVE);
         if archived {
             add("chat-archive", "menu_unarchive", "Вернуть из архива", |this, id, cx| {

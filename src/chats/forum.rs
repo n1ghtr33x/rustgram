@@ -225,6 +225,93 @@ fn topic_icon(
     )
 }
 
+/// What the row of a forum in the list of chats shows of its topics
+#[derive(Default)]
+pub struct RowTopics {
+    /// The names with their pictures, the newest first
+    pub titles: Vec<Div>,
+    /// The topic of the last message, when something in it is unread: a click
+    /// on it and on the message opens it at once.
+    pub jump: Option<i32>,
+}
+
+/// TopicsView::prepare: the topics that were written in last, with the one
+/// of the last message in front. That one can be jumped to while something
+/// in it is unread.
+fn recent_topics(known: &[Topic], front: Option<i32>) -> (Vec<&Topic>, Option<i32>) {
+    let mut recent: Vec<&Topic> = known.iter().filter(|topic| !topic.hidden).collect();
+    recent.sort_by_key(|topic| Reverse(topic.last.as_ref().map_or(0, |last| last.date)));
+    let front = front.and_then(|id| recent.iter().position(|topic| topic.id == id));
+    if let Some(at) = front {
+        recent[..=at].rotate_right(1);
+    }
+    let jump = front.map(|_| recent[0]).filter(|topic| topic.unread > 0).map(|topic| topic.id);
+    (recent, jump)
+}
+
+impl Rustgram {
+    /// The names of the last topics of a forum for its row.
+    pub fn forum_row_topics(&self, chat: &Chat, active: bool, scale: f32) -> RowTopics {
+        let known = self.forums.topics.get(&chat.id).map(Vec::as_slice).unwrap_or_default();
+        let front = chat.last.as_ref().map(|last| (last.thread as i32).max(GENERAL));
+        let (recent, jump) = recent_topics(known, front);
+        let titles = recent.iter().take(6).map(|topic| {
+            let own = crate::ui::custom_picture(
+                topic.emoji,
+                21.,
+                scale,
+                &self.custom,
+                &self.files,
+                &self.motions,
+            );
+            // dialogsTextPaletteArchive: unread ones are bold links. Their colour
+            // is dialogsArchiveFg, which the themes here leave to dialogsNameFg.
+            let color = match (active, topic.unread > 0) {
+                (true, _) => "dialogsTextFgActive",
+                (false, true) => "dialogsNameFg",
+                (false, false) => "dialogsTextFg",
+            };
+            div()
+                .flex_none()
+                .flex()
+                .gap(px(3.))
+                .whitespace_nowrap()
+                .text_color(c(color))
+                .when(topic.unread > 0, |el| el.font_weight(FontWeight::SEMIBOLD))
+                .child(topic_icon(topic, own, &self.custom, active))
+                .child(div().pt(px(1.)).child(emoji::text(&topic.name)))
+        });
+        RowTopics { titles: titles.collect(), jump }
+    }
+
+    /// Asks for the first topics of the forums in the open folder, so that
+    /// their rows can name them. Called with every frame.
+    pub fn forum_rows_preload(&mut self, cx: &mut Context<Self>) {
+        let Some(client) = self.client() else { return };
+        let folder = self.folder;
+        let unknown = |chat: &&Chat| {
+            chat.forum && chat.lists.contains_key(&folder) && !self.forums.topics.contains_key(&chat.id)
+        };
+        let new: Vec<i64> = self.chats.iter().filter(unknown).map(|chat| chat.id).collect();
+        for chat in new {
+            // An empty list says that they were asked for.
+            self.forums.topics.entry(chat).or_default();
+            cx.spawn(async move |this, cx| {
+                let page = functions::get_forum_topics(chat, String::new(), 0, 0, 0, 20, client);
+                if let Ok(enums::ForumTopics::ForumTopics(page)) = page.await {
+                    let _ = this.update(cx, |this, cx| {
+                        for topic in page.topics {
+                            this.put_topic(topic, cx);
+                        }
+                        cx.notify();
+                    });
+                }
+            })
+            .detach();
+        }
+    }
+}
+
 impl Rustgram {
     /// The open topic, if one is open.
     pub fn open_topic_info(&self) -> Option<&Topic> {
@@ -957,6 +1044,24 @@ impl Rustgram {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_row_names_the_topic_of_the_last_message_first() {
+        let topic = |id, date, unread| {
+            let last = Some(Message { date, ..Message::default() });
+            Topic { id, unread, last, ..Topic::default() }
+        };
+        let known = [topic(1, 10, 0), topic(2, 30, 2), topic(3, 20, 0), Topic { hidden: true, ..topic(4, 40, 1) }];
+        let ids = |front| {
+            let (recent, jump) = recent_topics(&known, front);
+            (recent.iter().map(|topic| topic.id).collect::<Vec<_>>(), jump)
+        };
+        assert_eq!(ids(None), (vec![2, 3, 1], None));
+        // Nothing is unread in the third one, so there is nowhere to jump.
+        assert_eq!(ids(Some(3)), (vec![3, 2, 1], None));
+        assert_eq!(ids(Some(2)), (vec![2, 3, 1], Some(2)));
+        assert_eq!(ids(Some(4)), (vec![2, 3, 1], None));
+    }
 
     #[test]
     fn topics_keep_their_order() {

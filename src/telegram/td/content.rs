@@ -715,6 +715,13 @@ pub fn apply_position(chat: &mut Chat, position: &types::ChatPosition) {
         ChatList::Folder(folder) => folder.chat_folder_id,
     };
     chat.place(folder, position.order, position.is_pinned);
+    if folder == ALL {
+        use tdlib_rs::enums::ChatSource;
+        chat.promo = position.source.as_ref().map(|source| match source {
+            ChatSource::MtprotoProxy => crate::telegram::model::Promo::Proxy,
+            ChatSource::PublicServiceAnnouncement(news) => crate::telegram::model::Promo::News(news.text.clone()),
+        });
+    }
 }
 
 pub fn members(count: i32, channel: bool) -> String {

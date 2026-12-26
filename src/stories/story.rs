@@ -448,6 +448,65 @@ impl Rustgram {
             .child(avatar(chat, &title, photo.as_ref(), size - 8.))
     }
 
+    /// dialogsStories: up to three small photos at the end of the search field
+    /// (kSmallThumbsShown), and how much room they take. New stories have a
+    /// ring, the others are pale. A click shows the stories large.
+    pub fn story_strip_small(
+        &self,
+        back: gpui::Hsla,
+        cx: &mut Context<Self>,
+    ) -> Option<(Stateful<Div>, f32)> {
+        let count = self.stories.len().min(3);
+        if count == 0 {
+            return None;
+        }
+        // left, photoLeft, photo and shift
+        let width = 2. * (4. + 4.) + 21. + (count - 1) as f32 * 16.;
+        let photos = self.stories.iter().take(count).enumerate().map(|(at, stories)| {
+            let id = stories.chat;
+            let (title, photo) = self
+                .chat(id)
+                .map(|chat| (chat.title.clone(), chat.photo.clone()))
+                .unwrap_or_default();
+            let unread = stories.unread();
+            // The ground shows between the photo, its ring and the next photo.
+            div()
+                .absolute()
+                .left(px(8. + at as f32 * 16. - 4.5))
+                .top(px(4. - 4.5))
+                .size(px(30.))
+                .rounded_full()
+                .bg(back)
+                .p(px(1.5))
+                .child(
+                    div()
+                        .size_full()
+                        .rounded_full()
+                        .when(unread, |el| el.border(px(1.5)).border_color(c("windowBgActive"))) // lineTwice
+                        .p(px(if unread { 1.5 } else { 3. }))
+                        .child(avatar(id, &title, photo.as_ref(), 21.).when(!unread, |el| el.opacity(0.6))),
+                )
+        });
+        // The first one lies on top.
+        let mut photos: Vec<Div> = photos.collect();
+        photos.reverse();
+        let strip = div()
+            .id("stories-small")
+            .absolute()
+            .right(px(-2.))
+            .top(px(1.)) // in the middle of the field, inside its line
+            .w(px(width))
+            .h(px(29.))
+            .cursor_pointer()
+            .children(photos)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.recent.list.stories_open = true;
+                this.recent.list.scroll.set_offset(gpui::point(px(0.), px(0.)));
+                cx.notify();
+            }));
+        Some((strip, width))
+    }
+
     /// The strip above the chats.
     pub fn story_strip(&self, scale: f32, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         if self.stories.is_empty() {
