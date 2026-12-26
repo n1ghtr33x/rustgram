@@ -392,6 +392,8 @@ pub struct Rustgram {
     /// In whose name one can write, by group
     pub speakers: HashMap<i64, crate::groups::journal::Speakers>,
     pub recent: crate::chats::recent::Recent,
+    /// The list of chats: where it is scrolled to and what is known for its rows
+    pub chat_list: crate::chats::list::ListState,
     /// When the user may write again in groups with slow mode
     pub slow: HashMap<i64, Instant>,
     /// Groups that a channel can be discussed in
@@ -642,6 +644,7 @@ impl Rustgram {
             manage_number: 0,
             speakers: HashMap::new(),
             recent: Default::default(),
+            chat_list: Default::default(),
             slow: HashMap::new(),
             discussions: None,
             secrets: HashMap::new(),

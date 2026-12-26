@@ -150,6 +150,7 @@ emojiPanCategories: #262624;
 emojiPanHeaderFg: #a6a49b;
 emojiIconFg: #a6a49b;
 emojiIconFgActive: #d97757;
+emojiSubIconFgActive: #d97757;
 
 // Players
 mediaPlayerBg: #1f1e1d;
@@ -209,3 +210,15 @@ groupCallMenuBgOver: #3a3a37;
 groupCallMenuBgRipple: #454541;
 mediaviewMenuBgOver: #454541;
 mediaviewTextLinkFg: #e08a6d;
+// The field under a story
+groupCallMembersBg: historyComposeAreaBg;
+groupCallMembersFg: historyComposeAreaFg;
+groupCallMemberInactiveIcon: historyComposeIconFg;
+dialogsMentionIconFg: windowBgActive;
+historyPeerSavedMessagesBg: #d97757;
+historyPeerSavedMessagesBg2: #c6613f;
+dialogsRippleBg: windowBgRipple;
+filterInputActiveBg: windowBg;
+dialogsRippleBgActive: #4a4a46;
+// The switch of the night mode in the main menu
+mainMenuCoverBg: windowBgActive;

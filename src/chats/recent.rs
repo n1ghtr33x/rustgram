@@ -59,6 +59,7 @@ fn clock(left: Duration) -> String {
 impl Rustgram {
     /// Follows whether the user is in the search field. Called with every frame.
     pub fn follow_search(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.chats_follow_list(window, cx);
         // A press in the list takes the focus before the click is over.
         const LINGER: Duration = Duration::from_millis(400);
         if self.search.focus_handle(cx).is_focused(window) || self.recent.menu.is_some() {
@@ -80,6 +81,7 @@ impl Rustgram {
 
     pub fn load_recent(&mut self, cx: &mut Context<Self>) {
         let Some(client) = self.td.as_ref().map(|td| td.client) else { return };
+        self.chat_rows_load_paid(cx);
         cx.spawn(async move |this, cx| {
             let found =
                 functions::search_recently_found_chats(String::new(), MOST as i32, client).await;

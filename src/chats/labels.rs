@@ -7,11 +7,9 @@ use crate::{
     kit::theme::{self, c},
     ui::Rustgram,
 };
-use gpui::{AnyElement, Context, Div, FontWeight, Stateful, div, prelude::*, px};
+use gpui::{AnyElement, Context, Div, FontWeight, div, prelude::*, px};
 use tdlib_rs::{enums, functions, types};
 
-/// What a label adds to the height of a chat in the list
-const ROOM: f32 = 19.;
 /// The colors a folder can have
 pub const COLORS: i32 = 7;
 
@@ -129,37 +127,48 @@ fn limit_words(limits: &types::PublicPostSearchLimits) -> String {
     }
 }
 
-/// Puts labels under the words of a chat in the list.
-pub fn labelled(row: Stateful<Div>, marks: Vec<(String, i32)>, height: f32) -> Stateful<Div> {
+/// The labels of folders under the words of a chat in the list, at tagTop.
+/// As many as fit into `room` are shown, and then how many more there are.
+pub fn labels(marks: Vec<(String, i32)>, active: bool, top: f32, room: f32) -> Option<Div> {
     if marks.is_empty() {
-        return row;
+        return None;
     }
-    let marks = marks.into_iter().map(|(name, color)| {
-        let color = theme::accent_name(color as usize);
+    // ChatsFilterTag: font(10px), three spaces of room, a radius of a third
+    let width = |name: &str| name.chars().count() as f32 * 6.5 + 8.;
+    let label = |name: String, color: gpui::Hsla| {
+        let (bg, fg) = match active {
+            true => (c("dialogsTextFgActive"), c("dialogsBgActive")),
+            false => (color.opacity(0.15), color),
+        };
         div()
             .flex_none()
-            .max_w(px(120.))
-            .truncate()
-            .px(px(5.))
-            .rounded(px(4.))
-            .bg(color.opacity(0.15))
-            .text_color(color)
+            .h(px(14.))
+            .px(px(4.))
+            .rounded(px(14. / 3.))
+            .bg(bg)
+            .text_color(fg)
             .text_size(px(10.))
-            .line_height(px(15.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(emoji::text(&name.to_uppercase()))
-    });
-    row.h(px(height + ROOM)).child(
-        div()
-            .absolute()
-            .left(px(68.))
-            .right(px(10.))
-            .top(px(height - 5.))
-            .flex()
-            .gap(px(4.))
-            .overflow_hidden()
-            .children(marks),
-    )
+            .line_height(px(14.))
+            .whitespace_nowrap()
+            .child(emoji::text(&name))
+    };
+    let total = marks.len();
+    let mut left = room - 5.; // dialogsUnreadPadding
+    let mut shown = Vec::new();
+    for (name, color) in marks {
+        let name = name.to_uppercase();
+        // dialogRowFilterTagSkip
+        left -= width(&name) + 4.;
+        if left < 0. {
+            break;
+        }
+        shown.push(label(name, theme::accent_name(color as usize)));
+    }
+    if shown.len() < total {
+        // colorIndexBlue
+        shown.push(label(format!("+{}", total - shown.len()), theme::accent_name(4)));
+    }
+    Some(div().absolute().left(px(68.)).top(px(top)).flex().gap(px(4.)).children(shown))
 }
 
 #[cfg(test)]

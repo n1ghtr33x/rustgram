@@ -12,7 +12,12 @@ use gpui::{
 
 /// infoProfileToggle
 pub fn switch(id: impl Into<SharedString>, on: bool) -> Div {
-    let track = if on { "windowBgActive" } else { "checkboxFg" };
+    switch_of(id, on, "windowBgActive", "checkboxFg")
+}
+
+/// A switch with the colours of its place: toggledFg and untoggledFg of a Toggle
+pub fn switch_of(id: impl Into<SharedString>, on: bool, toggled: &str, untoggled: &str) -> Div {
+    let track = if on { toggled } else { untoggled };
     div().flex_none().relative().w(px(34.)).h(px(18.)).rounded_full().bg(c(track)).child(
         div()
             .absolute()

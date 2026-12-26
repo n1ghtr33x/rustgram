@@ -130,7 +130,7 @@
 | Команда «Toggle link preview» (без сочетания) | Включить или убрать превью ссылки | поле ввода | history/history_widget.cpp:2939-2953 | — | нет | — | команда | S |
 | Команда «Record Round Message» (без сочетания) | Запись кружка | чат | history/history_widget.cpp:2965-2979 | — | нет | — | команда | S |
 | Команда «Recent Actions» (без сочетания) | Журнал действий группы | чат, админ | history/history_widget.cpp:2981-2987 | — | нет | — | команда; журнал есть (groups/journal.rs) | S |
-| Команды «Apply AI style», «Open article editor» (без сочетаний) | ИИ-правка текста, редактор статей | поле ввода | history/history_widget.cpp:2926-2938 | — | нет | — | нет самих функций | L |
+| Команды «Apply AI style», «Open article editor» (без сочетаний) | ИИ-правка текста, редактор статей | поле ввода | history/history_widget.cpp:2926-2938 | — | невозможно | — | нет в TDLib 1.8.61: самих функций нет (ИИ-правка текста и редактор «Статья», см. таблицу 02); эталон: history/history_widget.cpp:2926-2938 | – |
 | 1…9 | Нажать кнопку бота под последним сообщением | пустое поле, опция fast buttons | history/history_widget.cpp:4304-4330 | — | нет | — | экспериментальная опция эталона | S |
 | Enter | Запустить поиск сразу | поле поиска по чату | history/view/controls/history_view_compose_search.cpp:419-421 | ui/mod.rs:481; search/finder.rs:280-293 | частично | работает (не буква) | в Rustgram Enter листает к более старому результату, поиск идёт по мере ввода | S |
 | F3, Shift+F3 | Следующий и предыдущий результат | поиск по чату | history/view/controls/history_view_compose_search.cpp:791-800 | — | нет | — | переход только кнопками (search/finder.rs:355-361) | S |

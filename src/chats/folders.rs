@@ -5,6 +5,7 @@ use crate::{
     kit::emoji,
     kit::icons::icon,
     kit::input::{InputEvent, TextInput},
+    kit::lang::t,
     telegram::model::{ALL, ARCHIVE, Chat, ChatKind, Folder, folder_icon, plural},
     kit::theme::c,
     ui::{Rustgram, avatar, menu_item, popup},
@@ -182,11 +183,15 @@ impl Rustgram {
             }
         }
         if self.unread_in(id).0 > 0 {
-            items.push(menu_item("folder-read", "menu_read", "Прочитать всё", scale).on_click(
+            // AddChatListAction names it by what is read.
+            let words = match id {
+                ALL => t("lng_context_mark_read_all"),
+                _ => t("lng_context_mark_read"),
+            };
+            items.push(menu_item("folder-read", "menu_read", words, scale).on_click(
                 cx.listener(move |this, _, window, cx| {
                     this.folder_menu = None;
-                    let sure = crate::groups::manage::Sure::ReadAll { folder: id };
-                    this.ask(Dialog::Sure(sure), window, cx);
+                    this.ask_read_all(id, window, cx);
                 }),
             ));
         }

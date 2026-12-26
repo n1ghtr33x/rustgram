@@ -158,7 +158,7 @@
 | В окошке: аватар, чат, автор в группе, текст, эмодзи | window/notifications_manager_default.cpp:913 | app/notify.rs:719 | есть | – | – | вид |
 | Какому аккаунту пришло, если аккаунтов несколько | window/notifications_manager.cpp:1464 | app/notify.rs:578; app/notify.rs:774 | есть | – | – | повседневное |
 | Альбом и пачка пересланных одним уведомлением | window/notifications_manager.cpp:860; window/notifications_manager_default.cpp:1008 | app/notify.rs:516 | нет | Каждое сообщение отдельным окошком | S | повседневное |
-| Уведомления о реакциях на мои сообщения и голосах в опросах | window/notifications_manager.cpp:1334; window/notifications_manager.cpp:1416 | app/notify.rs:517 | нет | Показываются только новые сообщения | M | повседневное |
+| Уведомления о реакциях на мои сообщения и голосах в опросах | window/notifications_manager.cpp:1334; window/notifications_manager.cpp:1416 | app/notify.rs:517 | нет | Показываются только новые сообщения. Невозможная часть (нет в TDLib 1.8.61): голоса в опросах: updatePollAnswer только для ботов (api.tl:10210), в NotificationType голосов нет (api.tl:7979-7993); эталон: window/notifications_manager.cpp:1416 | M | повседневное |
 | Под код-паролем не видно ни чата, ни текста | window/notifications_manager.cpp:1289 | app/notify.rs:556 | есть | – | – | повседневное |
 | Код входа в уведомлении скрыт | window/notifications_manager.cpp:1305 | app/notify.rs:546 | нет | Текст показывается как есть | S | редкое |
 | Звук уведомления | window/notifications_manager.cpp:1273; window/notifications_manager.cpp:945 | app/notify.rs:572; app/notify.rs:215 | есть | – | – | повседневное |
@@ -183,7 +183,7 @@
 | Звук для каждого вида чатов, свой загруженный звук | settings/sections/settings_notifications_type.cpp:521; boxes/ringtones_box.cpp:117; boxes/ringtones_box.cpp:286 | settings/window/notifications.rs:141; settings/tunes.rs:92; settings/tunes.rs:175 | есть | – | – | повседневное |
 | Удалить загруженный звук | boxes/ringtones_box.cpp:199 | – | нет | Нельзя убрать звук из сохранённых | S | редкое |
 | Исключения: список, убрать одно, сбросить все | settings/sections/settings_notifications_type.cpp:351; settings/sections/settings_notifications_type.cpp:631 | media/downloads.rs:366; media/downloads.rs:348 | частично | Один общий список вместо трёх по видам чатов; нет «Добавить исключение» | S | повседневное |
-| Реакции: от кого уведомлять | settings/sections/settings_notifications_reactions.cpp:141 | settings/window/notifications.rs:158 | частично | Нет «голоса в опросах» и «показывать имя» | S | редкое |
+| Реакции: от кого уведомлять | settings/sections/settings_notifications_reactions.cpp:141 | settings/window/notifications.rs:158 | частично | Нет «голоса в опросах» и «показывать имя». Невозможная часть (нет в TDLib 1.8.61): пункт «голоса в опросах»: такого поля нет в reactionNotificationSettings (api.tl:3054) | S | редкое |
 | События: «контакт появился в Telegram», «закреплённые сообщения» | settings/sections/settings_notifications.cpp:1248; settings/sections/settings_notifications.cpp:1265 | – | нет | Нет переключателей | S | редкое |
 | Счётчик: считать и заглушённые чаты; считать сообщения, а не чаты | settings/sections/settings_notifications.cpp:1330; settings/sections/settings_notifications.cpp:1347 | app/tray.rs:402 | нет | Всегда число незаглушённых чатов | S | редкое |
 | Заглушить чат на время или навсегда | menu/menu_mute.cpp:355; menu/menu_mute.cpp:102 | messages/later.rs:412; chats/chat_menu.rs:118 | есть | – | – | повседневное |
@@ -260,7 +260,7 @@
 | Высокое DPI и смена масштаба между мониторами | core/launcher.cpp:361; core/sandbox.cpp:319 | kit/icons.rs:1; app/notify.rs:166 (WM_DPICHANGED ведёт GPUI: gpui_platform_windows-0.3.0/src/events.rs:107) | есть | – | – | вид |
 | Свой масштаб интерфейса | settings/sections/settings_main.cpp:1068 | settings/window/main_page.rs:241 | нет | Меняется только размер текста сообщений | M | вид |
 | Ввод через IME | platform/win/main_window_win.cpp:570 | kit/input.rs:536 | есть | – | – | повседневное |
-| Сон компьютера и смена времени: переподключение | platform/win/integration_win.cpp:224; platform/win/integration_win.cpp:238 | – | не применимо | Сеть и часы ведёт TDLib | – | редкое |
+| Сон компьютера и смена времени: переподключение | platform/win/integration_win.cpp:224; platform/win/integration_win.cpp:238 | – | нет | После пробуждения вызвать setNetworkType (tdlib-rs tl/api.tl:14450), он заново открывает соединения, как requestConnectionCheck в эталоне (platform/win/integration_win.cpp:252, 263); по смене времени пересчитать автоблокировку (:224-226) | S | редкое |
 | AppUserModelID и проверка закреплённого ярлыка | platform/win/windows_app_user_model_id.cpp:469; platform/win/windows_app_user_model_id.cpp:354 | – | нет | Не задаётся; понадобится для системных уведомлений | S | редкое |
 | Меню «Открыть с помощью» для файла | platform/win/file_utilities_win.cpp:171 | ui/message_menu.rs:230 | частично | Открывает только программой по умолчанию | S | редкое |
 | Пометка «файл из интернета» у скачанного | platform/win/file_utilities_win.cpp:306 | – | нет | Пометка не ставится | S | редкое |
@@ -282,7 +282,7 @@
 | Автопереключение между прокси | boxes/connection_box.cpp:1398 | – | нет | Нет | M | редкое |
 | Пробовать IPv6 | boxes/connection_box.cpp:1366 | – | нет | Нет переключателя | S | редкое |
 | Ссылка на прокси открывает окно «Подключить» | core/local_url_handlers.cpp:388; core/local_url_handlers.cpp:405; boxes/connection_box.cpp:2510 | telegram/requests.rs:708; kit/boxes.rs:967 | частично | В окне нет проверки доступности и времени ответа | S | редкое |
-| Строка «Тип соединения» (какой транспорт используется) | settings/sections/settings_advanced.cpp:124 | – | не применимо | Транспорт выбирает TDLib и не сообщает его | – | редкое |
+| Строка «Тип соединения» (какой транспорт используется) | settings/sections/settings_advanced.cpp:124 | – | невозможно | нет в TDLib 1.8.61: TDLib не сообщает транспорт: есть только ConnectionState (api.tl:9025-9037); эталон: mtp().dctransport() (settings/sections/settings_advanced.cpp:119-130) | – | редкое |
 
 ## Код-пароль и автоблокировка
 

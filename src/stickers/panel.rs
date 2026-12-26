@@ -412,7 +412,7 @@ impl Rustgram {
                         .flex()
                         .bg(c("emojiPanCategories"))
                         .children(CATEGORIES.iter().enumerate().filter(|(i, _)| *i > 0 || has_recent).map(|(i, (name, _))| {
-                            let color = if i == current { c("emojiIconFgActive") } else { c("emojiIconFg") };
+                            let color = if i == current { c("emojiSubIconFgActive") } else { c("emojiIconFg") };
                             div()
                                 .id(("category", i))
                                 .flex_1()

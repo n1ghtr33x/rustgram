@@ -157,6 +157,9 @@ pub enum Dialog {
     Look { chat: i64 },
     /// Telegram has something to say
     Notice(String),
+    /// Windows decides whether it is night, and the user wants another theme
+    /// (or, with none, the other time of day): the main button ends that.
+    AutoNight(Option<crate::kit::theme::Theme>),
     Terms { id: String, text: String },
     /// Signing out of a site, or of all with zero
     LeaveSite { id: i64, name: String },
@@ -463,6 +466,7 @@ impl Rustgram {
                 self.add_task(chat, message, text, cx);
             }
             Dialog::Stickers(set) => self.keep_set(set, cx),
+            Dialog::AutoNight(theme) => self.theme_auto_off(theme, cx),
             Dialog::Rate(rating) => self.send_rating(rating, cx),
             Dialog::Album { id, story, field } => {
                 let name = field.read(cx).text().trim().to_string();
@@ -748,7 +752,10 @@ impl Rustgram {
             }
             Dialog::Sure(sure) => {
                 let (title, _, action) = self.sure_words(sure);
-                (title, self.sure_box(sure, scale, cx), action, "attentionButtonFg")
+                // Reading is asked about with the usual button: MakeConfirmBox.
+                let reads = matches!(sure, crate::groups::manage::Sure::ReadAll { .. });
+                let color = if reads { "lightButtonFg" } else { "attentionButtonFg" };
+                (title, self.sure_box(sure, scale, cx), action, color)
             }
             Dialog::Secret(ask) => self.secret_box(*ask, cx),
             Dialog::StopPoll { .. } => (
@@ -944,6 +951,12 @@ impl Rustgram {
             }
             Dialog::Look { chat } => ("Оформление чата", self.look_box(*chat, cx), "", "lightButtonFg"),
             Dialog::Notice(words) => ("Telegram", text(words.clone()), "", "lightButtonFg"),
+            // ToggleNightModeWithConfirmation
+            Dialog::AutoNight(_) => {
+                use crate::kit::lang::t;
+                let words = text(t("lng_settings_auto_night_warning").into());
+                ("Telegram", words, t("lng_settings_auto_night_disable"), "lightButtonFg")
+            }
             Dialog::Terms { text: words, .. } => {
                 let body = div()
                     .id("terms")

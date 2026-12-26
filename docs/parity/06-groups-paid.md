@@ -49,7 +49,7 @@
 | «Мой профиль»: кнопки правки в шапке | info/profile/info_profile_top_bar_my_profile.cpp:44 | people/profile.rs:1175 | частично | открывается обычный профиль без кнопок «Изменить», «Фото», «История» | S | вид |
 | Аватар из эмодзи (конструктор) | info/userpic/info_userpic_emoji_builder_widget.cpp:429 | — | нет | фото только из файла (settings/account.rs:409) | M | редкое |
 | Коллекционное имя или номер: окно со сведениями | ui/boxes/collectible_info_box.cpp:180, core/local_url_handlers.cpp:2036 | — | нет | `getCollectibleItemInfo` не вызывается | S | редкое |
-| Ссылка на сообщество в профиле | info/profile/info_profile_actions.cpp:2640 | — | нет | нет в TDLib 1.8.61 | L | редкое |
+| Ссылка на сообщество в профиле | info/profile/info_profile_actions.cpp:2640 | — | невозможно | нет в TDLib 1.8.61: в TDLib нет сообществ; эталон: makeCommunityLink (info/profile/info_profile_actions.cpp:2640) | – | редкое |
 
 ## Контакты, создание чатов, незнакомцы
 
@@ -81,7 +81,7 @@
 | Подписи записей и «показывать профили авторов» | boxes/peers/edit_peer_info_box.cpp:1387 | groups/manage/pages.rs:367, groups/manage/mod.rs:901 | частично | второй флаг (профили авторов) всегда false (groups/manage/mod.rs:910) | S | редкое |
 | История для новых участников | boxes/peers/edit_peer_history_visibility_box.cpp:57 | groups/journal.rs:505, groups/journal.rs:550 | есть | – | – | редкое |
 | Реакции чата: все, выбранные, никакие | boxes/peers/edit_peer_reactions.cpp:720 | groups/journal.rs:574, groups/journal.rs:611 | частично | выбор только из 32 стандартных (нет своих эмодзи), нет ползунка «реакций на запись» (841), нет включения платных реакций (929) | M | повседневное |
-| Разрешения участников | boxes/peers/edit_peer_permissions_box.cpp:81, 1204 | groups/manage/mod.rs:96, groups/manage/pages.rs:132 | частично | нет общего переключателя «Медиа» с вложенными (117), пояснений недоступных прав (1229); права «реакции» (96) и «метки» (103) отсутствуют в TDLib 1.8.61 | S | повседневное |
+| Разрешения участников | boxes/peers/edit_peer_permissions_box.cpp:81, 1204 | groups/manage/mod.rs:96, groups/manage/pages.rs:132 | частично | нет общего переключателя «Медиа» с вложенными (117), пояснений недоступных прав (1229); права «реакции» (96) и «метки» (103) отсутствуют в TDLib 1.8.61. Невозможная часть (нет в TDLib 1.8.61): права «реакции» и «метки»: в chatPermissions 14 полей, этих нет (api.tl:925); эталон: boxes/peers/edit_peer_permissions_box.cpp:96, 103 | S | повседневное |
 | Медленный режим | boxes/peers/edit_peer_permissions_box.cpp:862 | groups/manage/mod.rs:136, groups/manage/mod.rs:887 | есть | – | – | редкое |
 | Не ограничивать тех, кто отдал голоса | boxes/peers/edit_peer_permissions_box.cpp:1049 | — | нет | `setSupergroupUnrestrictBoostCount` не вызывается | S | редкое |
 | Плата за сообщения в группе | boxes/peers/edit_peer_permissions_box.cpp:1275 | — | нет | `setChatPaidMessageStarCount` не вызывается | S | платное |
@@ -109,9 +109,9 @@
 | Заявки на вступление: принять, отклонить, все сразу | boxes/peers/edit_peer_requests_box.cpp:250 | groups/manage/joining.rs:115, groups/manage/joining.rs:154 | частично | первые 100, без поиска | S | повседневное |
 | Полоса заявок над чатом | history/view/history_view_requests_bar.cpp:1 | groups/manage/joining.rs:224 | частично | без аватарок заявителей | S | вид |
 | Писать от имени канала или анонимно | ui/chat/choose_send_as.cpp:182 | groups/journal.rs:667, groups/journal.rs:724 | есть | – | – | редкое |
-| Метки участников (теги, ранги) | boxes/peers/tag_info_box.cpp:431, boxes/peers/edit_participants_box.cpp:3012 | — | нет | нет в TDLib 1.8.61 (есть только должность админа) | L | редкое |
-| Приветственные сообщения группы | boxes/peers/edit_peer_info_box.cpp:1664 | — | нет | нет в TDLib 1.8.61 | L | редкое |
-| Сообщества: создание, чаты, заявки, управление | boxes/peers/community_box.cpp:462, boxes/peers/manage_community_box.cpp:119, info/community_requests/info_community_requests_widget.cpp:882 | — | нет | нет в TDLib 1.8.61 | L | редкое |
+| Метки участников (теги, ранги) | boxes/peers/tag_info_box.cpp:431, boxes/peers/edit_participants_box.cpp:3012 | — | невозможно | нет в TDLib 1.8.61: в TDLib нет метки участника: у chatMemberStatusMember только member_until_date (api.tl:2224), custom_title только у создателя и админа (api.tl:2213, 2220); эталон: messages.editChatParticipantRank (boxes/peers/edit_participants_box.cpp:307) | – | редкое |
+| Приветственные сообщения группы | boxes/peers/edit_peer_info_box.cpp:1664 | — | невозможно | нет в TDLib 1.8.61: в TDLib есть только бизнес-приветствие (api.tl:776, 13543); эталон: ephemeral.getWelcomeMessages (data/components/welcome_messages.cpp:590) | – | редкое |
+| Сообщества: создание, чаты, заявки, управление | boxes/peers/community_box.cpp:462, boxes/peers/manage_community_box.cpp:119, info/community_requests/info_community_requests_widget.cpp:882 | — | невозможно | нет в TDLib 1.8.61: в TDLib нет сообществ; эталон: communities.create (api/api_communities.cpp:91) | – | редкое |
 
 ## Журнал действий
 
@@ -148,7 +148,7 @@
 | Жалоба на историю | api/api_report.cpp:82 | messages/about.rs:538, stories/story.rs:724 | есть | – | – | редкое |
 | Жалоба на чат с выбором сообщений | window/window_peer_menu.cpp:1156 | — | нет | на просьбу выбрать сообщения показывается «Пожалуйтесь на конкретное сообщение» (messages/about.rs:570) | M | редкое |
 | Жалоба на фото профиля | info/profile/info_profile_top_bar.cpp:1763 | — | нет | – | S | редкое |
-| Жалоба на реакцию и удаление реакции админом | info/profile/info_profile_actions.cpp:2477 | — | нет | – | S | редкое |
+| Жалоба на реакцию и удаление реакции админом | info/profile/info_profile_actions.cpp:2477 | — | нет | Невозможная часть (нет в TDLib 1.8.61): удаление чужой реакции: removeMessageReaction снимает только свою (api.tl:11614). Жалоба возможна: reportMessageReactions (api.tl:14351) | S | редкое |
 | Жалоба на спам из полосы над чатом | history/view/history_view_contact_status.cpp:1127 | — | нет | – | S | повседневное |
 
 ## Боты
@@ -189,8 +189,8 @@
 | Верификация чатов ботом | boxes/peers/verify_peers_box.cpp:297 | — | нет | – | M | редкое |
 | Баланс и доходы своего бота | info/bot/earn/info_bot_earn_list.cpp:152, boxes/peers/edit_peer_info_box.cpp:2125 | — | нет | – | M | платное |
 | Чат-бот компании в чате: полоса «пауза/убрать» | history/view/history_view_contact_status.cpp:1318 | — | нет | – | S | платное |
-| Создание бота в клиенте | boxes/peers/create_managed_bot_box.cpp:135 | — | нет | нет в TDLib 1.8.61 | L | редкое |
-| HTML-виджеты ботов в сообщениях | history/view/media/history_view_html_widget.h:36, info/profile/info_profile_bot_widget_page.cpp:540 | — | нет | нет в TDLib 1.8.61 | L | редкое |
+| Создание бота в клиенте | boxes/peers/create_managed_bot_box.cpp:135 | — | невозможно | нет в TDLib 1.8.61: в TDLib есть только список своих ботов getOwnedBots (api.tl:13458); эталон: bots.createBot (boxes/peers/create_managed_bot_box.cpp:409) | – | редкое |
+| HTML-виджеты ботов в сообщениях | history/view/media/history_view_html_widget.h:36, info/profile/info_profile_bot_widget_page.cpp:540 | — | невозможно | нет в TDLib 1.8.61: в TDLib нет виджетов (в api.tl нет widget); эталон: messages.getBotWidgetQueryAnswer (tgw/tgw_bridge.cpp:152) | – | редкое |
 
 ## Платежи
 
@@ -252,7 +252,7 @@
 | Уведомления о подарках каналу | info/peer_gifts/info_peer_gifts_widget.cpp:2651 | — | нет | – | S | платное |
 | Ссылка на подарок | core/local_url_handlers.cpp:1970 | — | нет | уходит в «открыть в браузере» (telegram/deep.rs:100) | S | платное |
 | Тема чата из подарка | settings/settings_credits_graphics.cpp:1284 | chats/wall.rs:153 | нет | такая тема показывается как обычный чат | S | платное |
-| Подарки в блокчейне: покупка, продажа, вывод | boxes/star_gift_onchain_buy_box.cpp:358, boxes/star_gift_onchain_sale_box.cpp:279, boxes/transfer_gift_box.cpp:547 | — | нет | нужен кошелёк, которого нет в TDLib 1.8.61 | L | платное |
+| Подарки в блокчейне: покупка, продажа, вывод | boxes/star_gift_onchain_buy_box.cpp:358, boxes/star_gift_onchain_sale_box.cpp:279, boxes/transfer_gift_box.cpp:547 | — | невозможно | нет в TDLib 1.8.61: в TDLib нет операций в блокчейне (ближайшее — обычная перепродажа sendResoldGift, api.tl:14050); эталон: payments.buyStarGiftOnchain (boxes/star_gift_onchain_buy_box.cpp:1151). Вывод по ссылке возможен: getUpgradedGiftWithdrawalUrl (api.tl:14100) | – | платное |
 
 ## Premium
 
@@ -313,8 +313,8 @@
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
 | Занятое имя: подсказка о покупке на Fragment | boxes/username_box.cpp:430 | groups/manage/mod.rs:302 | частично | только строка «Эта ссылка продаётся на аукционе», без ссылки на покупку | S | редкое |
-| Кошелёк: баланс, получение, отправка | wallet/wallet_panel.cpp:1, window/window_main_menu.cpp:746 | — | нет | нет в TDLib 1.8.61 | L | платное |
-| Кошелёк: стейкинг, подключение приложений, резервная фраза | wallet/wallet_staking.cpp:1, wallet/wallet_ton_connect.cpp:1 | — | нет | нет в TDLib 1.8.61 | L | платное |
+| Кошелёк: баланс, получение, отправка | wallet/wallet_panel.cpp:1, window/window_main_menu.cpp:746 | — | невозможно | нет в TDLib 1.8.61: в TDLib нет кошелька; эталон: wallet.getState, wallet.sendTransfer (wallet/wallet_session.cpp:2459, 10077) | – | платное |
+| Кошелёк: стейкинг, подключение приложений, резервная фраза | wallet/wallet_staking.cpp:1, wallet/wallet_ton_connect.cpp:1 | — | невозможно | нет в TDLib 1.8.61: в TDLib нет кошелька; эталон: wallet.stake (wallet/wallet_session_staking.cpp:151), wallet.exportSecretPhrase (wallet/wallet_session.cpp:3662) | – | платное |
 | Passport: запрос сервиса и согласие | passport/passport_panel_form.cpp:38, core/local_url_handlers.cpp:1918 | — | нет | ссылка уходит в «открыть в браузере» (telegram/deep.rs:100) | L | редкое |
 | Passport: пароль и личные данные | passport/passport_panel_password.cpp:38, passport/passport_panel_controller.cpp:202 | — | нет | – | L | редкое |
 | Passport: сканы документов | passport/passport_panel_edit_scans.cpp:227 | — | нет | – | L | редкое |

@@ -4,7 +4,8 @@ use super::*;
 use crate::{
     kit::boxes::{Dialog, checkbox},
     kit::emoji,
-    telegram::model::ChatKind,
+    kit::lang::t,
+    telegram::model::{ALL, ARCHIVE, ChatKind},
     telegram::td::CHANNELS,
     ui::Rustgram,
 };
@@ -83,11 +84,14 @@ impl Rustgram {
                 let text = format!("Удалить набор «{title}» у всех, кто его добавил? Вернуть его нельзя.");
                 ("Удаление набора", text, "Удалить")
             }
+            // ConfirmChatListText of menu_mark_as_read.cpp, whose box has no title
             Sure::ReadAll { folder } => {
-                let name = self.folders.iter().find(|other| other.id == *folder);
-                let name = name.map(|folder| folder.name.clone()).unwrap_or_default();
-                let text = format!("Пометить прочитанными все чаты в папке «{name}»?");
-                ("Прочитать всё", text, "Прочитать")
+                let text = match *folder {
+                    ALL => t("lng_context_mark_read_all_sure"),
+                    ARCHIVE => t("lng_context_mark_read_archive_sure"),
+                    _ => t("lng_context_mark_read_sure"),
+                };
+                ("Telegram", text.into(), t("lng_box_ok"))
             }
             Sure::Days { from, to, .. } => {
                 let name = crate::messages::dates::date_name;
@@ -189,12 +193,12 @@ impl Rustgram {
             Sure::ReadAll { folder } => match client {
                 Some(client) => {
                     let request = functions::read_chat_list(crate::telegram::td::list_of(folder), client);
-                    self.attempt("Не удалось прочитать", cx, request);
+                    self.attempt(t("own_read_all_failed"), cx, request);
                 }
                 None => {
                     for chat in &mut self.chats {
                         if chat.lists.contains_key(&folder) {
-                            (chat.unread, chat.marked, chat.mentions) = (0, false, 0);
+                            (chat.unread, chat.marked, chat.mentions, chat.hearts) = (0, false, 0, 0);
                         }
                     }
                 }

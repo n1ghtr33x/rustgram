@@ -13,19 +13,19 @@
 
 **Эталон.** Четыре встроенные схемы (window/themes/window_themes_embedded.cpp:345-396): Classic (`EmbeddedType::Default`, чистая `colors.palette`, светлая, акцент `40a7e3`), Day (`day-blue.tdesktop-theme`, светлая), Tinted (`night.tdesktop-theme`, тёмная синяя, акцент `5288c1`), Night (`night-green.tdesktop-theme`, тёмная, акцент `3fc1b0`). Палитра по умолчанию: Classic; для тёмного режима берётся Night-схема `night.tdesktop-theme` (window/themes/window_themes_embedded.cpp:453-461). Тёмный режим включается переключателем в главном меню или «Auto-night mode: System» (lang.strings:17, 1095-1097).
 
-**Rustgram.** Две схемы. По умолчанию `BASE + NIGHT + CLAUDE`: тёплая тёмная «как у Claude» (kit/theme.rs:22, 27; app/layout.rs:38-39, 120). Вторая, `BASE + NIGHT + chatBg #0e1621`, включается в «Настройки чатов» (kit/theme.rs:23-25; settings/window/main_page.rs:291-293). Светлой темы нет: `base.palette` подключён только как основа под ночную (kit/theme.rs:16). Тест `nothing_blue_is_left` (kit/theme.rs:169-183) запрещает синие цвета в схеме по умолчанию; при смене умолчания его надо переписать.
+**Rustgram.** Пять схем (kit/theme.rs:29-80): четыре эталона и Claude (`night.tdesktop-theme` + `claude.tdesktop-theme`). Как в эталоне, у темы есть место, день или ночь (`Themes`, kit/theme.rs:94-130): переключатель в главном меню меняет день и ночь, авто-ночной режим следит за Windows. Новая установка (нет `layout.txt` или он пуст): авто-режим, днём Classic, ночью Tinted; файл без ключей темы оставляет Claude (app/layout.rs:163-167). Вместо обоев пока однотонный `chatBg` (kit/theme.rs:70-78): `background.png` темы, для Classic среднее четырёх цветов обычного узора. Чего нет в теме, берёт цвет после `|` в палитре, если тема его задаёт, как `palette::compute` (kit/theme.rs:166-185). Тест `nothing_blue_is_left` остаётся на наборе Claude.
 
-Сверено: `assets/themes/night.tdesktop-theme` совпадает построчно с `colors.tdesktop-theme` внутри `Resources/night.tdesktop-theme` эталона (467 строк, распаковано и сравнено). Фон чата ночной темы эталона, `background.png` 1×1, имеет цвет `#0e1621`: тот же, что `CHAT` в kit/theme.rs:25.
+Сверено: `assets/themes/night.tdesktop-theme` совпадает построчно с `colors.tdesktop-theme` внутри `Resources/night.tdesktop-theme` эталона (467 строк, распаковано и сравнено). Фон чата ночной темы эталона, `background.png` 1×1, имеет цвет `#0e1621`: тот же, что `chatBg` темы Tinted в `Theme::colors` (kit/theme.rs).
 
 | Функция | Эталон | Rustgram | Статус | Что поправить | Объём |
 |---|---|---|---|---|---|
-| Тема по умолчанию | Classic (светлая); в тёмном режиме `night.tdesktop-theme`; window/themes/window_themes_embedded.cpp:353-363, 453-461 | тёплая тёмная Claude; kit/theme.rs:22, 27; app/layout.rs:38-39, 120 | частично | умолчанием сделать вид эталона, Claude оставить на выбор; переписать тест kit/theme.rs:169-183 | S |
-| Светлая Classic | window/themes/window_themes_embedded.cpp:353-363 | отсутствует; `base.palette` только основа, kit/theme.rs:16, 22-23 | нет | набор из одного BASE, `chatBg` для светлой, убрать жёстко тёмные цвета (kit/backdrop.rs:17-25; people/profile.rs:375) | M |
-| Светлая Day | `day-blue.tdesktop-theme`; window/themes/window_themes_embedded.cpp:364-374 | отсутствует | нет | добавить наложение из 16-строчного файла эталона | S |
-| Тёмная Tinted | `night.tdesktop-theme`; window/themes/window_themes_embedded.cpp:375-385 | «Синяя ночная»; kit/theme.rs:23-25; settings/window/main_page.rs:293 | есть | – | – |
-| Тёмная Night (зелёная) | `night-green.tdesktop-theme`; window/themes/window_themes_embedded.cpp:386-396 | отсутствует | нет | добавить наложение | S |
-| Авто-ночной режим по теме Windows | lang.strings:1095-1099; window/themes/window_theme.cpp:620 | отсутствует | нет | следить за темой системы | S |
-| Переключатель «Ночной режим» в главном меню | lang.strings:17; window/window_main_menu.cpp:364-366 | отсутствует; тема только в настройках, settings/window/main_page.rs:291-293 | нет | пункт с переключателем в меню | S |
+| Тема по умолчанию | Classic (светлая); в тёмном режиме `night.tdesktop-theme`; window/themes/window_themes_embedded.cpp:353-363, 453-461 | новая установка: авто-ночной режим, днём Classic, ночью Tinted; существующая остаётся на Claude; kit/theme.rs:101-111; app/layout.rs:163-167 | есть | – | – |
+| Светлая Classic | window/themes/window_themes_embedded.cpp:353-363 | kit/theme.rs:74 | частично | днём темы чатов и цвета профилей берут тёмные варианты (chats/wall.rs:139, 386; people/tints.rs:26; в эталоне window/section_widget.cpp:201); Day просмотрена только на главном окне, настройках чатов и звонке | S |
+| Светлая Day | `day-blue.tdesktop-theme` (палитра в архиве: 394 строки); window/themes/window_themes_embedded.cpp:364-374 | kit/theme.rs:75; assets/themes/day-blue.tdesktop-theme | частично | днём темы чатов и цвета профилей берут тёмные варианты (chats/wall.rs:139, 386; people/tints.rs:26; в эталоне window/section_widget.cpp:201); Day просмотрена только на главном окне, настройках чатов и звонке | S |
+| Тёмная Tinted | `night.tdesktop-theme`; window/themes/window_themes_embedded.cpp:375-385 | kit/theme.rs:76; settings/window/themes.rs:37 | есть | – | – |
+| Тёмная Night (зелёная) | `night-green.tdesktop-theme`; window/themes/window_themes_embedded.cpp:386-396 | kit/theme.rs:77; assets/themes/night-green.tdesktop-theme | есть | – | – |
+| Авто-ночной режим по теме Windows | lang.strings:1095-1099; window/themes/window_theme.cpp:620 | kit/theme.rs:86, 125; main.rs:107, 126; settings/window/themes.rs:96 | частично | кнопка «Отключить» написана (`Dialog::AutoNight` в kit/boxes.rs, settings/window/themes.rs), но ещё не собрана и не проверена на экране | S |
+| Переключатель «Ночной режим» в главном меню | lang.strings:17; window/window_main_menu.cpp:364-366 | people/profile.rs:1248; settings/window/themes.rs:138 | есть | – | – |
 | Акцентный цвет темы | lang.strings:930-931; window/themes/window_themes_embedded.cpp:229, 519 | отсутствует | нет | перекраска палитры по оттенку | M |
 | Своя тема из файла `.tdesktop-theme` | window/themes/window_theme.cpp:263 | разбор текста палитры есть (kit/theme.rs:37-59), открыть свой файл нельзя | частично | выбор файла, распаковка zip, фон из темы | M |
 | Облачные темы, «Показать все темы», редактор тем | lang.strings:817-820, 1150-1159; window/window.style:151-155 | отсутствует | нет | список и применение облачных тем, редактор | L |
@@ -34,7 +34,7 @@
 | Шрифт интерфейса на выбор | lang.strings:1100 | только Open Sans; ui/mod.rs:58 | нет | выбор семейства | S |
 | Масштаб интерфейса | lang.strings:841-842; settings/settings.style:97-109 | только размер текста сообщений 12…20; settings/window/mod.rs:32; settings/window/main_page.rs:220-262 | частично | общий масштаб всех размеров | M |
 
-Расхождения цветов по именам палитры (Classic и Night взяты из `assets/themes/base.palette` и `night.tdesktop-theme`, которые совпадают с эталоном; столбец Rustgram: схема по умолчанию из `assets/themes/claude.tdesktop-theme`):
+Расхождения цветов по именам палитры (Classic и Night взяты из `assets/themes/base.palette` и `night.tdesktop-theme`, которые совпадают с эталоном; столбец Rustgram: схема Claude из `assets/themes/claude.tdesktop-theme`, до пачки 1 она была умолчанием):
 
 | Имя | Эталон Classic | Эталон Night (Tinted) | Rustgram по умолчанию |
 |---|---|---|---|
@@ -102,20 +102,20 @@
 | Счётчик непрочитанных | размеры | высота 19, 12 bold, поля 5; dialogs/dialogs.style:78-80 | 19, 12 semibold, 5; ui/widgets.rs:41-56; ui/chat_list.rs:828-829 | есть | – | – |
 | Значок типа чата | отступ и сдвиг | отступ 3, сдвиги (1, 4) и (3, 4); dialogs/dialogs.style:388-398 | 3, (1, 4), (3, 4); ui/chat_list.rs:617-621, 711-718 | есть | – | – |
 | Галочки в списке | место и сдвиг | место 20, сдвиги (10, 4) и (5, 4); dialogs/dialogs.style:405-415 | 20, (10, 4), (5, 4); ui/chat_list.rs:757-767 | есть | – | – |
-| Точка «в сети» | размер | 10 с обводкой 2, сдвиг (0, 2); dialogs/dialogs.style:185-187 | 14 с отступом 2; ui/chat_list.rs:670-682 | есть | – | – |
-| Поле поиска | размеры | высота 35, радиус 18, поля (7, 7), текст (12, 8, 30, 5); dialogs/dialogs.style:92, 315-340 | 35, 17.5, 7, pl 17, pr 30, pt 8; ui/chat_list.rs:401, 423-432 | есть | – | – |
-| Поле поиска в фокусе | фон и рамка | фон filterInputActiveBg, рамка 2 windowBgRipple; dialogs/dialogs.style:316-333 | фон один на оба состояния; ui/chat_list.rs:429 | частично | вид в фокусе | S |
-| Кнопка меню в одной колонке | размер | 40×40, ripple 40; dialogs/dialogs.style:288-299 | 46×35 без ripple; ui/chat_list.rs:404-414 | частично | 40×40 и ripple | S |
-| Строка с метками папок | высота | 72, текст с 30, метка с 52, шрифт 10; dialogs/dialogs.style:114-118, 158-161 | 62+19 = 81, метка 10/15; chats/labels.rs:14, 141-156 | частично | высота 72, сдвинуть текст вверх | S |
-| Строка группы с темами | высота | 80, строка тем 21; dialogs/dialogs.style:119-125 | 62 как у всех; ui/chat_list.rs:652 | нет | строка последних тем под именем | M |
-| Мини-картинки в превью | размер | 16, радиус 2, шаг 2; dialogs/dialogs.style:497-501 | только текст; ui/chat_list.rs:801-806 | нет | миниатюры фото и видео в строке | M |
+| Точка «в сети» | размер | 10 с обводкой 2, сдвиг (0, 2); dialogs/dialogs.style:185-187 | 14 с отступом 2; chats/rows.rs:155-174 | есть | – | – |
+| Поле поиска | размеры | высота 35, радиус 18, поля (7, 7), текст (12, 8, 30, 5); dialogs/dialogs.style:92, 315-340 | высота 35 в полосе 54, радиус 18, поля 11 (54 рядом с кнопкой меню), текст (12, 8, 30, 5); ui/chat_list.rs:404-452 | есть | – | – |
+| Поле поиска в фокусе | фон и рамка | фон filterInputActiveBg, рамка 2 windowBgRipple; dialogs/dialogs.style:316-333 | фон filterInputActiveBg, рамка 2 windowBgRipple; ui/chat_list.rs:389-393, 449-452 | есть | – | – |
+| Кнопка меню в одной колонке | размер | 40×40, ripple 40; dialogs/dialogs.style:288-299 | 40×40 в (7, 7), круглая волна 20; ui/chat_list.rs:419-438 | есть | – | – |
+| Строка с метками папок | высота | 72, текст с 30, метка с 52, шрифт 10; dialogs/dialogs.style:114-118, 158-161 | 72, текст с 30, метка с 52, шрифт 10; ui/chat_list.rs:679-684; chats/labels.rs:130-172 | есть | – | – |
+| Строка группы с темами | высота | 80, строка тем 21; dialogs/dialogs.style:119-125 | 80 (96 с метками), строка тем 21 с 32, текст с 53; ui/chat_list.rs:679-684, 970-988; chats/forum.rs:238-286 | есть | – | – |
+| Мини-картинки в превью | размер | 16, радиус 2, шаг 2; dialogs/dialogs.style:497-501 | 16, радиус 2, шаг 2, справа 3, сверху 1, до трёх; chats/rows.rs:338-382 | есть | – | – |
 | Строка архива | вид | значок archive_userpic на круге; dialogs/dialogs.style:399 | круг 46 со значком; ui/chat_list.rs:267-329 | есть | – | – |
 | Лента историй, развёрнутая | размеры | высота 77, фото 42 в (10, 9), имя с 56, 11; dialogs/dialogs.style:810-824 | 77, кольцо 50 вокруг 42, имя 11; stories/story.rs:452-519 | есть | – | – |
-| Лента историй, свёрнутая | размеры | высота 35, фото 21, шаг 16; dialogs/dialogs.style:795-808 | отсутствует, лента всегда развёрнута; ui/chat_list.rs:479-481 | нет | свёрнутый вид в строке поиска | M |
+| Лента историй, свёрнутая | размеры | высота 35, фото 21, шаг 16; dialogs/dialogs.style:795-808 | до трёх фото 21 с шагом 16 в конце поля поиска, нажатие раскрывает ленту 77; stories/story.rs:451-510; ui/chat_list.rs:394-396, 521 | частично | переход между свёрнутой и развёрнутой лентой без превращения фото (раскрывается высота); раскрытия протяжкой списка вниз нет | S |
 | Вкладки папок в узком окне | размеры | высота 33, поля 9, подпись semibold; dialogs/dialogs.style:878-900 | 33, 9, semibold, полоса 3; ui/chat_list.rs:199-264 | есть | – | – |
-| «Подключение…» | вид | плашка в левом нижнем углу с кольцом 20, линия 2; window/window.style:157-175 | строка 32 внизу списка с точками; ui/chat_list.rs:555-571 | частично | угловая плашка с кольцом | S |
-| Кнопка «вверх» в списке чатов | вид | круглая, как «вниз» в чате; dialogs/dialogs_widget.cpp:1523-1527 | отсутствует | нет | кнопка и её показ | S |
-| Пустой список | подпись | высота блока 160, windowSubTextFg; dialogs/dialogs.style:269-275 | отступ 20 сверху; ui/chat_list.rs:520-529 | частично | вертикальное место 160 | S |
+| «Подключение…» | вид | плашка в левом нижнем углу с кольцом 20, линия 2; window/window.style:157-175 | плашка 34 в левом нижнем углу с кольцом 20, линия 2; ui/chat_list.rs:612-639; chats/list.rs:359-384 | частично | дуга кольца постоянной длины (в эталоне она растёт и сжимается); нет значка прокси и ссылки «повторить» | S |
+| Кнопка «вверх» в списке чатов | вид | круглая, как «вниз» в чате; dialogs/dialogs_widget.cpp:1523-1527 | круг 42 в (17, 7) от правого нижнего угла, появляется после 240; chats/list.rs:176-213 | есть | – | – |
+| Пустой список | подпись | высота блока 160, windowSubTextFg; dialogs/dialogs.style:269-275 | блок 160, windowSubTextFg; chats/list.rs:215-242 | есть | – | – |
 
 ### Шапка чата
 
@@ -288,7 +288,7 @@
 | «Записывает голос», «отправляет файл», «выбирает стикер» | действия собеседника | свои периоды, kRoundPeriod 800 | свои | дуги, стрелки, «говорит» | ui/effects/send_action_animations.cpp:22-26, 167, 300, 434 | всегда те же три точки; kit/anim.rs:185-194 | нет | отдельный рисунок на каждое действие | S |
 | Перетаскивание закреплённых чатов | перетаскивание | stickersRowDuration 200 | sineInOut | строки плавно раздвигаются | dialogs/dialogs_inner_widget.cpp:3143, 3344-3356; chat_helpers/chat_helpers.style:517 | плавает копия строки с тенью, остальные не сдвигаются; chats/order.rs:29-34 | частично | сдвиг соседних строк | S |
 | Исчезновение строки чата | удаление, архив | по коду слайда строки | своя | строка схлопывается | dialogs/dialogs_inner_widget.cpp:458, 868 | мгновенно; ui/chat_list.rs:353-380 | нет | схлопывание строки | S |
-| Кнопка «вверх» в списке чатов | прокрутка списка | historyToDownDuration 150 | линейно | кнопка выезжает | dialogs/dialogs_widget.cpp:1523-1527 | отсутствует | нет | кнопка и её показ | S |
+| Кнопка «вверх» в списке чатов | прокрутка списка | historyToDownDuration 150 | линейно | кнопка выезжает | dialogs/dialogs_widget.cpp:1513-1538 | кнопка выезжает снизу на свою высоту без затухания, но пружиной проекта, а не 150 мс линейно; chats/list.rs:202-212; kit/anim.rs:161-164 | частично | 150 мс и линейная кривая | S |
 | Лента историй | прокрутка списка | 200 | своя | лента раскрывается из строки | dialogs/dialogs_widget.cpp:121, 1799-1801 | отсутствует; ui/chat_list.rs:479-481 | нет | раскрытие и сворачивание | M |
 | Прокрутка списка к чату | переход клавишами | slideDuration | своя | плавная прокрутка | dialogs/dialogs_widget.cpp:2800-2804 | без плавной прокрутки; app/keys.rs:1 | нет | плавная прокрутка списка | S |
 | Крестик поиска | ввод в поиск | 150 | линейно | крестик рисуется с масштабом от 0.3 | dialogs/dialogs.style:348-365 | появляется сразу; ui/chat_list.rs:434-454 | нет | рост крестика | S |
