@@ -28,12 +28,13 @@ pub fn menu_focus(cx: &App) -> FocusHandle {
 }
 
 /// Lets the keys reach a button: Tab and the arrows stop at it, and Enter or
-/// the space bar press it. A click leaves the focus where it was.
+/// the space bar press it. A click leaves the focus where it was: an element
+/// that can have the focus would take it otherwise.
 pub fn key_stop(button: Stateful<Div>, over: &'static str) -> Stateful<Div> {
     button
         .tab_index(0)
         .focus_visible(move |s| s.bg(c(over)))
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        .on_any_mouse_down(|_, window, _| window.prevent_default())
 }
 
 /// Moves the focus to the next stop inside a menu or a box, or to the one
@@ -149,7 +150,10 @@ pub fn popup(
             SharedString::from(format!("popup-{}-{}", at.x.as_f32(), at.y.as_f32())),
             anim::QUICK,
             div()
+                // The focus is for the arrows; a click must not bring it here,
+                // where it would stay after the menu is gone.
                 .when_some(focus, |el, focus| el.track_focus(&focus))
+                .on_any_mouse_down(|_, window, _| window.prevent_default())
                 .relative()
                 .occlude()
                 .min_w(px(156.)) // widthMin
@@ -215,15 +219,19 @@ impl Rustgram {
 
     /// Gives the focus back after a menu that the arrows went into is gone.
     pub fn key_leave_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.key_has_menu() || cx.global::<Keys>().before_menu.is_none() {
+        if self.key_has_menu() {
             return;
         }
-        let before = cx.global_mut::<Keys>().before_menu.take();
         let menu = menu_focus(cx);
+        let now = window.focused(cx);
+        let inside = now.as_ref().is_some_and(|now| *now == menu || menu.contains(now, window));
+        let went = cx.global::<Keys>().before_menu.is_some();
         // An entry may have given the focus to something of its own.
-        let lost = window.focused(cx).is_none_or(|now| menu.contains(&now, window) || now == menu);
-        if let Some(before) = before.filter(|_| lost) {
-            window.focus(&before, cx);
+        if inside || (went && now.is_none()) {
+            let before = cx.global_mut::<Keys>().before_menu.take();
+            window.focus(&before.unwrap_or_else(|| self.root_focus.clone()), cx);
+        } else if went {
+            cx.global_mut::<Keys>().before_menu = None;
         }
     }
 }
