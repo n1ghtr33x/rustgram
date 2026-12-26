@@ -430,17 +430,18 @@ impl Rustgram {
     }
 
     /// Goes to the next chapter of the film, or to the one before; the keys
-    /// for it are Alt with the arrows. Nothing calls it until the table of
-    /// keys has them.
+    /// for it are Alt with the arrows. Returns whether the film has chapters:
+    /// without them the keys leaf as the arrows do. Nothing calls it until
+    /// the table of keys has them.
     #[allow(dead_code)]
-    pub fn viewer_chapter(&mut self, step: isize, cx: &mut Context<Self>) {
-        let Some(viewer) = &self.viewer else { return };
+    pub fn viewer_chapter(&mut self, step: isize, cx: &mut Context<Self>) -> bool {
+        let Some(viewer) = &self.viewer else { return false };
         let chapters = self.viewer_chapters(viewer);
         let playing = self.playing.borrow();
         let film = playing.as_ref().filter(|p| viewer.shows(p.track.chat, p.track.message));
         let Some(player) = film.filter(|_| chapters.iter().any(|chapter| !chapter.label.is_empty()))
         else {
-            return;
+            return false;
         };
         // kEps of the panel
         let (now, near) = (player.progress(), 1e-4);
@@ -452,7 +453,7 @@ impl Rustgram {
             Some(chapter) => player.seek(chapter.part as f64),
             // Before the first one the film begins.
             None if step < 0 => player.seek(0.),
-            None => return,
+            None => return true,
         }
         let shown = to.filter(|chapter| !chapter.label.is_empty()).map(|c| (c.label.clone(), step, Instant::now()));
         drop(playing);
@@ -460,6 +461,7 @@ impl Rustgram {
             viewer.film.chapter = Some(shown);
         }
         self.viewer_wake(cx);
+        true
     }
 
     /// The name of the chapter that was gone to, in the middle of the window,
