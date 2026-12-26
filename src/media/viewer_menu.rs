@@ -336,12 +336,17 @@ impl Rustgram {
                     Dialog::Delete { chat, messages: vec![id], revoke: !rights.for_self, choice };
                 self.ask(dialog, window, cx);
             }
-            Act::SaveAs => {
-                if let Some(path) = self.shot_file() {
-                    self.save_as(path, cx);
-                }
-            }
+            Act::SaveAs => self.viewer_save_as(cx),
             Act::All => self.viewer_show_all(window, cx),
+        }
+    }
+
+    /// Asks where to put the file that is shown, if it may be kept (saveAs);
+    /// the key for it is Ctrl+S.
+    pub fn viewer_save_as(&mut self, cx: &mut Context<Self>) {
+        let may = self.viewer.as_ref().is_some_and(|v| self.viewer_acts(v).contains(&Act::SaveAs));
+        if let Some(path) = self.shot_file().filter(|_| may) {
+            self.save_as(path, cx);
         }
     }
 

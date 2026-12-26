@@ -47,6 +47,8 @@ enum Command {
     Turn(u8),
     /// Begins anew at its end
     Loop,
+    /// One picture on, or back
+    Step(bool),
 }
 
 #[derive(Clone, Default, Debug)]
@@ -157,6 +159,11 @@ impl Player {
             let to = (self.state.position + seconds).clamp(0., self.state.duration);
             let _ = self.commands.send(Command::Seek(to));
         }
+    }
+
+    /// Shows the next picture of a film that stands, or the one before.
+    pub fn step(&self, forward: bool) {
+        let _ = self.commands.send(Command::Step(forward));
     }
 
     pub fn toggle(&self) {
@@ -291,6 +298,7 @@ fn play(path: &Path, inbox: &Receiver<Command>, shared: &Mutex<Shared>) -> Resul
                 Ok(Command::Volume(volume)) => engine.SetVolume(volume)?,
                 Ok(Command::Turn(quarters)) => (turns, last) = (quarters, None),
                 Ok(Command::Loop) => engine.SetLoop(true)?,
+                Ok(Command::Step(forward)) => engine.cast::<IMFMediaEngineEx>()?.FrameStep(forward)?,
                 Ok(Command::Rate(rate)) => {
                     // The default rate also applies to what is still being opened.
                     engine.SetDefaultPlaybackRate(rate)?;

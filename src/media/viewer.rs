@@ -858,6 +858,20 @@ impl Rustgram {
         }
     }
 
+    /// Shows the next picture of a film that stands, or the one before; the
+    /// keys for it are `.` and `,`. Nothing calls it until the table of keys
+    /// has them.
+    #[allow(dead_code)]
+    pub fn viewer_frame_step(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let playing = self.playing.borrow();
+        let film = playing.as_ref().filter(|player| player.track.film && player.state.paused);
+        let shown = film.filter(|p| self.viewer.as_ref().is_some_and(|v| v.shows(p.track.chat, p.track.message)));
+        let Some(player) = shown else { return };
+        player.step(forward);
+        drop(playing);
+        self.viewer_wake(cx);
+    }
+
     /// Goes to a part of the film (restartAtProgress).
     fn viewer_seek(&mut self, part: f64) {
         if let Some(player) = self.playing.borrow().as_ref().filter(|player| player.track.film) {
