@@ -254,22 +254,26 @@ pub fn promo_words(promo: &Promo) -> &'static str {
     }
 }
 
-/// SpoilerLoginCode of history_item.cpp: the first number of `least` to 8
-/// digits and dashes that is a word of its own.
+/// SpoilerLoginCode of history_item.cpp, which looks for
+/// `(?<![\w\-#])(\d[\d\-]{least-2,6}\d)(?!\w\-)`: the first run of `least`
+/// to 8 digits and dashes between two digits. Its `\w` knows only the Latin
+/// letters, the digits and `_`, so a number right after a Russian word counts.
 fn login_code(text: &str, least: usize) -> Option<Range<usize>> {
-    let joins = |ch: char| ch.is_alphanumeric() || matches!(ch, '_' | '-' | '#');
     let bytes = text.as_bytes();
-    text.char_indices().find_map(|(at, first)| {
-        let free = text[..at].chars().next_back().is_none_or(|before| !joins(before));
-        if !first.is_ascii_digit() || !free {
+    let word = |byte: &u8| byte.is_ascii_alphanumeric() || *byte == b'_';
+    (0..bytes.len()).find_map(|at| {
+        let joined = at > 0 && (word(&bytes[at - 1]) || matches!(bytes[at - 1], b'-' | b'#'));
+        if !bytes[at].is_ascii_digit() || joined {
             return None;
         }
-        let run = bytes[at..].iter().take(8).take_while(|b| b.is_ascii_digit() || **b == b'-');
-        let mut end = at + run.count();
-        while !bytes[end - 1].is_ascii_digit() {
-            end -= 1;
-        }
-        (end - at >= least).then_some(at..end)
+        let run = bytes[at..].iter().take(8).take_while(|b| b.is_ascii_digit() || **b == b'-').count();
+        // The longest one first, as the expression tries them. It must not be
+        // followed by a letter or a digit with a dash after it.
+        let fits = |end: &usize| {
+            let after = (bytes.get(*end), bytes.get(*end + 1));
+            bytes[*end - 1].is_ascii_digit() && !matches!(after, (Some(b), Some(b'-')) if word(b))
+        };
+        (at + least.max(2)..=at + run).rev().find(fits).map(|end| at..end)
     })
 }
 
@@ -377,6 +381,20 @@ impl Rustgram {
     }
 }
 
+/// The parts in their order. Those that meet have become one, so that none
+/// of them stays open behind another.
+fn merged(mut parts: Vec<Range<usize>>) -> Vec<Range<usize>> {
+    parts.sort_by_key(|part| part.start);
+    parts.dedup_by(|next, before| {
+        let meets = next.start < before.end;
+        if meets {
+            before.end = before.end.max(next.end);
+        }
+        meets
+    });
+    parts
+}
+
 /// The words of a row. What is hidden has no letters, and a plate of their
 /// colour in their place, as inside a chat.
 pub fn covered_text(
@@ -392,12 +410,10 @@ pub fn covered_text(
             && text.is_char_boundary(range.start)
             && text.is_char_boundary(range.end)
     };
-    let mut hidden: Vec<Range<usize>> = hidden.into_iter().filter(whole).collect();
+    let hidden = merged(hidden.into_iter().filter(whole).collect());
     if hidden.is_empty() {
         return emoji::text_with(content, own);
     }
-    hidden.sort_by_key(|range| range.start);
-    hidden.dedup_by(|next, before| next.start < before.end);
     let covers = |at: usize| hidden.iter().any(|range| range.contains(&at));
     // Emoji under a plate are not drawn at all.
     let emoji: Vec<_> = emoji.into_iter().filter(|(range, _)| !covers(range.start)).collect();
@@ -545,10 +561,22 @@ mod tests {
         assert_eq!(login_code("Login code: 51734. Do not give it", 5), Some(12..17));
         assert_eq!(login_code("Код 4821 для входа", 5), None);
         assert_eq!(login_code("Код 4821 для входа", 4).map(|r| r.len()), Some(4));
-        // A dash belongs to the code, but not at its end; a longer number does not count.
+        // A dash belongs to the code, but not at its end.
         assert_eq!(login_code("code 123-456- now", 5), Some(5..12));
         assert_eq!(login_code("order #12345 and a12345", 5), None);
         assert_eq!(login_code("in 2025", 5), None);
+        // Only Latin letters join a number, and of a longer one the first eight digits count.
+        let skip = "код".len();
+        assert_eq!(login_code("код12345", 5), Some(skip..skip + 5));
+        assert_eq!(login_code("123456789", 5), Some(0..8));
+        // No letter or digit with a dash may follow, so the code gets shorter or is none.
+        assert_eq!(login_code("123456789-", 5), Some(0..7));
+        assert_eq!(login_code("12345a-", 5), None);
+    }
+
+    #[test]
+    fn hidden_parts_that_meet_are_one() {
+        assert_eq!(merged(vec![6..9, 0..4, 2..5, 3..4]), vec![0..5, 6..9]);
     }
 
     #[test]
