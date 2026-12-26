@@ -301,7 +301,7 @@ impl Rustgram {
         ))
     }
 
-    fn archive_chat(&mut self, id: i64, archive: bool, cx: &mut Context<Self>) {
+    pub fn archive_chat(&mut self, id: i64, archive: bool, cx: &mut Context<Self>) {
         let (from, to) = if archive { (ALL, ARCHIVE) } else { (ARCHIVE, ALL) };
         if let Some(client) = self.td.as_ref().map(|td| td.client) {
             let request = functions::add_chat_to_list(id, crate::telegram::td::list_of(to), client);
@@ -349,7 +349,7 @@ impl Rustgram {
         }
     }
 
-    fn read_chat(&mut self, id: i64, cx: &mut Context<Self>) {
+    pub fn read_chat(&mut self, id: i64, cx: &mut Context<Self>) {
         self.mark_chat(id, false, cx);
         let Some(chat) = self.chat_mut(id) else { return };
         let last = chat.last.as_ref().map(|message| message.id).filter(|_| chat.unread > 0);
