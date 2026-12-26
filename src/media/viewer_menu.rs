@@ -163,8 +163,9 @@ pub(super) enum Act {
 }
 
 impl Act {
-    /// The picture and the words of the entry; a film has its own for some.
-    fn look(self, film: bool) -> (&'static str, &'static str) {
+    /// The picture and the words of the entry: a film has a frame to copy,
+    /// and with the pictures sent as files it is among the files of a chat.
+    fn look(self, film: bool, file: bool) -> (&'static str, &'static str) {
         match self {
             Self::Cancel => ("menu_cancel", t("lng_cancel")),
             Self::ToMessage => ("menu_show_in_chat", t("lng_context_to_msg")),
@@ -174,16 +175,16 @@ impl Act {
             Self::Forward => ("menu_forward", t("lng_mediaview_forward")),
             Self::Delete => ("menu_delete", t("lng_mediaview_delete")),
             Self::SaveAs => ("menu_download", t("lng_mediaview_save_as")),
-            Self::All if film => ("menu_all_media", t("lng_mediaview_files_all")),
+            Self::All if file => ("menu_all_media", t("lng_mediaview_files_all")),
             Self::All => ("menu_all_media", t("lng_mediaview_photos_all")),
         }
     }
 }
 
 /// What can be done with a picture. `sent` is a message of a chat, `film`
-/// anything that plays; `coming` is being downloaded, `here` has its file,
-/// `seen` is on the screen. Then what Telegram allows: forwarding, saving,
-/// deleting.
+/// anything that has a file of its own: what plays, and pictures sent as
+/// files; `coming` is being downloaded, `here` has its file, `seen` is on the
+/// screen. Then what Telegram allows: forwarding, saving, deleting.
 pub(super) fn acts(
     (sent, film): (bool, bool),
     (coming, here, seen): (bool, bool, bool),
@@ -219,7 +220,7 @@ impl Rustgram {
         let seen = if shot.media.clip.is_some() { frame } else { here };
         let rights = viewer.rights();
         acts(
-            (shot.message > 0, shot.media.clip.is_some()),
+            (shot.message > 0, shot.media.clip.is_some() || self.shot_is_file(shot)),
             (coming, here, seen),
             shot.vanishes,
             (rights.forward, rights.save, rights.for_self || rights.for_all),
@@ -366,15 +367,16 @@ impl Rustgram {
         }
         if let Some(shown) = viewer.menu.as_ref().filter(|shown| !shown.gone()) {
             let film = viewer.shot().media.kind != MediaKind::Photo;
+            let file = film || self.shot_is_file(viewer.shot());
             let acts = self.viewer_acts(viewer);
             let widest = acts
                 .iter()
-                .map(|act| measure(act.look(film).1, 4000., FontWeight::NORMAL, window).0)
+                .map(|act| measure(act.look(film, file).1, 4000., FontWeight::NORMAL, window).0)
                 .fold(0f32, f32::max);
             // itemPadding of menuWithIcons, between widthMin and widthMax of defaultMenu
             let size = ((54. + widest.ceil() + 17.).clamp(156., 300.), 2. * EDGE + ENTRY * acts.len() as f32);
             let entries = acts.into_iter().map(|act| {
-                let (name, label) = act.look(film);
+                let (name, label) = act.look(film, file);
                 entry(name, label, scale).when(shown.is_ready(), |el| {
                     el.on_click(cx.listener(move |this, _, window, cx| this.viewer_act(act, window, cx)))
                 })

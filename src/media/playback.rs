@@ -425,9 +425,14 @@ fn presser(
     action: Action,
 ) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) + 'static {
     let (view, chat) = (context.view.clone(), context.chat);
-    move |_, _, cx| {
+    move |_, window, cx| {
         cx.stop_propagation();
-        let _ = view.update(cx, |this, cx| this.press(chat, message, file, action, cx));
+        let _ = view.update(cx, |this, cx| {
+            // A picture that was sent as a file is looked at, not looked for in its folder.
+            if action != Action::Reveal || !this.view_file(chat, message, window, cx) {
+                this.press(chat, message, file, action, cx);
+            }
+        });
     }
 }
 

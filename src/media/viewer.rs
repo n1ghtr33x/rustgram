@@ -14,7 +14,7 @@ use crate::{
     media::viewer_place::{Place, Room},
     media::viewer_thumbs::Strip,
     messages::rich,
-    telegram::model::{self, Media, MediaKind, Message},
+    telegram::model::{self, CardKind, Media, MediaKind, Message},
     ui::{LINE, Rustgram, measure},
 };
 use gpui::{
@@ -260,6 +260,12 @@ pub fn shots(chat: i64, messages: &[Message]) -> Vec<Shot> {
     kinds(chat, messages, false)
 }
 
+/// Whether a file is a picture that can be looked at here, by its name.
+fn pictured(name: &str) -> bool {
+    let extension = Path::new(name).extension().map(|e| e.to_string_lossy().to_ascii_lowercase());
+    extension.is_some_and(|e| ["jpg", "jpeg", "png", "webp", "bmp"].contains(&e.as_str()))
+}
+
 /// A name that is not taken yet, as `photo (2).jpg`.
 fn free_name(dir: &Path, name: &Path) -> PathBuf {
     let stem = name.file_stem().unwrap_or_default().to_string_lossy();
@@ -390,6 +396,54 @@ impl Rustgram {
         self.viewer_load(cx);
     }
 
+    /// Shows a picture that was sent as a file, with the others of the chat
+    /// that have come already. Returns whether there was one to show.
+    pub fn view_file(
+        &mut self,
+        chat: i64,
+        message: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let shot = |m: &Message| {
+            let card = m.card.as_ref().filter(|_| !m.vanishes)?;
+            let CardKind::Document { name } = &card.kind else { return None };
+            let path = self.files.get(&card.file).filter(|_| pictured(name))?;
+            // ponytail: the size is read from each such file at every opening;
+            // keep it with the card if chats hold hundreds of them.
+            let (width, height) = image::image_dimensions(path).ok()?;
+            let media = Media {
+                kind: MediaKind::Photo,
+                label: name.clone(),
+                file: card.file,
+                full: card.file,
+                thumb: card.file,
+                motion: None,
+                clip: None,
+                width: width as f32,
+                height: height as f32,
+                preview: None,
+                veiled: false,
+            };
+            Some(Shot {
+                chat,
+                message: m.id,
+                title: m.sender.clone(),
+                date: m.date,
+                caption: m.text.clone(),
+                media,
+                vanishes: false,
+            })
+        };
+        let shots: Vec<Shot> =
+            self.chat(chat).map(|c| c.messages.iter().filter_map(shot).collect()).unwrap_or_default();
+        if shots.iter().all(|shot| shot.message != message) {
+            return false;
+        }
+        self.view(shots, message, window, cx);
+        true
+    }
+
     pub fn view(
         &mut self,
         shots: Vec<Shot>,
@@ -469,6 +523,11 @@ impl Rustgram {
         let shared = self.profile.iter().flat_map(|profile| &profile.shared);
         self.message(shot.chat, shot.message)
             .or_else(|| found.chain(shared).find(|m| m.id == shot.message))
+    }
+
+    /// Whether a shot is a picture that was sent as a file.
+    pub(super) fn shot_is_file(&self, shot: &Shot) -> bool {
+        shot.media.clip.is_none() && self.shot_message(shot).is_some_and(|m| m.card.is_some())
     }
 
     /// Asks for the file of the current picture, or starts the current video.
@@ -1577,10 +1636,12 @@ impl Rustgram {
     /// What stands above the name: which picture of how many it is.
     fn viewer_header(&self, viewer: &Viewer) -> String {
         let shot = viewer.shot();
-        let film = shot.media.clip.is_some();
-        // Films are called as their files are.
+        // Films and pictures sent as files are called as their files are.
+        let sent_as_file = self.shot_is_file(shot);
+        let film = shot.media.clip.is_some() || sent_as_file;
         let file = || {
             let name = self.shot_file().and_then(|path| Some(path.file_name()?.to_string_lossy().into_owned()));
+            let name = if sent_as_file { Some(shot.media.label.clone()) } else { name };
             name.unwrap_or_else(|| t("lng_mediaview_doc_image").into())
         };
         let (index, count) = viewer.list.counted(viewer.at, viewer.shots.len());
