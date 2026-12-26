@@ -594,6 +594,13 @@ pub fn radial(part: f32) -> impl IntoElement {
     arc(turn, part.clamp(0.05, 1.), 3., 1.5, c("radialFg"))
 }
 
+/// The time that is left to a picture that disappears, as a part of a
+/// circle that ends at the top (PaintTtlCountdown).
+pub fn countdown(part: f32) -> impl IntoElement {
+    // ttlMediaBadgeLine, twice its width inside the edge
+    arc(1. - part, part, 2., 3., c("radialFg"))
+}
+
 /// The width a voice message or file wants inside the bubble.
 pub fn card_width(card: &Card, max: f32) -> f32 {
     let min = 268f32 - 22.; // msgFileMinWidth

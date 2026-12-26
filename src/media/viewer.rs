@@ -5,9 +5,9 @@ use crate::{
     kit::anim,
     kit::emoji,
     kit::icons::icon,
-    kit::lang::{t, tf},
+    kit::lang::{t, tf, tn},
     kit::theme::c,
-    media::playback::{Action, radial},
+    media::playback::{Action, countdown, radial},
     media::viewer_film::{Boost, Film},
     media::viewer_list::List,
     media::viewer_menu::Shown,
@@ -28,9 +28,12 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
-    time::Instant,
+    time::{Duration, Instant},
 };
-use tdlib_rs::{enums::MessageProperties, functions};
+use tdlib_rs::{
+    enums::{self, MessageProperties, MessageSelfDestructType},
+    functions,
+};
 
 /// mediaviewWaitHide, mediaviewHideDuration, mediaviewShowDuration, mediaviewFadeDuration
 const WAIT: u64 = 1100;
@@ -132,6 +135,13 @@ pub(super) struct Rights {
     pub for_all: bool,
 }
 
+/// How a picture that disappears goes: once it was seen, or when its time is over.
+#[derive(Clone, Copy)]
+pub(super) enum Ttl {
+    Once,
+    Timer { until: Instant, total: f32 },
+}
+
 /// A press of the left button that has not been released.
 #[derive(Clone, Copy)]
 struct Press {
@@ -198,6 +208,8 @@ pub struct Viewer {
     pub(super) boost: Boost,
     saved: Option<Saved>,
     pub(super) rights: Option<(i64, Rights)>,
+    /// How the shown message disappears, if it does
+    ttl: Option<(i64, Ttl)>,
     pub(super) list: List,
     pub(super) strip: Strip,
 }
@@ -336,6 +348,19 @@ fn hide_pointer(window: &Window) {
             SetCursor(None);
         }
     }
+}
+
+/// Keeps the window out of screenshots and recordings, or lets it into them
+/// again (applyScreenshotProtection).
+fn keep_from_capture(window: &Window, on: bool) {
+    use windows::Win32::{
+        Foundation::HWND,
+        UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE},
+    };
+    let Some(handle) = crate::app::hidden::handle(window) else { return };
+    let affinity = if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
+    // SAFETY: a plain call for the window's own handle.
+    let _ = unsafe { SetWindowDisplayAffinity(HWND(handle as *mut _), affinity) };
 }
 
 /// The picture as PNG, for the clipboard.
@@ -484,6 +509,7 @@ impl Rustgram {
             boost: Boost::default(),
             saved: None,
             rights: None,
+            ttl: None,
             list: List::default(),
             strip: Strip::default(),
         });
@@ -501,6 +527,7 @@ impl Rustgram {
         if let Some(made) = viewer.made {
             cx.drop_image(made.image, None);
         }
+        keep_from_capture(window, false);
         self.stop_film(cx);
         window.focus(&self.composer.focus_handle(cx), cx);
         cx.notify();
@@ -559,6 +586,7 @@ impl Rustgram {
         }
         self.viewer_make(cx);
         self.viewer_ask_rights(cx);
+        self.viewer_shield(cx);
         self.viewer_preload(step, cx);
         self.viewer_strip_moved(cx);
         self.viewer_load(cx);
@@ -586,6 +614,21 @@ impl Rustgram {
         self.want_files(&wanted, cx);
     }
 
+    /// What may not be saved is not for screenshots either: the window stays
+    /// out of them while it is shown (refreshScreenshotProtection).
+    fn viewer_shield(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let _ = this.update_in(cx, |this, window, _| {
+                let Some(viewer) = &this.viewer else { return };
+                let shot = viewer.shot();
+                let known = viewer.rights.is_some_and(|(message, _)| message == shot.message);
+                let kept = shot.vanishes || (shot.message > 0 && known && !viewer.rights().save);
+                keep_from_capture(window, kept);
+            });
+        })
+        .detach();
+    }
+
     /// Finds out what may be done with the message that is shown.
     fn viewer_ask_rights(&mut self, cx: &mut Context<Self>) {
         let client = self.client();
@@ -602,6 +645,9 @@ impl Rustgram {
             let all = !vanishes;
             let rights = Rights { forward: all, copy: all, save: all, for_self: true, for_all: true };
             viewer.rights = Some((message, rights));
+            // Half a minute, to see the time go.
+            let timer = Ttl::Timer { until: Instant::now() + Duration::from_secs(30), total: 30. };
+            viewer.ttl = vanishes.then_some((message, timer));
             return;
         };
         cx.spawn(async move |this, cx| {
@@ -610,6 +656,20 @@ impl Rustgram {
             else {
                 return;
             };
+            // Its time runs from the moment it was opened, which was asked for before this.
+            let sent = match vanishes {
+                true => functions::get_message(chat, message, client).await.ok(),
+                false => None,
+            };
+            let ttl = sent.and_then(|enums::Message::Message(sent)| match sent.self_destruct_type? {
+                MessageSelfDestructType::Immediately => Some(Ttl::Once),
+                MessageSelfDestructType::Timer(timer) => {
+                    let total = timer.self_destruct_time.max(1) as f32;
+                    let left = Some(sent.self_destruct_in as f32).filter(|left| *left > 0.);
+                    let until = Instant::now() + Duration::from_secs_f32(left.unwrap_or(total));
+                    Some(Ttl::Timer { until, total })
+                }
+            });
             let rights = Rights {
                 forward: found.can_be_forwarded,
                 copy: found.can_be_copied,
@@ -620,6 +680,8 @@ impl Rustgram {
             let _ = this.update(cx, |this, cx| {
                 if let Some(viewer) = this.viewer.as_mut().filter(|v| v.shows(chat, message)) {
                     viewer.rights = Some((message, rights));
+                    viewer.ttl = ttl.map(|ttl| (message, ttl));
+                    this.viewer_shield(cx);
                     cx.notify();
                 }
             });
@@ -1494,6 +1556,32 @@ impl Rustgram {
                     })
             }))
             .children(saved)
+            .children(viewer.ttl.filter(|(message, _)| *message == shot.message).map(|(_, ttl)| {
+                // ttlMediaBadgeSize, mediaviewTtlSkip from the corner that has no buttons
+                let badge = div()
+                    .absolute()
+                    .left(px(16.))
+                    .top(px(16.))
+                    .size(px(44.))
+                    .rounded(px(22.))
+                    .bg(c("radialBg"))
+                    .text_color(c("radialFg"))
+                    .flex()
+                    .items_center()
+                    .justify_center();
+                match ttl {
+                    Ttl::Once => badge.child(icon("chat_audio_once", c("mediaviewControlFg"), scale)),
+                    Ttl::Timer { until, total } => {
+                        let left = until.saturating_duration_since(Instant::now()).as_secs_f32();
+                        if left > 0. {
+                            window.request_animation_frame();
+                        }
+                        badge
+                            .child(countdown((left / total).min(1.)))
+                            .child(tn("lng_seconds_tiny", left.ceil() as i64, &[]))
+                    }
+                }
+            }))
             .children(self.viewer_boost_sign(viewer, window));
         // What is not seen still works: a click on an arrow comes without a move.
         let overlay = if !viewer.full {
