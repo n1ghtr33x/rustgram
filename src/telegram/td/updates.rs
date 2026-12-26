@@ -70,6 +70,9 @@ impl Rustgram {
                     editable.or(names.active_usernames.into_iter().next())
                 });
                 let photo = user.profile_photo.map_or(0, |photo| photo.small.id);
+                // The row of a bot has a button for its own app.
+                let app = matches!(&user.r#type, UserType::Bot(bot) if bot.has_main_web_app);
+                self.chat_rows_note_bot(user.id, matches!(user.r#type, UserType::Bot(_)), app);
                 let person = Person {
                     name,
                     contact: user.is_contact,
@@ -470,7 +473,12 @@ impl Rustgram {
                 self.on_story_posted(u.story.poster_chat_id, Some(u.error.message), cx)
             }
             Update::Call(u) => self.on_call(u.call, cx),
-            Update::ChatVideoChat(u) => self.on_chat_room(u.chat_id, u.video_chat.group_call_id, cx),
+            Update::ChatVideoChat(u) => {
+                if let Some(chat) = self.chat_mut(u.chat_id) {
+                    chat.calling = u.video_chat.has_participants;
+                }
+                self.on_chat_room(u.chat_id, u.video_chat.group_call_id, cx)
+            }
             Update::GroupCall(u) => self.on_room(u.group_call, cx),
             Update::GroupCallParticipant(u) => self.on_room_member(u.group_call_id, &u.participant, cx),
             Update::GroupCallParticipants(u) => {
@@ -570,8 +578,13 @@ impl Rustgram {
         self.note_hushed(raw.id, raw.default_disable_notification);
         let mut chat = Chat::new(raw.id, kind, raw.title.clone());
         chat.room = raw.video_chat.group_call_id;
+        chat.calling = raw.video_chat.has_participants;
         match &raw.r#type {
-            ChatType::Private(p) => chat.peer = p.user_id,
+            ChatType::Private(p) => {
+                chat.peer = p.user_id;
+                chat.bot = self.people.get(&p.user_id).is_some_and(|person| person.bot);
+                chat.main_app = self.recent.list.apps.contains(&p.user_id);
+            }
             ChatType::Secret(s) => {
                 chat.peer = s.user_id;
                 let known = self.secrets.get(&s.secret_chat_id).cloned();
@@ -583,6 +596,7 @@ impl Rustgram {
             _ => {}
         }
         chat.timer = raw.message_auto_delete_time;
+        chat.subscribed = self.recent.list.paid.contains(&raw.id);
         chat.requests = raw.pending_join_requests.as_ref().map_or(0, |asks| asks.total_count);
         let bar = raw.action_bar.as_ref();
         chat.offer = bar.and_then(|bar| crate::people::strangers::Offer::new(bar, kind));

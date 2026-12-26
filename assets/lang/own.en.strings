@@ -3,3 +3,7 @@ Words of Rustgram that Telegram Desktop does not have, in English.
 The same keys are in own.ru.strings. They start with own_, so that they
 never meet a key of Telegram. New lines go anywhere: git joins them.
 */
+"own_archive_read_failed" = "The archive could not be marked as read";
+"own_connection_waiting" = "Waiting for network";
+"own_connection_updating" = "Updating...";
+"own_news_hide_failed" = "The announcement could not be hidden";
