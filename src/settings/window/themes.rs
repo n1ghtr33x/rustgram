@@ -118,25 +118,40 @@ impl Rustgram {
     }
 
     /// Whether the user may turn day into night: not while Windows does that,
-    /// nightModeChangeAllowed. Otherwise says what stands in the way.
-    fn theme_may_turn(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    /// nightModeChangeAllowed. Otherwise offers to end that and to go on with
+    /// `theme`, or with the other time of day: ToggleNightModeWithConfirmation.
+    fn theme_may_turn(&mut self, theme: Option<Theme>, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.layout.themes.auto {
             self.drawer = false;
-            self.ask(Dialog::Notice(t("lng_settings_auto_night_warning").into()), window, cx);
+            self.ask(Dialog::AutoNight(theme), window, cx);
         }
         !self.layout.themes.auto
     }
 
+    /// «Disable» of that offer: Windows decides no longer, and what was asked for is done.
+    pub fn theme_auto_off(&mut self, theme: Option<Theme>, cx: &mut Context<Self>) {
+        self.theme_change(
+            |themes| {
+                themes.auto = false;
+                match theme {
+                    Some(theme) => themes.choose(theme),
+                    None => themes.dark = !themes.dark,
+                }
+            },
+            cx,
+        );
+    }
+
     /// A tile: the theme takes its place in the day or in the night.
     fn theme_choose(&mut self, theme: Theme, window: &mut Window, cx: &mut Context<Self>) {
-        if theme.is_dark() == self.layout.themes.dark || self.theme_may_turn(window, cx) {
+        if theme.is_dark() == self.layout.themes.dark || self.theme_may_turn(Some(theme), window, cx) {
             self.theme_change(|themes| themes.choose(theme), cx);
         }
     }
 
     /// «Night Mode» of the main menu
     pub fn theme_toggle_night(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.theme_may_turn(window, cx) {
+        if self.theme_may_turn(None, window, cx) {
             self.theme_change(|themes| themes.dark = !themes.dark, cx);
         }
     }
