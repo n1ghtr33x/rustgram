@@ -7,24 +7,53 @@
 use gpui::{Hsla, rgba};
 use std::{
     collections::{BTreeMap, HashMap},
-    sync::{
-        LazyLock, RwLock,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{LazyLock, RwLock},
 };
 
 const BASE: &str = include_str!("../../assets/themes/base.palette");
 const NIGHT: &str = include_str!("../../assets/themes/night.tdesktop-theme");
 const CLAUDE: &str = include_str!("../../assets/themes/claude.tdesktop-theme");
 
-type Colors = HashMap<String, Hsla>;
-
-static COLORS: LazyLock<Colors> = LazyLock::new(|| colors(&[BASE, NIGHT, CLAUDE]));
-static BLUE: LazyLock<Colors> = LazyLock::new(|| colors(&[BASE, NIGHT, CHAT]));
 /// Telegram has a picture behind the chats; this is its colour at night.
 const CHAT: &str = "chatBg: #0e1621;";
-/// Whether the user prefers Telegram's own night theme
-pub static USE_BLUE: AtomicBool = AtomicBool::new(false);
+
+type Colors = HashMap<String, Hsla>;
+
+/// The looks that the user can choose from
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Theme {
+    #[default]
+    Claude,
+    /// Telegram's own blue night theme
+    Night,
+}
+
+impl Theme {
+    pub const ALL: [Self; 2] = [Self::Claude, Self::Night];
+
+    /// What `layout.txt` calls it
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Night => "night",
+        }
+    }
+
+    fn colors(self) -> Colors {
+        match self {
+            Self::Claude => colors(&[BASE, NIGHT, CLAUDE]),
+            Self::Night => colors(&[BASE, NIGHT, CHAT]),
+        }
+    }
+}
+
+/// The colours of the chosen theme
+static COLORS: LazyLock<RwLock<Colors>> = LazyLock::new(|| RwLock::new(Theme::default().colors()));
+
+/// Everything that is drawn from now on has the colours of this theme.
+pub fn set(theme: Theme) {
+    *COLORS.write().unwrap() = theme.colors();
+}
 
 /// Each theme overrides the ones before it.
 fn colors(themes: &[&str]) -> Colors {
@@ -60,11 +89,9 @@ fn resolve(raw: &HashMap<String, String>, name: &str, depth: usize) -> Option<Hs
 
 /// Looks a colour up by its Telegram Desktop name.
 pub fn c(name: &str) -> Hsla {
-    let colors = if USE_BLUE.load(Ordering::Relaxed) { &BLUE } else { &COLORS };
-    colors
-        .get(name)
-        .copied()
-        .unwrap_or_else(|| panic!("unknown palette colour {name}"))
+    // Nothing writes while the theme stays, so this lock costs next to nothing.
+    let color = COLORS.read().unwrap().get(name).copied();
+    color.unwrap_or_else(|| panic!("unknown palette colour {name}"))
 }
 
 /// Telegram's mapping from a peer id to one of its eight palette entries.
@@ -149,11 +176,16 @@ mod tests {
 
     #[test]
     fn themes_override_each_other_and_references_resolve() {
-        assert_eq!(c("windowBg"), rgba(0x262624ff).into());
-        assert_eq!(c("msgOutBg"), rgba(0x141413ff).into());
+        // Other tests read the chosen theme at the same time, so none of them sets it.
+        let claude = Theme::Claude.colors();
+        assert_eq!(claude["windowBg"], rgba(0x262624ff).into());
+        assert_eq!(claude["msgOutBg"], rgba(0x141413ff).into());
         // Only in the night theme, and a reference in the base palette
-        assert_eq!(c("titleButtonCloseBgActiveOver"), rgba(0xe92539ff).into());
-        assert_eq!(c("mediaviewVideoBg"), rgba(0x000000ff).into());
+        assert_eq!(claude["titleButtonCloseBgActiveOver"], rgba(0xe92539ff).into());
+        assert_eq!(claude["mediaviewVideoBg"], rgba(0x000000ff).into());
+        let night = Theme::Night.colors();
+        assert_eq!(night["chatBg"], rgba(0x0e1621ff).into());
+        assert_eq!(night["windowBg"], rgba(0x17212bff).into());
     }
 
     /// Everything in `src`
@@ -162,17 +194,18 @@ mod tests {
     });
 
     /// Every string in the sources that names a colour, however it is passed on.
-    fn used() -> Vec<&'static str> {
-        SOURCES.iter().flat_map(|s| s.split('"')).filter(|s| COLORS.contains_key(*s)).collect()
+    fn used(colors: &Colors) -> Vec<&'static str> {
+        SOURCES.iter().flat_map(|s| s.split('"')).filter(|s| colors.contains_key(*s)).collect()
     }
 
     #[test]
     fn nothing_blue_is_left() {
+        let claude = Theme::Claude.colors();
         let mut left = Vec::new();
         // The lines of charts are told apart by all colours.
-        for name in used().into_iter().filter(|name| !name.starts_with("statisticsChartLine")) {
+        for name in used(&claude).into_iter().filter(|name| !name.starts_with("statisticsChartLine")) {
             for name in [name.to_string(), format!("{name}Active")] {
-                let Some(color) = COLORS.get(&name) else { continue };
+                let Some(color) = claude.get(&name) else { continue };
                 let blue = (0.45..0.72).contains(&color.h) && color.s > 0.12 && color.l > 0.03;
                 if blue && color.l <= 0.97 {
                     left.push(name);
@@ -183,9 +216,9 @@ mod tests {
     }
 
     /// The contrast of WCAG; 4.5 is enough for small text.
-    fn contrast(a: &str, b: &str) -> f32 {
-        let light = |name| {
-            let color = gpui::Rgba::from(c(name));
+    fn contrast(colors: &Colors, a: &str, b: &str) -> f32 {
+        let light = |name: &str| {
+            let color = gpui::Rgba::from(colors[name]);
             let part = |v: f32| {
                 if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
             };
@@ -197,6 +230,7 @@ mod tests {
 
     #[test]
     fn text_is_readable() {
+        let claude = Theme::Claude.colors();
         for (text, back) in [
             ("windowFg", "windowBg"),
             ("windowSubTextFg", "windowBg"),
@@ -220,22 +254,24 @@ mod tests {
             ("msgOutMonoFg", "msgOutBg"),
             ("botKbColor", "botKbBg"),
         ] {
-            let ratio = contrast(text, back);
+            let ratio = contrast(&claude, text, back);
             assert!(ratio >= 4.5, "{text} on {back}: {ratio}");
         }
         for i in 1..=8 {
-            let ratio = contrast(&format!("historyPeer{i}NameFg"), "msgInBg");
+            let ratio = contrast(&claude, &format!("historyPeer{i}NameFg"), "msgInBg");
             assert!(ratio >= 4.5, "name {i}: {ratio}");
         }
     }
 
     #[test]
     fn every_colour_used_in_the_sources_exists() {
-        for source in SOURCES.iter() {
-            for part in source.split("c(\"").skip(1) {
-                let name = part.split('"').next().unwrap();
-                c(name);
-                assert!(BLUE.contains_key(name), "{name}");
+        for theme in Theme::ALL {
+            let colors = theme.colors();
+            for source in SOURCES.iter() {
+                for part in source.split("c(\"").skip(1) {
+                    let name = part.split('"').next().unwrap();
+                    assert!(colors.contains_key(name), "{name} in {theme:?}");
+                }
             }
         }
     }
