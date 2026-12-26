@@ -15,16 +15,16 @@
 
 **Rustgram.** Пять схем (kit/theme.rs:29-80): четыре эталона и Claude (`night.tdesktop-theme` + `claude.tdesktop-theme`). Как в эталоне, у темы есть место, день или ночь (`Themes`, kit/theme.rs:94-130): переключатель в главном меню меняет день и ночь, авто-ночной режим следит за Windows. Новая установка (нет `layout.txt` или он пуст): авто-режим, днём Classic, ночью Tinted; файл без ключей темы оставляет Claude (app/layout.rs:163-167). Вместо обоев пока однотонный `chatBg` (kit/theme.rs:70-78): `background.png` темы, для Classic среднее четырёх цветов обычного узора. Чего нет в теме, берёт цвет после `|` в палитре, если тема его задаёт, как `palette::compute` (kit/theme.rs:166-185). Тест `nothing_blue_is_left` остаётся на наборе Claude.
 
-Сверено: `assets/themes/night.tdesktop-theme` совпадает построчно с `colors.tdesktop-theme` внутри `Resources/night.tdesktop-theme` эталона (467 строк, распаковано и сравнено). Фон чата ночной темы эталона, `background.png` 1×1, имеет цвет `#0e1621`: тот же, что `CHAT` в kit/theme.rs:25.
+Сверено: `assets/themes/night.tdesktop-theme` совпадает построчно с `colors.tdesktop-theme` внутри `Resources/night.tdesktop-theme` эталона (467 строк, распаковано и сравнено). Фон чата ночной темы эталона, `background.png` 1×1, имеет цвет `#0e1621`: тот же, что `chatBg` темы Tinted в `Theme::colors` (kit/theme.rs).
 
 | Функция | Эталон | Rustgram | Статус | Что поправить | Объём |
 |---|---|---|---|---|---|
 | Тема по умолчанию | Classic (светлая); в тёмном режиме `night.tdesktop-theme`; window/themes/window_themes_embedded.cpp:353-363, 453-461 | новая установка: авто-ночной режим, днём Classic, ночью Tinted; существующая остаётся на Claude; kit/theme.rs:101-111; app/layout.rs:163-167 | есть | – | – |
-| Светлая Classic | window/themes/window_themes_embedded.cpp:353-363 | kit/theme.rs:74 | есть | – | – |
-| Светлая Day | `day-blue.tdesktop-theme` (палитра в архиве: 394 строки); window/themes/window_themes_embedded.cpp:364-374 | kit/theme.rs:75; assets/themes/day-blue.tdesktop-theme | есть | – | – |
+| Светлая Classic | window/themes/window_themes_embedded.cpp:353-363 | kit/theme.rs:74 | частично | днём темы чатов и цвета профилей берут тёмные варианты (chats/wall.rs:139, 386; people/tints.rs:26; в эталоне window/section_widget.cpp:201); Day просмотрена только на главном окне, настройках чатов и звонке | S |
+| Светлая Day | `day-blue.tdesktop-theme` (палитра в архиве: 394 строки); window/themes/window_themes_embedded.cpp:364-374 | kit/theme.rs:75; assets/themes/day-blue.tdesktop-theme | частично | днём темы чатов и цвета профилей берут тёмные варианты (chats/wall.rs:139, 386; people/tints.rs:26; в эталоне window/section_widget.cpp:201); Day просмотрена только на главном окне, настройках чатов и звонке | S |
 | Тёмная Tinted | `night.tdesktop-theme`; window/themes/window_themes_embedded.cpp:375-385 | kit/theme.rs:76; settings/window/themes.rs:37 | есть | – | – |
 | Тёмная Night (зелёная) | `night-green.tdesktop-theme`; window/themes/window_themes_embedded.cpp:386-396 | kit/theme.rs:77; assets/themes/night-green.tdesktop-theme | есть | – | – |
-| Авто-ночной режим по теме Windows | lang.strings:1095-1099; window/themes/window_theme.cpp:620 | kit/theme.rs:86, 125; main.rs:107, 126; settings/window/themes.rs:96 | частично | в предупреждении о включённом авто-режиме (settings/window/themes.rs:122) только «Закрыть»: кнопке «Отключить» (window/themes/window_theme.cpp:1517-1535) нужен свой вариант `Dialog` в kit/boxes.rs | S |
+| Авто-ночной режим по теме Windows | lang.strings:1095-1099; window/themes/window_theme.cpp:620 | kit/theme.rs:86, 125; main.rs:107, 126; settings/window/themes.rs:96 | частично | кнопка «Отключить» написана (`Dialog::AutoNight` в kit/boxes.rs, settings/window/themes.rs), но ещё не собрана и не проверена на экране | S |
 | Переключатель «Ночной режим» в главном меню | lang.strings:17; window/window_main_menu.cpp:364-366 | people/profile.rs:1248; settings/window/themes.rs:138 | есть | – | – |
 | Акцентный цвет темы | lang.strings:930-931; window/themes/window_themes_embedded.cpp:229, 519 | отсутствует | нет | перекраска палитры по оттенку | M |
 | Своя тема из файла `.tdesktop-theme` | window/themes/window_theme.cpp:263 | разбор текста палитры есть (kit/theme.rs:37-59), открыть свой файл нельзя | частично | выбор файла, распаковка zip, фон из темы | M |
@@ -34,7 +34,7 @@
 | Шрифт интерфейса на выбор | lang.strings:1100 | только Open Sans; ui/mod.rs:58 | нет | выбор семейства | S |
 | Масштаб интерфейса | lang.strings:841-842; settings/settings.style:97-109 | только размер текста сообщений 12…20; settings/window/mod.rs:32; settings/window/main_page.rs:220-262 | частично | общий масштаб всех размеров | M |
 
-Расхождения цветов по именам палитры (Classic и Night взяты из `assets/themes/base.palette` и `night.tdesktop-theme`, которые совпадают с эталоном; столбец Rustgram: схема по умолчанию из `assets/themes/claude.tdesktop-theme`):
+Расхождения цветов по именам палитры (Classic и Night взяты из `assets/themes/base.palette` и `night.tdesktop-theme`, которые совпадают с эталоном; столбец Rustgram: схема Claude из `assets/themes/claude.tdesktop-theme`, до пачки 1 она была умолчанием):
 
 | Имя | Эталон Classic | Эталон Night (Tinted) | Rustgram по умолчанию |
 |---|---|---|---|
