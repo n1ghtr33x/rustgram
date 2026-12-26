@@ -1,0 +1,189 @@
+//! The photos and videos of a whole chat for the viewer, also those that
+//! the chat has not loaded: Telegram is asked for the ones around the shown one.
+
+use crate::{
+    media::viewer::{Shot, kinds},
+    telegram::model::Message,
+    telegram::td::convert,
+    ui::Rustgram,
+};
+use gpui::Context;
+use std::rc::Rc;
+use tdlib_rs::{
+    enums::{Count, FoundChatMessages, SearchMessagesFilter},
+    functions,
+};
+
+/// kIdsLimit: how many are asked for on each side of the shown one.
+const SIDE: i32 = 48;
+/// kIdsPreloadAfter: more are asked for this close to the end of what is known.
+const NEAR: usize = 28;
+
+#[derive(Clone, Default)]
+pub(super) struct List {
+    /// The whole chat is leafed through, not only what was given
+    pub whole: bool,
+    /// What Telegram has found, oldest first
+    pub found: Rc<Vec<Message>>,
+    /// How many older ones are not in the list, and how many there are in all
+    before: Option<usize>,
+    total: Option<usize>,
+    loading: bool,
+    /// Nothing older, nothing newer is left to ask for
+    first: bool,
+    last: bool,
+}
+
+impl List {
+    /// Which one of how many the picture at `at` is, counted from the oldest.
+    pub fn counted(&self, at: usize, len: usize) -> (usize, usize) {
+        match (self.before, self.total) {
+            (Some(before), Some(total)) if before + len <= total => (before + at, total),
+            _ => (at, len),
+        }
+    }
+}
+
+/// Puts found pictures among the known ones, oldest first and each once.
+fn merged(known: &[Shot], found: Vec<Shot>) -> Vec<Shot> {
+    let new = found.into_iter().filter(|shot| known.iter().all(|old| old.message != shot.message));
+    let mut all: Vec<Shot> = known.iter().cloned().chain(new).collect();
+    all.sort_by_key(|shot| shot.message);
+    all
+}
+
+impl Rustgram {
+    /// Asks for the pictures around the shown one when it is close to the
+    /// end of the known ones (validateSharedMedia).
+    pub(super) fn viewer_load(&mut self, cx: &mut Context<Self>) {
+        // The made-up chats are loaded whole.
+        let Some(client) = self.client() else { return };
+        let Some(viewer) = &mut self.viewer else { return };
+        let (at, len, list) = (viewer.at, viewer.shots.len(), &mut viewer.list);
+        let wanted = list.total.is_none()
+            || (at < NEAR && !list.first)
+            || (len - 1 - at < NEAR && !list.last);
+        if !list.whole || list.loading || !wanted {
+            return;
+        }
+        list.loading = true;
+        let shot = &viewer.shots[at];
+        let (chat, message) = (shot.chat, shot.message);
+        let filter = match viewer.gifs {
+            true => SearchMessagesFilter::Animation,
+            false => SearchMessagesFilter::PhotoAndVideo,
+        };
+        let topic = self.topic(chat);
+        cx.spawn(async move |this, cx| {
+            let found = functions::search_chat_messages(
+                chat,
+                topic.clone(),
+                String::new(),
+                None,
+                message,
+                -SIDE,
+                2 * SIDE + 1,
+                Some(filter.clone()),
+                client,
+            )
+            .await;
+            // Counted from the newest one, which is the first.
+            let place = functions::get_chat_message_position(chat, topic, filter, message, client).await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(viewer) = this.viewer.as_mut().filter(|v| v.shot().chat == chat) else {
+                    return;
+                };
+                viewer.list.loading = false;
+                let found = match found {
+                    Ok(FoundChatMessages::FoundChatMessages(found)) => found,
+                    Err(error) => {
+                        eprintln!("TDLib: {} {}", error.code, error.message);
+                        // What is loaded can still be leafed through.
+                        (viewer.list.first, viewer.list.last) = (true, true);
+                        return;
+                    }
+                };
+                let place = match place {
+                    Ok(Count::Count(place)) => Some(place.count.max(1) as usize),
+                    Err(_) => None,
+                };
+                let mut messages: Vec<Message> =
+                    found.messages.iter().map(|m| convert(m, &this.chats, &this.people)).collect();
+                messages.reverse();
+                this.viewer_found(message, messages, found.total_count, place, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Takes in what Telegram has found around `message`: `place` is its
+    /// number among `total`, counted from the newest.
+    fn viewer_found(
+        &mut self,
+        message: i64,
+        messages: Vec<Message>,
+        total: i32,
+        place: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(viewer) = &mut self.viewer else { return };
+        let shown = viewer.shot().message;
+        let chat = viewer.shot().chat;
+        let ends = |shots: &[Shot]| (shots.first().map(|s| s.message), shots.last().map(|s| s.message));
+        let before = ends(&viewer.shots);
+        let mut found = kinds(chat, &messages, viewer.gifs);
+        found.retain(|shot| !shot.vanishes);
+        let all = merged(&viewer.shots, found);
+        // Where nothing new has come, there is nothing more.
+        let after = ends(&all);
+        viewer.list.first |= before.0 == after.0;
+        viewer.list.last |= before.1 == after.1;
+        let known: Vec<Message> = viewer.list.found.iter().cloned().collect();
+        let fresh = messages.into_iter().filter(|m| known.iter().all(|old| old.id != m.id));
+        let mut kept: Vec<Message> = known.iter().cloned().chain(fresh).collect();
+        kept.sort_by_key(|m| m.id);
+        viewer.list.found = Rc::new(kept);
+        viewer.at = all.iter().position(|shot| shot.message == shown).unwrap_or(0);
+        let asked = all.iter().position(|shot| shot.message == message);
+        viewer.shots = Rc::new(all);
+        if let (Some(place), Some(asked), Ok(total)) = (place, asked, usize::try_from(total)) {
+            // Older than the asked one are those that are not newer and not itself.
+            viewer.list.total = Some(total);
+            viewer.list.before = total.checked_sub(place).and_then(|older| older.checked_sub(asked));
+        } else {
+            // Without a count the list is what it is.
+            viewer.list.total = Some(0);
+            viewer.list.before = None;
+        }
+        self.viewer_index();
+        self.viewer_strip_moved(cx);
+        cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::telegram::model::{self, MediaKind};
+
+    fn shot(message: i64) -> Shot {
+        let media = model::demo_media(MediaKind::Photo);
+        Shot { chat: 1, message, title: String::new(), date: 0, caption: String::new(), media, vanishes: false }
+    }
+
+    #[test]
+    fn found_pictures_join_the_known_ones_in_their_order() {
+        let known = [shot(30), shot(40)];
+        let all = merged(&known, vec![shot(10), shot(30), shot(35), shot(50)]);
+        assert_eq!(all.iter().map(|shot| shot.message).collect::<Vec<_>>(), [10, 30, 35, 40, 50]);
+    }
+
+    #[test]
+    fn pictures_are_counted_from_the_oldest_of_the_chat() {
+        let list = List { before: Some(100), total: Some(120), ..List::default() };
+        assert_eq!(list.counted(3, 20), (103, 120));
+        // A count that does not fit what is there is not shown.
+        assert_eq!(list.counted(3, 30), (3, 30));
+        assert_eq!(List::default().counted(0, 2), (0, 2));
+    }
+}

@@ -202,3 +202,10 @@ historyCallArrowMissedInFg: #d5645a;
 inputBorderFg: #4a4944;
 dialogsVerifiedIconBg: windowBgActive;
 dialogsVerifiedIconFg: #ffffff;
+
+// The menus and links of the media viewer
+groupCallMenuBg: #30302e;
+groupCallMenuBgOver: #3a3a37;
+groupCallMenuBgRipple: #454541;
+mediaviewMenuBgOver: #454541;
+mediaviewTextLinkFg: #e08a6d;

@@ -39,8 +39,14 @@ enum Command {
     /// The size of the picture on the screen
     Size(u32, u32),
     Mute(bool),
+    /// From 0 to 1
+    Volume(f64),
     /// How many times faster than usual
     Rate(f64),
+    /// Quarter turns of the picture against the clock
+    Turn(u8),
+    /// Begins anew at its end
+    Loop,
 }
 
 #[derive(Clone, Default, Debug)]
@@ -72,6 +78,8 @@ pub struct Track {
     pub film: bool,
     /// Music, which has its own order and is not sped up
     pub song: bool,
+    /// A GIF, which is silent and begins anew at its end
+    pub looped: bool,
 }
 
 pub struct Player {
@@ -80,6 +88,7 @@ pub struct Player {
     pub state: State,
     pub shown: Option<Arc<RenderImage>>,
     size: (u32, u32),
+    turns: u8,
     /// Dropping it stops the thread.
     commands: Sender<Command>,
     shared: Arc<Mutex<Shared>>,
@@ -107,6 +116,7 @@ impl Player {
             state: State::default(),
             shown: None,
             size: (0, 0),
+            turns: 0,
             commands,
             shared,
         }
@@ -120,8 +130,33 @@ impl Player {
         let _ = self.commands.send(Command::Mute(muted));
     }
 
+    pub fn volume(&self, volume: f64) {
+        let _ = self.commands.send(Command::Volume(volume.clamp(0., 1.)));
+    }
+
     pub fn rate(&self, rate: f64) {
         let _ = self.commands.send(Command::Rate(rate));
+    }
+
+    /// Turns the picture by quarters against the clock.
+    pub fn turn(&mut self, turns: u8) {
+        if std::mem::replace(&mut self.turns, turns % 4) != turns % 4 {
+            let _ = self.commands.send(Command::Turn(turns % 4));
+            // The engine draws the picture as it lies in the file.
+            self.size = (0, 0);
+        }
+    }
+
+    pub fn repeat(&self) {
+        let _ = self.commands.send(Command::Loop);
+    }
+
+    /// Goes on by so many seconds, or back.
+    pub fn skip(&self, seconds: f64) {
+        if self.state.duration > 0. {
+            let to = (self.state.position + seconds).clamp(0., self.state.duration);
+            let _ = self.commands.send(Command::Seek(to));
+        }
     }
 
     pub fn toggle(&self) {
@@ -143,6 +178,7 @@ impl Player {
     /// Tells how large the picture is drawn, in screen pixels.
     pub fn resize(&mut self, (w, h): (f32, f32)) {
         let side = |v: f32| (v.round() as u32).clamp(1, 4096);
+        let (w, h) = if self.turns % 2 == 1 { (h, w) } else { (w, h) };
         let size = (side(w), side(h));
         if std::mem::replace(&mut self.size, size) != size {
             let _ = self.commands.send(Command::Size(size.0, size.1));
@@ -238,16 +274,23 @@ fn play(path: &Path, inbox: &Receiver<Command>, shared: &Mutex<Shared>) -> Resul
         let imaging: IWICImagingFactory =
             CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
         let mut canvas: Option<(IWICBitmap, u32, u32)> = None;
+        let mut turns = 0;
         let mut last = None;
         let mut goal = None;
         // When a picture was first asked for in this size, until there is one
         let mut awaited = Some(Instant::now());
         loop {
             match inbox.recv_timeout(Duration::from_millis(8)) {
-                Ok(Command::Toggle) if engine.IsPaused().as_bool() => engine.Play()?,
+                // At its end it begins anew.
+                Ok(Command::Toggle) if engine.IsPaused().as_bool() || engine.IsEnded().as_bool() => {
+                    engine.Play()?
+                }
                 Ok(Command::Toggle) => engine.Pause()?,
                 Ok(Command::Seek(to)) => goal = Some(to),
                 Ok(Command::Mute(muted)) => engine.SetMuted(muted || silent)?,
+                Ok(Command::Volume(volume)) => engine.SetVolume(volume)?,
+                Ok(Command::Turn(quarters)) => (turns, last) = (quarters, None),
+                Ok(Command::Loop) => engine.SetLoop(true)?,
                 Ok(Command::Rate(rate)) => {
                     // The default rate also applies to what is still being opened.
                     engine.SetDefaultPlaybackRate(rate)?;
@@ -293,7 +336,8 @@ fn play(path: &Path, inbox: &Receiver<Command>, shared: &Mutex<Shared>) -> Resul
                 let empty = pixels.chunks_exact(4).all(|pixel| pixel[..3] == [0; 3]);
                 if !empty || awaited.is_none_or(|since| since.elapsed() > EMPTY) {
                     pixels.iter_mut().skip(3).step_by(4).for_each(|alpha| *alpha = 255);
-                    frame = RgbaImage::from_raw(*w, *h, pixels).map(motion::opaque_bgra);
+                    frame = RgbaImage::from_raw(*w, *h, pixels)
+                        .map(|picture| motion::opaque_bgra(turned(picture, turns)));
                     last = Some(time);
                     awaited = None;
                 }
@@ -311,6 +355,16 @@ fn play(path: &Path, inbox: &Receiver<Command>, shared: &Mutex<Shared>) -> Resul
                 shared.frame = frame;
             }
         }
+    }
+}
+
+/// A picture turned by quarters against the clock.
+pub fn turned(picture: RgbaImage, turns: u8) -> RgbaImage {
+    match turns % 4 {
+        1 => image::imageops::rotate270(&picture),
+        2 => image::imageops::rotate180(&picture),
+        3 => image::imageops::rotate90(&picture),
+        _ => picture,
     }
 }
 

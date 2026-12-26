@@ -6,9 +6,32 @@ use crate::{
 };
 use gpui::{ClipboardItem, Context, Image, ImageFormat};
 use std::{
+    ffi::OsString,
     fs, io,
+    os::windows::ffi::OsStringExt,
     path::{Path, PathBuf},
 };
+use windows::Win32::{
+    System::Com::CoTaskMemFree,
+    UI::Shell::{FOLDERID_Downloads, KF_FLAG_DEFAULT, SHGetKnownFolderPath},
+};
+
+/// The folder for downloads, wherever the user has moved it. Hidden checks
+/// have one of their own, so that they leave the user's files alone.
+pub fn downloads() -> Option<PathBuf> {
+    if crate::app::hidden::on() {
+        let folder = std::env::temp_dir().join("rustgram-hidden-downloads");
+        return fs::create_dir_all(&folder).ok().map(|_| folder);
+    }
+    // SAFETY: Windows gives a string, which is freed once it is copied.
+    let folder = unsafe {
+        let wide = SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None).ok()?;
+        let folder = PathBuf::from(OsString::from_wide(wide.as_wide()));
+        CoTaskMemFree(Some(wide.0 as *const _));
+        folder
+    };
+    Some(folder).filter(|folder| folder.is_dir())
+}
 
 /// What the picture really is, whatever the file is called.
 fn format(bytes: &[u8]) -> Option<ImageFormat> {
@@ -61,9 +84,8 @@ impl Rustgram {
 
     /// Asks where to put the file.
     pub fn save_as(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let home = std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default();
-        let folder = home.join("Downloads");
-        let folder = if folder.is_dir() { folder } else { home };
+        let home = || std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default();
+        let folder = downloads().unwrap_or_else(home);
         let name = path.file_name().map(|name| name.to_string_lossy().into_owned());
         let answer = cx.prompt_for_new_path(&folder, name.as_deref());
         cx.spawn(async move |this, cx| {
