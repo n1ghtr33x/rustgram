@@ -1,0 +1,886 @@
+//! The main window. Numbers are Telegram Desktop's own, named in comments
+//! after the `.style` entries they come from.
+
+use crate::{
+    kit::anim,
+    media::attach::Attachment,
+    kit::boxes::Dialog,
+    search::finder::Finder,
+    search::global::Global,
+    kit::input::{InputEvent, TextInput},
+    messages::interact::{self},
+    app::layout::Layout,
+    app::login::Login,
+    telegram::model::{
+        CustomEmoji,
+        self, ALL, Chat, ChatKind, Folder, Message, attached,
+    },
+    media::motion::{self, Motions},
+    stickers::panel::Panel,
+    media::playback::Playing,
+    people::profile::{NARROW, Person, Profile},
+    media::record_bar::Recordings,
+    messages::rich::{Link, Selected},
+    stories::story::{Stories, Watching},
+    telegram::td::Td,
+    media::viewer::Viewer,
+};
+use crate::telegram::written::Written;
+use gpui::{
+    Context, Entity, FocusHandle, ListAlignment, ListState, Pixels, Point, WeakEntity, Window, prelude::*, px,
+};
+use std::{
+    collections::{BTreeSet, HashMap},
+    path::PathBuf,
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+mod bubble;
+mod chat_list;
+mod composer;
+mod conversation;
+mod demo;
+mod frame;
+mod message_menu;
+mod opening;
+mod pictures;
+mod widgets;
+
+pub use bubble::*;
+pub use chat_list::*;
+pub use composer::*;
+pub use frame::*;
+pub use message_menu::*;
+pub use pictures::*;
+pub use widgets::*;
+
+pub const FONT: &str = "Open Sans";
+pub const TITLE: f32 = 24.; // windowTitleHeight
+pub const FOLDERS: f32 = 72.; // windowFiltersWidth
+const ROW: f32 = 62.; // dialogsRowHeight
+pub const LINE: f32 = 18.; // normalFont->height
+pub const TOP_BAR: f32 = 54.; // topBarHeight
+const BUBBLE_MAX: f32 = 430.; // msgMaxWidth
+const LARGE: f32 = 16.; // bubbleRadiusLarge
+const SMALL: f32 = 6.; // bubbleRadiusSmall
+const PHOTO_SKIP: f32 = 40.; // msgPhotoSkip
+const MEDIA_MAX: f32 = 430.; // maxMediaSize
+const GIF_MAX: f32 = 320.; // maxGifSize
+const STICKER_MAX: f32 = 224.; // maxStickerSize
+const PHOTO_MIN: f32 = 100.; // minPhotoSize
+const STATE: f32 = 24.; // historySendStateSpace
+pub const PLAY: f32 = 44.; // msgFileLayout.thumbSize
+/// Room for a profile next to the chat: columnMinimalWidthMain and Third
+const BESIDE: f32 = 380. + NARROW;
+
+pub enum Row {
+    Day(String),
+    /// The line above what has not been read
+    Unread,
+    Message { message: Message, first: bool, last: bool, read: bool, face: Option<PathBuf>, album: Vec<Message> },
+}
+
+pub type Files = Rc<HashMap<i32, PathBuf>>;
+/// Transferred and total bytes of the files being sent or downloaded.
+pub type Progress = Rc<HashMap<i32, (i64, i64)>>;
+
+/// The answers marked in polls that have not been sent, by chat and message.
+type Picks = HashMap<(i64, i64), BTreeSet<usize>>;
+
+/// The comments of a post. They live in the group of the channel.
+#[derive(Clone, Debug)]
+pub struct Thread {
+    pub chat: i64,
+    pub root: i64,
+    /// The copies of the post, several for an album
+    pub roots: Vec<i64>,
+    pub channel: i64,
+    pub post: i64,
+    pub count: i32,
+    /// Whether there are no older comments
+    pub complete: bool,
+    pub loading: bool,
+    /// The topic of a forum, which is not comments at all
+    pub topic: Option<i32>,
+    /// A part of «Избранное», which is not comments either
+    pub saved: bool,
+    /// What one reader has written to a channel of the user
+    pub direct: bool,
+    /// The part that is loaded. `end` is `i64::MAX` when nothing newer is missing.
+    pub start: i64,
+    pub end: i64,
+}
+
+/// How long the connection may be away before it is told
+const QUIET: Duration = Duration::from_millis(1200);
+
+/// What every message row needs to know about its surroundings.
+pub struct RowContext {
+    pub chat: i64,
+    /// Something covers the chat and shows the video instead
+    covered: bool,
+    kind: ChatKind,
+    width: f32,
+    pub scale: f32,
+    pub files: Files,
+    pub progress: Progress,
+    pub motions: Motions,
+    fresh: HashMap<i64, Instant>,
+    leaving: HashMap<i64, Instant>,
+    pub burst: Option<interact::Burst>,
+    pub effects: crate::messages::effects::Effects,
+    flash: Option<(i64, Instant)>,
+    pub playing: Playing,
+    pub view: WeakEntity<Rustgram>,
+    /// The button whose bot has not answered yet
+    pub waiting: Option<(i64, i64, String)>,
+    pub picks: Picks,
+    /// Ordinary emoji for the custom ones in reactions
+    pub custom: Rc<HashMap<i64, CustomEmoji>>,
+    /// Pictures of maps by their place
+    pub maps: Rc<HashMap<crate::messages::places::Key, i32>>,
+    /// Colour of one's own messages if the chat has a theme
+    bubble: Option<gpui::Hsla>,
+    selecting: Selected,
+    /// Words to mark while the user searches
+    marked: Option<String>,
+    /// The chosen messages, while the user chooses
+    pub chosen: Option<Rc<BTreeSet<i64>>>,
+}
+
+/// What was open a moment ago and still fades.
+#[derive(Default)]
+struct Ghosts {
+    menu: anim::Ghost<Menu>,
+    commands: anim::Ghost<Point<Pixels>>,
+    send: anim::Ghost<Point<Pixels>>,
+    member: anim::Ghost<(i64, i64, Point<Pixels>)>,
+    field: anim::Ghost<(Entity<TextInput>, Point<Pixels>)>,
+    topic: anim::Ghost<(i64, i32, Point<Pixels>)>,
+    chat: anim::Ghost<(i64, Point<Pixels>)>,
+    folder: anim::Ghost<(i32, Point<Pixels>)>,
+    profile: anim::Ghost<Point<Pixels>>,
+    photos: anim::Ghost<Vec<Attachment>>,
+    drawer: anim::Ghost<()>,
+    settings: anim::Ghost<crate::settings::window::Settings>,
+    viewer: anim::Ghost<Viewer>,
+    story: anim::Ghost<Watching>,
+    dialog: anim::Ghost<Dialog>,
+    notice: anim::Ghost<(String, u64)>,
+    panel: anim::Ghost<()>,
+}
+
+/// How the messages come into view: a number that changes each time, and from
+/// how far they slide.
+#[derive(Clone, Copy, Default)]
+pub struct Glide {
+    pub number: u64,
+    pub from: (f32, f32),
+}
+
+impl Glide {
+    pub fn start(&mut self, x: f32, y: f32) {
+        *self = Self { number: self.number + 1, from: (x, y) };
+    }
+}
+
+/// The context menu of a message and what it offers.
+#[derive(Clone)]
+pub struct Menu {
+    pub at: Point<Pixels>,
+    pub message: Message,
+    /// The text or caption, if it may be edited
+    pub edit: Option<Written>,
+    /// Whom the message may be deleted for
+    pub for_self: bool,
+    pub for_all: bool,
+    pub may_pin: bool,
+    pub may_forward: bool,
+    /// Forwarding without the name of the author
+    pub may_copy: bool,
+    pub may_save: bool,
+    pub may_link: bool,
+    /// Whether it can be shown on a site
+    pub may_embed: bool,
+    pub may_report: bool,
+    pub may_count: bool,
+    /// The file of a sticker and whether it is a favourite
+    pub favorite: Option<(i32, bool)>,
+    /// Who has read it
+    pub seen: crate::messages::seen::Seen,
+    /// Emoji to react with
+    pub offered: Vec<String>,
+    /// The selected part of the text and the link under the mouse
+    pub picked: Option<String>,
+    pub quoted: Option<crate::messages::quotes::Quoted>,
+    pub link: Option<Link>,
+}
+
+pub struct Rustgram {
+    /// Stories that messages pass on
+    pub shared: HashMap<(i64, i32), crate::stories::story::Shared>,
+    /// A sign-in that Telegram asks about
+    pub entrance: Option<crate::people::strangers::Entrance>,
+    /// The page behind the link in the composer
+    pub link_bar: crate::messages::link_bar::LinkBar,
+    pub greeting: crate::chats::greet::Greeting,
+    pub letters: crate::groups::letters::Letters,
+    /// Channels whose posts go out without a sound
+    pub hushed: std::collections::HashSet<i64>,
+    /// The usernames of the user
+    pub names: crate::people::names::Names,
+    pub albums: crate::stories::albums::Albums,
+    /// The reaction of a double click, once Telegram has told it
+    pub quick: Option<model::ReactionKind>,
+    /// Whether the picture being chosen is only suggested to its person
+    pub suggesting: bool,
+    /// Whether chats show which folders they are in
+    pub folder_tags: bool,
+    pub looks: Vec<crate::chats::wall::Look>,
+    pub reaction_alerts: Option<tdlib_rs::types::ReactionNotificationSettings>,
+    /// The emoji behind the user's quotes, which a new colour must keep
+    pub own_pattern: i64,
+    /// The same for the profile
+    pub own_backdrop: i64,
+    /// What the user has written down about contacts
+    pub notes: HashMap<i64, String>,
+    /// People whose birthday is today
+    pub birthdays: Vec<i64>,
+    /// What the connection waits for, and since when
+    pub link: Option<(&'static str, Instant)>,
+    /// Which of the accounts it is, counted from one
+    pub number: u32,
+    pub peers: crate::app::accounts::Peers,
+    /// Whether it is the account in the window
+    pub shown: bool,
+    /// Whether Telegram has begun to end the session
+    pub leaving_session: bool,
+    /// Signing in with a phone number instead of the QR code
+    pub by_phone: bool,
+    /// A chat that is being saved to the disk
+    pub export: crate::chats::export::Export,
+    pub chats: Vec<Chat>,
+    pub login: Option<Login>,
+    pub td: Option<Td>,
+    pub selected: Option<i64>,
+    /// The comments shown instead of the whole chat
+    pub thread: Option<Thread>,
+    pub forums: crate::chats::forum::Forums,
+    pub selecting: Selected,
+    /// Messages to do something with together
+    pub chosen: crate::messages::batch::Chosen,
+    pub waiting: Option<(i64, i64, String)>,
+    pub picks: Picks,
+    pub custom: Rc<HashMap<i64, CustomEmoji>>,
+    /// Pictures of maps by their place
+    pub maps: Rc<HashMap<crate::messages::places::Key, i32>>,
+    /// Whether the buttons of a bot are shown below the composer
+    pub keyboard_open: bool,
+    /// Where the commands of a bot are shown
+    pub commands_open: Option<Point<Pixels>>,
+    pub call: Option<crate::calls::call::Call>,
+    pub call_number: u64,
+    /// The call of a group that the user has joined, and those that are known
+    pub group: Option<crate::calls::group_call::Group>,
+    pub rooms: HashMap<i32, crate::calls::group_call::Info>,
+    pub invited: Option<crate::calls::link_call::Invited>,
+    pub devices: Option<crate::calls::call::Devices>,
+    /// Screens and windows that can be shown in a call
+    pub shareable: [Vec<(String, String)>; 2],
+    pub web_app: Option<crate::bots::webapp::Web>,
+    /// The page for a card or for confirming a payment
+    pub web_card: Option<crate::bots::webapp::Web>,
+    pub web_pending: Option<crate::bots::webapp::Pending>,
+    /// Bots whose mini apps the user has allowed since the start
+    pub trusted_bots: std::collections::HashSet<i64>,
+    /// What is paid when the card is known
+    pub bill: Option<crate::bots::pay::Bill>,
+    /// What a link asked to start a bot with
+    pub start_param: Option<(i64, String)>,
+    pub stories: Vec<Stories>,
+    pub story: Option<Watching>,
+    /// Changes with every opening of the stories
+    pub story_number: u64,
+    pub story_reply: Entity<TextInput>,
+    /// Search inside the open chat
+    pub finder: Finder,
+    pub toaster: crate::app::notify::Toaster,
+    /// Whether the window is in front
+    pub active: bool,
+    /// Messages that appeared while it was not
+    pub unseen: Option<(i64, Vec<i64>)>,
+    /// What was unread when the chat was opened
+    pub bar: crate::messages::unread::Bar,
+    /// Suggestions for what is being written
+    pub hints: crate::messages::hints::Hints,
+    pub pins: crate::messages::pinned::Pins,
+    pub typing: crate::messages::typing::Typing,
+    /// Search in all chats
+    pub global: Global,
+    pub find_input: Entity<TextInput>,
+    /// The folder shown, or `ALL` or `ARCHIVE`
+    pub folder: i32,
+    pub folders: Vec<Folder>,
+    /// The user's own id
+    pub me: i64,
+    pub people: HashMap<i64, Person>,
+    /// Groups for discussing channels, and channels of such groups
+    pub linked: HashMap<i64, i64>,
+    pub inline: crate::bots::inline::Inline,
+    pub quoted: Option<crate::messages::quotes::Quoted>,
+    /// Close friends in the demonstration
+    pub friends: Vec<i64>,
+    /// Chats with statistics for the user
+    pub counted: std::collections::HashSet<i64>,
+    pub effects: crate::messages::effects::Effects,
+    pub tunes: crate::settings::tunes::Tunes,
+    /// The articles that are read, the last one on top
+    pub articles: Vec<crate::messages::article::Article>,
+    /// The parts of «Избранное», and whether all of them have come
+    pub saved: Vec<crate::chats::saved::Part>,
+    pub saved_loaded: bool,
+    /// The signs after names, by person or chat
+    pub badges: HashMap<i64, crate::kit::badges::Badge>,
+    pub profile: Option<Profile>,
+    /// Whether the main menu is open
+    pub drawer: bool,
+    pub settings: Option<crate::settings::window::Settings>,
+    /// How many boxes for the account have been opened
+    pub forms: u64,
+    pub viewer: Option<Viewer>,
+    pub viewer_focus: FocusHandle,
+    pub recordings: Recordings,
+    /// Sound and speed of everything that is played
+    pub muted: bool,
+    pub rate: f64,
+    pub rows: Rc<Vec<Row>>,
+    pub list: ListState,
+    /// Downloaded pictures by TDLib file id.
+    pub files: Files,
+    pub progress: Progress,
+    ghosts: Ghosts,
+    /// How much is still seen of the emoji panel while it closes
+    panel_seen: Option<f32>,
+    /// The widths of the chat list and of the profile
+    column: anim::Tween,
+    side: anim::Tween,
+    pub glide: Glide,
+    /// The message that was jumped to, and when
+    pub flash: Option<(i64, Instant)>,
+    /// Messages that have just come, and when
+    pub fresh: HashMap<i64, Instant>,
+    /// Deleted messages of the open chat that still fade
+    pub leaving: Vec<(Message, Instant)>,
+    /// The reaction that is being celebrated
+    pub burst: Option<interact::Burst>,
+    /// The newest message seen in the open chat, with the chat and its thread
+    pub newest: Option<((Option<i64>, i64), i64)>,
+    pub motions: Motions,
+    pub playing: Playing,
+    /// Changes whenever something else, or nothing, is played.
+    pub play_number: u64,
+    /// The message that will be played from this second on
+    pub start_at: Option<(i64, f64)>,
+    /// How the next message is sent
+    pub how: crate::messages::later::How,
+    /// Messages that wait for their time, by chat
+    pub later: HashMap<i64, Vec<Message>>,
+    /// What is known about groups and channels
+    pub known: HashMap<i64, crate::groups::manage::Known>,
+    pub manage_number: u64,
+    /// In whose name one can write, by group
+    pub speakers: HashMap<i64, crate::groups::journal::Speakers>,
+    pub recent: crate::chats::recent::Recent,
+    /// When the user may write again in groups with slow mode
+    pub slow: HashMap<i64, Instant>,
+    /// Groups that a channel can be discussed in
+    pub discussions: Option<Vec<i64>>,
+    /// The state of secret chats, by their own numbers
+    pub secrets: HashMap<i32, crate::chats::secret::Secret>,
+    /// How many join requests there were when their bar was closed
+    pub asks_closed: HashMap<i64, i32>,
+    /// Public links of the made-up chats
+    pub demo_links: HashMap<i64, String>,
+    /// The group, the member and where their menu is open
+    pub member_menu: Option<(i64, i64, Point<Pixels>)>,
+    /// A sticker or GIF of the panel and where its menu is open
+    pub thing_menu: Option<(crate::stories::shelf::Thing, Point<Pixels>)>,
+    pub sets: crate::stickers::sets::Sets,
+    /// Where the menu of the send button is open
+    pub send_menu: Option<Point<Pixels>>,
+    pub filter_menu: Option<crate::search::filters::FilterMenu>,
+    /// The pinned chat a dragged one is over, and whether it is its lower half
+    pub pin_over: Option<(i64, bool)>,
+    /// The message being answered.
+    pub reply_to: Option<Message>,
+    /// The message whose context menu is open, and where.
+    pub menu: Option<Menu>,
+    /// Where the menu of the profile is open
+    pub profile_menu: Option<Point<Pixels>>,
+    /// The menu of a whole chat
+    pub chat_menu: Option<(i64, Point<Pixels>)>,
+    pub folder_menu: Option<(i32, Point<Pixels>)>,
+    /// The menu of a text field
+    pub field_menu: Option<(Entity<TextInput>, Point<Pixels>)>,
+    pub dialog: Option<Dialog>,
+    pub dialog_focus: FocusHandle,
+    /// Has the focus when there is no composer, so that keys still work
+    pub root_focus: FocusHandle,
+    /// The message being edited
+    pub editing: Option<Message>,
+    /// What was in the composer before that
+    pub draft: Written,
+    pub drafts: crate::chats::drafts::Drafts,
+    /// The emoji and sticker panel.
+    pub panel: Panel,
+    /// Photos and videos in the send box; it is open while there are any.
+    pub photos: Vec<Attachment>,
+    /// Whether to send them without compression.
+    pub as_files: bool,
+    /// Whether the pictures are sent covered
+    pub veil: bool,
+    pub caption: Entity<TextInput>,
+    /// A short message at the bottom of the window, with its number.
+    notice: Option<(String, u64)>,
+    pub composer: Entity<TextInput>,
+    pub search: Entity<TextInput>,
+    pub layout: Layout,
+}
+
+impl Rustgram {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let composer = cx.new(|cx| {
+            TextInput::new("Написать сообщение...", cx)
+                .multiline()
+                .rich()
+        });
+        let search = cx.new(|cx| {
+            TextInput::new("Поиск", cx)
+        });
+        let caption = cx.new(|cx| {
+            TextInput::new("Добавить подпись...", cx)
+                .multiline()
+                .rich()
+        });
+        let list = ListState::new(0, ListAlignment::Bottom, px(600.));
+        list.set_scroll_handler({
+            let view = cx.weak_entity();
+            move |event, _, cx| {
+                // The list is busy until the handler returns.
+                let (view, end) = (view.clone(), event.visible_range.end);
+                cx.defer(move |cx| {
+                    let _ = view.update(cx, |this, cx| this.on_scroll(end, cx));
+                });
+            }
+        });
+        let find_input = cx.new(|cx| {
+            TextInput::new("Поиск в чате", cx)
+        });
+        cx.subscribe_in(&find_input, window, |this, _, event, _, cx| match event {
+            InputEvent::Submitted => this.step_found(true, cx),
+            _ => this.find(cx),
+        })
+        .detach();
+        let story_reply = cx.new(|cx| {
+            TextInput::new("Ответить...", cx).multiline()
+        });
+        cx.subscribe_in(&story_reply, window, |this, _, event, window, cx| match event {
+            InputEvent::Submitted => this.answer_story(window, cx),
+            _ => cx.notify(),
+        })
+        .detach();
+        cx.subscribe_in(&composer, window, |this, field, event, window, cx| match event {
+            InputEvent::Menu(at) => this.open_field_menu(field.clone(), *at, cx),
+            InputEvent::Link => this.ask_link(field.clone(), window, cx),
+            InputEvent::Code => this.ask_code(field.clone(), window, cx),
+            InputEvent::Submitted => this.send(cx),
+            InputEvent::PastedFiles => this.paste_photos(window, cx),
+            InputEvent::Changed => {
+                // A draft that was put there is not typing.
+                if this.composer.read(cx).text() != this.drafts.restored {
+                    this.tell_typing(cx);
+                    this.update_hints(cx);
+                    this.update_inline(cx);
+                } else {
+                    this.close_hints();
+                    this.close_inline();
+                }
+                this.update_link_bar(cx);
+                this.save_draft_later(cx);
+                cx.notify();
+            }
+        })
+        .detach();
+        cx.subscribe_in(&caption, window, |this, field, event, window, cx| match event {
+            InputEvent::Menu(at) => this.open_field_menu(field.clone(), *at, cx),
+            InputEvent::Link => this.ask_link(field.clone(), window, cx),
+            InputEvent::Code => this.ask_code(field.clone(), window, cx),
+            InputEvent::Submitted => this.send_photos(window, cx),
+            InputEvent::PastedFiles => this.paste_photos(window, cx),
+            InputEvent::Changed => cx.notify(),
+        })
+        .detach();
+        cx.subscribe(&search, |this, _, _, cx| this.find_everywhere(cx)).detach();
+        let panel_find = cx.new(|cx| TextInput::new("Поиск", cx));
+        cx.subscribe(&panel_find, |this, _, _, cx| this.find_in_panel(cx)).detach();
+        cx.on_app_quit(|this, cx| this.save_draft_at_exit(cx)).detach();
+        cx.on_app_quit(|this, _| this.hang_up_at_exit()).detach();
+        cx.on_app_quit(|this, _| this.leave_room_at_exit()).detach();
+        Self::animate(cx);
+        Self {
+            number: 1,
+            peers: Default::default(),
+            shown: false,
+            leaving_session: false,
+            by_phone: false,
+            export: Default::default(),
+            chats: Vec::new(),
+            login: None,
+            td: None,
+            selected: None,
+            thread: None,
+            forums: Default::default(),
+            selecting: Selected::default(),
+            waiting: None,
+            picks: Picks::new(),
+            custom: Rc::default(),
+            maps: Rc::default(),
+            link: None,
+            shared: HashMap::new(),
+            entrance: None,
+            birthdays: Vec::new(),
+            notes: HashMap::new(),
+            own_pattern: 0,
+            own_backdrop: 0,
+            link_bar: Default::default(),
+            greeting: Default::default(),
+            letters: Default::default(),
+            hushed: Default::default(),
+            names: Default::default(),
+            albums: Default::default(),
+            quick: None,
+            suggesting: false,
+            folder_tags: false,
+            looks: Vec::new(),
+            reaction_alerts: None,
+            keyboard_open: true,
+            commands_open: None,
+            call: None,
+            call_number: 0,
+            group: None,
+            invited: None,
+            rooms: HashMap::new(),
+            devices: None,
+            shareable: Default::default(),
+            web_app: None,
+            web_card: None,
+            web_pending: None,
+            trusted_bots: Default::default(),
+            bill: None,
+            start_param: None,
+            stories: Vec::new(),
+            story: None,
+            story_number: 0,
+            story_reply,
+            finder: Finder::default(),
+            toaster: crate::app::notify::Toaster::new(window, cx),
+            active: window.is_window_active(),
+            unseen: None,
+            bar: Default::default(),
+            hints: Default::default(),
+            pins: Default::default(),
+            typing: Default::default(),
+            global: Global::default(),
+            layout: Layout::load(),
+            find_input,
+            folder: ALL,
+            folders: Vec::new(),
+            me: 0,
+            people: HashMap::new(),
+            badges: HashMap::new(),
+            linked: HashMap::new(),
+            inline: Default::default(),
+            quoted: None,
+            friends: Vec::new(),
+            counted: Default::default(),
+            effects: Default::default(),
+            articles: Vec::new(),
+            tunes: Default::default(),
+            saved: Vec::new(),
+            saved_loaded: false,
+            profile: None,
+            drawer: false,
+            settings: None,
+            forms: 0,
+            viewer: None,
+            viewer_focus: cx.focus_handle(),
+            recordings: Recordings::default(),
+            muted: false,
+            rate: 1.,
+            rows: Rc::default(),
+            list,
+            files: Files::default(),
+            progress: Progress::default(),
+            ghosts: Ghosts::default(),
+            panel_seen: None,
+            column: Default::default(),
+            side: Default::default(),
+            glide: Glide::default(),
+            flash: None,
+            fresh: HashMap::new(),
+            leaving: Vec::new(),
+            burst: None,
+            newest: None,
+            motions: Motions::default(),
+            playing: Playing::default(),
+            play_number: 0,
+            start_at: None,
+            how: Default::default(),
+            later: HashMap::new(),
+            known: HashMap::new(),
+            manage_number: 0,
+            speakers: HashMap::new(),
+            recent: Default::default(),
+            slow: HashMap::new(),
+            discussions: None,
+            secrets: HashMap::new(),
+            asks_closed: HashMap::new(),
+            demo_links: HashMap::new(),
+            member_menu: None,
+            thing_menu: None,
+            sets: Default::default(),
+            send_menu: None,
+            filter_menu: None,
+            pin_over: None,
+            reply_to: None,
+            menu: None,
+            profile_menu: None,
+            chosen: Default::default(),
+            chat_menu: None,
+            folder_menu: None,
+            field_menu: None,
+            dialog: None,
+            dialog_focus: cx.focus_handle(),
+            root_focus: cx.focus_handle(),
+            editing: None,
+            draft: Written::default(),
+            drafts: Default::default(),
+            panel: Panel::new(panel_find),
+            photos: Vec::new(),
+            as_files: false,
+            veil: false,
+            caption,
+            notice: None,
+            composer,
+            search,
+        }
+    }
+
+    /// Keeps the visible animated stickers moving.
+    fn animate(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                let start = Instant::now();
+                let Ok(jobs) = this.update(cx, |this, cx| {
+                    let (jobs, old) = this.motions.plan();
+                    for image in old {
+                        cx.drop_image(image, None);
+                    }
+                    jobs
+                }) else {
+                    break;
+                };
+                if !jobs.is_empty() {
+                    let executor = cx.background_executor().clone();
+                    let work = jobs.into_iter().map(|job| executor.spawn(async move { job.run() }));
+                    let done = futures::future::join_all(work).await;
+                    let shown = this.update(cx, |this, cx| {
+                        for done in done {
+                            if let Some(old) = this.motions.finish(done) {
+                                cx.drop_image(old, None);
+                            }
+                        }
+                        cx.notify();
+                    });
+                    if shown.is_err() {
+                        break;
+                    }
+                }
+                let rest = motion::STEP.saturating_sub(start.elapsed());
+                cx.background_executor().timer(rest.max(Duration::from_millis(5))).await;
+            }
+        })
+        .detach();
+    }
+
+    pub fn chat(&self, id: i64) -> Option<&Chat> {
+        self.chats.iter().find(|chat| chat.id == id)
+    }
+
+    pub fn chat_mut(&mut self, id: i64) -> Option<&mut Chat> {
+        self.chats.iter_mut().find(|chat| chat.id == id)
+    }
+
+    /// Recomputes the rows of the open chat after its messages changed.
+    pub fn rebuild(&mut self) {
+        self.update_rows();
+        self.list.reset(self.rows.len());
+    }
+
+    pub fn update_rows(&mut self) {
+        let mut rows = Vec::new();
+        if let Some(chat) = self.selected.and_then(|id| self.chat(id)) {
+            let shown = |m: &&Message| match &self.thread {
+                Some(thread) => {
+                    m.thread == thread.root && (thread.start..=thread.end).contains(&m.id)
+                        || thread.roots.contains(&m.id)
+                }
+                None => (chat.start..=chat.end).contains(&m.id),
+            };
+            let mut messages: Vec<&Message> = chat.messages.iter().filter(shown).collect();
+            if !self.leaving.is_empty() {
+                messages.extend(self.leaving.iter().map(|(message, _)| message));
+                messages.sort_by_key(|message| message.id);
+                messages.dedup_by_key(|message| message.id);
+            }
+            let read = self.open_topic_info().map_or(chat.read_outbox, |topic| topic.read_outbox);
+            let after = if self.thread.is_none() { self.bar.after } else { 0 };
+            let unread = crate::messages::unread::first_unread(&messages, after);
+            let mut next = 0;
+            while let Some(&message) = messages.get(next) {
+                let i = next;
+                let before = i.checked_sub(1).map(|i| messages[i]);
+                let count = crate::media::album::length(messages[i..].iter().copied());
+                next += count;
+                let mut album = Vec::new();
+                if count > 1 {
+                    album = messages[i..next].iter().map(|m| (*m).clone()).collect();
+                }
+                if before.is_none_or(|b| model::day(b.date) != model::day(message.date)) {
+                    rows.push(Row::Day(model::day_label(message.date)));
+                }
+                let line = unread == Some(message.id);
+                if line {
+                    rows.push(Row::Unread);
+                }
+                rows.push(Row::Message {
+                    first: line || !before.is_some_and(|b| attached(b, message)),
+                    last: !messages
+                        .get(next)
+                        .is_some_and(|a| attached(message, a) && unread != Some(a.id)),
+                    read: messages[next - 1].id <= read,
+                    face: self
+                        .people
+                        .get(&message.sender_id)
+                        .and_then(|person| self.files.get(&person.photo))
+                        .cloned(),
+                    message: match album.is_empty() {
+                        true => message.clone(),
+                        false => crate::media::album::speaker(&album),
+                    },
+                    album,
+                });
+            }
+        }
+        self.rows = Rc::new(rows);
+        self.note_new_rows();
+    }
+
+    /// Messages that come one by one make room for themselves; pages do not.
+    fn note_new_rows(&mut self) {
+        self.fresh.retain(|_, start| anim::growing(*start));
+        let key = (self.selected, self.thread.as_ref().map_or(0, |thread| thread.root));
+        let ids = || {
+            self.rows.iter().rev().filter_map(|row| match row {
+                Row::Message { message, .. } => Some(message.id),
+                Row::Day(_) | Row::Unread => None,
+            })
+        };
+        let Some(last) = ids().next() else {
+            self.newest = None;
+            return;
+        };
+        let before = self.newest.filter(|(seen, _)| *seen == key).map(|(_, id)| id);
+        if let Some(before) = before {
+            let new: Vec<i64> = ids().take_while(|id| *id > before).take(4).collect();
+            if new.len() < 4 {
+                self.fresh.extend(new.into_iter().map(|id| (id, Instant::now())));
+            }
+        }
+        self.newest = Some((key, last.max(before.unwrap_or(last))));
+    }
+
+    /// Lets messages fade before they go. Call it while they are still there.
+    pub fn depart(&mut self, chat: i64, ids: &[i64], cx: &mut Context<Self>) {
+        // Whole histories go at once.
+        if self.selected != Some(chat) || ids.len() > 100 {
+            return;
+        }
+        let already = |id: i64| self.leaving.iter().any(|(message, _)| message.id == id);
+        let gone: Vec<(Message, Instant)> = self
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Message { message, .. } => Some(message),
+                Row::Day(_) | Row::Unread => None,
+            })
+            .filter(|message| ids.contains(&message.id) && !already(message.id))
+            .map(|message| (message.clone(), Instant::now()))
+            .collect();
+        if gone.is_empty() {
+            return;
+        }
+        self.leaving.extend(gone);
+        cx.spawn(async move |this, cx| {
+            let time = anim::span(anim::USUAL) + Duration::from_millis(20);
+            cx.background_executor().timer(time).await;
+            let _ = this.update(cx, |this, cx| {
+                this.leaving.retain(|(_, start)| anim::growing(*start));
+                this.refresh();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// A message that has been sent gets another number.
+    pub fn renumber(&mut self, chat: i64, old: i64, new: i64) {
+        if self.selected != Some(chat) {
+            return;
+        }
+        if let Some(start) = self.fresh.remove(&old) {
+            self.fresh.insert(new, start);
+        }
+        if let Some((_, newest)) = &mut self.newest {
+            *newest = new.max(*newest);
+        }
+    }
+
+    /// Shows a message for a few seconds.
+    pub fn notify_user(&mut self, text: String, cx: &mut Context<Self>) {
+        let number = self.notice.as_ref().map_or(0, |(_, n)| n + 1);
+        self.notice = Some((text, number));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(5)).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.notice.as_ref().is_some_and(|(_, n)| *n == number) {
+                    this.notice = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The downloaded film, recording or file of a message.
+    fn message_file(&self, message: &Message) -> Option<PathBuf> {
+        if message.vanishes {
+            return None;
+        }
+        let clip = message.media.as_ref().and_then(|media| media.clip.map(|clip| clip.file));
+        self.files.get(&clip.or(message.card.as_ref().map(|card| card.file))?).cloned()
+    }
+}
+

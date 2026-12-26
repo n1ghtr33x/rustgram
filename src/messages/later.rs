@@ -1,0 +1,486 @@
+//! Sending without a sound or at another time, the messages that wait for
+//! theirs, and turning notifications off for a while.
+
+use crate::{
+    kit::boxes::Dialog,
+    kit::emoji,
+    kit::icons::icon,
+    kit::input::TextInput,
+    telegram::model::{self, Message},
+    settings::window::row,
+    kit::theme::c,
+    ui::{Rustgram, menu_item, popup},
+};
+use gpui::{
+    AnyElement, Context, Div, Entity, FontWeight, Pixels, Point, Stateful, Window, div, prelude::*,
+    px,
+};
+use tdlib_rs::{
+    enums::{MessageSchedulingState as State, Messages},
+    functions, types,
+};
+
+/// Telegram takes messages for up to a year ahead.
+const LONGEST: i64 = 365 * 86400;
+/// It delivers those for the next seconds at once.
+const SOONEST: i64 = 60;
+
+/// How the next message is sent.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct How {
+    pub quiet: bool,
+    /// Unix time
+    pub at: Option<i64>,
+    /// Zero for none
+    pub effect: i64,
+}
+
+impl How {
+    pub fn options(self) -> Option<types::MessageSendOptions> {
+        (self != Self::default()).then(|| types::MessageSendOptions {
+            disable_notification: self.quiet,
+            scheduling_state: self.at.map(state),
+            effect_id: self.effect,
+            ..Default::default()
+        })
+    }
+}
+
+fn state(at: i64) -> State {
+    State::SendAtDate(types::MessageSchedulingStateSendAtDate {
+        send_date: at as i32,
+        repeat_period: 0,
+    })
+}
+
+/// Choosing a time: for what is in the composer, or for a waiting message.
+#[derive(Clone)]
+pub struct When {
+    chat: i64,
+    message: Option<i64>,
+    pub day: Entity<TextInput>,
+    pub time: Entity<TextInput>,
+}
+
+/// Reads `24.12.2026` or `24.12`, and `18:30`.
+fn moment(day: &str, time: &str, now: i64) -> Result<i64, &'static str> {
+    let numbers = |text: &str, split: char| -> Option<Vec<i64>> {
+        text.trim().split(split).map(|part| part.trim().parse().ok()).collect()
+    };
+    let bad_day = "Дата пишется так: 24.12.2026";
+    let (d, m, y) = match numbers(day, '.').as_deref() {
+        Some([d, m]) => (*d, *m, model::civil(model::day(now)).0),
+        Some([d, m, y]) if (2000..2200).contains(y) => (*d, *m, *y),
+        _ => return Err(bad_day),
+    };
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return Err(bad_day);
+    }
+    let days = model::days(y, m as u32, d as u32);
+    if model::civil(days) != (y, m as u32, d as u32) {
+        return Err("Такой даты нет");
+    }
+    let (hours, minutes) = match numbers(time, ':').as_deref() {
+        Some([h, m]) if (0..24).contains(h) && (0..60).contains(m) => (*h, *m),
+        _ => return Err("Время пишется так: 18:30"),
+    };
+    let at = days * 86400 + hours * 3600 + minutes * 60 - model::utc_offset();
+    match at - now {
+        ..SOONEST => Err("Это время уже прошло"),
+        SOONEST..=LONGEST => Ok(at),
+        _ => Err("Отложить можно не больше чем на год"),
+    }
+}
+
+/// The two texts for a time.
+fn texts(at: i64) -> (String, String) {
+    let exact = model::exact(at);
+    let (day, time) = exact.split_once(' ').unwrap_or_default();
+    (day.into(), time.into())
+}
+
+/// A small text button inside a box.
+pub fn small(id: impl Into<gpui::ElementId>, label: &'static str, color: &str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .cursor_pointer()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(c(color))
+        .hover(|s| s.opacity(0.8))
+        .child(label)
+}
+
+impl Rustgram {
+    /// Sends what is in the composer, or in the box with photos, in some way.
+    fn send_as(&mut self, how: How, window: &mut Window, cx: &mut Context<Self>) {
+        self.send_menu = None;
+        // Pictures and what is edited go without an effect.
+        let effect = if self.photos.is_empty() { self.effects.chosen } else { 0 };
+        self.how = How { effect, ..how };
+        self.effects.chosen = 0;
+        if self.photos.is_empty() {
+            self.send(cx);
+        } else {
+            self.send_photos(window, cx);
+        }
+        self.how = How::default();
+        cx.notify();
+    }
+
+    /// The menu of the button that sends.
+    pub fn open_send_menu(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.editing.is_none() {
+            self.send_menu = Some(at);
+        self.effects.chosen = 0;
+        self.want_effects(self.effects.offered.clone(), cx);
+            cx.notify();
+        }
+    }
+
+    pub fn render_send_menu(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let at = self.send_menu?;
+        let mut items = Vec::new();
+        items.extend(self.effect_items(scale, cx));
+        if self.effects.chosen != 0 {
+            items.push(menu_item("send-effect", "menu_send", "Отправить с эффектом", scale).on_click(
+                cx.listener(|this, _, window, cx| this.send_as(How::default(), window, cx)),
+            ));
+        }
+        let own = self.selected == Some(self.me);
+        if !own {
+            items.push(menu_item("send-quiet", "menu_silent", "Отправить без звука", scale).on_click(
+                cx.listener(|this, _, window, cx| {
+                    this.send_as(How { quiet: true, at: None, effect: 0 }, window, cx)
+                }),
+            ));
+        }
+        let label = if own { "Напомнить мне" } else { "Отправить позже" };
+        // The server cannot keep what it cannot read.
+        let secret = self.selected.and_then(|id| self.chat(id)).is_some_and(|c| c.secret.is_some());
+        let later = (!secret).then(|| menu_item("send-later", "menu_calendar", label, scale).on_click(cx.listener(
+            |this, _, window, cx| {
+                this.send_menu = None;
+                if let Some(chat) = this.selected {
+                    this.ask_when(chat, None, model::now() + 3600, window, cx);
+                }
+            },
+        )));
+        items.extend(later);
+        Some(popup(
+            at,
+            items,
+            cx.listener(|this, _, _, cx| {
+                this.send_menu = None;
+                cx.notify();
+            }),
+        ))
+    }
+
+    fn ask_when(
+        &mut self,
+        chat: i64,
+        message: Option<i64>,
+        at: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (day, time) = texts(at);
+        let day = self.box_field("День", &day, window, cx);
+        let time = self.box_field("Время", &time, window, cx);
+        self.ask(Dialog::When(When { chat, message, day, time }), window, cx);
+    }
+
+    pub fn when_box(&self, when: &When, cx: &mut Context<Self>) -> Div {
+        let field = |input: &Entity<TextInput>| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .pb(px(6.))
+                .border_b_2()
+                .border_color(c("activeLineFg"))
+                .child(input.clone())
+        };
+        let now = model::now();
+        // Nine in the morning by the clock here
+        let morning = (model::day(now) + 1) * 86400 + 9 * 3600 - model::utc_offset();
+        let quick = [
+            ("in-hour", "Через час", now + 3600),
+            ("in-three", "Через 3 часа", now + 3 * 3600),
+            ("in-morning", "Завтра в 9:00", morning),
+        ];
+        div()
+            .child(div().flex().gap(px(16.)).child(field(&when.day)).child(field(&when.time)))
+            .child(div().mt(px(14.)).flex().flex_wrap().gap(px(14.)).children(quick.map(
+                |(id, label, at)| {
+                    small(id, label, "windowActiveTextFg").on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            let Some(Dialog::When(when)) = &this.dialog else { return };
+                            let (day, time) = texts(at);
+                            when.day.clone().update(cx, |field, cx| field.set(&day, cx));
+                            when.time.clone().update(cx, |field, cx| field.set(&time, cx));
+                            cx.notify();
+                        },
+                    ))
+                },
+            )))
+    }
+
+    /// The main button of the box with a time.
+    pub fn use_time(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Dialog::When(when)) = self.dialog.clone() else { return };
+        let (day, time) = (when.day.read(cx).text(), when.time.read(cx).text());
+        let at = match moment(day, time, model::now()) {
+            Ok(at) => at,
+            Err(text) => return self.notify_user(text.into(), cx),
+        };
+        self.close_dialog(window, cx);
+        let Some(message) = when.message else {
+            if self.selected == Some(when.chat) {
+                self.send_as(How { quiet: false, at: Some(at), effect: 0 }, window, cx);
+                self.notify_user(format!("Отправится {}", model::exact(at)), cx);
+            }
+            return;
+        };
+        if self.td.is_none() {
+            let waiting = self.later.entry(when.chat).or_default();
+            if let Some(message) = waiting.iter_mut().find(|m| m.id == message) {
+                message.date = at;
+            }
+            waiting.sort_by_key(|message| message.date);
+        }
+        self.reschedule(when.chat, message, Some(at), cx);
+        self.ask(Dialog::Later { chat: when.chat }, window, cx);
+    }
+
+    /// Another time for a waiting message, or right now.
+    fn reschedule(&mut self, chat: i64, message: i64, at: Option<i64>, cx: &mut Context<Self>) {
+        let Some(client) = self.td.as_ref().map(|td| td.client) else { return };
+        cx.spawn(async move |this, cx| {
+            let state = at.map(state);
+            let done = functions::edit_message_scheduling_state(chat, message, state, client).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Err(error) = done {
+                    eprintln!("TDLib: {} {}", error.code, error.message);
+                    this.notify_user(format!("Не удалось изменить: {}", error.message), cx);
+                }
+                this.load_later(chat, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Asks which messages of a chat wait for their time.
+    pub fn load_later(&mut self, chat: i64, cx: &mut Context<Self>) {
+        let Some(client) = self.td.as_ref().map(|td| td.client) else { return };
+        cx.spawn(async move |this, cx| {
+            let Ok(Messages::Messages(found)) =
+                functions::get_chat_scheduled_messages(chat, client).await
+            else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                let mut waiting: Vec<Message> = found
+                    .messages
+                    .iter()
+                    .flatten()
+                    .map(|raw| {
+                        let mut message = crate::telegram::td::convert(raw, &this.chats, &this.people);
+                        // Zero means as soon as the other person is online.
+                        message.date = match &raw.scheduling_state {
+                            Some(State::SendAtDate(state)) => state.send_date as i64,
+                            _ => 0,
+                        };
+                        message
+                    })
+                    .collect();
+                waiting.sort_by_key(|message| message.date);
+                this.later.insert(chat, waiting);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn waits(&self, chat: i64) -> usize {
+        self.later.get(&chat).map_or(0, Vec::len)
+    }
+
+    fn send_waiting(&mut self, chat: i64, id: i64, cx: &mut Context<Self>) {
+        if self.td.is_some() {
+            self.reschedule(chat, id, None, cx);
+            return;
+        }
+        let waiting = self.later.entry(chat).or_default();
+        let Some(at) = waiting.iter().position(|message| message.id == id) else { return };
+        let mut message = waiting.remove(at);
+        if let Some(chat) = self.chat_mut(chat) {
+            message.date = model::now();
+            message.id = chat.messages.last().map_or(1, |last| last.id + 1);
+            chat.last = Some(message.clone());
+            chat.messages.push(message);
+        }
+        self.rebuild();
+        cx.notify();
+    }
+
+    fn drop_waiting(&mut self, chat: i64, id: i64, cx: &mut Context<Self>) {
+        self.later.entry(chat).or_default().retain(|message| message.id != id);
+        if let Some(client) = self.td.as_ref().map(|td| td.client) {
+            let request = functions::delete_messages(chat, vec![id], true, client);
+            self.attempt("Не удалось удалить", cx, request);
+        }
+        cx.notify();
+    }
+
+    /// The messages of a chat that wait for their time.
+    pub fn later_box(&self, chat: i64, cx: &mut Context<Self>) -> Div {
+        let waiting = self.later.get(&chat).map(Vec::as_slice).unwrap_or_default();
+        let rows: Vec<_> = waiting
+            .iter()
+            .map(|message| {
+                let (id, date) = (message.id, message.date);
+                let when = match date {
+                    0 => "Когда собеседник будет в сети".to_string(),
+                    date => model::exact(date),
+                };
+                let act = |name: &'static str, label: &'static str, color: &str| {
+                    small((name, id as u64), label, color)
+                };
+                div()
+                    .px(px(24.))
+                    .py(px(9.))
+                    .child(div().text_color(c("windowSubTextFg")).child(when))
+                    .child(div().line_clamp(3).child(emoji::text(&message.preview())))
+                    .child(
+                        div()
+                            .mt(px(5.))
+                            .flex()
+                            .gap(px(16.))
+                            .child(act("later-now", "Отправить", "windowActiveTextFg").on_click(
+                                cx.listener(move |this, _, _, cx| this.send_waiting(chat, id, cx)),
+                            ))
+                            .child(act("later-time", "Время", "windowActiveTextFg").on_click(
+                                cx.listener(move |this, _, window, cx| {
+                                    let at = date.max(model::now() + 300);
+                                    this.ask_when(chat, Some(id), at, window, cx)
+                                }),
+                            ))
+                            .child(act("later-drop", "Удалить", "attentionButtonFg").on_click(
+                                cx.listener(move |this, _, _, cx| this.drop_waiting(chat, id, cx)),
+                            )),
+                    )
+            })
+            .collect();
+        let empty = rows.is_empty();
+        div()
+            .child(
+                div()
+                    .id("later")
+                    .mx(px(-24.))
+                    .max_h(px(360.))
+                    .overflow_y_scroll()
+                    .children(rows),
+            )
+            .when(empty, |el| {
+                el.child(div().text_color(c("windowSubTextFg")).child("Здесь пока ничего нет"))
+            })
+    }
+
+    /// The button beside the composer while something waits.
+    pub fn later_button(&self, scale: f32, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let chat = self.selected.filter(|_| self.thread.is_none())?;
+        (self.waits(chat) > 0).then(|| {
+            div()
+                .id("later-button")
+                .flex_none()
+                .w(px(40.))
+                .h(px(46.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .child(icon("chat_input_scheduled", c("historyComposeIconFg"), scale))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.ask(Dialog::Later { chat }, window, cx)
+                }))
+        })
+    }
+
+    // Notifications
+
+    /// Rows with how long a chat or topic stays quiet.
+    pub fn mute_box(&self, chat: i64, topic: Option<i32>, cx: &mut Context<Self>) -> Div {
+        const HOUR: i32 = 3600;
+        let spans = [
+            ("mute-hour", "На 1 час", HOUR),
+            ("mute-hours", "На 8 часов", 8 * HOUR),
+            ("mute-day", "На 1 день", 24 * HOUR),
+            ("mute-week", "На неделю", 7 * 24 * HOUR),
+            ("mute-always", "Навсегда", FOREVER),
+        ];
+        let tune = topic.is_none().then(|| {
+            row("mute-tune", "Выбрать звук...", String::new()).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    this.ask_tune(crate::settings::tunes::Whose::Chat(chat), window, cx)
+                },
+            ))
+        });
+        div().mx(px(-24.)).children(tune).children(spans.map(|(id, label, seconds)| {
+            row(id, label, String::new()).on_click(cx.listener(move |this, _, window, cx| {
+                this.close_dialog(window, cx);
+                match topic {
+                    Some(topic) => this.mute_topic(chat, topic, seconds, cx),
+                    None => this.mute_for(chat, seconds, cx),
+                }
+                let text = match seconds {
+                    FOREVER => "Уведомления выключены".into(),
+                    seconds => {
+                        let until = model::date_time(model::now() + seconds as i64);
+                        format!("Уведомления выключены до {}", until.replace("сегодня в ", ""))
+                    }
+                };
+                this.notify_user(text, cx);
+            }))
+        }))
+    }
+}
+
+/// As long as Telegram allows: a little over a year means forever.
+pub const FOREVER: i32 = 367 * 86400;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_are_read_and_written_alike() {
+        let now = 1_800_000_000 / 60 * 60;
+        for ahead in [120, 3600, 200 * 86400] {
+            let (day, time) = texts(now + ahead);
+            assert_eq!(moment(&day, &time, now), Ok(now + ahead));
+        }
+        let (day, time) = texts(now + 7200);
+        assert_eq!(moment(day.rsplit_once('.').unwrap().0, &time, now), Ok(now + 7200));
+    }
+
+    #[test]
+    fn impossible_times_are_refused() {
+        let now = 1_800_000_000;
+        let (day, time) = texts(now - 3600);
+        assert_eq!(moment(&day, &time, now), Err("Это время уже прошло"));
+        let (day, _) = texts(now + 400 * 86400);
+        assert!(moment(&day, "12:00", now).is_err());
+        assert_eq!(moment("31.02.2027", "12:00", now), Err("Такой даты нет"));
+        for (day, time) in [("завтра", "12:00"), ("1.1.2027", "25:00"), ("", ""), ("1.13", "1:00")] {
+            assert!(moment(day, time, now).is_err());
+        }
+    }
+
+    #[test]
+    fn usual_messages_have_no_options() {
+        assert!(How::default().options().is_none());
+        assert!(How { quiet: true, at: None, effect: 0 }.options().unwrap().disable_notification);
+        let later = How { quiet: false, at: Some(77), effect: 0 }.options().unwrap();
+        assert_eq!(later.scheduling_state, Some(state(77)));
+    }
+}

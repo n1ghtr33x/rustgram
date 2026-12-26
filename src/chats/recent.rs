@@ -1,0 +1,356 @@
+//! Chats that were found lately, shown under the empty search field, and the
+//! wait between messages in groups with slow mode.
+
+use crate::{
+    kit::emoji,
+    groups::manage::Page,
+    telegram::model::ChatKind,
+    telegram::td::CHANNELS,
+    kit::theme::c,
+    ui::{Rustgram, avatar},
+};
+use gpui::{AnyElement, Context, Div, Focusable, FontWeight, Window, div, prelude::*, px};
+use std::time::{Duration, Instant};
+use tdlib_rs::{
+    enums::{self, Chats, SupergroupFullInfo},
+    functions, types,
+};
+
+const MOST: usize = 30;
+
+#[derive(Default)]
+pub struct Recent {
+    /// Newest first
+    chats: Vec<i64>,
+    /// People the user writes to most
+    pub top: Vec<i64>,
+    /// The person whose menu is open, and where
+    pub menu: Option<(i64, gpui::Point<gpui::Pixels>)>,
+    /// Whether the search field is being used
+    open: bool,
+    /// When the user left it
+    left: Option<Instant>,
+}
+
+impl Recent {
+    pub fn demo() -> Self {
+        Self { chats: vec![13, 101, 12], top: vec![3, 13, 15], ..Self::default() }
+    }
+
+    pub fn closed(&mut self) -> Self {
+        let top = std::mem::take(&mut self.top);
+        Self { chats: std::mem::take(&mut self.chats), top, ..Self::default() }
+    }
+}
+
+/// Puts a chat first and forgets the oldest ones.
+fn put_first(chats: &mut Vec<i64>, id: i64) {
+    chats.retain(|other| *other != id);
+    chats.insert(0, id);
+    chats.truncate(MOST);
+}
+
+/// What is left to wait, as on a clock
+fn clock(left: Duration) -> String {
+    let left = left.as_secs() + u64::from(left.subsec_nanos() > 0);
+    format!("{}:{:02}", left / 60, left % 60)
+}
+
+impl Rustgram {
+    /// Follows whether the user is in the search field. Called with every frame.
+    pub fn follow_search(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // A press in the list takes the focus before the click is over.
+        const LINGER: Duration = Duration::from_millis(400);
+        if self.search.focus_handle(cx).is_focused(window) || self.recent.menu.is_some() {
+            (self.recent.open, self.recent.left) = (true, None);
+        } else if self.recent.open {
+            let left = *self.recent.left.get_or_insert_with(|| {
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(LINGER).await;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                })
+                .detach();
+                Instant::now()
+            });
+            if left.elapsed() >= LINGER {
+                (self.recent.open, self.recent.left) = (false, None);
+            }
+        }
+    }
+
+    pub fn load_recent(&mut self, cx: &mut Context<Self>) {
+        let Some(client) = self.td.as_ref().map(|td| td.client) else { return };
+        cx.spawn(async move |this, cx| {
+            let found =
+                functions::search_recently_found_chats(String::new(), MOST as i32, client).await;
+            if let Ok(Chats::Chats(found)) = found {
+                let _ = this.update(cx, |this, cx| {
+                    this.recent.chats = found.chat_ids;
+                    cx.notify();
+                });
+            }
+            // An error means that the user has turned this off.
+            let top = functions::get_top_chats(enums::TopChatCategory::Users, 20, client).await;
+            if let Ok(Chats::Chats(top)) = top {
+                let _ = this.update(cx, |this, cx| {
+                    this.recent.top = top.chat_ids;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// The chats to show instead of the usual ones, if it is time for them
+    pub fn recent_chats(&self) -> Vec<i64> {
+        if !self.recent.open {
+            return Vec::new();
+        }
+        self.recent.chats.iter().copied().filter(|id| self.chat(*id).is_some()).collect()
+    }
+
+    pub fn add_recent(&mut self, id: i64, cx: &mut Context<Self>) {
+        put_first(&mut self.recent.chats, id);
+        self.recent.open = false;
+        let Some(client) = self.td.as_ref().map(|td| td.client) else { return };
+        cx.spawn(async move |_, _| {
+            if let Err(error) = functions::add_recently_found_chat(id, client).await {
+                eprintln!("TDLib: {} {}", error.code, error.message);
+            }
+        })
+        .detach();
+    }
+
+    fn clear_recent(&mut self, cx: &mut Context<Self>) {
+        self.recent.chats.clear();
+        cx.notify();
+        if let Some(client) = self.td.as_ref().map(|td| td.client) {
+            let request = functions::clear_recently_found_chats(client);
+            self.attempt("Не удалось очистить", cx, request);
+        }
+    }
+
+    /// Faces of the people one writes to most, above what was found lately
+    pub fn frequent(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let top: Vec<_> = self.recent.top.iter().filter_map(|id| self.chat(*id)).collect();
+        if !self.recent.open || top.is_empty() {
+            return None;
+        }
+        let faces: Vec<_> = top
+            .into_iter()
+            .map(|chat| {
+                let id = chat.id;
+                let first = chat.title.split_whitespace().next().unwrap_or_default().to_string();
+                div()
+                    .id(("frequent", id as u64))
+                    .flex_none()
+                    .w(px(66.))
+                    .py(px(6.))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(5.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(c("windowBgOver")))
+                    .child(avatar(chat.peer, &chat.title, chat.photo.as_ref(), 46.))
+                    .child(
+                        div()
+                            .w_full()
+                            .px(px(3.))
+                            .text_center()
+                            .text_size(px(12.))
+                            .truncate()
+                            .child(emoji::text(&first)),
+                    )
+                    .on_mouse_down(gpui::MouseButton::Right, cx.listener(
+                        move |this, event: &gpui::MouseDownEvent, _, cx| {
+                            this.recent.menu = Some((id, event.position));
+                            cx.notify();
+                        },
+                    ))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.add_recent(id, cx);
+                        this.open(id, window, cx)
+                    }))
+            })
+            .collect();
+        let head = div()
+            .px(px(10.))
+            .py(px(7.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(c("windowSubTextFg"))
+            .child("Частые контакты");
+        let faces = div().id("frequent").flex().overflow_x_scroll().px(px(4.)).children(faces);
+        Some(div().flex_none().child(head).child(faces).into_any_element())
+    }
+
+    pub fn recent_head(&self, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex_none()
+            .h(px(32.))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(c("windowSubTextFg"))
+                    .child("Недавнее"),
+            )
+            .child(
+                div()
+                    .id("clear-recent")
+                    .cursor_pointer()
+                    .text_color(c("windowActiveTextFg"))
+                    .child("Очистить")
+                    .on_click(cx.listener(|this, _, _, cx| this.clear_recent(cx))),
+            )
+    }
+
+    // Slow mode
+
+    /// Learns how long the user has to wait in a chat that has been opened.
+    pub fn want_slow(&mut self, chat: i64, cx: &mut Context<Self>) {
+        // Channels are asked once, for the group where they are discussed.
+        let group = self.chat(chat).is_some_and(|c| c.kind != ChatKind::Private)
+            && (self.linked.get(&chat).is_none()
+                || self.chat(chat).is_some_and(|chat| chat.kind == ChatKind::Group));
+        let Some(client) = self.td.as_ref().map(|td| td.client) else { return };
+        if !group || chat >= CHANNELS {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let found = functions::get_supergroup_full_info(CHANNELS - chat, client).await;
+            if let Ok(SupergroupFullInfo::SupergroupFullInfo(info)) = found {
+                let _ = this.update(cx, |this, cx| {
+                    this.linked.insert(chat, info.linked_chat_id);
+                    this.letters.note_channel(chat, info.direct_messages_chat_id);
+                    if info.can_get_statistics {
+                        this.counted.insert(chat);
+                    }
+                    this.put_slow(chat, info.slow_mode_delay_expires_in, cx);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn put_slow(&mut self, chat: i64, seconds: f64, cx: &mut Context<Self>) {
+        if seconds.is_nan() || seconds <= 0. {
+            if self.slow.remove(&chat).is_some() {
+                cx.notify();
+            }
+            return;
+        }
+        let counting = self.slow_left(chat).is_some();
+        let wait = Duration::from_secs_f64(seconds.min(86400.));
+        self.slow.insert(chat, Instant::now() + wait);
+        cx.notify();
+        if counting {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(500)).await;
+                let more = this.update(cx, |this, cx| {
+                    if this.selected == Some(chat) {
+                        cx.notify();
+                    }
+                    this.slow_left(chat).is_some()
+                });
+                if !more.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// What is left to wait before the next message
+    pub fn slow_left(&self, chat: i64) -> Option<String> {
+        let left = self.slow.get(&chat)?.checked_duration_since(Instant::now())?;
+        (!left.is_zero()).then(|| clock(left))
+    }
+
+    // The group where a channel is discussed
+
+    pub fn load_discussions(&mut self, cx: &mut Context<Self>) {
+        self.discussions = None;
+        let Some(client) = self.td.as_ref().map(|td| td.client) else {
+            self.discussions = Some(vec![12, 77]);
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let found = functions::get_suitable_discussion_chats(client).await;
+            let _ = this.update(cx, |this, cx| {
+                this.discussions = Some(match found {
+                    Ok(Chats::Chats(found)) => found.chat_ids,
+                    Err(error) => {
+                        eprintln!("TDLib: {} {}", error.code, error.message);
+                        Vec::new()
+                    }
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Zero takes the group away.
+    pub fn set_discussion(
+        &mut self,
+        channel: i64,
+        group: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(client) = self.td.as_ref().map(|td| td.client) else {
+            if let Some(known) = self.known.get_mut(&channel) {
+                known.extra.linked = group;
+            }
+            return self.ask_manage(channel, Page::Main, window, cx);
+        };
+        self.act("Сохранено", Some(Page::Main), window, cx, async move {
+            let group = if group == 0 { 0 } else { open_history(group, client).await? };
+            functions::set_chat_discussion_group(channel, group, client).await?;
+            Ok(channel)
+        });
+    }
+}
+
+/// Everybody has to see the old messages of a group where a channel is discussed.
+async fn open_history(group: i64, client: i32) -> Result<i64, types::Error> {
+    let group = crate::groups::manage::lift(group, client).await?;
+    let id = CHANNELS - group;
+    let SupergroupFullInfo::SupergroupFullInfo(info) =
+        functions::get_supergroup_full_info(id, client).await?;
+    let enums::Supergroup::Supergroup(about) = functions::get_supergroup(id, client).await?;
+    if !info.is_all_history_available && about.usernames.is_none() {
+        functions::toggle_supergroup_is_all_history_available(id, true, client).await?;
+    }
+    Ok(group)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_newest_find_is_first_and_only_once() {
+        let mut chats: Vec<i64> = (1..=MOST as i64).collect();
+        put_first(&mut chats, 5);
+        assert_eq!((chats[0], chats.len()), (5, MOST));
+        assert_eq!(chats.iter().filter(|id| **id == 5).count(), 1);
+        put_first(&mut chats, 99);
+        assert_eq!((chats[0], chats[1], chats.len()), (99, 5, MOST));
+    }
+
+    #[test]
+    fn waiting_never_shows_zero() {
+        assert_eq!(clock(Duration::from_millis(300)), "0:01");
+        assert_eq!(clock(Duration::from_secs(30)), "0:30");
+        assert_eq!(clock(Duration::from_millis(3_599_500)), "60:00");
+    }
+}

@@ -1,0 +1,17 @@
+//! The list of chats and what is done with a whole chat.
+
+pub mod chat_menu;
+pub mod drafts;
+pub mod export;
+pub mod folder_links;
+pub mod folders;
+pub mod forum;
+pub mod greet;
+pub mod labels;
+pub mod order;
+pub mod recent;
+pub mod saved;
+pub mod secret;
+pub mod tags;
+pub mod tidy;
+pub mod wall;

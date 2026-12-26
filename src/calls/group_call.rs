@@ -1,0 +1,1265 @@
+//! Calls of groups: video chats in groups and broadcasts in channels. What the
+//! user sees of them is in `group_view`, the sound itself in `call_helper`.
+
+use crate::{
+    calls::call_video::Picture,
+    calls::call_view::Films,
+    calls::call::Helper,
+    telegram::model::{self, ChatKind},
+    ui::Rustgram,
+};
+use futures::{StreamExt as _, channel::mpsc};
+use gpui::{Context, Pixels, Point, RenderImage};
+use serde_json::{Value, json};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicI32, Ordering::Relaxed},
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tdlib_rs::{
+    enums::{self, GroupCallVideoQuality, InputGroupCall, MessageSender},
+    functions, types,
+};
+
+/// What is known about the call of a chat, joined or not
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Info {
+    pub title: String,
+    pub count: i32,
+    /// When it is going to begin, or zero
+    pub start: i64,
+    /// Whether the user wants to be told then
+    pub remind: bool,
+    pub active: bool,
+    pub joined: bool,
+    pub lost: bool,
+    pub manages: bool,
+    /// Whether the user may show something
+    pub films: bool,
+    /// Whether it comes from a program for broadcasts
+    pub stream: bool,
+    /// Whether newcomers have to be allowed to speak, and may that be changed
+    pub quiet: bool,
+    pub may_quiet: bool,
+    /// Whether people may write there, may the user, and may the user change that
+    pub words: bool,
+    pub may_write: bool,
+    pub may_words: bool,
+    /// For calls by link: the link, whether the user has made it, who has its
+    /// keys, and what everybody sees if nobody listens in
+    pub link: String,
+    pub owned: bool,
+    pub keys: Vec<i64>,
+    pub emojis: Vec<String>,
+}
+
+impl Info {
+    fn read(call: &types::GroupCall) -> Self {
+        Self {
+            title: call.title.clone(),
+            count: call.participant_count,
+            start: call.scheduled_start_date as i64,
+            remind: call.enabled_start_notification,
+            active: call.is_active,
+            joined: call.is_joined,
+            lost: call.need_rejoin,
+            manages: call.can_be_managed,
+            films: call.can_enable_video,
+            stream: call.is_rtmp_stream,
+            quiet: call.mute_new_participants,
+            may_quiet: call.can_toggle_mute_new_participants,
+            words: call.are_messages_allowed,
+            may_write: call.can_send_messages,
+            may_words: call.can_toggle_are_messages_allowed,
+            link: call.invite_link.clone(),
+            owned: call.is_owned,
+            // These come on their own.
+            keys: Vec::new(),
+            emojis: Vec::new(),
+        }
+    }
+}
+
+/// The camera or the screen of somebody
+#[derive(Clone, Debug, PartialEq)]
+pub struct Film {
+    pub name: String,
+    groups: Value,
+}
+
+impl Film {
+    fn read(info: &Option<types::GroupCallParticipantVideoInfo>) -> Option<Self> {
+        let info = info.as_ref().filter(|info| !info.is_paused)?;
+        let group = |group: &types::GroupCallVideoSourceGroup| {
+            json!({ "semantics": group.semantics, "sources": group.source_ids })
+        };
+        let groups = info.source_groups.iter().map(group).collect();
+        Some(Self { name: info.endpoint_id.clone(), groups })
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Member {
+    /// A person, or a chat that speaks for itself
+    pub id: i64,
+    pub source: i32,
+    /// The sound of their screen
+    pub screen_source: i32,
+    pub about: String,
+    pub me: bool,
+    pub speaking: bool,
+    pub hand: bool,
+    pub muted: bool,
+    /// Muted, but able to speak whenever they want
+    pub free: bool,
+    /// Muted for the user alone
+    pub silenced: bool,
+    /// In hundredths of a percent
+    pub volume: i32,
+    /// What the user may do with them: mute and unmute for all, or only here
+    pub may: [bool; 4],
+    pub camera: Option<Film>,
+    pub screen: Option<Film>,
+    /// The higher, the closer to the top
+    pub order: String,
+}
+
+impl Member {
+    fn read(raw: &types::GroupCallParticipant) -> Self {
+        Self {
+            id: sender(&raw.participant_id),
+            source: raw.audio_source_id,
+            screen_source: raw.screen_sharing_audio_source_id,
+            about: raw.bio.clone(),
+            me: raw.is_current_user,
+            speaking: raw.is_speaking,
+            hand: raw.is_hand_raised,
+            muted: raw.is_muted_for_all_users,
+            free: raw.can_unmute_self,
+            silenced: raw.is_muted_for_current_user,
+            volume: raw.volume_level,
+            may: [
+                raw.can_be_muted_for_all_users,
+                raw.can_be_unmuted_for_all_users,
+                raw.can_be_muted_for_current_user,
+                raw.can_be_unmuted_for_current_user,
+            ],
+            camera: Film::read(&raw.video_info),
+            screen: Film::read(&raw.screen_sharing_video_info),
+            order: raw.order.clone(),
+        }
+    }
+
+    pub fn films(&self) -> impl Iterator<Item = &Film> {
+        self.screen.iter().chain(&self.camera)
+    }
+}
+
+fn sender(id: &MessageSender) -> i64 {
+    match id {
+        MessageSender::User(user) => user.user_id,
+        MessageSender::Chat(chat) => chat.chat_id,
+    }
+}
+
+fn sender_of(id: i64) -> MessageSender {
+    if id > 0 {
+        MessageSender::User(types::MessageSenderUser { user_id: id })
+    } else {
+        MessageSender::Chat(types::MessageSenderChat { chat_id: id })
+    }
+}
+
+/// Puts somebody into the list, or takes them out.
+fn place(members: &mut Vec<Member>, member: Member) {
+    members.retain(|known| known.id != member.id);
+    if !member.order.is_empty() {
+        members.push(member);
+        members.sort_by(|a, b| b.order.cmp(&a.order).then(a.id.cmp(&b.id)));
+    }
+}
+
+/// How loud everybody is to be, by the numbers of their sound
+fn volumes(members: &[Member]) -> Value {
+    let volume = |m: &Member| if m.silenced { 0. } else { m.volume as f64 / 10_000. };
+    let named = members.iter().filter(|m| !m.me && volume(m) != 1.);
+    let sources = named.flat_map(|m| [m.source, m.screen_source].map(|source| (source, volume(m))));
+    let known = sources.filter(|(source, _)| *source != 0);
+    known.map(|(source, volume)| (source.to_string(), json!(volume))).collect::<serde_json::Map<_, _>>().into()
+}
+
+/// Whose sound is whose, which calls by link have to know to open it
+fn voices(members: &[Member]) -> Value {
+    let named = members.iter().filter(|m| !m.me);
+    let mut pairs: Vec<_> = named.flat_map(|m| [(m.id, m.source), (m.id, m.screen_source)]).collect();
+    pairs.retain(|(_, source)| *source != 0);
+    pairs.sort();
+    json!(pairs)
+}
+
+/// The call of a group that the user has joined
+pub struct Group {
+    /// Zero while the number of a call by link is not known yet
+    pub room: i32,
+    /// Zero for a call by link
+    pub chat: i64,
+    /// How to come into a call by link
+    pub way: Option<InputGroupCall>,
+    /// The number for those who seal and open
+    sealed: Arc<AtomicI32>,
+    voices: Value,
+    /// Who came before the number was known
+    early: Vec<(i32, Member)>,
+    pub connected: bool,
+    pub muted: bool,
+    /// Requests to be heard or not that Telegram has not answered yet
+    asking: u32,
+    /// Only the strip is shown.
+    pub small: bool,
+    pub members: Vec<Member>,
+    helper: Option<Helper>,
+    volumes: Value,
+    /// Whether it is listened to in pieces, which allows no speaking
+    pieces: bool,
+    /// How often the connection was lost in a row
+    lost: u32,
+    /// Answers for an older helper are of no use.
+    pub number: u64,
+    /// The own camera, and beside it a screen or a window
+    pub showing: Option<String>,
+    pub sharing: Option<String>,
+    pub films: Arc<Films>,
+    pub shown: [Option<Arc<RenderImage>>; 2],
+    pub watching: Option<Film>,
+    /// The user wants to see no film.
+    blind: bool,
+    /// The menu of somebody, and the one of the call
+    pub menu: Option<(i64, Point<Pixels>)>,
+    pub more: Option<Point<Pixels>>,
+    /// What people have written, and the field for writing
+    pub words: Vec<crate::calls::room_chat::Word>,
+    pub field: gpui::Entity<crate::kit::input::TextInput>,
+    pub scroll: gpui::ScrollHandle,
+}
+
+impl Group {
+    pub fn me(&self) -> Option<&Member> {
+        self.members.iter().find(|member| member.me)
+    }
+
+    /// Whether an administrator has to allow the user to speak
+    pub fn forbidden(&self) -> bool {
+        self.me().is_some_and(|me| me.muted && !me.free)
+    }
+
+    fn tell(&mut self, message: Value) {
+        if let Some(helper) = &mut self.helper {
+            helper.send(message);
+        }
+    }
+}
+
+/// In a group the screen has a place of its own.
+fn share_message(source: &Option<String>, sound: bool) -> Value {
+    let mut message = crate::calls::call_video::show_message(source, sound);
+    message["screen"] = json!(true);
+    message
+}
+
+fn failure(message: &str) -> String {
+    match message {
+        "GROUPCALL_FORBIDDEN" | "GROUPCALL_INVALID" => "Он уже завершён".into(),
+        "GROUPCALL_ANONYMOUS_FORBIDDEN" => "Войти анонимно нельзя".into(),
+        "GROUPCALL_PARTICIPANTS_TOO_MUCH" => "Слишком много участников".into(),
+        message => message.into(),
+    }
+}
+
+/// When a call begins that is not going on yet
+pub fn begins(date: i64) -> String {
+    format!("Начнётся: {}, {}", model::day_label(date).to_lowercase(), model::clock(date))
+}
+
+impl Rustgram {
+    fn room_client(&self) -> Option<i32> {
+        self.td.as_ref().map(|td| td.client)
+    }
+
+    /// What such a call is named in this chat
+    pub fn room_word(&self, chat: i64) -> &'static str {
+        match self.chat(chat).map(|chat| chat.kind) {
+            None if chat == 0 => "Групповой звонок",
+            Some(ChatKind::Channel) => "Трансляция",
+            _ => "Видеочат",
+        }
+    }
+
+    pub fn in_room(&self) -> bool {
+        self.group.is_some()
+    }
+
+    /// The call of a chat, if there is one and it is known
+    pub fn room_of(&self, chat: i64) -> Option<(i32, &Info)> {
+        let room = self.chat(chat)?.room;
+        Some((room, self.rooms.get(&room)?)).filter(|(_, info)| info.active || info.start != 0)
+    }
+
+    /// Asks about the call of a chat that is open.
+    pub fn want_room(&mut self, chat: i64, cx: &mut Context<Self>) {
+        let Some(room) = self.chat(chat).map(|chat| chat.room).filter(|room| *room != 0) else { return };
+        let Some(client) = self.room_client() else { return };
+        cx.spawn(async move |this, cx| {
+            if let Ok(enums::GroupCall::GroupCall(call)) = functions::get_group_call(room, client).await {
+                let _ = this.update(cx, |this, cx| this.on_room(call, cx));
+            }
+        })
+        .detach();
+    }
+
+    pub fn on_chat_room(&mut self, chat: i64, room: i32, cx: &mut Context<Self>) {
+        if let Some(chat) = self.chat_mut(chat) {
+            chat.room = room;
+        }
+        if self.selected == Some(chat) {
+            self.want_room(chat, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn on_room(&mut self, call: types::GroupCall, cx: &mut Context<Self>) {
+        let mut info = Info::read(&call);
+        if let Some(before) = self.rooms.get(&call.id) {
+            (info.keys, info.emojis) = (before.keys.clone(), before.emojis.clone());
+        }
+        let before = self.rooms.insert(call.id, info.clone());
+        cx.notify();
+        let Some(group) = self.group.as_ref().filter(|group| group.room == call.id) else { return };
+        let word = self.room_word(group.chat);
+        if !info.active {
+            self.close_room(Some(format!("{word}: завершено")), cx);
+        } else if info.lost && !before.as_ref().is_some_and(|before| before.lost) {
+            self.enter_room(cx);
+        } else if group.connected && before.is_some_and(|b| b.joined) && !info.joined && !info.lost {
+            self.close_room(Some(format!("{word}: вы больше не участвуете")), cx);
+        }
+    }
+
+    pub fn on_room_member(&mut self, room: i32, raw: &types::GroupCallParticipant, cx: &mut Context<Self>) {
+        let member = Member::read(raw);
+        match &mut self.group {
+            Some(group) if group.room == 0 => group.early.push((room, member)),
+            _ => self.put_member(room, member, cx),
+        }
+    }
+
+    pub fn on_room_keys(&mut self, room: i32, users: Vec<i64>, cx: &mut Context<Self>) {
+        self.rooms.entry(room).or_default().keys = users;
+        cx.notify();
+    }
+
+    pub fn on_room_emojis(&mut self, room: i32, emojis: Vec<String>, cx: &mut Context<Self>) {
+        self.rooms.entry(room).or_default().emojis = emojis;
+        cx.notify();
+    }
+
+    fn put_member(&mut self, room: i32, member: Member, cx: &mut Context<Self>) {
+        let photo = self.people.get(&member.id).map(|person| person.photo);
+        let Some(group) = self.group.as_mut().filter(|group| group.room == room) else { return };
+        // An administrator has muted the user.
+        let hushed = member.me && member.muted && !group.muted && group.asking == 0;
+        place(&mut group.members, member);
+        if hushed {
+            group.muted = true;
+            group.tell(json!({ "mute": true }));
+        }
+        let volumes = volumes(&group.members);
+        if group.volumes != volumes {
+            group.tell(json!({ "volumes": volumes }));
+            group.volumes = volumes;
+        }
+        let voices = voices(&group.members);
+        if group.way.is_some() && group.voices != voices {
+            group.tell(json!({ "voices": voices }));
+            group.voices = voices;
+        }
+        if hushed {
+            self.notify_user("Администратор выключил вам микрофон".into(), cx);
+        }
+        self.want_files(&[photo.unwrap_or(0)], cx);
+        self.choose_film(cx);
+        cx.notify();
+    }
+
+    /// Watches what somebody shows, unless the user does not want to.
+    fn choose_film(&mut self, cx: &mut Context<Self>) {
+        let Some(group) = &self.group else { return };
+        let films = || group.members.iter().filter(|m| !m.me).flat_map(Member::films);
+        let still = group.watching.as_ref().and_then(|old| films().find(|film| film.name == old.name));
+        let next = match still {
+            Some(film) => Some(film.clone()),
+            None if group.blind => None,
+            None => films().next().cloned(),
+        };
+        if group.watching != next {
+            self.watch_film(next, cx);
+        }
+    }
+
+    fn watch_film(&mut self, film: Option<Film>, cx: &mut Context<Self>) {
+        let Some(group) = &mut self.group else { return };
+        group.watching = film;
+        if group.connected {
+            let film = &group.watching;
+            let user = |film: &Film| {
+                let whose = |m: &&Member| m.films().any(|other| other.name == film.name);
+                group.members.iter().find(whose).map_or(0, |m| m.id)
+            };
+            let film = film
+                .as_ref()
+                .map(|f| json!({ "endpoint": f.name, "groups": f.groups, "user": user(f) }));
+            group.tell(json!({ "watch": film }));
+        }
+        self.drop_room_picture(false, cx);
+    }
+
+    /// A click on a camera or a screen of the list
+    pub fn click_film(&mut self, film: Option<Film>, cx: &mut Context<Self>) {
+        let Some(group) = &mut self.group else { return };
+        let film = film.filter(|film| group.watching.as_ref().is_none_or(|old| old.name != film.name));
+        group.blind = film.is_none();
+        self.watch_film(film, cx);
+    }
+
+    // ---- Coming and going ----
+
+    pub fn join_room(&mut self, chat: i64, cx: &mut Context<Self>) {
+        let Some(room) = self.room_of(chat).map(|(room, _)| room) else { return };
+        if let Some(group) = self.group.as_mut().filter(|group| group.room == room) {
+            group.small = false;
+            cx.notify();
+            return;
+        }
+        self.begin_room(room, chat, None, cx);
+    }
+
+    pub fn join_link_call(&mut self, way: InputGroupCall, cx: &mut Context<Self>) {
+        // The user may be in this one already.
+        if let (InputGroupCall::Link(link), Some(group)) = (&way, &mut self.group)
+            && self.rooms.get(&group.room).is_some_and(|info| info.link == link.link)
+        {
+            group.small = false;
+            cx.notify();
+            return;
+        }
+        let room = if self.td.is_none() { crate::calls::link_call::DEMO } else { 0 };
+        self.begin_room(room, 0, Some(way), cx);
+    }
+
+    fn begin_room(&mut self, room: i32, chat: i64, way: Option<InputGroupCall>, cx: &mut Context<Self>) {
+        if self.in_call() || self.others_call(cx) {
+            self.notify_user("Сначала завершите другой звонок".into(), cx);
+            return;
+        }
+        self.stop_playing(cx);
+        self.call = None;
+        if self.group.is_some() {
+            self.leave_room(None, cx);
+        }
+        let field = self.room_field(cx);
+        self.group = Some(Group {
+            words: Vec::new(),
+            field,
+            scroll: Default::default(),
+            room,
+            chat,
+            way,
+            sealed: Arc::new(AtomicI32::new(room)),
+            voices: json!([]),
+            early: Vec::new(),
+            connected: false,
+            // Nobody is heard without meaning to.
+            muted: true,
+            asking: 0,
+            small: false,
+            members: Vec::new(),
+            helper: None,
+            volumes: json!({}),
+            pieces: false,
+            lost: 0,
+            number: 0,
+            showing: None,
+            sharing: None,
+            films: Default::default(),
+            shown: Default::default(),
+            watching: None,
+            blind: false,
+            menu: None,
+            more: None,
+        });
+        self.enter_room(cx);
+    }
+
+    /// Starts the sound, now or once more.
+    fn enter_room(&mut self, cx: &mut Context<Self>) {
+        self.call_number += 1;
+        let number = self.call_number;
+        let demo = self.td.is_none();
+        let devices = (self.layout.microphone.clone(), self.layout.speaker.clone());
+        let clean = self.layout.clean();
+        let (me, client) = (self.me, self.room_client());
+        let Some(group) = &mut self.group else { return };
+        (group.number, group.connected, group.asking) = (number, false, 0);
+        group.helper = None;
+        cx.notify();
+        if demo {
+            self.pretend_room(number, cx);
+            return;
+        }
+        let secrets = client.filter(|_| group.way.is_some()).map(|client| (client, group.sealed.clone()));
+        let sealed = group.way.is_some().then_some(me);
+        let (sender, mut events) = mpsc::unbounded();
+        let mut helper = match Helper::start_sealed(sender, group.films.clone(), secrets) {
+            Ok(helper) => helper,
+            Err(error) => {
+                eprintln!("call: {error:#}");
+                self.close_room(Some("Не удалось включить звук".into()), cx);
+                return;
+            }
+        };
+        helper.send(json!({ "start": {
+            "group": true, "microphone": devices.0, "speaker": devices.1, "clean": clean,
+            "sealed": sealed,
+        }}));
+        helper.send(json!({ "mute": group.muted }));
+        helper.send(json!({ "volumes": group.volumes }));
+        if group.way.is_some() {
+            helper.send(json!({ "voices": group.voices }));
+        }
+        group.helper = Some(helper);
+        cx.spawn(async move |this, cx| {
+            while let Some(event) = events.next().await {
+                let going = this.update(cx, |this, cx| {
+                    let same = this.group.as_ref().is_some_and(|group| group.number == number);
+                    if same {
+                        this.on_room_helper(event, cx);
+                    }
+                    same
+                });
+                if !going.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Sends a request whose answer is meant for the helper that is running now.
+    fn ask_for_helper<F>(&self, cx: &mut Context<Self>, request: F)
+    where
+        F: Future<Output = Value> + 'static,
+    {
+        let Some(number) = self.group.as_ref().map(|group| group.number) else { return };
+        cx.spawn(async move |this, cx| {
+            let answer = request.await;
+            let _ = this.update(cx, |this, cx| {
+                let same = this.group.as_mut().filter(|group| group.number == number);
+                let Some(group) = same else { return };
+                if let Some(error) = answer["error"].as_str() {
+                    eprintln!("call: {error}");
+                    if answer["screen"] == true {
+                        this.share_in_room(None, cx);
+                        this.notify_user(format!("Не удалось показать экран: {error}"), cx);
+                    } else {
+                        let text = format!("Не удалось войти: {}", failure(error));
+                        this.close_room(Some(text), cx);
+                    }
+                } else {
+                    group.tell(answer);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn on_room_helper(&mut self, event: Value, cx: &mut Context<Self>) {
+        let (Some(group), Some(client)) = (&mut self.group, self.td.as_ref().map(|td| td.client)) else {
+            return;
+        };
+        let room = group.room;
+        let source = |join: &str| {
+            let join: Value = serde_json::from_str(join).unwrap_or_default();
+            join["ssrc"].as_i64().unwrap_or(0) as i32
+        };
+        if let Some(join) = event["join"].as_str() {
+            let camera = group.showing.is_some();
+            let parameters = types::GroupCallJoinParameters {
+                audio_source_id: source(join),
+                payload: join.into(),
+                is_muted: group.muted,
+                is_my_video_enabled: camera,
+            };
+            if let Some(way) = group.way.clone() {
+                self.enter_link_call(way, parameters, client, cx);
+                return;
+            }
+            self.ask_for_helper(cx, async move {
+                let done = functions::join_video_chat(room, None, parameters, String::new(), client).await;
+                match done {
+                    Ok(enums::Text::Text(answer)) => json!({ "connect": answer.text }),
+                    Err(error) => json!({ "error": error.message }),
+                }
+            });
+        } else if let Some(join) = event["present"].as_str() {
+            let (source, join) = (source(join), join.to_string());
+            self.ask_for_helper(cx, async move {
+                match functions::start_group_call_screen_sharing(room, source, join, client).await {
+                    Ok(enums::Text::Text(answer)) => json!({ "connect": answer.text, "screen": true }),
+                    Err(error) => json!({ "error": error.message, "screen": true }),
+                }
+            });
+        } else if let Some(pieces) = event["pieces"].as_bool() {
+            group.pieces = pieces;
+        } else if let Some(source) = event["speaks"].as_i64() {
+            let (source, on) = (source as i32, event["on"] == true);
+            cx.spawn(async move |_, _| {
+                let _ = functions::set_group_call_participant_is_speaking(room, source, on, client).await;
+            })
+            .detach();
+        } else if event.get("clock").is_some() {
+            let stream = self.rooms.get(&room).is_some_and(|info| info.stream);
+            self.ask_for_helper(cx, async move {
+                if !stream {
+                    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+                    return json!({ "clock": now.as_millis() as i64 });
+                }
+                let found = functions::get_group_call_streams(room, client).await;
+                let last = found.ok().and_then(|enums::GroupCallStreams::GroupCallStreams(found)| {
+                    found.streams.iter().map(|stream| stream.time_offset).max()
+                });
+                json!({ "clock": last.unwrap_or(0) })
+            });
+        } else if let Some(part) = event.get("part") {
+            let mut part = part.clone();
+            let number = |name: &str| part[name].as_i64().unwrap_or(0);
+            let (time, channel) = (number("time"), number("channel") as i32);
+            let quality = match part["quality"].as_str() {
+                Some("full") => Some(GroupCallVideoQuality::Full),
+                Some("medium") => Some(GroupCallVideoQuality::Medium),
+                Some(_) => Some(GroupCallVideoQuality::Thumbnail),
+                None => None,
+            };
+            self.ask_for_helper(cx, async move {
+                let found =
+                    functions::get_group_call_stream_segment(room, time, 0, channel, quality, client).await;
+                match found {
+                    Ok(enums::Data::Data(found)) => part["data"] = json!(found.data),
+                    // It is only not there yet.
+                    Err(error) => part["again"] = json!(!error.message.contains("TIME_TOO_BIG")),
+                }
+                json!({ "part": part })
+            });
+        } else if event.get("seen").is_some() {
+            self.take_room_pictures(cx);
+        } else if event.get("lost").is_some() {
+            let screen = event["screen"] == true;
+            let lost = if screen { &group.sharing } else { &group.showing };
+            if let Some(source) = lost.clone() {
+                if screen { self.share_in_room(None, cx) } else { self.show_in_room(None, cx) }
+                self.notify_user(crate::calls::call_view::loss(&source).into(), cx);
+            }
+        } else if let Some(text) = event["trouble"].as_str() {
+            self.notify_user(text.into(), cx);
+        } else if let Some(state) = event["state"].as_str() {
+            eprintln!("call: group {state}");
+            match state {
+                "connected" => self.room_connected(cx),
+                "connecting" => {}
+                _ if group.lost < 3 => {
+                    group.lost += 1;
+                    let (number, wait) = (group.number, Duration::from_secs(group.lost as u64));
+                    group.connected = false;
+                    cx.notify();
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(wait).await;
+                        let _ = this.update(cx, |this, cx| {
+                            if this.group.as_ref().is_some_and(|group| group.number == number) {
+                                this.enter_room(cx);
+                            }
+                        });
+                    })
+                    .detach();
+                }
+                _ => self.leave_room(Some("Связь прервалась".into()), cx),
+            }
+        }
+    }
+
+    fn enter_link_call(
+        &mut self,
+        way: InputGroupCall,
+        parameters: types::GroupCallJoinParameters,
+        client: i32,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(number) = self.group.as_ref().map(|group| group.number) else { return };
+        cx.spawn(async move |this, cx| {
+            let done = functions::join_group_call(way, parameters, client).await;
+            let room = done.as_ref().ok().map(|enums::GroupCallInfo::GroupCallInfo(info)| info.group_call_id);
+            let here = this.update(cx, |this, cx| {
+                let Some(group) = this.group.as_mut().filter(|group| group.number == number) else {
+                    // The user has gone meanwhile, unless only the sound starts anew.
+                    return this.group.as_ref().is_some_and(|g| Some(g.room) == room);
+                };
+                match done {
+                    Ok(enums::GroupCallInfo::GroupCallInfo(info)) => {
+                        let room = info.group_call_id;
+                        group.room = room;
+                        group.sealed.store(room, Relaxed);
+                        group.tell(json!({ "connect": info.join_payload }));
+                        for (of, member) in std::mem::take(&mut group.early) {
+                            if of == room {
+                                this.put_member(room, member, cx);
+                            }
+                        }
+                        this.want_link_room(room, cx);
+                    }
+                    Err(error) => {
+                        eprintln!("call: {}", error.message);
+                        this.close_room(Some(format!("Не удалось войти: {}", failure(&error.message))), cx);
+                    }
+                }
+                true
+            });
+            if let (Some(room), Ok(false)) = (room, here) {
+                let _ = functions::leave_group_call(room, client).await;
+            }
+        })
+        .detach();
+    }
+
+    fn want_link_room(&self, room: i32, cx: &mut Context<Self>) {
+        let Some(client) = self.room_client() else { return };
+        cx.spawn(async move |this, cx| {
+            if let Ok(enums::GroupCall::GroupCall(call)) = functions::get_group_call(room, client).await {
+                let _ = this.update(cx, |this, cx| this.on_room(call, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn room_connected(&mut self, cx: &mut Context<Self>) {
+        let client = self.room_client();
+        let Some(group) = &mut self.group else { return };
+        (group.connected, group.lost) = (true, 0);
+        let (room, watching) = (group.room, group.watching.clone());
+        if let Some(client) = client {
+            cx.spawn(async move |_, _| {
+                let _ = functions::load_group_call_participants(room, 100, client).await;
+            })
+            .detach();
+        }
+        // After a break everything has to be asked for again.
+        if watching.is_some() {
+            self.watch_film(watching, cx);
+        }
+        if let Some(group) = &mut self.group {
+            if group.showing.is_some() {
+                group.tell(json!({ "show": group.showing }));
+            }
+            if group.sharing.is_some() {
+                group.tell(share_message(&group.sharing, self.layout.share_sound));
+            }
+        }
+        cx.notify();
+    }
+
+    /// The user goes, or the connection is gone for good.
+    pub fn leave_room(&mut self, text: Option<String>, cx: &mut Context<Self>) {
+        // Without a number the user is not in yet; `enter_link_call` sees to that.
+        if let (Some(group), Some(client)) = (&self.group, self.room_client())
+            && group.room != 0
+        {
+            let room = group.room;
+            cx.spawn(async move |_, _| {
+                let _ = functions::leave_group_call(room, client).await;
+            })
+            .detach();
+        }
+        self.close_room(text, cx);
+    }
+
+    fn close_room(&mut self, text: Option<String>, cx: &mut Context<Self>) {
+        self.drop_room_picture(false, cx);
+        self.drop_room_picture(true, cx);
+        self.group = None;
+        if let Some(text) = text {
+            self.notify_user(text, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn leave_room_at_exit(&mut self) -> impl Future<Output = ()> + use<> {
+        let request = self.group.take().map(|group| group.room).filter(|room| *room != 0).zip(self.room_client());
+        async move {
+            if let Some((room, client)) = request {
+                let _ = functions::leave_group_call(room, client).await;
+            }
+        }
+    }
+
+    /// Begins a call in a chat and joins it.
+    pub fn start_room(&mut self, chat: i64, cx: &mut Context<Self>) {
+        let word = self.room_word(chat);
+        let Some(client) = self.room_client() else {
+            let info = Info { active: true, count: 1, manages: true, films: true, may_quiet: true, ..Info::default() };
+            self.rooms.insert(chat as i32, info);
+            self.on_chat_room(chat, chat as i32, cx);
+            self.join_room(chat, cx);
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let mut made = functions::create_video_chat(chat, String::new(), 0, false, client).await;
+            if made.as_ref().is_err_and(|error| error.message.contains("GROUPCALL_ALREADY_STARTED")) {
+                made = Err(types::Error { code: 400, message: "он уже идёт".into() });
+            }
+            let info = match made {
+                Ok(enums::GroupCallId::GroupCallId(made)) => functions::get_group_call(made.id, client).await,
+                Err(error) => Err(error),
+            };
+            let _ = this.update(cx, |this, cx| match info {
+                Ok(enums::GroupCall::GroupCall(call)) => {
+                    let room = call.id;
+                    this.on_room(call, cx);
+                    if let Some(chat) = this.chat_mut(chat) {
+                        chat.room = room;
+                    }
+                    this.join_room(chat, cx);
+                }
+                Err(error) => {
+                    eprintln!("TDLib: {} {}", error.code, error.message);
+                    this.notify_user(format!("{word}: не удалось начать, {}", error.message), cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Ends the call for everybody.
+    pub fn end_room(&mut self, room: i32, cx: &mut Context<Self>) {
+        match self.room_client() {
+            Some(client) => self.attempt("Не удалось завершить", cx, functions::end_group_call(room, client)),
+            None => {
+                self.rooms.remove(&room);
+                self.chats.iter_mut().filter(|chat| chat.room == room).for_each(|chat| chat.room = 0);
+                self.close_room(None, cx);
+            }
+        }
+    }
+
+    /// The button of a call that has not begun: starts it, or reminds of it.
+    pub fn await_room(&mut self, room: i32, cx: &mut Context<Self>) {
+        let Some(info) = self.rooms.get_mut(&room) else { return };
+        let (manages, remind) = (info.manages, !info.remind);
+        match self.td.as_ref().map(|td| td.client) {
+            Some(client) if manages => {
+                let request = functions::start_scheduled_video_chat(room, client);
+                self.attempt("Не удалось начать", cx, request);
+            }
+            Some(client) => {
+                let request = functions::toggle_video_chat_enabled_start_notification(room, remind, client);
+                self.attempt("Не удалось изменить напоминание", cx, request);
+            }
+            None if manages => (info.active, info.start) = (true, 0),
+            None => info.remind = remind,
+        }
+        cx.notify();
+    }
+
+    // ---- The microphone ----
+
+    /// The large button: speaks, stops speaking, or asks to be allowed to.
+    pub fn toggle_room_microphone(&mut self, cx: &mut Context<Self>) {
+        let me = self.me;
+        let client = self.room_client();
+        let Some(group) = &mut self.group else { return };
+        let room = group.room;
+        if group.forbidden() {
+            let raised = !group.me().is_some_and(|me| me.hand);
+            let id = group.me().map_or(me, |me| me.id);
+            if let Some(client) = client {
+                let request = functions::toggle_group_call_participant_is_hand_raised(
+                    room, sender_of(id), raised, client,
+                );
+                self.attempt("Не удалось поднять руку", cx, request);
+            } else if let Some(member) = group.members.iter_mut().find(|m| m.me) {
+                member.hand = raised;
+            }
+            cx.notify();
+            return;
+        }
+        group.muted = !group.muted;
+        let muted = group.muted;
+        group.tell(json!({ "mute": muted }));
+        cx.notify();
+        let id = group.me().map_or(me, |me| me.id);
+        let Some(client) = client else {
+            if let Some(member) = group.members.iter_mut().find(|m| m.me) {
+                (member.muted, member.free) = (muted, true);
+            }
+            return;
+        };
+        if group.pieces && !muted {
+            // Who only listens has a connection of another kind.
+            self.enter_room(cx);
+            return;
+        }
+        group.asking += 1;
+        let number = group.number;
+        cx.spawn(async move |this, cx| {
+            let done =
+                functions::toggle_group_call_participant_is_muted(room, sender_of(id), muted, client).await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(group) = this.group.as_mut().filter(|group| group.number == number) else { return };
+                group.asking = group.asking.saturating_sub(1);
+                if let Err(error) = done {
+                    // What is shown is always what is sent.
+                    group.muted = true;
+                    group.tell(json!({ "mute": true }));
+                    this.notify_user(format!("Не удалось переключить микрофон: {}", error.message), cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The devices were changed.
+    pub fn tell_room(&mut self, message: Value) {
+        if let Some(group) = &mut self.group {
+            group.tell(message);
+        }
+    }
+
+    pub fn mute_member(&mut self, id: i64, muted: bool, cx: &mut Context<Self>) {
+        let client = self.room_client();
+        let Some(group) = &mut self.group else { return };
+        group.menu = None;
+        if let Some(client) = client {
+            let request =
+                functions::toggle_group_call_participant_is_muted(group.room, sender_of(id), muted, client);
+            self.attempt("Не удалось изменить звук участника", cx, request);
+        } else if let Some(member) = group.members.iter_mut().find(|m| m.id == id) {
+            (member.muted, member.free, member.hand) = (muted, !muted, false);
+            member.speaking &= !muted;
+        }
+        cx.notify();
+    }
+
+    /// `volume` is in percent.
+    pub fn set_member_volume(&mut self, id: i64, volume: i32, cx: &mut Context<Self>) {
+        let client = self.room_client();
+        let Some(group) = &mut self.group else { return };
+        group.menu = None;
+        let level = (volume * 100).clamp(1, 20_000);
+        if let Some(client) = client {
+            let request =
+                functions::set_group_call_participant_volume_level(group.room, sender_of(id), level, client);
+            self.attempt("Не удалось изменить громкость", cx, request);
+        } else if let Some(member) = group.members.iter_mut().find(|m| m.id == id) {
+            member.volume = level;
+        }
+        cx.notify();
+    }
+
+    /// Whether newcomers may speak at once
+    pub fn toggle_room_quiet(&mut self, cx: &mut Context<Self>) {
+        let client = self.room_client();
+        let Some(group) = &mut self.group else { return };
+        group.more = None;
+        let room = group.room;
+        let Some(info) = self.rooms.get_mut(&room) else { return };
+        let quiet = !info.quiet;
+        match client {
+            Some(client) => {
+                let request = functions::toggle_video_chat_mute_new_participants(room, quiet, client);
+                self.attempt("Не удалось изменить настройку", cx, request);
+            }
+            None => info.quiet = quiet,
+        }
+        cx.notify();
+    }
+
+    pub fn copy_room_link(&mut self, cx: &mut Context<Self>) {
+        let client = self.room_client();
+        let Some(group) = &mut self.group else { return };
+        group.more = None;
+        let room = group.room;
+        if group.way.is_some() {
+            let link = self.rooms.get(&room).map(|info| info.link.clone()).filter(|link| !link.is_empty());
+            let text = if link.is_some() { "Ссылка скопирована" } else { "Ссылка пока неизвестна" };
+            if let Some(link) = link {
+                crate::app::hidden::copy(cx, gpui::ClipboardItem::new_string(link));
+            }
+            self.notify_user(text.into(), cx);
+            return;
+        }
+        let Some(client) = client else {
+            self.notify_user("В примере ссылок нет".into(), cx);
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let found = functions::get_video_chat_invite_link(room, false, client).await;
+            let _ = this.update(cx, |this, cx| {
+                let text = match found {
+                    Ok(enums::HttpUrl::HttpUrl(link)) => {
+                        crate::app::hidden::copy(cx, gpui::ClipboardItem::new_string(link.url));
+                        "Ссылка скопирована".into()
+                    }
+                    Err(error) => format!("Не удалось получить ссылку: {}", error.message),
+                };
+                this.notify_user(text, cx);
+            });
+        })
+        .detach();
+    }
+
+    // ---- Pictures ----
+
+    /// Shows a camera, the screen or a window to the group, or nothing.
+    /// Whether the user may show anything; says so if not.
+    fn may_show(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(group) = &self.group else { return false };
+        let may = !group.pieces && self.rooms.get(&group.room).is_some_and(|info| info.films);
+        if !may {
+            self.notify_user("Здесь вам нельзя показывать видео".into(), cx);
+        }
+        may
+    }
+
+    /// Turns the camera on or off; a screen that is shown stays.
+    pub fn show_in_room(&mut self, camera: Option<String>, cx: &mut Context<Self>) {
+        if camera.is_some() && !self.may_show(cx) {
+            return;
+        }
+        let client = self.room_client();
+        let Some(group) = &mut self.group else { return };
+        let changed = group.showing.is_some() != camera.is_some();
+        let on = camera.is_some();
+        group.films.set_mirror(on);
+        group.showing = camera;
+        group.tell(json!({ "show": group.showing }));
+        let room = group.room;
+        self.drop_room_picture(true, cx);
+        if let Some(client) = client.filter(|_| changed) {
+            cx.spawn(async move |_, _| {
+                let _ = functions::toggle_group_call_is_my_video_enabled(room, on, client).await;
+            })
+            .detach();
+        }
+    }
+
+    /// Shows a screen or a window, or nothing; the camera stays.
+    pub fn share_in_room(&mut self, source: Option<String>, cx: &mut Context<Self>) {
+        if source.is_some() && !self.may_show(cx) {
+            return;
+        }
+        let client = self.room_client();
+        let Some(group) = &mut self.group else { return };
+        let before = std::mem::replace(&mut group.sharing, source).is_some();
+        group.tell(share_message(&group.sharing, self.layout.share_sound));
+        let (room, alone) = (group.room, group.showing.is_none());
+        if alone {
+            self.drop_room_picture(true, cx);
+        }
+        cx.notify();
+        if let Some(client) = client.filter(|_| before) {
+            cx.spawn(async move |_, _| {
+                let _ = functions::end_group_call_screen_sharing(room, client).await;
+            })
+            .detach();
+        }
+    }
+
+    fn take_room_pictures(&mut self, cx: &mut Context<Self>) {
+        let Some(group) = &mut self.group else { return };
+        // A broadcast has one film, which is always there.
+        let stream = self.rooms.get(&group.room).is_some_and(|info| info.stream);
+        let own = group.showing.is_some() || group.sharing.is_some();
+        let wanted = [group.watching.is_some() || stream, own];
+        for (i, image) in group.films.take().into_iter().enumerate() {
+            if let Some(image) = image.filter(|_| wanted[i])
+                && let Some(old) = group.shown[i].replace(image)
+            {
+                cx.drop_image(old, None);
+            }
+        }
+        cx.notify();
+    }
+
+    fn drop_room_picture(&mut self, own: bool, cx: &mut Context<Self>) {
+        if let Some(group) = &mut self.group
+            && let Some(old) = group.shown[own as usize].take()
+        {
+            cx.drop_image(old, None);
+        }
+        cx.notify();
+    }
+
+    // ---- Made-up chats ----
+
+    pub fn add_demo_room(&mut self) {
+        let going = Info {
+            active: true,
+            count: 5,
+            manages: true,
+            films: true,
+            may_quiet: true,
+            words: true,
+            may_write: true,
+            may_words: true,
+            ..Info::default()
+        };
+        let start = model::now() + 86_400;
+        self.rooms.insert(12, going);
+        self.rooms.insert(101, Info { start, ..Info::default() });
+        for chat in self.chats.iter_mut().filter(|chat| [12, 101].contains(&chat.id)) {
+            chat.room = chat.id as i32;
+        }
+    }
+
+    fn pretend_room(&mut self, number: u64, cx: &mut Context<Self>) {
+        let Some(chat) = self.group.as_ref().map(|group| group.chat) else { return };
+        let mut ids: Vec<i64> = self.chat(chat).map_or(Vec::new(), |chat| {
+            chat.messages.iter().map(|m| m.sender_id).filter(|id| *id > 0 && *id != self.me).collect()
+        });
+        ids.sort();
+        ids.dedup();
+        ids.truncate(4);
+        if chat == 0 {
+            ids = self.demo_people();
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(900)).await;
+            for step in 0.. {
+                let going = this.update(cx, |this, cx| {
+                    if this.group.as_ref().is_none_or(|group| group.number != number) {
+                        return false;
+                    }
+                    let room = this.group.as_ref().map_or(0, |group| group.room);
+                    if step == 0 {
+                        let me = this.me;
+                        for (i, id) in ids.iter().chain([&me]).enumerate() {
+                            let film = |name: &str| Some(Film { name: name.into(), groups: json!([]) });
+                            let member = Member {
+                                id: *id,
+                                me: *id == me,
+                                order: format!("{}", 9 - i),
+                                volume: 10_000,
+                                muted: i != 0,
+                                free: i != 1,
+                                hand: i == 1,
+                                camera: if i == 0 { film("face") } else { None },
+                                screen: if i == 2 { film("screen") } else { None },
+                                may: [*id != me, *id != me, false, false],
+                                ..Member::default()
+                            };
+                            this.put_member(room, member, cx);
+                        }
+                        this.room_connected(cx);
+                        for (id, who) in (1..).zip(ids.iter().take(2)) {
+                            let text = if id == 1 { "Всем привет! 👋" } else { "Меня хорошо слышно?" };
+                            let word = crate::calls::room_chat::Word { id, who: *who, text: text.into() };
+                            this.hear_word(room, word, cx);
+                        }
+                    }
+                    if step % 20 == 5
+                        && let Some(group) = &mut this.group
+                        && let Some(first) = group.members.first_mut().filter(|first| !first.muted)
+                    {
+                        first.speaking = !first.speaking;
+                    }
+                    let Some(group) = &this.group else { return false };
+                    if group.watching.is_some() {
+                        group.films.put(false, &Picture::sample((640, 360), step));
+                    }
+                    if group.showing.is_some() || group.sharing.is_some() {
+                        group.films.put(true, &Picture::sample((320, 180), step));
+                    }
+                    this.take_room_pictures(cx);
+                    true
+                });
+                if !going.unwrap_or(false) {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_millis(66)).await;
+            }
+        })
+        .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn member(id: i64, order: &str) -> Member {
+        Member { id, order: order.into(), source: id as i32, volume: 10_000, ..Member::default() }
+    }
+
+    #[test]
+    fn members_keep_their_order() {
+        let mut all = Vec::new();
+        for (id, order) in [(1, "05"), (2, "9"), (3, "1")] {
+            place(&mut all, member(id, order));
+        }
+        let ids = |all: &[Member]| all.iter().map(|m| m.id).collect::<Vec<_>>();
+        assert_eq!(ids(&all), [2, 3, 1]);
+        place(&mut all, member(1, "99"));
+        assert_eq!(ids(&all), [1, 2, 3]);
+        // Who has no place any more has gone.
+        place(&mut all, member(2, ""));
+        assert_eq!(ids(&all), [1, 3]);
+    }
+
+    #[test]
+    fn only_changed_volumes_are_told() {
+        let mut all = vec![member(1, "1"), member(2, "2"), member(-3, "3"), member(4, "4")];
+        all[1].volume = 5_000;
+        all[2].silenced = true;
+        all[2].screen_source = 77;
+        (all[3].me, all[3].volume) = (true, 100);
+        assert_eq!(volumes(&all), json!({ "2": 0.5, "-3": 0.0, "77": 0.0 }));
+    }
+
+    #[test]
+    fn everybody_has_their_voices() {
+        let mut all = vec![member(9, "1"), member(2, "2"), member(4, "4")];
+        (all[0].screen_source, all[2].me) = (-7, true);
+        assert_eq!(voices(&all), json!([[2, 2], [9, -7], [9, 9]]));
+    }
+
+    #[test]
+    fn paused_films_are_not_watched() {
+        let mut info = types::GroupCallParticipantVideoInfo {
+            source_groups: vec![types::GroupCallVideoSourceGroup {
+                semantics: "SIM".into(),
+                source_ids: vec![-5, 7],
+            }],
+            endpoint_id: "a".into(),
+            is_paused: false,
+        };
+        let film = Film::read(&Some(info.clone())).unwrap();
+        assert_eq!(film.groups, json!([{ "semantics": "SIM", "sources": [-5, 7] }]));
+        info.is_paused = true;
+        assert_eq!(Film::read(&Some(info)), None);
+    }
+
+    #[test]
+    fn people_and_chats_can_speak() {
+        for id in [7, -1_001_234] {
+            assert_eq!(sender(&sender_of(id)), id);
+        }
+    }
+}

@@ -1,0 +1,237 @@
+//! Links to other things inside Telegram than chats and messages: sticker sets,
+//! stories, contacts, texts to share, votes for channels and pages of the program.
+
+use crate::{
+    kit::boxes::Dialog,
+    telegram::requests::wait_for_chat,
+    ui::Rustgram,
+    telegram::written::Written,
+};
+use gpui::{AsyncWindowContext, Context, WeakEntity, Window};
+use tdlib_rs::{
+    enums::{self, InternalLinkType as Kind},
+    functions, types,
+};
+
+/// What a link leads to, once Telegram has been asked about it
+enum Place {
+    Set(types::StickerSet),
+    Story(i64, i32),
+    Chat { chat: i64, text: Written },
+    Person { user: i64, text: Written, profile: bool },
+    Profile(i64),
+    Boosts(i64),
+    Letters(i64),
+    Text(Written),
+    Article(String),
+    Settings,
+    Saved,
+    Contacts,
+    Calls,
+    Group { channel: bool },
+    /// Nothing that can be shown here
+    Unknown,
+}
+
+fn plain(text: String) -> Written {
+    Written::new(text, &[])
+}
+
+async fn public(name: String, client: i32) -> Result<i64, types::Error> {
+    let enums::Chat::Chat(chat) = functions::search_public_chat(name, client).await?;
+    Ok(chat.id)
+}
+
+async fn place(kind: Kind, client: i32) -> Result<Place, types::Error> {
+    Ok(match kind {
+        Kind::StickerSet(link) => {
+            let enums::StickerSet::StickerSet(set) =
+                functions::search_sticker_set(link.sticker_set_name, false, client).await?;
+            Place::Set(set)
+        }
+        Kind::Story(link) => {
+            Place::Story(public(link.story_poster_username, client).await?, link.story_id)
+        }
+        Kind::StoryAlbum(link) => {
+            Place::Profile(public(link.story_album_owner_username, client).await?)
+        }
+        Kind::BusinessChat(link) => {
+            let enums::BusinessChatLinkInfo::BusinessChatLinkInfo(info) =
+                functions::get_business_chat_link_info(link.link_name, client).await?;
+            Place::Chat { chat: info.chat_id, text: Written::read(&info.text) }
+        }
+        Kind::PublicChat(link) => {
+            let chat = public(link.chat_username, client).await?;
+            match link.open_profile {
+                true => Place::Profile(chat),
+                false => Place::Chat { chat, text: plain(link.draft_text) },
+            }
+        }
+        Kind::UserPhoneNumber(link) => {
+            let enums::User::User(user) =
+                functions::search_user_by_phone_number(link.phone_number, false, client).await?;
+            let text = plain(link.draft_text);
+            Place::Person { user: user.id, text, profile: link.open_profile }
+        }
+        Kind::UserToken(link) => {
+            let enums::User::User(user) =
+                functions::search_user_by_token(link.token, client).await?;
+            Place::Person { user: user.id, text: Written::default(), profile: true }
+        }
+        Kind::ChatBoost(link) => {
+            let enums::ChatBoostLinkInfo::ChatBoostLinkInfo(info) =
+                functions::get_chat_boost_link_info(link.url, client).await?;
+            match info.chat_id {
+                0 => Place::Unknown,
+                chat => Place::Boosts(chat),
+            }
+        }
+        Kind::DirectMessagesChat(link) => {
+            Place::Letters(public(link.channel_username, client).await?)
+        }
+        Kind::MessageDraft(link) => Place::Text(Written::read(&link.text)),
+        Kind::InstantView(link) => Place::Article(link.url),
+        Kind::Settings(_) => Place::Settings,
+        Kind::SavedMessages => Place::Saved,
+        Kind::ContactsPage(_) | Kind::NewPrivateChat => Place::Contacts,
+        Kind::CallsPage(_) => Place::Calls,
+        Kind::NewGroupChat => Place::Group { channel: false },
+        Kind::NewChannelChat => Place::Group { channel: true },
+        _ => Place::Unknown,
+    })
+}
+
+/// What to say instead of an error
+fn trouble(message: &str) -> String {
+    match message {
+        "STICKERSET_INVALID" => "Такого набора стикеров нет".into(),
+        "USERNAME_NOT_OCCUPIED" | "USERNAME_INVALID" => "Никого с таким именем нет".into(),
+        "Not Found" | "PHONE_NOT_OCCUPIED" => "Ничего не найдено".into(),
+        other => format!("Не удалось открыть ссылку: {other}"),
+    }
+}
+
+/// Follows a link that `open_telegram_link` has nothing special for.
+pub async fn follow(
+    this: &WeakEntity<Rustgram>,
+    kind: Kind,
+    url: String,
+    client: i32,
+    cx: &mut AsyncWindowContext,
+) {
+    let found = match place(kind, client).await {
+        Ok(found) => found,
+        Err(error) => {
+            eprintln!("TDLib: {} {}", error.code, error.message);
+            let text = trouble(&error.message);
+            let _ = this.update(cx, |this, cx| this.notify_user(text, cx));
+            return;
+        }
+    };
+    let chat = match &found {
+        Place::Chat { chat, .. } | Place::Story(chat, _) | Place::Letters(chat) => Some(*chat),
+        Place::Profile(chat) | Place::Boosts(chat) => Some(*chat),
+        _ => None,
+    };
+    if let Some(chat) = chat
+        && !wait_for_chat(this, chat, cx).await
+    {
+        let text = "Этот чат недоступен".to_string();
+        let _ = this.update(cx, |this, cx| this.notify_user(text, cx));
+        return;
+    }
+    let _ = this.update_in(cx, |this, window, cx| this.arrive(found, url, window, cx));
+}
+
+impl Rustgram {
+    fn arrive(&mut self, place: Place, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        match place {
+            Place::Set(set) => self.present_set(set, window, cx),
+            Place::Story(chat, story) => self.watch_shared((chat, story), window, cx),
+            Place::Chat { chat, text } => self.open_with(chat, &text, window, cx),
+            Place::Person { user, profile: true, .. } => self.open_profile(user, cx),
+            Place::Person { user, text, .. } => self.write_person(user, text, window, cx),
+            Place::Profile(chat) => self.open_profile(chat, cx),
+            Place::Boosts(chat) => self.ask_boosts(chat, window, cx),
+            Place::Letters(chat) => match self.letters.to(chat) {
+                Some(_) => self.write_channel(chat, window, cx),
+                None => self.open(chat, window, cx),
+            },
+            Place::Text(text) => self.ask(Dialog::SendText(text), window, cx),
+            Place::Article(url) => self.open_article(url, window, cx),
+            Place::Settings => self.open_settings(window, cx),
+            Place::Saved => self.write_to(self.me, window, cx),
+            Place::Contacts => self.ask_contacts(window, cx),
+            Place::Calls => self.ask_calls(window, cx),
+            Place::Group { channel } => {
+                self.ask_manage(0, crate::groups::manage::Page::Create { channel }, window, cx)
+            }
+            Place::Unknown => match crate::messages::interact::web_address(&url) {
+                // Pages of Telegram's site and what is not supported here
+                Some(url) => self.ask(Dialog::Open(url), window, cx),
+                None => self.notify_user("Такие ссылки пока не поддерживаются".into(), cx),
+            },
+        }
+    }
+
+    fn write_person(
+        &mut self,
+        user: i64,
+        text: Written,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(client) = self.client() else { return };
+        cx.spawn_in(window, async move |this, cx| {
+            match functions::create_private_chat(user, false, client).await {
+                Ok(enums::Chat::Chat(chat)) => {
+                    if wait_for_chat(&this, chat.id, cx).await {
+                        let _ = this.update_in(cx, |this, window, cx| {
+                            this.open_with(chat.id, &text, window, cx)
+                        });
+                    }
+                }
+                Err(error) => {
+                    let text = trouble(&error.message);
+                    let _ = this.update(cx, |this, cx| this.notify_user(text, cx));
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Opens a chat with a text ready to be sent. What was typed there before stays.
+    pub fn open_with(&mut self, chat: i64, text: &Written, window: &mut Window, cx: &mut Context<Self>) {
+        self.open(chat, window, cx);
+        let free = self.selected == Some(chat)
+            && self.can_write()
+            && self.composer.read(cx).text().trim().is_empty();
+        if text.text.is_empty() {
+            return;
+        }
+        if !free {
+            return self.notify_user("В поле ввода уже есть текст, он не изменён".into(), cx);
+        }
+        self.composer.update(cx, |field, cx| field.put(text, cx));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_to_pages_need_no_answer() {
+        let mut waker = std::task::Context::from_waker(std::task::Waker::noop());
+        let mut now = |kind| match std::pin::pin!(place(kind, 0)).poll(&mut waker) {
+            std::task::Poll::Ready(found) => found.unwrap(),
+            std::task::Poll::Pending => panic!("asked Telegram"),
+        };
+        let text = types::FormattedText { text: "https://rust-lang.org".into(), entities: vec![] };
+        let link = types::InternalLinkTypeMessageDraft { text, contains_link: true };
+        assert!(matches!(now(Kind::MessageDraft(link)), Place::Text(text) if &*text.text == "https://rust-lang.org"));
+        assert!(matches!(now(Kind::SavedMessages), Place::Saved));
+        assert!(matches!(now(Kind::NewChannelChat), Place::Group { channel: true }));
+        assert!(matches!(now(Kind::RestorePurchases), Place::Unknown));
+    }
+}

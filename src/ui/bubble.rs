@@ -1,0 +1,653 @@
+//! One message: the bubble with its quote, text and time.
+
+use super::*;
+use crate::{
+    kit::anim,
+    kit::emoji,
+    kit::icons::icon,
+    messages::interact::{self, COMMENTS},
+    telegram::model::{
+        self, CardKind, ChatKind, Media, MediaKind, Message,
+        Reply, fit,
+    },
+    media::playback::{self, CIRCLE},
+    messages::rich::{self, Look},
+    kit::theme::{c, peer_name},
+};
+use gpui::{
+    AnyElement, App, Div, Focusable, FontWeight, Hsla, MouseButton, Stateful, TextRun, WeakEntity, Window, div, px,
+};
+
+/// Measures `text` as Telegram lays it out: the widest line, the width of the
+/// last line and the number of lines.
+pub fn measure(text: &str, max: f32, weight: FontWeight, window: &Window) -> (f32, f32, usize) {
+    let mut font = gpui::font(FONT);
+    font.weight = weight;
+    let prepared = emoji::prepare(text);
+    let run = TextRun {
+        len: prepared.text.len(),
+        font,
+        color: gpui::black(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let lines = window
+        .text_system()
+        .shape_text(
+            prepared.text.clone().into(),
+            px(13.),
+            &prepared.runs(run),
+            Some(px(max)),
+            None,
+        )
+        .unwrap_or_default();
+    let widest = lines.iter().fold(0f32, |w, line| w.max(line.width().as_f32()));
+    let count = lines.iter().map(|line| line.wrap_boundaries().len() + 1).sum();
+    let last = lines
+        .last()
+        .and_then(|line| line.position_for_index(line.len(), px(LINE)))
+        .map_or(0., |p| p.x.as_f32());
+    (widest.ceil(), last.ceil(), count)
+}
+
+/// Where the time goes: returns the text block's width and height so that the
+/// time fits after the last line, or below it when it does not.
+pub fn fit_time(widest: f32, last: f32, lines: usize, info: f32, max: f32) -> (f32, f32) {
+    // msgDateSpace 12, msgDateDelta (2, 5)
+    let needed = last + 12. + info - 2.;
+    let height = lines as f32 * LINE;
+    if needed <= max {
+        (widest.max(needed), height)
+    } else {
+        (widest, height + LINE - 5.)
+    }
+}
+
+/// The quoted original above an answer. A click scrolls to it.
+pub fn quote(reply: &Reply, owner: i64, color: Hsla, bg: Hsla, context: &RowContext) -> Stateful<Div> {
+    let (view, original) = (context.view.clone(), reply.message_id);
+    let own = owns(&reply.custom, &context.custom, &context.files, &context.motions);
+    // historyReplyPadding (11, 2, 6, 2)
+    div()
+        .id(("quote", owner as u64))
+        .relative()
+        .h(px(40.))
+        .rounded(px(5.))
+        .overflow_hidden()
+        .cursor_pointer()
+        .bg(bg)
+        .pl(px(11.))
+        .pr(px(6.))
+        .py(px(2.))
+        .child(div().absolute().left_0().top_0().h_full().w(px(3.)).bg(color))
+        .child(
+            div()
+                .truncate()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(color)
+                .child(emoji::text(&reply.author)),
+        )
+        .child(div().truncate().child(emoji::text_with(&reply.text, own)))
+        .on_click(move |_, _, cx| {
+            let _ = view.update(cx, |this, cx| this.jump_to(original, cx));
+        })
+}
+
+/// Natural width of a quote, padding included.
+pub fn quote_width(reply: &Reply, window: &Window) -> f32 {
+    let author = measure(&reply.author, 4000., FontWeight::SEMIBOLD, window).0;
+    let text = measure(&reply.text, 4000., FontWeight::NORMAL, window).0;
+    author.max(text) + 18.
+}
+
+/// Opens the profile of whoever sent a message.
+pub fn show_sender(
+    sender: i64,
+    view: &WeakEntity<Rustgram>,
+) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
+    let view = view.clone();
+    move |_, _, cx| {
+        cx.stop_propagation();
+        let _ = view.update(cx, |this, cx| this.open_profile(sender, cx));
+    }
+}
+
+/// Something that happened, on a plate in the middle.
+pub fn service_row(message: &Message, context: &RowContext, window: &mut Window) -> AnyElement {
+    let target = message.service.unwrap_or(0);
+    let marked = context.flash.filter(|(id, _)| *id == message.id);
+    let flash = marked.map(|(_, start)| anim::flash(start)).filter(|left| *left > 0.).map(|left| {
+        window.request_animation_frame();
+        div().absolute().inset_0().bg(c("windowBgActive").opacity(0.22 * left.min(0.6) / 0.6))
+    });
+    let (menu, view, clicked) = (context.view.clone(), context.view.clone(), message.clone());
+    div()
+        .id(("message", message.id as u64))
+        .relative()
+        .w_full()
+        .flex()
+        .justify_center()
+        .px(px(24.))
+        .pt(px(6.))
+        .pb(px(4.))
+        .children(flash)
+        .on_mouse_down(MouseButton::Right, move |event, _, cx: &mut App| {
+            let _ = menu.update(cx, |this, cx| this.open_menu(event.position, clicked.clone(), cx));
+        })
+        .child(div().flex().flex_col().items_center().gap(px(6.)).children(
+            message.media.as_ref().map(|media| {
+                picture(message.id, media, context, (120., 120.), [0.; 4])
+            }),
+        ).child(
+            self::plate()
+                .id(("service", message.id as u64))
+                .max_w(px((context.width - 48.).clamp(100., 420.)))
+                .text_center()
+                .child(emoji::text(&message.text))
+                .when(target != 0 && context.chosen.is_none(), |el| {
+                    el.cursor_pointer().on_click(move |_, _, cx| {
+                        let _ = view.update(cx, |this, cx| this.jump_to(target, cx));
+                    })
+                }),
+        ))
+        .children(crate::messages::batch::cover(message.id, context))
+        .into_any_element()
+}
+
+pub fn message_row(row: &Row, context: &RowContext, window: &mut Window) -> AnyElement {
+    let Row::Message { message, first, last, read, face, album } = row else {
+        return div().into_any_element();
+    };
+    if message.service.is_some() {
+        return service_row(message, context, window);
+    }
+    let RowContext { kind, width, view, .. } = context;
+    let (kind, width) = (*kind, *width);
+    let (first, last, out) = (*first, *last, message.out && kind != ChatKind::Channel);
+    let sent = out.then_some(match (message.way, *read) {
+        (model::Way::Sending, _) => Tick::Sending,
+        (model::Way::Failed, _) => Tick::Failed,
+        (model::Way::Sent, true) => Tick::Read,
+        (model::Way::Sent, false) => Tick::Sent,
+    });
+    let group = kind == ChatKind::Group;
+    let photo_skip = if group && !out { PHOTO_SKIP } else { 0. };
+    // msgMargin 16/56
+    let room = width - 16. - 56. - photo_skip;
+
+    let width_of = |text: &str, weight| measure(text, 4000., weight, window).0;
+    let wide = interact::keyboard_width(message, &width_of).min(room.clamp(182., BUBBLE_MAX));
+    let alone = emoji::isolated(&message.text);
+    let (body, body_width, inside) = match &message.media {
+        Some(media) if media.kind == MediaKind::Sticker => {
+            let size = fit(media.width, media.height, STICKER_MAX, STICKER_MAX);
+            let body = picture(message.id, media, context, size, [0.; 4]);
+            // A click shows the set it is from.
+            let (view, id) = (context.view.clone(), message.id);
+            let whole = media.label.contains("тикер") && context.chosen.is_none();
+            let body = div().relative().child(body.id(("sticker-body", id as u64)).when(whole, |el| {
+                el.cursor_pointer().on_click(move |event, window, cx| {
+                    if event.click_count() == 1 {
+                        let _ = view.update(cx, |this, cx| this.show_set(id, window, cx));
+                    }
+                })
+            }));
+            (unwrapped(message, body, size.0, sent, room, context, window), size.0, false)
+        }
+        Some(media) if media.kind == MediaKind::Circle => {
+            let side = CIRCLE.min(room);
+            let body = picture(message.id, media, context, (side, side), [side / 2.; 4]);
+            (unwrapped(message, body, side, sent, room, context, window), side, false)
+        }
+        None if message.card.is_none() && let Some(emoji) = &alone => {
+            let moving = message.lively.as_ref().and_then(|own| lively_emoji(message, own, context));
+            let (body, body_width) =
+                moving.unwrap_or_else(|| large_emoji(emoji, out, context.scale));
+            let body = match emoji.len() {
+                1 => crate::messages::taps::tappable(message, body, context),
+                _ => body,
+            };
+            (unwrapped(message, body, body_width, sent, room, context, window), body_width, false)
+        }
+        _ => bubble(message, album, first, last, sent, room, wide, context, window),
+    };
+    let accent = c("windowActiveTextFg");
+    let content = div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .map(|el| if out { el.items_end() } else { el.items_start() })
+        .child(body)
+        .when(!inside && !message.reactions.is_empty(), |el| {
+            let laid = interact::lay_chips(&message.reactions, room.min(BUBBLE_MAX), &width_of);
+            el.child(
+                interact::chips(message, &laid, laid.width + 1., true, accent, context).mt(px(4.)),
+            )
+        })
+        .when_some(message.comments.filter(|_| alone_or_round(message, &alone)), |el, count| {
+            let bar = interact::comments_bar(message, count, accent, context);
+            el.child(bar.w(px(240.)).mt(px(4.)).rounded(px(8.)).bg(c("msgInBg")))
+        })
+        .when(!message.buttons.is_empty(), |el| {
+            el.child(interact::inline_keyboard(message, body_width.max(wide), context))
+        });
+
+    let cover = crate::messages::batch::cover(message.id, context);
+    let marked = context.flash.filter(|(id, _)| *id == message.id);
+    let flash = marked.map(|(_, start)| anim::flash(start)).filter(|left| *left > 0.).map(|left| {
+        window.request_animation_frame();
+        div().absolute().inset_0().bg(c("windowBgActive").opacity(0.22 * left.min(0.6) / 0.6))
+    });
+    let line = div()
+        .id(("message", message.id as u64))
+        .relative()
+        .w_full()
+        .flex()
+        .items_end()
+        .pt(px(if first { 6. } else { 0. })) // msgMargin.top, msgMarginTopAttached
+        .pb(px(2.))
+        .children(flash)
+        .on_mouse_down(MouseButton::Right, {
+            let (view, message) = (view.clone(), message.clone());
+            move |event, _, cx: &mut App| {
+                let _ = view.update(cx, |this, cx| {
+                    this.open_menu(event.position, message.clone(), cx);
+                });
+            }
+        })
+        .on_click({
+            // A double click answers, as in Telegram Desktop.
+            let (view, message) = (view.clone(), message.clone());
+            move |event, window, cx| {
+                if event.click_count() == 2 {
+                    let _ = view
+                        .update(cx, |this, cx| match this.selected.filter(|_| this.layout.quick) {
+                            Some(chat) => this.react_quickly(chat, message.id, cx),
+                            None => this.start_reply(message.clone(), window, cx),
+                        });
+                }
+            }
+        });
+    if out {
+        // Outgoing bubbles sit at the right in the normal, narrow chat mode.
+        line.justify_end().pr(px(16.)).child(content).children(cover).into_any_element()
+    } else {
+        line.pl(px(16.))
+            .when(group, |el| {
+                el.child(
+                    div().flex_none().w(px(PHOTO_SKIP)).when(last, |el| {
+                        let photo = avatar(message.sender_id, &message.sender, face.as_ref(), 33.);
+                        el.child(
+                            photo
+                                .id(("face", message.id as u64))
+                                .cursor_pointer()
+                                .on_click(show_sender(message.sender_id, view)),
+                        )
+                    }),
+                )
+            })
+            .child(content)
+            .children(cover)
+            .into_any_element()
+    }
+}
+
+/// Whether a message is shown without a bubble.
+pub fn alone_or_round(message: &Message, alone: &Option<Vec<u16>>) -> bool {
+    match &message.media {
+        Some(media) => matches!(media.kind, MediaKind::Sticker | MediaKind::Circle),
+        None => message.card.is_none() && alone.is_some(),
+    }
+}
+
+/// The bubble, its width, and whether the reactions are inside. It is at least
+/// `wide` when there are buttons below.
+#[allow(clippy::too_many_arguments)]
+pub fn bubble(
+    message: &Message,
+    album: &[Message],
+    first: bool,
+    last: bool,
+    sent: Option<Tick>,
+    room: f32,
+    wide: f32,
+    context: &RowContext,
+    window: &Window,
+) -> (Div, f32, bool) {
+    let RowContext { kind, scale, view, .. } = context;
+    let scale = *scale;
+    let out = sent.is_some();
+    let full = room.clamp(182., BUBBLE_MAX);
+    let max = full - 22.; // msgPadding 11
+    let time = message.stamp();
+    let time_width = measure(&time, 200., FontWeight::NORMAL, window).0;
+    let name = (first && !out && *kind != ChatKind::Private).then(|| message.sender.clone());
+
+    let radius = |on_author_side: bool, joined: bool, tail: bool| match (on_author_side, joined, tail)
+    {
+        (true, true, _) => SMALL,
+        (true, false, true) => 0.,
+        _ => LARGE,
+    };
+    // A picture at the very bottom has no tail below it.
+    let tail = message.media.is_none() || !message.text.is_empty();
+    let radii = [
+        radius(!out, !first, false),
+        radius(out, !first, false),
+        radius(out, !last, tail),
+        radius(!out, !last, tail),
+    ];
+    let plate = |time: String| {
+        time_plate(time, time_width, sent, c("msgDateImgBg"), c("msgDateImgFg"), scale)
+            .right(px(4.)) // msgDateImgDelta
+            .bottom(px(4.))
+            .children(crate::messages::effects::mark(message, context).map(|el| el.left(px(8.)).top(px(4.))))
+    };
+    let photo = message.media.as_ref().map(|media| {
+        let limit = if media.kind == MediaKind::Gif { GIF_MAX } else { MEDIA_MAX };
+        let (w, h) = fit(media.width, media.height, full.min(limit), limit);
+        if !album.is_empty() {
+            let w = full.min(MEDIA_MAX);
+            return (media, w, crate::media::album::height(album, w));
+        }
+        (media, w.max(PHOTO_MIN), h.max(PHOTO_MIN))
+    });
+    let picture = |id, media: &Media, context: &RowContext, size: (f32, f32), radii| {
+        match album {
+            [] => picture(id, media, context, size, radii),
+            album => crate::media::album::mosaic(album, size.0, radii, context),
+        }
+    };
+    if let Some((media, w, h)) = photo
+        && message.text.is_empty()
+        && message.reply.is_none()
+        && message.origin.is_none()
+        && message.comments.is_none()
+        && message.via.is_empty()
+        && name.is_none()
+    {
+        return (picture(message.id, media, context, (w, h), radii).child(plate(time)), w, false);
+    }
+
+    let (mut text_width, mut text_height) = ((wide - 22.).max(0.), 0.);
+    let info = time_width + if out { STATE } else { 0. };
+    let reacted = !message.reactions.is_empty();
+    let mut long = Vec::new();
+    if !message.text.is_empty() {
+        let key = (context.chat, message.id);
+        let text =
+            rich::measure(key, &message.text, &message.entities, max, &context.selecting, window);
+        let lines = text.lines as f32 * rich::line_height();
+        let framed =
+            message.fact.is_some() || message.page.as_ref().is_some_and(|page| !page.above);
+        let (widest, below) = if reacted || framed {
+            (text.widest, 0.)
+        } else {
+            fit_time(text.widest, text.last, 0, info, max)
+        };
+        text_width = text_width.max(widest);
+        text_height = lines + below + text.extra;
+        long = text.long;
+    }
+    let width_of = |text: &str, weight| measure(text, 4000., weight, window).0;
+    let laid = interact::lay_chips(&message.reactions, max, &width_of);
+    let mut chips_height = 0.;
+    if reacted {
+        let (widest, height) = fit_time(laid.width, laid.last, 1, info, max);
+        text_width = text_width.max(widest);
+        chips_height = laid.height + height - LINE;
+    }
+    if message.poll.is_some() || message.tasks.is_some() {
+        text_width = text_width.max(max.min(340.));
+    }
+    if message.comments.is_some() {
+        text_width = text_width.max(max.min(240.));
+    }
+    if let Some(name) = &name {
+        text_width = text_width.max(measure(name, max, FontWeight::SEMIBOLD, window).0);
+    }
+    let origin = message.origin.as_ref().map(|origin| {
+        let text = if message.story.is_some() { "История от " } else { "Переслано от " };
+        let width = width_of(text, FontWeight::NORMAL)
+            + 4.
+            + width_of(&origin.name, FontWeight::SEMIBOLD);
+        text_width = text_width.max(width.min(max));
+        (origin.clone(), text)
+    });
+    let via = (!message.via.is_empty() && origin.is_none()).then(|| format!("@{}", message.via));
+    if let Some(via) = &via {
+        let width = width_of("через ", FontWeight::NORMAL) + 4. + width_of(via, FontWeight::SEMIBOLD);
+        text_width = text_width.max(width.min(max));
+    }
+    if let Some(reply) = &message.reply {
+        text_width = text_width.max(quote_width(reply, window).min(max));
+    }
+    if let Some(card) = &message.card {
+        text_width = text_width.max(playback::card_width(card, max));
+    }
+    if message.fact.is_some() {
+        text_width = text_width.max(max.min(280.));
+    }
+    if message.page.is_some() {
+        text_width = text_width.max(crate::messages::previews::width(max));
+    }
+    if let Some((_, w, _)) = photo {
+        text_width = text_width.max(w.max(200.) - 22.); // historyPhotoBubbleMinWidth
+    }
+
+    let (bg, fg, date_fg) = if out {
+        let bg = context.bubble.unwrap_or(c("msgOutBg"));
+        (bg, c("historyTextOutFg"), c("msgOutDateFg"))
+    } else {
+        (c("msgInBg"), c("historyTextInFg"), c("msgInDateFg"))
+    };
+    let mut bubble = div()
+        .relative()
+        .w(px(text_width + 22.))
+        .px(px(11.)) // msgPadding
+        .py(px(8.))
+        .bg(bg)
+        .text_color(fg)
+        .rounded_tl(px(radii[0]))
+        .rounded_tr(px(radii[1]))
+        .rounded_br(px(radii[2]))
+        .rounded_bl(px(radii[3]));
+    let headless =
+        name.is_none() && message.reply.is_none() && origin.is_none() && via.is_none();
+    let width = text_width + 22.;
+    let accent = if out { c("msgOutServiceFg") } else { c("windowActiveTextFg") };
+    let bar = message.comments.map(|count| {
+        interact::comments_bar(message, count, accent, context).mx(px(-11.)).mb(px(-8.))
+    });
+    let lift = if bar.is_some() { COMMENTS } else { 0. };
+    if let Some(name) = name {
+        bubble = bubble.child(
+            div()
+                .id(("sender", message.id as u64))
+                .cursor_pointer()
+                .on_click(show_sender(message.sender_id, view))
+                .h(px(LINE))
+                .truncate()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(peer_name(message.sender_id))
+                .child(emoji::text(&name)),
+        );
+    }
+    if let Some((origin, text)) = origin {
+        let id = origin.id;
+        bubble = bubble.child(
+            div()
+                .id(("origin", message.id as u64))
+                .h(px(LINE))
+                .flex()
+                .gap(px(4.))
+                .text_color(accent)
+                .child(div().flex_none().whitespace_nowrap().child(text.trim_end()))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(emoji::text(&origin.name)),
+                )
+                .when(id != 0, |el| el.cursor_pointer().on_click(show_sender(id, view))),
+        );
+    }
+    if let Some(via) = via {
+        let (view, bot) = (view.clone(), format!("{via} "));
+        bubble = bubble.child(
+            div()
+                .id(("via", message.id as u64))
+                .h(px(LINE))
+                .flex()
+                .gap(px(4.))
+                .text_color(accent)
+                .cursor_pointer()
+                .child(div().flex_none().child("через"))
+                .child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(via))
+                .on_click(move |_, window, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        if this.can_write() {
+                            this.composer.update(cx, |field, cx| field.set(&bot, cx));
+                            window.focus(&this.composer.focus_handle(cx), cx);
+                        }
+                    });
+                }),
+        );
+    }
+    if let Some(reply) = &message.reply {
+        let color = if out { c("msgOutServiceFg") } else { peer_name(reply.author_id) };
+        // historyReplyTop/Bottom 2
+        bubble = bubble
+            .child(quote(reply, message.id, color, color.opacity(0.12), context).my(px(2.)));
+    }
+    if let Some((media, _, h)) = photo {
+        // Pictures reach the edges of the bubble.
+        let captioned = !message.text.is_empty();
+        let top = if headless { [radii[0], radii[1]] } else { [0.; 2] };
+        let edge = !captioned && bar.is_none();
+        let bottom = if edge { [radii[2], radii[3]] } else { [0.; 2] };
+        let corners = [top[0], top[1], bottom[0], bottom[1]];
+        bubble = bubble.child(
+            picture(message.id, media, context, (text_width + 22., h), corners)
+                .ml(px(-11.))
+                .mt(px(if headless { -8. } else { 5. })) // mediaInBubbleSkip
+                .mb(px(if captioned { 5. } else if edge { -8. } else { 0. })) // mediaCaptionSkip
+                .when(!captioned, |el| el.child(plate(time.clone()))),
+        );
+        if !captioned {
+            return (bubble.children(bar), width, false);
+        }
+    }
+    if let Some(card) = &message.card {
+        let row = playback::card_row(message, card, out, text_width, context);
+        bubble = bubble.child(row.when(!message.text.is_empty(), |el| el.mb(px(6.))));
+    }
+    if let Some(poll) = &message.poll {
+        bubble = bubble.child(interact::poll_view(message, poll, accent, date_fg, context));
+    }
+    if let Some(tasks) = &message.tasks {
+        bubble = bubble.child(crate::messages::tasks::view(message, tasks, accent, date_fg, context));
+    }
+    let look = Look {
+        text: fg,
+        link: c(if out { "historyLinkOutFg" } else { "historyLinkInFg" }),
+        mono: c(if out { "msgOutMonoFg" } else { "msgInMonoFg" }),
+        bar: accent,
+        selection: c("msgInBgSelected"),
+    };
+    let framed = |above: bool| {
+        let page = message.page.as_ref().filter(|page| page.above == above)?;
+        Some(crate::messages::previews::view(message, page, accent, text_width, context))
+    };
+    let (above, below) = (framed(true), framed(false));
+    bubble = bubble
+        .children(above.map(|page| page.mb(px(5.))))
+        .when(!message.text.is_empty(), |el| {
+            let key = (context.chat, message.id);
+            // One spare pixel so that rounding never adds a line break.
+            el.child(div().h(px(text_height)).mr(px(-1.)).child(rich::draw(
+                key,
+                &message.text,
+                &message.entities,
+                message.entities.iter().filter_map(|e| Some((e.range.clone(), context.frame(e)?))).collect(),
+                context
+                    .marked
+                    .as_ref()
+                    .map(|query| crate::search::finder::marks(&message.text, query))
+                    .unwrap_or_default(),
+                &long,
+                look,
+                scale,
+                &context.selecting,
+                view,
+            )))
+        })
+        .children(message.fact.as_ref().map(|text| {
+            let last = !reacted && below.is_none();
+            crate::messages::hush::fact_view(text, accent).mt(px(5.)).when(last, |el| el.mb(px(17.)))
+        }))
+        // The time stands below it.
+        .children(below.map(|page| page.mt(px(5.)).mb(px(if reacted { 0. } else { 17. }))))
+        .when(reacted, |el| {
+            let chips = interact::chips(message, &laid, text_width + 1., false, accent, context);
+            el.child(div().mt(px(6.)).h(px(chips_height)).child(chips))
+        })
+        .when(bar.is_some(), |el| el.child(div().h(px(8.))))
+        .children(bar);
+    // A call has the time in its own line.
+    let call = matches!(&message.card, Some(card) if matches!(card.kind, CardKind::Call { .. }));
+    let stamped = !call || reacted;
+    bubble = bubble.when(stamped, |el| {
+        el.child(
+            div()
+                .absolute()
+                .right(px(9. + if out { STATE } else { 0. }))
+                .bottom(px(3. + lift))
+                .text_color(date_fg)
+                .children(eye(&time, date_fg, scale))
+                .children(crate::messages::effects::mark(message, context))
+                .child(time),
+        )
+    });
+    if let Some(tick) = sent.filter(|_| stamped) {
+        // historySendStatePosition (-17, -19) plus the icon's own (2, 4)
+        bubble = bubble.child(
+            div()
+                .absolute()
+                .right(px(9.))
+                .bottom(px(3. + lift))
+                .size_0()
+                .child(
+                    tick.draw(c("historyOutIconFg"), scale)
+                        .absolute()
+                        .left(px(-15.))
+                        .top(px(-15.)),
+                ),
+        );
+    }
+    if last {
+        let tail = if out { "bubble_tail_flipped" } else { "bubble_tail" };
+        let tail = icon(tail, bg, scale).absolute().bottom_0();
+        bubble = bubble.child(if out { tail.right(px(-6.)) } else { tail.left(px(-6.)) });
+    }
+    (bubble, width, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn time_shares_the_last_line_when_it_fits() {
+        assert_eq!(fit_time(50., 50., 1, 30., 408.), (90., 18.));
+        // A long earlier line already leaves enough room.
+        assert_eq!(fit_time(300., 50., 2, 30., 408.), (300., 36.));
+    }
+
+    #[test]
+    fn time_goes_below_when_the_last_line_is_full() {
+        assert_eq!(fit_time(400., 390., 3, 30., 408.), (400., 67.));
+    }
+}

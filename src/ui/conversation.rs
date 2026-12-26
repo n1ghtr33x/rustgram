@@ -1,0 +1,621 @@
+//! The open chat: its top bar, the messages and the composer.
+
+use super::*;
+use crate::{
+    kit::anim,
+    kit::emoji,
+    kit::icons::icon,
+    kit::input::{self},
+    messages::interact::{self},
+    app::layout::is_single,
+    telegram::model::{
+        ALL, ChatKind,
+    },
+    kit::theme::c,
+};
+use gpui::{
+    Context, Div, FontWeight,
+    KeyDownEvent, MouseButton, Window, div, list, px,
+};
+use std::rc::Rc;
+
+impl Rustgram {
+    pub fn history(&self, width: f32, scale: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let answered = self.answered_part();
+        let base = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(c("historyScrollBarBg").opacity(0.))
+            .border_l_1()
+            .border_color(c("shadowFg"));
+        let Some(chat) = self.selected.and_then(|id| self.chat(id)) else {
+            return base.items_center().justify_center().child(
+                service("Выберите, кому хотели бы написать"),
+            );
+        };
+        let (id, kind, muted) = (chat.id, chat.kind, chat.muted);
+        let (title, status) = match &self.thread {
+            Some(thread) if thread.topic.is_some() => (
+                self.open_topic_info().map(|topic| topic.name.clone()).unwrap_or_default(),
+                chat.title.clone(),
+            ),
+            Some(thread) if thread.saved => {
+                (self.open_part().unwrap_or_default(), chat.title.clone())
+            }
+            Some(thread) if thread.direct => {
+                (self.open_talk().unwrap_or_default(), chat.title.clone())
+            }
+            None => (
+                chat.title.clone(),
+                crate::people::strangers::with_online(&chat.status, chat.present),
+            ),
+            Some(thread) => (
+                match thread.count {
+                    0 => "Комментарии".to_string(),
+                    n => interact::comments_label(n),
+                },
+                self.chat(thread.channel).map(|chat| chat.title.clone()).unwrap_or_default(),
+            ),
+        };
+        let topic = self.thread.as_ref().and_then(|thread| thread.topic);
+        let inside = self.thread.is_some() && topic.is_none();
+        let secret = chat.secret.clone();
+        let status = match secret.as_ref().and_then(crate::chats::secret::Secret::status) {
+            Some(status) => status.to_string(),
+            None => status,
+        };
+        let user = chat.peer;
+        let doing = self.typing_in(id).filter(|_| self.thread.is_none());
+        let busy = doing.is_some();
+        let status = doing.map_or(status, |doing| doing.trim_end_matches("...").to_string());
+        // A button in place of the composer
+        let foot: Option<(&str, fn(&mut Self, i64, &mut Context<Self>))> = if self.may_join() {
+            let label = if kind == ChatKind::Channel { "ПОДПИСАТЬСЯ" } else { "ВСТУПИТЬ В ГРУППУ" };
+            Some((label, |this, id, cx| this.join(id, cx)))
+        } else if self.topic_closed() {
+            Some(("ТЕМА ЗАКРЫТА", |_, _, _| {}))
+        } else if self.talk_missing() {
+            Some(("ВЫБРАТЬ, КОМУ ОТВЕТИТЬ", |_, _, _| {}))
+        } else if self.part_closed() {
+            let source = self.part_source().is_some();
+            Some((if source { "ОТКРЫТЬ ЧАТ" } else { "АВТОР СКРЫТ" }, |_, _, _| {}))
+        } else if let Some(secret) = secret.as_ref().filter(|secret| secret.status().is_some()) {
+            let label = match secret.state {
+                crate::chats::secret::State::Closed => "СЕКРЕТНЫЙ ЧАТ ЗАВЕРШЁН",
+                _ => "ЖДЁМ СОБЕСЕДНИКА",
+            };
+            Some((label, |_, _, _| {}))
+        } else if self.may_start() {
+            Some(("НАЧАТЬ", |this, _, cx| this.start_bot(cx)))
+        } else if kind == ChatKind::Channel && !chat.power.post {
+            let label = if muted { "ВКЛЮЧИТЬ УВЕДОМЛЕНИЯ" } else { "ОТКЛЮЧИТЬ УВЕДОМЛЕНИЯ" };
+            Some((label, |this, id, cx| {
+                let muted = this.chat(id).is_some_and(|chat| chat.muted);
+                this.set_muted(id, !muted, cx)
+            }))
+        } else {
+            None
+        };
+        let talk = kind == ChatKind::Channel && chat.joined && self.linked_to(id).is_some();
+        let is_bot = self.people.get(&chat.peer).is_some_and(|person| person.bot)
+            || chat.app.is_some();
+        let me = self.me;
+        let has_commands = !chat.commands.is_empty();
+        let bot_app = chat.app.as_ref().map(|(text, _)| text.clone());
+        let has_keyboard = chat.keyboard.is_some();
+        let status_fg = if chat.online || busy { c("windowActiveTextFg") } else { c("windowSubTextFg") };
+        let rows = self.rows.clone();
+        let row_cx = RowContext {
+            chat: id,
+            covered: self.viewer.is_some() || self.story.is_some(),
+            kind,
+            width,
+            scale,
+            files: self.files.clone(),
+            progress: self.progress.clone(),
+            motions: self.motions.clone(),
+            fresh: self.fresh.clone(),
+            leaving: self.leaving.iter().map(|(message, start)| (message.id, *start)).collect(),
+            burst: self.burst.clone(),
+            effects: self.effects.clone(),
+            flash: self.flash,
+            playing: self.playing.clone(),
+            view: cx.weak_entity(),
+            waiting: self.waiting.clone(),
+            picks: self.picks.clone(),
+            custom: self.custom.clone(),
+            maps: self.maps.clone(),
+            bubble: self.own_bubble(id),
+            selecting: self.selecting.clone(),
+            marked: self.finder.marked(),
+            chosen: Some(&self.chosen.ids).filter(|ids| !ids.is_empty()).cloned().map(Rc::new),
+        };
+        let single = is_single(window);
+        let editing = self.editing.is_some();
+        let has_text = editing || !self.composer.read(cx).text().is_empty();
+        let button = |name, w: f32| {
+            div()
+                .relative()
+                .flex_none()
+                .w(px(w))
+                .h(px(46.)) // historyAttach
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .child(anim::ripple(name, Some(20.)))
+                .child(icon(name, c("historyComposeIconFg"), scale))
+        };
+        let top_button = |name| {
+            div()
+                .relative()
+                .flex_none()
+                .w(px(40.)) // topBarSearch
+                .h_full()
+                .cursor_pointer()
+                .child(anim::ripple(name, Some(19.)))
+                .child(icon(name, c("menuIconFg"), scale).absolute().left(px(4.)).top(px(11.)))
+        };
+        let bar = match self.chosen_bar(scale, cx) {
+            Some(bar) => Some(bar),
+            None => self.finder_bar(scale, cx),
+        };
+        let top = match bar {
+            Some(bar) => div()
+                .flex_none()
+                .h(px(TOP_BAR))
+                .bg(c("topBarBg"))
+                .border_b_1()
+                .border_color(c("shadowFg"))
+                .child(anim::show("bar-in", anim::QUICK, bar, |el, t| el.opacity(t))),
+            None => div()
+                .flex_none()
+                .h(px(TOP_BAR))
+                .flex()
+                .bg(c("topBarBg"))
+                .border_b_1()
+                .border_color(c("shadowFg"))
+                .when(single || inside, |el| {
+                    let unread = self
+                        .chats
+                        .iter()
+                        .filter(|c| c.id != id && c.is_unread() && c.lists.contains_key(&ALL))
+                        .count();
+                    let photo = avatar(id, &chat.title, chat.photo.as_ref(), 42.);
+                    el.child(
+                        div()
+                            .id("back")
+                            .relative()
+                            .flex_none()
+                            .w(px(52.)) // historyTopBarBack
+                            .h_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .child(icon("info_back", c("menuIconFg"), scale))
+                            .when(unread > 0 && !inside, |el| {
+                                el.child(
+                                    badge(
+                                        unread.to_string(),
+                                        c("dialogsUnreadBg"),
+                                        c("dialogsUnreadFg"),
+                                        19.,
+                                    )
+                                    .px(px(5.))
+                                    .absolute()
+                                    .left(px(24.))
+                                    .top(px(6.)),
+                                )
+                            })
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.go_back(window, cx)),
+                            ),
+                    )
+                    .when(!inside, |el| el.child(
+                        photo
+                            .id("chat-photo")
+                            .mt(px(6.))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| this.toggle_profile(id, cx))),
+                    ))
+                })
+                .child(
+                    div()
+                        .id("chat-title")
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_profile(id, cx)))
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(if single || inside { 8. } else { 17. })) // topBarArrowPadding.right
+                                .right(px(3.))
+                                .top(px(8.))
+                                .h(px(LINE))
+                                .flex()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(c("dialogsNameFg"))
+                                .when(secret.is_some(), |el| {
+                                    el.child(lock(c("windowActiveTextFg"), scale))
+                                })
+                                .child(div().min_w_0().truncate().child(emoji::text(&title)))
+                                .when(self.thread.is_none(), |el| {
+                                    el.children(self.badge(user, false, scale))
+                                }),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(if single || inside { 8. } else { 17. }))
+                                .right(px(3.))
+                                .top(px(28.))
+                                .h(px(LINE))
+                                .flex()
+                                .text_color(status_fg)
+                                .child(div().min_w_0().truncate().child(emoji::text(&status)))
+                                .when(busy, |el| el.child(anim::dots(status_fg))),
+                        ),
+                )
+                .child(top_button("top_bar_search").id("find").on_click(
+                    cx.listener(|this, _, window, cx| this.open_finder(window, cx)),
+                ))
+                .when(kind == ChatKind::Private, |el| {
+                    el.when(!is_bot && id != me, |el| {
+                        el.child(top_button("top_bar_call").ml(px(-1.)).id("call").on_click(
+                            cx.listener(move |this, _, _, cx| this.open_call(user, cx)),
+                        ))
+                    })
+                })
+                .when(!single, |el| {
+                    el.child(top_button("top_bar_profile").id("show-profile").on_click(
+                        cx.listener(move |this, _, _, cx| this.toggle_profile(id, cx)),
+                    ))
+                })
+                .child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .ml(px(-5.)) // topBarSkip
+                        .w(px(44.))
+                        .h_full()
+                        .cursor_pointer()
+                        .child(
+                            icon("title_menu_dots", c("menuIconFg"), scale)
+                                .absolute()
+                                .left(px(16.))
+                                .top(px(17.)),
+                        )
+                        .id("chat-menu")
+                        // The comments are not a chat of their own.
+                        .when(inside, |el| el.invisible())
+                        .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                            if let Some(topic) = topic {
+                                this.forums.menu = Some((id, topic, event.position()));
+                                cx.notify();
+                            } else if this.thread.is_none() {
+                                this.open_chat_menu(id, event.position(), cx);
+                            }
+                        })),
+                ),
+        };
+        base.child(top)
+        .children(self.finder_filters(scale, cx))
+        .children(self.tag_row(scale, cx))
+        .child(anim::fold(
+            ("pins-in", id as u64),
+            crate::messages::pinned::HEIGHT,
+            c("topBarBg"),
+            self.pinned_bar(scale, cx),
+        ))
+        .child(anim::fold(
+            ("room-in", id as u64),
+            crate::messages::pinned::HEIGHT,
+            c("topBarBg"),
+            self.room_bar(id, cx),
+        ))
+        .child(anim::fold(
+            ("asks-in", id as u64),
+            crate::messages::pinned::HEIGHT,
+            c("topBarBg"),
+            self.asks_bar(scale, cx),
+        ))
+        .child(anim::fold(
+            ("stranger-in", id as u64),
+            crate::messages::pinned::HEIGHT,
+            c("topBarBg"),
+            self.stranger_bar(scale, cx),
+        ))
+        .child(
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .pb(px(8.))
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                    if std::mem::take(&mut this.panel.open) {
+                        cx.notify();
+                    }
+                }))
+                .overflow_hidden()
+                .children(self.wall_layer(id, &self.layout))
+                .child(anim::show(
+                ("chat-in", self.glide.number),
+                anim::USUAL,
+                div().relative().size_full().child({
+                list(self.list.clone(), move |ix, window, _| match rows.get(ix) {
+                    Some(Row::Day(label)) => div()
+                        .w_full()
+                        .flex()
+                        .justify_center()
+                        .pt(px(10.)) // msgServiceMargin
+                        .pb(px(2.))
+                        .child({
+                            // The label belongs to the message below it.
+                            let date = match rows.get(ix + 1) {
+                                Some(Row::Message { message, .. }) => Some(message.date),
+                                _ => match rows.get(ix + 2) {
+                                    Some(Row::Message { message, .. }) => Some(message.date),
+                                    _ => None,
+                                },
+                            };
+                            let view = row_cx.view.clone();
+                            let label = service(label.clone()).id(("day-label", ix));
+                            label.when_some(date, |el, date| {
+                                el.cursor_pointer().on_click(move |_, window, cx| {
+                                    let _ = view.update(cx, |this, cx| this.ask_day(date, window, cx));
+                                })
+                            })
+                        })
+                        .into_any_element(),
+                    Some(Row::Unread) => crate::messages::unread::line().into_any_element(),
+                    Some(row) => {
+                        let (start, gone) = match row {
+                            Row::Message { message, .. } => {
+                                (row_cx.fresh.get(&message.id), row_cx.leaving.get(&message.id))
+                            }
+                            Row::Day(_) | Row::Unread => (None, None),
+                        };
+                        let shown = message_row(row, &row_cx, window);
+                        if let Some(start) = gone {
+                            return anim::shrink(shown, width, *start).into_any_element();
+                        }
+                        match start.filter(|start| anim::growing(**start)) {
+                            Some(start) => anim::grow(shown, width, *start).into_any_element(),
+                            None => shown,
+                        }
+                    }
+                    None => div().into_any_element(),
+                })
+                .size_full()
+                }),
+                {
+                    let (x, y) = self.glide.from;
+                    move |el, t| el.opacity(t).left(px(x * (1. - t))).top(px(y * (1. - t)))
+                },
+                ))
+                .children(self.render_greeting(scale, cx))
+                .when((self.panel.open || self.panel_seen.is_some()) && self.can_write(), |el| {
+                    // emojiPanHeightRatio, emojiPanMinHeight, emojiPanMaxHeight
+                    let room = window.viewport_size().height.as_f32() - TITLE - TOP_BAR - 46. - 35.;
+                    let room = room - if self.has_pins() { crate::messages::pinned::HEIGHT } else { 0. };
+                    let height = (room * 0.75).clamp(278., 640.).min(room - 4.);
+                    el.child(anim::with_seen(self.panel_seen, || {
+                        let panel = self.render_panel(height, scale, cx).children(anim::shield());
+                        anim::show("panel-in", anim::QUICK, panel, |el, t| {
+                            el.opacity(t).bottom(px(2. - 14. * (1. - t)))
+                        })
+                    }))
+                })
+                .children(self.down_button(scale, cx).filter(|_| !self.panel.open))
+                .children(self.thing_buttons(scale, cx).into_iter().filter(|_| !self.panel.open))
+                .children(self.render_inline(scale, cx))
+                .children(self.render_hints(cx))
+                .children(self.found_list(cx).map(|found| {
+                    anim::show("found-in", anim::QUICK, found, |el, t| el.opacity(t))
+                }))
+                .children(self.record_preview()),
+        )
+        .child(anim::fold(
+            ("reply-in", self.glide.number),
+            49., // historyReplyHeight
+            c("historyReplyBg"),
+            self.editing
+                .as_ref()
+                .or(answered.as_ref())
+                .or(self.reply_to.as_ref())
+                .map(|message| {
+                    reply_bar(message, self.own_emoji(Some(message)), editing, scale, cx)
+                }),
+        ))
+        .child(anim::fold(
+            ("link-bar", self.glide.number),
+            crate::messages::link_bar::HEIGHT,
+            c("historyReplyBg"),
+            self.render_link_bar(scale, cx),
+        ))
+        .child(match self.record_bar(scale, cx) {
+            Some(bar) => bar,
+            None => div()
+                .flex_none()
+                .flex()
+                .items_end()
+                .min_h(px(46.))
+                .bg(c("historyComposeAreaBg"))
+                .when_some(foot, |el, (label, action)| {
+                    el.items_center().justify_center().child(
+                        div()
+                            .id("foot")
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                match this.part_source() {
+                                    Some(chat) => this.open_peer(chat, window, cx),
+                                    None if this.talk_missing() => this.ask_talks(id, window, cx),
+                                    None => action(this, id, cx),
+                                }
+                            }))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(c("windowActiveTextFg"))
+                            .child(label),
+                    )
+                    .when(talk, |el| {
+                        el.justify_around().child(
+                            div()
+                                .id("foot-talk")
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.open_linked(id, window, cx)
+                                }))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(c("windowActiveTextFg"))
+                                .child("ОБСУДИТЬ"),
+                        )
+                    })
+                })
+                .when(foot.is_none(), |el| {
+                    el.children(self.speaker_button(id, cx))
+                        .child(button("chat_input_attach", 44.).id("attach").on_click(
+                        cx.listener(|this, _, window, cx| this.pick_photos(window, cx)),
+                    ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .my(px(14.))
+                                .max_h(px(224.)) // historyComposeFieldMaxHeight
+                                .flex()
+                                .flex_col()
+                                .justify_end()
+                                .overflow_hidden()
+                                .text_color(c("historyComposeAreaFg"))
+                                // The suggestions get these keys before the field.
+                                .capture_action(cx.listener(|this, _: &input::Up, _, cx| {
+                                    if this.move_hint(-1, cx) {
+                                        cx.stop_propagation();
+                                    }
+                                }))
+                                .capture_action(cx.listener(|this, _: &input::Down, _, cx| {
+                                    if this.move_hint(1, cx) {
+                                        cx.stop_propagation();
+                                    }
+                                }))
+                                .capture_action(cx.listener(|this, _: &input::Submit, _, cx| {
+                                    if this.take_hint(false, cx) {
+                                        cx.stop_propagation();
+                                    }
+                                }))
+                                .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                                    if event.keystroke.key == "tab" && this.take_hint(true, cx) {
+                                        cx.stop_propagation();
+                                    }
+                                }))
+                                .child(self.composer.clone()),
+                        )
+                        .children(bot_app.filter(|_| !has_text).map(|text| {
+                            div()
+                                .id("bot-app")
+                                .flex_none()
+                                .max_w(px(120.))
+                                .h(px(28.))
+                                .mb(px(9.))
+                                .mr(px(6.))
+                                .px(px(12.))
+                                .rounded(px(14.))
+                                .bg(c("windowBgActive"))
+                                .text_color(c("windowFgActive"))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .flex()
+                                .items_center()
+                                .cursor_pointer()
+                                .child(div().min_w_0().truncate().child(emoji::text(&text)))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.open_bot_app(id, window, cx)
+                                }))
+                        }))
+                        .children(self.bell_button(scale, cx))
+                        .children(self.later_button(scale, cx))
+                        .when(has_commands && !has_text, |el| {
+                            el.child(
+                                button("chat_input_bot_command", 40.).id("commands").on_click(
+                                    cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
+                                        this.commands_open = Some(event.position());
+                                        cx.notify();
+                                    }),
+                                ),
+                            )
+                        })
+                        .when(has_keyboard && !has_text, |el| {
+                            let name = if self.keyboard_open {
+                                "chat_input_bot_keyboard_hide"
+                            } else {
+                                "chat_input_bot_keyboard"
+                            };
+                            el.child(button(name, 40.).id("keyboard-button").on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    this.keyboard_open = !this.keyboard_open;
+                                    cx.notify();
+                                }),
+                            ))
+                        })
+                        .child(
+                            // The circle is drawn by code in Telegram too: 20px, 1.5px line
+                            button("chat_input_smile_face", 44.).relative().child(
+                                div()
+                                    .absolute()
+                                    .left(px(12.))
+                                    .top(px(13.))
+                                    .size(px(20.))
+                                    .rounded_full()
+                                    .border(px(1.5))
+                                    .border_color(c("historyComposeIconFg")),
+                            )
+                            .id("emoji-panel")
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(cx))),
+                        )
+                        .child(anim::show(if has_text { "send-in" } else { "record-in" }, anim::QUICK, div().relative().flex_none().child(if has_text {
+                            div()
+                                .id("send")
+                                .relative()
+                                .child(anim::ripple("ripple", Some(20.)))
+                                .flex_none()
+                                .w(px(44.))
+                                .h(px(46.))
+                                .mr(px(2.)) // historySendRight
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .child(match self.slow_left(id).filter(|_| !editing) {
+                                    Some(left) => div()
+                                        .text_color(c("windowSubTextFg"))
+                                        .child(left)
+                                        .into_any_element(),
+                                    None => icon(
+                                        if editing { "chat_input_save" } else { "chat_input_send" },
+                                        c("historySendIconFg"),
+                                        scale,
+                                    )
+                                    .into_any_element(),
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| this.send(cx)))
+                                .on_mouse_down(MouseButton::Right, cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                                    this.open_send_menu(event.position, cx)
+                                }))
+                                .into_any_element()
+                        } else {
+                            self.record_button(scale, cx).into_any_element()
+                        }), |el, t| el.opacity(t).top(px(8. * (1. - t)))))
+                }),
+        })
+        .children(self.reply_keyboard(scale, cx).filter(|_| foot.is_none()).map(|keys| {
+            anim::show(("keys-in", id as u64), anim::USUAL, keys, |el, t| el.max_h(px(224. * t)))
+        }))
+    }
+}

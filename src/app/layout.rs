@@ -1,0 +1,497 @@
+//! What is remembered between launches: the place of the window and the width
+//! of the chat list, which can be dragged or collapsed to the photos.
+
+use crate::ui::{FOLDERS, Rustgram};
+use gpui::{
+    App, Bounds, Context, CursorStyle, Div, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, PlatformDisplay,
+    Stateful, Window, WindowBounds, WindowOptions, div, point, prelude::*, px, size,
+};
+use std::{fs, path::PathBuf, rc::Rc, sync::atomic::Ordering, time::Duration};
+
+/// A photo of 46 with 10 on both sides
+pub const COLLAPSED: f32 = 66.;
+/// columnMinimalWidthLeft, columnMaximalWidthLeft, columnMinimalWidthMain
+const LEAST: f32 = 260.;
+const MOST: f32 = 540.;
+const MAIN: f32 = 380.;
+/// windowMinWidth, windowMinHeight
+const SMALLEST: (f32, f32) = (380., 480.);
+/// Another file for checks, which is used by the made-up chats too
+const FILE: &str = "RUSTGRAM_LAYOUT";
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Layout {
+    /// Chosen by the user; otherwise it follows the window
+    width: Option<f32>,
+    pub collapsed: bool,
+    dragging: bool,
+    /// Made-up chats must not change the settings.
+    kept: bool,
+    /// Left, top, width and height
+    window: Option<[f32; 4]>,
+    maximized: bool,
+    /// No notifications
+    pub quiet: bool,
+    /// Notifications without a sound, and without the text
+    pub no_sound: bool,
+    pub no_preview: bool,
+    /// Telegram's blue night theme
+    pub night: bool,
+    /// Size of the text in messages
+    pub text: Option<u32>,
+    /// Enter starts a new line
+    pub ctrl_enter: bool,
+    /// A double click reacts instead of answering
+    pub quick: bool,
+    /// No animations
+    pub still: bool,
+    /// The cross ends the program, and Windows starts it with an open window
+    pub no_tray: bool,
+    pub start_open: bool,
+    /// What is not downloaded before a click
+    pub no_photos: bool,
+    pub no_films: bool,
+    pub no_voices: bool,
+    /// What Windows calls the chosen devices; otherwise its own choice is used
+    pub microphone: Option<String>,
+    pub speaker: Option<String>,
+    pub camera: Option<String>,
+    /// Takes the echo of loudspeakers out of calls. It costs some of the own voice.
+    pub echo_goes: bool,
+    /// Leaves the noise of the room in calls
+    pub noise_stays: bool,
+    /// Whoever sees the screen also hears the computer.
+    pub share_sound: bool,
+    /// What is behind the messages, if not a plain colour
+    pub backdrop: Option<crate::kit::backdrop::Backdrop>,
+    /// Emoji that were used last, the newest first
+    pub recent: Vec<String>,
+    /// The passcode as `lock.rs` writes it down
+    pub lock: Option<String>,
+    /// Minutes without a touch before it is asked for
+    pub lock_after: Option<u32>,
+    /// Changes with every move of the window
+    moves: u64,
+}
+
+/// Whether there is room for only one column: the chats, a chat or a profile.
+pub fn is_single(window: &Window) -> bool {
+    window.viewport_size().width.as_f32() < FOLDERS + LEAST + MAIN
+}
+
+impl Layout {
+    fn path() -> PathBuf {
+        std::env::var_os(FILE)
+            .map_or_else(|| crate::telegram::td::root().join("layout.txt"), PathBuf::from)
+    }
+
+    /// Where files that belong to the settings are kept. Made-up chats have their own.
+    pub fn folder(&self) -> PathBuf {
+        match Self::path().parent() {
+            Some(folder) if self.kept => folder.into(),
+            _ => crate::media::attach::outgoing(),
+        }
+    }
+
+    pub fn for_demo() -> Self {
+        if std::env::var_os(FILE).is_some() {
+            return Self::load();
+        }
+        let layout = Self::default();
+        layout.apply();
+        layout
+    }
+
+    pub fn load() -> Self {
+        let text = fs::read_to_string(Self::path()).unwrap_or_default();
+        let layout = Self { kept: true, ..Self::parse(&text) };
+        layout.share_microphone();
+        layout.apply();
+        layout
+    }
+
+    pub fn text_size(&self) -> u32 {
+        self.text.unwrap_or(13)
+    }
+
+    /// Tells the parts that draw and listen what the user has chosen.
+    pub fn apply(&self) {
+        crate::messages::rich::set_size(self.text_size());
+        crate::kit::theme::USE_BLUE.store(self.night, Ordering::Relaxed);
+        crate::kit::input::CTRL_ENTER.store(self.ctrl_enter, Ordering::Relaxed);
+        crate::kit::anim::STILL.store(self.still, Ordering::Relaxed);
+    }
+
+    /// The settings that are only written down when they are on
+    fn flags(&mut self) -> [(&'static str, &mut bool); 14] {
+        [
+            ("notification_sound_off", &mut self.no_sound),
+            ("notification_text_off", &mut self.no_preview),
+            ("night_theme", &mut self.night),
+            ("send_with_ctrl_enter", &mut self.ctrl_enter),
+            ("double_click_reacts", &mut self.quick),
+            ("animations_off", &mut self.still),
+            ("echo_cancellation", &mut self.echo_goes),
+            ("noise_suppression_off", &mut self.noise_stays),
+            ("share_sound", &mut self.share_sound),
+            ("close_to_tray_off", &mut self.no_tray),
+            ("start_in_tray_off", &mut self.start_open),
+            ("load_photos_off", &mut self.no_photos),
+            ("load_films_off", &mut self.no_films),
+            ("load_voices_off", &mut self.no_voices),
+        ]
+    }
+
+    /// What the helper of a call has to know
+    pub fn clean(&self) -> serde_json::Value {
+        serde_json::json!({ "echo": self.echo_goes, "noise": !self.noise_stays })
+    }
+
+    /// Voice messages are recorded elsewhere, with the same microphone.
+    pub fn share_microphone(&self) {
+        *crate::media::record::CHOSEN.lock().unwrap() = self.microphone.clone();
+    }
+
+    fn parse(text: &str) -> Self {
+        let mut layout = Self::default();
+        for (name, value) in text.lines().filter_map(|line| line.split_once('=')) {
+            match (name.trim(), value.trim()) {
+                ("chats_width", value) => {
+                    let width = value.parse().ok().filter(|width: &f32| width.is_finite());
+                    layout.width = width.map(|width| width.clamp(LEAST, MOST));
+                }
+                ("chats_collapsed", value) => layout.collapsed = value == "true",
+                ("notifications", value) => layout.quiet = value == "off",
+                ("microphone", id) if !id.is_empty() => layout.microphone = Some(id.into()),
+                ("speaker", id) if !id.is_empty() => layout.speaker = Some(id.into()),
+                ("camera", id) if !id.is_empty() => layout.camera = Some(id.into()),
+                ("passcode", value) if !value.is_empty() => layout.lock = Some(value.into()),
+                ("passcode_after", value) => layout.lock_after = value.parse().ok(),
+                ("chat_background", value) => {
+                    layout.backdrop = crate::kit::backdrop::Backdrop::parse(value);
+                }
+                ("recent_emoji", value) => {
+                    layout.recent = value.split_whitespace().map(String::from).collect();
+                }
+                ("window", value) => {
+                    let numbers = value.split_whitespace().map(|n| n.parse::<f32>().ok());
+                    let numbers: Option<Vec<f32>> = numbers.collect();
+                    layout.window = numbers
+                        .and_then(|numbers| <[f32; 4]>::try_from(numbers).ok())
+                        .filter(|numbers| usable(numbers));
+                }
+                ("window_maximized", value) => layout.maximized = value == "true",
+                ("text_size", value) => {
+                    let size = value.parse().ok();
+                    layout.text = size.filter(|size| crate::settings::window::SIZES.contains(size));
+                }
+                (name, value) => {
+                    for (flag, on) in layout.flags() {
+                        if flag == name {
+                            *on = value == "true";
+                        }
+                    }
+                }
+            }
+        }
+        layout
+    }
+
+    fn text(&self) -> String {
+        let width = self.width.map(|width| format!("chats_width = {width}\n")).unwrap_or_default();
+        let window = self
+            .window
+            .map(|[x, y, w, h]| {
+                format!("window = {x} {y} {w} {h}\nwindow_maximized = {}\n", self.maximized)
+            })
+            .unwrap_or_default();
+        let quiet = if self.quiet { "notifications = off\n" } else { "" };
+        let device = |name, id: &Option<String>| {
+            id.as_ref().map(|id| format!("{name} = {id}\n")).unwrap_or_default()
+        };
+        let devices = device("microphone", &self.microphone)
+            + &device("speaker", &self.speaker)
+            + &device("camera", &self.camera);
+        let size = self.text.map(|size| format!("text_size = {size}\n")).unwrap_or_default();
+        let mut copy = self.clone();
+        let flags: String = copy
+            .flags()
+            .into_iter()
+            .filter(|(_, on)| **on)
+            .map(|(name, _)| format!("{name} = true\n"))
+            .collect();
+        let recent = match self.recent.is_empty() {
+            true => String::new(),
+            false => format!("recent_emoji = {}\n", self.recent.join(" ")),
+        };
+        let lock = self.lock.as_ref().map(|lock| format!("passcode = {lock}\n")).unwrap_or_default();
+        let after = self.lock_after.map(|n| format!("passcode_after = {n}\n")).unwrap_or_default();
+        let collapsed = self.collapsed;
+        let back = self.backdrop.as_ref();
+        let back = back.map(|back| format!("chat_background = {}\n", back.text())).unwrap_or_default();
+        format!("{width}chats_collapsed = {collapsed}\n{window}{quiet}{devices}{size}{back}{recent}{lock}{after}{flags}")
+    }
+
+    pub fn save(&self) {
+        if self.kept
+            && let Err(error) = fs::write(Self::path(), self.text())
+        {
+            eprintln!("layout.txt: {error}");
+        }
+    }
+
+    /// Puts a new window where the last one was.
+    pub fn place(&self, options: &mut WindowOptions, cx: &App) {
+        let displays = cx.displays();
+        let areas: Vec<[f32; 4]> = displays.iter().map(|d| numbers(&d.visible_bounds())).collect();
+        let Some((at, [x, y, w, h])) = self.window.and_then(|window| fit(window, &areas)) else {
+            return;
+        };
+        let bounds = Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
+        // A hidden window has to stay as it is.
+        let maximized = self.maximized && !crate::app::hidden::on();
+        options.display_id = displays.get(at).map(|display: &Rc<dyn PlatformDisplay>| display.id());
+        options.window_bounds = Some(if maximized {
+            WindowBounds::Maximized(bounds)
+        } else {
+            WindowBounds::Windowed(bounds)
+        });
+    }
+
+    /// Width of the list when the window is `total` wide.
+    fn left(&self, total: f32) -> f32 {
+        if self.collapsed {
+            return COLLAPSED;
+        }
+        // dialogsWidthRatio 5/14
+        let width = self.width.unwrap_or((total - FOLDERS) * 5. / 14.);
+        width.clamp(LEAST, MOST.min(total - FOLDERS - MAIN).max(LEAST)).round()
+    }
+
+    /// The edge has been dragged so far that the list would be `width` wide.
+    fn drag(&mut self, width: f32) {
+        self.collapsed = width < (COLLAPSED + LEAST) / 2.;
+        if !self.collapsed {
+            self.width = Some(width.clamp(LEAST, MOST).round());
+        }
+    }
+}
+
+fn numbers(bounds: &Bounds<Pixels>) -> [f32; 4] {
+    [bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height].map(|n| n.as_f32())
+}
+
+/// A minimized window reports a tiny size, which is not worth remembering.
+fn usable(window: &[f32; 4]) -> bool {
+    window.iter().all(|n| n.is_finite()) && window[2] >= SMALLEST.0 && window[3] >= SMALLEST.1
+}
+
+/// The monitor for a window and its place there. When its monitor is gone,
+/// the window keeps its size and comes to the middle of the first one.
+fn fit(window: [f32; 4], areas: &[[f32; 4]]) -> Option<(usize, [f32; 4])> {
+    let [x, y, w, h] = window;
+    // The middle of the title has to be within reach.
+    let (cx, cy) = (x + w / 2., y + 10.);
+    let inside = |a: &[f32; 4]| cx >= a[0] && cx < a[0] + a[2] && cy >= a[1] && cy < a[1] + a[3];
+    let found = areas.iter().position(inside);
+    let at = found.unwrap_or(0);
+    let area = areas.get(at)?;
+    let (w, h) = (w.min(area[2]).max(SMALLEST.0), h.min(area[3]).max(SMALLEST.1));
+    // GPUI wants the middle on the monitor, so the bottom may not hang too low.
+    let y = y.min(area[1] + area[3] - h / 2. - 1.);
+    let middle = [area[0] + (area[2] - w) / 2., area[1] + (area[3] - h) / 2., w, h];
+    Some((at, if found.is_some() { [x, y, w, h] } else { middle }))
+}
+
+impl Layout {
+    pub fn is_dragging(&self) -> bool {
+        self.dragging
+    }
+}
+
+impl Rustgram {
+    /// Remembers the window whenever it is moved or resized.
+    pub fn on_moved(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if !self.note_window(window) {
+            return;
+        }
+        // Dragging reports many places; only the last one is written.
+        self.layout.moves += 1;
+        let moves = self.layout.moves;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(500)).await;
+            let _ = this.update(cx, |this, _| {
+                if this.layout.moves == moves {
+                    this.layout.save();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Whether the window has another place than before.
+    pub fn note_window(&mut self, window: &Window) -> bool {
+        // It has no real place before it is shown for the first time.
+        if !crate::app::tray::is_visible(window) {
+            return false;
+        }
+        let (bounds, maximized) = match window.window_bounds() {
+            WindowBounds::Windowed(bounds) => (bounds, false),
+            WindowBounds::Maximized(bounds) => (bounds, true),
+            // Photos and videos only borrow the whole screen.
+            WindowBounds::Fullscreen(_) => return false,
+        };
+        let place = numbers(&bounds).map(f32::round);
+        if !usable(&place) || (self.layout.window, self.layout.maximized) == (Some(place), maximized)
+        {
+            return false;
+        }
+        (self.layout.window, self.layout.maximized) = (Some(place), maximized);
+        true
+    }
+
+    /// Widths of the chat list and of everything to the right of it.
+    pub fn columns(&self, window: &Window) -> (f32, f32) {
+        let total = window.viewport_size().width.as_f32();
+        if is_single(window) {
+            return (total, total);
+        }
+        let left = self.layout.left(total);
+        (left, total - FOLDERS - left)
+    }
+
+    pub fn toggle_chats(&mut self, cx: &mut Context<Self>) {
+        self.layout.collapsed = !self.layout.collapsed;
+        self.layout.save();
+        self.hide_search(cx);
+        cx.notify();
+    }
+
+    /// The collapsed list has no field, so it must not stay filtered.
+    fn hide_search(&mut self, cx: &mut Context<Self>) {
+        if self.layout.collapsed {
+            self.clear_search(cx);
+        }
+    }
+
+    pub fn move_edge(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if !self.layout.dragging {
+            return;
+        }
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.release_edge(cx);
+            return;
+        }
+        let before = self.layout.clone();
+        self.layout.drag(event.position.x.as_f32() - FOLDERS);
+        if self.layout != before {
+            cx.notify();
+        }
+    }
+
+    pub fn release_edge(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.layout.dragging) {
+            self.layout.save();
+            self.hide_search(cx);
+            cx.notify();
+        }
+    }
+
+    /// The edge of the list that can be dragged.
+    pub fn edge(&self, left: f32, cx: &mut Context<Self>) -> Stateful<Div> {
+        div()
+            .id("chats-edge")
+            .occlude()
+            .absolute()
+            .left(px(FOLDERS + left - 4.))
+            .top_0()
+            .bottom_0()
+            .w(px(8.))
+            .cursor(CursorStyle::ResizeLeftRight)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    if event.click_count == 2 {
+                        this.layout.dragging = false;
+                        this.toggle_chats(cx);
+                    } else {
+                        this.layout.dragging = true;
+                    }
+                }),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_list_fits_the_window() {
+        let mut layout = Layout::default();
+        assert_eq!(layout.left(1072.), 357.);
+        assert_eq!(layout.left(3000.), MOST);
+        layout.drag(500.);
+        assert_eq!(layout.left(3000.), 500.);
+        // The chat keeps its least width.
+        assert_eq!(layout.left(FOLDERS + 700.), 320.);
+        assert_eq!(layout.left(FOLDERS + LEAST + MAIN), LEAST);
+    }
+
+    #[test]
+    fn dragging_far_collapses() {
+        let mut layout = Layout::default();
+        layout.drag(400.);
+        layout.drag(200.);
+        assert_eq!((layout.collapsed, layout.left(2000.)), (false, LEAST));
+        layout.drag(90.);
+        assert_eq!(layout.left(2000.), COLLAPSED);
+        layout.drag(-50.);
+        assert!(layout.collapsed);
+        layout.drag(300.);
+        assert_eq!(layout.left(2000.), 300.);
+    }
+
+    #[test]
+    fn the_window_is_always_reachable() {
+        let screens = [[0., 0., 1920., 1040.], [-1280., 0., 1280., 1000.]];
+        let window = [100., 50., 900., 700.];
+        assert_eq!(fit(window, &screens), Some((0, window)));
+        let left = [-1200., 50., 900., 700.];
+        assert_eq!(fit(left, &screens), Some((1, left)));
+        // That monitor has been unplugged.
+        assert_eq!(fit(left, &screens[..1]), Some((0, [510., 170., 900., 700.])));
+        assert_eq!(fit([0., 0., 5000., 3000.], &screens[..1]).unwrap().1[2..], [1920., 1040.]);
+        let low = fit([100., 1000., 900., 700.], &screens).unwrap().1;
+        assert!(low[1] + low[3] / 2. < 1040.);
+        assert_eq!(fit(window, &[]), None);
+    }
+
+    #[test]
+    fn it_is_remembered() {
+        let layout = Layout { width: Some(300.), collapsed: true, ..Layout::default() };
+        assert_eq!(Layout::parse(&layout.text()), layout);
+        let window = Some([-1200., 40., 900., 700.]);
+        let layout = Layout { window, maximized: true, quiet: true, ..Layout::default() };
+        assert_eq!(Layout::parse(&layout.text()), layout);
+        let microphone = Some("{0.0.1.00000000}.{e2ab-9}".to_string());
+        let layout = Layout { speaker: microphone.clone(), microphone, ..Layout::default() };
+        assert_eq!(Layout::parse(&layout.text()), layout);
+        let layout = Layout { text: Some(16), night: true, no_films: true, ..Layout::default() };
+        assert_eq!(Layout::parse(&layout.text()), layout);
+        let mut layout = Layout::default();
+        layout.flags().into_iter().for_each(|(_, on)| *on = true);
+        assert_eq!(Layout::parse(&layout.text()), layout);
+        let backdrop = crate::kit::backdrop::Backdrop::parse("3");
+        let layout = Layout { backdrop, ..Layout::default() };
+        assert_eq!(Layout::parse(&layout.text()), layout);
+        assert_eq!(Layout::parse("text_size = 900"), Layout::default());
+        assert_eq!(Layout::parse("window = 1 2 3"), Layout::default());
+        // Minimized
+        assert_eq!(Layout::parse("window = -32000 -32000 160 28"), Layout::default());
+        assert_eq!(Layout::parse(""), Layout::default());
+        assert_eq!(Layout::parse("chats_width = 9999\nchats_collapsed = no").width, Some(MOST));
+        assert_eq!(Layout::parse("chats_width = NaN\nnonsense"), Layout::default());
+    }
+}

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<title>Карта погоды</title>
+<style>
+  body { margin: 0; padding: 20px; font: 15px/22px "Segoe UI", sans-serif; background: var(--bg, #262624); color: var(--text, #fff); }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  .map { height: 220px; border-radius: 12px; background: linear-gradient(160deg, #3d4a5c, #8a6a58); display: grid; place-items: center; font-size: 34px; }
+  button { margin-top: 14px; padding: 10px 14px; border: 0; border-radius: 8px; font: inherit; color: #fff; background: #4a4a46; cursor: pointer; }
+  #log { margin-top: 14px; opacity: .7; white-space: pre-wrap; }
+</style>
+<h1>Карта погоды</h1>
+<div class="map">−3° 🌨</div>
+<button id="popup">Показать окошко</button>
+<button id="pay">Купить прогноз</button>
+<div id="log"></div>
+<script>
+  const log = (text) => { document.getElementById('log').textContent += text + '\n'; };
+  const post = (type, data) => TelegramWebviewProxy.postEvent(type, JSON.stringify(data || null));
+  window.Telegram = { WebView: { receiveEvent(type, data) {
+    if (type === 'theme_changed') {
+      document.body.style.setProperty('--bg', data.theme_params.bg_color);
+      document.body.style.setProperty('--text', data.theme_params.text_color);
+      log('Цвета получены');
+    } else if (type === 'main_button_pressed') {
+      log('Кнопка нажата');
+      post('web_app_setup_back_button', { is_visible: true });
+    } else log(type + ' ' + JSON.stringify(data ?? null));
+  } } };
+  document.getElementById('popup').onclick = () =>
+    post('web_app_open_popup', { title: 'Прогноз', message: 'Завтра снег. Напомнить утром?', buttons: [{ id: 'no', type: 'cancel' }, { id: 'yes', type: 'default', text: 'Да' }] });
+  document.getElementById('pay').onclick = () => post('web_app_open_invoice', { slug: 'demo' });
+  post('web_app_ready');
+  post('web_app_request_theme');
+  post('web_app_setup_main_button', { is_visible: true, is_active: true, text: 'Выбрать город', color: '#c6613f', text_color: '#ffffff' });
+</script>
+</html>

@@ -1,0 +1,204 @@
+// Warm dark colours in the manner of the Claude app, on top of night.tdesktop-theme.
+
+// Behind the messages; not a Telegram entry
+chatBg: #262624;
+
+// General
+windowBg: #262624;
+windowFg: #faf9f5;
+windowBgOver: #3a3a37;
+windowBgRipple: #454541;
+boxTextFgGood: #8fb573;
+windowBoldFg: #faf9f5;
+windowSubTextFg: #a6a49b;
+windowActiveTextFg: #e08a6d;
+windowBgActive: #c6613f;
+windowFgActive: #ffffff;
+shadowFg: #dedcd11a;
+placeholderFg: #a6a49b;
+placeholderFgActive: #75746d;
+menuIconFg: #a6a49b;
+layerBg: #0000008c;
+toastBg: #141413f2;
+toastFg: #faf9f5;
+radialBg: #141413b3;
+attentionButtonFg: #f07f7f;
+activeButtonBg: #c6613f;
+activeButtonBgOver: #d97757;
+activeButtonFg: #ffffff;
+activeLineFg: #d97757;
+lightButtonFg: #e08a6d;
+lightButtonBgOver: #d9775724;
+checkboxFg: #87867f;
+
+// Title bar
+titleBg: #1a1918;
+titleBgActive: #1a1918;
+titleButtonFg: #87867f;
+titleButtonFgActive: #c2c0b6;
+titleButtonBgActiveOver: #30302e;
+
+// Boxes and login
+boxBg: #30302e;
+boxTitleFg: #faf9f5;
+boxTitleCloseFg: #a6a49b;
+boxDividerBg: #1a1918;
+introBg: #262624;
+introTitleFg: #faf9f5;
+introDescriptionFg: #a6a49b;
+contactsStatusFg: #a6a49b;
+contactsStatusFgOnline: #e08a6d;
+
+// Folders
+sideBarBg: #1a1918;
+sideBarBgActive: #30302e;
+sideBarTextFg: #a6a49b;
+sideBarTextFgActive: #e08a6d;
+sideBarIconFg: #87867f;
+sideBarIconFgActive: #d97757;
+sideBarBadgeBg: #c6613f;
+sideBarBadgeBgMuted: #55544f;
+sideBarBadgeFg: #ffffff;
+
+// List of chats
+dialogsBg: #1f1e1d;
+dialogsBgOver: #2a2a28;
+dialogsBgActive: #3a3a37;
+dialogsMenuIconFg: #a6a49b;
+filterInputInactiveBg: #30302e;
+dialogsNameFg: #faf9f5;
+dialogsNameFgActive: #faf9f5;
+dialogsChatIconFg: #faf9f5;
+dialogsChatIconFgActive: #faf9f5;
+dialogsDateFg: #a6a49b;
+dialogsDateFgActive: #c2c0b6;
+dialogsTextFg: #a6a49b;
+dialogsTextFgActive: #c2c0b6;
+dialogsTextFgService: #e08a6d;
+dialogsTextFgServiceActive: #e8a089;
+dialogsSentIconFg: #d97757;
+dialogsSentIconFgActive: #e8a089;
+dialogsOnlineBadgeFg: #d97757;
+dialogsOnlineBadgeFgActive: #d97757;
+dialogsUnreadBg: #c6613f;
+dialogsUnreadBgActive: #c6613f;
+dialogsUnreadBgMuted: #55544f;
+dialogsUnreadBgMutedActive: #66655f;
+dialogsUnreadFg: #ffffff;
+dialogsUnreadFgActive: #ffffff;
+historyPeerArchiveUserpicBg: #55544f;
+
+// Chat
+topBarBg: #1f1e1d;
+historyComposeAreaBg: #30302e;
+historyComposeAreaFg: #faf9f5;
+historyComposeIconFg: #a6a49b;
+historySendIconFg: #d97757;
+historyReplyBg: #30302e;
+historyReplyIconFg: #d97757;
+historyReplyCancelFg: #a6a49b;
+historyScrollBarBg: #dedcd133;
+msgServiceBg: #141413cc;
+msgServiceFg: #faf9f5;
+msgDateImgBg: #141413a6;
+msgDateImgFg: #ffffff;
+
+// Messages: one's own are the darkest, as in Claude
+msgInBg: #353532;
+msgOutBg: #141413;
+msgInBgSelected: #d9775766;
+historyTextInFg: #faf9f5;
+historyTextOutFg: #faf9f5;
+msgInDateFg: #a6a49b;
+msgOutDateFg: #a6a49b;
+msgOutServiceFg: #e08a6d;
+historyOutIconFg: #d97757;
+msgFileInBg: #c6613f;
+msgFileOutBg: #c6613f;
+historyFileInIconFg: #ffffff;
+historyFileOutIconFg: #ffffff;
+historyFileThumbIconFg: #ffffff;
+mediaInFg: #a6a49b;
+mediaOutFg: #a6a49b;
+msgWaveformInActive: #d97757;
+msgWaveformInInactive: #75746d;
+msgWaveformOutActive: #d97757;
+msgWaveformOutInactive: #66655f;
+
+// Links, code and buttons of bots
+historyLinkInFg: #e8a089;
+historyLinkOutFg: #e8a089;
+msgInMonoFg: #dfc07a;
+msgOutMonoFg: #dfc07a;
+msgBotKbIconFg: #c2c0b6;
+botKbBg: #41413d;
+botKbDownBg: #55544f;
+botKbColor: #faf9f5;
+botKbPrimaryBg: #c6613f;
+botKbInlinePrimaryBg: #c6613fe6;
+
+// Button that leads to the newest messages
+historyUnreadBarBg: #30302e;
+historyUnreadBarFg: #c2c0b6;
+historyToDownBg: #3d3d3a;
+historyToDownBgOver: #4a4a46;
+historyToDownFg: #c2c0b6;
+
+// Emoji panel
+emojiPanBg: #30302e;
+emojiPanCategories: #262624;
+emojiPanHeaderFg: #a6a49b;
+emojiIconFg: #a6a49b;
+emojiIconFgActive: #d97757;
+
+// Players
+mediaPlayerBg: #1f1e1d;
+mediaPlayerActiveFg: #d97757;
+mediaviewBg: #141413eb;
+mediaviewCaptionBg: #141413cc;
+mediaviewSaveMsgBg: #141413cc;
+mediaviewPlaybackActiveOver: #d97757;
+
+// People
+historyPeer1NameFg: #ec8f8f;
+historyPeer1UserpicBg: #d98080;
+historyPeer1UserpicBg2: #b04f4f;
+historyPeer2NameFg: #a9bd8b;
+historyPeer2UserpicBg: #93a878;
+historyPeer2UserpicBg2: #64784b;
+historyPeer3NameFg: #dfc07a;
+historyPeer3UserpicBg: #cfae62;
+historyPeer3UserpicBg2: #a17f35;
+historyPeer4NameFg: #8fb5dc;
+historyPeer4UserpicBg: #7fa6cf;
+historyPeer4UserpicBg2: #4f78a3;
+historyPeer5NameFg: #b7a6e3;
+historyPeer5UserpicBg: #a493d1;
+historyPeer5UserpicBg2: #7462a3;
+historyPeer6NameFg: #de91ab;
+historyPeer6UserpicBg: #cf7c98;
+historyPeer6UserpicBg2: #a14e6b;
+historyPeer7NameFg: #8dc2b3;
+historyPeer7UserpicBg: #78ad9e;
+historyPeer7UserpicBg2: #4b7d6f;
+historyPeer8NameFg: #e89a7d;
+historyPeer8UserpicBg: #df8a6b;
+historyPeer8UserpicBg2: #b85a3a;
+
+// Headers between search results
+searchedBarBg: #30302e;
+searchedBarFg: #b0aea5;
+
+// Notifications
+smallCloseIconFg: #8a887f;
+
+// Drafts in the list
+dialogsDraftFgActive: #ff8a80;
+callAnswerBg: #5b9a5f;
+callHangupBg: #c64b41;
+historyCallArrowInFg: #6fae73;
+historyCallArrowOutFg: #6fae73;
+historyCallArrowMissedInFg: #d5645a;
+inputBorderFg: #4a4944;
+dialogsVerifiedIconBg: windowBgActive;
+dialogsVerifiedIconFg: #ffffff;

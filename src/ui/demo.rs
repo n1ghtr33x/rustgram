@@ -1,0 +1,249 @@
+//! Made-up chats for `--demo`, and what sending does in them.
+
+use super::*;
+use crate::{
+    media::attach::Attachment,
+    kit::boxes::Dialog,
+    app::layout::Layout,
+    telegram::model::{
+        CustomEmoji,
+        self, Card, CardKind, ChatKind, Clip, Media, MediaKind, Message,
+    },
+    people::profile::Person,
+    stories::story::Stories,
+};
+use crate::telegram::written::Written;
+use gpui::{
+    Context, Focusable, Window, };
+use std::{
+    path::PathBuf,
+    rc::Rc,
+    time::Instant,
+};
+
+impl Rustgram {
+    /// Opens the made-up chats, showing the chat `open` or else the first one.
+    pub fn show_demo(&mut self, open: Option<i64>, window: &mut Window, cx: &mut Context<Self>) {
+        self.login = None;
+        self.chats = model::demo();
+        self.folders = model::demo_folders();
+        self.recent = crate::chats::recent::Recent::demo();
+        self.names = crate::people::names::Names {
+            active: vec!["example".into(), "example_two".into()],
+            idle: vec!["example_old".into()],
+        };
+        self.me = 1;
+        self.add_demo_saved();
+        let person = |name: &str, status: &str| Person {
+            name: name.into(),
+            first: name.into(),
+            status: status.into(),
+            phone: "999660000000".into(),
+            username: "example".into(),
+            ..Person::default()
+        };
+        for chat in &self.chats {
+            for m in &chat.messages {
+                self.people.insert(m.sender_id, person(&m.sender, "был(а) недавно"));
+            }
+        }
+        for chat in self.chats.iter().filter(|chat| chat.kind == ChatKind::Private) {
+            let contact = [3, 13].contains(&chat.id);
+            let person = Person { contact, ..person(&chat.title, &chat.status) };
+            self.people.insert(chat.id, person);
+        }
+        self.people.insert(self.me, person("Вы", "в сети"));
+        // One has a username, the other can only be mentioned by name.
+        for (id, username) in [(21, "kirill_r"), (33, "")] {
+            if let Some(person) = self.people.get_mut(&id) {
+                person.username = username.into();
+            }
+        }
+        if let Some(bot) = self.people.get_mut(&120) {
+            bot.bot = true;
+        }
+        for (chat, order, read, ids) in [(3, 5, 1, vec![1, 2]), (12, 4, 0, vec![4]), (55, 3, 9, vec![9])] {
+            self.place_stories(Stories { chat, order, read, ids });
+        }
+        let dir = crate::telegram::td::root().join("assets").join("demo");
+        self.files =
+            Rc::new(model::DEMO_FILES.iter().map(|(id, name)| (*id, dir.join(name))).collect());
+        let (latitude, longitude) = model::DEMO_PLACE;
+        self.maps = Rc::new([(crate::messages::places::key(latitude, longitude), 77)].into());
+        self.layout = Layout::for_demo();
+        self.selected = open.or(self.chats.first().map(|chat| chat.id));
+        self.panel.clear_stickers();
+        self.panel.add_stickers("Недавние".into(), &model::demo_stickers());
+        let gif = model::demo_media(MediaKind::Gif);
+        let square = Media { width: 400., height: 400., ..gif.clone() };
+        self.panel.set_gifs(&[gif.clone(), square, gif]);
+        window.focus(&self.composer.focus_handle(cx), cx);
+        if let Some(chat) = self.chats.iter().find(|chat| chat.forum) {
+            self.forums.add_demo(chat);
+        }
+        Rc::make_mut(&mut self.custom).insert(
+            model::DEMO_EMOJI,
+            CustomEmoji { emoji: "🚀".into(), media: Some(model::demo_stickers()[2].media()) },
+        );
+        self.rebuild();
+        self.load_pins(cx);
+        self.typing.show(12, "Лена Соколова");
+        self.add_demo_room();
+        self.add_demo_badges();
+        self.linked.insert(101, model::DEMO_COMMENTS);
+        self.add_demo_letters();
+        self.make_up_effects();
+        crate::people::tints::make_up(3);
+        // `--share` shows where a text from a link goes.
+        if std::env::args().any(|arg| arg == "--share") {
+            let text = "Посмотри, какая статья\nhttps://blog.rust-lang.org".to_string();
+            self.dialog = Some(Dialog::SendText(crate::telegram::written::Written::new(text, &[])));
+        }
+        // `--strangers` shows what is offered with unknown people and sign-ins.
+        if std::env::args().any(|arg| arg == "--strangers") {
+            if let Some(chat) = self.selected.and_then(|id| self.chat_mut(id)) {
+                chat.offer = Some(match chat.kind {
+                    ChatKind::Private => crate::people::strangers::Offer::Person { block: true },
+                    _ => crate::people::strangers::Offer::Group,
+                });
+            }
+            let place = "Pixel 9, Германия".to_string();
+            self.entrance = Some(crate::people::strangers::Entrance { id: 1, place });
+            self.birthdays = vec![3, 13];
+            if let Some(chat) = self.chat_mut(3) {
+                let mut own = chat.messages.iter_mut().rev().filter(|m| m.out);
+                own.next().unwrap().way = model::Way::Failed;
+                own.next().unwrap().way = model::Way::Sending;
+                chat.last = chat.messages.last().cloned();
+            }
+            self.refresh();
+            self.link = Some(("Подключение", Instant::now()));
+        }
+        cx.notify();
+    }
+
+    /// What a message with a file looks like without an account
+    pub fn make_up_media(
+        &mut self,
+        photo: Attachment,
+        as_files: bool,
+        veil: bool,
+    ) -> (Option<Media>, Option<Card>) {
+        let mut store = |path: PathBuf| {
+            let file = 1000 + self.files.len() as i32;
+            Rc::make_mut(&mut self.files).insert(file, path);
+            file
+        };
+        if as_files || photo.plain {
+            let kind = CardKind::Document { name: photo.name() };
+            let card = Card { file: store(photo.original.clone()), size: photo.size, kind };
+            return (None, Some(card));
+        }
+        let (kind, label) = match photo.film {
+            Some(_) => (MediaKind::Video, "Видео"),
+            None => (MediaKind::Photo, "Фотография"),
+        };
+        let file = photo.shown().cloned().map_or(0, &mut store);
+        let clip = photo.film.as_ref().map(|film| Clip {
+            file: store(photo.path.clone()),
+            seconds: film.seconds as i32,
+        });
+        let media = Media {
+            kind,
+            label: label.into(),
+            file,
+            full: file,
+            thumb: file,
+            motion: None,
+            clip,
+            width: photo.width as f32,
+            height: photo.height as f32,
+            preview: None,
+            veiled: veil,
+        };
+        (Some(media), None)
+    }
+
+    /// Puts another photo, video or file in a message that has been sent.
+    #[allow(clippy::too_many_arguments)]
+    pub fn swap_media(
+        &mut self,
+        chat: i64,
+        message: Message,
+        photo: Attachment,
+        as_files: bool,
+        veil: bool,
+        caption: Written,
+        cx: &mut Context<Self>,
+    ) {
+        let id = message.id;
+        let Some(client) = self.td.as_ref().map(|td| td.client) else {
+            let (media, card) = self.make_up_media(photo, as_files, veil);
+            if let Some(chat) = self.chat_mut(chat) {
+                if let Some(message) = chat.messages.iter_mut().find(|m| m.id == id) {
+                    (message.media, message.card) = (media, card);
+                    (message.text, message.entities) = (caption.text, caption.entities);
+                    message.edited = true;
+                }
+                chat.last = chat.messages.last().cloned();
+            }
+            return self.rebuild();
+        };
+        self.notify_user("Загружаем новый файл...".into(), cx);
+        cx.spawn(async move |this, cx| {
+            let mut text = caption.write();
+            crate::telegram::written::markdown(&mut text, client).await;
+            let as_file = as_files || photo.plain;
+            let content = crate::telegram::td::attachment_content(photo, as_file, Some(text), veil);
+            let done = tdlib_rs::functions::edit_message_media(chat, id, content, client).await;
+            if let Err(error) = done {
+                eprintln!("TDLib: {} {}", error.code, error.message);
+                let text = format!("Не удалось заменить: {}", error.message);
+                let _ = this.update(cx, |this, cx| this.notify_user(text, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Without an account messages only appear in the window.
+    pub fn add_demo_message(
+        &mut self,
+        id: i64,
+        text: impl Into<Written>,
+        media: Option<Media>,
+        card: Option<Card>,
+        reply_to: Option<Message>,
+    ) {
+        let text = text.into();
+        let reply = reply_to.map(|message| self.quote_in_demo(&message));
+        let thread = self.thread.as_ref().filter(|t| t.chat == id).map_or(0, |t| t.root);
+        let Some(chat) = self.chat_mut(id) else { return };
+        let message = Message {
+            id: chat.messages.last().map_or(1, |m| m.id + 1),
+            out: true,
+            sender_id: 1,
+            sender: "Вы".into(),
+            text: text.text,
+            entities: text.entities,
+            date: model::now(),
+            edited: false,
+            reply,
+            media,
+            card,
+            thread,
+            effect: self.how.effect,
+            ..Message::default()
+        };
+        if let Some(at) = self.how.at {
+            let waiting = self.later.entry(id).or_default();
+            let number = waiting.iter().map(|m| m.id).max().unwrap_or(0) + 1;
+            waiting.push(Message { id: number, date: at, ..message });
+            waiting.sort_by_key(|message| message.date);
+            return;
+        }
+        let Some(chat) = self.chat_mut(id) else { return };
+        chat.last = Some(message.clone());
+        chat.messages.push(message);
+        self.rebuild();
+    }
+}

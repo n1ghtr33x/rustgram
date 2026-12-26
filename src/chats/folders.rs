@@ -1,0 +1,727 @@
+//! Making and changing folders of chats.
+
+use crate::{
+    kit::boxes::{Dialog, checkbox},
+    kit::emoji,
+    kit::icons::icon,
+    kit::input::{InputEvent, TextInput},
+    telegram::model::{ALL, ARCHIVE, Chat, ChatKind, Folder, folder_icon, plural},
+    kit::theme::c,
+    ui::{Rustgram, avatar, menu_item, popup},
+};
+use gpui::{
+    AnyElement, Context, Div, Entity, FontWeight, Pixels, Point, Stateful, Window, div, prelude::*,
+    px,
+};
+use tdlib_rs::{enums, functions, types};
+
+/// Telegram's limit for the name of a folder.
+const LONGEST: usize = 12;
+/// The names that Telegram knows icons by, in the order of Telegram Desktop.
+const ICONS: [&str; 30] = [
+    "Custom", "All", "Unread", "Unmuted", "Bots", "Channels", "Groups", "Private", "Setup", "Cat",
+    "Crown", "Favorite", "Flower", "Game", "Home", "Love", "Mask", "Party", "Sport", "Study",
+    "Trade", "Travel", "Work", "Airplane", "Book", "Light", "Like", "Money", "Note", "Palette",
+];
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Page {
+    Main,
+    /// Choosing the chats that are always in the folder, or never
+    Chats { inside: bool },
+}
+
+/// A folder while it is being changed.
+#[derive(Clone)]
+pub struct Editing {
+    /// Nothing for a new one
+    pub id: Option<i32>,
+    pub name: Entity<TextInput>,
+    find: Entity<TextInput>,
+    pub page: Page,
+    folder: types::ChatFolder,
+}
+
+type Rule = (&'static str, &'static str, fn(&mut types::ChatFolder) -> &mut bool);
+
+const INSIDE: [Rule; 5] = [
+    ("rule-contacts", "Контакты", |f| &mut f.include_contacts),
+    ("rule-others", "Не контакты", |f| &mut f.include_non_contacts),
+    ("rule-groups", "Группы", |f| &mut f.include_groups),
+    ("rule-channels", "Каналы", |f| &mut f.include_channels),
+    ("rule-bots", "Боты", |f| &mut f.include_bots),
+];
+const OUTSIDE: [Rule; 3] = [
+    ("rule-muted", "Без уведомлений", |f| &mut f.exclude_muted),
+    ("rule-read", "Прочитанные", |f| &mut f.exclude_read),
+    ("rule-archived", "Из архива", |f| &mut f.exclude_archived),
+];
+
+/// Whether a folder would have anything in it.
+fn is_empty(folder: &types::ChatFolder) -> bool {
+    let mut folder = folder.clone();
+    let rules = INSIDE.iter().any(|(_, _, rule)| *rule(&mut folder));
+    !rules && folder.included_chat_ids.is_empty() && folder.pinned_chat_ids.is_empty()
+}
+
+/// Puts a chat among those that are always or never in the folder, or takes it
+/// away. It cannot be in both lists.
+fn toggle(folder: &mut types::ChatFolder, chat: i64, inside: bool) {
+    let pinned = folder.pinned_chat_ids.contains(&chat);
+    let was = if inside {
+        pinned || folder.included_chat_ids.contains(&chat)
+    } else {
+        folder.excluded_chat_ids.contains(&chat)
+    };
+    for list in [
+        &mut folder.pinned_chat_ids,
+        &mut folder.included_chat_ids,
+        &mut folder.excluded_chat_ids,
+    ] {
+        list.retain(|id| *id != chat);
+    }
+    if !was {
+        let list =
+            if inside { &mut folder.included_chat_ids } else { &mut folder.excluded_chat_ids };
+        list.push(chat);
+    }
+}
+
+/// Moves a folder one place up or down among the others. The place of all
+/// chats stays, because only Premium may change it.
+fn moved(folders: &[Folder], id: i32, up: bool) -> Option<Vec<i32>> {
+    let mut ids: Vec<i32> = folders.iter().map(|folder| folder.id).filter(|id| *id != ALL).collect();
+    let at = ids.iter().position(|other| *other == id)?;
+    let to = at.checked_add_signed(if up { -1 } else { 1 }).filter(|to| *to < ids.len())?;
+    ids.swap(at, to);
+    Some(ids)
+}
+
+/// The rules of a folder for the made-up chats; Telegram applies them itself.
+fn holds(folder: &types::ChatFolder, chat: &Chat) -> bool {
+    if folder.included_chat_ids.contains(&chat.id) || folder.pinned_chat_ids.contains(&chat.id) {
+        return true;
+    }
+    let bot = !chat.commands.is_empty();
+    let kind = match chat.kind {
+        ChatKind::Private if bot => folder.include_bots,
+        ChatKind::Private => folder.include_contacts,
+        ChatKind::Group => folder.include_groups,
+        ChatKind::Channel => folder.include_channels,
+    };
+    kind && !folder.excluded_chat_ids.contains(&chat.id)
+        && !(folder.exclude_muted && chat.muted)
+        && !(folder.exclude_read && !chat.is_unread())
+        && !(folder.exclude_archived && chat.lists.contains_key(&ARCHIVE))
+}
+
+fn blank() -> types::ChatFolder {
+    let text = types::FormattedText { text: String::new(), entities: Vec::new() };
+    types::ChatFolder {
+        name: types::ChatFolderName { text, animate_custom_emoji: true },
+        icon: None,
+        color_id: -1,
+        is_shareable: false,
+        pinned_chat_ids: Vec::new(),
+        included_chat_ids: Vec::new(),
+        excluded_chat_ids: Vec::new(),
+        exclude_muted: false,
+        exclude_read: false,
+        exclude_archived: false,
+        include_contacts: false,
+        include_non_contacts: false,
+        include_bots: false,
+        include_groups: false,
+        include_channels: false,
+    }
+}
+
+impl Rustgram {
+    fn editing(&mut self) -> Option<&mut Editing> {
+        match &mut self.dialog {
+            Some(Dialog::Folder(editing)) => Some(editing),
+            _ => None,
+        }
+    }
+
+    pub fn open_folder_menu(&mut self, id: i32, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.chat_menu = None;
+        self.folder_menu = Some((id, at));
+        cx.notify();
+    }
+
+    pub fn render_folder_menu(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (id, at) = self.folder_menu?;
+        let mut items: Vec<Stateful<Div>> = Vec::new();
+        if id != ALL {
+            items.push(menu_item("folder-edit", "menu_edit", "Изменить папку", scale).on_click(
+                cx.listener(move |this, _, window, cx| {
+                    this.folder_menu = None;
+                    this.edit_folder(id, window, cx);
+                }),
+            ));
+            items.push(menu_item("folder-share", "menu_link", "Поделиться папкой", scale).on_click(
+                cx.listener(move |this, _, window, cx| {
+                    this.folder_menu = None;
+                    this.ask_folder_links(id, window, cx);
+                }),
+            ));
+            for (up, key, name, label) in [
+                (true, "folder-up", "menu_move_up", "Переместить выше"),
+                (false, "folder-down", "menu_move_down", "Переместить ниже"),
+            ] {
+                if moved(&self.folders, id, up).is_some() {
+                    items.push(menu_item(key, name, label, scale).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.folder_menu = None;
+                            this.move_folder(id, up, cx);
+                        },
+                    )));
+                }
+            }
+        }
+        if self.unread_in(id).0 > 0 {
+            items.push(menu_item("folder-read", "menu_read", "Прочитать всё", scale).on_click(
+                cx.listener(move |this, _, window, cx| {
+                    this.folder_menu = None;
+                    let sure = crate::groups::manage::Sure::ReadAll { folder: id };
+                    this.ask(Dialog::Sure(sure), window, cx);
+                }),
+            ));
+        }
+        items.push(menu_item("folder-new", "menu_add", "Новая папка", scale).on_click(cx.listener(
+            |this, _, window, cx| {
+                this.folder_menu = None;
+                this.new_folder(None, window, cx);
+            },
+        )));
+        if id != ALL {
+            items.push(menu_item("folder-delete", "menu_delete", "Удалить папку", scale).on_click(
+                cx.listener(move |this, _, window, cx| {
+                    this.folder_menu = None;
+                    this.ask(Dialog::DeleteFolder { id }, window, cx);
+                }),
+            ));
+        }
+        Some(popup(
+            at,
+            items,
+            cx.listener(|this, _, _, cx| {
+                this.folder_menu = None;
+                cx.notify();
+            }),
+        ))
+    }
+
+    /// Asks which folders Telegram suggests.
+    pub fn load_offers(&mut self, cx: &mut Context<Self>) {
+        let Some(client) = self.client() else {
+            let offer = |name: &str, about: &str, rule: fn(&mut types::ChatFolder) -> &mut bool| {
+                let mut folder = blank();
+                folder.name.text.text = name.into();
+                *rule(&mut folder) = true;
+                types::RecommendedChatFolder { folder, description: about.into() }
+            };
+            let offers = vec![
+                offer("Боты", "Все чаты с ботами", |f| &mut f.include_bots),
+                offer("Группы", "Все ваши группы", |f| &mut f.include_groups),
+            ];
+            return self.change_settings(|settings| settings.offers = offers, cx);
+        };
+        cx.spawn(async move |this, cx| {
+            let found = functions::get_recommended_chat_folders(client).await;
+            let Ok(enums::RecommendedChatFolders::RecommendedChatFolders(found)) = found else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.change_settings(|settings| settings.offers = found.chat_folders, cx)
+            });
+        })
+        .detach();
+    }
+
+    /// Opens the box for a new folder, with a chat in it already if there is one.
+    pub fn new_folder(&mut self, chat: Option<i64>, window: &mut Window, cx: &mut Context<Self>) {
+        let mut folder = blank();
+        folder.included_chat_ids.extend(chat);
+        self.open_editing(None, folder, window, cx);
+    }
+
+    fn open_editing(
+        &mut self,
+        id: Option<i32>,
+        folder: types::ChatFolder,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = self.box_field("Название папки", &folder.name.text.text, window, cx);
+        let find =
+            cx.new(|cx| TextInput::new("Поиск", cx));
+        cx.subscribe(&find, |_, _, event, cx| {
+            if matches!(event, InputEvent::Changed) {
+                cx.notify();
+            }
+        })
+        .detach();
+        let editing = Editing { id, name, find, page: Page::Main, folder };
+        self.ask(Dialog::Folder(editing), window, cx);
+    }
+
+    pub fn edit_folder(&mut self, id: i32, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(client) = self.td.as_ref().map(|td| td.client) else {
+            let mut folder = blank();
+            if let Some(shown) = self.folders.iter().find(|folder| folder.id == id) {
+                folder.name.text.text = shown.name.clone();
+                folder.color_id = shown.color;
+                let name = ICONS.iter().find(|name| folder_icon(name) == shown.icon);
+                folder.icon = name.map(|name| types::ChatFolderIcon { name: name.to_string() });
+            }
+            let inside = self.chats.iter().filter(|chat| chat.lists.contains_key(&id));
+            folder.included_chat_ids = inside.map(|chat| chat.id).collect();
+            self.open_editing(Some(id), folder, window, cx);
+            return;
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let found = functions::get_chat_folder(id, client).await;
+            let _ = this.update_in(cx, |this, window, cx| match found {
+                Ok(enums::ChatFolder::ChatFolder(folder)) => {
+                    this.open_editing(Some(id), folder, window, cx)
+                }
+                Err(error) => {
+                    this.notify_user(format!("Не удалось открыть папку: {}", error.message), cx)
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The main button of the box: back from choosing chats, or saving.
+    pub fn save_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editing) = self.editing() else { return };
+        if editing.page != Page::Main {
+            editing.page = Page::Main;
+            cx.notify();
+            return;
+        }
+        let Editing { id, name, mut folder, .. } = editing.clone();
+        let name = name.read(cx).text().trim().to_string();
+        let problem = if name.is_empty() {
+            Some("Введите название папки".to_string())
+        } else if name.chars().count() > LONGEST {
+            Some(format!("Название должно быть не длиннее {LONGEST} символов"))
+        } else if is_empty(&folder) {
+            Some("Добавьте в папку чаты или их типы".into())
+        } else {
+            None
+        };
+        if let Some(problem) = problem {
+            self.notify_user(problem, cx);
+            return;
+        }
+        // The same name keeps its custom emoji.
+        if folder.name.text.text != name {
+            folder.name.text = types::FormattedText { text: name, entities: Vec::new() };
+        }
+        self.close_dialog(window, cx);
+        self.store_folder(id, folder, cx);
+    }
+
+    pub fn store_folder(&mut self, id: Option<i32>, folder: types::ChatFolder, cx: &mut Context<Self>) {
+        let Some(client) = self.td.as_ref().map(|td| td.client) else {
+            let next = self.folders.iter().map(|folder| folder.id).max().unwrap_or(0) + 1;
+            let id = id.unwrap_or(next);
+            let icon = folder.icon.as_ref().map_or("Custom", |icon| &icon.name);
+            let shown =
+                Folder {
+                id,
+                name: folder.name.text.text.clone(),
+                icon: folder_icon(icon),
+                color: folder.color_id,
+            };
+            match self.folders.iter_mut().find(|folder| folder.id == id) {
+                Some(old) => *old = shown,
+                None => self.folders.push(shown),
+            }
+            for chat in &mut self.chats {
+                chat.lists.remove(&id);
+                let place = chat.lists.get(&ALL).or(chat.lists.get(&ARCHIVE)).copied();
+                if let (true, Some((order, _))) = (holds(&folder, chat), place) {
+                    chat.lists.insert(id, (order, false));
+                }
+            }
+            cx.notify();
+            return;
+        };
+        let request = async move {
+            match id {
+                Some(id) => functions::edit_chat_folder(id, folder, client).await?,
+                None => functions::create_chat_folder(folder, client).await?,
+            };
+            Ok(())
+        };
+        self.attempt("Не удалось сохранить папку", cx, request);
+    }
+
+    fn move_folder(&mut self, id: i32, up: bool, cx: &mut Context<Self>) {
+        let Some(ids) = moved(&self.folders, id, up) else { return };
+        let main = self.folders.iter().position(|folder| folder.id == ALL).unwrap_or(0);
+        // Shown at once; Telegram sends the same order back.
+        let place = |folder: &Folder| ids.iter().position(|id| *id == folder.id);
+        let all = self.folders.remove(main);
+        self.folders.sort_by_key(place);
+        self.folders.insert(main, all);
+        if let Some(client) = self.td.as_ref().map(|td| td.client) {
+            let request = functions::reorder_chat_folders(ids, main as i32, client);
+            self.attempt("Не удалось переместить папку", cx, request);
+        }
+        cx.notify();
+    }
+
+    pub fn delete_folder(&mut self, id: i32, cx: &mut Context<Self>) {
+        if let Some(client) = self.td.as_ref().map(|td| td.client) {
+            let request = functions::delete_chat_folder(id, Vec::new(), client);
+            self.attempt("Не удалось удалить папку", cx, request);
+            return;
+        }
+        self.folders.retain(|folder| folder.id != id);
+        for chat in &mut self.chats {
+            chat.lists.remove(&id);
+        }
+        if self.folder == id {
+            self.folder = ALL;
+        }
+        cx.notify();
+    }
+
+    /// Puts a chat into a folder, or takes it out.
+    fn put_in_folder(&mut self, chat: i64, id: i32, cx: &mut Context<Self>) {
+        let name = self.folders.iter().find(|f| f.id == id).map(|f| f.name.clone());
+        let name = name.unwrap_or_default();
+        let inside = self.chat(chat).is_some_and(|chat| chat.lists.contains_key(&id));
+        let Some(client) = self.td.as_ref().map(|td| td.client) else {
+            if let Some(chat) = self.chat_mut(chat) {
+                let place = chat.lists.get(&ALL).copied().unwrap_or((1, false));
+                if inside {
+                    chat.lists.remove(&id);
+                } else {
+                    chat.lists.insert(id, (place.0, false));
+                }
+            }
+            cx.notify();
+            return;
+        };
+        let request = async move {
+            let enums::ChatFolder::ChatFolder(mut folder) =
+                functions::get_chat_folder(id, client).await?;
+            for list in [
+                &mut folder.pinned_chat_ids,
+                &mut folder.included_chat_ids,
+                &mut folder.excluded_chat_ids,
+            ] {
+                list.retain(|other| *other != chat);
+            }
+            // It may also be there because of its kind.
+            let list =
+                if inside { &mut folder.excluded_chat_ids } else { &mut folder.included_chat_ids };
+            list.push(chat);
+            if is_empty(&folder) {
+                let message = "The last chat of a folder".into();
+                return Err(types::Error { code: 400, message });
+            }
+            functions::edit_chat_folder(id, folder, client).await?;
+            Ok(())
+        };
+        self.attempt("Не удалось изменить папку", cx, request);
+        let text = if inside { "Чат убран из папки" } else { "Чат добавлен в папку" };
+        self.notify_user(format!("{text} «{name}»"), cx);
+    }
+
+    /// The folders a chat can be put into.
+    pub fn folder_picker(&self, chat: i64, scale: f32, cx: &mut Context<Self>) -> Div {
+        let lists = self.chat(chat).map(|chat| &chat.lists);
+        let rows = self.folders.iter().filter(|folder| folder.id != ALL).map(|folder| {
+            let id = folder.id;
+            let inside = lists.is_some_and(|lists| lists.contains_key(&id));
+            row(("to-folder", id as u64))
+                .child(icon(folder.icon, c("menuIconFg"), scale))
+                .child(div().flex_1().min_w_0().truncate().child(emoji::text(&folder.name)))
+                .when(inside, |el| el.child(icon("history_sent", c("windowActiveTextFg"), scale)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.close_dialog(window, cx);
+                    this.put_in_folder(chat, id, cx);
+                }))
+        });
+        let rows: Vec<_> = rows.collect();
+        let new = row(("to-folder", 0))
+            .text_color(c("lightButtonFg"))
+            .child(icon("menu_add", c("lightButtonFg"), scale))
+            .child("Новая папка")
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.new_folder(Some(chat), window, cx)
+            }));
+        div().child(
+            div()
+                .id("folder-picker")
+                .mx(px(-24.))
+                .max_h(px(360.))
+                .overflow_y_scroll()
+                .children(rows)
+                .child(new),
+        )
+    }
+
+    pub fn folder_box(&self, editing: &Editing, scale: f32, cx: &mut Context<Self>) -> Div {
+        match editing.page {
+            Page::Main => self.folder_page(editing, scale, cx),
+            Page::Chats { inside } => self.folder_chats(editing, inside, scale, cx),
+        }
+    }
+
+    fn folder_page(&self, editing: &Editing, scale: f32, cx: &mut Context<Self>) -> Div {
+        let folder = &editing.folder;
+        let head = |text: &'static str| {
+            div()
+                .mt(px(18.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(c("windowActiveTextFg"))
+                .child(text)
+        };
+        let rules = |rules: &'static [Rule]| {
+            let boxes: Vec<_> = rules
+                .iter()
+                .map(|(id, label, rule)| {
+                    let on = *rule(&mut folder.clone());
+                    checkbox(id, label.to_string(), on, scale).mt(px(10.)).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            if let Some(editing) = this.editing() {
+                                let rule = rule(&mut editing.folder);
+                                *rule = !*rule;
+                            }
+                            cx.notify();
+                        },
+                    ))
+                })
+                .collect();
+            div().children(boxes)
+        };
+        let (inside, outside) = (rules(&INSIDE), rules(&OUTSIDE));
+        let chats = |key: &'static str, inside: bool| {
+            let count = if inside {
+                folder.included_chat_ids.len() + folder.pinned_chat_ids.len()
+            } else {
+                folder.excluded_chat_ids.len()
+            } as i32;
+            let label = match count {
+                0 => "Выбрать чаты".to_string(),
+                n => format!("Выбрано: {n} {}", plural(n, ["чат", "чата", "чатов"])),
+            };
+            div()
+                .id(key)
+                .mt(px(12.))
+                .cursor_pointer()
+                .text_color(c("lightButtonFg"))
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(editing) = this.editing() {
+                        editing.page = Page::Chats { inside };
+                        let find = editing.find.clone();
+                        find.update(cx, |find, cx| find.set("", cx));
+                    }
+                    cx.notify();
+                }))
+        };
+        let (add, drop) = (chats("folder-inside", true), chats("folder-outside", false));
+        let chosen = folder.icon.as_ref().map(|icon| icon.name.as_str());
+        let icons = ICONS.iter().map(|name| {
+            let on = chosen == Some(*name);
+            let color = if on { c("windowActiveTextFg") } else { c("menuIconFg") };
+            div()
+                .id(*name)
+                .w(px(44.))
+                .h(px(40.))
+                .rounded(px(6.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(|s| s.bg(c("windowBgOver")))
+                .when(on, |el| el.bg(c("windowBgOver")))
+                .child(icon(folder_icon(name), color, scale))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(editing) = this.editing() {
+                        // A second click leaves the choice to Telegram.
+                        let same = editing.folder.icon.as_ref().is_some_and(|i| i.name == *name);
+                        let icon = types::ChatFolderIcon { name: name.to_string() };
+                        editing.folder.icon = Some(icon).filter(|_| !same);
+                    }
+                    cx.notify();
+                }))
+        });
+        let icons: Vec<_> = icons.collect();
+        let colors = (-1..crate::chats::labels::COLORS).map(|color| {
+            let on = folder.color_id == color;
+            let fill = match color {
+                -1 => c("windowSubTextFg").opacity(0.25),
+                color => crate::kit::theme::accent_name(color as usize),
+            };
+            div()
+                .id(("folder-color", (color + 1) as usize))
+                .size(px(30.))
+                .p(px(3.))
+                .rounded_full()
+                .border_2()
+                .border_color(if on { fill } else { gpui::transparent_black() })
+                .cursor_pointer()
+                .child(div().size_full().rounded_full().bg(fill))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(editing) = this.editing() {
+                        editing.folder.color_id = color;
+                    }
+                    cx.notify();
+                }))
+        });
+        let colors: Vec<_> = colors.collect();
+        div()
+            .child(line(&editing.name))
+            .child(
+                div()
+                    .id("folder-page")
+                    .max_h(px(430.))
+                    .overflow_y_scroll()
+                    .child(head("В папке"))
+                    .child(inside)
+                    .child(add)
+                    .child(head("Кроме"))
+                    .child(outside)
+                    .child(drop)
+                    .child(head("Цвет метки"))
+                    .child(div().mt(px(8.)).flex().gap(px(5.)).children(colors))
+                    .child(head("Значок"))
+                    .child(div().mt(px(8.)).mx(px(-6.)).flex().flex_wrap().children(icons)),
+            )
+    }
+
+    fn folder_chats(
+        &self,
+        editing: &Editing,
+        inside: bool,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let query = editing.find.read(cx).text().trim().to_lowercase();
+        let folder = &editing.folder;
+        let chosen = |id: &i64| {
+            if inside {
+                folder.included_chat_ids.contains(id) || folder.pinned_chat_ids.contains(id)
+            } else {
+                folder.excluded_chat_ids.contains(id)
+            }
+        };
+        let place = |chat: &Chat| {
+            let place = chat.lists.get(&ALL).or(chat.lists.get(&ARCHIVE));
+            place.map(|place| place.0)
+        };
+        let mut chats: Vec<&Chat> = self
+            .chats
+            .iter()
+            .filter(|chat| place(chat).is_some())
+            .filter(|chat| self.chat_name(chat.id).to_lowercase().contains(&query))
+            .collect();
+        chats.sort_by_key(|chat| std::cmp::Reverse(place(chat)));
+        let rows = chats.into_iter().map(|chat| {
+            let (id, title) = (chat.id, self.chat_name(chat.id));
+            row(("folder-chat", id as u64))
+                .child(avatar(id, &title, chat.photo.as_ref(), 32.))
+                .child(div().flex_1().min_w_0().truncate().child(emoji::text(&title)))
+                .when(chosen(&id), |el| {
+                    el.child(icon("history_sent", c("windowActiveTextFg"), scale))
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(editing) = this.editing() {
+                        toggle(&mut editing.folder, id, inside);
+                    }
+                    cx.notify();
+                }))
+        });
+        let rows: Vec<_> = rows.collect();
+        div().child(line(&editing.find)).child(
+            div()
+                .id("folder-chats")
+                .mt(px(8.))
+                .mx(px(-24.))
+                .h(px(360.))
+                .overflow_y_scroll()
+                .children(rows),
+        )
+    }
+}
+
+/// A field of a box.
+fn line(input: &Entity<TextInput>) -> Div {
+    div()
+        .mt(px(10.))
+        .pb(px(6.))
+        .border_b_2()
+        .border_color(c("activeLineFg"))
+        .child(input.clone())
+}
+
+fn row(id: (&'static str, u64)) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .px(px(24.))
+        .py(px(6.))
+        .min_h(px(40.))
+        .cursor_pointer()
+        .hover(|s| s.bg(c("windowBgOver")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chat_is_either_inside_or_outside() {
+        let mut folder = blank();
+        assert!(is_empty(&folder));
+        toggle(&mut folder, 5, true);
+        assert!(!is_empty(&folder) && folder.included_chat_ids == [5]);
+        toggle(&mut folder, 5, false);
+        assert!(is_empty(&folder) && folder.excluded_chat_ids == [5]);
+        toggle(&mut folder, 5, false);
+        assert!(folder.excluded_chat_ids.is_empty());
+        folder.pinned_chat_ids.push(7);
+        assert!(!is_empty(&folder));
+        toggle(&mut folder, 7, true);
+        assert!(is_empty(&folder));
+    }
+
+    #[test]
+    fn folders_move_around_all_chats() {
+        let folder = |id| Folder { id, name: String::new(), icon: "", color: -1 };
+        let folders = [folder(ALL), folder(1), folder(2), folder(3)];
+        assert_eq!(moved(&folders, 2, true), Some(vec![2, 1, 3]));
+        assert_eq!(moved(&folders, 2, false), Some(vec![1, 3, 2]));
+        assert_eq!(moved(&folders, 1, true), None);
+        assert_eq!(moved(&folders, 3, false), None);
+        assert_eq!(moved(&folders, ALL, true), None);
+    }
+
+    #[test]
+    fn rules_choose_chats() {
+        let mut chat = Chat::new(1, ChatKind::Group, "Группа");
+        let mut folder = blank();
+        folder.include_groups = true;
+        assert!(holds(&folder, &chat));
+        folder.exclude_read = true;
+        assert!(!holds(&folder, &chat));
+        chat.unread = 1;
+        assert!(holds(&folder, &chat));
+        folder.excluded_chat_ids.push(1);
+        assert!(!holds(&folder, &chat));
+    }
+}

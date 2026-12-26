@@ -1,0 +1,277 @@
+//! Small things around calls, large emoji and one's own sticker sets: rating a
+//! call, the animation a tap on an emoji plays for both sides, renaming a set.
+
+use crate::{
+    kit::boxes::Dialog,
+    kit::emoji,
+    kit::icons::icon,
+    groups::manage::Sure,
+    telegram::model::Message,
+    kit::theme::c,
+    ui::{RowContext, Rustgram},
+};
+use gpui::{AnyElement, Context, Div, Window, deferred, div, img, prelude::*, px};
+use std::time::Instant;
+use tdlib_rs::{
+    enums::{CallProblem, InputFile, Sticker},
+    functions, types,
+};
+
+const SIDE: f32 = 260.;
+
+const PROBLEMS: [(&str, CallProblem); 9] = [
+    ("Эхо", CallProblem::Echo),
+    ("Посторонний шум", CallProblem::Noise),
+    ("Звук прерывался", CallProblem::Interruptions),
+    ("Голос искажался", CallProblem::DistortedSpeech),
+    ("Не было слышно собеседника", CallProblem::SilentRemote),
+    ("Собеседник не слышал меня", CallProblem::SilentLocal),
+    ("Звонок оборвался", CallProblem::Dropped),
+    ("Видео искажалось", CallProblem::DistortedVideo),
+    ("Нечёткое видео", CallProblem::PixelatedVideo),
+];
+
+/// What the user thinks of a call that is over
+#[derive(Clone, Default)]
+pub struct Rating {
+    call: i32,
+    video: bool,
+    pub stars: i32,
+    problems: Vec<usize>,
+}
+
+impl Rating {
+    /// Good calls have no problems to choose from, and only video has the last two.
+    fn choices(&self) -> usize {
+        match (self.stars, self.video) {
+            (1..=4, true) => PROBLEMS.len(),
+            (1..=4, false) => PROBLEMS.len() - 2,
+            _ => 0,
+        }
+    }
+
+    fn told(&self) -> Vec<CallProblem> {
+        let count = self.choices();
+        self.problems.iter().filter(|at| **at < count).map(|at| PROBLEMS[*at].1.clone()).collect()
+    }
+}
+
+/// A large emoji that has just been tapped, here or by the other person
+#[derive(Clone)]
+pub struct Tap {
+    chat: i64,
+    message: i64,
+    file: Option<i32>,
+    start: Instant,
+}
+
+impl Rustgram {
+    pub fn ask_rating(&mut self, call: i32, video: bool, cx: &mut Context<Self>) {
+        if self.dialog.is_none() {
+            self.dialog = Some(Dialog::Rate(Rating { call, video, ..Rating::default() }));
+            cx.notify();
+        }
+    }
+
+    fn rating(&mut self) -> Option<&mut Rating> {
+        match &mut self.dialog {
+            Some(Dialog::Rate(rating)) => Some(rating),
+            _ => None,
+        }
+    }
+
+    pub fn send_rating(&mut self, rating: Rating, cx: &mut Context<Self>) {
+        let Some(client) = self.client() else { return };
+        let (problems, stars) = (rating.told(), rating.stars);
+        let request =
+            functions::send_call_rating(rating.call, stars, String::new(), problems, client);
+        self.attempt("Не удалось отправить оценку", cx, request);
+    }
+
+    pub fn rating_box(&self, rating: &Rating, scale: f32, cx: &mut Context<Self>) -> Div {
+        let stars = (1..=5).map(|star| {
+            let color = if star <= rating.stars { "windowActiveTextFg" } else { "windowSubTextFg" };
+            div()
+                .id(("rate-star", star as usize))
+                .p(px(4.))
+                .cursor_pointer()
+                .child(icon("menu_star", c(color), scale))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(rating) = this.rating() {
+                        rating.stars = star;
+                    }
+                    cx.notify();
+                }))
+        });
+        let problems = PROBLEMS.iter().take(rating.choices()).enumerate().map(|(at, (label, _))| {
+            let on = rating.problems.contains(&at);
+            let id = ("rate-problem", at);
+            div().id(id).child(
+                crate::kit::boxes::checkbox("rate-check", label.to_string(), on, scale).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        if let Some(rating) = this.rating() {
+                            match rating.problems.iter().position(|other| *other == at) {
+                                Some(place) => drop(rating.problems.remove(place)),
+                                None => rating.problems.push(at),
+                            }
+                        }
+                        cx.notify();
+                    }),
+                ),
+            )
+        });
+        div()
+            .child("Как вам качество связи?")
+            .child(div().flex().justify_center().gap(px(10.)).py(px(12.)).children(stars))
+            .children(problems)
+    }
+
+    /// A click on a message that is one large emoji.
+    pub fn tap_emoji(&mut self, chat: i64, message: i64, cx: &mut Context<Self>) {
+        if let Some(own) = self.message(chat, message).and_then(|m| m.lively.as_ref()) {
+            self.motions.restart(own.motion.unwrap_or(own.file));
+        }
+        cx.notify();
+        let Some(client) = self.client() else {
+            return self.show_tap(chat, message, None, cx);
+        };
+        cx.spawn(async move |this, cx| {
+            // Most emoji have no such animation; that is an error too.
+            let answer = functions::click_animated_emoji_message(chat, message, client).await;
+            if let Ok(Sticker::Sticker(sticker)) = answer {
+                let _ = this.update(cx, |this, cx| {
+                    this.show_tap(chat, message, Some(sticker.sticker), cx)
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn show_tap(
+        &mut self,
+        chat: i64,
+        message: i64,
+        file: Option<types::File>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected != Some(chat) || crate::kit::anim::span(1000).is_zero() {
+            return;
+        }
+        if let Some(file) = &file {
+            self.motions.restart(file.id);
+            self.fetch(file, cx);
+        }
+        let file = file.map(|file| file.id);
+        self.effects.tap = Some(Tap { chat, message, file, start: Instant::now() });
+        cx.notify();
+    }
+
+    pub fn drop_calls(&mut self, revoke: bool, cx: &mut Context<Self>) {
+        let Some(client) = self.client() else { return };
+        let request = functions::delete_all_call_messages(revoke, client);
+        self.attempt("Не удалось очистить журнал", cx, request);
+    }
+
+    pub fn ask_set_name(
+        &mut self,
+        name: String,
+        title: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sets.menu = None;
+        let field = self.box_field("Название набора", &title, window, cx);
+        self.ask(Dialog::SetName { name, field }, window, cx);
+    }
+
+    pub fn rename_set(&mut self, name: String, title: String, cx: &mut Context<Self>) {
+        let title: String = title.chars().take(64).collect();
+        let Some(client) = self.client() else {
+            self.sets.rename_demo(&name, title);
+            return cx.notify();
+        };
+        self.change_own_set(functions::set_sticker_set_title(name, title, client), cx);
+    }
+
+    pub fn drop_sticker(&mut self, file: i32, cx: &mut Context<Self>) {
+        let Some(client) = self.client() else { return };
+        let file = InputFile::Id(types::InputFileId { id: file });
+        self.change_own_set(functions::remove_sticker_from_set(file, client), cx);
+    }
+
+    /// Changes a set, then shows the lists as they are now.
+    fn change_own_set(
+        &mut self,
+        request: impl Future<Output = Result<(), types::Error>> + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            let done = request.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Err(error) = done {
+                    eprintln!("TDLib: {} {}", error.code, error.message);
+                    this.notify_user(format!("Не получилось: {}", error.message), cx);
+                }
+                this.reload_stickers(cx);
+                this.refresh_sets(cx);
+            });
+        })
+        .detach();
+    }
+
+    pub fn ask_drop_sticker(&mut self, file: i32, window: &mut Window, cx: &mut Context<Self>) {
+        self.ask(Dialog::Sure(Sure::DropSticker { file }), window, cx);
+    }
+}
+
+/// A large emoji that can be tapped, with the animation over it.
+pub fn tappable(message: &Message, body: Div, context: &RowContext) -> Div {
+    let (chat, id, view) = (context.chat, message.id, context.view.clone());
+    if context.chosen.is_some() {
+        return body;
+    }
+    let shown = context.effects.tap.as_ref().filter(|tap| (tap.chat, tap.message) == (chat, id));
+    let shown = shown.and_then(|tap| draw(tap, message, context));
+    let press = div().id(("emoji-tap", id as u64)).cursor_pointer().child(body).on_click(
+        move |event, _, cx| {
+            if event.click_count() == 1 {
+                let _ = view.update(cx, |this, cx| this.tap_emoji(chat, id, cx));
+            }
+        },
+    );
+    div().relative().child(press).children(shown)
+}
+
+fn draw(tap: &Tap, message: &Message, context: &RowContext) -> Option<AnyElement> {
+    let Some(file) = tap.file else {
+        // Only copies of the emoji in the demonstration
+        let index = *emoji::isolated(&message.text)?.first()?;
+        let sprite = emoji::sprite(index, 40., context.scale);
+        let copies = crate::messages::interact::fountain(tap.start, sprite, 72., 2.6)?;
+        return Some(div().absolute().top_0().left_0().size(px(72.)).child(copies).into_any_element());
+    };
+    let side = SIDE * context.scale;
+    let frame = context.motions.once(file, context.files.get(&file)?, (side, side))?;
+    let place = div()
+        .absolute()
+        .top(px(-90.))
+        .map(|el| if message.out { el.right(px(-20.)) } else { el.left(px(-20.)) })
+        .size(px(SIDE))
+        .child(img(frame).size_full());
+    Some(deferred(place).into_any_element())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn good_calls_have_no_problems() {
+        let mut rating = Rating { stars: 5, problems: vec![0, 7], ..Rating::default() };
+        assert!(rating.told().is_empty());
+        rating.stars = 3;
+        assert_eq!(rating.told(), [CallProblem::Echo]);
+        rating.video = true;
+        assert_eq!(rating.told().len(), 2);
+    }
+}

@@ -1,0 +1,577 @@
+//! Bots that answer while a message is being written: `@bot question`.
+
+use crate::{
+    kit::emoji,
+    telegram::model::{ChatKind, Media, MediaKind, StickerItem},
+    telegram::td,
+    kit::theme::c,
+    ui::{Rustgram, avatar},
+};
+use gpui::{
+    AnyElement, Context, Div, Focusable, FontWeight, ScrollHandle, Stateful, Window, div, img,
+    prelude::*, px,
+};
+use std::{collections::HashMap, time::Duration};
+use tdlib_rs::{
+    enums::{
+        self, InlineQueryResult as Answer, InlineQueryResults, InlineQueryResultsButtonType,
+        InputMessageReplyTo, UserType,
+    },
+    functions, types,
+};
+
+/// Typing pauses this long before a bot is asked.
+const PAUSE: Duration = Duration::from_millis(400);
+const ROW: f32 = 56.;
+const TILE: f32 = 96.; // inlineMediaHeight
+/// How many moving pictures are loaded at once
+const FILMS: usize = 12;
+
+#[derive(Default)]
+pub struct Inline {
+    /// The name and the question that the list belongs to
+    asked: Option<(String, String)>,
+    /// What is known about names: the bot and what it wants to be asked
+    bots: HashMap<String, Option<(i64, String)>>,
+    /// Telegram's number of the answer
+    id: i64,
+    found: Vec<Found>,
+    /// Where more answers begin
+    next: String,
+    /// Starts the bot with these words
+    start: Option<(String, String)>,
+    waiting: bool,
+    failed: bool,
+    /// Closed by hand until the question changes
+    shut: bool,
+    scroll: ScrollHandle,
+    /// Changes with every question
+    number: u64,
+    /// Bots that were used, the latest first
+    pub recent: Option<Vec<i64>>,
+    /// Goes into the field of the chat that is opened next
+    pub carry: Option<String>,
+}
+
+struct Found {
+    id: String,
+    title: String,
+    about: String,
+    /// File of a small picture, or zero
+    face: i32,
+    /// Shown as a picture alone
+    tile: Option<Media>,
+}
+
+/// The bot and the question in what is being written
+pub fn asked(text: &str) -> Option<(&str, &str)> {
+    let (name, question) = text.strip_prefix('@')?.split_once([' ', '\n'])?;
+    let right = (3..=32).contains(&name.len())
+        && name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_');
+    right.then(|| (name, question.trim()))
+}
+
+fn read(answer: &Answer) -> Found {
+    let small = |thumbnail: &Option<types::Thumbnail>| {
+        thumbnail.as_ref().and_then(td::still_file).map_or(0, |file| file.id)
+    };
+    let row = |id: &str, title: &str, about: &str, face: i32| Found {
+        id: id.into(),
+        title: title.into(),
+        about: about.replace('\n', " "),
+        face,
+        tile: None,
+    };
+    let or = |text: &str, other: &str| if text.is_empty() { other.into() } else { text.to_string() };
+    match answer {
+        Answer::Article(m) => row(&m.id, &or(&m.title, &m.url), &m.description, small(&m.thumbnail)),
+        Answer::Contact(m) => {
+            let name = format!("{} {}", m.contact.first_name, m.contact.last_name);
+            row(&m.id, name.trim(), &m.contact.phone_number, small(&m.thumbnail))
+        }
+        Answer::Location(m) => row(&m.id, &or(&m.title, "Геопозиция"), "", small(&m.thumbnail)),
+        Answer::Venue(m) => row(&m.id, &m.venue.title, &m.venue.address, small(&m.thumbnail)),
+        Answer::Game(m) => {
+            let face = td::photo_media(&m.game.photo.sizes, &None).map_or(0, |(media, _)| media.thumb);
+            row(&m.id, &m.game.title, &m.game.description, face)
+        }
+        Answer::Audio(m) => {
+            let audio = &m.audio;
+            let title = or(&audio.title, &audio.file_name);
+            row(&m.id, &title, &audio.performer, small(&audio.album_cover_thumbnail))
+        }
+        Answer::Document(m) => {
+            let title = or(&m.title, &m.document.file_name);
+            row(&m.id, &title, &m.description, small(&m.document.thumbnail))
+        }
+        Answer::Video(m) => row(&m.id, &or(&m.title, "Видео"), &m.description, small(&m.video.thumbnail)),
+        Answer::VoiceNote(m) => {
+            let length = crate::telegram::model::duration(m.voice_note.duration);
+            row(&m.id, &or(&m.title, "Голосовое сообщение"), &length, 0)
+        }
+        Answer::Animation(m) => {
+            Found { tile: Some(td::gif_media(&m.animation)), ..row(&m.id, &m.title, "", 0) }
+        }
+        Answer::Photo(m) => {
+            let media = td::photo_media(&m.photo.sizes, &m.photo.minithumbnail).map(|(media, _)| {
+                // The small version is enough here.
+                Media { file: media.thumb, ..media }
+            });
+            Found { tile: media, ..row(&m.id, &or(&m.title, "Фотография"), &m.description, 0) }
+        }
+        Answer::Sticker(m) => {
+            let item: Option<StickerItem> =
+                td::sticker_items(std::slice::from_ref(&m.sticker)).into_iter().next();
+            Found { tile: item.map(|item| item.media()), ..row(&m.id, "Стикер", "", 0) }
+        }
+    }
+}
+
+/// The bot behind a name, if it answers questions
+async fn look_up(name: &str, client: i32) -> Option<(i64, String)> {
+    let enums::Chat::Chat(chat) =
+        functions::search_public_chat(name.to_string(), client).await.ok()?;
+    let enums::ChatType::Private(person) = chat.r#type else { return None };
+    let enums::User::User(user) = functions::get_user(person.user_id, client).await.ok()?;
+    match user.r#type {
+        UserType::Bot(bot) if bot.is_inline => Some((user.id, bot.inline_query_placeholder)),
+        _ => None,
+    }
+}
+
+impl Rustgram {
+    /// Looks at what is being written.
+    pub fn update_inline(&mut self, cx: &mut Context<Self>) {
+        let text = self.composer.read(cx).text().to_string();
+        let chat = self.selected.and_then(|id| self.chat(id));
+        let open = chat.is_some_and(|chat| chat.secret.is_none())
+            && self.editing.is_none()
+            && self.can_write();
+        let Some((name, question)) = asked(&text).filter(|_| open) else {
+            return self.close_inline();
+        };
+        let new = (name.to_lowercase(), question.to_string());
+        if self.inline.asked.as_ref() == Some(&new) {
+            return;
+        }
+        if self.inline.asked.as_ref().is_none_or(|(name, _)| *name != new.0) {
+            self.close_inline();
+        }
+        self.inline.asked = Some(new.clone());
+        self.inline.shut = false;
+        if self.inline.bots.get(&new.0) == Some(&None) {
+            return;
+        }
+        self.inline.number += 1;
+        let number = self.inline.number;
+        let Some(client) = self.td.as_ref().map(|td| td.client) else {
+            return self.make_up_answers(&new.0, &new.1);
+        };
+        self.inline.waiting = self.inline.bots.contains_key(&new.0);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PAUSE).await;
+            let current = |this: &Self| this.inline.number == number;
+            let Ok(Some(known)) = this.update(cx, |this, _| {
+                current(this).then(|| this.inline.bots.get(&new.0).cloned())
+            }) else {
+                return;
+            };
+            let known = match known {
+                Some(known) => known,
+                None => {
+                    let found = look_up(&new.0, client).await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.inline.bots.insert(new.0.clone(), found.clone());
+                        this.inline.waiting = found.is_some() && current(this);
+                        cx.notify();
+                    });
+                    found
+                }
+            };
+            if known.is_some() {
+                let _ = this.update(cx, |this, cx| {
+                    if current(this) {
+                        this.ask_inline(String::new(), cx);
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Asks the bot, from the beginning or for what follows.
+    fn ask_inline(&mut self, offset: String, cx: &mut Context<Self>) {
+        let Some(client) = self.td.as_ref().map(|td| td.client) else { return };
+        let (Some(chat), Some((name, question))) = (self.selected, self.inline.asked.clone()) else {
+            return;
+        };
+        let Some(Some((bot, _))) = self.inline.bots.get(&name).cloned() else { return };
+        let number = self.inline.number;
+        self.inline.waiting = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let first = offset.is_empty();
+            let answer =
+                functions::get_inline_query_results(bot, chat, None, question, offset, client).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.inline.number != number || this.selected != Some(chat) {
+                    return;
+                }
+                this.inline.waiting = false;
+                this.inline.failed = answer.is_err();
+                match answer {
+                    Ok(InlineQueryResults::InlineQueryResults(answer)) => {
+                        let found: Vec<Found> = answer.results.iter().map(read).collect();
+                        let start = answer.button.and_then(|button| match button.r#type {
+                            InlineQueryResultsButtonType::StartBot(start) => {
+                                Some((button.text, start.parameter))
+                            }
+                            InlineQueryResultsButtonType::WebApp(_) => None,
+                        });
+                        let stills: Vec<i32> = found
+                            .iter()
+                            .flat_map(|one| [one.face, one.tile.as_ref().map_or(0, |t| t.file)])
+                            .collect();
+                        let films: Vec<i32> = found
+                            .iter()
+                            .filter_map(|one| one.tile.as_ref()?.motion)
+                            .take(FILMS)
+                            .collect();
+                        this.want_files(&stills, cx);
+                        this.want_files(&films, cx);
+                        if first {
+                            this.inline.found.clear();
+                            this.inline.scroll = ScrollHandle::new();
+                            this.inline.start = start;
+                        }
+                        this.inline.id = answer.inline_query_id;
+                        this.inline.found.extend(found);
+                        this.inline.next = answer.next_offset;
+                    }
+                    Err(error) => {
+                        eprintln!("inline: {} {}", error.code, error.message);
+                        if first {
+                            this.inline.found.clear();
+                        }
+                        this.inline.next.clear();
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Answers for the made-up chats
+    fn make_up_answers(&mut self, name: &str, question: &str) {
+        let known = matches!(name, "gif" | "wiki");
+        let bot = known.then(|| (120, "Поиск...".to_string()));
+        self.inline.bots.insert(name.into(), bot);
+        let row = |id: usize, title: String, about: &str| Found {
+            id: id.to_string(),
+            title,
+            about: about.into(),
+            face: 0,
+            tile: None,
+        };
+        self.inline.found = match name {
+            "gif" => (0..7)
+                .map(|i| {
+                    let kind = if i % 3 == 1 { MediaKind::Photo } else { MediaKind::Gif };
+                    let tile = Some(crate::telegram::model::demo_media(kind));
+                    Found { tile, ..row(i, "GIF".into(), "") }
+                })
+                .collect(),
+            "wiki" if question == "нет" => Vec::new(),
+            "wiki" => ["статья", "история", "в культуре"]
+                .iter()
+                .enumerate()
+                .map(|(i, what)| {
+                    let title = if question.is_empty() { "Заглавная" } else { question };
+                    row(i, format!("{title}: {what}"), "Короткое описание того, что нашлось")
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        self.inline.start =
+            (name == "wiki").then(|| ("Настроить бота".to_string(), "settings".to_string()));
+    }
+
+    pub fn close_inline(&mut self) {
+        // An answer that is on its way is not wanted any more.
+        self.inline.number += 1;
+        self.inline.asked = None;
+        self.inline.found.clear();
+        self.inline.next.clear();
+        self.inline.start = None;
+        (self.inline.waiting, self.inline.failed) = (false, false);
+    }
+
+    /// Whether a bot is being asked
+    fn asks_bot(&self) -> bool {
+        let name = self.inline.asked.as_ref().map(|(name, _)| name);
+        !self.inline.shut
+            && name.is_some_and(|name| matches!(self.inline.bots.get(name), Some(Some(_))))
+    }
+
+    /// Returns whether there was something to close. What is written stays.
+    pub fn take_inline(&mut self) -> bool {
+        let open = self.asks_bot();
+        self.inline.shut |= open;
+        open
+    }
+
+    /// Bots that were asked lately, for the names after `@`
+    pub fn load_inline_bots(&mut self, cx: &mut Context<Self>) {
+        if self.inline.recent.is_some() {
+            return;
+        }
+        self.inline.recent = Some(Vec::new());
+        let Some(client) = self.td.as_ref().map(|td| td.client) else { return };
+        cx.spawn(async move |this, cx| {
+            let Ok(enums::Users::Users(found)) = functions::get_recent_inline_bots(client).await
+            else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.inline.recent = Some(found.user_ids);
+                this.update_hints(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn send_answer(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(chat) = self.selected.filter(|_| self.can_write()) else { return };
+        let Some(found) = self.inline.found.get(at) else { return };
+        let (id, result, title) = (self.inline.id, found.id.clone(), found.title.clone());
+        let tile = found.tile.clone();
+        let name = self.inline.asked.as_ref().map(|(name, _)| name.clone()).unwrap_or_default();
+        let bot = self.inline.bots.get(&name).cloned().flatten().map_or(0, |(bot, _)| bot);
+        let topic = self.topic(chat);
+        let options = self.how_for(chat).options();
+        let reply = self.reply_to.take();
+        self.close_inline();
+        self.composer.update(cx, |field, cx| field.take(cx));
+        window.focus(&self.composer.focus_handle(cx), cx);
+        cx.notify();
+        let Some(client) = self.td.as_ref().map(|td| td.client) else {
+            let text = if tile.is_some() { String::new() } else { title };
+            self.add_demo_message(chat, text, tile, None, reply);
+            if let Some(message) = self.chat_mut(chat).and_then(|chat| chat.messages.last_mut()) {
+                message.via = name;
+            }
+            self.rebuild();
+            return;
+        };
+        if let Some(recent) = &mut self.inline.recent {
+            recent.retain(|other| *other != bot);
+            recent.insert(0, bot);
+        }
+        let reply = reply.map(|message| {
+            InputMessageReplyTo::Message(types::InputMessageReplyToMessage {
+                message_id: message.id,
+                quote: self.take_quote(message.id),
+                checklist_task_id: 0,
+            })
+        });
+        self.attempt("Сообщение не отправлено", cx, async move {
+            functions::send_inline_query_result_message(
+                chat, topic, reply, options, id, result, false, client,
+            )
+            .await
+            .map(|_| ())
+        });
+    }
+
+    /// A button of a bot that begins a question, here or in another chat
+    pub fn switch_inline(
+        &mut self,
+        bot: i64,
+        question: String,
+        here: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = self.people.get(&bot).map(|person| person.username.clone()).unwrap_or_default();
+        if name.is_empty() {
+            return self.notify_user("У бота нет имени пользователя".into(), cx);
+        }
+        let text = format!("@{name} {question}");
+        if here && self.can_write() {
+            self.composer.update(cx, |field, cx| field.set(&text, cx));
+            window.focus(&self.composer.focus_handle(cx), cx);
+        } else {
+            self.inline.carry = Some(text);
+            self.notify_user("Откройте чат, куда это отправить".into(), cx);
+        }
+    }
+
+    /// The list above the field
+    pub fn render_inline(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.asks_bot() || !self.hints_closed() {
+            return None;
+        }
+        let inline = &self.inline;
+        let (_, question) = inline.asked.as_ref()?;
+        let tiles = !inline.found.is_empty() && inline.found.iter().all(|one| one.tile.is_some());
+        let nothing = match () {
+            _ if !inline.found.is_empty() || inline.start.is_some() => None,
+            _ if inline.waiting => Some("Бот ищет..."),
+            _ if inline.failed => Some("Бот не ответил"),
+            // Closed by hand, or the bot waits for a question
+            _ if question.is_empty() || inline.id == 0 => return None,
+            _ => Some("Ничего не найдено"),
+        };
+        let cells: Vec<Stateful<Div>> = (0..inline.found.len())
+            .map(|at| if tiles { self.answer_tile(at, scale) } else { self.answer_row(at) })
+            .enumerate()
+            .map(|(at, el)| {
+                el.on_click(cx.listener(move |this, _, window, cx| this.send_answer(at, window, cx)))
+            })
+            .collect();
+        let button = |id: &'static str, text: String| {
+            div()
+                .id(id)
+                .flex_none()
+                .w_full()
+                .h(px(36.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .text_color(c("windowActiveTextFg"))
+                .font_weight(FontWeight::SEMIBOLD)
+                .hover(|s| s.bg(c("windowBgOver")))
+                .child(emoji::text(&text))
+        };
+        let start = inline.start.clone().map(|(text, parameter)| {
+            button("inline-start", text).on_click(cx.listener(move |this, _, window, cx| {
+                let Some((name, _)) = this.inline.asked.clone() else { return };
+                this.open_public(name, Some(parameter.clone()), window, cx);
+            }))
+        });
+        let more = (!inline.next.is_empty() && !inline.waiting).then(|| {
+            button("inline-more", "Показать ещё".into()).on_click(cx.listener(|this, _, _, cx| {
+                let next = this.inline.next.clone();
+                this.ask_inline(next, cx);
+            }))
+        });
+        let list = div()
+            .id("inline")
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .max_h(px(330.))
+            .overflow_y_scroll()
+            .track_scroll(&inline.scroll)
+            .occlude()
+            .bg(c("windowBg"))
+            .text_color(c("windowFg"))
+            .border_t_1()
+            .border_color(c("shadowFg"))
+            .children(start)
+            .children(nothing.map(|text| {
+                div().p(px(14.)).text_color(c("windowSubTextFg")).child(text)
+            }))
+            .child(
+                div()
+                    .flex()
+                    .when(tiles, |el| el.flex_wrap().gap(px(3.)).p(px(4.)))
+                    .when(!tiles, |el| el.flex_col())
+                    .children(cells),
+            )
+            .children(more);
+        Some(list.into_any_element())
+    }
+
+    fn answer_tile(&self, at: usize, scale: f32) -> Stateful<Div> {
+        let place = div().id(("inline-tile", at)).flex_none().h(px(TILE)).cursor_pointer();
+        let Some(media) = &self.inline.found[at].tile else { return place };
+        let width = TILE * (media.width / media.height.max(1.)).clamp(0.5, 2.5);
+        let size = (width * scale, width / media.width.max(1.) * media.height * scale);
+        let frame = media
+            .motion
+            .and_then(|file| self.motions.show(file, self.files.get(&file)?, size))
+            .map(img)
+            .or_else(|| self.files.get(&media.file).map(|path| img(path.clone())))
+            .or_else(|| media.preview.clone().map(img));
+        let fit = match media.kind {
+            MediaKind::Sticker => gpui::ObjectFit::Contain,
+            _ => gpui::ObjectFit::Cover,
+        };
+        place
+            .w(px(width))
+            .rounded(px(4.))
+            .overflow_hidden()
+            .bg(c("windowBgOver"))
+            .hover(|s| s.opacity(0.85))
+            .children(frame.map(|el| el.size_full().rounded(px(4.)).object_fit(fit)))
+    }
+
+    fn answer_row(&self, at: usize) -> Stateful<Div> {
+        let found = &self.inline.found[at];
+        let face = found.tile.as_ref().map_or(found.face, |tile| tile.file);
+        let face = match self.files.get(&face) {
+            Some(path) => {
+                let picture = img(path.clone()).size_full().rounded(px(4.));
+                div().size(px(40.)).child(picture.object_fit(gpui::ObjectFit::Cover))
+            }
+            None => avatar(at as i64, &found.title, None, 40.),
+        };
+        div()
+            .id(("inline-row", at))
+            .flex_none()
+            .h(px(ROW))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .cursor_pointer()
+            .hover(|s| s.bg(c("windowBgOver")))
+            .child(face.flex_none())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(emoji::text(&found.title)),
+                    )
+                    .when(!found.about.is_empty(), |el| {
+                        el.child(
+                            div()
+                                .truncate()
+                                .text_color(c("windowSubTextFg"))
+                                .child(emoji::text(&found.about)),
+                        )
+                    }),
+            )
+    }
+
+    /// Whether suggestions for names may show bots in this chat
+    pub fn inline_names(&self, kind: ChatKind, start: usize) -> Vec<i64> {
+        let recent = self.inline.recent.iter().flatten().copied();
+        if start == 0 && kind != ChatKind::Channel { recent.collect() } else { Vec::new() }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::asked;
+
+    #[test]
+    fn a_question_follows_the_name_of_a_bot() {
+        assert_eq!(asked("@gif "), Some(("gif", "")));
+        assert_eq!(asked("@wiki рыжий кот "), Some(("wiki", "рыжий кот")));
+        assert_eq!(asked("@gif"), None);
+        assert_eq!(asked("привет @gif кот"), None);
+        assert_eq!(asked("@ab кот"), None);
+        assert_eq!(asked("@кот привет"), None);
+        assert_eq!(asked("@anna, привет"), None);
+    }
+}

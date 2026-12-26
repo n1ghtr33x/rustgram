@@ -1,0 +1,587 @@
+//! Group calls that belong to no chat: making a link, coming in by one, asking
+//! people in and being asked. The call itself is in `group_call`, and TDLib seals
+//! what is said there, see `call_seal`.
+
+use crate::{
+    kit::boxes::Dialog,
+    calls::call::Tune,
+    kit::emoji,
+    calls::group_call::Info,
+    kit::icons::icon,
+    kit::input::TextInput,
+    telegram::model::{self, ChatKind, plural},
+    kit::theme::c,
+    ui::{Rustgram, avatar},
+};
+use futures::{StreamExt as _, channel::mpsc, executor::block_on};
+use gpui::{AnyElement, Context, Div, Entity, FontWeight, MouseButton, Window, div, prelude::*, px};
+use serde_json::{Value, json};
+use std::{
+    io::Write as _,
+    process::ChildStdin,
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicI32, Ordering::Relaxed},
+    },
+    time::Duration,
+};
+use tdlib_rs::{
+    enums::{
+        self, GroupCallDataChannel, InputGroupCall, InviteGroupCallParticipantResult, MessageContent,
+        MessageSender,
+    },
+    functions, types,
+};
+
+/// Made-up calls have this number.
+pub const DEMO: i32 = 900;
+const DEMO_LINK: &str = "https://t.me/call/primer";
+/// How long an invitation rings, in seconds
+const PATIENCE: i64 = 60;
+
+/// What a box asks about such a call
+#[derive(Clone)]
+pub enum Step {
+    /// The link is there; does the user want to come in too?
+    Made { link: String },
+    Join { way: InputGroupCall, count: i32, ids: Vec<i64> },
+    Invite { room: i32, find: Entity<TextInput>, to: Vec<i64> },
+    Remove { room: i32, user: i64 },
+    NewLink { room: i32 },
+}
+
+/// Somebody asks the user into a call.
+pub struct Invited {
+    chat: i64,
+    message: i64,
+    user: i64,
+    video: bool,
+    _tune: Option<Tune>,
+}
+
+/// Whether a message is an invitation that has to ring
+fn rings(call: &types::MessageGroupCall, out: bool, age: i64) -> bool {
+    !out && age < PATIENCE && !call.is_active && !call.was_missed && call.duration == 0
+}
+
+fn sender(id: &MessageSender) -> i64 {
+    match id {
+        MessageSender::User(user) => user.user_id,
+        MessageSender::Chat(chat) => chat.chat_id,
+    }
+}
+
+fn people(count: i32) -> String {
+    format!("{count} {}", plural(count, ["участник", "участника", "участников"]))
+}
+
+/// Passes to TDLib what the helper wants to have sealed or opened. This must not
+/// wait for the window, or the sound would break off whenever it is busy.
+pub fn keep_secrets(
+    client: i32,
+    room: Arc<AtomicI32>,
+    input: Arc<Mutex<ChildStdin>>,
+) -> mpsc::UnboundedSender<Value> {
+    let (sender, questions) = mpsc::unbounded::<Value>();
+    std::thread::spawn(move || {
+        block_on(questions.for_each_concurrent(None, |question| {
+            let (room, input) = (room.load(Relaxed), input.clone());
+            async move {
+                let text = |name: &str| question[name].as_str().map(str::to_string);
+                let done = if let Some(data) = text("seal") {
+                    let open = question["open"].as_i64().unwrap_or(0) as i32;
+                    functions::encrypt_group_call_data(room, GroupCallDataChannel::Main, data, open, client)
+                        .await
+                } else {
+                    let user_id = question["from"].as_i64().unwrap_or(0);
+                    let from = MessageSender::User(types::MessageSenderUser { user_id });
+                    let data = text("data").unwrap_or_default();
+                    functions::decrypt_group_call_data(room, from, None, data, client).await
+                };
+                let data = done.ok().map(|enums::Data::Data(data)| data.data);
+                let answer = json!({ "secret": question["number"], "data": data });
+                let mut input = input.lock().unwrap_or_else(PoisonError::into_inner);
+                let _ = writeln!(input, "{answer}").and_then(|()| input.flush());
+            }
+        }));
+    });
+    sender
+}
+
+impl Rustgram {
+    fn link_client(&self) -> Option<i32> {
+        self.td.as_ref().map(|td| td.client)
+    }
+
+    /// Makes a call that everybody with its link can join.
+    pub fn make_link_call(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.drawer = false;
+        cx.notify();
+        let Some(client) = self.link_client() else {
+            self.add_demo_link();
+            self.ask(Dialog::LinkCall(Step::Made { link: DEMO_LINK.into() }), window, cx);
+            return;
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let made = async {
+                let enums::GroupCallInfo::GroupCallInfo(made) =
+                    functions::create_group_call(None, client).await?;
+                functions::get_group_call(made.group_call_id, client).await
+            };
+            let made = made.await;
+            let _ = this.update_in(cx, |this, window, cx| match made {
+                Ok(enums::GroupCall::GroupCall(call)) => {
+                    let step = Step::Made { link: call.invite_link.clone() };
+                    this.on_room(call, cx);
+                    this.ask(Dialog::LinkCall(step), window, cx);
+                }
+                Err(error) => {
+                    eprintln!("TDLib: {} {}", error.code, error.message);
+                    this.notify_user(format!("Не удалось создать звонок: {}", error.message), cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Shows who is in a call and offers to join it.
+    pub fn ask_link_call(&mut self, way: InputGroupCall, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(client) = self.link_client() else {
+            self.add_demo_link();
+            let ids = self.demo_people();
+            let step = Step::Join { way, count: ids.len() as i32, ids };
+            self.ask(Dialog::LinkCall(step), window, cx);
+            return;
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let found = functions::get_group_call_participants(way.clone(), 5, client).await;
+            let _ = this.update_in(cx, |this, window, cx| match found {
+                Ok(enums::GroupCallParticipants::GroupCallParticipants(found)) => {
+                    let ids = found.participant_ids.iter().map(sender).collect();
+                    let step = Step::Join { way, count: found.total_count, ids };
+                    this.ask(Dialog::LinkCall(step), window, cx);
+                }
+                Err(error) => {
+                    eprintln!("TDLib: {} {}", error.code, error.message);
+                    this.notify_user("Этот звонок уже завершён или недоступен".into(), cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// A click on the message about a call
+    pub fn ask_call_of(
+        &mut self,
+        chat_id: i64,
+        message_id: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let way = InputGroupCall::Message(types::InputGroupCallMessage { chat_id, message_id });
+        self.ask_link_call(way, window, cx);
+    }
+
+    pub fn ask_people_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_room_menus();
+        let Some(room) = self.group.as_ref().map(|group| group.room) else { return };
+        let find = cx.new(|cx| TextInput::new("Поиск", cx));
+        cx.observe(&find, |_, _, cx| cx.notify()).detach();
+        self.ask(Dialog::LinkCall(Step::Invite { room, find, to: Vec::new() }), window, cx);
+    }
+
+    /// The main button of the box
+    pub fn do_link_call(&mut self, step: Step, cx: &mut Context<Self>) {
+        let client = self.link_client();
+        match step {
+            Step::Made { link } => {
+                let way = InputGroupCall::Link(types::InputGroupCallLink { link });
+                self.join_link_call(way, cx);
+            }
+            Step::Join { way, .. } => self.join_link_call(way, cx),
+            Step::Invite { room, to, .. } => {
+                let Some(client) = client else {
+                    self.notify_user(format!("Позвали: {}", self.names(&to)), cx);
+                    return;
+                };
+                // Calls of chats tell the members in the chat instead of ringing.
+                if self.group.as_ref().is_some_and(|g| g.room == room && g.way.is_none()) {
+                    let request = functions::invite_video_chat_participants(room, to, client);
+                    return self.attempt("Не удалось позвать", cx, request);
+                }
+                for user in to {
+                    self.call_in(room, user, client, cx);
+                }
+            }
+            Step::Remove { room, user } => match client {
+                Some(client) => {
+                    let request = functions::ban_group_call_participants(room, vec![user], client);
+                    self.attempt("Не удалось удалить участника", cx, request);
+                }
+                None => {
+                    if let Some(group) = &mut self.group {
+                        group.members.retain(|member| member.id != user);
+                    }
+                }
+            },
+            Step::NewLink { room } => self.change_link(room, cx),
+        }
+        cx.notify();
+    }
+
+    fn call_in(&self, room: i32, user: i64, client: i32, cx: &mut Context<Self>) {
+        use InviteGroupCallParticipantResult as Done;
+        let name = self.member_name(user);
+        cx.spawn(async move |this, cx| {
+            let done = functions::invite_group_call_participant(room, user, false, client).await;
+            let text = match done {
+                Ok(Done::Success(_)) => format!("Приглашение отправлено: {name}"),
+                Ok(Done::UserAlreadyParticipant) => format!("Уже в звонке: {name}"),
+                Ok(Done::UserPrivacyRestricted) => {
+                    format!("{name}: приглашать нельзя из-за настроек. Отправьте ссылку.")
+                }
+                Ok(Done::UserWasBanned) => format!("{name}: доступ к этому звонку закрыт"),
+                Err(error) => format!("Не удалось позвать {name}: {}", error.message),
+            };
+            let _ = this.update(cx, |this, cx| this.notify_user(text, cx));
+        })
+        .detach();
+    }
+
+    fn change_link(&mut self, room: i32, cx: &mut Context<Self>) {
+        let Some(client) = self.link_client() else {
+            self.notify_user("В примере ссылка не меняется".into(), cx);
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let done = async {
+                functions::revoke_group_call_invite_link(room, client).await?;
+                functions::get_group_call(room, client).await
+            };
+            let done = done.await;
+            let _ = this.update(cx, |this, cx| {
+                let text = match done {
+                    Ok(enums::GroupCall::GroupCall(call)) => {
+                        this.on_room(call, cx);
+                        "Старая ссылка больше не работает".into()
+                    }
+                    Err(error) => format!("Не удалось сменить ссылку: {}", error.message),
+                };
+                this.notify_user(text, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn names(&self, ids: &[i64]) -> String {
+        let names: Vec<_> = ids.iter().map(|id| self.member_name(*id)).filter(|n| !n.is_empty()).collect();
+        names.join(", ")
+    }
+
+    /// People who can be asked in: contacts and those the user writes with
+    fn guests(&self, query: &str) -> Vec<i64> {
+        let query = query.trim().to_lowercase();
+        let inside =
+            |id: i64| self.group.as_ref().is_some_and(|group| group.members.iter().any(|m| m.id == id));
+        let mut found: Vec<_> = self
+            .people
+            .iter()
+            .filter(|(id, person)| {
+                let near = match self.chat(**id) {
+                    Some(chat) => chat.kind == ChatKind::Private,
+                    None => person.contact,
+                };
+                near && !person.bot && **id != self.me && !inside(**id)
+            })
+            .map(|(id, person)| (person.name.to_lowercase(), *id))
+            .filter(|(name, _)| !name.is_empty() && name.contains(&query))
+            .collect();
+        found.sort();
+        found.into_iter().map(|(_, id)| id).collect()
+    }
+
+    /// Title, body, button and its colour
+    pub fn link_call_box(
+        &self,
+        step: &Step,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> (&'static str, Div, &'static str, &'static str) {
+        match step {
+            Step::Made { link } => {
+                let copied = link.clone();
+                let line = div()
+                    .id("call-link")
+                    .mt(px(14.))
+                    .px(px(12.))
+                    .h(px(40.))
+                    .rounded(px(6.))
+                    .bg(c("windowBgOver"))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(c("windowActiveTextFg"))
+                            .child(link.clone()),
+                    )
+                    .child(icon("menu_copy", c("menuIconFg"), scale))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        crate::app::hidden::copy(cx, gpui::ClipboardItem::new_string(copied.clone()));
+                        this.notify_user("Ссылка скопирована".into(), cx);
+                    }));
+                let note = "Войти сможет любой, у кого есть эта ссылка. Ваш микрофон сначала будет выключен.";
+                ("Звонок по ссылке", div().child(note).child(line), "Войти", "lightButtonFg")
+            }
+            Step::Join { count, ids, .. } => {
+                let faces = ids.iter().take(5).map(|id| {
+                    let name = self.member_name(*id);
+                    let photo = self.people.get(id).and_then(|person| self.files.get(&person.photo));
+                    avatar(*id, &name, photo, 44.)
+                });
+                let who = if *count == 0 { "Пока никого нет".to_string() } else { people(*count) };
+                let body = div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(div().flex().justify_center().gap(px(6.)).children(faces))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(who))
+                    .child(div().text_center().line_clamp(2).child(emoji::text(&self.names(ids))))
+                    .child(
+                        div()
+                            .text_center()
+                            .text_color(c("windowSubTextFg"))
+                            .child("Участники увидят ваше имя. Микрофон сначала будет выключен."),
+                    );
+                ("Групповой звонок", body, "Присоединиться", "lightButtonFg")
+            }
+            Step::Invite { find, to, .. } => {
+                let targets = self.guests(find.read(cx).text());
+                let list = self.picker(targets, to, cx, |this, id, _, cx| {
+                    if let Some(Dialog::LinkCall(Step::Invite { to, .. })) = &mut this.dialog {
+                        match to.iter().position(|other| *other == id) {
+                            Some(at) => drop(to.remove(at)),
+                            None => to.push(id),
+                        }
+                    }
+                    cx.notify();
+                });
+                let field = div()
+                    .mt(px(10.))
+                    .pb(px(6.))
+                    .border_b_2()
+                    .border_color(c("activeLineFg"))
+                    .child(find.clone());
+                let action = if to.is_empty() { "" } else { "Позвать" };
+                ("Позвать в звонок", div().child(field).child(list.mt(px(8.))), action, "lightButtonFg")
+            }
+            Step::Remove { user, .. } => {
+                let name = self.member_name(*user);
+                let note = format!("Удалить {name} из звонка? Вернуться по ссылке не получится.");
+                ("Удаление участника", div().child(emoji::text(&note)), "Удалить", "attentionButtonFg")
+            }
+            Step::NewLink { .. } => (
+                "Новая ссылка",
+                div().child("По старой ссылке больше никто не войдёт. Кто уже в звонке, останется."),
+                "Сменить",
+                "attentionButtonFg",
+            ),
+        }
+    }
+
+    // ---- Being asked in ----
+
+    pub fn on_invitation(&mut self, message: &types::Message, cx: &mut Context<Self>) {
+        let MessageContent::MessageGroupCall(call) = &message.content else { return };
+        if !rings(call, message.is_outgoing, model::now() - message.date as i64) {
+            return;
+        }
+        // Who is talking already finds the message later.
+        if self.invited.is_some() || self.in_call() || self.in_room() || self.others_call(cx) {
+            return;
+        }
+        self.invite(message.chat_id, message.id, sender(&message.sender_id), call.is_video, cx);
+    }
+
+    fn invite(&mut self, chat: i64, message: i64, user: i64, video: bool, cx: &mut Context<Self>) {
+        self.invited = Some(Invited { chat, message, user, video, _tune: Tune::ring() });
+        self.call_forward(cx);
+        cx.emit(crate::app::accounts::Ask::Call);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(PATIENCE as u64)).await;
+            let _ = this.update(cx, |this, cx| this.end_invitation(chat, &[message], cx));
+        })
+        .detach();
+    }
+
+    /// The message about the call has changed.
+    pub fn on_invitation_changed(
+        &mut self,
+        chat: i64,
+        message: i64,
+        content: &MessageContent,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(content, MessageContent::MessageGroupCall(call) if rings(call, false, 0)) {
+            self.end_invitation(chat, &[message], cx);
+        }
+    }
+
+    pub fn end_invitation(&mut self, chat: i64, messages: &[i64], cx: &mut Context<Self>) {
+        if self.invited.as_ref().is_some_and(|i| i.chat == chat && messages.contains(&i.message)) {
+            self.invited = None;
+            cx.notify();
+        }
+    }
+
+    fn answer_invitation(&mut self, accept: bool, cx: &mut Context<Self>) {
+        let Some(Invited { chat: chat_id, message: message_id, .. }) = self.invited.take() else { return };
+        cx.notify();
+        if accept {
+            if self.td.is_none() {
+                self.add_demo_link();
+            }
+            let way = InputGroupCall::Message(types::InputGroupCallMessage { chat_id, message_id });
+            self.join_link_call(way, cx);
+        } else if let Some(client) = self.link_client() {
+            let request = functions::decline_group_call_invitation(chat_id, message_id, client);
+            self.attempt("Не удалось отклонить", cx, request);
+        }
+    }
+
+    pub fn invited_panel(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let invited = self.invited.as_ref()?;
+        let name = self.member_name(invited.user);
+        let photo = self.people.get(&invited.user).and_then(|person| self.files.get(&person.photo));
+        let round = |id, name, color: &str, label: &'static str, accept: bool| {
+            div()
+                .id(id)
+                .w(px(90.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(8.))
+                .cursor_pointer()
+                .child(
+                    div()
+                        .size(px(50.)) // callButton
+                        .rounded_full()
+                        .bg(c(color))
+                        .hover(|s| s.opacity(0.88))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon(name, c("windowFgActive"), scale)),
+                )
+                .child(div().text_size(px(12.)).child(label))
+                .on_click(cx.listener(move |this, _, _, cx| this.answer_invitation(accept, cx)))
+        };
+        let what = if invited.video { "Зовёт в групповой видеозвонок" } else { "Зовёт в групповой звонок" };
+        let card = div()
+            .w(px(320.))
+            .h(px(380.))
+            .rounded(px(12.))
+            .bg(c("boxBg"))
+            .shadow_lg()
+            .flex()
+            .flex_col()
+            .items_center()
+            .pt(px(44.))
+            .child(avatar(invited.user, &name, photo, 130.))
+            .child(
+                div()
+                    .mt(px(18.))
+                    .max_w(px(280.))
+                    .truncate()
+                    .text_size(px(18.))
+                    .line_height(px(26.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(emoji::text(&name)),
+            )
+            .child(div().mt(px(2.)).text_color(c("windowSubTextFg")).child(what))
+            .child(div().flex_1())
+            .child(
+                div()
+                    .mb(px(20.))
+                    .flex()
+                    .gap(px(24.))
+                    .child(round("invited-no", "calls_call_discard", "callHangupBg", "Отклонить", false))
+                    .child(round("invited-yes", "calls_call_answer", "callAnswerBg", "Войти", true)),
+            );
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(c("layerBg"))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(card)
+                .into_any_element(),
+        )
+    }
+
+    // ---- Made-up chats ----
+
+    fn add_demo_link(&mut self) {
+        let info = Info {
+            active: true,
+            count: 4,
+            films: true,
+            owned: true,
+            link: DEMO_LINK.into(),
+            emojis: ["🐼", "🎈", "🚀", "🍉"].map(String::from).to_vec(),
+            ..Info::default()
+        };
+        self.rooms.insert(DEMO, info);
+    }
+
+    pub fn demo_people(&self) -> Vec<i64> {
+        self.guests("").into_iter().take(3).collect()
+    }
+
+    /// `--link=<what>` shows one of the parts.
+    pub fn show_demo_link(&mut self, what: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let way = InputGroupCall::Link(types::InputGroupCallLink { link: DEMO_LINK.into() });
+        match what {
+            "made" => self.make_link_call(window, cx),
+            "join" => self.ask_link_call(way, window, cx),
+            "invited" => {
+                let user = self.demo_people().first().copied().unwrap_or_default();
+                self.invite(user, 1, user, false, cx);
+            }
+            _ => {
+                self.add_demo_link();
+                self.join_link_call(way, cx);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_new_invitations_ring() {
+        let call = types::MessageGroupCall::default();
+        assert!(rings(&call, false, 5));
+        assert!(!rings(&call, true, 5));
+        assert!(!rings(&call, false, 600));
+        for call in [
+            types::MessageGroupCall { is_active: true, ..call.clone() },
+            types::MessageGroupCall { was_missed: true, ..call.clone() },
+            types::MessageGroupCall { duration: 9, ..call.clone() },
+        ] {
+            assert!(!rings(&call, false, 5));
+        }
+    }
+}

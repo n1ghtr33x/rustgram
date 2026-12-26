@@ -1,0 +1,730 @@
+//! Turns what TDLib sends into the types of `model`.
+
+use crate::{
+    media::attach::Attachment,
+    telegram::model::{
+        ALL, ARCHIVE, Card, CardKind, Chat, Clip, Folder, Media, MediaKind, Message,
+        Reply, StickerItem, clock, day, folder_icon, list_date, now, plural,
+    },
+    people::profile::{Person, Section},
+    telegram::requests,
+};
+use base64::{Engine, prelude::BASE64_STANDARD};
+use std::{collections::HashMap, sync::Arc};
+use tdlib_rs::{
+    enums::{
+        DiceStickers, PaidMedia, ChatList, SearchMessagesFilter, InputFile, InputMessageContent, MessageContent, MessageReplyTo, MessageSender,
+        StickerFormat, ThumbnailFormat,
+        UserStatus,
+    }, types,
+};
+
+pub fn user_status(status: &UserStatus) -> (bool, String) {
+    match status {
+        UserStatus::Online(_) => (true, "в сети".into()),
+        UserStatus::Offline(s) => {
+            let at = s.was_online as i64;
+            let when = if day(at) == day(now()) {
+                format!("в {}", clock(at))
+            } else {
+                list_date(at)
+            };
+            (false, format!("был(а) {when}"))
+        }
+        UserStatus::Recently(_) => (false, "был(а) недавно".into()),
+        UserStatus::LastWeek(_) => (false, "был(а) на этой неделе".into()),
+        UserStatus::LastMonth(_) => (false, "был(а) в этом месяце".into()),
+        UserStatus::Empty => (false, "был(а) давно".into()),
+    }
+}
+
+pub fn still_thumbnail(sticker: &types::Sticker) -> Option<&types::File> {
+    sticker.thumbnail.as_ref().and_then(still_file)
+}
+
+pub fn sticker_items(stickers: &[types::Sticker]) -> Vec<StickerItem> {
+    let item = |sticker: &types::Sticker| {
+        let animated = sticker.format != StickerFormat::Webp;
+        let thumbnail = match still_thumbnail(sticker) {
+            Some(file) => file.id,
+            None if animated => 0,
+            None => sticker.sticker.id,
+        };
+        StickerItem {
+            file: sticker.sticker.id,
+            thumbnail,
+            animated,
+            width: sticker.width as f32,
+            height: sticker.height as f32,
+            emoji: sticker.emoji.clone(),
+        }
+    };
+    stickers.iter().map(item).collect()
+}
+
+pub fn gif_media(film: &types::Animation) -> Media {
+    let still = film.thumbnail.as_ref().and_then(still_file).map_or(0, |file| file.id);
+    let (width, height) = match (film.width, film.height) {
+        (w, h) if w > 0 && h > 0 => (w as f32, h as f32),
+        _ => (320., 180.),
+    };
+    Media {
+        kind: MediaKind::Gif,
+        label: "GIF".into(),
+        file: still,
+        full: still,
+        thumb: still,
+        motion: Some(film.animation.id),
+        clip: Some(Clip { file: film.animation.id, seconds: film.duration }),
+        width,
+        height,
+        preview: blurred(&film.minithumbnail),
+        veiled: false,
+    }
+}
+
+pub fn blurred(mini: &Option<types::Minithumbnail>) -> Option<Arc<gpui::Image>> {
+    let bytes = BASE64_STANDARD.decode(&mini.as_ref()?.data).ok()?;
+    Some(Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Jpeg, bytes)))
+}
+
+/// The moving picture of a message that is a single emoji.
+pub fn lively(content: &MessageContent) -> Option<(Media, &types::File)> {
+    let MessageContent::MessageAnimatedEmoji(m) = content else { return None };
+    let sticker = m.animated_emoji.sticker.as_ref()?;
+    let media = sticker_items(std::slice::from_ref(sticker)).remove(0).media();
+    Some((media, &sticker.sticker))
+}
+
+/// What TDLib needs to send a file
+pub fn attachment_content(
+    photo: Attachment,
+    as_file: bool,
+    caption: Option<types::FormattedText>,
+    veil: bool,
+) -> InputMessageContent {
+    let local = |path: &std::path::Path| {
+        let path = path.to_string_lossy().into_owned();
+        InputFile::Local(types::InputFileLocal { path })
+    };
+    let thumbnail = photo.still.as_ref().map(|still| types::InputThumbnail {
+        thumbnail: local(&still.path),
+        width: still.width as i32,
+        height: still.height as i32,
+    });
+    if as_file {
+        return InputMessageContent::InputMessageDocument(types::InputMessageDocument {
+            document: local(&photo.original),
+            thumbnail,
+            // Or Telegram would turn videos and pictures back into media.
+            disable_content_type_detection: true,
+            caption,
+        });
+    }
+    if let Some(film) = &photo.film {
+        return InputMessageContent::InputMessageVideo(types::InputMessageVideo {
+            video: local(&photo.path),
+            thumbnail,
+            cover: None,
+            start_timestamp: 0,
+            added_sticker_file_ids: Vec::new(),
+            duration: film.seconds as i32,
+            width: photo.width as i32,
+            height: photo.height as i32,
+            supports_streaming: film.streams,
+            caption,
+            show_caption_above_media: false,
+            self_destruct_type: None,
+            has_spoiler: veil,
+        });
+    }
+    InputMessageContent::InputMessagePhoto(types::InputMessagePhoto {
+        photo: local(&photo.path),
+        thumbnail: None,
+        added_sticker_file_ids: Vec::new(),
+        width: photo.width as i32,
+        height: photo.height as i32,
+        caption,
+        show_caption_above_media: false,
+        self_destruct_type: None,
+        has_spoiler: veil,
+    })
+}
+
+/// Whether the picture may only be seen once, for a short time.
+pub fn vanishes(content: &MessageContent) -> bool {
+    match content {
+        MessageContent::MessagePhoto(m) => m.is_secret,
+        MessageContent::MessageVideo(m) => m.is_secret,
+        _ => false,
+    }
+}
+
+/// The picture of a message and the files to download for it at once.
+pub fn content_media(content: &MessageContent) -> Option<(Media, Vec<&types::File>)> {
+    let (mut media, files) = any_media(content)?;
+    media.veiled = match content {
+        MessageContent::MessagePhoto(m) => m.has_spoiler,
+        MessageContent::MessageVideo(m) => m.has_spoiler,
+        MessageContent::MessageAnimation(m) => m.has_spoiler,
+        _ => false,
+    };
+    if vanishes(content) {
+        // Only the blurred version is there until it is opened.
+        (media.file, media.thumb) = (0, 0);
+        if media.clip.is_some() {
+            media.full = 0;
+        }
+        media.label = format!("{} с таймером", media.label);
+        return Some((media, Vec::new()));
+    }
+    Some((media, files))
+}
+
+/// The picture over the words about a gift
+pub fn gift_media(sticker: Option<&types::Sticker>) -> Option<(Media, Vec<&types::File>)> {
+    let sticker = sticker?;
+    let mut media = sticker_items(std::slice::from_ref(sticker)).remove(0).media();
+    media.label.clear();
+    let still = media.motion.and_then(|_| still_thumbnail(sticker));
+    Some((media, still.into_iter().chain([&sticker.sticker]).collect()))
+}
+
+pub fn video_media(video: &types::Video) -> (Media, Vec<&types::File>) {
+    let still = video.thumbnail.as_ref().and_then(still_file);
+    // Videos of unknown size still need a place to click.
+    let (width, height) = match (video.width, video.height) {
+        (w, h) if w > 0 && h > 0 => (w as f32, h as f32),
+        _ => (320., 180.),
+    };
+    let media = Media {
+        kind: MediaKind::Video,
+        label: "Видео".into(),
+        file: still.map_or(0, |file| file.id),
+        full: still.map_or(0, |file| file.id),
+        thumb: still.map_or(0, |file| file.id),
+        motion: None,
+        clip: Some(Clip { file: video.video.id, seconds: video.duration }),
+        width,
+        height,
+        preview: blurred(&video.minithumbnail),
+        veiled: false,
+    };
+    (media, still.into_iter().collect())
+}
+
+pub fn any_media(content: &MessageContent) -> Option<(Media, Vec<&types::File>)> {
+    match content {
+        MessageContent::MessagePhoto(m) => {
+            let (media, file) = photo_media(&m.photo.sizes, &m.photo.minithumbnail)?;
+            Some((media, vec![file]))
+        }
+        MessageContent::MessageSticker(m) => {
+            let sticker = &m.sticker;
+            let media = sticker_items(std::slice::from_ref(sticker)).remove(0).media();
+            // Animated ones show their still picture until the first frame is ready.
+            let still = media.motion.and_then(|_| still_thumbnail(sticker));
+            Some((media, still.into_iter().chain([&sticker.sticker]).collect()))
+        }
+        MessageContent::MessageVideo(m) => Some(video_media(&m.video)),
+        MessageContent::MessageAnimation(m) => {
+            let still = m.animation.thumbnail.as_ref().and_then(still_file);
+            let film = Some(&m.animation.animation).filter(|file| is_light(file));
+            Some((gif_media(&m.animation), still.into_iter().chain(film).collect()))
+        }
+        MessageContent::MessageDice(m) => {
+            let state = m.final_state.as_ref().or(m.initial_state.as_ref())?;
+            let DiceStickers::Regular(dice) = state else { return None };
+            let sticker = &dice.sticker;
+            let mut media = sticker_items(std::slice::from_ref(sticker)).remove(0).media();
+            media.label = format!("{} {}", m.emoji, m.value);
+            let still = media.motion.and_then(|_| still_thumbnail(sticker));
+            Some((media, still.into_iter().chain([&sticker.sticker]).collect()))
+        }
+        MessageContent::MessageGift(m) => gift_media(Some(&m.gift.sticker)),
+        MessageContent::MessageUpgradedGift(m) => gift_media(Some(&m.gift.model.sticker)),
+        MessageContent::MessageGiftedPremium(m) => gift_media(m.sticker.as_ref()),
+        MessageContent::MessageGiftedStars(m) => gift_media(m.sticker.as_ref()),
+        MessageContent::MessagePremiumGiftCode(m) => gift_media(m.sticker.as_ref()),
+        MessageContent::MessageGame(m) => {
+            let (media, file) = photo_media(&m.game.photo.sizes, &m.game.photo.minithumbnail)?;
+            Some((media, vec![file]))
+        }
+        MessageContent::MessagePaidMedia(m) => {
+            let first = match m.media.first()? {
+                PaidMedia::Photo(first) => first,
+                PaidMedia::Video(first) => return Some(video_media(&first.video)),
+                // Until it is paid for there is only a blurred picture.
+                PaidMedia::Preview(first) => {
+                    let preview = blurred(&first.minithumbnail)?;
+                    let media = Media {
+                        kind: MediaKind::Photo,
+                        label: "Платная публикация".into(),
+                        file: 0,
+                        full: 0,
+                        thumb: 0,
+                        motion: None,
+                        clip: None,
+                        width: first.width.max(1) as f32,
+                        height: first.height.max(1) as f32,
+                        preview: Some(preview),
+                        veiled: false,
+                    };
+                    return Some((media, Vec::new()));
+                }
+                PaidMedia::Unsupported => return None,
+            };
+            let (media, file) = photo_media(&first.photo.sizes, &first.photo.minithumbnail)?;
+            Some((media, vec![file]))
+        }
+        MessageContent::MessageVideoNote(m) => {
+            let note = &m.video_note;
+            let still = note.thumbnail.as_ref().and_then(still_file);
+            let media = Media {
+                kind: MediaKind::Circle,
+                label: "Видеосообщение".into(),
+                file: still.map_or(0, |file| file.id),
+                full: still.map_or(0, |file| file.id),
+                thumb: still.map_or(0, |file| file.id),
+                motion: Some(note.video.id),
+                clip: Some(Clip { file: note.video.id, seconds: note.duration }),
+                width: note.length.max(1) as f32,
+                height: note.length.max(1) as f32,
+                preview: blurred(&note.minithumbnail),
+                veiled: false,
+            };
+            let film = Some(&note.video).filter(|file| is_light(file));
+            Some((media, still.into_iter().chain(film).collect()))
+        }
+        _ => None,
+    }
+}
+
+pub fn photo_media<'a>(
+    sizes: &'a [types::PhotoSize],
+    mini: &Option<types::Minithumbnail>,
+) -> Option<(Media, &'a types::File)> {
+    let side = |s: &types::PhotoSize| s.width.max(s.height);
+    let largest = sizes.iter().max_by_key(|s| side(s))?;
+    let at_least = |wanted: i32| {
+        sizes.iter().filter(|s| side(s) >= wanted).min_by_key(|s| side(s)).unwrap_or(largest)
+    };
+    // Enough for the 430px bubble on a scaled display without loading the original.
+    let size = at_least(800);
+    let media = Media {
+        kind: MediaKind::Photo,
+        label: "Фотография".into(),
+        file: size.photo.id,
+        full: largest.photo.id,
+        thumb: at_least(200).photo.id,
+        motion: None,
+        clip: None,
+        width: largest.width as f32,
+        height: largest.height as f32,
+        preview: blurred(mini),
+        veiled: false,
+    };
+    Some((media, &size.photo))
+}
+
+pub fn birthday(date: &types::Birthdate) -> String {
+    const MONTHS: [&str; 12] = [
+        "января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября",
+        "октября", "ноября", "декабря",
+    ];
+    let month = MONTHS.get((date.month - 1).max(0) as usize).copied().unwrap_or("");
+    match date.year {
+        0 => format!("{} {month}", date.day),
+        year => format!("{} {month} {year}", date.day),
+    }
+}
+
+pub fn section_filter(section: Section) -> SearchMessagesFilter {
+    match section {
+        Section::Photos => SearchMessagesFilter::Photo,
+        Section::Videos => SearchMessagesFilter::Video,
+        Section::Files => SearchMessagesFilter::Document,
+        Section::Links => SearchMessagesFilter::Url,
+        Section::Voices => SearchMessagesFilter::VoiceAndVideoNote,
+        Section::Music => SearchMessagesFilter::Audio,
+        Section::Gifs => SearchMessagesFilter::Animation,
+        Section::Groups | Section::Stories | Section::OldStories | Section::Tunes => {
+            SearchMessagesFilter::Empty
+        }
+    }
+}
+
+pub fn all_chats() -> Folder {
+    Folder { id: ALL, name: "Все чаты".into(), icon: folder_icon("All"), color: -1 }
+}
+
+pub fn still_file(thumbnail: &types::Thumbnail) -> Option<&types::File> {
+    matches!(
+        thumbnail.format,
+        ThumbnailFormat::Jpeg | ThumbnailFormat::Png | ThumbnailFormat::Webp
+    )
+    .then_some(&thumbnail.file)
+}
+
+pub fn total_size(file: &types::File) -> i64 {
+    file.size.max(file.expected_size)
+}
+
+/// Small enough to be downloaded without asking.
+pub fn is_light(file: &types::File) -> bool {
+    total_size(file) <= 10 << 20
+}
+
+/// A voice message or file, and what to download at once.
+pub fn content_card(content: &MessageContent) -> Option<(Card, Option<&types::File>)> {
+    let document = |name: String, file: &types::File| {
+        let name = if name.is_empty() { "Файл".into() } else { name };
+        Card { file: file.id, size: total_size(file), kind: CardKind::Document { name } }
+    };
+    match content {
+        MessageContent::MessageVoiceNote(m) => {
+            let note = &m.voice_note;
+            let shape = BASE64_STANDARD.decode(&note.waveform).unwrap_or_default();
+            let kind = CardKind::Voice {
+                seconds: note.duration,
+                shape: crate::media::voice::waveform(&shape),
+                heard: m.is_listened,
+            };
+            let card = Card { file: note.voice.id, size: total_size(&note.voice), kind };
+            Some((card, Some(&note.voice).filter(|file| is_light(file))))
+        }
+        // Music that was sent as a file
+        MessageContent::MessageDocument(m) if m.document.mime_type.starts_with("audio/") => {
+            let file = &m.document.document;
+            let name = m.document.file_name.clone();
+            let kind = CardKind::Song { name, seconds: 0, cover: None };
+            Some((Card { file: file.id, size: total_size(file), kind }, None))
+        }
+        MessageContent::MessageDocument(m) => {
+            Some((document(m.document.file_name.clone(), &m.document.document), None))
+        }
+        MessageContent::MessageAudio(m) => Some(song(&m.audio)),
+        _ => None,
+    }
+}
+
+pub fn song(audio: &types::Audio) -> (Card, Option<&types::File>) {
+    let name = match (audio.performer.as_str(), audio.title.as_str()) {
+        (_, "") => audio.file_name.clone(),
+        ("", title) => title.into(),
+        (performer, title) => format!("{performer} – {title}"),
+    };
+    let name = if name.is_empty() { "Аудиозапись".into() } else { name };
+    let cover = audio.album_cover_thumbnail.as_ref().and_then(still_file);
+    let kind = CardKind::Song { name, seconds: audio.duration, cover: cover.map(|file| file.id) };
+    (Card { file: audio.audio.id, size: total_size(&audio.audio), kind }, cover)
+}
+
+/// The text shown in the bubble: the caption when the picture or file itself is shown.
+pub fn bubble_text(content: &MessageContent, has_media: bool) -> String {
+    match content {
+        MessageContent::MessagePhoto(m) if has_media => m.caption.text.clone(),
+        MessageContent::MessageVideo(m) if has_media => m.caption.text.clone(),
+        MessageContent::MessageAnimation(m) if has_media => m.caption.text.clone(),
+        MessageContent::MessageVoiceNote(m) if has_media => m.caption.text.clone(),
+        MessageContent::MessageDocument(m) if has_media => m.caption.text.clone(),
+        MessageContent::MessageAudio(m) if has_media => m.caption.text.clone(),
+        MessageContent::MessageVideoNote(_) if has_media => String::new(),
+        MessageContent::MessageSticker(_) if has_media => String::new(),
+        MessageContent::MessageDice(_) if has_media => String::new(),
+        MessageContent::MessagePaidMedia(m) if has_media => m.caption.text.clone(),
+        _ => content_text(content),
+    }
+}
+
+pub fn content_text(content: &MessageContent) -> String {
+    let captioned = |label: &str, caption: &types::FormattedText| {
+        if caption.text.is_empty() { label.to_string() } else { format!("{label}, {}", caption.text) }
+    };
+    match content {
+        MessageContent::MessageText(m) => m.text.text.clone(),
+        MessageContent::MessageAnimatedEmoji(m) => m.emoji.clone(),
+        MessageContent::MessageSticker(m) => format!("{} Стикер", m.sticker.emoji),
+        MessageContent::MessagePhoto(m) => captioned("Фотография", &m.caption),
+        MessageContent::MessageVideo(m) => captioned("Видео", &m.caption),
+        MessageContent::MessageAnimation(m) => captioned("GIF", &m.caption),
+        MessageContent::MessageVoiceNote(m) => captioned("Голосовое сообщение", &m.caption),
+        MessageContent::MessageDocument(m) => captioned(&m.document.file_name, &m.caption),
+        MessageContent::MessageAudio(m) => captioned("Аудиозапись", &m.caption),
+        MessageContent::MessageVideoNote(_) => "Видеосообщение".into(),
+        MessageContent::MessagePoll(m) => format!("📊 {}", m.poll.question.text),
+        MessageContent::MessageLocation(m) if m.live_period > 0 => "Трансляция геопозиции".into(),
+        MessageContent::MessageLocation(_) => "Геопозиция".into(),
+        MessageContent::MessageVenue(m) => m.venue.title.clone(),
+        MessageContent::MessageContact(_) => "Контакт".into(),
+        MessageContent::MessageExpiredPhoto => "Фотография исчезла".into(),
+        MessageContent::MessageExpiredVideo => "Видео исчезло".into(),
+        MessageContent::MessageExpiredVideoNote => "Видеосообщение исчезло".into(),
+        MessageContent::MessageExpiredVoiceNote => "Голосовое сообщение исчезло".into(),
+        MessageContent::MessageChatSetMessageAutoDeleteTime(m) => match m.message_auto_delete_time {
+            0 => "Таймер удаления сообщений выключен".into(),
+            time => format!("Таймер удаления сообщений: {}", crate::chats::secret::timer_name(time)),
+        },
+        MessageContent::MessageGroupCall(_) => "Групповой звонок".into(),
+        MessageContent::MessageCall(m) => {
+            if m.is_video { "Видеозвонок".into() } else { "Звонок".into() }
+        }
+        MessageContent::MessageVideoChatScheduled(m) => {
+            format!("Видеочат запланирован. {}", crate::calls::group_call::begins(m.start_date as i64))
+        }
+        MessageContent::MessageVideoChatStarted(_) => "Начался видеочат".into(),
+        MessageContent::MessageVideoChatEnded(m) => {
+            format!("Видеочат завершён, {}", crate::telegram::model::duration(m.duration))
+        }
+        MessageContent::MessageInviteVideoChatParticipants(_) => "Приглашение в видеочат".into(),
+        MessageContent::MessageInvoice(m) => {
+            let about = &m.product_info.description.text;
+            let paid = if m.receipt_message_id != 0 { "Оплачено: " } else { "" };
+            let price = crate::bots::pay::price(m.total_amount, &m.currency);
+            [m.product_info.title.as_str(), about, &format!("{paid}{price}")]
+                .into_iter()
+                .filter(|line| !line.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+        MessageContent::MessagePaymentSuccessful(m) => {
+            format!("Оплата прошла: {}", crate::bots::pay::price(m.total_amount, &m.currency))
+        }
+        MessageContent::MessageWebAppDataSent(m) => {
+            format!("Данные из «{}» переданы боту", m.button_text)
+        }
+        _ => crate::telegram::events::words(content)
+            .unwrap_or_else(|| "Это сообщение пока не поддерживается".into()),
+    }
+}
+
+/// The text or caption of a message that has one to be edited.
+pub fn editable(content: &MessageContent) -> Option<types::FormattedText> {
+    match content {
+        MessageContent::MessageText(m) => Some(m.text.clone()),
+        MessageContent::MessageAnimatedEmoji(m) => {
+            Some(types::FormattedText { text: m.emoji.clone(), entities: Vec::new() })
+        }
+        MessageContent::MessagePhoto(m) => Some(m.caption.clone()),
+        MessageContent::MessageVideo(m) => Some(m.caption.clone()),
+        MessageContent::MessageAnimation(m) => Some(m.caption.clone()),
+        MessageContent::MessageVoiceNote(m) => Some(m.caption.clone()),
+        MessageContent::MessageDocument(m) => Some(m.caption.clone()),
+        MessageContent::MessageAudio(m) => Some(m.caption.clone()),
+        _ => None,
+    }
+}
+
+/// Puts the content of a message in place.
+pub fn fill(message: &mut Message, content: &MessageContent) {
+    message.media = content_media(content).map(|(media, _)| media);
+    message.vanishes = vanishes(content);
+    message.lively = lively(content).map(|(media, _)| media);
+    message.card = content_card(content).map(|(card, _)| card);
+    message.text = bubble_text(content, message.media.is_some() || message.card.is_some());
+    message.entities = editable(content)
+        .filter(|text| text.text == message.text)
+        .map(|text| requests::entities(&text))
+        .unwrap_or_default();
+    if let MessageContent::MessageCall(m) = content {
+        let kind = crate::calls::call::note(m, message.out);
+        message.card = Some(Card { file: 0, size: 0, kind });
+        message.text.clear();
+    }
+    if let MessageContent::MessageGroupCall(m) = content {
+        message.card = Some(Card { file: 0, size: 0, kind: crate::calls::call::group_note(m) });
+        message.text.clear();
+    }
+    if let Some(card) = crate::messages::places::card(content) {
+        message.card = Some(card);
+        message.text.clear();
+    }
+    message.page = crate::messages::previews::page(content).map(|(page, _)| page);
+    message.poll = None;
+    message.story = None;
+    if let MessageContent::MessageStory(m) = content {
+        message.story = Some((m.story_poster_chat_id, m.story_id));
+    }
+    message.tasks = None;
+    if let MessageContent::MessageChecklist(m) = content {
+        message.tasks = Some(crate::messages::tasks::Tasks::new(&m.list));
+        message.text.clear();
+    }
+    if let MessageContent::MessagePoll(m) = content {
+        message.poll = Some(requests::poll(&m.poll));
+        message.text.clear();
+    }
+}
+
+pub fn convert(m: &types::Message, chats: &[Chat], people: &HashMap<i64, Person>) -> Message {
+    {
+        let (sender_id, sender) = match &m.sender_id {
+            MessageSender::User(u) => {
+                (u.user_id, people.get(&u.user_id).map(|u| u.name.clone()))
+            }
+            MessageSender::Chat(s) => (
+                s.chat_id,
+                chats.iter().find(|chat| chat.id == s.chat_id).map(|chat| chat.title.clone()),
+            ),
+        };
+        let reply = match &m.reply_to {
+            Some(MessageReplyTo::Message(r)) => {
+                let original = chats
+                    .iter()
+                    .find(|chat| chat.id == m.chat_id && chat.id == r.chat_id)
+                    .and_then(|chat| chat.messages.iter().find(|o| o.id == r.message_id));
+                let quote = r
+                    .quote
+                    .as_ref()
+                    .map(|q| q.text.text.clone())
+                    .or_else(|| r.content.as_ref().map(content_text));
+                let mut reply = original.map_or_else(
+                    || Reply {
+                        message_id: r.message_id,
+                        author_id: r.chat_id,
+                        author: "Ответ".into(),
+                        text: "Загрузка...".into(),
+                        custom: Vec::new(),
+                        // Messages of other chats come with their content instead.
+                        loaded: r.chat_id != m.chat_id,
+                    },
+                    Message::as_reply,
+                );
+                if let Some(quote) = quote {
+                    reply.text = quote.replace('\n', " ");
+                    let quoted = r.quote.as_ref().map(|q| requests::entities(&q.text));
+                    reply.custom = crate::telegram::model::marks(&quoted.unwrap_or_default());
+                }
+                Some(reply)
+            }
+            _ => None,
+        };
+        let mut message = Message {
+            id: m.id,
+            out: m.is_outgoing,
+            sender_id,
+            sender: sender.unwrap_or_default(),
+            date: m.date as i64,
+            edited: m.edit_date != 0,
+            pinned: m.is_pinned,
+            origin: m.forward_info.as_ref().map(|info| {
+                crate::messages::forward::origin(info, |id| {
+                    let chat = || chats.iter().find(|chat| chat.id == id);
+                    people
+                        .get(&id)
+                        .map(|person| person.name.clone())
+                        .or_else(|| chat().map(|chat| chat.title.clone()))
+                })
+            }),
+            reply,
+            buttons: requests::buttons(&m.reply_markup),
+            reactions: requests::reactions(&m.interaction_info),
+            comments: requests::comments(&m.interaction_info).filter(|_| m.is_channel_post),
+            thread: requests::thread_of(&m.topic_id),
+            album: m.media_album_id,
+            effect: m.effect_id,
+            way: match &m.sending_state {
+                None => crate::telegram::model::Way::Sent,
+                Some(tdlib_rs::enums::MessageSendingState::Pending(_)) => crate::telegram::model::Way::Sending,
+                Some(tdlib_rs::enums::MessageSendingState::Failed(_)) => crate::telegram::model::Way::Failed,
+            },
+            via: people
+                .get(&m.via_bot_user_id)
+                .map(|bot| bot.username.clone())
+                .unwrap_or_default(),
+            ..Message::default()
+        };
+        fill(&mut message, &m.content);
+        let known = |id: i64| {
+            let chat = || chats.iter().find(|chat| chat.id == id);
+            people
+                .get(&id)
+                .map(|person| person.name.clone())
+                .or_else(|| chat().map(|chat| chat.title.clone()))
+        };
+        let said = |id: i64| {
+            let chat = chats.iter().find(|chat| chat.id == m.chat_id)?;
+            chat.messages.iter().find(|message| message.id == id).map(Message::preview)
+        };
+        let scene = crate::telegram::events::Scene {
+            name: &message.sender,
+            id: sender_id,
+            out: m.is_outgoing && !m.is_channel_post,
+            channel: m.is_channel_post,
+            names: &known,
+            said: &said,
+        };
+        if let Some((text, target)) = crate::telegram::events::line(&m.content, &scene) {
+            (message.text, message.service) = (text, Some(target));
+            message.entities.clear();
+        } else if crate::telegram::events::is_quiet(&m.content) {
+            message.service = Some(0);
+        }
+        message.sums = !m.summary_language_code.is_empty();
+        if m.is_channel_post && message.service.is_none() {
+            message.views = m.interaction_info.as_ref().map_or(0, |info| info.view_count);
+            message.signature = m.author_signature.clone();
+            message.fact = m.fact_check.as_ref().and_then(crate::messages::hush::fact);
+        }
+        if let MessageContent::MessageInvoice(invoice) = &m.content {
+            message.entities.push(crate::messages::rich::Entity {
+                range: 0..invoice.product_info.title.len(),
+                kind: crate::messages::rich::Kind::Bold,
+            });
+            if invoice.receipt_message_id == 0 && message.buttons.is_empty() {
+                let price = crate::bots::pay::price(invoice.total_amount, &invoice.currency);
+                message.buttons.push(vec![crate::telegram::model::Button {
+                    text: format!("Заплатить {price}"),
+                    look: crate::telegram::model::ButtonLook::Usual,
+                    press: crate::telegram::model::Press::Buy,
+                }]);
+            }
+        }
+        let giveaway = matches!(
+            m.content,
+            MessageContent::MessageGiveaway(_) | MessageContent::MessageGiveawayWinners(_)
+        );
+        if giveaway && message.buttons.is_empty() {
+            message.buttons.push(vec![crate::telegram::model::Button {
+                text: "Участвую ли я?".into(),
+                look: crate::telegram::model::ButtonLook::Usual,
+                press: crate::telegram::model::Press::Giveaway,
+            }]);
+        }
+        message
+    }
+}
+
+/// `usual` is what the user has chosen for all chats of this kind.
+pub fn is_muted(settings: &types::ChatNotificationSettings, usual: bool) -> bool {
+    if settings.use_default_mute_for { usual } else { settings.mute_for > 0 }
+}
+
+pub fn list_of(folder: i32) -> ChatList {
+    match folder {
+        ALL => ChatList::Main,
+        ARCHIVE => ChatList::Archive,
+        id => ChatList::Folder(types::ChatListFolder { chat_folder_id: id }),
+    }
+}
+
+pub fn apply_position(chat: &mut Chat, position: &types::ChatPosition) {
+    let folder = match &position.list {
+        ChatList::Main => ALL,
+        ChatList::Archive => ARCHIVE,
+        ChatList::Folder(folder) => folder.chat_folder_id,
+    };
+    chat.place(folder, position.order, position.is_pinned);
+}
+
+pub fn members(count: i32, channel: bool) -> String {
+    let forms = if channel {
+        ["подписчик", "подписчика", "подписчиков"]
+    } else {
+        ["участник", "участника", "участников"]
+    };
+    match count {
+        0 => if channel { "канал" } else { "группа" }.into(),
+        n => format!("{n} {}", plural(n, forms)),
+    }
+}

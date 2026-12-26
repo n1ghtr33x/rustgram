@@ -1,0 +1,5 @@
+# Скопируйте этот файл под именем config.toml и впишите свои значения
+# с https://my.telegram.org (раздел API development tools).
+# Никому не показывайте config.toml и папку tdlib-data: в них доступ к аккаунту.
+api_id = 0
+api_hash = ""

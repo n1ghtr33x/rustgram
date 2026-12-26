@@ -1,0 +1,1081 @@
+//! Small boxes over the window: confirmations, a new contact, a QR code.
+
+use crate::{
+    messages::batch,
+    kit::emoji,
+    chats::folders::Page,
+    messages::forward::Parcel,
+    kit::icons::icon,
+    kit::input::{InputEvent, TextInput},
+    calls::link_call::Step,
+    app::login::qr,
+    telegram::model::{ChatKind, plural},
+    kit::theme::c,
+    chats::secret::Ask,
+    ui::Rustgram,
+};
+use gpui::{
+    AnimationExt,
+    Context, Div, Entity, Focusable, FontWeight, KeyDownEvent, MouseButton, Stateful, Window, div,
+    prelude::*, px,
+};
+
+#[derive(Clone)]
+pub enum Dialog {
+    Delete {
+        chat: i64,
+        messages: Vec<i64>,
+        /// Delete for everyone, and whether that can be chosen
+        revoke: bool,
+        choice: bool,
+    },
+    Block { user: i64 },
+    /// Deleting the messages of a chat, and with `remove` the chat itself
+    Erase { chat: i64, remove: bool, revoke: bool, choice: bool },
+    Leave { chat: i64 },
+    Boosts(crate::groups::boosts::Boosts),
+    Calls(crate::calls::call_log::Log),
+    Color,
+    /// Channels that can stand in the profile, once they are known
+    OwnChannel(Option<Vec<i64>>),
+    Speech(crate::media::speech::Speech),
+    /// Choosing people or a chat for a bot
+    Hand(crate::bots::asks::Hand),
+    /// Whether the user takes part
+    Giveaway(String),
+    /// Choosing the emoji after the user's name; nothing while they load
+    Status(Option<Vec<i64>>),
+    /// Saving a chat to the disk
+    Export { chat: i64 },
+    /// Beginning the call of a group, or ending it for everybody
+    StartRoom { chat: i64 },
+    EndRoom { chat: i64, room: i32 },
+    LinkCall(Step),
+    Contact { user: i64, first: Entity<TextInput>, last: Entity<TextInput>, share: bool },
+    RemoveContact { user: i64 },
+    /// Making a link of a part of a text field
+    Link {
+        field: Entity<TextInput>,
+        part: std::ops::Range<usize>,
+        text: Entity<TextInput>,
+        url: Entity<TextInput>,
+    },
+    /// The language of a block of code
+    Code {
+        field: Entity<TextInput>,
+        part: std::ops::Range<usize>,
+        language: Entity<TextInput>,
+    },
+    /// Choosing the chats to forward messages to
+    Forward { parcel: Parcel, find: Entity<TextInput>, to: Vec<i64> },
+    /// `more` tells the members of a group, or pins for the other person too.
+    Pin { chat: i64, message: i64, more: bool },
+    Unpin { chat: i64, message: i64 },
+    /// When to send a message
+    When(crate::messages::later::When),
+    /// Messages that wait for their time
+    Later { chat: i64 },
+    /// Who has read a message, and when
+    Seen { people: Vec<(i64, i64)> },
+    /// Who has joined through a link, and when
+    Came { people: Vec<(i64, i64)> },
+    /// Whose messages to look for in the open chat
+    Sender { people: Vec<(i64, String)> },
+    /// The calendar for going to a day: the month shown and the day marked
+    /// With `pick` days are chosen for deleting: none, one, or the first and last
+    Dates { year: i64, month: u32, day: i64, pick: Option<Vec<i64>> },
+    Poll(crate::messages::polls::Making),
+    /// A group or channel
+    Manage(crate::groups::manage::Manage),
+    Sure(crate::groups::manage::Sure),
+    Secret(crate::chats::secret::Ask),
+    StopPoll { chat: i64, message: i64 },
+    /// For how long a chat or topic stays quiet
+    Mute { chat: i64, topic: Option<i32> },
+    /// Choosing the chat to send a contact to
+    Pick { user: i64 },
+    /// A text from a link, and the chat for it is to be chosen
+    SendText(crate::telegram::written::Written),
+    Share { user: i64, to: i64 },
+    Qr(String),
+    /// Whether to open an address in the browser
+    Open(String),
+    /// What a bot wants to say
+    Alert(String),
+    /// Whether to send the user's phone number
+    Phone { bot: i64 },
+    Folder(crate::chats::folders::Editing),
+    DeleteFolder { id: i32 },
+    /// A story that is about to be published
+    Story(crate::stories::post::Post),
+    DeleteStory { id: i32 },
+    /// Pictures that become stickers
+    NewStickers(crate::stickers::sticker_maker::Maker),
+    /// A new task for a checklist
+    Task { chat: i64, message: i64, field: Entity<TextInput> },
+    /// Who may see a story of the user
+    Audience { id: i32, now: tdlib_rs::enums::StoryPrivacySettings },
+    Translation(crate::messages::translate::Translation),
+    /// Who voted or reacted
+    Crowd(crate::messages::about::Crowd),
+    Report(crate::messages::about::Report),
+    Proxies(crate::settings::proxies::Proxies),
+    Contacts(crate::people::contacts::Contacts),
+    /// The parts of «Избранное»
+    Saved,
+    Tune(crate::settings::tunes::Whose),
+    /// Recent actions in a group
+    Journal(crate::groups::journal::Journal),
+    /// Numbers and charts about a channel or a post
+    Stats(crate::groups::stats::Stats),
+    /// Links of a folder, and somebody else's folder
+    FolderLinks(crate::chats::folder_links::Links),
+    FolderInvite(crate::chats::folder_links::Invite),
+    Birthday { date: Entity<TextInput> },
+    /// The caption of a published story, and whether it had no formatting
+    Caption { id: i32, field: Entity<TextInput>, old: String, plain: bool },
+    /// In whose name to write
+    Speaker { chat: i64 },
+    /// After how long something ends by itself
+    Idle(crate::settings::window::Idle),
+    /// Who has written to a channel of the user
+    Talks { chat: i64 },
+    Rate(crate::messages::taps::Rating),
+    Login(crate::messages::quick::Login),
+    /// The reaction of a double click
+    Quick,
+    /// The picture of a contact
+    Face { user: i64 },
+    /// The usernames of the user
+    Names,
+    OfferBirthday { user: i64, date: Entity<TextInput> },
+    /// A new title for a sticker set of the user
+    SetName { name: String, field: Entity<TextInput> },
+    /// The name of a story album, zero for a new one that gets `story`
+    Album { id: i32, story: Option<i32>, field: Entity<TextInput> },
+    /// The theme of a chat
+    Look { chat: i64 },
+    /// Telegram has something to say
+    Notice(String),
+    Terms { id: String, text: String },
+    /// Signing out of a site, or of all with zero
+    LeaveSite { id: i64, name: String },
+    /// Whether to connect through the proxy of a link
+    UseProxy(tdlib_rs::types::Proxy),
+    /// The set of a sticker
+    Stickers(crate::people::strangers::Set),
+    /// The microphone and the speakers
+    Devices,
+    ShowScreen,
+    /// Ending a session, or all others
+    EndSession { id: Option<i64> },
+    LogOut,
+    ClearStorage,
+    /// Bringing back the usual notifications everywhere
+    ResetNotifications,
+    /// Changing the picture, the phone number or the password
+    Form(crate::settings::account::Form),
+    /// Exceptions of a privacy setting
+    Except(crate::settings::account::Except),
+    /// Whether to open a mini app
+    App(crate::bots::webapp::Launch),
+    Pay(Box<crate::bots::pay::Bill>),
+    /// Choosing the folder to put a chat into
+    ToFolder { chat: i64 },
+    /// Whether to accept an invitation
+    Join { link: String, title: String, members: i32, request: bool },
+}
+
+/// defaultBoxButton
+fn button(id: &'static str, label: &'static str, color: &str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .relative()
+        .h(px(36.))
+        .px(px(14.))
+        .rounded(px(6.))
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(c(color))
+        .hover(|s| s.bg(c("lightButtonBgOver")))
+        .child(crate::kit::anim::ripple("ripple", None))
+        .child(label)
+}
+
+pub fn checkbox(id: &'static str, label: String, checked: bool, scale: f32) -> Stateful<Div> {
+    let (bg, border) = if checked {
+        (c("windowBgActive"), c("windowBgActive"))
+    } else {
+        (c("boxBg"), c("checkboxFg"))
+    };
+    div()
+        .id(id)
+        .mt(px(16.))
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .cursor_pointer()
+        .child(
+            div()
+                .flex_none()
+                .size(px(18.))
+                .rounded(px(4.))
+                .border_2()
+                .border_color(border)
+                .bg(bg)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .child(icon("history_sent", c("historyFileThumbIconFg"), scale))
+                        .with_spring("mark", crate::kit::anim::spring(checked), |el, p| {
+                            el.opacity(p.0.clamp(0., 1.))
+                        }),
+                ),
+        )
+        .child(div().min_w_0().child(emoji::text(&label)))
+}
+
+impl Rustgram {
+    pub fn ask(&mut self, dialog: Dialog, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.profile_menu = None;
+        self.chat_menu = None;
+        self.folder_menu = None;
+        match &dialog {
+            Dialog::Link { text, url, .. } => {
+                let empty = text.read(cx).text().is_empty();
+                window.focus(&if empty { text } else { url }.focus_handle(cx), cx)
+            }
+            Dialog::Birthday { date } | Dialog::OfferBirthday { date, .. } => window.focus(&date.focus_handle(cx), cx),
+            Dialog::Caption { field, .. }
+            | Dialog::Task { field, .. }
+            | Dialog::Album { field, .. }
+            | Dialog::SetName { field, .. } => window.focus(&field.focus_handle(cx), cx),
+            Dialog::Code { language, .. } => window.focus(&language.focus_handle(cx), cx),
+            Dialog::Contact { first, .. } => window.focus(&first.focus_handle(cx), cx),
+            Dialog::NewStickers(maker) => window.focus(&maker.title.focus_handle(cx), cx),
+            Dialog::Story(post) => window.focus(&post.caption.focus_handle(cx), cx),
+            Dialog::Manage(manage) => window.focus(&manage.first.focus_handle(cx), cx),
+            Dialog::When(when) => window.focus(&when.time.focus_handle(cx), cx),
+            Dialog::Poll(making) => window.focus(&making.question.focus_handle(cx), cx),
+            Dialog::Folder(editing) => window.focus(&editing.name.focus_handle(cx), cx),
+            Dialog::Except(except) => window.focus(&except.find.focus_handle(cx), cx),
+            Dialog::Form(form) => match form.fields.first() {
+                Some(field) => window.focus(&field.focus_handle(cx), cx),
+                None => window.focus(&self.dialog_focus, cx),
+            },
+            Dialog::LinkCall(Step::Invite { find, .. }) => window.focus(&find.focus_handle(cx), cx),
+            Dialog::Forward { find, .. } => window.focus(&find.focus_handle(cx), cx),
+            Dialog::Hand(hand) => window.focus(&hand.find.focus_handle(cx), cx),
+            // Otherwise Enter would send what is in the composer.
+            _ => window.focus(&self.dialog_focus, cx),
+        }
+        self.dialog = Some(dialog);
+        cx.notify();
+    }
+
+    /// A field of a box. Enter in it presses the main button.
+    pub fn box_field(
+        &self,
+        hint: &'static str,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<TextInput> {
+        let field =
+            cx.new(|cx| TextInput::new(hint, cx));
+        field.update(cx, |field, cx| field.set(text, cx));
+        cx.subscribe_in(&field, window, |this, _, event, window, cx| {
+            if matches!(event, InputEvent::Submitted) {
+                this.confirm(window, cx);
+            }
+        })
+        .detach();
+        field
+    }
+
+    pub fn ask_contact(&mut self, user: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let person = self.people.get(&user).cloned().unwrap_or_default();
+        let first = self.box_field("Имя", &person.first, window, cx);
+        let last = self.box_field("Фамилия", &person.last, window, cx);
+        self.ask(Dialog::Contact { user, first, last, share: false }, window, cx);
+    }
+
+    pub fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dialog = None;
+        self.cancel_pending();
+        if self.settings.is_some() {
+            window.focus(&self.root_focus, cx);
+        } else {
+            let field = if self.photos.is_empty() { &self.composer } else { &self.caption };
+            window.focus(&field.focus_handle(cx), cx);
+        }
+        cx.notify();
+    }
+
+    /// The main button of the open box was pressed.
+    fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match &self.dialog {
+            None
+            | Some(Dialog::Pick { .. } | Dialog::SendText(_) | Dialog::ToFolder { .. }) => return,
+            Some(Dialog::Forward { to, .. } | Dialog::LinkCall(Step::Invite { to, .. }))
+                if to.is_empty() => return,
+            Some(Dialog::Later { .. } | Dialog::Mute { .. }) => return,
+            Some(Dialog::Seen { .. } | Dialog::Came { .. } | Dialog::Dates { .. } | Dialog::Sender { .. }) => return,
+            Some(Dialog::Secret(Ask::Timer { .. } | Ask::Key { .. })) => return,
+            Some(Dialog::When(_)) => {
+                self.use_time(window, cx);
+                return;
+            }
+            Some(Dialog::Manage(_)) => {
+                self.submit_manage(window, cx);
+                return;
+            }
+            Some(Dialog::Poll(_)) => {
+                self.send_poll(window, cx);
+                return;
+            }
+            Some(Dialog::Folder(_)) => {
+                self.save_folder(window, cx);
+                return;
+            }
+            Some(Dialog::Contact { first, .. }) if first.read(cx).text().trim().is_empty() => {
+                self.notify_user("Введите имя".into(), cx);
+                return;
+            }
+            Some(Dialog::Link { .. }) => {
+                self.put_link(window, cx);
+                return;
+            }
+            Some(Dialog::Form(_)) => {
+                self.submit_form(window, cx);
+                return;
+            }
+            Some(Dialog::Giveaway(_) | Dialog::Status(_) | Dialog::Calls(_)) => return,
+            Some(Dialog::Color | Dialog::OwnChannel(_)) => return,
+            Some(Dialog::Task { field, .. } | Dialog::SetName { field, .. } | Dialog::Album { field, .. })
+                if field.read(cx).text().trim().is_empty() =>
+            {
+                return;
+            }
+            Some(Dialog::Rate(rating)) if rating.stars == 0 => return,
+            Some(Dialog::Hand(hand)) if hand.to.is_empty() => return,
+            Some(Dialog::Boosts(boosts)) => {
+                let chat = boosts.chat;
+                self.boost(chat, cx);
+                return;
+            }
+            Some(Dialog::Export { chat }) => {
+                let chat = *chat;
+                self.submit_export(chat, cx);
+                return;
+            }
+            Some(Dialog::Proxies(_)) => {
+                self.submit_proxy(window, cx);
+                return;
+            }
+            Some(Dialog::Contacts(_)) => {
+                self.submit_contacts(window, cx);
+                return;
+            }
+            Some(Dialog::Idle(_) | Dialog::Speaker { .. } | Dialog::Audience { .. }) => return,
+            Some(Dialog::FolderLinks(_)) => {
+                self.make_folder_link(cx);
+                return;
+            }
+            Some(Dialog::OfferBirthday { .. }) => {
+                self.offer_birthday(window, cx);
+                return;
+            }
+            Some(Dialog::Birthday { .. }) => {
+                self.save_birthday(window, cx);
+                return;
+            }
+            Some(Dialog::Journal(_)) => {
+                self.load_journal(cx);
+                return;
+            }
+            Some(Dialog::NewStickers(_)) => {
+                self.submit_stickers(window, cx);
+                return;
+            }
+            Some(Dialog::Report(_)) => {
+                self.submit_report(window, cx);
+                return;
+            }
+            Some(Dialog::Code { .. }) => {
+                self.put_code(window, cx);
+                return;
+            }
+            _ => {}
+        }
+        let Some(dialog) = self.dialog.take() else { return };
+        let pending = self.web_pending.take();
+        self.close_dialog(window, cx);
+        match dialog {
+            Dialog::Delete { chat, messages, revoke, .. } => {
+                self.delete_messages(chat, messages, revoke, cx)
+            }
+            Dialog::Block { user } => self.set_blocked(user, true, cx),
+            Dialog::Erase { chat, remove, revoke, .. } => {
+                self.erase_chat(chat, remove, revoke, cx)
+            }
+            Dialog::Leave { chat } => self.quit_chat(chat, cx),
+            Dialog::StartRoom { chat } => self.start_room(chat, cx),
+            Dialog::EndRoom { room, .. } => self.end_room(room, cx),
+            Dialog::LinkCall(step) => self.do_link_call(step, cx),
+            Dialog::Contact { user, first, last, share } => {
+                let first = first.read(cx).text().trim().to_string();
+                let last = last.read(cx).text().trim().to_string();
+                self.add_contact(user, first, last, share, cx);
+            }
+            Dialog::RemoveContact { user } => self.remove_contact(user, cx),
+            Dialog::Share { user, to } => self.share_contact(user, to, cx),
+            Dialog::Open(url) => self.open_address(&url, cx),
+            Dialog::Phone { bot } => {
+                self.share_contact(self.me, bot, cx);
+                if pending.is_some() {
+                    self.answer_app("phone_requested", serde_json::json!({ "status": "sent" }));
+                }
+            }
+            Dialog::App(launch) => self.start_app(launch, window, cx),
+            Dialog::Pay(bill) => self.pay(*bill, window, cx),
+            Dialog::Join { link, .. } => self.join_by_link(link, window, cx),
+            Dialog::Forward { parcel, to, .. } => self.forward(parcel, to, cx),
+            Dialog::Hand(hand) => self.hand_over(hand, cx),
+            Dialog::Pin { chat, message, more } => self.pin(chat, message, more, cx),
+            Dialog::Unpin { chat, message } => self.unpin(chat, message, cx),
+            Dialog::DeleteFolder { id } => self.delete_folder(id, cx),
+            Dialog::Story(post) => self.publish_story(post, cx),
+            Dialog::DeleteStory { id } => self.delete_story(id, cx),
+            Dialog::Caption { id, field, old, .. } => {
+                let new = field.read(cx).text().trim().to_string();
+                if new != old {
+                    self.save_caption(id, new, cx);
+                }
+            }
+            Dialog::Task { chat, message, field } => {
+                let text = field.read(cx).text().trim().to_string();
+                self.add_task(chat, message, text, cx);
+            }
+            Dialog::Stickers(set) => self.keep_set(set, cx),
+            Dialog::Rate(rating) => self.send_rating(rating, cx),
+            Dialog::Album { id, story, field } => {
+                let name = field.read(cx).text().trim().to_string();
+                self.save_album(id, story, name, cx);
+            }
+            Dialog::SetName { name, field } => {
+                let title = field.read(cx).text().trim().to_string();
+                self.rename_set(name, title, cx);
+            }
+            Dialog::Translation(translation) => {
+                if let Some(Ok(text)) = translation.result {
+                    self.copy_text(text, cx);
+                }
+            }
+            Dialog::Link { .. } | Dialog::Code { .. } | Dialog::Folder(_) | Dialog::ToFolder { .. } => {}
+            Dialog::Pick { .. } | Dialog::SendText(_) | Dialog::Qr(_) | Dialog::Alert(_) | Dialog::Notice(_) | Dialog::Look { .. } | Dialog::Talks { .. } => {}
+            Dialog::Quick | Dialog::Face { .. } => {}
+            Dialog::Names | Dialog::OfferBirthday { .. } => {}
+            Dialog::Login(login) => self.do_login(login, cx),
+            Dialog::Crowd(_) | Dialog::Report(_) | Dialog::Proxies(_) => {}
+            Dialog::UseProxy(proxy) => self.use_proxy(proxy, cx),
+            Dialog::Contacts(_) | Dialog::Idle(_) | Dialog::Audience { .. } => {}
+            Dialog::Saved | Dialog::Tune(_) => {}
+            Dialog::Journal(_) | Dialog::Speaker { .. } => {}
+            Dialog::Stats(stats) => self.leave_stats(&stats, window, cx),
+            Dialog::FolderLinks(_) | Dialog::Birthday { .. } => {}
+            Dialog::FolderInvite(invite) => self.accept_folder(invite, cx),
+            Dialog::LeaveSite { id, .. } => self.leave_site(id, cx),
+            Dialog::Terms { id, .. } => self.accept_terms(id, cx),
+            Dialog::Devices | Dialog::ShowScreen | Dialog::Later { .. } | Dialog::Mute { .. } => {}
+            Dialog::When(_) | Dialog::Poll(_) | Dialog::Manage(_) => {}
+            Dialog::Seen { .. } | Dialog::Came { .. } | Dialog::Export { .. } | Dialog::Boosts(_) => {}
+            Dialog::Giveaway(_) | Dialog::Status(_) | Dialog::Calls(_) => {}
+            Dialog::Color | Dialog::OwnChannel(_) | Dialog::NewStickers(_) => {}
+            Dialog::Speech(speech) => {
+                if let Some(Ok(text)) = speech.result {
+                    self.copy_text(text, cx);
+                }
+            }
+            Dialog::Dates { .. } | Dialog::Sender { .. } => {}
+            Dialog::Sure(sure) => self.do_sure(sure, window, cx),
+            Dialog::Secret(ask) => self.do_secret(ask, window, cx),
+            Dialog::StopPoll { chat, message } => self.end_poll(chat, message, cx),
+            Dialog::EndSession { id } => self.end_session(id, cx),
+            Dialog::LogOut => self.log_out(cx),
+            Dialog::ClearStorage => self.clear_storage(cx),
+            Dialog::ResetNotifications => self.reset_notifications(cx),
+            Dialog::Except(except) => self.save_except(except, cx),
+            Dialog::Form(_) => {}
+        }
+    }
+
+    pub fn render_dialog(&self, scale: f32, cx: &mut Context<Self>) -> Option<Div> {
+        let dialog = self.dialog.as_ref()?;
+        let name = |id: i64| match (self.people.get(&id), self.chat(id)) {
+            (_, Some(chat)) => chat.title.clone(),
+            (Some(person), _) => person.name.clone(),
+            _ => String::new(),
+        };
+        let text = |text: String| div().child(emoji::text(&text));
+        let field = |input: &Entity<TextInput>| {
+            div()
+                .mt(px(10.))
+                .pb(px(6.))
+                .border_b_2()
+                .border_color(c("activeLineFg"))
+                .child(input.clone())
+        };
+        let (title, body, action, color) = match dialog {
+            Dialog::Delete { chat, messages, revoke, choice } => {
+                let one = messages.len() == 1;
+                let what = batch::messages(messages.len());
+                let note = match (choice, revoke) {
+                    (true, _) => "",
+                    (false, true) if one => " Оно исчезнет у всех.",
+                    (false, true) => " Они исчезнут у всех.",
+                    (false, false) if one => " У остальных оно останется.",
+                    (false, false) => " У остальных они останутся.",
+                };
+                let note = format!("Удалить {what}?{note}");
+                let private = self.chat(*chat).is_some_and(|chat| chat.kind == ChatKind::Private);
+                let label = if private {
+                    format!("Также удалить для {}", name(*chat))
+                } else {
+                    "Удалить для всех".into()
+                };
+                let body = text(note).when(*choice, |el| {
+                    el.child(checkbox("revoke", label, *revoke, scale).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            if let Some(Dialog::Delete { revoke, .. }) = &mut this.dialog {
+                                *revoke = !*revoke;
+                            }
+                            cx.notify();
+                        },
+                    )))
+                });
+                let head = if one { "Удаление сообщения" } else { "Удаление сообщений" };
+                (head, body, "Удалить", "attentionButtonFg")
+            }
+            Dialog::Erase { chat, remove, revoke, choice } => {
+                let title = self.chat_name(*chat);
+                let note = if *remove {
+                    format!("Удалить чат «{title}» вместе со всей перепиской? Вернуть её не получится.")
+                } else {
+                    format!("Удалить все сообщения в чате «{title}»? Вернуть их не получится.")
+                };
+                let body = text(note).when(*choice, |el| {
+                    let label = format!("Также удалить для {title}");
+                    el.child(checkbox("erase-both", label, *revoke, scale).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            if let Some(Dialog::Erase { revoke, .. }) = &mut this.dialog {
+                                *revoke = !*revoke;
+                            }
+                            cx.notify();
+                        },
+                    )))
+                });
+                let (head, action) = if *remove {
+                    ("Удаление чата", "Удалить")
+                } else {
+                    ("Очистка истории", "Очистить")
+                };
+                (head, body, action, "attentionButtonFg")
+            }
+            Dialog::Leave { chat } => {
+                let channel = self.chat(*chat).is_some_and(|chat| chat.kind == ChatKind::Channel);
+                let (head, what) =
+                    if channel { ("Выход из канала", "канал") } else { ("Выход из группы", "группу") };
+                let note = format!("Покинуть {what} «{}»?", self.chat_name(*chat));
+                (head, text(note), "Покинуть", "attentionButtonFg")
+            }
+            Dialog::StartRoom { chat } => {
+                let note = format!(
+                    "Начать звонок в «{}»? Участники увидят его в чате и смогут присоединиться. \
+                     Ваш микрофон сначала будет выключен.",
+                    self.chat_name(*chat)
+                );
+                (self.room_word(*chat), text(note), "Начать", "lightButtonFg")
+            }
+            Dialog::LinkCall(step) => self.link_call_box(step, scale, cx),
+            Dialog::EndRoom { chat: 0, .. } => (
+                self.room_word(0),
+                text("Завершить этот звонок для всех участников?".into()),
+                "Завершить",
+                "attentionButtonFg",
+            ),
+            Dialog::EndRoom { chat, .. } => {
+                let note = format!("Завершить звонок в «{}» для всех участников?", self.chat_name(*chat));
+                (self.room_word(*chat), text(note), "Завершить", "attentionButtonFg")
+            }
+            Dialog::Block { user } => (
+                "Блокировка",
+                text(format!("{} больше не сможет вам писать. Заблокировать?", name(*user))),
+                "Заблокировать",
+                "attentionButtonFg",
+            ),
+            Dialog::Contact { user, first, last, share } => {
+                let label = format!("Показать мой номер: {}", name(*user));
+                let body = div().child(field(first)).child(field(last)).child(
+                    checkbox("share-phone", label, *share, scale).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            if let Some(Dialog::Contact { share, .. }) = &mut this.dialog {
+                                *share = !*share;
+                            }
+                            cx.notify();
+                        },
+                    )),
+                );
+                ("Новый контакт", body, "Готово", "lightButtonFg")
+            }
+            Dialog::Link { text, url, .. } => {
+                let body = div().child(field(text)).child(field(url));
+                ("Ссылка", body, "Готово", "lightButtonFg")
+            }
+            Dialog::Code { language, .. } => {
+                let body = text("Строки станут блоком кода. Язык можно не указывать.".into())
+                    .child(field(language));
+                ("Блок кода", body, "Готово", "lightButtonFg")
+            }
+            Dialog::RemoveContact { user } => (
+                "Удаление контакта",
+                text(format!("Удалить {} из контактов?", name(*user))),
+                "Удалить",
+                "attentionButtonFg",
+            ),
+            Dialog::SendText(written) => {
+                let sent = written.clone();
+                let list = self.chat_picker("", &[], cx, move |this, to, window, cx| {
+                    this.close_dialog(window, cx);
+                    this.open_with(to, &sent, window, cx);
+                });
+                let preview = text(written.text.to_string()).line_clamp(3);
+                let preview = preview.mb(px(10.)).text_color(c("windowSubTextFg"));
+                ("Куда отправить", div().child(preview).child(list), "", "lightButtonFg")
+            }
+            Dialog::Pick { user } => {
+                let user = *user;
+                let list = self.chat_picker("", &[], cx, move |this, to, window, cx| {
+                    this.ask(Dialog::Share { user, to }, window, cx)
+                });
+                ("Кому отправить контакт", list, "", "lightButtonFg")
+            }
+            Dialog::Forward { parcel, find, to } => {
+                let query = find.read(cx).text().to_string();
+                let list = self.chat_picker(&query, to, cx, |this, id, _, cx| {
+                    if let Some(Dialog::Forward { to, .. }) = &mut this.dialog {
+                        match to.iter().position(|other| *other == id) {
+                            Some(at) => drop(to.remove(at)),
+                            None => to.push(id),
+                        }
+                    }
+                    cx.notify();
+                });
+                let names: Vec<String> = to.iter().map(|id| self.chat_name(*id)).collect();
+                let what = batch::messages(parcel.messages.len());
+                let note = (!to.is_empty()).then(|| {
+                    let line = format!("Переслать {what}: {}", names.join(", "));
+                    div().mt(px(10.)).line_clamp(2).child(emoji::text(&line))
+                });
+                let body = div().child(field(find)).child(list.mt(px(8.))).children(note).when(
+                    parcel.may_hide,
+                    |el| {
+                        let label = "Без имени отправителя".to_string();
+                        el.child(checkbox("nameless", label, parcel.nameless, scale).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                if let Some(Dialog::Forward { parcel, .. }) = &mut this.dialog {
+                                    parcel.nameless = !parcel.nameless;
+                                }
+                                cx.notify();
+                            }),
+                        ))
+                    },
+                );
+                let action = if to.is_empty() { "" } else { "Переслать" };
+                ("Переслать...", body, action, "lightButtonFg")
+            }
+            Dialog::Pin { chat, more, .. } => {
+                let label = match self.chat(*chat).map(|chat| chat.kind) {
+                    Some(ChatKind::Group) => Some("Уведомить участников".to_string()),
+                    Some(ChatKind::Private) if *chat != self.me => {
+                        Some(format!("Также закрепить для {}", name(*chat)))
+                    }
+                    _ => None,
+                };
+                let body = text("Закрепить это сообщение?".into()).children(label.map(|label| {
+                    checkbox("pin-more", label, *more, scale).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            if let Some(Dialog::Pin { more, .. }) = &mut this.dialog {
+                                *more = !*more;
+                            }
+                            cx.notify();
+                        },
+                    ))
+                }));
+                ("Закрепление", body, "Закрепить", "lightButtonFg")
+            }
+            Dialog::Unpin { .. } => (
+                "Открепление",
+                text("Открепить это сообщение?".into()),
+                "Открепить",
+                "lightButtonFg",
+            ),
+            Dialog::When(when) => ("Когда отправить", self.when_box(when, cx), "Готово", "lightButtonFg"),
+            Dialog::Came { people } => ("Кто вступил", self.seen_box(people, cx), "", "lightButtonFg"),
+            Dialog::Seen { people } => ("Кто прочитал", self.seen_box(people, cx), "", "lightButtonFg"),
+            Dialog::Sender { people } => ("От кого", self.sender_box(people, cx), "", "lightButtonFg"),
+            Dialog::Dates { year, month, day, pick } => (
+                if pick.is_some() { "Удалить за дни" } else { "Перейти к дате" },
+                self.dates_box(*year, *month, *day, pick.as_deref(), scale, cx),
+                "",
+                "lightButtonFg",
+            ),
+            Dialog::Later { chat } => {
+                ("Отложенные сообщения", self.later_box(*chat, cx), "", "lightButtonFg")
+            }
+            Dialog::Poll(making) => {
+                let head = "Новый опрос";
+                (head, self.poll_box(making, scale, cx), "Создать", "lightButtonFg")
+            }
+            Dialog::Manage(manage) => {
+                let (title, action) = self.manage_words(manage);
+                (title, self.manage_box(manage, cx), action, "lightButtonFg")
+            }
+            Dialog::Sure(sure) => {
+                let (title, _, action) = self.sure_words(sure);
+                (title, self.sure_box(sure, scale, cx), action, "attentionButtonFg")
+            }
+            Dialog::Secret(ask) => self.secret_box(*ask, cx),
+            Dialog::StopPoll { .. } => (
+                "Остановка опроса",
+                text("Остановить опрос? Голосовать в нём больше никто не сможет.".into()),
+                "Остановить",
+                "attentionButtonFg",
+            ),
+            Dialog::Mute { chat, topic } => {
+                ("Уведомления", self.mute_box(*chat, *topic, cx), "", "lightButtonFg")
+            }
+            Dialog::Share { user, to } => (
+                "Отправка контакта",
+                text(format!(
+                    "Отправить контакт «{}» в чат «{}»?",
+                    name(*user),
+                    self.chat_name(*to)
+                )),
+                "Отправить",
+                "lightButtonFg",
+            ),
+            Dialog::Qr(link) => {
+                let body = div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(qr(link, scale))
+                    .child(link.clone());
+                ("QR-код", body, "", "lightButtonFg")
+            }
+            Dialog::Open(url) => {
+                let body = text("Открыть эту ссылку в браузере?".into()).child(
+                    div()
+                        .id("address")
+                        .mt(px(8.))
+                        .max_h(px(160.))
+                        .overflow_y_scroll()
+                        .text_color(c("windowActiveTextFg"))
+                        .child(url.clone()),
+                );
+                ("Ссылка", body, "Открыть", "lightButtonFg")
+            }
+            Dialog::Alert(message) => ("Сообщение от бота", text(message.clone()), "", "lightButtonFg"),
+            Dialog::Phone { bot } => (
+                "Ваш номер",
+                text(format!("Отправить свой номер телефона в чат «{}»?", name(*bot))),
+                "Отправить",
+                "lightButtonFg",
+            ),
+            Dialog::Folder(editing) => {
+                let body = self.folder_box(editing, scale, cx);
+                let (head, action) = match (editing.page, editing.id) {
+                    (Page::Chats { inside: true }, _) => ("Чаты в папке", "Готово"),
+                    (Page::Chats { inside: false }, _) => ("Чаты не для папки", "Готово"),
+                    (Page::Main, None) => ("Новая папка", "Создать"),
+                    (Page::Main, Some(_)) => ("Изменение папки", "Сохранить"),
+                };
+                (head, body, action, "lightButtonFg")
+            }
+            Dialog::DeleteFolder { id } => {
+                let name = self.folders.iter().find(|folder| folder.id == *id);
+                let name = name.map(|folder| folder.name.clone()).unwrap_or_default();
+                let note = format!("Удалить папку «{name}»? Чаты из неё останутся.");
+                ("Удаление папки", text(note), "Удалить", "attentionButtonFg")
+            }
+            Dialog::Story(post) => {
+                ("Новая история", self.story_box(post, scale, cx), "Опубликовать", "lightButtonFg")
+            }
+            Dialog::EndSession { id } => {
+                let what = if id.is_some() { "этот сеанс" } else { "все сеансы, кроме этого" };
+                let note = format!("Завершить {what}? На тех устройствах придётся войти заново.");
+                ("Завершение сеанса", text(note), "Завершить", "attentionButtonFg")
+            }
+            Dialog::LogOut => {
+                let note = "Выйти из аккаунта в этой программе? Чтобы вернуться, придётся войти заново.";
+                ("Выход", text(note.into()), "Выйти", "attentionButtonFg")
+            }
+            Dialog::ResetNotifications => {
+                let note = "Включить уведомления для всех чатов, групп и каналов и убрать все исключения? \
+                            Это подействует на всех ваших устройствах.";
+                ("Уведомления", text(note.into()), "Сбросить", "attentionButtonFg")
+            }
+            Dialog::ClearStorage => {
+                let note = "Удалить с компьютера загруженные фото, видео, голосовые, музыку и файлы? \
+                            В Telegram они останутся. Сохранённое в «Загрузки» не пострадает.";
+                ("Очистка памяти", text(note.into()), "Удалить", "attentionButtonFg")
+            }
+            Dialog::Form(form) => {
+                let (title, action, color) = crate::settings::account::form_words(form);
+                (title, self.form_box(form, cx), action, color)
+            }
+            Dialog::Except(except) => {
+                (except.title(), self.except_box(except, scale, cx), "Сохранить", "lightButtonFg")
+            }
+            Dialog::Crowd(crowd) => {
+                let (title, body) = self.crowd_box(crowd, cx);
+                (title, body, "", "lightButtonFg")
+            }
+            Dialog::Tune(whose) => ("Звук уведомлений", self.tune_box(*whose, cx), "", "lightButtonFg"),
+            Dialog::Saved => ("Разделы «Избранного»", self.saved_box(scale, cx), "", "lightButtonFg"),
+            Dialog::Contacts(contacts) => {
+                let (title, body, action) = self.contacts_box(contacts, cx);
+                (title, body, action, "lightButtonFg")
+            }
+            Dialog::FolderLinks(links) => {
+                let (body, action) = self.folder_links_box(links, cx);
+                ("Ссылки на папку", body, action, "lightButtonFg")
+            }
+            Dialog::FolderInvite(invite) => {
+                let (body, action) = self.folder_invite_box(invite, cx);
+                ("Папка с чатами", body, action, "lightButtonFg")
+            }
+            Dialog::Caption { field, plain, .. } => {
+                let line = div().pb(px(6.)).border_b_1().border_color(c("shadowFg")).child(field.clone());
+                let lost = "Жирный текст, ссылки и другое оформление подписи пропадут, если её изменить.";
+                let body = div().child(line).when(!*plain, |el| el.child(text(lost.into()).mt(px(12.))));
+                ("Подпись к истории", body, "Сохранить", "lightButtonFg")
+            }
+            Dialog::NewStickers(maker) => ("Новые стикеры", self.maker_box(maker), "Готово", "lightButtonFg"),
+            Dialog::Task { field, .. } => {
+                let line = div().pb(px(6.)).border_b_2().border_color(c("activeLineFg")).child(field.clone());
+                ("Новая задача", div().child(line), "Добавить", "lightButtonFg")
+            }
+            Dialog::Names => ("Имена пользователя", self.names_box(cx), "", "lightButtonFg"),
+            Dialog::OfferBirthday { date, .. } => {
+                let note = "Человек получит сообщение с этой датой и сам решит, указывать ли её.";
+                let field = div().pb(px(6.)).border_b_1().border_color(c("shadowFg")).child(date.clone());
+                let body = div().child(field).child(text(note.into()).mt(px(12.)));
+                ("Предложить день рождения", body, "Предложить", "lightButtonFg")
+            }
+            Dialog::Birthday { date } => {
+                let note = "Например, 05.03 или 05.03.1990. Пустое поле убирает дату. \
+                            Кто её видит, можно выбрать в разделе «Конфиденциальность».";
+                let field = div().pb(px(6.)).border_b_1().border_color(c("shadowFg")).child(date.clone());
+                let body = div().child(field).child(text(note.into()).mt(px(12.)));
+                ("День рождения", body, "Сохранить", "lightButtonFg")
+            }
+            Dialog::Journal(journal) => {
+                let (body, action) = self.journal_box(journal, cx);
+                ("Недавние действия", body, action, "lightButtonFg")
+            }
+            Dialog::Stats(stats) => {
+                let (title, body, action) = self.stats_box(stats, cx);
+                (title, body, action, "lightButtonFg")
+            }
+            Dialog::Speaker { chat } => {
+                ("От чьего имени писать", self.speaker_box(*chat, cx), "", "lightButtonFg")
+            }
+            Dialog::Giveaway(told) => ("Розыгрыш", text(told.clone()), "", "lightButtonFg"),
+            Dialog::Status(ids) => {
+                ("Эмодзи-статус", self.status_box(ids.as_deref(), scale, cx), "", "lightButtonFg")
+            }
+            Dialog::Color => ("Цвет имени", self.color_box(cx), "", "lightButtonFg"),
+            Dialog::OwnChannel(ids) => {
+                ("Личный канал", self.own_channel_box(ids.as_deref(), cx), "", "lightButtonFg")
+            }
+            Dialog::Calls(log) => ("Звонки", self.calls_box(log, scale, cx), "", "lightButtonFg"),
+            Dialog::Speech(speech) => {
+                let ready = matches!(speech.result, Some(Ok(_)));
+                let action = if ready { "Копировать" } else { "" };
+                ("Расшифровка", self.speech_box(speech), action, "lightButtonFg")
+            }
+            Dialog::Hand(hand) => {
+                let (title, body, action) = self.hand_box(hand, cx);
+                (title, body, action, "lightButtonFg")
+            }
+            Dialog::Boosts(boosts) => {
+                let (body, action) = self.boosts_box(boosts, cx);
+                ("Голоса", body, action, "lightButtonFg")
+            }
+            Dialog::Export { chat } => {
+                let (body, action) = self.export_box(*chat, scale, cx);
+                ("Экспорт истории чата", body, action, "lightButtonFg")
+            }
+            Dialog::Idle(idle) => (idle.title(), self.idle_box(*idle, cx), "", "lightButtonFg"),
+            Dialog::Talks { chat } => ("Сообщения каналу", self.talks_box(*chat, cx), "", "lightButtonFg"),
+            Dialog::Login(login) => ("Вход на сайт", self.login_box(login, scale, cx), "Открыть", "lightButtonFg"),
+            Dialog::Quick => ("Быстрая реакция", self.quick_box(scale, cx), "", "lightButtonFg"),
+            Dialog::Face { user } => ("Фото контакта", self.face_box(*user, cx), "", "lightButtonFg"),
+            Dialog::Rate(rating) => {
+                let color = if rating.stars > 0 { "lightButtonFg" } else { "windowSubTextFg" };
+                ("Оценка звонка", self.rating_box(rating, scale, cx), "Отправить", color)
+            }
+            Dialog::Album { id, field, .. } => {
+                let line = div().pb(px(6.)).border_b_2().border_color(c("activeLineFg")).child(field.clone());
+                let head = if *id == 0 { "Новый альбом" } else { "Название альбома" };
+                (head, div().child(line), "Сохранить", "lightButtonFg")
+            }
+            Dialog::SetName { field, .. } => {
+                let line = div().pb(px(6.)).border_b_2().border_color(c("activeLineFg")).child(field.clone());
+                ("Название набора", div().child(line), "Сохранить", "lightButtonFg")
+            }
+            Dialog::Look { chat } => ("Оформление чата", self.look_box(*chat, cx), "", "lightButtonFg"),
+            Dialog::Notice(words) => ("Telegram", text(words.clone()), "", "lightButtonFg"),
+            Dialog::Terms { text: words, .. } => {
+                let body = div()
+                    .id("terms")
+                    .max_h(px(360.))
+                    .overflow_y_scroll()
+                    .child(words.clone());
+                ("Условия использования", div().child(body), "Принять", "lightButtonFg")
+            }
+            Dialog::LeaveSite { id: 0, .. } => {
+                let note = "Выйти на всех сайтах, где вы вошли через Telegram?";
+                ("Вход на сайтах", text(note.into()), "Выйти", "attentionButtonFg")
+            }
+            Dialog::LeaveSite { name, .. } => {
+                let note = format!("Выйти на сайте {name}? Чтобы вернуться, там придётся войти заново.");
+                ("Вход на сайте", text(note), "Выйти", "attentionButtonFg")
+            }
+            Dialog::Proxies(proxies) => {
+                let (body, action) = self.proxies_box(proxies, cx);
+                ("Прокси", body, action, "lightButtonFg")
+            }
+            Dialog::UseProxy(proxy) => {
+                let note = format!(
+                    "Подключаться к Telegram через {}:{}? Владелец прокси увидит ваш IP-адрес, но не сообщения.",
+                    proxy.server, proxy.port
+                );
+                ("Прокси", text(note), "Подключиться", "lightButtonFg")
+            }
+            Dialog::Report(report) => {
+                let (body, action) = self.report_box(report, cx);
+                ("Жалоба", body, action, "attentionButtonFg")
+            }
+            Dialog::Translation(translation) => {
+                let ready = matches!(translation.result, Some(Ok(_)));
+                let action = if ready { "Копировать" } else { "" };
+                (translation.title, self.translation_box(translation), action, "lightButtonFg")
+            }
+            Dialog::Stickers(set) => {
+                let (body, action, color) = self.set_box(set, cx);
+                ("Набор стикеров", body, action, color)
+            }
+            Dialog::Devices => ("Звук и камера", self.devices_box(cx), "", "lightButtonFg"),
+            Dialog::ShowScreen => ("Что показать", self.share_box(cx), "", "lightButtonFg"),
+            Dialog::App(launch) if matches!(launch.from, crate::bots::webapp::From::Game { .. }) => {
+                let note = "Открыть игру? Это веб-страница, её автор может узнать ваше имя и ID.";
+                ("Игра", text(note.into()), "Играть", "lightButtonFg")
+            }
+            Dialog::App(launch) => {
+                let note = format!(
+                    "«{}» откроет мини-приложение. Это веб-страница бота, она узнает ваше имя и ID.",
+                    name(launch.bot)
+                );
+                ("Мини-приложение", text(note), "Открыть", "lightButtonFg")
+            }
+            Dialog::Pay(bill) => ("Оплата", self.pay_box(bill, cx), bill.action(), "lightButtonFg"),
+            Dialog::Audience { id, now } => {
+                ("Кто видит историю", self.audience_box(*id, now, cx), "", "lightButtonFg")
+            }
+            Dialog::DeleteStory { .. } => {
+                let note = "Удалить эту историю? Вернуть её не получится.";
+                ("Удаление истории", text(note.into()), "Удалить", "attentionButtonFg")
+            }
+            Dialog::ToFolder { chat } => {
+                ("Папки чата", self.folder_picker(*chat, scale, cx), "", "lightButtonFg")
+            }
+            Dialog::Join { title, members, request, .. } => {
+                let people = plural(*members, ["участник", "участника", "участников"]);
+                let body = text(format!("{title}\n{members} {people}"));
+                let action = if *request { "Подать заявку" } else { "Вступить" };
+                ("Приглашение", body, action, "lightButtonFg")
+            }
+        };
+        let cancel = if action.is_empty() { "Закрыть" } else { "Отмена" };
+        Some(
+            div()
+                .track_focus(&self.dialog_focus)
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    // Paying takes a click on the button.
+                    let paying = matches!(this.dialog, Some(Dialog::Pay(_)));
+                    if event.keystroke.key == "enter" && !paying {
+                        cx.stop_propagation();
+                        this.confirm(window, cx);
+                    }
+                }))
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(c("layerBg"))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| this.close_dialog(window, cx)),
+                )
+                .child(
+                    div()
+                        // boxWidth
+                        .w(px(if matches!(dialog, Dialog::Stats(_)) { crate::groups::stats::WIDTH } else { 320. }))
+                        .rounded(px(8.)) // boxRadius
+                        .bg(c("boxBg"))
+                        .shadow_lg()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(
+                            div()
+                                .h(px(48.)) // boxTitleHeight
+                                .pl(px(24.))
+                                .pt(px(13.))
+                                .text_size(px(16.))
+                                .line_height(px(22.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(c("boxTitleFg"))
+                                .child(title),
+                        )
+                        .child(div().px(px(24.)).pt(px(4.)).child(body))
+                        .child(
+                            div()
+                                .flex()
+                                .justify_end()
+                                .gap(px(8.))
+                                .p(px(12.))
+                                .child(button("box-cancel", cancel, "lightButtonFg").on_click(
+                                    cx.listener(|this, _, window, cx| {
+                                        this.close_dialog(window, cx)
+                                    }),
+                                ))
+                                .when(!action.is_empty(), |el| {
+                                    el.child(button("box-ok", action, color).on_click(
+                                        cx.listener(|this, _, window, cx| this.confirm(window, cx)),
+                                    ))
+                                }),
+                        ),
+                ),
+        )
+    }
+}

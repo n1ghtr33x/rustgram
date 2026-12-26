@@ -1,0 +1,234 @@
+//! Writing: the text field, answering, editing and sending.
+
+use super::*;
+use crate::{
+    kit::emoji,
+    kit::icons::icon,
+    telegram::model::{
+        self, ChatKind, Message, StickerItem,
+    },
+    kit::theme::c,
+};
+use crate::telegram::written::Written;
+use gpui::{
+    Context, Div, Focusable, FontWeight, Window, div, px,
+};
+
+impl Rustgram {
+    pub fn insert_emoji(&mut self, emoji: &str, window: &mut Window, cx: &mut Context<Self>) {
+        crate::stickers::panel_find::remember(&mut self.layout.recent, emoji);
+        self.layout.save();
+        // Several can be chosen from what has been found.
+        window.focus(&self.composer.focus_handle(cx), cx);
+        self.composer.update(cx, |input, cx| input.insert(emoji, window, cx));
+    }
+
+    pub fn send_sticker(&mut self, sticker: &StickerItem, cx: &mut Context<Self>) {
+        let Some(id) = self.selected.filter(|_| self.can_write()) else { return };
+        let reply_to = self.reply_to.take();
+        if self.td.is_some() {
+            self.post_sticker(id, sticker, reply_to.map(|m| m.id), cx);
+        } else {
+            self.add_demo_message(id, String::new(), Some(sticker.media()), None, reply_to);
+        }
+        cx.notify();
+    }
+
+    pub fn send_photos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let photos = std::mem::take(&mut self.photos);
+        let as_files = std::mem::take(&mut self.as_files);
+        let veil = std::mem::take(&mut self.veil);
+        let caption = self.caption.read(cx).written().trim();
+        self.caption.update(cx, |input, cx| input.take(cx));
+        window.focus(&self.composer.focus_handle(cx), cx);
+        cx.notify();
+        let Some(id) = self.selected.filter(|_| !photos.is_empty()) else { return };
+        if let Some(message) = self.editing.clone().filter(Message::may_swap) {
+            self.cancel_edit(cx);
+            if let Some(photo) = photos.into_iter().next() {
+                self.swap_media(id, message, photo, as_files, veil, caption, cx);
+            }
+            return;
+        }
+        let reply_to = self.reply_to.take();
+        if self.td.is_some() {
+            self.post_photos(id, photos, (as_files, veil), caption, reply_to.map(|m| m.id), cx);
+            return;
+        }
+        let mut first = Some((caption, reply_to));
+        let known = self.chat(id).map_or(0, |chat| chat.messages.len());
+        let together = photos.len() > 1;
+        for photo in photos {
+            let (media, card) = self.make_up_media(photo, as_files, veil);
+            let (caption, reply_to) = first.take().unwrap_or_default();
+            self.add_demo_message(id, caption, media, card, reply_to);
+        }
+        if let Some(chat) = self.chat_mut(id).filter(|_| together) {
+            let album = chat.messages.get(known).map_or(0, |message| message.id);
+            chat.messages[known..].iter_mut().for_each(|message| message.album = album);
+        }
+        self.rebuild();
+    }
+
+    pub fn can_write(&self) -> bool {
+        self.selected
+            .and_then(|id| self.chat(id))
+            .is_some_and(|chat| chat.kind != ChatKind::Channel || chat.power.post)
+            && !self.may_join()
+            && !self.topic_closed()
+            && !self.part_closed()
+            && !self.talk_missing()
+            && self.selected.and_then(|id| self.chat(id)).is_none_or(|chat| self.secret_ready(chat))
+    }
+
+    pub fn start_reply(&mut self, message: Message, window: &mut Window, cx: &mut Context<Self>) {
+        if self.can_write() {
+            self.cancel_edit(cx);
+            self.reply_to = Some(message);
+            self.quoted = None;
+            window.focus(&self.composer.focus_handle(cx), cx);
+            cx.notify();
+        }
+    }
+
+    pub fn start_edit(
+        &mut self,
+        message: Message,
+        text: &Written,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.cancel_edit(cx);
+        self.reply_to = None;
+        self.draft = self.composer.read(cx).written();
+        self.composer.update(cx, |input, cx| input.put(text, cx));
+        self.editing = Some(message);
+        window.focus(&self.composer.focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    /// Stops editing and brings back what was being written before.
+    pub fn cancel_edit(&mut self, cx: &mut Context<Self>) {
+        if self.editing.take().is_some() {
+            let draft = std::mem::take(&mut self.draft);
+            self.composer.update(cx, |input, cx| input.put(&draft, cx));
+            cx.notify();
+        }
+    }
+
+    pub fn send(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.selected else { return };
+        if let Some(message) = self.editing.clone() {
+            let text = self.composer.read(cx).written().trim();
+            // Only a caption may be empty.
+            if text.text.is_empty() && message.media.is_none() && message.card.is_none() {
+                self.notify_user("Сообщение не может быть пустым".into(), cx);
+                return;
+            }
+            self.cancel_edit(cx);
+            self.save_edit(id, message, text, cx);
+            return;
+        }
+        if self.composer.read(cx).text().trim().is_empty() {
+            return;
+        }
+        if let Some(left) = self.slow_left(id) {
+            let text = format!("Медленный режим: следующее сообщение через {left}");
+            return self.notify_user(text, cx);
+        }
+        let text = self.composer.read(cx).written().trim();
+        self.composer.update(cx, |input, cx| input.take(cx));
+        let reply_to = self.reply_to.take();
+        self.bar.after = 0;
+        self.drafts.reply = 0;
+        if self.td.is_some() {
+            self.send_text(id, text, reply_to.map(|m| m.id), true, cx);
+        } else {
+            self.add_demo_message(id, text, None, None, reply_to);
+            let last = self.chat(id).and_then(|chat| chat.messages.last());
+            if let Some((message, effect)) = last.map(|m| (m.id, m.effect)).filter(|_| self.how.at.is_none()) {
+                self.play_effect(id, message, effect, cx);
+            }
+            let delay = self.known.get(&id).map_or(0, |known| known.slow);
+            self.put_slow(id, delay as f64, cx);
+        }
+        self.read_soon(cx);
+        self.save_draft(cx);
+        cx.notify();
+    }
+}
+
+/// The strip above the composer with the message being answered.
+pub fn reply_bar(
+    message: &Message,
+    own: Vec<emoji::Own>,
+    editing: bool,
+    scale: f32,
+    cx: &mut Context<Rustgram>,
+) -> Div {
+    let line = || div().absolute().left(px(53.)).right(px(49.)).h(px(LINE)).truncate(); // historyReplySkip
+    div()
+        .relative()
+        .flex_none()
+        .h(px(49.)) // historyReplyHeight
+        .bg(c("historyReplyBg"))
+        .child(
+            icon(
+                if editing { "chat_input_edit" } else { "chat_input_reply_settings" },
+                c("historyReplyIconFg"),
+                scale,
+            )
+                .absolute()
+                .left(px(7.)) // historyReplyIconPosition
+                .top(px(7.)),
+        )
+        .child(
+            line()
+                .top(px(6.)) // msgReplyPadding.top
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(c("windowActiveTextFg")) // historyReplyNameFg
+                .child(emoji::text(match editing {
+                    true if message.may_swap() => "Редактирование · скрепка заменит файл",
+                    true => "Редактирование",
+                    false => &message.sender,
+                })),
+        )
+        .child(
+            line()
+                .top(px(6. + LINE))
+                .text_color(c("historyComposeAreaFg"))
+                .child(emoji::text_with(&message.preview(), own)),
+        )
+        .child(
+            // historyReplyCancel
+            div()
+                .id("cancel-reply")
+                .absolute()
+                .right_0()
+                .top_0()
+                .size(px(49.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .child(icon("box_button_close", c("historyReplyCancelFg"), scale))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.cancel_edit(cx);
+                    this.reply_to = None;
+                    cx.notify();
+                })),
+        )
+}
+
+impl Rustgram {
+    /// Gives the text field the pictures of the custom emoji in it.
+    pub fn dress_composer(&mut self, cx: &mut Context<Self>) {
+        let marks = model::marks(self.composer.read(cx).entities());
+        if marks.is_empty() {
+            return;
+        }
+        self.want_marks(&marks, cx);
+        let own = self.own_marks(&marks);
+        self.composer.update(cx, |input, _| input.own = own);
+    }
+}

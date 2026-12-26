@@ -1,0 +1,12 @@
+/target
+/tdlib-data*
+/accounts.txt
+/config.toml
+/layout.txt
+/web-data*
+/app
+/rustgram.log
+/background-*
+/app.rar
+# Too large for GitHub, see vendor/ntgcalls/fetch.ps1
+/vendor/ntgcalls/lib/ntgcalls.lib

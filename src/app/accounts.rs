@@ -1,0 +1,668 @@
+//! Several accounts in one window. Each has its own `Rustgram` with everything
+//! that belongs to it, and stays connected while another one is shown.
+
+use crate::{
+    kit::icons::icon,
+    app::login::Login,
+    app::notify::Toasts,
+    telegram::td,
+    kit::theme::c,
+    ui::{Rustgram, avatar, badge},
+};
+use gpui::{
+    AnyElement, Context, Entity, EventEmitter, Focusable, FontWeight, Render, WeakEntity, Window,
+    div, prelude::*, px,
+};
+use std::{cell::RefCell, fs, path::PathBuf, rc::Rc, time::Duration};
+use tdlib_rs::functions;
+
+/// More of them would only slow the computer down.
+const MOST: usize = 5;
+
+/// What an account wants from the window around it.
+#[derive(Clone, Copy, Debug)]
+pub enum Ask {
+    /// The user has signed in.
+    Ready,
+    /// The session is over.
+    Gone,
+    Show(u32),
+    /// A notification was clicked.
+    Open { chat: i64, message: i64 },
+    Add,
+    /// Away from the page for signing in
+    Leave,
+    /// Somebody calls.
+    Call,
+    /// The page that asks for the passcode
+    Lock,
+}
+
+impl EventEmitter<Ask> for Rustgram {}
+
+/// The accounts of this computer by their numbers, and the one that is shown.
+#[derive(Clone, Debug, PartialEq)]
+struct List {
+    numbers: Vec<u32>,
+    shown: u32,
+}
+
+impl List {
+    fn path() -> PathBuf {
+        td::root().join("accounts.txt")
+    }
+
+    fn parse(text: &str) -> Self {
+        let mut list = Self { numbers: Vec::new(), shown: 0 };
+        for (name, value) in text.lines().filter_map(|line| line.split_once('=')) {
+            let numbers = value.split_whitespace().filter_map(|n| n.parse().ok()).filter(|n| *n > 0);
+            match name.trim() {
+                "accounts" => {
+                    for number in numbers {
+                        if !list.numbers.contains(&number) {
+                            list.numbers.push(number);
+                        }
+                    }
+                }
+                "shown" => list.shown = numbers.last().unwrap_or(0),
+                _ => {}
+            }
+        }
+        // Before there were several, the only one was the first.
+        if list.numbers.is_empty() {
+            list.numbers.push(1);
+        }
+        if !list.numbers.contains(&list.shown) {
+            list.shown = list.numbers[0];
+        }
+        list
+    }
+
+    fn text(&self) -> String {
+        let numbers: Vec<String> = self.numbers.iter().map(u32::to_string).collect();
+        format!("accounts = {}\nshown = {}\n", numbers.join(" "), self.shown)
+    }
+}
+
+struct Account {
+    number: u32,
+    view: Entity<Rustgram>,
+    /// Whether it has been signed in, now or earlier. Otherwise there is
+    /// nothing to lose.
+    kept: bool,
+}
+
+/// How an account looks in the list.
+pub struct Brief {
+    number: u32,
+    id: i64,
+    name: String,
+    photo: Option<PathBuf>,
+    unread: u32,
+    calls: bool,
+}
+
+/// All accounts by their numbers. They may look at each other even while the
+/// window is busy.
+pub type Peers = Rc<RefCell<Vec<(u32, WeakEntity<Rustgram>)>>>;
+
+/// The window with all accounts.
+pub struct Shell {
+    accounts: Vec<Account>,
+    shown: u32,
+    /// The one that was shown before
+    before: u32,
+    /// The largest number given since the start; none is given twice.
+    last: u32,
+    toasts: Toasts,
+    peers: Peers,
+    demo: bool,
+    /// In front of everything while it is there
+    pub lock: Option<crate::app::lock::Lock>,
+}
+
+impl Shell {
+    pub fn new(demo: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let list = match demo {
+            true => List::parse(""),
+            false => List::parse(&fs::read_to_string(List::path()).unwrap_or_default()),
+        };
+        let mut shell = Self {
+            accounts: Vec::new(),
+            shown: 0,
+            before: 0,
+            last: 1,
+            toasts: Toasts::default(),
+            peers: Peers::default(),
+            demo,
+            lock: None,
+        };
+        for number in list.numbers {
+            shell.insert(number, true, window, cx);
+        }
+        shell.show(list.shown, window, cx);
+        cx.observe_window_bounds(window, |shell, window, cx| {
+            shell.view().update(cx, |this, cx| this.on_moved(window, cx));
+        })
+        .detach();
+        let weak = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            let view = weak.read_with(cx, |shell, _| shell.view());
+            view.map_or(true, |view| view.update(cx, |this, cx| this.on_cross(window, cx)))
+        });
+        shell
+    }
+
+    /// The account that is shown
+    pub fn view(&self) -> Entity<Rustgram> {
+        let shown = self.accounts.iter().find(|account| account.number == self.shown);
+        shown.unwrap_or(&self.accounts[0]).view.clone()
+    }
+
+    pub fn others(&self, number: u32) -> impl Iterator<Item = &Entity<Rustgram>> {
+        self.accounts.iter().filter(move |a| a.number != number).map(|account| &account.view)
+    }
+
+    pub fn views(&self) -> impl Iterator<Item = &Entity<Rustgram>> {
+        self.others(0)
+    }
+
+    pub fn connect(&self, cx: &mut Context<Self>) {
+        for account in &self.accounts {
+            account.view.update(cx, |this, cx| this.connect(cx));
+        }
+    }
+
+    fn insert(&mut self, number: u32, kept: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.last = self.last.max(number);
+        let layout = self.accounts.first().map(|_| self.view().read(cx).layout.clone());
+        let (peers, toasts) = (self.peers.clone(), self.toasts.clone());
+        let view = cx.new(|cx| {
+            let mut this = Rustgram::new(window, cx);
+            (this.number, this.peers) = (number, peers);
+            this.toaster.all = toasts;
+            this.active = false;
+            if let Some(layout) = layout {
+                this.layout = layout;
+            }
+            this
+        });
+        cx.subscribe_in(&view, window, move |shell, _, ask, window, cx| {
+            shell.on_ask(number, *ask, window, cx)
+        })
+        .detach();
+        // The settings of this computer are the same for all of them.
+        cx.observe(&view, move |shell, view, cx| {
+            if shell.shown != number || shell.accounts.len() < 2 {
+                return;
+            }
+            let layout = view.read(cx).layout.clone();
+            let other = |view: &&Entity<Rustgram>| view.read(cx).layout != layout;
+            let changed: Vec<_> = shell.others(number).filter(other).cloned().collect();
+            for view in changed {
+                view.update(cx, |this, _| this.layout = layout.clone());
+            }
+        })
+        .detach();
+        self.peers.borrow_mut().push((number, view.downgrade()));
+        self.accounts.push(Account { number, view, kept });
+    }
+
+    fn save(&self) {
+        if self.demo {
+            return;
+        }
+        let kept = self.accounts.iter().filter(|account| account.kept);
+        let list = List { numbers: kept.map(|account| account.number).collect(), shown: self.shown };
+        if !list.numbers.is_empty()
+            && let Err(error) = fs::write(List::path(), list.text())
+        {
+            eprintln!("accounts.txt: {error}");
+        }
+    }
+
+    fn on_ask(&mut self, number: u32, ask: Ask, window: &mut Window, cx: &mut Context<Self>) {
+        // It may have been removed meanwhile.
+        let Some(at) = self.accounts.iter().position(|account| account.number == number) else {
+            return;
+        };
+        if self.lock.is_some() {
+            match ask {
+                Ask::Open { .. } => return crate::app::tray::show(window, cx),
+                Ask::Show(_) | Ask::Add | Ask::Call | Ask::Lock => return,
+                Ask::Ready | Ask::Gone | Ask::Leave => {}
+            }
+        }
+        match ask {
+            Ask::Lock => self.lock(window, cx),
+            Ask::Ready => self.signed_in(at, window, cx),
+            Ask::Gone => self.gone(at, window, cx),
+            Ask::Show(number) => drop(self.may_show(number, window, cx)),
+            Ask::Open { chat, message } => {
+                crate::app::tray::show(window, cx);
+                if self.may_show(number, window, cx) {
+                    self.accounts[at].view.update(cx, |this, cx| {
+                        this.close_viewer(window, cx);
+                        this.close_story(window, cx);
+                        this.show_message(chat, message, window, cx);
+                    });
+                }
+            }
+            Ask::Add => self.add(window, cx),
+            Ask::Leave => self.leave(at, window, cx),
+            Ask::Call => drop(self.may_show(number, window, cx)),
+        }
+    }
+
+    /// Shows an account unless something would be lost.
+    fn may_show(&mut self, number: u32, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if number != self.shown {
+            let name = self.accounts.iter().find(|account| account.number == number);
+            let name = name.map(|account| account.view.read(cx).brief_name()).unwrap_or_default();
+            let refused = self.view().update(cx, |this, cx| {
+                let records = this.recordings.current.is_some();
+                if records {
+                    let text = format!("Сначала закончите запись, потом откройте «{name}»");
+                    this.notify_user(text, cx);
+                }
+                records
+            });
+            if refused {
+                return false;
+            }
+        }
+        self.show(number, window, cx);
+        true
+    }
+
+    fn show(&mut self, number: u32, window: &mut Window, cx: &mut Context<Self>) {
+        if number == self.shown || !self.accounts.iter().any(|a| a.number == number) {
+            return;
+        }
+        if self.accounts.iter().any(|account| account.number == self.shown) {
+            let layout = self.view().update(cx, |this, cx| {
+                this.step_back(window, cx);
+                this.layout.clone()
+            });
+            self.before = self.shown;
+            self.shown = number;
+            self.view().update(cx, |this, _| this.layout = layout);
+        } else {
+            self.shown = number;
+        }
+        self.bring(window, cx);
+        self.save();
+        cx.notify();
+    }
+
+    /// The shown account hears and sees the user again.
+    pub fn bring(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.lock.is_some() {
+            return;
+        }
+        self.view().update(cx, |this, cx| {
+            this.shown = true;
+            this.set_active(window.is_window_active(), cx);
+            let boxes = this.settings.is_some() || this.dialog.is_some();
+            let field = this.login.is_none() && this.selected.is_some() && !boxes;
+            let focus =
+                if field { this.composer.focus_handle(cx) } else { this.root_focus.clone() };
+            window.focus(&focus, cx);
+            cx.notify();
+        });
+    }
+
+    /// Another account in place of the one that goes away.
+    fn show_other(&mut self, number: u32, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shown != number {
+            return;
+        }
+        let others = || self.accounts.iter().filter(|account| account.number != number);
+        let next = others().find(|account| account.number == self.before).or(others().next());
+        if let Some(next) = next.map(|account| account.number) {
+            self.view().update(cx, |this, cx| this.cancel_recording(cx));
+            self.show(next, window, cx);
+        }
+    }
+
+    fn remove(&mut self, number: u32, cx: &mut Context<Self>) {
+        self.toasts.forget(number, cx);
+        self.peers.borrow_mut().retain(|(other, _)| *other != number);
+        self.accounts.retain(|account| account.number != number);
+        self.save();
+        cx.notify();
+    }
+
+    /// A page for signing in to one more account.
+    fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.accounts.len() >= MOST {
+            return;
+        }
+        // An earlier account may have left its folder.
+        let number = (self.last + 1..).find(|n| self.demo || !td::folder(*n).exists());
+        let number = number.unwrap_or(self.last + 1);
+        if !self.demo
+            && let Err(error) = fs::create_dir_all(td::folder(number))
+        {
+            let text = format!("Не удалось создать папку для аккаунта: {error}");
+            self.view().update(cx, |this, cx| this.notify_user(text, cx));
+            return;
+        }
+        self.insert(number, false, window, cx);
+        if !self.may_show(number, window, cx) {
+            self.drop_new(number, cx);
+            return;
+        }
+        let demo = self.demo;
+        self.view().update(cx, |this, cx| match demo {
+            true => this.login = Some(Login::Qr("tg://login?token=primer".into())),
+            false => this.connect(cx),
+        });
+    }
+
+    fn signed_in(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Account { number, view, kept } = &self.accounts[at];
+        let (number, view) = (*number, view.clone());
+        if *kept {
+            return;
+        }
+        let me = view.read(cx).me;
+        let same = self.accounts.iter().find(|account| {
+            account.number != number && me != 0 && account.view.read(cx).me == me
+        });
+        let Some(same) = same.map(|account| account.number) else {
+            self.accounts[at].kept = true;
+            self.save();
+            cx.notify();
+            return;
+        };
+        // The new session is not needed; its folder is emptied by TDLib.
+        if let Some(client) = view.read(cx).td.as_ref().map(|td| td.client) {
+            cx.spawn(async move |_, _| drop(functions::log_out(client).await)).detach();
+        }
+        self.show(same, window, cx);
+        self.remove(number, cx);
+        self.view().update(cx, |this, cx| {
+            this.notify_user("Этот аккаунт уже добавлен".into(), cx);
+        });
+    }
+
+    fn gone(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let number = self.accounts[at].number;
+        if self.accounts.len() > 1 {
+            self.show_other(number, window, cx);
+            self.remove(number, cx);
+            return;
+        }
+        // The last one makes room for the next user.
+        let old = self.accounts.remove(at);
+        self.peers.borrow_mut().clear();
+        self.toasts.forget(number, cx);
+        self.insert(number, true, window, cx);
+        self.shown = 0;
+        self.show(number, window, cx);
+        let view = self.view();
+        view.update(cx, |this, cx| {
+            this.layout = old.view.read(cx).layout.clone();
+            this.connect(cx);
+        });
+    }
+
+    fn leave(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Account { number, kept, .. } = self.accounts[at];
+        if self.accounts.len() < 2 {
+            return;
+        }
+        self.show_other(number, window, cx);
+        if !kept {
+            self.drop_new(number, cx);
+        }
+    }
+
+    /// Forgets an account nobody has signed in to, with its folder. The folder
+    /// was made by `add` in this very run.
+    fn drop_new(&mut self, number: u32, cx: &mut Context<Self>) {
+        let Some(at) = self.accounts.iter().position(|a| a.number == number && !a.kept) else {
+            return;
+        };
+        let client = self.accounts[at].view.read(cx).td.as_ref().map(|td| td.client);
+        self.remove(number, cx);
+        if self.demo || number < 2 {
+            return;
+        }
+        let folder = td::folder(number);
+        cx.spawn(async move |_, cx| {
+            if let Some(client) = client {
+                let _ = functions::close(client).await;
+            }
+            // TDLib needs a moment to let the files go.
+            for _ in 0..40 {
+                cx.background_executor().timer(Duration::from_millis(500)).await;
+                if !folder.exists() || fs::remove_dir_all(&folder).is_ok() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// One more account with made-up chats, for `--accounts`.
+    pub fn add_demo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.insert(self.last + 1, true, window, cx);
+        let Some(view) = self.accounts.last().map(|account| account.view.clone()) else { return };
+        view.update(cx, |this, cx| {
+            this.show_demo(None, window, cx);
+            this.chats.retain(|chat| [13, 55, 101].contains(&chat.id));
+            this.selected = this.chats.first().map(|chat| chat.id);
+            if let Some(mut person) = this.people.remove(&this.me) {
+                person.name = "Рабочий".into();
+                this.me = 5;
+                this.people.insert(this.me, person);
+            }
+            this.stories.clear();
+            this.rebuild();
+        });
+        let view = self.view();
+        window.focus(&view.read(cx).composer.focus_handle(cx), cx);
+    }
+}
+
+impl Render for Shell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        match self.lock_page(window, cx) {
+            Some(page) => page,
+            None => div().size_full().child(self.view()),
+        }
+    }
+}
+
+impl Rustgram {
+    pub fn brief_name(&self) -> String {
+        let name = self.people.get(&self.me).map(|person| person.name.clone());
+        name.filter(|name| !name.is_empty()).unwrap_or_else(|| "Новый аккаунт".into())
+    }
+
+    pub fn brief(&self) -> Brief {
+        let person = self.people.get(&self.me);
+        Brief {
+            number: self.number,
+            id: self.me,
+            name: self.brief_name(),
+            photo: person.and_then(|person| self.files.get(&person.photo)).cloned(),
+            unread: self.unread_chats(),
+            calls: self.in_call(),
+        }
+    }
+
+    /// Another account comes in front.
+    pub fn step_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_viewer(window, cx);
+        self.close_story(window, cx);
+        self.stop_playing(cx);
+        self.drawer = false;
+        self.panel.open = false;
+        (self.menu, self.chat_menu, self.folder_menu, self.field_menu) = (None, None, None, None);
+        (self.member_menu, self.send_menu, self.profile_menu) = (None, None, None);
+        self.filter_menu = None;
+        self.shown = false;
+        self.set_active(false, cx);
+    }
+
+    fn other_accounts(&self) -> Vec<Entity<Rustgram>> {
+        let peers = self.peers.borrow();
+        let others = peers.iter().filter(|(number, _)| *number != self.number);
+        others.filter_map(|(_, view)| view.upgrade()).collect()
+    }
+
+    pub fn has_neighbours(&self) -> bool {
+        self.peers.borrow().len() > 1
+    }
+
+    /// The users of the other accounts
+    pub fn other_users(&self, cx: &gpui::App) -> Vec<i64> {
+        let others = self.other_accounts();
+        others.iter().map(|view| view.read(cx).me).filter(|me| *me != 0).collect()
+    }
+
+    /// Whether another account has a call.
+    pub fn others_call(&self, cx: &gpui::App) -> bool {
+        self.other_accounts().iter().any(|view| view.read(cx).in_call())
+    }
+
+    /// The accounts in the main menu.
+    pub fn account_rows(&self, scale: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut briefs: Vec<Brief> =
+            self.other_accounts().iter().map(|view| view.read(cx).brief()).collect();
+        let room = briefs.len() + 1 < MOST;
+        if !briefs.is_empty() {
+            briefs.push(self.brief());
+            briefs.sort_by_key(|brief| brief.number);
+        }
+        let row = |id: (&'static str, u64)| {
+            div()
+                .id(id)
+                .h(px(42.))
+                .pl(px(18.))
+                .pr(px(16.))
+                .flex()
+                .items_center()
+                .gap(px(15.))
+                .cursor_pointer()
+                .hover(|s| s.bg(c("windowBgOver")))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(c("windowBoldFg"))
+        };
+        let mut rows: Vec<AnyElement> = briefs
+            .into_iter()
+            .map(|brief| {
+                let own = brief.number == self.number;
+                let number = brief.number;
+                let count = (brief.unread > 0 && !own).then(|| {
+                    badge(brief.unread.to_string(), c("dialogsUnreadBg"), c("dialogsUnreadFg"), 19.)
+                        .px(px(5.))
+                });
+                row(("account", number as u64))
+                    .child(avatar(brief.id, &brief.name, brief.photo.as_ref(), 28.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().truncate().child(crate::kit::emoji::text(&brief.name)))
+                            .when(brief.calls, |el| {
+                                el.child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .line_height(px(14.))
+                                        .font_weight(FontWeight::NORMAL)
+                                        .text_color(c("windowActiveTextFg"))
+                                        .child("Идёт звонок"),
+                                )
+                            }),
+                    )
+                    .children(count)
+                    .when(own, |el| {
+                        el.child(icon("poll_select_check", c("windowActiveTextFg"), scale))
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.drawer = false;
+                        if !own {
+                            cx.emit(Ask::Show(number));
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        if room {
+            rows.push(
+                row(("account-add", 0))
+                    .pl(px(20.))
+                    .gap(px(17.))
+                    .child(icon("menu_add", c("menuIconFg"), scale))
+                    .child("Добавить аккаунт")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.drawer = false;
+                        cx.emit(Ask::Add);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        rows.push(div().h(px(1.)).my(px(8.)).bg(c("shadowFg")).into_any_element());
+        rows
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_list_is_remembered() {
+        let list = List { numbers: vec![1, 3], shown: 3 };
+        assert_eq!(List::parse(&list.text()), list);
+    }
+
+    #[test]
+    fn a_broken_list_still_has_an_account() {
+        let first = List { numbers: vec![1], shown: 1 };
+        for text in ["", "accounts =", "accounts = x -2 0\nshown = 7", "мусор"] {
+            assert_eq!(List::parse(text), first, "{text}");
+        }
+        let list = List::parse("shown = 9\naccounts = 2 2 4");
+        assert_eq!(list, List { numbers: vec![2, 4], shown: 2 });
+    }
+
+    /// Nobody signs in here: both only say that they wait for their settings.
+    #[test]
+    fn two_connections_do_not_take_each_others_updates() {
+        use futures::StreamExt;
+        use tdlib_rs::enums::{AuthorizationState, Update};
+        let clients = [tdlib_rs::create_client(), tdlib_rs::create_client()];
+        let updates = clients.map(td::listen);
+        futures::executor::block_on(async {
+            for client in clients {
+                functions::set_log_verbosity_level(1, client).await.unwrap();
+            }
+            for (client, mut updates) in clients.into_iter().zip(updates) {
+                let waits = |update: &Update| {
+                    matches!(update, Update::AuthorizationState(state)
+                        if state.authorization_state == AuthorizationState::WaitTdlibParameters)
+                };
+                while !waits(&updates.next().await.unwrap()) {}
+                functions::close(client).await.unwrap();
+                let closed = |update: &Update| {
+                    matches!(update, Update::AuthorizationState(state)
+                        if state.authorization_state == AuthorizationState::Closed)
+                };
+                while !closed(&updates.next().await.unwrap()) {}
+            }
+        });
+    }
+
+    #[test]
+    fn every_account_has_its_own_folder() {
+        assert!(td::folder(1).ends_with("tdlib-data"));
+        assert!(td::folder(2).ends_with("tdlib-data-2"));
+    }
+}

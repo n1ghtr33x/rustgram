@@ -1,0 +1,1 @@
+https://github.com/desktop-app/rlottie, commit cbfdcdd2830b4beba53e64e72c11cb0328a720a9, unmodified; unused parts left out.

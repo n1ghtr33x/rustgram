@@ -1,0 +1,287 @@
+//! A sticker to say hello with in an empty chat, and what Telegram itself has to say.
+
+use crate::{
+    kit::boxes::Dialog,
+    kit::emoji,
+    telegram::model::{Chat, ChatKind, StickerItem, demo_stickers, fit, list_date},
+    telegram::td,
+    kit::theme::c,
+    ui::Rustgram,
+};
+use gpui::{Context, Div, FontWeight, div, img, prelude::*, px};
+use tdlib_rs::{
+    enums::{MessageContent, ReactionNotificationSource as Source, Stickers},
+    functions, types,
+};
+
+const SIDE: f32 = 160.;
+
+#[derive(Default)]
+pub struct Greeting {
+    asked: bool,
+    stickers: Vec<StickerItem>,
+    /// What companies say in an empty chat: a title and a text
+    pages: std::collections::HashMap<i64, (String, String)>,
+}
+
+impl Greeting {
+    /// Every chat keeps its own sticker.
+    fn of(&self, chat: i64) -> Option<&StickerItem> {
+        let count = self.stickers.len() as i64;
+        self.stickers.get(chat.checked_rem_euclid(count)? as usize)
+    }
+}
+
+/// Whether there is nothing in the chat at all, and not just nothing loaded.
+fn is_empty(chat: &Chat) -> bool {
+    chat.kind == ChatKind::Private
+        && chat.secret.is_none()
+        && chat.last.is_none()
+        && chat.messages.is_empty()
+        && !chat.loading
+}
+
+pub fn source_name(source: &Source) -> &'static str {
+    match source {
+        Source::None => "Выключены",
+        Source::Contacts => "От контактов",
+        Source::All => "От всех",
+    }
+}
+
+fn next(source: &Source) -> Source {
+    match source {
+        Source::None => Source::Contacts,
+        Source::Contacts => Source::All,
+        Source::All => Source::None,
+    }
+}
+
+fn frozen_words(until: i32, link: &str) -> String {
+    let mut text = String::from("Telegram заморозил этот аккаунт: писать сообщения сейчас нельзя.");
+    if until > 0 {
+        text += &format!(" Если не обжаловать, он будет удалён {}.", list_date(until as i64));
+    }
+    if !link.is_empty() {
+        text += &format!("\n\nОбжаловать: {link}");
+    }
+    text
+}
+
+impl Rustgram {
+    /// Gets the sticker for an empty chat that was just opened.
+    pub fn want_greeting(&mut self, chat: i64, cx: &mut Context<Self>) {
+        if !self.chat(chat).is_some_and(|chat| chat.kind == ChatKind::Private && chat.last.is_none()) {
+            return;
+        }
+        self.want_start_page(chat, cx);
+        if let Some(sticker) = self.greeting.of(chat).cloned() {
+            return self.want_files(&[sticker.file, sticker.thumbnail], cx);
+        }
+        if std::mem::replace(&mut self.greeting.asked, true) {
+            return;
+        }
+        let Some(client) = self.client() else {
+            self.greeting.stickers = demo_stickers();
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let found = functions::get_greeting_stickers(client).await;
+            let _ = this.update(cx, |this, cx| match found {
+                Ok(Stickers::Stickers(found)) => {
+                    this.greeting.stickers = td::sticker_items(&found.stickers);
+                    if let Some(open) = this.selected.filter(|_| !this.greeting.stickers.is_empty()) {
+                        this.want_greeting(open, cx);
+                    }
+                    cx.notify();
+                }
+                Err(error) => {
+                    this.greeting.asked = false;
+                    eprintln!("greeting: {} {}", error.code, error.message);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn want_start_page(&mut self, chat: i64, cx: &mut Context<Self>) {
+        let Some(client) = self.client().filter(|_| !self.greeting.pages.contains_key(&chat)) else {
+            return;
+        };
+        let Some(user) = self.chat(chat).map(|chat| chat.peer) else { return };
+        cx.spawn(async move |this, cx| {
+            let Ok(tdlib_rs::enums::UserFullInfo::UserFullInfo(full)) =
+                functions::get_user_full_info(user, client).await
+            else {
+                return;
+            };
+            let Some(page) = full.business_info.and_then(|info| info.start_page) else { return };
+            let _ = this.update(cx, |this, cx| {
+                this.greeting.pages.insert(chat, (page.title, page.message));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn render_greeting(&self, scale: f32, cx: &mut Context<Self>) -> Option<Div> {
+        let id = self.selected.filter(|_| self.thread.is_none() && self.can_write())?;
+        let chat = self.chat(id).filter(|chat| chat.peer != self.me && is_empty(chat))?;
+        if self.people.get(&chat.peer).is_some_and(|person| person.bot) {
+            return None;
+        }
+        let sticker = self.greeting.of(id);
+        let picture = sticker.and_then(|item| {
+            let (w, h) = fit(item.width, item.height, SIDE, SIDE);
+            let moving = self.files.get(&item.file).filter(|_| item.animated);
+            let frame = moving
+                .and_then(|path| self.motions.show(item.file, path, (w * scale, h * scale)))
+                .map(img);
+            let still = || self.files.get(&item.thumbnail).map(|path| img(path.clone()));
+            Some(frame.or_else(still)?.w(px(w)).h(px(h)))
+        });
+        let sent = sticker.cloned();
+        let (title, words) = self.greeting.pages.get(&id).cloned().unwrap_or_default();
+        let or = |text: String, usual: &str| if text.is_empty() { usual.to_string() } else { text };
+        let title = or(title, "Здесь пока ничего нет");
+        let words = or(words, "Напишите сообщение или нажмите на стикер, чтобы поздороваться.");
+        Some(
+            div().absolute().inset_0().flex().items_center().justify_center().child(
+                div()
+                    .id("greeting")
+                    .w(px(240.))
+                    .px(px(18.))
+                    .py(px(14.))
+                    .rounded(px(14.))
+                    .bg(c("msgServiceBg"))
+                    .text_color(c("msgServiceFg"))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(6.))
+                    .cursor_pointer()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(emoji::text(&title)))
+                    .child(div().text_center().child(emoji::text(&words)))
+                    .child(
+                        div()
+                            .size(px(SIDE))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .children(picture),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(sticker) = &sent {
+                            this.send_sticker(sticker, cx);
+                        }
+                    })),
+            ),
+        )
+    }
+
+    /// Shows a box unless something else is open.
+    fn tell(&mut self, text: String, cx: &mut Context<Self>) {
+        if self.dialog.is_some() {
+            return self.notify_user(text, cx);
+        }
+        self.dialog = Some(Dialog::Notice(text));
+        cx.notify();
+    }
+
+    pub fn on_service(&mut self, update: types::UpdateServiceNotification, cx: &mut Context<Self>) {
+        if let MessageContent::MessageText(message) = update.content {
+            self.tell(message.text.text, cx);
+        }
+    }
+
+    pub fn on_freeze(&mut self, update: types::UpdateFreezeState, cx: &mut Context<Self>) {
+        if update.is_frozen {
+            self.tell(frozen_words(update.deletion_date, &update.appeal_link), cx);
+        }
+    }
+
+    pub fn on_terms(&mut self, update: types::UpdateTermsOfService, cx: &mut Context<Self>) {
+        if self.dialog.is_none() {
+            let text = update.terms_of_service.text.text;
+            self.dialog = Some(Dialog::Terms { id: update.terms_of_service_id, text });
+            cx.notify();
+        }
+    }
+
+    pub fn accept_terms(&mut self, id: String, cx: &mut Context<Self>) {
+        let Some(client) = self.client() else { return };
+        self.attempt("Не удалось принять условия", cx, functions::accept_terms_of_service(id, client));
+    }
+
+    /// Whose reactions one hears about; `story` for those to stories.
+    pub fn turn_reactions(&mut self, story: bool, cx: &mut Context<Self>) {
+        let Some(now) = &mut self.reaction_alerts else { return };
+        let old = now.clone();
+        let source =
+            if story { &mut now.story_reaction_source } else { &mut now.message_reaction_source };
+        *source = next(source);
+        let wanted = now.clone();
+        cx.notify();
+        let Some(client) = self.client() else { return };
+        cx.spawn(async move |this, cx| {
+            let result = functions::set_reaction_notification_settings(wanted, client).await;
+            if let Err(error) = result {
+                let _ = this.update(cx, |this, cx| {
+                    this.reaction_alerts = Some(old);
+                    this.notify_user(format!("Не получилось: {}", error.message), cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// A chat that begins in the example.
+    pub fn begin_demo_chat(&mut self, user: i64) -> Option<i64> {
+        let person = self.people.get(&user)?;
+        let mut chat = Chat::new(user, ChatKind::Private, person.name.clone());
+        (chat.peer, chat.online, chat.status) = (user, person.online, person.status.clone());
+        (chat.loaded, chat.complete) = (true, true);
+        self.chats.push(chat);
+        Some(user)
+    }
+}
+
+pub fn demo_alerts() -> types::ReactionNotificationSettings {
+    types::ReactionNotificationSettings {
+        message_reaction_source: Source::Contacts,
+        story_reaction_source: Source::None,
+        sound_id: 0,
+        show_preview: true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_really_empty_chats_are_greeted() {
+        let mut chat = Chat::new(5, ChatKind::Private, "a");
+        chat.loading = false;
+        assert!(is_empty(&chat));
+        chat.last = Some(Default::default());
+        assert!(!is_empty(&chat));
+        assert!(!is_empty(&Chat::new(5, ChatKind::Group, "a")));
+    }
+
+    #[test]
+    fn a_chat_keeps_its_sticker() {
+        let mut greeting = Greeting::default();
+        assert!(greeting.of(5).is_none());
+        greeting.stickers = demo_stickers();
+        assert_eq!(greeting.of(7).unwrap().file, greeting.of(7).unwrap().file);
+        assert!(greeting.of(-7).is_some());
+    }
+
+    #[test]
+    fn sources_go_round() {
+        let all = next(&next(&Source::None));
+        assert_eq!(all, Source::All);
+        assert_eq!(next(&all), Source::None);
+    }
+}

@@ -1,0 +1,29 @@
+//! Messages: their text, loading, and what can be done with them.
+
+pub mod about;
+pub mod article;
+pub mod batch;
+pub mod code;
+pub mod dates;
+pub mod effects;
+pub mod format;
+pub mod forward;
+pub mod hints;
+pub mod history;
+pub mod hush;
+pub mod interact;
+pub mod later;
+pub mod link_bar;
+pub mod pinned;
+pub mod places;
+pub mod polls;
+pub mod previews;
+pub mod quick;
+pub mod quotes;
+pub mod rich;
+pub mod seen;
+pub mod taps;
+pub mod tasks;
+pub mod translate;
+pub mod typing;
+pub mod unread;

@@ -1,0 +1,1269 @@
+//! Profiles of people, groups and channels, and the main menu.
+
+use crate::{
+    kit::boxes::Dialog,
+    kit::emoji,
+    kit::icons::icon,
+    telegram::model::{self, CardKind, ChatKind, Media, MediaKind, Message},
+    media::playback::Action,
+    kit::theme::c,
+    ui::{Rustgram, avatar, menu_item, popup},
+    media::viewer::{Shot, shots},
+};
+use gpui::{
+    AnyElement, ClickEvent, ClipboardItem, Context, Div, FontWeight, MouseButton, ObjectFit,
+    Pixels, Point, Stateful, Window, div, img, prelude::*, px,
+};
+use std::path::PathBuf;
+
+/// infoMinimalWidth and infoDesiredWidth
+pub const NARROW: f32 = 324.;
+pub const WIDE: f32 = 392.;
+
+/// What is known about a person.
+#[derive(Clone, Debug, Default)]
+pub struct Person {
+    pub name: String,
+    pub online: bool,
+    pub status: String,
+    pub phone: String,
+    pub username: String,
+    pub first: String,
+    pub last: String,
+    pub contact: bool,
+    pub bot: bool,
+    /// File of the small photo, or zero
+    pub photo: i32,
+}
+
+/// A kind of shared content.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Section {
+    Photos,
+    Videos,
+    Files,
+    Links,
+    Voices,
+    Music,
+    Gifs,
+    /// Groups in common with a person
+    Groups,
+    Stories,
+    /// One's own that are over
+    OldStories,
+    /// Songs that a person shows
+    Tunes,
+}
+
+impl Section {
+    pub const SHARED: [Self; 7] = [
+        Self::Photos,
+        Self::Videos,
+        Self::Files,
+        Self::Music,
+        Self::Links,
+        Self::Voices,
+        Self::Gifs,
+    ];
+
+    fn icon(self) -> &'static str {
+        match self {
+            Self::Photos => "info_media_photo",
+            Self::Videos => "info_media_video",
+            Self::Files => "info_media_file",
+            Self::Links => "info_media_link",
+            Self::Voices => "info_media_voice",
+            Self::Music | Self::Tunes => "info_media_audio",
+            Self::Gifs => "info_media_gif",
+            Self::Groups => "info_common_groups",
+            Self::Stories => "info_media_stories",
+            Self::OldStories => "info_stories_archive",
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::Photos => "Фотографии",
+            Self::Videos => "Видео",
+            Self::Files => "Файлы",
+            Self::Links => "Ссылки",
+            Self::Voices => "Голосовые сообщения",
+            Self::Music => "Аудиофайлы",
+            Self::Gifs => "GIF",
+            Self::Groups => "Общие группы",
+            Self::Stories => "Истории",
+            Self::OldStories => "Архив историй",
+            Self::Tunes => "Музыка",
+        }
+    }
+
+    fn counted(self, n: i32) -> String {
+        let forms = match self {
+            Self::Photos => ["фотография", "фотографии", "фотографий"],
+            Self::Videos => ["видео"; 3],
+            Self::Files => ["файл", "файла", "файлов"],
+            Self::Links => ["ссылка", "ссылки", "ссылок"],
+            Self::Voices => {
+                ["голосовое сообщение", "голосовых сообщения", "голосовых сообщений"]
+            }
+            Self::Music => ["аудиофайл", "аудиофайла", "аудиофайлов"],
+            Self::Gifs => ["GIF"; 3],
+            Self::Groups => ["общая группа", "общие группы", "общих групп"],
+            Self::Stories => ["история", "истории", "историй"],
+            Self::OldStories => ["история в архиве", "истории в архиве", "историй в архиве"],
+            Self::Tunes => ["песня в профиле", "песни в профиле", "песен в профиле"],
+        };
+        format!("{n} {}", model::plural(n, forms))
+    }
+
+    fn holds(self, message: &Message) -> bool {
+        let media = message.media.as_ref().map(|media| media.kind);
+        match self {
+            Self::Photos => media == Some(MediaKind::Photo),
+            Self::Videos => media == Some(MediaKind::Video),
+            Self::Gifs => media == Some(MediaKind::Gif),
+            Self::Files => {
+                matches!(&message.card, Some(card) if matches!(card.kind, CardKind::Document { .. }))
+            }
+            Self::Music => {
+                matches!(&message.card, Some(card) if matches!(card.kind, CardKind::Song { .. }))
+            }
+            Self::Voices => {
+                media == Some(MediaKind::Circle)
+                    || matches!(&message.card, Some(card) if matches!(card.kind, CardKind::Voice { .. }))
+            }
+            Self::Links => find_link(&message.text).is_some(),
+            Self::Groups | Self::Stories | Self::OldStories | Self::Tunes => false,
+        }
+    }
+}
+
+/// The line of a profile that opens the channel of the person
+pub const PERSONAL: &str = "Личный канал";
+
+pub struct Profile {
+    /// The chat or person shown
+    pub peer: i64,
+    /// The person, or the chat itself for groups and channels
+    pub user: i64,
+    pub gifts: i32,
+    pub blocked: bool,
+    /// The channel that a person shows in the profile, or zero
+    pub personal: i64,
+    /// Values and what they are, such as a phone number
+    pub lines: Vec<(String, &'static str)>,
+    pub counts: Vec<(Section, i32)>,
+    pub members: Vec<i64>,
+    pub groups: Vec<i64>,
+    pub photos: Vec<Shot>,
+    pub section: Option<Section>,
+    /// Newest first
+    pub shared: Vec<Message>,
+    pub stories: Vec<crate::stories::shelf::Kept>,
+    /// Where to go on, or zero at the end
+    pub next: i64,
+    pub loading: bool,
+}
+
+/// The first link in a text, with its scheme. Only ordinary web links count.
+pub fn find_link(text: &str) -> Option<String> {
+    text.split_whitespace().find_map(|word| {
+        let word = word.trim_matches(|ch: char| "()[]<>«»\"',.;:!?".contains(ch));
+        let lower = word.to_ascii_lowercase();
+        if lower.starts_with("https://") || lower.starts_with("http://") {
+            return (word.len() > 8).then(|| word.to_string());
+        }
+        let host = lower.split(['/', '?', '#']).next().unwrap_or("");
+        let (name, zone) = host.rsplit_once('.')?;
+        let plain = |s: &str| s.chars().all(|ch| ch.is_ascii_alphanumeric() || ".-".contains(ch));
+        let known = ["com", "ru", "org", "net", "me", "io", "dev", "pl", "ua", "by", "tv", "app"];
+        (!name.is_empty() && plain(name) && known.contains(&zone)).then(|| format!("https://{word}"))
+    })
+}
+
+fn top_button(id: &'static str, name: &'static str, scale: f32) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .w(px(48.))
+        .h_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .child(icon(name, c("boxTitleCloseFg"), scale))
+}
+
+impl Rustgram {
+    /// The name, status and photo of a chat or person.
+    fn peer(&self, id: i64) -> (String, String, bool, Option<PathBuf>) {
+        // The chat with oneself is «Избранное», but the profile has a name.
+        if let Some(chat) = self.chat(id).filter(|_| id != self.me) {
+            return (chat.title.clone(), chat.status.clone(), chat.online, chat.photo.clone());
+        }
+        let person = self.people.get(&id).cloned().unwrap_or_default();
+        (person.name, person.status, person.online, self.files.get(&person.photo).cloned())
+    }
+
+    /// Opens a profile, or closes it when it is the one shown.
+    pub fn toggle_profile(&mut self, peer: i64, cx: &mut Context<Self>) {
+        if self.profile.as_ref().is_some_and(|profile| profile.peer == peer) {
+            self.profile = None;
+            cx.notify();
+        } else {
+            self.open_profile(peer, cx);
+        }
+    }
+
+    pub fn open_profile(&mut self, peer: i64, cx: &mut Context<Self>) {
+        self.drawer = false;
+        let user = self.chat(peer).map_or(peer, |chat| chat.peer);
+        let mut profile = Profile {
+            peer,
+            user,
+            gifts: if self.td.is_none() && user > 0 { 2 } else { 0 },
+            blocked: false,
+            personal: 0,
+            lines: Vec::new(),
+            counts: Vec::new(),
+            members: Vec::new(),
+            groups: Vec::new(),
+            photos: Vec::new(),
+            section: None,
+            shared: Vec::new(),
+            stories: Vec::new(),
+            next: 0,
+            loading: false,
+        };
+        if let Some(person) = self.people.get(&user) {
+            if !person.phone.is_empty() {
+                profile.lines.push((format!("+{}", person.phone), "Телефон"));
+            }
+            if !person.username.is_empty() {
+                profile.lines.push((format!("@{}", person.username), "Имя пользователя"));
+            }
+        }
+        if self.td.is_none() {
+            // Made-up chats have everything at hand.
+            if user == 3 {
+                profile.personal = 101;
+                profile.lines.push((self.chat_name(101), PERSONAL));
+            }
+            if let Some(note) = self.notes.get(&user).filter(|note| !note.is_empty()) {
+                profile.lines.push((note.clone(), crate::settings::account::NOTE));
+            }
+            if let Some(chat) = self.chat(peer) {
+                let count = |s: Section| chat.messages.iter().filter(|m| s.holds(m)).count() as i32;
+                profile.counts = Section::SHARED
+                    .into_iter()
+                    .map(|s| (s, count(s)))
+                    .filter(|(_, n)| *n > 0)
+                    .collect();
+                if user == 3 || user == self.me {
+                    profile.counts.insert(0, (Section::Tunes, 2));
+                }
+            }
+        }
+        self.profile = Some(profile);
+        let group = self.chat(peer).is_some_and(|chat| chat.kind != ChatKind::Private);
+        if group && self.td.is_none() {
+            self.load_known(peer, cx);
+        }
+        self.load_profile(peer, cx);
+        self.count_stories(peer, cx);
+        cx.notify();
+    }
+
+    fn open_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        let Some(peer) = self.profile.as_ref().map(|profile| profile.peer) else { return };
+        let tunes = self.td.is_none() && section == Section::Tunes;
+        let tunes = tunes.then(|| self.demo_tunes());
+        let demo = self.td.is_none().then(|| self.chat(peer)).flatten().map(|chat| {
+            chat.messages.iter().rev().filter(|m| section.holds(m)).cloned().collect::<Vec<_>>()
+        });
+        let Some(profile) = &mut self.profile else { return };
+        profile.section = Some(section);
+        profile.shared = tunes.or(demo).unwrap_or_default();
+        profile.stories.clear();
+        profile.next = 0;
+        if section == Section::Stories {
+            self.load_albums(peer, cx);
+        }
+        if section != Section::Groups {
+            self.load_shared(cx);
+        }
+        cx.notify();
+    }
+
+    /// `alone` when the profile takes the place of the chat.
+    pub fn render_profile(
+        &self,
+        width: f32,
+        alone: bool,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let profile = self.profile.as_ref()?;
+        let page = div()
+            .relative()
+            .flex_none()
+            .w(px(width))
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(c("windowBg"))
+            .border_l_1()
+            .border_color(c("shadowFg"));
+        let Some(section) = profile.section else {
+            return Some(page.child(self.render_info(profile, alone, scale, cx)));
+        };
+        Some(
+            page.child(
+                div()
+                    .flex_none()
+                    .h(px(54.)) // infoTopBarHeight
+                    .flex()
+                    .items_center()
+                    .border_b_1()
+                    .border_color(c("shadowFg"))
+                    .child(top_button("profile-back", "info_back", scale).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            if let Some(profile) = &mut this.profile {
+                                profile.section = None;
+                                profile.shared.clear();
+                            }
+                            cx.notify();
+                        },
+                    )))
+                    .child(
+                        div()
+                            .flex_1()
+                            .pl(px(6.))
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(c("windowBoldFg"))
+                            .child(section.title()),
+                    )
+                    .when(!alone, |el| {
+                        el.child(top_button("profile-close", "info_close", scale).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.profile = None;
+                                cx.notify();
+                            }),
+                        ))
+                    }),
+            )
+            .child(self.render_section(profile, section, width, scale, cx)),
+        )
+    }
+
+    /// The photo, name and buttons at the top: infoProfileTopBar.
+    fn render_cover(
+        &self,
+        profile: &Profile,
+        alone: bool,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let peer = profile.peer;
+        let (name, status, online, photo) = self.peer(peer);
+        let chat = self.chat(peer);
+        let (user, person) = (profile.user, profile.user > 0);
+        let badge_of = self.chat(peer).map_or(peer, |chat| chat.peer);
+        let tint = crate::people::tints::behind(badge_of);
+        let tinted = tint.is_some();
+        let button_bg = if tinted { gpui::black().opacity(0.22) } else { c("windowBg") };
+        let action = |id: &'static str, name: &'static str, label: &'static str| {
+            div()
+                .id(id)
+                .flex_1()
+                .h(px(52.)) // infoProfileTopBarActionButtonSize
+                .rounded(px(8.))
+                .bg(button_bg)
+                .hover(move |s| s.bg(button_bg.opacity(0.7)))
+                .cursor_pointer()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_between()
+                .pt(px(5.))
+                .pb(px(5.))
+                .child(
+                    div()
+                        .h(px(24.))
+                        .flex()
+                        .items_center()
+                        .child(icon(name, c("windowBoldFg"), scale)),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .line_height(px(15.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(c("windowBoldFg"))
+                        .child(label),
+                )
+        };
+        let centred = || div().max_w_full().truncate();
+        let close = cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.profile = None;
+            cx.notify();
+        });
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .items_center()
+            .bg(c("windowBgOver"))
+            .when_some(tint, |el, tint| el.bg(tint))
+            .pt(px(24.)) // infoProfileTopBarPhotoTop
+            .pb(px(16.))
+            .px(px(19.))
+            .child(
+                div()
+                    .id("profile-photo")
+                    .when(!profile.photos.is_empty(), |el| el.cursor_pointer())
+                    .child(avatar(peer, &name, photo.as_ref(), 80.))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let photos = this.profile.as_ref().map(|p| p.photos.clone());
+                        if let Some(first) = photos.as_ref().and_then(|p| p.first()) {
+                            let message = first.message;
+                            this.view(photos.unwrap_or_default(), message, window, cx);
+                        }
+                    })),
+            )
+            .child(
+                div()
+                    .mt(px(9.))
+                    .max_w_full()
+                    .flex()
+                    .text_size(px(14.))
+                    .line_height(px(20.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(c("windowBoldFg"))
+                    .child(div().min_w_0().truncate().child(emoji::text(&name)))
+                    .children(self.badge(badge_of, false, scale)),
+            )
+            .child(
+                centred()
+                    .mt(px(1.))
+                    .text_color(match (tinted, online) {
+                        (true, _) => c("windowBoldFg").opacity(0.75),
+                        (_, true) => c("windowActiveTextFg"),
+                        _ => c("windowSubTextFg"),
+                    })
+                    .child(status),
+            )
+            .child(
+                div()
+                    .mt(px(16.))
+                    .w_full()
+                    .flex()
+                    .gap(px(10.))
+                    .child(action("profile-chat", "settings_chat", "Чат").on_click(cx.listener(
+                        move |this, _, window, cx| this.open_peer(peer, window, cx),
+                    )))
+                    .children(chat.filter(|_| user != self.me).map(|chat| {
+                        let muted = chat.muted;
+                        let name = if muted { "menu_mute" } else { "info_notifications" };
+                        action("profile-mute", name, "Звук").on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                if muted {
+                                    this.set_muted(peer, false, cx);
+                                    this.notify_user("Уведомления включены".into(), cx);
+                                } else {
+                                    this.ask(Dialog::Mute { chat: peer, topic: None }, window, cx);
+                                }
+                            },
+                        ))
+                    }))
+                    .when(person && user != self.me, |el| {
+                        el.child(action("profile-call", "calls_call_answer", "Звонок").on_click(
+                            cx.listener(move |this, _, _, cx| this.open_call(user, cx)),
+                        ))
+                    })
+                    .child(action("profile-more", "profile_profile_more", "Ещё").on_click(
+                        cx.listener(|this, event: &ClickEvent, _, cx| {
+                            this.profile_menu = Some(event.position());
+                            cx.notify();
+                        }),
+                    )),
+            )
+            .child(if alone {
+                top_button("profile-back", "info_back", scale)
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .h(px(54.))
+                    .on_click(close)
+            } else {
+                top_button("profile-close", "info_close", scale)
+                    .absolute()
+                    .right_0()
+                    .top_0()
+                    .h(px(54.))
+                    .on_click(close)
+            })
+    }
+
+    fn render_info(
+        &self,
+        profile: &Profile,
+        alone: bool,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (user, peer) = (profile.user, profile.peer);
+        let person = self.people.get(&user).filter(|_| user > 0).cloned();
+        let other = person.as_ref().filter(|_| user != self.me);
+        let gap = || div().flex_none().h(px(8.)).bg(c("boxDividerBg"));
+        let id = (user.to_string(), "ID");
+        let personal = profile.personal;
+        let lines = profile.lines.iter().cloned().chain([id]).enumerate().map(|(i, (value, label))| {
+            let copied = value.clone();
+            let link = value.strip_prefix('@').map(|name| format!("https://t.me/{name}"));
+            div()
+                .id(("line", i))
+                .relative()
+                .pl(px(23.)) // infoProfileLabeledPadding
+                .pr(px(if link.is_some() { 60. } else { 20. }))
+                .pt(px(9.))
+                .pb(px(7.))
+                .cursor_pointer()
+                .hover(|s| s.bg(c("windowBgOver")))
+                .child(
+                    div()
+                        .when(link.is_some() || label == PERSONAL, |el| {
+                            el.text_color(c("windowActiveTextFg"))
+                        })
+                        .child(emoji::text(&value)),
+                )
+                .child(div().mt(px(3.)).text_color(c("windowSubTextFg")).child(label))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if label == PERSONAL {
+                        return this.open_far(personal, window, cx);
+                    }
+                    crate::app::hidden::copy(cx, ClipboardItem::new_string(copied.clone()));
+                    this.notify_user("Скопировано".into(), cx);
+                }))
+                .children(link.map(|link| {
+                    div()
+                        .id("profile-qr")
+                        .absolute()
+                        .right(px(15.))
+                        .top(px(10.))
+                        .size(px(34.)) // infoProfileLabeledButtonQr
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon("menu_qr_code", c("windowActiveTextFg"), scale))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.ask(Dialog::Qr(link.clone()), window, cx);
+                        }))
+                }))
+        });
+        let lines: Vec<_> = lines.collect();
+        let row = |id: &'static str, name: &'static str, label: String, color: &str| {
+            div()
+                .id(id)
+                .relative()
+                .h(px(38.))
+                .pl(px(79.))
+                .pt(px(10.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(c(color))
+                .child(
+                    icon(name, c(color), scale)
+                        .absolute()
+                        // infoSharedMediaButtonIconPosition; the gift has smaller margins
+                        .left(px(if name == "chat_input_gift" { 24. } else { 20. }))
+                        .top(px(if name == "chat_input_gift" { 7. } else { 3. })),
+                )
+                .child(emoji::text(&label))
+        };
+        let clickable = |el: Stateful<Div>| el.cursor_pointer().hover(|s| s.bg(c("windowBgOver")));
+        let gifts = (profile.gifts > 0).then(|| {
+            let forms = ["подарок", "подарка", "подарков"];
+            let label = format!("{} {} 🎁", profile.gifts, model::plural(profile.gifts, forms));
+            row("gifts", "chat_input_gift", label, "windowBoldFg")
+        });
+        div()
+            .id("profile")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(self.render_cover(profile, alone, scale, cx))
+            .child(
+                div().py(px(8.)).children(lines).when(
+                    other.is_some_and(|person| !person.contact && !person.bot),
+                    |el| {
+                        el.child(
+                            div()
+                                .id("add-contact")
+                                .pl(px(23.)) // infoMainButton
+                                .py(px(10.))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(c("windowBgOver")))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(c("lightButtonFg"))
+                                .child("ДОБАВИТЬ КОНТАКТ")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.ask_contact(user, window, cx)
+                                })),
+                        )
+                    },
+                ),
+            )
+            .when(!profile.counts.is_empty() || gifts.is_some(), |el| {
+                el.child(gap()).child(div().py(px(7.)).children(gifts).children(
+                    profile.counts.iter().map(|&(section, count)| {
+                        let label = section.counted(count);
+                        clickable(row(section.title(), section.icon(), label, "windowBoldFg"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.open_section(section, cx)
+                            }))
+                    }),
+                ))
+            })
+            .when_some(other, |el, person| {
+                let blocked = profile.blocked;
+                let (label, color) = if blocked {
+                    ("Разблокировать", "lightButtonFg")
+                } else {
+                    ("Заблокировать", "attentionButtonFg")
+                };
+                el.child(gap()).child(
+                    div()
+                        .py(px(8.))
+                        .when(!person.phone.is_empty(), |el| {
+                            let label = "Поделиться контактом".to_string();
+                            el.child(
+                                clickable(row("share", "info_share", label, "windowBoldFg"))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.ask(Dialog::Pick { user }, window, cx)
+                                    })),
+                            )
+                        })
+                        .when(person.contact && !profile.lines.iter().any(|(_, what)| *what == "День рождения"), |el| {
+                            let label = "Предложить день рождения".to_string();
+                            el.child(
+                                clickable(row("birthday", "chat_input_gift", label, "windowBoldFg"))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.ask_offer_birthday(user, window, cx)
+                                    })),
+                            )
+                        })
+                        .when(person.contact, |el| {
+                            let label = "Фото контакта".to_string();
+                            el.child(
+                                clickable(row("face", "info_media_photo", label, "windowBoldFg"))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.ask(Dialog::Face { user }, window, cx)
+                                    })),
+                            )
+                        })
+                        .child(
+                            clickable(row("block", "info_block", label.into(), color)).on_click(
+                                cx.listener(move |this, _, window, cx| {
+                                    this.press_block(user, blocked, window, cx)
+                                }),
+                            ),
+                        ),
+                )
+            })
+            .children(self.chat(peer).is_some_and(|chat| chat.kind == model::ChatKind::Channel).then(|| {
+                clickable(row("similar", "menu_channel", "Похожие каналы".into(), "windowBoldFg"))
+                    .mt(px(6.))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.ask_similar(peer, window, cx)
+                    }))
+            }))
+            .children(self.may_manage(peer).then(|| {
+                clickable(row("manage", "menu_manage", "Управление".into(), "windowBoldFg"))
+                    .mt(px(6.))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.ask_manage(peer, crate::groups::manage::Page::Main, window, cx)
+                    }))
+            }))
+            .when(!profile.members.is_empty(), |el| {
+                el.child(gap())
+                    .child(
+                        row("members", "info_members", "Участники".into(), "windowBoldFg")
+                            .mt(px(6.)),
+                    )
+                    .children(self.chat(peer).filter(|chat| chat.power.invite).map(|_| {
+                        let label = "Добавить участников".to_string();
+                        clickable(row("add-members", "menu_invite", label, "lightButtonFg")).on_click(
+                            cx.listener(move |this, _, window, cx| {
+                                this.ask_manage(peer, crate::groups::manage::Page::Add, window, cx)
+                            }),
+                        )
+                    }))
+                    .children(profile.members.iter().map(|&id| {
+                        let role = self.role_of(peer, id);
+                        self.peer_row(id, false, cx)
+                            .when(!role.is_empty(), |el| {
+                                el.child(
+                                    div()
+                                        .absolute()
+                                        .right(px(12.))
+                                        .top(px(9.))
+                                        .pl(px(8.))
+                                        .bg(c("windowBg"))
+                                        .text_size(px(12.))
+                                        .text_color(c("windowSubTextFg"))
+                                        .child(emoji::text(&role)),
+                                )
+                            })
+                            .on_mouse_down(MouseButton::Right, cx.listener(
+                                move |this, event: &gpui::MouseDownEvent, _, cx| {
+                                    this.member_menu = Some((peer, id, event.position));
+                                    cx.notify();
+                                },
+                            ))
+                    }))
+            })
+            .into_any_element()
+    }
+
+    fn press_block(&mut self, user: i64, blocked: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.profile_menu = None;
+        if blocked {
+            self.set_blocked(user, false, cx);
+        } else {
+            self.ask(Dialog::Block { user }, window, cx);
+        }
+    }
+
+    /// What the button with three dots shows.
+    pub fn render_profile_menu(
+        &self,
+        at: Point<Pixels>,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let profile = self.profile.as_ref()?;
+        let (user, blocked) = (profile.user, profile.blocked);
+        let person = self.people.get(&user).filter(|_| user > 0 && user != self.me);
+        let copy = |id: &'static str, name: &'static str, label: &'static str, text: String| {
+            menu_item(id, name, label, scale).on_click(cx.listener(move |this, _, _, cx| {
+                this.profile_menu = None;
+                crate::app::hidden::copy(cx, ClipboardItem::new_string(text.clone()));
+                this.notify_user("Скопировано".into(), cx);
+            }))
+        };
+        let mut items = vec![copy("menu-id", "menu_copy", "Копировать ID", user.to_string())];
+        let link = profile.lines.iter().find_map(|(value, _)| match value.strip_prefix('@') {
+            Some(name) => Some(format!("https://t.me/{name}")),
+            None => value.starts_with("https://t.me/").then(|| value.clone()),
+        });
+        items.extend(link.map(|link| copy("menu-link", "menu_copy", "Копировать ссылку", link)));
+        if let Some(person) = person {
+            if !person.phone.is_empty() {
+                items.push(
+                    menu_item("menu-share", "menu_share", "Поделиться контактом", scale).on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.ask(Dialog::Pick { user }, window, cx)
+                        }),
+                    ),
+                );
+            }
+            if person.contact {
+                items.push(
+                    menu_item("menu-contact", "menu_delete", "Удалить контакт", scale).on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.ask(Dialog::RemoveContact { user }, window, cx)
+                        }),
+                    ),
+                );
+            } else if !person.bot {
+                items.push(
+                    menu_item("menu-contact", "menu_invite", "Добавить контакт", scale).on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.profile_menu = None;
+                            this.ask_contact(user, window, cx)
+                        }),
+                    ),
+                );
+            }
+            let secret = self.chat(profile.peer).is_some_and(|chat| chat.secret.is_some());
+            if !secret && self.may_be_secret(user) {
+                items.push(
+                    menu_item("menu-secret", "menu_lock", "Начать секретный чат", scale).on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.ask_secret(crate::chats::secret::Ask::Start { user }, window, cx)
+                        }),
+                    ),
+                );
+            }
+            let label = if blocked { "Разблокировать" } else { "Заблокировать" };
+            items.push(menu_item("menu-block", "menu_block", label, scale).on_click(cx.listener(
+                move |this, _, window, cx| this.press_block(user, blocked, window, cx),
+            )));
+        }
+        Some(popup(
+            at,
+            items,
+            cx.listener(|this, _, _, cx| {
+                this.profile_menu = None;
+                cx.notify();
+            }),
+        ))
+    }
+
+    /// A person or group in a list: infoMembersList.
+    fn peer_row(&self, id: i64, chat: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (name, status, online, photo) = self.peer(id);
+        let line = || div().absolute().left(px(79.)).right(px(12.)).h(px(18.)).truncate();
+        let status_fg = if online { "contactsStatusFgOnline" } else { "contactsStatusFg" };
+        div()
+            .id(("peer", id as u64))
+            .relative()
+            .flex_none()
+            .h(px(54.))
+            .cursor_pointer()
+            .hover(|s| s.bg(c("windowBgOver")))
+            .child(avatar(id, &name, photo.as_ref(), 42.).absolute().left(px(18.)).top(px(6.)))
+            .child(
+                line()
+                    .top(px(9.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(c("windowBoldFg"))
+                    .child(emoji::text(&name)),
+            )
+            .child(line().top(px(28.)).text_color(c(status_fg)).child(status))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if chat { this.open_peer(id, window, cx) } else { this.open_profile(id, cx) }
+            }))
+    }
+
+    fn render_section(
+        &self,
+        profile: &Profile,
+        section: Section,
+        width: f32,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let base = div().id("section").flex_1().min_h_0().overflow_y_scroll().py(px(6.));
+        if section == Section::Groups {
+            return base
+                .children(profile.groups.iter().map(|id| self.peer_row(*id, true, cx)))
+                .into_any_element();
+        }
+        let album = matches!(section, Section::Stories | Section::OldStories);
+        let grid = matches!(section, Section::Photos | Section::Videos | Section::Gifs);
+        let base = if album {
+            base.children(self.album_bar(profile, cx)).child(self.render_album(profile, width, cx))
+        } else if grid {
+            // infoMediaLeft 3, infoMediaSkip 2
+            let columns = ((width - 6.) / 110.).floor().max(3.);
+            let side = ((width - 7. - (columns - 1.) * 2.) / columns).floor();
+            base.child(
+                div().px(px(3.)).flex().flex_wrap().gap(px(2.)).children(
+                    profile.shared.iter().map(|message| self.tile(profile.peer, message, side, cx)),
+                ),
+            )
+        } else {
+            base.children(
+                profile.shared.iter().map(|m| self.shared_row(profile.peer, m, section, scale, cx)),
+            )
+        };
+        let note = |text: &'static str| {
+            div().p(px(20.)).text_color(c("windowSubTextFg")).flex().justify_center().child(text)
+        };
+        base.when(profile.loading, |el| el.child(note("Загрузка...")))
+            .when(!profile.loading && profile.shared.is_empty() && profile.stories.is_empty(), |el| {
+                el.child(note("Здесь пока ничего нет"))
+            })
+            .when(!profile.loading && profile.next != 0, |el| {
+                el.child(
+                    div()
+                        .id("more")
+                        .p(px(16.))
+                        .flex()
+                        .justify_center()
+                        .cursor_pointer()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(c("windowActiveTextFg"))
+                        .child("Показать ещё")
+                        .on_click(cx.listener(|this, _, _, cx| this.load_shared(cx))),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn tile(
+        &self,
+        chat: i64,
+        message: &Message,
+        side: f32,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let (id, media) = (message.id, message.media.clone());
+        let gif = media.as_ref().is_some_and(|media| media.kind == MediaKind::Gif);
+        let clip = media.as_ref().and_then(|media| media.clip);
+        let layer = |image: gpui::Img| {
+            image.absolute().left_0().top_0().size_full().object_fit(ObjectFit::Cover)
+        };
+        let picture = |media: &Media| {
+            self.files.get(&media.thumb).or_else(|| self.files.get(&media.file)).cloned()
+        };
+        div()
+            .id(("tile", id as u64))
+            .relative()
+            .flex_none()
+            .size(px(side))
+            .overflow_hidden()
+            .bg(c("windowBgOver"))
+            .cursor_pointer()
+            .children(media.as_ref().and_then(|m| m.preview.clone()).map(|p| layer(img(p))))
+            .children(media.as_ref().and_then(picture).map(|path| layer(img(path))))
+            .children(clip.map(|clip| {
+                div()
+                    .absolute()
+                    .left(px(4.))
+                    .bottom(px(4.))
+                    .px(px(5.))
+                    .rounded(px(9.))
+                    .bg(c("msgDateImgBg"))
+                    .text_color(c("msgDateImgFg"))
+                    .text_size(px(12.))
+                    .child(if gif { "GIF".into() } else { model::duration(clip.seconds) })
+            }))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if gif {
+                    this.show_message(chat, id, window, cx);
+                    return;
+                }
+                let mut found = this
+                    .profile
+                    .as_ref()
+                    .map(|profile| shots(chat, &profile.shared))
+                    .unwrap_or_default();
+                // Older ones to the left, as in the chat.
+                found.reverse();
+                this.view(found, id, window, cx);
+            }))
+    }
+
+    fn shared_row(
+        &self,
+        chat: i64,
+        message: &Message,
+        section: Section,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let id = message.id;
+        let file = message
+            .card
+            .as_ref()
+            .map(|card| card.file)
+            .or(message.media.as_ref().and_then(|media| media.clip).map(|clip| clip.file))
+            .unwrap_or(0);
+        let playing = self.playing.borrow();
+        let player = playing.as_ref().filter(|player| player.plays(chat, id));
+        let paused = player.is_none_or(|player| player.state.paused);
+        let loaded = self.files.contains_key(&file);
+        let transfer = self.progress.get(&file).filter(|_| !loaded);
+        let date = model::date_time(message.date);
+        let (name, title, detail) = match section {
+            Section::Links => {
+                let link = find_link(&message.text).unwrap_or_default();
+                ("info_media_link", link, format!("{} · {date}", message.sender))
+            }
+            Section::Voices => {
+                let seconds = match (&message.card, &message.media) {
+                    (Some(card), _) => match card.kind {
+                        CardKind::Voice { seconds, .. } => seconds,
+                        _ => 0,
+                    },
+                    (_, Some(media)) => media.clip.map_or(0, |clip| clip.seconds),
+                    _ => 0,
+                };
+                let name = if paused { "history_file_play" } else { "history_file_pause" };
+                (name, message.sender.clone(), format!("{} · {date}", model::duration(seconds)))
+            }
+            Section::Music | Section::Tunes => {
+                let (title, seconds) = match message.card.as_ref().map(|card| &card.kind) {
+                    Some(CardKind::Song { name, seconds, .. }) => (name.clone(), *seconds),
+                    _ => (String::new(), 0),
+                };
+                let name = if paused { "history_file_play" } else { "history_file_pause" };
+                let length = model::duration(seconds);
+                // A song in a profile has no date.
+                let about = if message.date == 0 { length } else { format!("{length} · {date}") };
+                (name, title, about)
+            }
+            _ => {
+                let (title, size) = match &message.card {
+                    Some(card) => match &card.kind {
+                        CardKind::Document { name } => (name.clone(), card.size),
+                        _ => (String::new(), card.size),
+                    },
+                    None => (String::new(), 0),
+                };
+                let name =
+                    if loaded { "history_file_document" } else { "history_file_download" };
+                (name, title, format!("{} · {date}", model::file_size(size)))
+            }
+        };
+        let name = if transfer.is_some() { "history_file_cancel" } else { name };
+        let detail = transfer.map_or(detail, |(done, total)| model::transferred(*done, *total));
+        let line = || div().absolute().left(px(74.)).right(px(12.)).h(px(18.)).truncate();
+        let text = message.text.clone();
+        div()
+            .id(("shared", id as u64))
+            .relative()
+            .h(px(60.))
+            .cursor_pointer()
+            .hover(|s| s.bg(c("windowBgOver")))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(18.))
+                    .top(px(8.))
+                    .size(px(44.))
+                    .rounded(px(22.))
+                    .bg(c("msgFileInBg"))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon(name, c("historyFileInIconFg"), scale)),
+            )
+            .child(
+                line()
+                    .top(px(12.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(c("windowBoldFg"))
+                    .child(emoji::text(&title)),
+            )
+            .child(line().top(px(31.)).text_color(c("windowSubTextFg")).child(detail))
+            .on_click(cx.listener(move |this, _, _, cx| match section {
+                Section::Links => {
+                    if let Some(link) = find_link(&text) {
+                        cx.open_url(&link);
+                    }
+                }
+                Section::Voices | Section::Music | Section::Tunes => {
+                    this.press(chat, id, file, Action::Play, cx)
+                }
+                _ => this.press(chat, id, file, Action::Reveal, cx),
+            }))
+            .when(section == Section::Tunes && chat == self.me, |el| {
+                el.child(
+                    div()
+                        .id(("tune-gone", id as u64))
+                        .absolute()
+                        .right(px(8.))
+                        .top(px(12.))
+                        .size(px(36.))
+                        .rounded(px(18.))
+                        .bg(c("windowBg"))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon("menu_delete", c("menuIconFg"), scale))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.show_tune(file, false, cx);
+                        })),
+                )
+            })
+    }
+
+    /// Opens the chat of a message and scrolls to it if it is loaded.
+    pub fn show_message(
+        &mut self,
+        chat: i64,
+        message: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if crate::people::tunes_shown::is_shown(message) {
+            self.open_profile(chat, cx);
+        } else if self.chat(chat).is_some_and(|chat| chat.forum) {
+            self.show_in_topic(chat, message, window, cx);
+        } else if self.chat(chat).is_some() {
+            self.open(chat, window, cx);
+            self.jump_to(message, cx);
+        }
+    }
+
+    pub fn open_peer(&mut self, peer: i64, window: &mut Window, cx: &mut Context<Self>) {
+        self.drawer = false;
+        if self.chat(peer).is_some() {
+            self.open(peer, window, cx);
+        } else if self.people.contains_key(&peer) {
+            self.write_to(peer, window, cx);
+        } else {
+            self.notify_user("Чат ещё загружается, попробуйте через секунду".into(), cx);
+        }
+    }
+
+    /// The main menu behind the button at the top left.
+    pub fn render_drawer(&self, scale: f32, cx: &mut Context<Self>) -> Div {
+        let me = self.me;
+        let person = self.people.get(&me).cloned().unwrap_or_default();
+        let photo = self.files.get(&person.photo);
+        let item = |id: &'static str, name: &'static str, label: &'static str| {
+            div()
+                .id(id)
+                .relative()
+                .h(px(40.))
+                .pl(px(61.))
+                .pt(px(11.))
+                .cursor_pointer()
+                .hover(|s| s.bg(c("windowBgOver")))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(c("windowBoldFg"))
+                .child(icon(name, c("menuIconFg"), scale).absolute().left(px(21.)).top(px(8.)))
+                .child(label)
+        };
+        let phone = match person.phone.as_str() {
+            "" => String::new(),
+            phone => format!("+{phone}"),
+        };
+        div()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .bg(c("layerBg"))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.drawer = false;
+                    cx.notify();
+                }),
+            )
+            .child(
+                div()
+                    .w(px(274.)) // mainMenuWidth
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .bg(c("windowBg"))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .flex_none()
+                            .p(px(24.))
+                            .pb(px(14.))
+                            .border_b_1()
+                            .border_color(c("shadowFg"))
+                            .child(avatar(me, &person.name, photo, 48.))
+                            .child(
+                                div()
+                                    .mt(px(12.))
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(c("windowBoldFg"))
+                                    .child(emoji::text(&person.name)),
+                            )
+                            .child(div().text_color(c("windowSubTextFg")).child(phone)),
+                    )
+                    .child(
+                        div()
+                            .id("menu-items")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .py(px(8.))
+                            .children(self.account_rows(scale, cx))
+                            .child(item("menu-profile", "menu_profile", "Мой профиль").on_click(
+                                cx.listener(move |this, _, _, cx| this.open_profile(me, cx)),
+                            ))
+                            .child(
+                                item("menu-saved", "menu_saved_messages", "Избранное").on_click(
+                                    cx.listener(move |this, _, window, cx| {
+                                        this.open_peer(me, window, cx)
+                                    }),
+                                ),
+                            )
+                            .child(item("menu-story", "menu_add", "Новая история").on_click(
+                                cx.listener(|this, _, window, cx| this.new_story(window, cx)),
+                            ))
+                            .child(item("menu-group", "menu_groups_create", "Создать группу").on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.drawer = false;
+                                    let page = crate::groups::manage::Page::Create { channel: false };
+                                    this.ask_manage(0, page, window, cx)
+                                }),
+                            ))
+                            .child(item("menu-channel", "menu_channel", "Создать канал").on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.drawer = false;
+                                    let page = crate::groups::manage::Page::Create { channel: true };
+                                    this.ask_manage(0, page, window, cx)
+                                }),
+                            ))
+                            .child(item("menu-contacts", "menu_profile", "Контакты").on_click(
+                                cx.listener(|this, _, window, cx| this.ask_contacts(window, cx)),
+                            ))
+                            .child(item("menu-calls", "menu_calls_receive", "Звонки").on_click(
+                                cx.listener(|this, _, window, cx| this.ask_calls(window, cx)),
+                            ))
+                            .children(self.layout.lock.is_some().then(|| {
+                                item("menu-lock", "menu_lock", "Заблокировать").on_click(
+                                    cx.listener(|this, _, _, cx| this.ask_lock(cx)),
+                                )
+                            }))
+                            .child(item("menu-link-call", "menu_video_chat", "Звонок по ссылке").on_click(
+                                cx.listener(|this, _, window, cx| this.make_link_call(window, cx)),
+                            ))
+                            .child(item("menu-downloads", "menu_download", "Загрузки").on_click(
+                                cx.listener(|this, _, window, cx| this.open_downloads(window, cx)),
+                            ))
+                            .child(item("menu-archive", "menu_archive", "Архив").on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    this.drawer = false;
+                                    this.folder = model::ARCHIVE;
+                                    this.forums.open = None;
+                                    cx.notify();
+                                }),
+                            ))
+                            .child({
+                                let (name, label) = if self.layout.quiet {
+                                    ("menu_mute", "Уведомления выключены")
+                                } else {
+                                    ("menu_unmute", "Уведомления включены")
+                                };
+                                item("menu-notifications", name, label).on_click(
+                                    cx.listener(|this, _, _, cx| this.toggle_notifications(cx)),
+                                )
+                            })
+                            .child(
+                                item("menu-settings", "menu_settings", "Настройки").on_click(
+                                    cx.listener(|this, _, window, cx| {
+                                        this.open_settings(window, cx)
+                                    }),
+                                ),
+                            ),
+                    ),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_are_found() {
+        let link = |text| find_link(text);
+        assert_eq!(link("см. https://a.example/x?y=1."), Some("https://a.example/x?y=1".into()));
+        assert_eq!(link("(t.me/durov)"), Some("https://t.me/durov".into()));
+        for text in ["", "просто текст", "file.txt", "3.14", "a:b.com", "javascript:alert(1).com", "https://"] {
+            assert_eq!(link(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn sections_are_counted_in_russian() {
+        assert_eq!(Section::Photos.counted(1), "1 фотография");
+        assert_eq!(Section::Voices.counted(3), "3 голосовых сообщения");
+        assert_eq!(Section::Files.counted(11), "11 файлов");
+    }
+}

@@ -1,0 +1,217 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod bots;
+mod calls;
+mod chats;
+mod groups;
+mod kit;
+mod media;
+mod messages;
+mod people;
+mod search;
+mod settings;
+mod stickers;
+mod stories;
+mod telegram;
+mod ui;
+
+use crate::{
+    app::{accounts, hidden, layout, login, tray},
+    calls::call_helper,
+    kit::{emoji, input},
+    media::attach,
+};
+use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
+use std::borrow::Cow;
+
+/// Prints warnings of the libraries to the terminal.
+struct Warnings;
+
+impl log::Log for Warnings {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        metadata.level() <= log::Level::Warn
+    }
+
+    fn log(&self, record: &log::Record) {
+        let text = record.args().to_string();
+        // Graphics debugging tools are absent on most computers, and that is fine.
+        let harmless = text.contains("0x887A002D")
+            || text.contains("DXGI debug interface")
+            // The last words of a notification that has just been closed
+            || text.starts_with("handling ") && text.ends_with("window not found");
+        if self.enabled(record.metadata()) && !harmless {
+            eprintln!("{}: {text}", record.target());
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+fn main() {
+    if std::env::args().nth(1).is_some_and(|arg| arg == call_helper::FLAG) {
+        return call_helper::run();
+    }
+    let said = |word: &str| std::env::args().any(|arg| arg == word);
+    if said(tray::QUIT) {
+        std::process::exit(if tray::finish_other() { 0 } else { 1 });
+    }
+    if log::set_logger(&Warnings).is_ok() {
+        log::set_max_level(log::LevelFilter::Warn);
+    }
+    // `--demo` or `--demo=<chat id>` shows made-up chats and never touches the network.
+    let demo = std::env::args().find_map(|arg| {
+        let rest = arg.strip_prefix("--demo")?;
+        Some(rest.strip_prefix('=').and_then(|id| id.parse().ok()))
+    });
+    // `--tray` lets the made-up chats have an icon near the clock too.
+    let with_tray = demo.is_none() || said("--tray");
+    if with_tray && tray::wake_other() {
+        return;
+    }
+    #[cfg(not(debug_assertions))]
+    if demo.is_none() {
+        tray::keep_errors();
+    }
+    let by_windows = said(tray::BY_WINDOWS);
+    // `--photo=<path>` opens the made-up chats with that photo or video ready to be sent.
+    let photos: Vec<_> = std::env::args()
+        .filter_map(|arg| Some(attach::Source::File(arg.strip_prefix("--photo=")?.into())))
+        .collect();
+    std::thread::spawn(attach::clean_up);
+    gpui_platform::application().run(move |cx: &mut App| {
+        cx.text_system()
+            .add_fonts(vec![
+                Cow::Borrowed(include_bytes!("../assets/fonts/OpenSans-Regular.ttf").as_slice()),
+                Cow::Borrowed(include_bytes!("../assets/fonts/OpenSans-SemiBold.ttf").as_slice()),
+                Cow::Borrowed(include_bytes!("../assets/fonts/OpenSans-Italic.ttf").as_slice()),
+                Cow::Borrowed(include_bytes!("../assets/emoji/emoji-space.ttf").as_slice()),
+            ])
+            .expect("bundled fonts are valid");
+        input::bind_keys(cx);
+        // windowBigDefaultWidth/Height and windowMinWidth/Height
+        let bounds = Bounds::centered(None, size(px(1024.), px(768.)), cx);
+        let mut options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(380.), px(480.))),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Rustgram".into()),
+                appears_transparent: true,
+                traffic_light_position: None,
+            }),
+            focus: !hidden::on(),
+            show: !hidden::on(),
+            ..Default::default()
+        };
+        let layout = if demo.is_some() {
+            layout::Layout::for_demo()
+        } else {
+            layout::Layout::load()
+        };
+        layout.place(&mut options, cx);
+        let in_tray = by_windows && !layout.start_open && !layout.no_tray;
+        if in_tray {
+            (options.focus, options.show) = (false, false);
+            tray::started_hidden();
+        }
+        let size = options.window_bounds.map_or(bounds.size, |bounds| bounds.get_bounds().size);
+        let opened = cx.open_window(options, move |window, cx| {
+            emoji::warm_up(window.scale_factor());
+            cx.new(|cx| {
+                let mut shell = accounts::Shell::new(demo.is_some(), window, cx);
+                if let Some(open) = demo {
+                    // `--accounts` adds one more made-up account.
+                    if std::env::args().any(|arg| arg == "--accounts") {
+                        shell.add_demo(window, cx);
+                    }
+                    shell.view().update(cx, |app, cx| {
+                    app.show_demo(open, window, cx);
+                    app.attach(photos, window, cx);
+                    // `--story=<path>` prepares a story out of a photo or video.
+                    let story = std::env::args()
+                        .find_map(|arg| Some(arg.strip_prefix("--story=")?.into()));
+                    if let Some(path) = story {
+                        app.prepare_story(path, window, cx);
+                    }
+                    // `--password` shows the page where the password is asked for.
+                    if std::env::args().any(|arg| arg == "--password") {
+                        app.login = Some(login::Login::Password {
+                            input: cx.new(|cx| input::TextInput::new("Пароль", cx).masked()),
+                            hint: "кличка кота".into(),
+                            error: None,
+                            email: Some("a***@example.com".into()),
+                        });
+                    }
+                    // `--enter` shows how to sign in with a phone number.
+                    if std::env::args().any(|arg| arg == "--enter") {
+                        app.enter_by_phone(window, cx);
+                    }
+                    // `--picture=<path>` chooses a profile picture.
+                    let picture =
+                        std::env::args().find_map(|arg| Some(arg.strip_prefix("--picture=")?.into()));
+                    if let Some(path) = picture {
+                        app.open_settings(window, cx);
+                        app.use_picture(path, 0, window, cx);
+                    }
+                    // `--room` joins a made-up group call, `--room=list` without a film.
+                    let quiet = std::env::args().any(|arg| arg == "--room=list");
+                    if quiet || std::env::args().any(|arg| arg == "--room") {
+                        app.join_room(12, cx);
+                        if quiet {
+                            app.click_film(None, cx);
+                        }
+                    }
+                    // `--link` is in a made-up call by link; `made`, `join` and
+                    // `invited` after `=` show the ways into it.
+                    let link = std::env::args()
+                        .find_map(|arg| Some(arg.strip_prefix("--link")?.trim_start_matches('=').to_string()));
+                    if let Some(what) = link {
+                        app.show_demo_link(&what, window, cx);
+                    }
+                    // `--call` shows a made-up incoming call, `--call=video` one with
+                    // pictures.
+                    let video = std::env::args().any(|arg| arg == "--call=video");
+                    if video || std::env::args().any(|arg| arg == "--call") {
+                        app.show_demo_call(video, cx);
+                    }
+                    });
+                    // `--notify` shows notifications about the made-up chats.
+                    if std::env::args().any(|arg| arg == "--notify") {
+                        for view in shell.views().cloned().collect::<Vec<_>>().into_iter().rev() {
+                            view.update(cx, |app, cx| app.show_demo_toasts(cx));
+                        }
+                    }
+                } else {
+                    shell.connect(cx);
+                }
+                if with_tray {
+                    shell.start_tray(window, cx);
+                }
+                shell.start_lock(window, cx);
+                shell
+            })
+        });
+        if hidden::on() && !in_tray {
+            cx.spawn(async move |cx| {
+                let Ok(window) = opened.await else { return };
+                if let Ok(Some(handle)) = window.update(cx, |_, window, _| hidden::handle(window)) {
+                    hidden::place(handle, size.width.as_f32() as i32, size.height.as_f32() as i32);
+                }
+            })
+            .detach();
+        } else {
+            opened.detach_and_log_err(cx);
+        }
+        // Notifications have windows too, and they come and go.
+        cx.on_window_closed(|cx, _| {
+            let main = |window: gpui::AnyWindowHandle| window.downcast::<accounts::Shell>().is_some();
+            if !cx.windows().into_iter().any(main) {
+                cx.quit();
+            }
+        })
+        .detach();
+        if !hidden::on() {
+            cx.activate(true);
+        }
+    });
+}

@@ -1,0 +1,3 @@
+# Where the library for calls is
+[env]
+NTGCALLS_LIB_DIR = { value = "vendor/ntgcalls/lib", relative = true }

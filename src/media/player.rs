@@ -1,0 +1,397 @@
+//! Plays one video or voice message with sound, using Windows' media engine.
+//!
+//! The engine lives on a thread of its own. The window sends it commands and
+//! picks up the newest frame whenever it is ready to draw.
+
+use crate::{media::motion, media::video, media::voice};
+use anyhow::{Context as _, Result};
+use gpui::RenderImage;
+use image::RgbaImage;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        mpsc::{Receiver, RecvTimeoutError, Sender, channel},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+use windows::{
+    Win32::{
+        Foundation::RECT,
+        Graphics::{Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM, Imaging::*},
+        Media::MediaFoundation::*,
+        System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
+        UI::Shell::SHCreateMemStream,
+    },
+    core::{BSTR, HSTRING, Interface, implement},
+};
+
+/// Voice files above this are not read into memory.
+const MAX_VOICE: u64 = 100 << 20;
+
+#[derive(Clone, Copy, Debug)]
+enum Command {
+    Toggle,
+    /// Seconds
+    Seek(f64),
+    /// The size of the picture on the screen
+    Size(u32, u32),
+    Mute(bool),
+    /// How many times faster than usual
+    Rate(f64),
+}
+
+#[derive(Clone, Default, Debug)]
+pub struct State {
+    pub position: f64,
+    /// Zero until it is known.
+    pub duration: f64,
+    pub paused: bool,
+    pub ended: bool,
+    pub failed: bool,
+}
+
+#[derive(Default)]
+struct Shared {
+    state: State,
+    /// The newest frame that has not been picked up.
+    frame: Option<Arc<RenderImage>>,
+}
+
+/// What is being played.
+#[derive(Clone, Debug, Default)]
+pub struct Track {
+    pub chat: i64,
+    pub message: i64,
+    /// Who sent it
+    pub title: String,
+    pub date: i64,
+    /// An ordinary video, as opposed to a voice or round message
+    pub film: bool,
+    /// Music, which has its own order and is not sped up
+    pub song: bool,
+}
+
+pub struct Player {
+    pub track: Track,
+    /// The state and picture as of the last `poll`.
+    pub state: State,
+    pub shown: Option<Arc<RenderImage>>,
+    size: (u32, u32),
+    /// Dropping it stops the thread.
+    commands: Sender<Command>,
+    shared: Arc<Mutex<Shared>>,
+}
+
+fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Player {
+    pub fn start(track: Track, path: PathBuf) -> Self {
+        let (commands, inbox) = channel();
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        thread::spawn({
+            let shared = shared.clone();
+            move || {
+                if let Err(error) = play(&path, &inbox, &shared) {
+                    eprintln!("player: {error:#}");
+                    lock(&shared).state.failed = true;
+                }
+            }
+        });
+        Self {
+            track,
+            state: State::default(),
+            shown: None,
+            size: (0, 0),
+            commands,
+            shared,
+        }
+    }
+
+    pub fn plays(&self, chat: i64, message: i64) -> bool {
+        self.track.chat == chat && self.track.message == message
+    }
+
+    pub fn mute(&self, muted: bool) {
+        let _ = self.commands.send(Command::Mute(muted));
+    }
+
+    pub fn rate(&self, rate: f64) {
+        let _ = self.commands.send(Command::Rate(rate));
+    }
+
+    pub fn toggle(&self) {
+        let _ = self.commands.send(Command::Toggle);
+    }
+
+    /// Goes to a part of the whole, from 0 to 1.
+    pub fn seek(&self, part: f64) {
+        if self.state.duration > 0. {
+            let _ = self.commands.send(Command::Seek(part.clamp(0., 1.) * self.state.duration));
+        }
+    }
+
+    /// Goes to a moment, as soon as the file is open.
+    pub fn go_to(&self, seconds: f64) {
+        let _ = self.commands.send(Command::Seek(seconds.max(0.)));
+    }
+
+    /// Tells how large the picture is drawn, in screen pixels.
+    pub fn resize(&mut self, (w, h): (f32, f32)) {
+        let side = |v: f32| (v.round() as u32).clamp(1, 4096);
+        let size = (side(w), side(h));
+        if std::mem::replace(&mut self.size, size) != size {
+            let _ = self.commands.send(Command::Size(size.0, size.1));
+        }
+    }
+
+    /// The part that has been played, from 0 to 1.
+    pub fn progress(&self) -> f32 {
+        if self.state.duration > 0. {
+            (self.state.position / self.state.duration).clamp(0., 1.) as f32
+        } else {
+            0.
+        }
+    }
+
+    /// Takes over the newest state and frame; returns the frame it replaced.
+    pub fn poll(&mut self) -> Option<Arc<RenderImage>> {
+        let mut shared = lock(&self.shared);
+        self.state = shared.state.clone();
+        let frame = shared.frame.take()?;
+        self.shown.replace(frame)
+    }
+}
+
+#[implement(IMFMediaEngineNotify)]
+struct Ignore;
+
+impl IMFMediaEngineNotify_Impl for Ignore_Impl {
+    // The state is polled instead.
+    fn EventNotify(&self, _event: u32, _param1: usize, _param2: u32) -> windows::core::Result<()> {
+        Ok(())
+    }
+}
+
+/// Shuts the engine down however the thread ends.
+struct Engine(IMFMediaEngine);
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        // SAFETY: the engine is alive and not used afterwards.
+        let _ = unsafe { self.0.Shutdown() };
+    }
+}
+
+/// The sound or film as a stream, and a name whose extension tells its type.
+fn source(path: &Path) -> Result<(IMFByteStream, BSTR)> {
+    let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("mp4");
+    let ogg = ["ogg", "oga", "opus"].contains(&extension.to_ascii_lowercase().as_str());
+    if ogg && fs::metadata(path)?.len() <= MAX_VOICE {
+        let data = fs::read(path)?;
+        if voice::is_ogg(&data) {
+            let sound = voice::to_wav(&data)?;
+            // SAFETY: the stream copies the sound.
+            let stream = unsafe {
+                let memory = SHCreateMemStream(Some(&sound)).context("not enough memory")?;
+                MFCreateMFByteStreamOnStream(&memory)?
+            };
+            return Ok((stream, BSTR::from("voice.wav")));
+        }
+    }
+    let name = HSTRING::from(path.as_os_str());
+    // SAFETY: a plain call.
+    let stream = unsafe {
+        MFCreateFile(MF_ACCESSMODE_READ, MF_OPENMODE_FAIL_IF_NOT_EXIST, MF_FILEFLAGS_NONE, &name)?
+    };
+    Ok((stream, BSTR::from(format!("media.{extension}"))))
+}
+
+/// Films may also begin in black, so an empty picture is shown after this long.
+const EMPTY: Duration = Duration::from_secs(1);
+
+fn play(path: &Path, inbox: &Receiver<Command>, shared: &Mutex<Shared>) -> Result<()> {
+    video::start_media_foundation()?;
+    let (stream, name) = source(path)?;
+    // SAFETY: COM calls with valid arguments, all on this thread.
+    unsafe {
+        let factory: IMFMediaEngineClassFactory =
+            CoCreateInstance(&CLSID_MFMediaEngineClassFactory, None, CLSCTX_INPROC_SERVER)?;
+        let mut attributes = None;
+        MFCreateAttributes(&mut attributes, 2)?;
+        let attributes = attributes.context("no attributes")?;
+        let notify: IMFMediaEngineNotify = Ignore.into();
+        attributes.SetUnknown(&MF_MEDIA_ENGINE_CALLBACK, &notify)?;
+        attributes
+            .SetUINT32(&MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM.0 as u32)?;
+        let engine = Engine(factory.CreateInstance(0, &attributes)?);
+        let engine = &engine.0;
+        let silent = std::env::var_os("RUSTGRAM_MUTE").is_some();
+        engine.SetMuted(silent)?;
+        engine.cast::<IMFMediaEngineEx>()?.SetSourceFromByteStream(&stream, &name)?;
+        engine.Play()?;
+
+        let imaging: IWICImagingFactory =
+            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+        let mut canvas: Option<(IWICBitmap, u32, u32)> = None;
+        let mut last = None;
+        let mut goal = None;
+        // When a picture was first asked for in this size, until there is one
+        let mut awaited = Some(Instant::now());
+        loop {
+            match inbox.recv_timeout(Duration::from_millis(8)) {
+                Ok(Command::Toggle) if engine.IsPaused().as_bool() => engine.Play()?,
+                Ok(Command::Toggle) => engine.Pause()?,
+                Ok(Command::Seek(to)) => goal = Some(to),
+                Ok(Command::Mute(muted)) => engine.SetMuted(muted || silent)?,
+                Ok(Command::Rate(rate)) => {
+                    // The default rate also applies to what is still being opened.
+                    engine.SetDefaultPlaybackRate(rate)?;
+                    engine.SetPlaybackRate(rate)?;
+                }
+                Ok(Command::Size(w, h)) => {
+                    let bitmap = imaging.CreateBitmap(
+                        w,
+                        h,
+                        &GUID_WICPixelFormat32bppPBGRA,
+                        WICBitmapCacheOnDemand,
+                    )?;
+                    canvas = Some((bitmap, w, h));
+                    last = None;
+                    awaited = Some(Instant::now());
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            }
+            if let Ok(error) = engine.GetError() {
+                anyhow::bail!("the engine failed: {} {:?}", error.GetErrorCode(), error.GetExtendedErrorCode());
+            }
+
+            // The metadata is known from state 1 on, a picture from 2 on.
+            let ready = engine.GetReadyState();
+            if ready >= 1
+                && let Some(to) = goal.take()
+            {
+                engine.SetCurrentTime(to)?;
+            }
+            let mut frame = None;
+            if let Some((bitmap, w, h)) = &canvas
+                && ready >= 2
+                && engine.HasVideo().as_bool()
+                && let Ok(time) = engine.OnVideoStreamTick()
+                && last != Some(time)
+            {
+                let area = RECT { left: 0, top: 0, right: *w as i32, bottom: *h as i32 };
+                engine.TransferVideoFrame(bitmap, None, &area, None)?;
+                let mut pixels = vec![0u8; *w as usize * *h as usize * 4];
+                bitmap.CopyPixels(std::ptr::null(), w * 4, &mut pixels)?;
+                // A busy engine can hand over an empty picture first.
+                let empty = pixels.chunks_exact(4).all(|pixel| pixel[..3] == [0; 3]);
+                if !empty || awaited.is_none_or(|since| since.elapsed() > EMPTY) {
+                    pixels.iter_mut().skip(3).step_by(4).for_each(|alpha| *alpha = 255);
+                    frame = RgbaImage::from_raw(*w, *h, pixels).map(motion::opaque_bgra);
+                    last = Some(time);
+                    awaited = None;
+                }
+            }
+
+            let mut shared = lock(shared);
+            shared.state.position = engine.GetCurrentTime();
+            if ready >= 1 {
+                // Streams of unknown length report infinity or NaN.
+                shared.state.duration = Some(engine.GetDuration()).filter(|d| d.is_finite()).unwrap_or(0.);
+            }
+            shared.state.paused = engine.IsPaused().as_bool();
+            shared.state.ended = engine.IsEnded().as_bool();
+            if frame.is_some() {
+                shared.frame = frame;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wait(player: &mut Player, what: &str, done: impl Fn(&Player) -> bool) {
+        let start = Instant::now();
+        loop {
+            player.poll();
+            if done(player) {
+                return;
+            }
+            assert!(!player.state.failed && start.elapsed() < Duration::from_secs(10), "{what}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn videos_play_pause_and_seek() {
+        // The film is silent.
+        let path = std::env::temp_dir().join(format!("rustgram #1 {}.mp4", std::process::id()));
+        video::write_sample(&path, 320, 240, 3);
+        let mut player = Player::start(Track::default(), path.clone());
+        player.resize((160., 120.));
+        wait(&mut player, "a frame", |p| p.shown.is_some() && p.state.position > 0.);
+        let frame = player.shown.clone().unwrap();
+        assert_eq!((frame.size(0).width.0, frame.size(0).height.0), (160, 120));
+        let pixels = frame.as_bytes(0).unwrap();
+        let at = |x: usize, y: usize| &pixels[(y * 160 + x) * 4..][..4];
+        assert!(at(80, 10)[2] > 200 && at(80, 10)[0] < 60, "above: {:?}", at(80, 10));
+        assert!(at(80, 110)[0] > 200 && at(80, 110)[2] < 60, "below: {:?}", at(80, 110));
+        assert!((player.state.duration - 3.).abs() < 0.2, "{}", player.state.duration);
+        player.toggle();
+        wait(&mut player, "a pause", |p| p.state.paused);
+        player.seek(0.9);
+        wait(&mut player, "a jump", |p| p.state.position > 2.5);
+        player.toggle();
+        wait(&mut player, "the end", |p| p.state.ended);
+        drop(player);
+        let start = Instant::now();
+        // The thread lets go of the file.
+        while fs::remove_file(&path).is_err() {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn voice_plays_to_its_end() {
+        let path = std::env::temp_dir().join(format!("rustgram-{}.oga", std::process::id()));
+        fs::write(&path, voice::write_ogg(&[voice::SILENCE; 40], 960)).unwrap();
+        let mut player = Player::start(Track::default(), path.clone());
+        wait(&mut player, "the end", |p| p.state.ended);
+        assert!((player.state.duration - 0.8).abs() < 0.1, "{}", player.state.duration);
+        fs::write(&path, b"OggS nothing").unwrap();
+        let mut player = Player::start(Track::default(), path.clone());
+        let start = Instant::now();
+        while !player.state.failed {
+            player.poll();
+            assert!(start.elapsed() < Duration::from_secs(10));
+            thread::sleep(Duration::from_millis(10));
+        }
+        fs::remove_file(path).unwrap();
+    }
+
+    /// Saves a frame of the file named by `RUSTGRAM_SAMPLE` next to it.
+    #[test]
+    #[ignore = "needs a file"]
+    fn sample() {
+        let path = PathBuf::from(std::env::var("RUSTGRAM_SAMPLE").unwrap());
+        let info = video::probe(&path).unwrap();
+        let mut player = Player::start(Track::default(), path.clone());
+        player.resize((info.width as f32 / 4., info.height as f32 / 4.));
+        wait(&mut player, "a frame", |p| p.shown.is_some() && p.state.position > 0.5);
+        let frame = player.shown.clone().unwrap();
+        let mut pixels = frame.as_bytes(0).unwrap().to_vec();
+        pixels.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+        let (w, h) = (frame.size(0).width.0 as u32, frame.size(0).height.0 as u32);
+        println!("{w}x{h} {:?}", player.state);
+        RgbaImage::from_raw(w, h, pixels).unwrap().save(path.with_extension("played.png")).unwrap();
+    }
+}
