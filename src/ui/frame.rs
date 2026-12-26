@@ -393,7 +393,12 @@ impl Rustgram {
             && self.chat_menu.is_none()
             && self.editing.is_some()
         {
-            self.cancel_edit(cx);
+            // EditTextChanged: what was changed is not thrown away unasked.
+            let written = self.composer.read(cx).text();
+            match self.editing.as_ref().is_some_and(|message| message.text != written) {
+                true => self.ask(Dialog::CancelEdit, window, cx),
+                false => self.cancel_edit(cx),
+            }
         } else if self.menu.take().is_some()
             || self.commands_open.take().is_some()
             || self.profile_menu.take().is_some()

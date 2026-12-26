@@ -190,6 +190,8 @@ pub enum Dialog {
     Join { link: String, title: String, members: i32, request: bool },
     /// Whether all key combinations become the usual ones again
     ResetKeys,
+    /// Whether what was changed in a message is thrown away
+    CancelEdit,
 }
 
 /// defaultBoxButton
@@ -597,6 +599,7 @@ impl Rustgram {
             Dialog::Except(except) => self.save_except(except, cx),
             Dialog::Form(_) => {}
             Dialog::ResetKeys => self.reset_shortcuts(cx),
+            Dialog::CancelEdit => self.cancel_edit(cx),
         }
     }
 
@@ -1113,6 +1116,12 @@ impl Rustgram {
                 use crate::kit::lang::t;
                 let words = text(t("lng_shortcuts_reset_sure").into());
                 (t("lng_settings_shortcuts"), words, t("lng_shortcuts_reset"), "lightButtonFg")
+            }
+            // HistoryWidget::escape
+            Dialog::CancelEdit => {
+                use crate::kit::lang::t;
+                let words = text(t("lng_cancel_edit_post_sure").into());
+                ("Telegram", words, t("lng_cancel_edit_post_yes"), "lightButtonFg")
             }
         };
         let cancel = if action.is_empty() { "Закрыть" } else { "Отмена" };
