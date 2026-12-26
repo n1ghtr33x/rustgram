@@ -103,6 +103,8 @@ fn main() {
             show: !hidden::on(),
             ..Default::default()
         };
+        // The automatic night mode asks whether Windows is dark.
+        kit::theme::note_system(cx.window_appearance());
         let layout = if demo.is_some() {
             layout::Layout::for_demo()
         } else {
@@ -121,6 +123,13 @@ fn main() {
             emoji::warm_up(window.scale_factor());
             cx.new(|cx| {
                 let mut shell = accounts::Shell::new(demo.is_some(), window, cx);
+                cx.observe_window_appearance(window, |shell: &mut accounts::Shell, window, cx| {
+                    kit::theme::note_system(window.appearance());
+                    shell.view().update(cx, |app, cx| app.theme_follow_system(cx));
+                    // Notifications have windows of their own.
+                    cx.refresh_windows();
+                })
+                .detach();
                 if let Some(open) = demo {
                     // `--accounts` adds one more made-up account.
                     if std::env::args().any(|arg| arg == "--accounts") {

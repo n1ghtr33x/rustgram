@@ -150,6 +150,7 @@ emojiPanCategories: #262624;
 emojiPanHeaderFg: #a6a49b;
 emojiIconFg: #a6a49b;
 emojiIconFgActive: #d97757;
+emojiSubIconFgActive: #d97757;
 
 // Players
 mediaPlayerBg: #1f1e1d;

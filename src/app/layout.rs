@@ -2,7 +2,7 @@
 //! of the chat list, which can be dragged or collapsed to the photos.
 
 use crate::{
-    kit::theme::Theme,
+    kit::theme::{Theme, Themes},
     ui::{FOLDERS, Rustgram},
 };
 use gpui::{
@@ -38,7 +38,7 @@ pub struct Layout {
     /// Notifications without a sound, and without the text
     pub no_sound: bool,
     pub no_preview: bool,
-    pub theme: Theme,
+    pub themes: Themes,
     /// English words and not Russian ones. Only `main` looks at it, at the launch.
     pub english: bool,
     /// Size of the text in messages
@@ -101,14 +101,16 @@ impl Layout {
         if std::env::var_os(FILE).is_some() {
             return Self::load();
         }
-        let layout = Self::default();
+        let mut layout = Self::parse("");
+        layout.themes.follow_system();
         layout.apply();
         layout
     }
 
     pub fn load() -> Self {
         let text = fs::read_to_string(Self::path()).unwrap_or_default();
-        let layout = Self { kept: true, ..Self::parse(&text) };
+        let mut layout = Self { kept: true, ..Self::parse(&text) };
+        layout.themes.follow_system();
         layout.share_microphone();
         layout.apply();
         layout
@@ -121,14 +123,15 @@ impl Layout {
     /// Tells the parts that draw and listen what the user has chosen.
     pub fn apply(&self) {
         crate::messages::rich::set_size(self.text_size());
-        crate::kit::theme::set(self.theme);
+        crate::kit::theme::set(self.themes.theme());
         crate::kit::input::CTRL_ENTER.store(self.ctrl_enter, Ordering::Relaxed);
         crate::kit::anim::STILL.store(self.still, Ordering::Relaxed);
     }
 
     /// The settings that are only written down when they are on
-    fn flags(&mut self) -> [(&'static str, &mut bool); 13] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 14] {
         [
+            ("auto_night", &mut self.themes.auto),
             ("notification_sound_off", &mut self.no_sound),
             ("notification_text_off", &mut self.no_preview),
             ("send_with_ctrl_enter", &mut self.ctrl_enter),
@@ -157,6 +160,12 @@ impl Layout {
 
     fn parse(text: &str) -> Self {
         let mut layout = Self::default();
+        // No file, or nothing in it: a new installation, which looks like Telegram Desktop.
+        // A file that says nothing about themes is older than the choice of them.
+        if text.trim().is_empty() {
+            layout.themes = Themes::NEW;
+        }
+        let theme = |name: &str| Theme::ALL.into_iter().find(|theme| theme.name() == name);
         for (name, value) in text.lines().filter_map(|line| line.split_once('=')) {
             match (name.trim(), value.trim()) {
                 ("chats_width", value) => {
@@ -189,12 +198,22 @@ impl Layout {
                     let size = value.parse().ok();
                     layout.text = size.filter(|size| crate::settings::window::SIZES.contains(size));
                 }
+                // The theme that is on, after those of the day and of the night
                 ("theme", name) => {
-                    let theme = Theme::ALL.into_iter().find(|theme| theme.name() == name);
-                    layout.theme = theme.unwrap_or(layout.theme);
+                    if let Some(theme) = theme(name) {
+                        layout.themes.choose(theme);
+                    }
                 }
-                // How the night theme was written before there was `theme`
-                ("night_theme", "true") => layout.theme = Theme::Night,
+                ("theme_day", name) => {
+                    let day = theme(name).filter(|theme| !theme.is_dark());
+                    layout.themes.day = day.unwrap_or(layout.themes.day);
+                }
+                ("theme_night", name) => {
+                    let night = theme(name).filter(|theme| theme.is_dark());
+                    layout.themes.night = night.unwrap_or(layout.themes.night);
+                }
+                // How the tinted night theme was written before there was `theme`
+                ("night_theme", "true") => layout.themes.choose(Theme::Tinted),
                 (name, value) => {
                     for (flag, on) in layout.flags() {
                         if flag == name {
@@ -224,7 +243,9 @@ impl Layout {
             + &device("speaker", &self.speaker)
             + &device("camera", &self.camera);
         let size = self.text.map(|size| format!("text_size = {size}\n")).unwrap_or_default();
-        let theme = format!("theme = {}\n", self.theme.name());
+        let Themes { day, night, .. } = self.themes;
+        let (day, night, theme) = (day.name(), night.name(), self.themes.theme().name());
+        let theme = format!("theme_day = {day}\ntheme_night = {night}\ntheme = {theme}\n");
         let mut copy = self.clone();
         let flags: String = copy
             .flags()
@@ -492,17 +513,6 @@ mod tests {
         assert_eq!(Layout::parse(&layout.text()), layout);
         let layout = Layout { text: Some(16), no_films: true, ..Layout::default() };
         assert_eq!(Layout::parse(&layout.text()), layout);
-        for theme in Theme::ALL {
-            let layout = Layout { theme, ..Layout::default() };
-            assert_eq!(Layout::parse(&layout.text()), layout);
-        }
-        // The old key is still read and never written.
-        let night = Layout { theme: Theme::Night, ..Layout::default() };
-        assert_eq!(Layout::parse("night_theme = true"), night);
-        assert_eq!(Layout::parse("theme = night"), night);
-        assert!(night.text().contains("theme = night\n") && !night.text().contains("night_theme"));
-        assert_eq!(Layout::parse("night_theme = false\ntheme = day"), Layout::default());
-        assert_eq!(Layout::parse("night_theme = true\ntheme = claude"), Layout::default());
         let layout = Layout { english: true, ..Layout::default() };
         assert_eq!(Layout::parse(&layout.text()), layout);
         // Russian is the language until another one is named.
@@ -517,8 +527,39 @@ mod tests {
         assert_eq!(Layout::parse("window = 1 2 3"), Layout::default());
         // Minimized
         assert_eq!(Layout::parse("window = -32000 -32000 160 28"), Layout::default());
-        assert_eq!(Layout::parse(""), Layout::default());
+        assert_eq!(Layout::parse("nothing"), Layout::default());
         assert_eq!(Layout::parse("chats_width = 9999\nchats_collapsed = no").width, Some(MOST));
         assert_eq!(Layout::parse("chats_width = NaN\nnonsense"), Layout::default());
+    }
+
+    #[test]
+    fn themes_are_remembered() {
+        let themes = |text: &str| Layout::parse(text).themes;
+        // A new installation, and one from before the themes
+        assert_eq!(themes(""), Themes::NEW);
+        assert_eq!(themes(" \n"), Themes::NEW);
+        assert_eq!(themes("chats_collapsed = false"), Themes::default());
+        assert_eq!((Themes::NEW.theme(), Themes::NEW.auto), (Theme::Classic, true));
+        assert_eq!((Themes::default().theme(), Themes::default().auto), (Theme::Claude, false));
+        for old in [Themes::NEW, Themes::default()] {
+            for theme in Theme::ALL {
+                let mut layout = Layout { themes: old, ..Layout::default() };
+                layout.themes.choose(theme);
+                assert_eq!(Layout::parse(&layout.text()), layout);
+                assert_eq!(themes(&format!("theme = {}", theme.name())).theme(), theme);
+            }
+        }
+        // One line chooses a theme and leaves the other time of day as it was.
+        let day = Themes { day: Theme::Day, dark: false, ..Themes::default() };
+        assert_eq!(themes("theme = day"), day);
+        assert_eq!(themes("theme = day\nauto_night = true"), Themes { auto: true, ..day });
+        // The old key is still read and never written.
+        let tinted = Themes { night: Theme::Tinted, ..Themes::default() };
+        assert_eq!(themes("night_theme = true"), tinted);
+        assert_eq!(themes("night_theme = false\ntheme = nothing"), Themes::default());
+        assert!(!Layout { themes: tinted, ..Layout::default() }.text().contains("night_theme"));
+        // A theme of the day cannot be that of the night.
+        assert_eq!(themes("theme_night = day\ntheme_day = claude"), Themes::default());
+        assert_eq!(themes("theme_night = night\ntheme = classic").night, Theme::Night);
     }
 }
