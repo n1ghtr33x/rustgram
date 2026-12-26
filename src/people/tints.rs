@@ -11,8 +11,8 @@ use tdlib_rs::{functions, types};
 /// From the top to the bottom
 type Tint = (Hsla, Hsla);
 
-/// The colours Telegram offers, and who has which
-static TINTS: RwLock<BTreeMap<i32, Tint>> = RwLock::new(BTreeMap::new());
+/// The colours Telegram offers, each for the day and for the night, and who has which
+static TINTS: RwLock<BTreeMap<i32, [Tint; 2]>> = RwLock::new(BTreeMap::new());
 static WORN: RwLock<BTreeMap<i64, i32>> = RwLock::new(BTreeMap::new());
 
 fn read(colors: &[i32]) -> Option<Tint> {
@@ -20,11 +20,21 @@ fn read(colors: &[i32]) -> Option<Tint> {
     Some((color(*colors.first()?), color(*colors.last()?)))
 }
 
+/// Of the day and of the night: light_theme_colors and dark_theme_colors
+fn both(color: &types::ProfileAccentColor) -> Option<[Tint; 2]> {
+    let read = |colors: &types::ProfileAccentColors| read(&colors.background_colors);
+    Some([read(&color.light_theme_colors)?, read(&color.dark_theme_colors)?])
+}
+
 pub fn learn(colors: &[types::ProfileAccentColor]) {
-    let known = colors
-        .iter()
-        .filter_map(|color| Some((color.id, read(&color.dark_theme_colors.background_colors)?)));
+    let known = colors.iter().filter_map(|color| Some((color.id, both(color)?)));
     *TINTS.write().unwrap() = known.collect();
+}
+
+/// Whether the theme is one of the night. A test of `kit/theme.rs` holds
+/// `Theme::is_dark` to this.
+fn night() -> bool {
+    c("windowBg").l < 0.5
 }
 
 /// Notes the colour of a person or chat; a negative one means none.
@@ -47,17 +57,17 @@ fn fill((from, to): Tint) -> Background {
 
 /// What is drawn behind the photo, if a colour was chosen
 pub fn behind(id: i64) -> Option<Background> {
-    TINTS.read().unwrap().get(&worn(id)?).copied().map(fill)
+    TINTS.read().unwrap().get(&worn(id)?).map(|tint| fill(tint[night() as usize]))
 }
 
 pub fn make_up(friend: i64) {
     let pairs = [
-        (0, (0x8a4a3c, 0xb0644a)),
-        (1, (0x6b5a2e, 0x94803f)),
-        (2, (0x3f6b45, 0x5a8f5c)),
-        (3, (0x6a4470, 0x8f5f94)),
+        (0, [(0xba5650, 0xc27c3e), (0x8a4a3c, 0xb0644a)]),
+        (1, [(0xb48b3d, 0xa9a133), (0x6b5a2e, 0x94803f)]),
+        (2, [(0x49a355, 0x3f8644), (0x3f6b45, 0x5a8f5c)]),
+        (3, [(0x9f55a6, 0xd45393), (0x6a4470, 0x8f5f94)]),
     ];
-    let known = pairs.map(|(id, (from, to))| (id, (rgb(from).into(), rgb(to).into())));
+    let known = pairs.map(|(id, tints)| (id, tints.map(|(from, to)| (rgb(from).into(), rgb(to).into()))));
     *TINTS.write().unwrap() = known.into_iter().collect();
     wear(friend, 2);
 }
@@ -65,7 +75,8 @@ pub fn make_up(friend: i64) {
 impl Rustgram {
     /// The colours to choose from, in the box about the colour of the name
     pub fn tints_part(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let tints: Vec<_> = TINTS.read().unwrap().iter().map(|(id, tint)| (*id, *tint)).collect();
+        let night = self.layout.themes.theme().is_dark() as usize;
+        let tints: Vec<_> = TINTS.read().unwrap().iter().map(|(id, tint)| (*id, tint[night])).collect();
         if tints.is_empty() {
             return None;
         }
@@ -120,6 +131,26 @@ mod tests {
         assert_eq!(from, to);
         let (from, to) = read(&[0x12_34_56, 0xff_ff_ff]).unwrap();
         assert_ne!(from, to);
+    }
+
+    #[test]
+    fn the_day_has_its_own_colours() {
+        let colors = |color: i32| types::ProfileAccentColors {
+            palette_colors: vec![],
+            background_colors: vec![color],
+            story_colors: vec![],
+        };
+        let offered = types::ProfileAccentColor {
+            id: 9_001,
+            light_theme_colors: colors(0xeeeeee),
+            dark_theme_colors: colors(0x222222),
+            min_supergroup_chat_boost_level: 0,
+            min_channel_chat_boost_level: 0,
+        };
+        let [day, night] = both(&offered).unwrap().map(|(top, _)| top.l);
+        assert!(day > 0.9 && night < 0.2);
+        let nothing = types::ProfileAccentColor { dark_theme_colors: colors(0).clone(), light_theme_colors: types::ProfileAccentColors { background_colors: vec![], ..colors(0) }, ..offered };
+        assert_eq!(both(&nothing), None);
     }
 
     #[test]

@@ -1,157 +1,219 @@
-//! Themes and wallpapers of single chats. Unlike the common background in the
-//! settings, Telegram knows about these.
+//! Themes and wallpapers of single chats, and how Telegram describes any
+//! wallpaper. Unlike the wallpaper of all chats, Telegram knows about these.
 
 use crate::{
-    media::attach,
+    app::layout::Layout,
+    kit::backdrop::{self, Lines, Paper, Picture},
     kit::boxes::Dialog,
     kit::emoji,
-    app::layout::Layout,
     kit::theme::c,
     ui::{Files, Rustgram},
 };
 use gpui::{
-    AnyElement, Context, Div, FontWeight, Hsla, ObjectFit, PathPromptOptions, SharedString, Window,
-    div, img, linear_color_stop, linear_gradient, prelude::*, px, rgb,
+    AnyElement, Context, Div, FontWeight, Hsla, SharedString, Window, div, prelude::*, px, rgb,
 };
-use std::{fs, path::PathBuf};
+use std::{cell::Cell, path::PathBuf};
 use tdlib_rs::{
-    enums::{BackgroundFill, BackgroundType, ChatTheme, InputBackground, InputChatTheme, InputFile},
+    enums::{BackgroundFill, BackgroundType, ChatTheme, InputChatTheme},
     functions, types,
 };
 
-/// The longest side of a picture that is sent
-const SIDE: u32 = 2560;
-/// Patterns are light lines on black in dark themes. Without the lines the
-/// colours have to be about as dark as the whole looks.
-const UNDER_PATTERN: f32 = 0.3;
+/// Themes of gifts are kept beside those of emoji, under names that no emoji has.
+const GIFT: &str = "gift:";
 
+/// A wallpaper of Telegram and the files it needs
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Wall {
-    colors: Vec<Hsla>,
-    angle: f32,
-    /// A picture instead of the colours, or zero
-    file: i32,
-    /// Percent
-    dim: i32,
+    /// Without its picture, which has to be downloaded first
+    pub paper: Paper,
+    /// The picture or the pattern, and a small one of it; zero for none
+    pub file: i32,
+    pub thumb: i32,
+    /// Where these two are, if Telegram had them when it told about them
+    ready: [Option<PathBuf>; 2],
+    /// Percent of black over a picture at night
+    pub dim: i32,
+    /// The wallpaper of this theme is meant
+    theme: String,
 }
 
-/// One of the themes that Telegram offers.
-#[derive(Clone, Debug, PartialEq)]
+/// One of the themes that Telegram offers
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Look {
     name: String,
-    wall: Wall,
-    /// Colour of one's own messages
-    bubble: Option<Hsla>,
+    /// The wallpaper and the colour of one's own messages, by day and by night
+    sides: [(Option<Wall>, Option<Hsla>); 2],
 }
 
-fn color(value: i32) -> Hsla {
-    rgb(value as u32 & 0xff_ffff).into()
-}
-
-fn fill(fill: &BackgroundFill) -> (Vec<Hsla>, f32) {
+fn fill(fill: &BackgroundFill) -> (Vec<u32>, i32) {
+    let color = |value: i32| value as u32 & 0xff_ffff;
     match fill {
-        BackgroundFill::Solid(solid) => (vec![color(solid.color)], 0.),
+        BackgroundFill::Solid(solid) => (vec![color(solid.color)], 0),
         BackgroundFill::Gradient(g) => {
-            (vec![color(g.top_color), color(g.bottom_color)], 180. + g.rotation_angle as f32)
+            (vec![color(g.top_color), color(g.bottom_color)], g.rotation_angle)
         }
-        // Three or four colours in the corners; two of them say enough.
         BackgroundFill::FreeformGradient(g) => {
-            let ends = [g.colors.first(), g.colors.last()];
-            (ends.into_iter().flatten().map(|value| color(*value)).collect(), 150.)
+            (g.colors.iter().take(4).map(|value| color(*value)).collect(), 0)
         }
     }
 }
 
-fn darker(color: Hsla, share: f32) -> Hsla {
-    Hsla { l: color.l * share, ..color }
+/// How Telegram is told about colours
+fn filled(paper: &Paper) -> BackgroundFill {
+    let colors: Vec<i32> = paper.colors.iter().map(|color| *color as i32).collect();
+    match colors[..] {
+        [] => BackgroundFill::Solid(types::BackgroundFillSolid { color: 0 }),
+        [color] => BackgroundFill::Solid(types::BackgroundFillSolid { color }),
+        [top_color, bottom_color] => BackgroundFill::Gradient(types::BackgroundFillGradient {
+            top_color,
+            bottom_color,
+            rotation_angle: paper.angle,
+        }),
+        _ => BackgroundFill::FreeformGradient(types::BackgroundFillFreeformGradient { colors }),
+    }
 }
 
-/// White words have to stay readable on it.
-fn bubble(fill_of: &BackgroundFill) -> Option<Hsla> {
-    let first = *fill(fill_of).0.first()?;
-    Some(Hsla { l: first.l.min(0.36), s: first.s.min(0.6), ..first })
+/// What kind of wallpaper Telegram is asked to set
+pub fn kind(paper: &Paper) -> BackgroundType {
+    match (paper.pattern, &paper.picture) {
+        (Some(intensity), _) => BackgroundType::Pattern(types::BackgroundTypePattern {
+            fill: filled(paper),
+            intensity: intensity.abs(),
+            is_inverted: intensity < 0,
+            is_moving: false,
+        }),
+        (None, Some(_)) => BackgroundType::Wallpaper(types::BackgroundTypeWallpaper {
+            is_blurred: paper.blurred,
+            is_moving: false,
+        }),
+        (None, None) => BackgroundType::Fill(types::BackgroundTypeFill { fill: filled(paper) }),
+    }
+}
+
+/// The colour of one's own messages. By day it is as Telegram says; at night
+/// white words have to stay readable on it.
+fn bubble(fill_of: &BackgroundFill, dark: bool) -> Option<Hsla> {
+    let first: Hsla = rgb(*fill(fill_of).0.first()?).into();
+    Some(if dark { Hsla { l: first.l.min(0.36), s: first.s.min(0.6), ..first } } else { first })
 }
 
 impl Wall {
     pub fn read(background: &types::Background, dim: i32) -> Self {
-        let filled = |of: &BackgroundFill, share: f32| {
-            let (colors, angle) = fill(of);
-            let colors = colors.into_iter().map(|color| darker(color, share)).collect();
-            Self { colors, angle, file: 0, dim }
+        let document = background.document.as_ref();
+        let thumb = document.and_then(|document| document.thumbnail.as_ref());
+        let here = |file: &types::File| {
+            file.local.is_downloading_completed.then(|| PathBuf::from(&file.local.path))
         };
+        let mut paper = Paper { id: background.id, ..Paper::default() };
+        let mut theme = String::new();
         match &background.r#type {
-            BackgroundType::Fill(plain) => filled(&plain.fill, 1.),
+            BackgroundType::Fill(plain) => (paper.colors, paper.angle) = fill(&plain.fill),
             BackgroundType::Pattern(p) => {
-                filled(&p.fill, if p.is_inverted { UNDER_PATTERN } else { 0.6 })
+                (paper.colors, paper.angle) = fill(&p.fill);
+                paper.pattern = Some(if p.is_inverted { -p.intensity } else { p.intensity });
             }
-            BackgroundType::Wallpaper(_) => {
-                let file = background.document.as_ref().map_or(0, |document| document.document.id);
-                Self { file, dim, ..Self::default() }
-            }
-            BackgroundType::ChatTheme(_) => Self::default(),
+            BackgroundType::Wallpaper(picture) => paper.blurred = picture.is_blurred,
+            BackgroundType::ChatTheme(of) => theme = of.theme_name.clone(),
+        }
+        Self {
+            paper,
+            file: document.map_or(0, |document| document.document.id),
+            thumb: thumb.map_or(0, |thumb| thumb.file.id),
+            ready: [document.and_then(|document| here(&document.document)), thumb.and_then(|thumb| here(&thumb.file))],
+            dim,
+            theme,
         }
     }
 
-    fn paint(&self, el: Div) -> Div {
-        match self.colors[..] {
-            [] => el.bg(c("chatBg")),
-            [one] => el.bg(one),
-            [from, to, ..] => el.bg(linear_gradient(
-                self.angle,
-                linear_color_stop(from, 0.),
-                linear_color_stop(to, 1.),
-            )),
-        }
+    /// A wallpaper that Telegram has not told about, with a file that is known here
+    pub fn made_up(paper: Paper, file: i32) -> Self {
+        Self { paper, file, ..Self::default() }
     }
 
-    fn layer(&self, files: &Files) -> Option<Div> {
-        let base = div().absolute().inset_0().overflow_hidden();
-        let shown = if self.file != 0 {
-            let path = files.get(&self.file)?;
-            base.child(img(path.clone()).size_full().object_fit(ObjectFit::Cover))
-        } else if self.colors.is_empty() {
-            return None;
-        } else {
-            self.paint(base)
+    /// Where the picture is, or the small one of it, once it is downloaded
+    pub fn path(&self, files: &Files, small: bool) -> Option<PathBuf> {
+        let at = (small && self.thumb != 0) as usize;
+        let file = [self.file, self.thumb][at];
+        self.ready[at].clone().or_else(|| files.get(&file).cloned())
+    }
+
+    /// What to draw. A pattern that is not downloaded yet leaves its colours;
+    /// a picture leaves nothing.
+    pub fn paper(&self, files: &Files, dark: bool, small: bool) -> Option<Paper> {
+        let mut paper = self.paper.clone();
+        if paper.id == backdrop::USUAL && paper.pattern.is_some() {
+            paper.picture = Some(Picture::Usual);
+        } else if self.file != 0 {
+            paper.picture = self.path(files, small).map(Picture::File);
+        }
+        if paper.picture.is_none() {
+            paper.pattern = None;
+        }
+        paper.dim = if dark && paper.pattern.is_none() { self.dim } else { 0 };
+        (paper.picture.is_some() || !paper.colors.is_empty()).then_some(paper)
+    }
+}
+
+impl Look {
+    fn read(name: String, light: &types::ThemeSettings, dark: &types::ThemeSettings) -> Self {
+        let side = |settings: &types::ThemeSettings, dark: bool| {
+            let wall = settings.background.as_ref().map(|found| Wall::read(found, 0));
+            let own = settings.outgoing_message_fill.as_ref();
+            (wall, own.and_then(|fill| bubble(fill, dark)))
         };
-        let dim = self.dim.clamp(0, 100) as f32 / 100.;
-        // Pictures are as bright as they are; messages have to stand out.
-        let dim = if self.file != 0 { dim.max(0.25) } else { dim };
-        Some(shown.child(div().absolute().inset_0().bg(gpui::black().opacity(dim))))
+        Self { name, sides: [side(light, false), side(dark, true)] }
+    }
+
+    /// GiftChatTheme: it belongs to one chat and cannot be chosen from the list.
+    fn of_gift(&self) -> bool {
+        self.name.starts_with(GIFT)
     }
 }
 
 fn demo_looks() -> Vec<Look> {
-    [("🐥", 0x6b5a1e, 0x2b2410, 0x7a6420), ("❄", 0x1e4a6b, 0x101c2b, 0x2a628c), ("💜", 0x4a2a6b, 0x1c102b, 0x63388f)]
-        .map(|(name, from, to, own)| Look {
-            name: name.into(),
-            wall: Wall { colors: vec![color(from), color(to)], angle: 150., file: 0, dim: 0 },
-            bubble: Some(color(own)),
-        })
-        .to_vec()
+    let pattern = |colors: [u32; 4], intensity| {
+        let paper = Paper { colors: colors.into(), pattern: Some(intensity), ..Paper::usual() };
+        Some(Wall::made_up(Paper { id: 0, ..paper }, 0))
+    };
+    let color = |value: u32| Some(Hsla::from(rgb(value)));
+    [
+        ("🐥", [0xdbddbb, 0x6ba587, 0xd5d88d, 0x88b884], 0xe1ffc7, [0xfbe37d, 0x336f55, 0xfff5c5, 0x7fa381], 0x4d6c47),
+        ("❄", [0x97beeb, 0xb1e9ea, 0xc6b1ef, 0xefb7dc], 0xd0e9ff, [0x4f5bd5, 0x962fbf, 0xdd6cb9, 0xfec496], 0x3d5a9a),
+        ("💜", [0xe4b2ea, 0x8376c2, 0xeab9d9, 0xb493e6], 0xf0e1ff, [0x8adbf2, 0x888dec, 0xe39fea, 0x679ced], 0x63388f),
+    ]
+    .map(|(name, day, own_day, night, own_night)| Look {
+        name: name.into(),
+        sides: [(pattern(day, 50), color(own_day)), (pattern(night, -45), color(own_night))],
+    })
+    .to_vec()
+}
+
+thread_local! {
+    /// The chat that was drawn last, its newest message, how many of its
+    /// messages are the user's and how often its wallpaper has turned
+    static SENT: Cell<(i64, i64, usize, u32)> = const { Cell::new((0, 0, 0, 0)) };
 }
 
 impl Rustgram {
     pub fn on_looks(&mut self, themes: Vec<types::EmojiChatTheme>) {
-        self.looks = themes
-            .into_iter()
-            .map(|theme| {
-                let dark = theme.dark_settings;
-                let wall = dark.background.as_ref().map(|found| Wall::read(found, 0));
-                Look {
-                    name: theme.name,
-                    wall: wall.unwrap_or_default(),
-                    bubble: dark.outgoing_message_fill.as_ref().and_then(bubble),
-                }
-            })
-            .collect();
+        self.looks.retain(Look::of_gift);
+        let read = |theme: types::EmojiChatTheme| {
+            Look::read(theme.name, &theme.light_settings, &theme.dark_settings)
+        };
+        self.looks.extend(themes.into_iter().map(read));
     }
 
     pub fn on_chat_look(&mut self, chat: i64, theme: Option<&ChatTheme>) {
         let name = match theme {
             Some(ChatTheme::Emoji(theme)) => theme.name.clone(),
-            // Those made of gifts look like nothing special here.
-            Some(ChatTheme::Gift(_)) | None => String::new(),
+            Some(ChatTheme::Gift(theme)) => {
+                let name = format!("{GIFT}{}", theme.gift_theme.gift.id);
+                let look = Look::read(name.clone(), &theme.gift_theme.light_settings, &theme.gift_theme.dark_settings);
+                self.looks.retain(|look| look.name != name);
+                self.looks.push(look);
+                name
+            }
+            None => String::new(),
         };
         if let Some(chat) = self.chat_mut(chat) {
             chat.look = name;
@@ -165,40 +227,64 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) {
         let wall = background.map(|found| Wall::read(&found.background, found.dark_theme_dimming));
-        // The picture is loaded when somebody looks at the chat.
-        if self.selected == Some(id)
-            && let Some(wall) = &wall
-        {
-            self.want_files(&[wall.file], cx);
-        }
         if let Some(chat) = self.chat_mut(id) {
             chat.wall = wall;
         }
-    }
-
-    pub fn want_wall(&mut self, id: i64, cx: &mut Context<Self>) {
-        let wall = self.chat(id).and_then(|chat| chat.wall.as_ref());
-        if let Some(file) = wall.map(|wall| wall.file) {
-            self.want_files(&[file], cx);
+        // The picture is loaded when somebody looks at the chat.
+        if self.selected == Some(id) {
+            self.want_wall(id, cx);
         }
     }
 
+    /// Downloads what the wallpaper and the theme of a chat are drawn with.
+    pub fn want_wall(&mut self, id: i64, cx: &mut Context<Self>) {
+        let own = self.chat(id).and_then(|chat| chat.wall.as_ref()).map(|wall| wall.file);
+        let themed = self.look_of(id).map(|look| look.sides.clone().map(|(wall, _)| wall.map_or(0, |wall| wall.file)));
+        let files: Vec<i32> = own.into_iter().chain(themed.into_iter().flatten()).collect();
+        self.want_files(&files, cx);
+    }
+
     fn look_of(&self, chat: i64) -> Option<&Look> {
-        let name = &self.chat(chat)?.look;
+        let chat = self.chat(chat)?;
+        // A wallpaper can be that of a theme: backgroundTypeChatTheme.
+        let named = chat.wall.as_ref().map(|wall| &wall.theme).filter(|name| !name.is_empty());
+        let name = named.unwrap_or(&chat.look);
         self.looks.iter().find(|look| !name.is_empty() && look.name == *name)
     }
 
-    /// What is behind the messages of a chat.
+    /// A new message of the user turns a free gradient a step further.
+    fn wall_turn(&self, id: i64) -> u32 {
+        let messages = self.chat(id).map_or(&[][..], |chat| &chat.messages);
+        let newest = messages.last().map_or(0, |message| message.id);
+        let own = messages.iter().filter(|message| message.out).count();
+        let (chat, last, count, turn) = SENT.get();
+        let turn = match chat == id {
+            // A message that has arrived at Telegram only changes its number.
+            true if newest != last && own > count => turn + 1,
+            true => turn,
+            false => 0,
+        };
+        SENT.set((id, newest, own, turn));
+        turn
+    }
+
+    /// What is behind the messages of a chat: its own wallpaper, that of its
+    /// theme by day or by night, or the one of all chats.
     pub fn wall_layer(&self, chat: i64, common: &Layout) -> Option<Div> {
-        let own = self.chat(chat).and_then(|chat| chat.wall.as_ref()?.layer(&self.files));
-        own.or_else(|| self.look_of(chat)?.wall.layer(&self.files))
-            .or_else(|| crate::kit::backdrop::layer(common))
+        let dark = common.themes.dark;
+        let paper = |wall: &Wall| wall.paper(&self.files, dark, false);
+        let own = self.chat(chat).and_then(|chat| chat.wall.as_ref()).and_then(paper);
+        let themed = || self.look_of(chat).and_then(|look| look.sides[dark as usize].0.as_ref()).and_then(paper);
+        let special = own.or_else(themed);
+        // adjustPaletteRequired: service messages keep the colours of the
+        // theme only over the wallpaper that the theme itself has.
+        let tint = special.is_some() || common.backdrop[dark as usize].is_some();
+        let paper = special.or_else(|| backdrop::common(common));
+        Some(backdrop::layer("chat", chat, paper.as_ref(), self.wall_turn(chat), tint, Lines::High))
     }
 
     pub fn own_bubble(&self, chat: i64) -> Option<Hsla> {
-        let bubble = self.look_of(chat)?.bubble?;
-        // By day the words are dark, so the colour is as light as it was dark.
-        Some(if self.layout.themes.dark { bubble } else { Hsla { l: 1. - bubble.l / 2., ..bubble } })
+        self.look_of(chat)?.sides[self.layout.themes.dark as usize].1
     }
 
     pub fn may_look(&self, id: i64) -> bool {
@@ -215,6 +301,9 @@ impl Rustgram {
         if self.td.is_none() && self.looks.is_empty() {
             self.looks = demo_looks();
         }
+        // The tiles show the patterns.
+        let files: Vec<i32> = self.looks.iter().flat_map(|look| &look.sides).filter_map(|(wall, _)| Some(wall.as_ref()?.file)).collect();
+        self.want_files(&files, cx);
         self.ask(Dialog::Look { chat }, window, cx);
     }
 
@@ -240,53 +329,11 @@ impl Rustgram {
         cx.notify();
     }
 
-    fn pick_wall(&mut self, chat: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(client) = self.client() else {
-            if let Some(chat) = self.chat_mut(chat) {
-                chat.wall = Some(Wall { file: 1, ..Wall::default() });
-            }
-            return cx.notify();
-        };
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Выбрать фото".into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = picked.await else { return };
-            let Some(path) = paths.into_iter().next() else { return };
-            let made = cx.background_executor().spawn(async move {
-                let side = |w: u32, h: u32| (w.min(SIDE), h.min(SIDE));
-                attach::store(&attach::upright(fs::read(path)?, side)?, &attach::outgoing())
-            });
-            let path: anyhow::Result<PathBuf> = made.await;
-            let _ = this.update(cx, |this, cx| {
-                let Ok(path) = path else {
-                    return this.notify_user("Не удалось открыть это фото".into(), cx);
-                };
-                let path = path.to_string_lossy().into_owned();
-                let background = InputBackground::Local(types::InputBackgroundLocal {
-                    background: InputFile::Local(types::InputFileLocal { path }),
-                });
-                let kind = BackgroundType::Wallpaper(types::BackgroundTypeWallpaper {
-                    is_blurred: false,
-                    is_moving: false,
-                });
-                let request = async move {
-                    let (what, kind) = (Some(background), Some(kind));
-                    functions::set_chat_background(chat, what, kind, 25, true, client).await
-                };
-                this.attempt("Не удалось поставить обои", cx, request);
-            });
-        })
-        .detach();
-    }
-
     pub fn look_box(&self, id: i64, cx: &mut Context<Self>) -> Div {
         let chat = self.chat(id);
         let now = chat.map_or("", |chat| &chat.look);
         let has_wall = chat.is_some_and(|chat| chat.wall.is_some());
+        let dark = self.layout.themes.dark;
         let tile = |key: SharedString, on: bool, back: Div, own: Hsla, face: AnyElement| {
             let ring = if on { c("windowActiveTextFg") } else { c("shadowFg") };
             div()
@@ -299,15 +346,16 @@ impl Rustgram {
                 .border_2()
                 .border_color(ring)
                 .cursor_pointer()
-                .child(back.absolute().inset_0().rounded(px(8.)))
+                .child(back)
                 .child(div().absolute().left(px(7.)).top(px(26.)).w(px(34.)).h(px(12.)).rounded(px(6.)).bg(c("msgInBg")))
                 .child(div().absolute().right(px(7.)).top(px(10.)).w(px(34.)).h(px(12.)).rounded(px(6.)).bg(own))
                 .child(div().absolute().bottom(px(8.)).w_full().flex().justify_center().child(face))
         };
+        let usual = backdrop::common(&self.layout);
         let plain = tile(
             "look-none".into(),
             now.is_empty(),
-            div().bg(c("chatBg")),
+            backdrop::layer("look-none", 0, usual.as_ref(), 0, false, Lines::Tall(480)),
             c("msgOutBg"),
             div().text_size(px(12.)).child("Обычная").into_any_element(),
         )
@@ -321,14 +369,16 @@ impl Rustgram {
             .flex_wrap()
             .gap(px(8.))
             .child(plain);
-        for look in &self.looks {
+        for look in self.looks.iter().filter(|look| !look.of_gift()) {
             let name = look.name.clone();
             let face = div().text_size(px(20.)).child(emoji::text(&name)).into_any_element();
-            let own = look.bubble.unwrap_or(c("msgOutBg"));
+            let (wall, own) = &look.sides[dark as usize];
             let key = SharedString::from(format!("look-{name}"));
-            let back = look.wall.paint(div());
+            let paper = wall.as_ref().and_then(|wall| wall.paper(&self.files, dark, true));
+            // The pattern is as large as in the settings: BackgroundRow.
+            let back = backdrop::layer(key.clone(), 0, paper.as_ref(), 0, false, Lines::Tall(480));
             tiles = tiles.child(
-                tile(key, now == name, back, own, face)
+                tile(key, now == name, back, own.unwrap_or(c("msgOutBg")), face)
                     .on_click(cx.listener(move |this, _, _, cx| this.set_look(id, name.clone(), cx))),
             );
         }
@@ -348,7 +398,7 @@ impl Rustgram {
                     .flex()
                     .gap(px(20.))
                     .child(link("wall-pick", "Выбрать обои").on_click(
-                        cx.listener(move |this, _, window, cx| this.pick_wall(id, window, cx)),
+                        cx.listener(move |this, _, window, cx| this.wallpapers_ask(Some(id), window, cx)),
                     ))
                     .when(has_wall, |el| {
                         el.child(link("wall-drop", "Убрать обои").on_click(
@@ -369,35 +419,73 @@ impl Rustgram {
 mod tests {
     use super::*;
 
-    #[test]
-    fn own_messages_stay_readable() {
-        let bright = BackgroundFill::Solid(types::BackgroundFillSolid { color: 0xffffff });
-        assert!(bubble(&bright).unwrap().l <= 0.36);
-        let none = BackgroundFill::FreeformGradient(types::BackgroundFillFreeformGradient { colors: vec![] });
-        assert_eq!(bubble(&none), None);
+    fn background(kind: BackgroundType) -> types::Background {
+        types::Background { id: 1, is_default: false, is_dark: true, name: String::new(), document: None, r#type: kind }
     }
 
     #[test]
-    fn patterns_are_darker_than_plain_colours() {
-        let solid = BackgroundFill::Solid(types::BackgroundFillSolid { color: 0x808080 });
-        let of = |kind| types::Background {
-            id: 1,
-            is_default: false,
-            is_dark: true,
-            name: String::new(),
-            document: None,
-            r#type: kind,
+    fn own_messages_stay_readable() {
+        let bright = BackgroundFill::Solid(types::BackgroundFillSolid { color: 0xffffff });
+        assert!(bubble(&bright, true).unwrap().l <= 0.36);
+        // By day the words are dark, and the colour stays what Telegram says.
+        assert_eq!(bubble(&bright, false).unwrap().l, 1.);
+        let none = BackgroundFill::FreeformGradient(types::BackgroundFillFreeformGradient { colors: vec![] });
+        assert_eq!(bubble(&none, true), None);
+    }
+
+    #[test]
+    fn telegram_describes_a_wallpaper() {
+        let colors = vec![0xdbddbb, 0x6ba587, 0xd5d88d, 0x88b884];
+        let free = BackgroundFill::FreeformGradient(types::BackgroundFillFreeformGradient { colors: colors.clone() });
+        let pattern = BackgroundType::Pattern(types::BackgroundTypePattern {
+            fill: free,
+            intensity: 40,
+            is_inverted: true,
+            is_moving: false,
+        });
+        let wall = Wall::read(&background(pattern.clone()), 0);
+        assert_eq!((wall.paper.pattern, wall.paper.colors.len(), wall.file), (Some(-40), 4, 0));
+        // And is told the same again
+        let whole = Paper { picture: Some(Picture::Usual), ..wall.paper.clone() };
+        assert_eq!(kind(&whole), pattern);
+        let files = Files::default();
+        // Without its file a pattern is only its colours.
+        let waiting = Wall { file: 5, ..wall.clone() };
+        assert_eq!(waiting.paper(&files, true, false).unwrap().pattern, None);
+        let two = BackgroundFill::Gradient(types::BackgroundFillGradient {
+            top_color: 0x112233,
+            bottom_color: 0x445566,
+            rotation_angle: 45,
+        });
+        let plain = BackgroundType::Fill(types::BackgroundTypeFill { fill: two });
+        let paper = Wall::read(&background(plain.clone()), 0).paper(&files, false, false).unwrap();
+        assert_eq!((paper.colors.clone(), paper.angle), (vec![0x112233, 0x445566], 45));
+        assert_eq!(kind(&paper), plain);
+        // A picture is dimmed only at night, and is nothing before it is downloaded.
+        let photo = BackgroundType::Wallpaper(types::BackgroundTypeWallpaper { is_blurred: true, is_moving: false });
+        let wall = Wall { file: 5, ready: [Some("a.jpg".into()), None], ..Wall::read(&background(photo), 30) };
+        let dims = |dark| wall.paper(&files, dark, false).unwrap().dim;
+        assert_eq!((dims(true), dims(false)), (30, 0));
+        assert_eq!(Wall { ready: [None, None], ..wall }.paper(&files, true, false), None);
+    }
+
+    #[test]
+    fn a_theme_has_a_day_and_a_night() {
+        let side = |color: i32| types::ThemeSettings {
+            base_theme: tdlib_rs::enums::BuiltInTheme::Classic,
+            accent_color: 0,
+            background: Some(background(BackgroundType::Fill(types::BackgroundTypeFill {
+                fill: BackgroundFill::Solid(types::BackgroundFillSolid { color }),
+            }))),
+            outgoing_message_fill: Some(BackgroundFill::Solid(types::BackgroundFillSolid { color })),
+            animate_outgoing_message_fill: false,
+            outgoing_message_accent_color: 0,
         };
-        let plain = Wall::read(&of(BackgroundType::Fill(types::BackgroundTypeFill { fill: solid.clone() })), 0);
-        let lines = Wall::read(
-            &of(BackgroundType::Pattern(types::BackgroundTypePattern {
-                fill: solid,
-                intensity: 50,
-                is_inverted: true,
-                is_moving: false,
-            })),
-            0,
-        );
-        assert!(lines.colors[0].l < plain.colors[0].l);
+        let look = Look::read("🐥".into(), &side(0xeeffdd), &side(0x223311));
+        let [day, night] = &look.sides;
+        assert_eq!(day.0.as_ref().unwrap().paper.colors, [0xeeffdd]);
+        assert_eq!(night.0.as_ref().unwrap().paper.colors, [0x223311]);
+        assert!(day.1.unwrap().l > 0.8 && night.1.unwrap().l < 0.36);
+        assert!(!look.of_gift() && demo_looks().iter().all(|look| look.sides[0].0.is_some()));
     }
 }

@@ -66,7 +66,7 @@ pub fn plate() -> Div {
         .pt(px(3.))
         .pb(px(4.))
         .rounded(px(12.5))
-        .bg(c("msgServiceBg"))
+        .bg(crate::kit::backdrop::service_bg())
         .text_color(c("msgServiceFg"))
         .font_weight(FontWeight::SEMIBOLD)
 }
