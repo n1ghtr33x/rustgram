@@ -1247,7 +1247,13 @@ impl Rustgram {
                                 // itemToggleShift leaves 17 to the right of the switch.
                                 item("menu-night", "menu_night_mode", crate::kit::lang::t("lng_menu_night_mode"))
                                     .child(
-                                        crate::settings::window::switch("menu-night-switch", self.layout.themes.dark)
+                                        // mainMenu.itemToggle and defaultMenuToggle
+                                        crate::settings::window::switch_of(
+                                            "menu-night-switch",
+                                            self.layout.themes.dark,
+                                            "mainMenuCoverBg",
+                                            "menuIconFg",
+                                        )
                                             .absolute()
                                             .right(px(17.))
                                             .top(px(11.)),

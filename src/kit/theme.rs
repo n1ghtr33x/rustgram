@@ -55,13 +55,14 @@ impl Theme {
 
     /// What its tile in the settings shows: the background, a sent message, a
     /// received one and the radio button. These are `EmbeddedThemes` of Telegram
-    /// Desktop, with radiobuttonActive after its `EnsureContrast`.
+    /// Desktop with their radiobuttonActive, which its `EnsureContrast` leaves
+    /// as it is on these backgrounds.
     pub fn preview(self) -> [u32; 4] {
         match self {
-            Self::Classic => [0x9bd494, 0xeaffdc, 0xffffff, 0xeaffdc],
-            Self::Day => [0x7ec4ea, 0xd7f0ff, 0xffffff, 0xd7f0ff],
-            Self::Tinted => [0x485761, 0x5ca7d4, 0x6b808d, 0xb3bfc5],
-            Self::Night => [0x485761, 0x6b808d, 0x6b808d, 0xb3bfc5],
+            Self::Classic => [0x9bd494, 0xeaffdc, 0xffffff, 0xffffff],
+            Self::Day => [0x7ec4ea, 0xd7f0ff, 0xffffff, 0xffffff],
+            Self::Tinted => [0x485761, 0x5ca7d4, 0x6b808d, 0x5ca7d4],
+            Self::Night => [0x485761, 0x6b808d, 0x6b808d, 0x75bfb5],
             Self::Claude => [0x262624, 0x141413, 0x353532, 0xd97757],
         }
     }

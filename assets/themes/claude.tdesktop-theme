@@ -214,3 +214,5 @@ historyPeerSavedMessagesBg2: #c6613f;
 dialogsRippleBg: windowBgRipple;
 filterInputActiveBg: windowBg;
 dialogsRippleBgActive: #4a4a46;
+// The switch of the night mode in the main menu
+mainMenuCoverBg: windowBgActive;
