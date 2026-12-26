@@ -1,59 +1,607 @@
-//! Every key combination in one table, and what the keys of the window do.
+//! Every key combination in one table, the commands that the keys ask the
+//! window for, and the combinations that the user has given other keys.
 
-use crate::{kit::input, ui::Rustgram};
-use gpui::{Action, App, Context, Focusable, KeyBinding, KeyBindingContextPredicate, Window};
+use crate::{
+    app::accounts::{Ask, Shell},
+    app::layout::is_single,
+    kit::boxes::Dialog,
+    kit::input,
+    kit::lang::{t, tf},
+    messages::later::How,
+    telegram::model::{self, ARCHIVE, Message},
+    telegram::written::Written,
+    ui::{Rustgram, TITLE, TOP_BAR},
+};
+use gpui::{
+    Action, App, Context, FocusHandle, Focusable, Global, KeyBinding, KeyBindingContextPredicate,
+    Keystroke, KeystrokeEvent, Pixels, PlatformKeyboardMapper, Point, ScrollHandle, Window, point, px,
+};
+use std::{
+    collections::HashMap,
+    fs,
+    path::PathBuf,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
-/// What a key combination asks the window for.
-#[derive(Clone, Copy, PartialEq, Debug)]
+/// What a key combination asks the window for. Those with a name are the
+/// commands of core/shortcuts.h, and the user may give them other keys.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Command {
+    Close,
     Lock,
-    /// The chat after this one or before it.
-    Chat(isize),
-    /// The same by Ctrl+Tab, which the suggestions over the field take first.
-    Tab(isize),
+    Minimize,
+    Quit,
+    ReopenClosedWindow,
+    CloseOtherWindows,
+    MediaPlay,
+    MediaPause,
+    MediaPlayPause,
+    MediaStop,
+    MediaPrevious,
+    MediaNext,
+    Search,
+    ChatPrevious,
+    ChatNext,
+    ChatFirst,
+    ChatLast,
+    ChatSelf,
+    /// From one to eight
+    ChatPinned(u8),
+    /// From one to six
+    ShowAccount(u8),
+    ShowAllChats,
+    /// From one to six
+    ShowFolder(u8),
+    ShowFolderLast,
+    FolderNext,
+    FolderPrevious,
+    ShowScheduled,
+    ShowArchive,
+    ShowContacts,
+    JustSendMessage,
+    SendSilentMessage,
+    ScheduleMessage,
+    ToggleWebPagePreview,
+    StashMessage,
+    RecordVoice,
+    RecordRound,
+    ReadChat,
+    ArchiveChat,
+    MediaViewerFullscreen,
+    ShowHighlightedMessageMenu,
+    ShowChatMenu,
+    ShowChatPreview,
+    ShowAdminLog,
+    // What follows has no name: Telegram Desktop reads these keys in its
+    // widgets and not from its table of commands, so nobody can change them.
+    /// The switcher of chats, forwards or backwards
+    Switch(bool),
+    /// The window with all the keys
+    Legend,
     /// Answers the message above, or else the one below.
     Reply(bool),
-    Saved,
-    /// By its place in the list.
-    Folder(usize),
-    Search,
+    Attach,
+    /// The next older message that was found in the chat, or a newer one
+    Found(bool),
+    /// The key that leads back
+    Back,
+    /// A key without modifiers that a text field would take. The window is
+    /// asked first and gives it to the field if it has no use for it.
+    Plain(&'static str),
 }
 
-/// A command on its way from the keys to the window.
-#[derive(Clone, PartialEq, Debug, Action)]
-#[action(namespace = keys, no_json)]
-pub struct Key(pub Command);
+impl Command {
+    /// What `shortcuts-custom.json` of Telegram Desktop calls it
+    pub fn name(self) -> Option<String> {
+        let name = match self {
+            Self::Close => "close_telegram",
+            Self::Lock => "lock_telegram",
+            Self::Minimize => "minimize_telegram",
+            Self::Quit => "quit_telegram",
+            Self::ReopenClosedWindow => "reopen_closed_window",
+            Self::CloseOtherWindows => "close_other_windows",
+            Self::MediaPlay => "media_play",
+            Self::MediaPause => "media_pause",
+            Self::MediaPlayPause => "media_playpause",
+            Self::MediaStop => "media_stop",
+            Self::MediaPrevious => "media_previous",
+            Self::MediaNext => "media_next",
+            Self::Search => "search",
+            Self::ChatPrevious => "previous_chat",
+            Self::ChatNext => "next_chat",
+            Self::ChatFirst => "first_chat",
+            Self::ChatLast => "last_chat",
+            Self::ChatSelf => "self_chat",
+            Self::ChatPinned(n) => return Some(format!("pinned_chat{n}")),
+            Self::ShowAccount(n) => return Some(format!("account{n}")),
+            Self::ShowAllChats => "all_chats",
+            Self::ShowFolder(n) => return Some(format!("folder{n}")),
+            Self::ShowFolderLast => "last_folder",
+            Self::FolderNext => "next_folder",
+            Self::FolderPrevious => "previous_folder",
+            Self::ShowScheduled => "show_scheduled",
+            Self::ShowArchive => "show_archive",
+            Self::ShowContacts => "show_contacts",
+            Self::JustSendMessage => "message",
+            Self::SendSilentMessage => "message_silently",
+            Self::ScheduleMessage => "message_scheduled",
+            Self::ToggleWebPagePreview => "toggle_webpage_preview",
+            Self::StashMessage => "stash_message",
+            Self::RecordVoice => "record_voice",
+            Self::RecordRound => "record_round",
+            Self::ReadChat => "read_chat",
+            Self::ArchiveChat => "archive_chat",
+            Self::MediaViewerFullscreen => "media_viewer_video_fullscreen",
+            Self::ShowHighlightedMessageMenu => "show_highlighted_message_menu",
+            Self::ShowChatMenu => "show_chat_menu",
+            Self::ShowChatPreview => "show_chat_preview",
+            Self::ShowAdminLog => "show_admin_log",
+            Self::Switch(_)
+            | Self::Legend
+            | Self::Reply(_)
+            | Self::Attach
+            | Self::Found(_)
+            | Self::Back
+            | Self::Plain(_) => return None,
+        };
+        Some(name.into())
+    }
 
-/// The keys of the window: they work wherever the focus is.
-const KEYS: &[(&str, Command)] = &[
-    ("ctrl-l", Command::Lock),
-    ("ctrl-tab", Command::Tab(1)),
-    ("ctrl-shift-tab", Command::Tab(-1)),
-    ("alt-down", Command::Chat(1)),
-    ("alt-up", Command::Chat(-1)),
+    fn named(name: &str) -> Option<Self> {
+        let all = groups().into_iter().flatten().chain([Self::CloseOtherWindows]);
+        all.into_iter().find(|command| command.name().as_deref() == Some(name))
+    }
+
+    /// What the settings call it
+    pub fn label(self) -> String {
+        let numbered = |key: &str, n: u8| tf(key, &[("index", &n.to_string())]);
+        let words = match self {
+            Self::Close => t("lng_shortcuts_close"),
+            Self::Lock => t("lng_shortcuts_lock"),
+            Self::Minimize => t("lng_shortcuts_minimize"),
+            Self::Quit => t("lng_shortcuts_quit"),
+            Self::ReopenClosedWindow => t("lng_shortcuts_reopen_closed_window"),
+            Self::MediaPlay => t("lng_shortcuts_media_play"),
+            Self::MediaPause => t("lng_shortcuts_media_pause"),
+            Self::MediaPlayPause => t("lng_shortcuts_media_play_pause"),
+            Self::MediaStop => t("lng_shortcuts_media_stop"),
+            Self::MediaPrevious => t("lng_shortcuts_media_previous"),
+            Self::MediaNext => t("lng_shortcuts_media_next"),
+            Self::Search => t("lng_shortcuts_search"),
+            Self::ChatPrevious => t("lng_shortcuts_chat_previous"),
+            Self::ChatNext => t("lng_shortcuts_chat_next"),
+            Self::ChatFirst => t("lng_shortcuts_chat_first"),
+            Self::ChatLast => t("lng_shortcuts_chat_last"),
+            Self::ChatSelf => t("lng_shortcuts_chat_self"),
+            Self::ChatPinned(n) => return numbered("lng_shortcuts_chat_pinned_n", n),
+            Self::ShowAccount(n) => return numbered("lng_shortcuts_show_account_n", n),
+            Self::ShowAllChats => t("lng_shortcuts_show_all_chats"),
+            Self::ShowFolder(n) => return numbered("lng_shortcuts_show_folder_n", n),
+            Self::ShowFolderLast => t("lng_shortcuts_show_folder_last"),
+            Self::FolderNext => t("lng_shortcuts_folder_next"),
+            Self::FolderPrevious => t("lng_shortcuts_folder_previous"),
+            Self::ShowScheduled => t("lng_shortcuts_scheduled"),
+            Self::ShowArchive => t("lng_shortcuts_archive"),
+            Self::ShowContacts => t("lng_shortcuts_contacts"),
+            Self::JustSendMessage => t("lng_shortcuts_just_send"),
+            Self::SendSilentMessage => t("lng_shortcuts_silent_send"),
+            Self::ScheduleMessage => t("lng_shortcuts_schedule"),
+            Self::ToggleWebPagePreview => t("lng_shortcuts_toggle_link_preview"),
+            Self::StashMessage => t("lng_shortcuts_stash_message"),
+            Self::RecordVoice => t("lng_shortcuts_record_voice_message"),
+            Self::RecordRound => t("lng_shortcuts_record_round_message"),
+            Self::ReadChat => t("lng_shortcuts_read_chat"),
+            Self::ArchiveChat => t("lng_shortcuts_archive_chat"),
+            Self::MediaViewerFullscreen => t("lng_shortcuts_media_fullscreen"),
+            Self::ShowHighlightedMessageMenu => t("lng_shortcuts_highlighted_message_menu"),
+            Self::ShowChatMenu => t("lng_shortcuts_show_chat_menu"),
+            Self::ShowChatPreview => t("lng_shortcuts_show_chat_preview"),
+            Self::ShowAdminLog => t("lng_shortcuts_admin_log"),
+            // The settings do not list them.
+            Self::CloseOtherWindows
+            | Self::Switch(_)
+            | Self::Legend
+            | Self::Reply(_)
+            | Self::Attach
+            | Self::Found(_)
+            | Self::Back
+            | Self::Plain(_) => "",
+        };
+        words.into()
+    }
+
+    /// AutoRepeatCommands, and the keys that move or write: a key that is
+    /// held does every other command only once.
+    fn repeats(self) -> bool {
+        matches!(
+            self,
+            Self::MediaPrevious
+                | Self::MediaNext
+                | Self::ChatPrevious
+                | Self::ChatNext
+                | Self::ChatFirst
+                | Self::ChatLast
+                | Self::Switch(_)
+                | Self::Reply(_)
+                | Self::Found(_)
+                | Self::Plain(_)
+        )
+    }
+
+    /// Which command of a key is asked first: Request::check. What the open
+    /// chat does comes before what the list of chats does, and the folders
+    /// before the pinned chats.
+    fn rank(self) -> u8 {
+        match self {
+            Self::RecordVoice | Self::RecordRound => 2,
+            Self::ShowAllChats | Self::ShowFolder(_) | Self::ShowFolderLast => 1,
+            _ => 0,
+        }
+    }
+}
+
+/// The commands as the settings list them, group after group: Entries of
+/// settings_shortcuts.cpp. Two of its commands are not here, because TDLib
+/// 1.8.61 has nothing for them: the AI style and the editor of articles.
+pub fn groups() -> Vec<Vec<Command>> {
+    use Command::*;
+    let folders = [ShowFolderLast, FolderNext, FolderPrevious, ShowArchive, ShowContacts];
+    vec![
+        vec![Close, Lock, Minimize, Quit, ReopenClosedWindow],
+        vec![Search],
+        vec![ChatPrevious, ChatNext, ChatFirst, ChatLast, ChatSelf],
+        (1..=8).map(ChatPinned).collect(),
+        (1..=6).map(ShowAccount).collect(),
+        [ShowAllChats].into_iter().chain((1..=6).map(ShowFolder)).chain(folders).collect(),
+        vec![
+            ReadChat,
+            ArchiveChat,
+            ShowScheduled,
+            ShowHighlightedMessageMenu,
+            ShowChatMenu,
+            ShowChatPreview,
+        ],
+        vec![JustSendMessage, SendSilentMessage, ScheduleMessage],
+        vec![ToggleWebPagePreview, StashMessage],
+        vec![RecordVoice, RecordRound],
+        vec![ShowAdminLog],
+        vec![MediaViewerFullscreen],
+        vec![MediaPlay, MediaPause, MediaPlayPause, MediaStop, MediaPrevious, MediaNext],
+    ]
+}
+
+/// The keys that Telegram Desktop gives its commands: fillDefaults of
+/// core/shortcuts.cpp, the first keys of a command first. The media keys and
+/// the keys Search and Find are left out, because GPUI never tells about them;
+/// so are the keys of its support mode.
+fn defaults() -> Vec<(String, Command)> {
+    use Command::*;
+    let mut keys: Vec<(String, Command)> = [
+        ("ctrl-w", Close),
+        ("ctrl-f4", Close),
+        ("ctrl-l", Lock),
+        ("ctrl-m", Minimize),
+        ("ctrl-q", Quit),
+        ("ctrl-shift-t", ReopenClosedWindow),
+        ("ctrl-shift-w", CloseOtherWindows),
+        ("ctrl-f", Search),
+        ("ctrl-pagedown", ChatNext),
+        ("alt-down", ChatNext),
+        ("ctrl-pageup", ChatPrevious),
+        ("alt-up", ChatPrevious),
+        ("ctrl-alt-home", ChatFirst),
+        ("ctrl-alt-end", ChatLast),
+        ("ctrl-shift-down", FolderNext),
+        ("ctrl-shift-up", FolderPrevious),
+        ("ctrl-0", ChatSelf),
+        ("ctrl-9", ShowArchive),
+        ("ctrl-j", ShowContacts),
+        ("ctrl-space", ShowHighlightedMessageMenu),
+        ("ctrl-r", ReadChat),
+        ("ctrl-\\", ShowChatMenu),
+        ("ctrl-]", ShowChatPreview),
+        ("ctrl-r", RecordVoice),
+        ("ctrl-s", StashMessage),
+    ]
+    .into_iter()
+    .map(|(keys, command)| (keys.to_string(), command))
+    .collect();
+    for n in 1..=8u8 {
+        keys.push((format!("ctrl-{n}"), ChatPinned(n)));
+        // kShowFolder: all chats, six folders and the last one
+        let folder = match n {
+            1 => ShowAllChats,
+            8 => ShowFolderLast,
+            n => ShowFolder(n - 1),
+        };
+        keys.push((format!("ctrl-{n}"), folder));
+    }
+    keys
+}
+
+/// The keys that no setting changes, in the place where Telegram Desktop
+/// reads them. The last ones are keys of text fields too.
+const FIXED: &[(&str, Command)] = &[
+    ("ctrl-tab", Command::Switch(true)),
+    ("ctrl-shift-tab", Command::Switch(false)),
+    ("shift-/", Command::Legend),
     ("ctrl-up", Command::Reply(true)),
     ("ctrl-down", Command::Reply(false)),
-    ("ctrl-0", Command::Saved),
-    ("ctrl-1", Command::Folder(0)),
-    ("ctrl-2", Command::Folder(1)),
-    ("ctrl-3", Command::Folder(2)),
-    ("ctrl-4", Command::Folder(3)),
-    ("ctrl-5", Command::Folder(4)),
-    ("ctrl-6", Command::Folder(5)),
-    ("ctrl-7", Command::Folder(6)),
-    ("ctrl-8", Command::Folder(7)),
-    ("ctrl-9", Command::Folder(8)),
-    ("ctrl-f", Command::Search),
+    ("ctrl-o", Command::Attach),
+    ("f3", Command::Found(true)),
+    ("shift-f3", Command::Found(false)),
+    ("back", Command::Back),
+    ("up", Command::Plain("up")),
+    ("down", Command::Plain("down")),
+    ("enter", Command::Plain("enter")),
+    ("backspace", Command::Plain("backspace")),
+    ("delete", Command::Plain("delete")),
 ];
 
+/// kCountLimit: how many lines of the user's file are read
+const LIMIT: usize = 256;
+/// The files beside `layout.txt`
+const CUSTOM: &str = "shortcuts-custom.txt";
+const USUAL: &str = "shortcuts-default.txt";
+const HEADER: &str = "# The key combinations of Rustgram that differ from the usual ones.\n\
+                      # Settings > Chat Settings > Keyboard shortcuts changes them.\n\
+                      # A line is `keys = commands`; keys without commands do nothing.\n\
+                      # shortcuts-default.txt names every command.\n";
+
+/// What is held and the key itself, which may be a minus: `ctrl--`.
+fn parts(keys: &str) -> (&str, &str) {
+    match keys.strip_suffix("--") {
+        Some(held) => (held, "-"),
+        None if keys == "-" => ("", "-"),
+        None => keys.rsplit_once('-').unwrap_or(("", keys)),
+    }
+}
+
+/// Writes keys the one way that the table knows: `ctrl-alt-shift-key`, the
+/// key as the English layout has it. `ctrl+w` is read too.
+pub fn spell(keys: &str) -> Option<String> {
+    let keys = keys.trim().to_lowercase().replace('+', "-");
+    let (held, key) = parts(&keys);
+    let mut on = [false; 3];
+    for name in held.split('-').filter(|name| !name.is_empty()) {
+        let at = ["ctrl", "alt", "shift"].iter().position(|known| *known == name)?;
+        on[at] = true;
+    }
+    let key = match key {
+        "pgup" => "pageup",
+        "pgdown" => "pagedown",
+        "esc" => "escape",
+        "return" => "enter",
+        "del" => "delete",
+        "ins" => "insert",
+        key => key,
+    };
+    if key.is_empty() || key.contains(char::is_whitespace) {
+        return None;
+    }
+    let held: String =
+        on.into_iter().zip(["ctrl-", "alt-", "shift-"]).filter(|(on, _)| *on).map(|(_, name)| name).collect();
+    Some(held + key)
+}
+
+/// The keys of a combination as the user reads them, one by one: `Ctrl`, `↓`.
+pub fn caps(keys: &str) -> Vec<String> {
+    let (held, key) = parts(keys);
+    let title = |word: &str| {
+        let mut letters = word.chars();
+        letters.next().map(|first| first.to_uppercase().chain(letters).collect::<String>())
+    };
+    let mut caps: Vec<String> = held.split('-').filter_map(title).collect();
+    // ToDisplayString: arrows for the arrow keys, and the word for the space bar
+    caps.push(match key {
+        "up" => "↑".into(),
+        "down" => "↓".into(),
+        "left" => "←".into(),
+        "right" => "→".into(),
+        "space" => t("lng_keys_legend_space").into(),
+        "pageup" => "PgUp".into(),
+        "pagedown" => "PgDown".into(),
+        "escape" => "Esc".into(),
+        "delete" => "Del".into(),
+        "insert" => "Ins".into(),
+        key => title(key).unwrap_or_default(),
+    });
+    caps
+}
+
+pub fn show(keys: &str) -> String {
+    caps(keys).join("+")
+}
+
+/// A pressed key written as the table writes its keys: by its place on the
+/// English layout. Nothing for a modifier on its own.
+pub fn place(keystroke: &Keystroke, cx: &App) -> Option<String> {
+    let held = keystroke.modifiers;
+    if keystroke.is_modifier_key() || held.platform || held.function {
+        return None;
+    }
+    let spelled = |shift: bool, key: &str| {
+        let names = [(held.control, "ctrl-"), (held.alt, "alt-"), (shift, "shift-")];
+        names.into_iter().filter(|(on, _)| *on).map(|(_, name)| name).collect::<String>() + key
+    };
+    let key = keystroke.key.as_str();
+    // Letters and the keys with names are the same in every layout.
+    if key.chars().count() > 1 || key.chars().all(|c| c.is_ascii_alphabetic()) {
+        return Some(spelled(held.shift, key));
+    }
+    // A sign is found by asking where each key of the English layout is now.
+    let mapper = cx.keyboard_mapper();
+    for sign in "`1234567890-=[]\\;',./".chars() {
+        for shift in [false, true] {
+            let mut asked = Keystroke { modifiers: held, key: sign.to_string(), key_char: None };
+            asked.modifiers.shift = shift;
+            let found = mapper.map_key_equivalent(asked, true);
+            if found.inner().key == key && found.inner().modifiers == held {
+                return Some(spelled(shift, &sign.to_string()));
+            }
+        }
+    }
+    None
+}
+
+/// The key combinations and their commands, as they are now.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shortcuts {
+    /// The first keys of a command first
+    now: Vec<(String, Vec<Command>)>,
+}
+
+impl Default for Shortcuts {
+    fn default() -> Self {
+        let mut shortcuts = Self { now: Vec::new() };
+        for (keys, command) in defaults() {
+            shortcuts.add(&keys, command);
+        }
+        shortcuts
+    }
+}
+
+impl Shortcuts {
+    pub fn commands(&self, keys: &str) -> &[Command] {
+        let found = self.now.iter().find(|(known, _)| known == keys);
+        found.map_or(&[][..], |(_, commands)| commands.as_slice())
+    }
+
+    /// The keys of a command
+    pub fn keys(&self, command: Command) -> Vec<String> {
+        let has = |(_, commands): &&(String, Vec<Command>)| commands.contains(&command);
+        self.now.iter().filter(has).map(|(keys, _)| keys.clone()).collect()
+    }
+
+    /// One more command for the keys
+    fn add(&mut self, keys: &str, command: Command) {
+        let mut commands = self.commands(keys).to_vec();
+        if !commands.contains(&command) {
+            commands.push(command);
+            self.put(keys, commands);
+        }
+    }
+
+    /// The keys do these commands and no others.
+    fn put(&mut self, keys: &str, commands: Vec<Command>) {
+        let at = self.now.iter().position(|(known, _)| known == keys);
+        match (at, commands.is_empty()) {
+            (Some(at), true) => drop(self.now.remove(at)),
+            (Some(at), false) => self.now[at].1 = commands,
+            (None, true) => {}
+            (None, false) => self.now.push((keys.into(), commands)),
+        }
+    }
+
+    fn take(&mut self, keys: &str, command: Command) {
+        let left = self.commands(keys).iter().copied().filter(|other| *other != command).collect();
+        self.put(keys, left);
+    }
+
+    /// Other keys for a command, or none: Manager::change. The new keys leave
+    /// what they did before.
+    pub fn change(&mut self, was: Option<&str>, now: Option<&str>, command: Command) {
+        if let Some(was) = was {
+            self.take(was, command);
+        }
+        if let Some(now) = now {
+            self.put(now, vec![command]);
+        }
+    }
+
+    /// A command gets its usual keys back, beside what they do now:
+    /// Manager::restoreDefaultFor.
+    pub fn restore(&mut self, was: Option<&str>, now: &str, command: Command) {
+        if let Some(was) = was {
+            self.take(was, command);
+        }
+        self.add(now, command);
+    }
+
+    /// Reads the file of the user: every line says all that its keys do.
+    fn read(&mut self, text: &str) {
+        let lines = text.lines().map(str::trim).filter(|line| !line.starts_with('#'));
+        for line in lines.take(LIMIT) {
+            // A key can be the sign of equality itself.
+            let Some((keys, names)) = line.rsplit_once('=') else { continue };
+            let Some(keys) = spell(keys) else { continue };
+            let commands: Vec<Command> = names.split_whitespace().filter_map(Command::named).collect();
+            // Names that nobody knows must not take the keys away from the rest.
+            if commands.is_empty() && !names.trim().is_empty() {
+                continue;
+            }
+            self.put(&keys, commands);
+        }
+    }
+
+    fn lines<'a>(keys: impl Iterator<Item = &'a (String, Vec<Command>)>) -> String {
+        let names = |commands: &[Command]| {
+            let names: Vec<String> = commands.iter().filter_map(|command| command.name()).collect();
+            names.join(" ")
+        };
+        keys.map(|(keys, commands)| format!("{keys} = {}\n", names(commands))).collect()
+    }
+
+    /// What differs from the usual keys, as `read` reads it.
+    fn text(&self) -> String {
+        let usual = Self::default();
+        let changed = |(keys, commands): &&(String, Vec<Command>)| usual.commands(keys) != commands.as_slice();
+        let gone = usual.now.iter().filter(|(keys, _)| self.commands(keys).is_empty());
+        let gone: String = gone.map(|(keys, _)| format!("{keys} =\n")).collect();
+        Self::lines(self.now.iter().filter(changed)) + &gone
+    }
+
+    pub fn is_usual(&self) -> bool {
+        self.text().is_empty()
+    }
+}
+
+/// The usual keys for the user to look at: shortcuts-default.json of
+/// Telegram Desktop.
+fn usual_text() -> String {
+    let usual = Shortcuts::default();
+    let keyless = groups().into_iter().flatten().filter(|command| usual.keys(*command).is_empty());
+    let keyless: Vec<String> = keyless.filter_map(Command::name).collect();
+    format!(
+        "# version {}\n\
+         # The key combinations of Rustgram before any change.\n\
+         # Nothing reads this file: your own combinations belong in {CUSTOM}.\n\
+         {}\
+         # Commands without keys: {}\n",
+        env!("CARGO_PKG_VERSION"),
+        Shortcuts::lines(usual.now.iter()),
+        keyless.join(" "),
+    )
+}
+
+/// Where a file of the keys is kept: beside `layout.txt`. The made-up chats
+/// have no files unless a check names its own `layout.txt`.
+fn file(name: &str) -> Option<PathBuf> {
+    let layout = match std::env::var_os("RUSTGRAM_LAYOUT") {
+        Some(path) => PathBuf::from(path),
+        None if std::env::args().any(|arg| arg.starts_with("--demo")) => return None,
+        None => crate::telegram::td::root().join("layout.txt"),
+    };
+    Some(layout.with_file_name(name))
+}
+
+/// A command on its way from the keys to the window: all that its keys do.
+#[derive(Clone, PartialEq, Debug, Action)]
+#[action(namespace = keys, no_json)]
+pub struct Key(pub Vec<Command>);
+
 /// A row of the table: the keys, the place where they work, what they do.
-type Row = (&'static str, Option<&'static str>, Box<dyn Action>);
+type Row = (String, Option<&'static str>, Box<dyn Action>);
 
 /// Every key combination of the program. The keys are written as the English
 /// layout has them: a sign means the key in that place, whatever the layout.
-fn table() -> Vec<Row> {
-    fn row(keys: &'static str, context: Option<&'static str>, action: impl Action) -> Row {
-        (keys, context, Box::new(action))
+/// Of two rows with the same keys the later one is asked first, so the keys
+/// of the window come before those of a text field, and the user's own keys
+/// before all others.
+fn table(shortcuts: &Shortcuts) -> Vec<Row> {
+    fn row(keys: &str, context: Option<&'static str>, action: impl Action) -> Row {
+        (keys.into(), context, Box::new(action))
     }
     let field = Some(input::CONTEXT);
     let mut table: Vec<Row> = vec![
@@ -67,6 +615,8 @@ fn table() -> Vec<Row> {
         row("shift-right", field, input::SelectRight),
         row("ctrl-a", field, input::SelectAll),
         row("ctrl-v", field, input::Paste),
+        // While no field has the focus, it is pasted where a letter would go.
+        row("ctrl-v", None, input::Paste),
         row("ctrl-c", field, input::Copy),
         // For text selected in messages when no field has the focus
         row("ctrl-c", None, input::Copy),
@@ -87,87 +637,513 @@ fn table() -> Vec<Row> {
         row("ctrl-enter", field, input::Send),
         row("shift-enter", field, input::Newline),
     ];
-    table.extend(KEYS.iter().map(|(keys, command)| row(keys, None, Key(*command))));
+    table.extend(FIXED.iter().map(|(keys, command)| row(keys, None, Key(vec![*command]))));
+    table.extend(shortcuts.now.iter().map(|(keys, commands)| row(keys, None, Key(commands.clone()))));
     table
 }
 
-/// Binds the table, and again whenever the layout changes: what Windows calls
-/// a key with a sign depends on the layout, so GPUI looks its name up anew.
+/// What choosing a row of a list does
+pub type Pick = Rc<dyn Fn(&mut Rustgram, i64, &mut Window, &mut Context<Rustgram>)>;
+
+/// The list of chats in a box, where the arrows choose a row while the field
+/// above it keeps the focus. The box tells it with every frame.
+#[derive(Default)]
+pub struct Picker {
+    pub rows: Vec<i64>,
+    /// The row that the arrows are at
+    pub at: Option<usize>,
+    pub scroll: ScrollHandle,
+    pub pick: Option<Pick>,
+}
+
+/// How soon a key that is held comes again at the latest. Windows waits up
+/// to a second before the first time.
+const REPEAT: Duration = Duration::from_millis(1100);
+
+/// What the keys remember. It belongs to the window and not to an account.
+#[derive(Default)]
+pub struct Keys {
+    pub shortcuts: Shortcuts,
+    /// The key that went down last, and when
+    held: Option<(Keystroke, Instant)>,
+    /// Whether the key that is being looked at is held and has come again
+    repeated: bool,
+    /// The row of the settings that waits for its new keys: a command and
+    /// which of its combinations
+    pub recording: Option<(Command, usize)>,
+    /// The row of the settings whose menu is open, and where
+    pub shortcut_menu: Option<(Command, usize, Point<Pixels>)>,
+    /// The chat that the arrows have chosen in the list of chats
+    pub cursor: Option<i64>,
+    /// Whether the list has yet to scroll to it
+    pub reveal: bool,
+    /// Which child of the list it was when the list was drawn last
+    pub cursor_row: Option<usize>,
+    pub switcher: crate::app::switcher::Switcher,
+    /// Whether the window with all the keys is open
+    pub legend: bool,
+    /// What had the focus before the arrows went into a menu
+    pub before_menu: Option<FocusHandle>,
+    pub picker: Picker,
+    /// What was put aside with its answer, by chat and thread
+    stash: HashMap<(i64, i64), (Written, Option<Message>)>,
+}
+
+impl Global for Keys {}
+
+impl Keys {
+    /// Remembers the user's keys and makes the table of them.
+    pub fn save(cx: &mut App) {
+        let text = cx.global::<Self>().shortcuts.text();
+        if let Some(path) = file(CUSTOM)
+            && let Err(error) = fs::write(path, HEADER.to_string() + &text)
+        {
+            eprintln!("{CUSTOM}: {error}");
+        }
+        rebind(cx);
+    }
+
+    /// A key has been released, so the next one is pressed anew.
+    pub fn released(cx: &mut App) {
+        cx.global_mut::<Self>().held = None;
+    }
+}
+
+/// Reads the user's keys and binds the table.
 pub fn bind(cx: &mut App) {
+    let mut shortcuts = Shortcuts::default();
+    if let Some(text) = file(CUSTOM).and_then(|path| fs::read_to_string(path).ok()) {
+        shortcuts.read(&text);
+    }
+    // The list of the usual keys is written again when the program is another.
+    if let Some(path) = file(USUAL) {
+        let text = usual_text();
+        if fs::read_to_string(&path).ok().as_ref() != Some(&text) {
+            let _ = fs::write(path, text);
+        }
+    }
+    cx.set_global(Keys { shortcuts, ..Keys::default() });
     load(cx);
-    cx.on_keyboard_layout_change(|cx| {
-        cx.clear_key_bindings();
-        load(cx);
-    })
-    .detach();
+    cx.on_keyboard_layout_change(rebind).detach();
+    cx.intercept_keystrokes(first).detach();
+}
+
+/// Binds the table again: after the layout has changed, because what Windows
+/// calls a key with a sign depends on it, and after the user has changed keys.
+fn rebind(cx: &mut App) {
+    cx.clear_key_bindings();
+    load(cx);
 }
 
 fn load(cx: &mut App) {
-    let bindings: Vec<_> = table()
+    let bindings: Vec<_> = table(&cx.global::<Keys>().shortcuts)
         .into_iter()
-        .map(|(keys, context, action)| {
+        .filter_map(|(keys, context, action)| {
             let context =
                 context.map(|context| KeyBindingContextPredicate::parse(context).unwrap().into());
             // `true`: the keys are places on the English layout, not signs.
-            KeyBinding::load(keys, action, context, true, None, cx).unwrap()
+            // Keys that the user has written badly are left out.
+            KeyBinding::load(&keys, action, context, true, None, cx).ok()
         })
         .collect();
     cx.bind_keys(bindings);
 }
 
-/// The neighbour in a list, which begins anew after its end
+/// Sees every key of the main window before the table does.
+fn first(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
+    // Notifications have windows of their own, and the passcode has its page.
+    let Some(Some(shell)) = window.root::<Shell>() else { return };
+    let now = Instant::now();
+    let keys = cx.global_mut::<Keys>();
+    let again = |(key, at): &(Keystroke, Instant)| *key == event.keystroke && now - *at < REPEAT;
+    keys.repeated = keys.held.as_ref().is_some_and(again);
+    keys.held = Some((event.keystroke.clone(), now));
+    if shell.read(cx).lock.is_some() {
+        return;
+    }
+    let view = shell.read(cx).view();
+    if view.update(cx, |this, cx| this.key_first(&event.keystroke, window, cx)) {
+        cx.stop_propagation();
+    }
+}
+
+/// Whether a text field has the focus.
+pub fn typing(window: &Window) -> bool {
+    window.context_stack().iter().any(|context| context.contains(input::CONTEXT))
+}
+
+/// What a key would write in a text field, if anything.
+pub fn typed(keystroke: &Keystroke) -> Option<&str> {
+    let held = keystroke.modifiers;
+    let text = keystroke.key_char.as_deref().filter(|_| !(held.control || held.alt || held.platform))?;
+    (!text.is_empty() && !text.chars().any(char::is_control)).then_some(text)
+}
+
+/// The neighbour in a list that ends: nobody is beyond its edges. Without a
+/// place in it the way down begins at the top.
 fn beside(list: &[i64], now: Option<i64>, step: isize) -> Option<i64> {
-    let at = now.and_then(|now| list.iter().position(|id| *id == now));
-    let next = match at {
-        Some(at) => (at as isize + step).rem_euclid(list.len() as isize) as usize,
-        None => 0,
-    };
-    list.get(next).copied()
+    let Some(now) = now else { return list.first().copied().filter(|_| step > 0) };
+    let at = list.iter().position(|id| *id == now)?;
+    list.get(at.checked_add_signed(step)?).copied()
 }
 
 impl Rustgram {
-    /// Returns whether the command was done. The keys of a refused one go on
-    /// to the listeners of the window, as before there was a table.
-    pub fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        // The suggestions over the field take Tab first, whatever is held with it.
-        if matches!(command, Command::Tab(_))
-            && self.composer.focus_handle(cx).is_focused(window)
-            && self.take_hint(true, cx)
-        {
+    /// Keeps what the keys remember in step with the window. Called with
+    /// every frame.
+    pub fn follow_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Every menu is drawn with this focus, so it has to be there first.
+        crate::ui::menu_focus(cx);
+        self.key_leave_menu(window, cx);
+        self.switcher_note_chat(cx);
+    }
+
+    /// The keys that are taken before the table is asked: those of a row of
+    /// the settings that waits for its keys, and those of the switcher.
+    fn key_first(&mut self, keystroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if cx.global::<Keys>().recording.is_some() {
+            return self.shortcut_key(keystroke, window, cx);
+        }
+        self.switcher_key(keystroke, window, cx)
+    }
+
+    /// Returns whether a command of the keys was done. The keys of a refused
+    /// one go on to the text fields and to the listeners of the window.
+    pub fn run(&mut self, commands: &[Command], window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(first) = commands.first() else { return false };
+        // setAutoRepeat(false): the key is taken, and nothing is done again.
+        if cx.global::<Keys>().repeated && !first.repeats() {
             return true;
         }
-        // Stories and the viewer take every key themselves.
-        let writing = self.story_reply.focus_handle(cx).is_focused(window);
-        if (self.story.is_some() && !writing) || self.viewer.is_some() {
+        let mut commands = commands.to_vec();
+        commands.sort_by_key(|command| std::cmp::Reverse(command.rank()));
+        commands.into_iter().any(|command| self.run_one(command, window, cx))
+    }
+
+    /// Something lies over the chats and takes their commands: isLayerShown.
+    pub fn keys_covered(&self, cx: &App) -> bool {
+        self.dialog.is_some()
+            || self.settings.is_some()
+            || !self.photos.is_empty()
+            || !self.articles.is_empty()
+            || self.login.is_some()
+            || self.drawer
+            || cx.global::<Keys>().legend
+    }
+
+    fn run_one(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        use Command::*;
+        // The commands of the program work over everything: startShortcuts.
+        match command {
+            Quit => {
+                self.quit(window, cx);
+                return true;
+            }
+            Lock if self.layout.lock.is_none() => return false,
+            Lock => {
+                self.ask_lock(cx);
+                return true;
+            }
+            Minimize => {
+                window.minimize_window();
+                return true;
+            }
+            Close => {
+                // As the cross of the window: to the tray, if there is one.
+                if self.on_cross(window, cx) {
+                    window.remove_window();
+                }
+                return true;
+            }
+            // There are no windows besides this one.
+            ReopenClosedWindow | CloseOtherWindows => return false,
+            MediaPlay | MediaPause | MediaPlayPause | MediaStop | MediaPrevious | MediaNext => {
+                return self.run_player(command, cx);
+            }
+            _ => {}
+        }
+        // Stories and the viewer take every other key themselves.
+        if self.viewer.is_some() || self.story.is_some() {
+            let full = command == MediaViewerFullscreen && self.viewer.is_some();
+            if full {
+                crate::app::hidden::toggle_fullscreen(window);
+            }
+            return full;
+        }
+        match command {
+            Plain(key) => return self.window_key(key, false, window, cx),
+            Legend => return self.toggle_legend(window, cx),
+            Switch(forward) => return self.switcher_tab(forward, window, cx),
+            Back => return self.key_step_out(window, cx),
+            _ => {}
+        }
+        if self.keys_covered(cx) {
             return false;
         }
-        let covered = self.dialog.is_some() || self.settings.is_some() || !self.photos.is_empty();
-        let busy = covered || !self.articles.is_empty() || self.login.is_some();
+        let chat = self.selected;
+        // The open chat has the keys unless the user is in the field above
+        // the list of chats.
+        let in_chat = chat.is_some() && !self.search.focus_handle(cx).is_focused(window);
+        let cursor = cx.global::<Keys>().cursor.filter(|id| self.chat(*id).is_some());
         match command {
-            Command::Lock if self.layout.lock.is_some() => self.ask_lock(cx),
-            Command::Lock => return false,
-            Command::Search if covered => return false,
-            Command::Search => self.open_finder(window, cx),
-            _ if busy => return false,
-            Command::Tab(step) | Command::Chat(step) => self.step_chat(step, window, cx),
-            Command::Reply(up) => self.step_reply(up, window, cx),
-            Command::Saved => self.open_peer(self.me, window, cx),
-            Command::Folder(at) => {
-                let Some(folder) = self.folders.get(at) else { return false };
-                self.folder = folder.id;
-                self.forums.open = None;
-                cx.notify();
+            Search => match chat {
+                Some(_) => self.open_finder(window, cx),
+                // Without a chat the field above the list searches: the
+                // narrow list has no such field.
+                None if self.layout.collapsed && !is_single(window) => return false,
+                None => window.focus(&self.search.focus_handle(cx), cx),
+            },
+            ChatPrevious => return self.key_step_chat(-1, window, cx),
+            ChatNext => return self.key_step_chat(1, window, cx),
+            ChatFirst => return self.key_edge_chat(true, window, cx),
+            ChatLast => return self.key_edge_chat(false, window, cx),
+            ChatSelf => self.open_peer(self.me, window, cx),
+            ChatPinned(n) => {
+                let Some(id) = self.key_pinned_chats().get(n as usize - 1).copied() else { return false };
+                self.open(id, window, cx);
             }
+            ShowAccount(n) => {
+                let mut numbers: Vec<u32> =
+                    self.peers.borrow().iter().map(|(number, _)| *number).collect();
+                numbers.sort_unstable();
+                match numbers.get(n as usize - 1) {
+                    Some(number) if *number != self.number => cx.emit(Ask::Show(*number)),
+                    _ => return false,
+                }
+            }
+            // Without folders these keys open the pinned chats.
+            ShowAllChats | ShowFolder(_) | ShowFolderLast if self.folders.len() < 2 => return false,
+            ShowAllChats => self.key_show_folder(0, cx),
+            ShowFolder(n) => self.key_show_folder(n as usize, cx),
+            ShowFolderLast => self.key_show_folder(usize::MAX, cx),
+            FolderNext => return self.key_step_folder(1, cx),
+            FolderPrevious => return self.key_step_folder(-1, cx),
+            ShowArchive => {
+                if !self.chats.iter().any(|chat| chat.lists.contains_key(&ARCHIVE)) {
+                    return false;
+                }
+                (self.folder, self.forums.open) = (ARCHIVE, None);
+            }
+            ShowContacts => self.ask_contacts(window, cx),
+            ShowScheduled => {
+                let Some(chat) = chat.filter(|_| in_chat && self.can_write() && self.thread.is_none())
+                else {
+                    return false;
+                };
+                self.ask(Dialog::Later { chat }, window, cx);
+            }
+            JustSendMessage | SendSilentMessage | ScheduleMessage if !in_chat || !self.can_write() => {
+                return false;
+            }
+            JustSendMessage => self.send(cx),
+            // Nobody is told about what the user writes to themselves anyway.
+            SendSilentMessage if chat == Some(self.me) => return false,
+            SendSilentMessage => self.send_as(How { quiet: true, at: None, effect: 0 }, window, cx),
+            ScheduleMessage => {
+                // The server cannot keep what it cannot read.
+                let secret = chat.and_then(|id| self.chat(id)).is_some_and(|chat| chat.secret.is_some());
+                let Some(chat) = chat.filter(|_| !secret) else { return false };
+                self.ask_when(chat, None, model::now() + 3600, window, cx);
+            }
+            ToggleWebPagePreview => return in_chat && self.toggle_link_page(cx),
+            StashMessage => return in_chat && self.key_stash_message(cx),
+            // ponytail: a recording that needs no holding is begun by
+            // `media/record_bar.rs` alone, which belongs to another task.
+            RecordVoice | RecordRound => return false,
+            ReadChat => {
+                let Some(id) = cursor else { return false };
+                if self.chat(id).is_some_and(|chat| chat.is_unread()) {
+                    self.read_chat(id, cx);
+                }
+            }
+            ArchiveChat => {
+                let Some(id) = cursor.filter(|_| self.forums.open.is_none()) else { return false };
+                let archived = self.chat(id).is_some_and(|chat| chat.lists.contains_key(&ARCHIVE));
+                self.archive_chat(id, !archived, cx);
+            }
+            // ponytail: the message under the mouse is not known to the
+            // window; it would have to be told by the rows of the chat.
+            ShowHighlightedMessageMenu => return false,
+            ShowChatMenu => {
+                let width = window.viewport_size().width;
+                match (chat.filter(|_| in_chat), cursor) {
+                    // Where the menu of the top bar opens in Telegram Desktop
+                    (Some(id), _) => self.open_chat_menu(id, point(width, px(TITLE + TOP_BAR)), cx),
+                    (None, Some(id)) => {
+                        let at = self.key_cursor_place(cx).unwrap_or(point(px(0.), px(TITLE + TOP_BAR)));
+                        self.open_chat_menu(id, at, cx);
+                    }
+                    (None, None) => return false,
+                }
+            }
+            // There is no window that shows a chat before it is opened.
+            ShowChatPreview => return false,
+            ShowAdminLog => {
+                let Some(found) = chat.and_then(|id| self.chat(id)).filter(|_| in_chat) else {
+                    return false;
+                };
+                let (id, power) = (found.id, found.power);
+                let large = self.td.is_none() || id < crate::telegram::td::CHANNELS;
+                if !(power.info || power.ban || power.promote) || !large {
+                    return false;
+                }
+                self.ask_journal(id, window, cx);
+            }
+            Reply(up) if chat.is_some() => self.step_reply(up, window, cx),
+            Reply(_) => return false,
+            Attach if in_chat && self.can_write() => self.pick_photos(window, cx),
+            Attach => return false,
+            Found(older) if self.finder.open => self.step_found(older, cx),
+            Found(_) => return false,
+            // All of these have returned above.
+            Quit | Lock | Minimize | Close | ReopenClosedWindow | CloseOtherWindows => return false,
+            MediaPlay | MediaPause | MediaPlayPause | MediaStop | MediaPrevious | MediaNext => {
+                return false;
+            }
+            MediaViewerFullscreen | Plain(_) | Legend | Switch(_) | Back => return false,
+        }
+        cx.notify();
+        true
+    }
+
+    /// The media keys: Instance::setupShortcuts.
+    fn run_player(&mut self, command: Command, cx: &mut Context<Self>) -> bool {
+        let playing = self.playing.clone();
+        let Some(paused) = playing.borrow().as_ref().map(|player| player.state.paused) else {
+            return false;
+        };
+        match command {
+            Command::MediaStop => self.stop_playing(cx),
+            Command::MediaPause if paused => {}
+            // ponytail: the neighbour of a track is known to `media/playback.rs`
+            // alone, which belongs to another task.
+            Command::MediaPrevious | Command::MediaNext => return false,
+            _ => {
+                if let Some(player) = playing.borrow().as_ref() {
+                    player.toggle();
+                }
+            }
+        }
+        cx.notify();
+        true
+    }
+
+    /// A key without modifiers. Returns whether the window had a use for it:
+    /// otherwise it belongs to the text field with the focus, if there is one.
+    pub fn window_key(&mut self, key: &str, shift: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.key_has_menu() {
+            return self.menu_key(key, window, cx);
+        }
+        if self.dialog.is_some() {
+            return self.dialog_key(key, shift, window, cx);
+        }
+        if self.settings.is_some() || self.login.is_some() {
+            return self.page_key(key, shift, window, cx);
+        }
+        if self.keys_covered(cx) {
+            return false;
+        }
+        let focused = |field: &gpui::Entity<input::TextInput>| field.focus_handle(cx).is_focused(window);
+        let (search, composer, finder) =
+            (focused(&self.search), focused(&self.composer), focused(&self.find_input));
+        let root = self.root_focus.is_focused(window);
+        let page = matches!(key, "pageup" | "pagedown");
+        // An empty field has no use for the keys that delete.
+        let chosen = !self.chosen.ids.is_empty()
+            && (root || (composer && self.composer.read(cx).text().is_empty()));
+        match key {
+            // The chosen messages are deleted after a question:
+            // history_inner_widget.cpp.
+            "delete" | "backspace" if chosen => self.delete_chosen(window, cx),
+            // The field searches while the user writes; Enter does it at
+            // once, and F3 goes through what was found.
+            "enter" if finder => self.find(cx),
+            "up" if composer => return self.key_edit_last(window, cx),
+            _ if search || (root && self.selected.is_none()) => {
+                return self.list_key(key, search, window, cx);
+            }
+            // The fields of the chat have no use for a page up or down.
+            _ if root || (page && (composer || finder)) => return self.chat_key(key, cx),
+            _ => return false,
         }
         true
     }
 
-    fn step_chat(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let chats: Vec<i64> = self.visible_chats(cx).iter().map(|chat| chat.id).collect();
-        let Some(id) = beside(&chats, self.selected, step) else { return };
+    /// The arrow up in an empty field edits the last message: keyPressEvent
+    /// of history_widget.cpp.
+    fn key_edit_last(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let busy = self.editing.is_some() || self.reply_to.is_some();
+        if busy || !self.can_write() || !self.composer.read(cx).text().is_empty() {
+            return false;
+        }
+        // The suggestions over the field have the arrows while they are there.
+        !self.move_hint(0, cx) && self.edit_last_message(window, cx)
+    }
+
+    /// Keys of the open chat while no text field has them.
+    fn chat_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        // ElasticScroll::keyPressEvent: a page, or twenty pixels for an arrow
+        let page = self.list.viewport_bounds().size.height;
+        match key {
+            "pageup" => self.list.scroll_by(-page),
+            "pagedown" => self.list.scroll_by(page),
+            "up" => self.list.scroll_by(px(-20.)),
+            "down" => self.list.scroll_by(px(20.)),
+            // The button in place of the field: sendBotStartCommand.
+            "enter" if self.may_start() => self.start_bot(cx),
+            _ => return false,
+        }
+        cx.notify();
+        true
+    }
+
+    /// The chats that Ctrl with a number opens: the pinned ones of the folder.
+    fn key_pinned_chats(&self) -> Vec<i64> {
+        let pinned = |chat: &crate::telegram::model::Chat| {
+            let (order, pinned) = chat.lists.get(&self.folder)?;
+            pinned.then_some((*order, chat.id))
+        };
+        let mut chats: Vec<(i64, i64)> = self.chats.iter().filter_map(pinned).collect();
+        chats.sort_by_key(|place| std::cmp::Reverse(*place));
+        chats.into_iter().map(|(_, id)| id).collect()
+    }
+
+    /// The folder at a place of the list; a place beyond it is the last one.
+    fn key_show_folder(&mut self, at: usize, cx: &mut Context<Self>) {
+        let Some(folder) = self.folders.get(at.min(self.folders.len().saturating_sub(1))) else {
+            return;
+        };
+        (self.folder, self.forums.open) = (folder.id, None);
+        cx.notify();
+    }
+
+    /// CheckAndJumpToNearChatsFilter: the list of folders has two ends.
+    fn key_step_folder(&mut self, step: isize, cx: &mut Context<Self>) -> bool {
+        // The archive belongs to the usual list.
+        let now = if self.folder == ARCHIVE { model::ALL } else { self.folder };
+        let at = self.folders.iter().position(|folder| folder.id == now);
+        let Some(at) = at.and_then(|at| at.checked_add_signed(step)).filter(|at| *at < self.folders.len())
+        else {
+            return false;
+        };
+        self.key_show_folder(at, cx);
+        true
+    }
+
+    /// The chat after the open one in the list, or before it.
+    fn key_step_chat(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let chats = self.key_list_chats(window, cx);
+        let Some(id) = beside(&chats, self.selected, step) else { return false };
+        self.open(id, window, cx);
+        true
+    }
+
+    fn key_edge_chat(&mut self, first: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let chats = self.key_list_chats(window, cx);
+        let Some(id) = (if first { chats.first() } else { chats.last() }).copied() else { return false };
         if self.selected != Some(id) {
             self.open(id, window, cx);
         }
+        true
     }
 
     /// Answers the message before the one that is being answered, or after it.
@@ -199,37 +1175,164 @@ impl Rustgram {
         }
         cx.notify();
     }
+
+    /// Puts what is written aside with its answer, or brings back what was
+    /// put aside: StashManager::exchange.
+    /// ponytail: only the text and the answer, and no button that shows the
+    /// stash; files in it need the box of `media/attach.rs`.
+    fn key_stash_message(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(chat) = self.selected else { return false };
+        if !self.can_write() || self.editing.is_some() {
+            return false;
+        }
+        let key = (chat, self.thread.as_ref().map_or(0, |thread| thread.root));
+        let written = self.composer.read(cx).written();
+        let kept = cx.global_mut::<Keys>().stash.remove(&key);
+        if kept.is_none() && written.text.is_empty() {
+            return false;
+        }
+        let answered = self.reply_to.take();
+        let (text, reply_to) = kept.unwrap_or_default();
+        self.composer.update(cx, |field, cx| field.put(&text, cx));
+        if written.text.is_empty() {
+            self.reply_to = reply_to.or(answered);
+        } else {
+            self.reply_to = reply_to;
+            let keys = cx.global_mut::<Keys>();
+            keys.stash.insert(key, (written, answered));
+            let keys = keys.shortcuts.keys(Command::StashMessage);
+            let keys = keys.first().map(|keys| format!(": {}", show(keys))).unwrap_or_default();
+            self.notify_user(format!("{}{keys}", t("lng_stash_restore")), cx);
+        }
+        cx.notify();
+        true
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{KEYS, beside, input, table};
-    use gpui::Keystroke;
+    use super::*;
     use std::collections::HashSet;
 
     #[test]
-    fn the_list_of_chats_has_no_end() {
+    fn the_list_of_chats_has_two_ends() {
         assert_eq!(beside(&[5, 6, 7], Some(5), 1), Some(6));
-        assert_eq!(beside(&[5, 6, 7], Some(7), 1), Some(5));
-        assert_eq!(beside(&[5, 6, 7], Some(5), -1), Some(7));
+        assert_eq!(beside(&[5, 6, 7], Some(7), 1), None);
+        assert_eq!(beside(&[5, 6, 7], Some(5), -1), None);
+        assert_eq!(beside(&[5, 6, 7], Some(7), -1), Some(6));
+        // Without an open chat the way down begins at the top.
         assert_eq!(beside(&[5, 6, 7], None, 1), Some(5));
-        assert_eq!(beside(&[5, 6, 7], Some(9), -1), Some(5));
-        assert_eq!(beside(&[], Some(5), 1), None);
+        assert_eq!(beside(&[5, 6, 7], None, -1), None);
+        assert_eq!(beside(&[5, 6, 7], Some(9), 1), None);
+        assert_eq!(beside(&[], None, 1), None);
     }
 
     #[test]
     fn every_row_of_the_table_is_a_key_of_its_own() {
         let mut seen = HashSet::new();
-        for (keys, context, _) in table() {
-            let keystroke = Keystroke::parse(keys).expect(keys);
-            // `ctrl->` and `ctrl-shift-.` are one key, and only the second says so.
-            assert!(!"~!@#$%^&*()_+{}|:\"<>?".contains(keystroke.key.as_str()), "{keys}: write the key and shift");
-            assert!(seen.insert((context, keystroke)), "{keys} is in the table twice");
+        let mut fields = HashSet::new();
+        for (keys, context, _) in table(&Shortcuts::default()) {
+            // One way to write a key, and a sign is written as its key with
+            // shift: `ctrl->` and `ctrl-shift-.` are one key.
+            assert_eq!(spell(&keys).as_deref(), Some(keys.as_str()), "{keys}");
+            let key = caps(&keys).pop().unwrap();
+            assert!(!"~!@#$%^&*()_+{}|:\"<>?".contains(key.as_str()), "{keys}: write the key and shift");
+            assert!(seen.insert((context, keys.clone())), "{keys} is in the table twice");
+            if context.is_some() {
+                fields.insert(keys);
+            }
         }
-        // A key of the window would take the same key away from the field.
-        for (keys, _) in KEYS {
-            let keystroke = Keystroke::parse(keys).unwrap();
-            assert!(!seen.contains(&(Some(input::CONTEXT), keystroke)), "{keys} is a key of the field");
+        // A key of the window takes the same key away from the field, unless
+        // it is one that gives way.
+        let usual = Shortcuts::default();
+        let window = FIXED.iter().map(|(keys, command)| (keys.to_string(), vec![*command]));
+        for (keys, commands) in window.chain(usual.now.iter().cloned()) {
+            let gives_way = commands.iter().all(|command| matches!(command, Command::Plain(_)));
+            assert!(gives_way || !fields.contains(&keys), "{keys} is a key of the field");
         }
+    }
+
+    #[test]
+    fn every_command_has_its_name_and_its_words() {
+        let listed: Vec<Command> = groups().into_iter().flatten().collect();
+        for command in listed.iter().copied().chain([Command::CloseOtherWindows]) {
+            let name = command.name().expect("a command of the settings has a name");
+            assert_eq!(Command::named(&name), Some(command), "{name}");
+        }
+        let names: HashSet<String> = listed.iter().filter_map(|command| command.name()).collect();
+        assert_eq!(names.len(), listed.len());
+        for (keys, command) in defaults() {
+            assert!(command.name().is_some(), "{keys}");
+        }
+        for (keys, command) in FIXED {
+            assert!(command.name().is_none(), "{keys}: the settings would not show it");
+        }
+        // The same key opens a pinned chat or a folder.
+        let usual = Shortcuts::default();
+        assert_eq!(usual.commands("ctrl-1"), [Command::ChatPinned(1), Command::ShowAllChats]);
+        assert_eq!(usual.commands("ctrl-8"), [Command::ChatPinned(8), Command::ShowFolderLast]);
+        assert_eq!(usual.commands("ctrl-r"), [Command::ReadChat, Command::RecordVoice]);
+        assert_eq!(usual.keys(Command::Close), ["ctrl-w", "ctrl-f4"]);
+        assert_eq!(Command::named("folder3"), Some(Command::ShowFolder(3)));
+        assert_eq!(Command::named("nothing"), None);
+    }
+
+    #[test]
+    fn keys_are_written_one_way() {
+        assert_eq!(spell(" Shift+Ctrl+W ").as_deref(), Some("ctrl-shift-w"));
+        assert_eq!(spell("alt-ctrl-pgdown").as_deref(), Some("ctrl-alt-pagedown"));
+        assert_eq!(spell("ctrl--").as_deref(), Some("ctrl--"));
+        assert_eq!(spell("ctrl+-").as_deref(), Some("ctrl--"));
+        assert_eq!(spell("-").as_deref(), Some("-"));
+        assert_eq!(spell("f5").as_deref(), Some("f5"));
+        for bad in ["", "ctrl-", "meta-w", "ctrl-a b"] {
+            assert_eq!(spell(bad), None, "{bad}");
+        }
+        assert_eq!(caps("ctrl-shift-down"), ["Ctrl", "Shift", "↓"]);
+        assert_eq!(caps("ctrl--"), ["Ctrl", "-"]);
+        assert_eq!(show("ctrl-alt-home"), "Ctrl+Alt+Home");
+        assert_eq!(show("ctrl-pagedown"), "Ctrl+PgDown");
+        assert_eq!(show("f4"), "F4");
+    }
+
+    #[test]
+    fn the_keys_of_the_user_are_remembered() {
+        let usual = Shortcuts::default();
+        assert_eq!(usual.text(), "");
+        assert!(usual.is_usual());
+        let mut keys = usual.clone();
+        // Other keys for a command: the old ones do nothing any more.
+        keys.change(Some("ctrl-l"), Some("ctrl-shift-l"), Command::Lock);
+        // Keys that did something else do only the new command.
+        keys.change(None, Some("ctrl-r"), Command::Search);
+        // A command loses one of its keys.
+        keys.change(Some("ctrl-f4"), None, Command::Close);
+        assert_eq!(keys.commands("ctrl-shift-l"), [Command::Lock]);
+        assert!(keys.commands("ctrl-l").is_empty());
+        assert_eq!(keys.commands("ctrl-r"), [Command::Search]);
+        assert_eq!(keys.keys(Command::Search), ["ctrl-f", "ctrl-r"]);
+        assert_eq!(keys.keys(Command::Close), ["ctrl-w"]);
+        let text = keys.text();
+        assert_eq!(
+            text,
+            "ctrl-r = search\nctrl-shift-l = lock_telegram\nctrl-f4 =\nctrl-l =\n",
+        );
+        let mut read = Shortcuts::default();
+        read.read(&(HEADER.to_string() + &text));
+        assert_eq!(read.text(), text);
+        assert_eq!(read.commands("ctrl-r"), [Command::Search]);
+        // The usual keys come back beside what the keys do now.
+        read.restore(None, "ctrl-r", Command::ReadChat);
+        assert_eq!(read.commands("ctrl-r"), [Command::Search, Command::ReadChat]);
+        let mut again = Shortcuts::default();
+        again.read(&read.text());
+        assert_eq!(again, read);
+        // What nobody understands changes nothing.
+        let mut odd = Shortcuts::default();
+        odd.read("ctrl-q = fly_away\nnonsense\nmeta-x = search\n= search\n# ctrl-w =\n");
+        assert_eq!(odd, usual);
+        odd.read("Ctrl+= = search next_chat");
+        assert_eq!(odd.commands("ctrl-="), [Command::Search, Command::ChatNext]);
+        assert_eq!(usual_text().lines().next(), Some(concat!("# version ", env!("CARGO_PKG_VERSION"))));
     }
 }

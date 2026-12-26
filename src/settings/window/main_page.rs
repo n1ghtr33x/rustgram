@@ -42,6 +42,7 @@ impl Rustgram {
             Page::Data => "Данные и память",
             Page::Folders => "Папки с чатами",
             Page::System => "Система",
+            Page::Shortcuts => t("lng_settings_shortcuts"),
         };
         let body = match page {
             Page::Main => self.main_page(scale, cx),
@@ -61,6 +62,7 @@ impl Rustgram {
             Page::Data => self.data_page(settings, cx),
             Page::Folders => self.folders_page(scale, cx),
             Page::System => self.system_page(settings.autostart, cx),
+            Page::Shortcuts => self.shortcuts_page(scale, cx),
         };
         let button = |id: &'static str, name: &'static str| {
             div()
@@ -198,6 +200,7 @@ impl Rustgram {
             link("settings-stickers", "menu_stickers", "Стикеры", String::new(), Page::Stickers),
             link("settings-data", "menu_storage", "Данные и память", String::new(), Page::Data),
             link("settings-system", "menu_settings", "Система", String::new(), Page::System),
+            link("settings-shortcuts", "menu_shortcut", t("lng_settings_shortcuts"), String::new(), Page::Shortcuts),
         ]);
         body.push(
             page_row(

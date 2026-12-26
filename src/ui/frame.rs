@@ -2,25 +2,28 @@
 
 use super::*;
 use crate::{
+    app::accounts::Ask,
     kit::anim,
-    app::keys::Key,
+    app::keys::{Key, Keys, typed, typing},
+    app::login::Login,
     media::attach::Source,
     kit::icons::icon,
-    kit::input::Copy,
+    kit::input::{Copy, Paste},
     app::layout::is_single,
-    telegram::model::ChatKind,
+    telegram::model::{ALL, ARCHIVE, ChatKind},
     people::profile::{NARROW, WIDE},
     kit::theme::c,
 };
 use gpui::{
-    ClipboardItem, Context, Div, ExternalPaths, Focusable, Hsla,
-    KeyDownEvent, MouseButton, Render, Window, WindowControlArea, div, px,
+    ClipboardItem, Context, Div, ExternalPaths, Focusable, Hsla, KeyDownEvent, KeyUpEvent,
+    Keystroke, ModifiersChangedEvent, MouseButton, Render, Window, WindowControlArea, div, px,
 };
 use std::time::Instant;
 
 impl Render for Rustgram {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_search(window, cx);
+        self.follow_keys(window, cx);
         let scale = window.scale_factor();
         let now = Instant::now();
         self.dress_composer(cx);
@@ -247,81 +250,46 @@ impl Render for Rustgram {
                     cx.stop_propagation();
                     return;
                 }
-                if event.keystroke.key != "escape" {
+                let keystroke = &event.keystroke;
+                let held = keystroke.modifiers;
+                // Keys with Ctrl or Alt are rows of the table in `app/keys.rs`.
+                if held.control || held.alt || held.platform {
                     return;
                 }
-                // One thing at a time, from the top.
-                if this.take_hints()
-                    || this.take_inline()
-                    || this.close_room_menus()
-                    || this.field_menu.take().is_some()
-                    || this.send_menu.take().is_some()
-                    || this.filter_menu.take().is_some()
-                    || this.member_menu.take().is_some()
-                    || this.thing_menu.take().is_some()
-                    || this.recent.menu.take().is_some()
-                    || this.albums.menu.take().is_some()
-                    || this.sets.menu.take().is_some()
-                    || this.forums.menu.take().is_some()
-                    || this.folder_menu.take().is_some()
+                if keystroke.key == "escape" {
+                    this.key_escape(window, cx);
+                } else if this.window_key(&keystroke.key, held.shift, window, cx)
+                    || this.key_type_away(keystroke, window, cx)
                 {
-                    cx.notify();
-                } else if this.dialog.is_some() {
-                    this.close_dialog(window, cx);
-                } else if this.settings.is_some() {
-                    this.settings_back(window, cx);
-                } else if !this.articles.is_empty() {
-                    this.leave_article(window, cx);
-                } else if !this.photos.is_empty() {
-                    this.cancel_photos(window, cx);
-                } else if this.recordings.current.is_some() {
-                    this.cancel_recording(cx);
-                } else if this.menu.is_none()
-                    && this.chat_menu.is_none()
-                    && !this.chosen.ids.is_empty()
-                {
-                    this.chosen = Default::default();
-                    cx.notify();
-                } else if this.menu.is_none()
-                    && this.profile_menu.is_none()
-                    && this.chat_menu.is_none()
-                    && this.editing.is_some()
-                {
-                    this.cancel_edit(cx);
-                } else if this.menu.take().is_some()
-                    || this.commands_open.take().is_some()
-                    || this.profile_menu.take().is_some()
-                    || this.chat_menu.take().is_some()
-                    || std::mem::take(&mut this.drawer)
-                    || std::mem::take(&mut this.panel.open)
-                    || this.reply_to.take().is_some()
-                    || this.profile.take().is_some()
-                {
-                    cx.notify();
-                } else if this.finder.open {
-                    this.close_finder(window, cx);
-                } else if !this.recent_chats().is_empty() && this.search.read(cx).text().is_empty() {
-                    this.recent = this.recent.closed();
-                    window.focus(&this.root_focus, cx);
-                } else if this.forums.open.take().is_some() {
-                    cx.notify();
-                } else {
-                    this.clear_search(cx);
+                    cx.stop_propagation();
+                }
+            }))
+            // A key that is held does most commands only once.
+            .on_key_up(cx.listener(|_, _: &KeyUpEvent, _, cx| Keys::released(cx)))
+            .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, window, cx| {
+                Keys::released(cx);
+                // Ctrl is let go: the switcher opens the chat that it is at.
+                if !event.modifiers.control {
+                    this.switcher_release(window, cx);
                 }
             }))
             // The keys of `app/keys.rs` come here before the listener above.
             .on_action(cx.listener(|this, key: &Key, window, cx| {
-                if !this.run(key.0, window, cx) {
+                if !this.run(&key.0, window, cx) {
                     cx.propagate();
                 }
             }))
             .on_action(cx.listener(|this, _: &Copy, _, cx| {
                 if this.viewer.is_some() {
                     this.copy_shot(cx);
+                } else if !this.chosen.ids.is_empty() {
+                    // copySelectedText: the chosen messages are copied whole.
+                    this.copy_chosen(cx);
                 } else if let Some(text) = this.selected_text() {
                     crate::app::hidden::copy(cx, ClipboardItem::new_string(text));
                 }
             }))
+            .on_action(cx.listener(|this, _: &Paste, window, cx| this.key_paste_away(window, cx)))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 let sources = paths.paths().iter().cloned().map(Source::File).collect();
                 this.attach(sources, window, cx);
@@ -365,7 +333,195 @@ impl Render for Rustgram {
             .children(self.room_menu(scale, cx))
             .children(self.invited_panel(scale, cx))
             .children(dialog)
+            .children(self.render_legend(window, scale, cx))
+            .children(self.render_switcher(window, scale, cx))
             .children(notice)
+    }
+}
+
+impl Rustgram {
+    /// Esc closes one thing at a time, from the top.
+    pub fn key_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let search = self.search.focus_handle(cx).is_focused(window);
+        if self.take_hints()
+            || self.take_inline()
+            || self.close_room_menus()
+            || self.field_menu.take().is_some()
+            || self.send_menu.take().is_some()
+            || self.filter_menu.take().is_some()
+            || self.member_menu.take().is_some()
+            || self.thing_menu.take().is_some()
+            || self.recent.menu.take().is_some()
+            || self.albums.menu.take().is_some()
+            || self.sets.menu.take().is_some()
+            || self.forums.menu.take().is_some()
+            || self.folder_menu.take().is_some()
+            || self.chat_list.archive_menu.take().is_some()
+            || self.close_shortcut_menu(cx)
+            || self.close_legend(cx)
+        {
+            cx.notify();
+        } else if self.dialog.is_some() {
+            // PeerListBox::keyPressEvent: Esc first empties the field that
+            // filters the list.
+            if !self.clear_dialog_query(cx) {
+                self.close_dialog(window, cx);
+            }
+        } else if self.settings.is_some() {
+            self.settings_back(window, cx);
+        } else if !self.articles.is_empty() {
+            self.leave_article(window, cx);
+        } else if !self.photos.is_empty() {
+            self.cancel_photos(window, cx);
+        } else if self.login.is_some() {
+            // intro_widget.cpp: a step back.
+            match &self.login {
+                Some(Login::Entry(_)) => self.enter_by_qr(cx),
+                Some(Login::Qr(_)) if self.has_neighbours() => cx.emit(Ask::Leave),
+                _ => {}
+            }
+        } else if self.recordings.current.is_some() {
+            self.cancel_recording(cx);
+        } else if self.menu.is_none()
+            && self.chat_menu.is_none()
+            && !self.chosen.ids.is_empty()
+        {
+            self.chosen = Default::default();
+            cx.notify();
+        } else if self.menu.is_none()
+            && self.profile_menu.is_none()
+            && self.chat_menu.is_none()
+            && self.editing.is_some()
+        {
+            self.cancel_edit(cx);
+        } else if self.menu.take().is_some()
+            || self.commands_open.take().is_some()
+            || self.profile_menu.take().is_some()
+            || self.chat_menu.take().is_some()
+            || std::mem::take(&mut self.drawer)
+            || std::mem::take(&mut self.panel.open)
+            || self.reply_to.take().is_some()
+            || self.profile.take().is_some()
+        {
+            cx.notify();
+        } else if self.finder.open {
+            self.close_finder(window, cx);
+        } else if !self.recent_chats().is_empty() && self.search.read(cx).text().is_empty() {
+            self.recent = self.recent.closed();
+            window.focus(&self.root_focus, cx);
+        } else if self.clear_search(cx) {
+            // Widget::escape of dialogs_widget.cpp: the search goes first.
+        } else if self.selected.is_some() && !search {
+            // HistoryWidget::escape: with nothing else to close, the chat.
+            self.leave_chat(cx);
+            window.focus(&self.root_focus, cx);
+        } else if self.forums.open.take().is_some() {
+            cx.notify();
+        } else if self.folder == ARCHIVE {
+            self.folder = ALL;
+            cx.notify();
+        } else if self.selected.is_some() {
+            // dialogsCancelled: back to the open chat.
+            let field = if self.can_write() { self.composer.focus_handle(cx) } else { self.root_focus.clone() };
+            window.focus(&field, cx);
+        } else if let Some(first) = self.folders.first().map(|folder| folder.id).filter(|id| *id != self.folder) {
+            self.folder = first;
+            cx.notify();
+        }
+    }
+
+    /// The key that leads back: out of what lies over the chats, and then
+    /// out of the chat. Returns whether there was a way back.
+    pub fn key_step_out(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.key_has_menu() || self.keys_covered(cx) {
+            self.key_escape(window, cx);
+        } else if self.profile.take().is_some() {
+            cx.notify();
+        } else if self.selected.is_some() {
+            self.go_back(window, cx);
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// A letter that is typed while nothing has the focus goes to the field
+    /// that it is meant for: the message, or without a chat the search.
+    fn key_type_away(&mut self, keystroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(text) = typed(keystroke) else { return false };
+        if !self.root_focus.is_focused(window) || self.key_has_menu() || self.keys_covered(cx) {
+            return false;
+        }
+        let field = match self.selected {
+            // The narrow list has no field.
+            None if self.layout.collapsed && !is_single(window) => return false,
+            None => self.search.clone(),
+            Some(_) if self.can_write() && !self.may_start() => self.composer.clone(),
+            Some(_) => return false,
+        };
+        window.focus(&field.focus_handle(cx), cx);
+        // redirectKeyToSearch: the space bar leads to the search and writes nothing.
+        if self.selected.is_some() || text != " " {
+            field.update(cx, |field, cx| field.insert(text, window, cx));
+        }
+        true
+    }
+
+    /// Ctrl+V while nothing has the focus pastes where a letter would go.
+    fn key_paste_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let nowhere = !self.root_focus.is_focused(window) || self.key_has_menu() || self.keys_covered(cx);
+        let field = match self.selected {
+            _ if nowhere => None,
+            None if self.layout.collapsed && !is_single(window) => None,
+            None => Some(self.search.clone()),
+            Some(_) if self.can_write() && !self.may_start() => Some(self.composer.clone()),
+            Some(_) => None,
+        };
+        let Some(field) = field else { return cx.propagate() };
+        window.focus(&field.focus_handle(cx), cx);
+        field.update(cx, |field, cx| field.paste(window, cx));
+    }
+
+    /// Keys of the settings and of the pages for signing in: Tab and the
+    /// arrows go from one row or button to the next, and GPUI presses the one
+    /// with the focus when Enter or the space bar goes up.
+    pub fn page_key(&mut self, key: &str, shift: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let writing = typing(window);
+        let steps = match key {
+            "tab" if shift => -1,
+            "tab" => 1,
+            // In a field the arrows belong to its text.
+            _ if writing => return false,
+            "down" => 1,
+            "up" => -1,
+            // kPageSkip of settings_key_navigation.cpp
+            "pagedown" => 5,
+            "pageup" => -5,
+            // intro_widget.cpp: Enter and the space bar go on to the next step.
+            "enter" | "space" if self.root_focus.is_focused(window) => {
+                match &self.login {
+                    Some(Login::Entry(_)) => self.submit_entry(cx),
+                    Some(Login::Password { .. }) => self.submit_password(cx),
+                    Some(Login::NeedConfig(_)) => self.connect(cx),
+                    _ => return false,
+                }
+                return true;
+            }
+            _ => return false,
+        };
+        // A field that had the focus is a stop on the way back.
+        if writing && let Some(field) = window.focused(cx) {
+            let _ = field.tab_stop(true);
+        }
+        for _ in 0..i32::abs(steps) {
+            if steps > 0 {
+                window.focus_next(cx);
+            } else {
+                window.focus_prev(cx);
+            }
+        }
+        cx.notify();
+        true
     }
 }
 
