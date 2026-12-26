@@ -9,7 +9,7 @@ use crate::{
 use gpui::{
     App, AvailableSpace, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId,
     ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
-    GlobalElementId, InspectorElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent,
+    GlobalElementId, InspectorElementId, LayoutId, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Style, TextAlign, TextRun,
     UTF16Selection, Window, WrappedLine, actions, div, fill, point, prelude::*, px, relative, size,
 };
@@ -32,42 +32,8 @@ actions!(
 /// Whether only Ctrl+Enter sends and Enter starts a new line.
 pub static CTRL_ENTER: AtomicBool = AtomicBool::new(false);
 
-pub fn bind_keys(cx: &mut App) {
-    let k = Some("TextInput");
-    cx.bind_keys([
-        KeyBinding::new("backspace", Backspace, k),
-        KeyBinding::new("delete", Delete, k),
-        KeyBinding::new("left", Left, k),
-        KeyBinding::new("right", Right, k),
-        KeyBinding::new("up", Up, k),
-        KeyBinding::new("down", Down, k),
-        KeyBinding::new("shift-left", SelectLeft, k),
-        KeyBinding::new("shift-right", SelectRight, k),
-        KeyBinding::new("ctrl-a", SelectAll, k),
-        KeyBinding::new("ctrl-v", Paste, k),
-        KeyBinding::new("ctrl-c", Copy, k),
-        // For text selected in messages when no field has the focus
-        KeyBinding::new("ctrl-c", Copy, None),
-        KeyBinding::new("ctrl-x", Cut, k),
-        KeyBinding::new("ctrl-b", Bold, k),
-        KeyBinding::new("ctrl-i", Italic, k),
-        KeyBinding::new("ctrl-u", Underline, k),
-        KeyBinding::new("ctrl-shift-x", Strike, k),
-        KeyBinding::new("ctrl-shift-m", Code, k),
-        KeyBinding::new("ctrl-shift-p", Spoiler, k),
-        KeyBinding::new("ctrl-k", MakeLink, k),
-        KeyBinding::new("ctrl-shift-n", Plain, k),
-        // Windows may already have made another sign of the point.
-        KeyBinding::new("ctrl-shift-.", Quote, k),
-        KeyBinding::new("ctrl->", Quote, k),
-        KeyBinding::new("ctrl-shift-k", CodeBlock, k),
-        KeyBinding::new("home", Home, k),
-        KeyBinding::new("end", End, k),
-        KeyBinding::new("enter", Submit, k),
-        KeyBinding::new("ctrl-enter", Send, k),
-        KeyBinding::new("shift-enter", Newline, k),
-    ]);
-}
+/// Where the keys of a field work; `app/keys.rs` has the keys themselves.
+pub const CONTEXT: &str = "TextInput";
 
 pub enum InputEvent {
     Changed,
@@ -781,7 +747,7 @@ impl Render for TextInput {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .w_full()
-            .key_context("TextInput")
+            .key_context(CONTEXT)
             .track_focus(&self.focus)
             .cursor(CursorStyle::IBeam)
             .on_action(cx.listener(|this, _: &Backspace, window, cx| {

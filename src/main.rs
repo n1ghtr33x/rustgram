@@ -88,7 +88,7 @@ fn main() {
                 Cow::Borrowed(include_bytes!("../assets/emoji/emoji-space.ttf").as_slice()),
             ])
             .expect("bundled fonts are valid");
-        input::bind_keys(cx);
+        app::keys::bind(cx);
         // windowBigDefaultWidth/Height and windowMinWidth/Height
         let bounds = Bounds::centered(None, size(px(1024.), px(768.)), cx);
         let mut options = WindowOptions {

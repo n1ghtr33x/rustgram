@@ -1,7 +1,75 @@
-//! Keys for moving between chats and folders.
+//! The keys of the fields in one table, and the keys for moving between chats
+//! and folders.
 
-use crate::ui::Rustgram;
-use gpui::{Context, KeyDownEvent, Window};
+use crate::{kit::input, ui::Rustgram};
+use gpui::{Action, App, Context, KeyBinding, KeyBindingContextPredicate, KeyDownEvent, Window};
+
+/// A row of the table: the keys, the place where they work, what they do.
+type Row = (&'static str, Option<&'static str>, Box<dyn Action>);
+
+/// The keys of the fields. They are written as the English layout has them:
+/// a sign means the key in that place, whatever the layout.
+fn table() -> Vec<Row> {
+    fn row(keys: &'static str, context: Option<&'static str>, action: impl Action) -> Row {
+        (keys, context, Box::new(action))
+    }
+    let field = Some(input::CONTEXT);
+    vec![
+        row("backspace", field, input::Backspace),
+        row("delete", field, input::Delete),
+        row("left", field, input::Left),
+        row("right", field, input::Right),
+        row("up", field, input::Up),
+        row("down", field, input::Down),
+        row("shift-left", field, input::SelectLeft),
+        row("shift-right", field, input::SelectRight),
+        row("ctrl-a", field, input::SelectAll),
+        row("ctrl-v", field, input::Paste),
+        row("ctrl-c", field, input::Copy),
+        // For text selected in messages when no field has the focus
+        row("ctrl-c", None, input::Copy),
+        row("ctrl-x", field, input::Cut),
+        row("ctrl-b", field, input::Bold),
+        row("ctrl-i", field, input::Italic),
+        row("ctrl-u", field, input::Underline),
+        row("ctrl-shift-x", field, input::Strike),
+        row("ctrl-shift-m", field, input::Code),
+        row("ctrl-shift-p", field, input::Spoiler),
+        row("ctrl-k", field, input::MakeLink),
+        row("ctrl-shift-n", field, input::Plain),
+        row("ctrl-shift-.", field, input::Quote),
+        row("ctrl-shift-k", field, input::CodeBlock),
+        row("home", field, input::Home),
+        row("end", field, input::End),
+        row("enter", field, input::Submit),
+        row("ctrl-enter", field, input::Send),
+        row("shift-enter", field, input::Newline),
+    ]
+}
+
+/// Binds the table, and again whenever the layout changes: what Windows calls
+/// a key with a sign depends on the layout, so GPUI looks its name up anew.
+pub fn bind(cx: &mut App) {
+    load(cx);
+    cx.on_keyboard_layout_change(|cx| {
+        cx.clear_key_bindings();
+        load(cx);
+    })
+    .detach();
+}
+
+fn load(cx: &mut App) {
+    let bindings: Vec<_> = table()
+        .into_iter()
+        .map(|(keys, context, action)| {
+            let context =
+                context.map(|context| KeyBindingContextPredicate::parse(context).unwrap().into());
+            // `true`: the keys are places on the English layout, not signs.
+            KeyBinding::load(keys, action, context, true, None, cx).unwrap()
+        })
+        .collect();
+    cx.bind_keys(bindings);
+}
 
 /// The neighbour in a list, which begins anew after its end
 fn beside(list: &[i64], now: Option<i64>, step: isize) -> Option<i64> {
@@ -104,7 +172,9 @@ impl Rustgram {
 
 #[cfg(test)]
 mod tests {
-    use super::beside;
+    use super::{beside, table};
+    use gpui::Keystroke;
+    use std::collections::HashSet;
 
     #[test]
     fn the_list_of_chats_has_no_end() {
@@ -114,5 +184,14 @@ mod tests {
         assert_eq!(beside(&[5, 6, 7], None, 1), Some(5));
         assert_eq!(beside(&[5, 6, 7], Some(9), -1), Some(5));
         assert_eq!(beside(&[], Some(5), 1), None);
+    }
+
+    #[test]
+    fn every_row_of_the_table_is_a_key_of_its_own() {
+        let mut seen = HashSet::new();
+        for (keys, context, _) in table() {
+            let keystroke = Keystroke::parse(keys).expect(keys);
+            assert!(seen.insert((context, keystroke)), "{keys} is in the table twice");
+        }
     }
 }
