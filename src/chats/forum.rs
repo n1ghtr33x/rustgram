@@ -61,6 +61,10 @@ pub struct Forums {
     loading: HashSet<i64>,
     /// Topics that will soon be asked for again
     stale: HashSet<(i64, i32)>,
+    /// Forums whose first topics were asked for their rows in the list of
+    /// chats, and how many of these requests are on their way
+    asked: HashSet<i64>,
+    asking: usize,
 }
 
 impl Forums {
@@ -255,7 +259,8 @@ impl Rustgram {
         let known = self.forums.topics.get(&chat.id).map(Vec::as_slice).unwrap_or_default();
         let front = chat.last.as_ref().map(|last| (last.thread as i32).max(GENERAL));
         let (recent, jump) = recent_topics(known, front);
-        let titles = recent.iter().take(6).map(|topic| {
+        // kShowTopicNamesCount
+        let titles = recent.iter().take(8).map(|topic| {
             let own = crate::ui::custom_picture(
                 topic.emoji,
                 21.,
@@ -264,11 +269,11 @@ impl Rustgram {
                 &self.files,
                 &self.motions,
             );
-            // dialogsTextPaletteArchive: unread ones are bold links. Their colour
-            // is dialogsArchiveFg, which the themes here leave to dialogsNameFg.
+            // dialogsTextPaletteArchive: unread ones are bold links, and the
+            // colour of its links is dialogsArchiveFg.
             let color = match (active, topic.unread > 0) {
                 (true, _) => "dialogsTextFgActive",
-                (false, true) => "dialogsNameFg",
+                (false, true) => "dialogsArchiveFg",
                 (false, false) => "dialogsTextFg",
             };
             div()
@@ -288,24 +293,30 @@ impl Rustgram {
     /// their rows can name them. Called with every frame.
     pub fn forum_rows_preload(&mut self, cx: &mut Context<Self>) {
         let Some(client) = self.client() else { return };
-        let folder = self.folder;
+        let (folder, forums) = (self.folder, &self.forums);
         let unknown = |chat: &&Chat| {
-            chat.forum && chat.lists.contains_key(&folder) && !self.forums.topics.contains_key(&chat.id)
+            chat.forum
+                && chat.lists.contains_key(&folder)
+                && !forums.asked.contains(&chat.id)
+                && !forums.topics.contains_key(&chat.id)
         };
-        let new: Vec<i64> = self.chats.iter().filter(unknown).map(|chat| chat.id).collect();
+        // Three at a time; the next frames take the other forums.
+        let room = 3usize.saturating_sub(forums.asking);
+        let new: Vec<i64> = self.chats.iter().filter(unknown).map(|chat| chat.id).take(room).collect();
         for chat in new {
-            // An empty list says that they were asked for.
-            self.forums.topics.entry(chat).or_default();
+            self.forums.asked.insert(chat);
+            self.forums.asking += 1;
             cx.spawn(async move |this, cx| {
-                let page = functions::get_forum_topics(chat, String::new(), 0, 0, 0, 20, client);
-                if let Ok(enums::ForumTopics::ForumTopics(page)) = page.await {
-                    let _ = this.update(cx, |this, cx| {
+                let page = functions::get_forum_topics(chat, String::new(), 0, 0, 0, 20, client).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.forums.asking = this.forums.asking.saturating_sub(1);
+                    if let Ok(enums::ForumTopics::ForumTopics(page)) = page {
                         for topic in page.topics {
                             this.put_topic(topic, cx);
                         }
-                        cx.notify();
-                    });
-                }
+                    }
+                    cx.notify();
+                });
             })
             .detach();
         }
@@ -523,17 +534,23 @@ impl Rustgram {
     pub fn on_topic_message(&mut self, message: &types::Message, cx: &mut Context<Self>) {
         let chat = message.chat_id;
         let id = requests::thread_of(&message.topic_id);
-        if id == 0 || !self.forums.topics.contains_key(&chat) {
+        let forums = &self.forums;
+        if id == 0 || !(forums.topics.contains_key(&chat) || forums.asked.contains(&chat)) {
             return;
         }
         let seen = message.is_outgoing || self.sees(chat, id);
         let last = crate::telegram::td::convert(message, &self.chats, &self.people);
         self.want_message_emoji(&last, cx);
-        if let Some(topic) = self.forums.topic_mut(chat, id as i32) {
+        let known = self.forums.topic_mut(chat, id as i32).map(|topic| {
             topic.last = Some(last);
             topic.unread += !seen as i32;
+        });
+        // That is enough for the row in the list of chats. A new topic is
+        // asked for, and so is every one of the open forum, for its place
+        // among the others.
+        if known.is_none() || self.forums.open == Some(chat) {
+            self.refresh_topic(chat, id as i32, cx);
         }
-        self.refresh_topic(chat, id as i32, cx);
     }
 
     pub fn on_topic_deletion(&mut self, chat: i64, messages: &[i64], cx: &mut Context<Self>) {
