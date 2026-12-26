@@ -159,7 +159,7 @@
 | Ключи доступа (passkey): список, создание, удаление | settings/sections/settings_passkeys.cpp:97; settings/sections/settings_passkeys.cpp:214 | — | нет | getLoginPasskeys, addLoginPasskey, removeLoginPasskey и WebAuthn Windows (в эталоне platform/win/webauthn_win.cpp) | L | редкое |
 | Код-пароль: включить, сменить, выключить | settings/sections/settings_local_passcode.cpp:458; settings/sections/settings_local_passcode.cpp:1684 | app/lock.rs:350; app/lock.rs:372 | есть | – | – | повседневное |
 | Экран блокировки с вводом кода | window/window_lock_widgets.cpp:124 | app/lock.rs:252; app/lock.rs:168 | есть | – | – | повседневное |
-| Заблокировать сейчас: клавиши и кнопка | settings/sections/settings_local_passcode.cpp:1403; settings/sections/settings_shortcuts.cpp:65 | app/lock.rs:393; app/keys.rs:28; people/profile.rs:1208 | частично | Ctrl+L, пункт в главном меню и в настройках есть; нет значка замка над списком чатов | S | вид |
+| Заблокировать сейчас: клавиши и кнопка | settings/sections/settings_local_passcode.cpp:1403; settings/sections/settings_shortcuts.cpp:65 | app/lock.rs:393; app/keys.rs:934; people/profile.rs:1208 | частично | Ctrl+L (и своё сочетание из настроек), пункт в главном меню и в настройках есть; нет значка замка над списком чатов | S | вид |
 | Автоблокировка при бездействии | settings/sections/settings_local_passcode.cpp:1536; boxes/auto_lock_box.cpp:37 | app/lock.rs:27; app/lock.rs:402 | частично | Пять готовых сроков; нет своего времени в часах и минутах (эталон :1524) | S | редкое |
 | Разблокировка через Windows Hello | settings/sections/settings_local_passcode.cpp:1672 | — | нет | Выключатель и запрос биометрии Windows | M | редкое |
 | Шифрование локальных данных код-паролем | storage/storage_domain.cpp:492 | — | нет | Rustgram прямо не шифрует (app/lock.rs:1); нужен setDatabaseEncryptionKey для каждой базы TDLib | M | редкое |
@@ -206,8 +206,8 @@
 | Адаптивная вёрстка для широких экранов | settings/sections/settings_chat.cpp:846 | — | нет | Выключатель | S | вид |
 | Быстрое действие в списке чатов (свайп и средняя кнопка) | settings/sections/settings_chat.cpp:867; settings/sections/settings_chat.cpp:1703 | — | нет | Выбор действия: без звука, закрепить, прочитать, архив, удалить | M | редкое |
 | Свайп к следующему непрочитанному каналу | settings/sections/settings_chat.cpp:1450 | — | нет | Выключатель и сам жест | S | редкое |
-| Настраиваемые горячие клавиши | settings/sections/settings_chat.cpp:958; settings/sections/settings_shortcuts.cpp:703 | — | нет | Клавиши зашиты (app/keys.rs:18); нужны список команд, запись сочетания, сброс | L | вид |
-| Справка по клавишам (легенда) | boxes/keys_legend.cpp:172; settings/sections/settings_main.cpp:610 | — | нет | Окно со списком сочетаний по разделам | M | вид |
+| Настраиваемые горячие клавиши | settings/sections/settings_chat.cpp:958; settings/sections/settings_shortcuts.cpp:703 | settings/window/shortcuts.rs:180; app/keys.rs:535-570 | есть | – | – | вид |
+| Справка по клавишам (легенда) | boxes/keys_legend.cpp:172; settings/sections/settings_main.cpp:610 | app/legend.rs:217; ui/frame.rs:265; settings/window/shortcuts.rs:186 | есть | – | – | вид |
 | Режим сотрудника поддержки | settings/sections/settings_chat.cpp:991 | — | не применимо | Показывается только аккаунтам поддержки Telegram | – | редкое |
 
 ## 9. Стикеры и эмодзи
