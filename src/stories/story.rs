@@ -390,10 +390,22 @@ impl Rustgram {
             "left" => self.leaf_story(-1, window, cx),
             "right" => self.leaf_story(1, window, cx),
             "space" => self.pause_story(cx),
-            _ => {}
+            // A letter begins an answer: media_stories_controller.cpp.
+            _ => self.story_type(&event.keystroke, window, cx),
         }
         cx.notify();
         true
+    }
+
+    /// What is typed while a story is watched goes to the field for an answer.
+    fn story_type(&mut self, keystroke: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) {
+        let story = self.story.as_ref().and_then(|watching| watching.story.as_ref());
+        let own = self.story.as_ref().is_some_and(|watching| watching.now().0 == self.me);
+        let field = story.is_some_and(|story| story.can_reply) && !own;
+        if let Some(text) = crate::app::keys::typed(keystroke).filter(|_| field) {
+            window.focus(&self.story_reply.focus_handle(cx), cx);
+            self.story_reply.update(cx, |input, cx| input.insert(text, window, cx));
+        }
     }
 
     fn pause_story(&mut self, cx: &mut Context<Self>) {

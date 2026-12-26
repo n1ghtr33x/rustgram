@@ -31,7 +31,9 @@ pub enum Login {
 }
 
 fn way(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
-    div().id(id).cursor_pointer().text_color(c("windowActiveTextFg")).child(label)
+    let link = div().id(id).cursor_pointer().text_color(c("windowActiveTextFg")).child(label);
+    // Tab stops at it, and Enter follows it.
+    crate::ui::key_stop(link, "windowBgOver")
 }
 
 fn title(text: &'static str) -> Div {

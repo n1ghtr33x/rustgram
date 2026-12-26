@@ -358,6 +358,53 @@ impl Rustgram {
         .detach();
     }
 
+    /// The arrow up in an empty field edits what the user has sent last:
+    /// lastEditableMessage. Returns whether there was a message to ask about.
+    /// ponytail: only the last own message is asked about; Telegram Desktop
+    /// goes further back until it finds one that may be edited.
+    pub fn edit_last_message(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> bool {
+        let Some(found) = self.selected.and_then(|id| self.chat(id)) else { return false };
+        let root = self.thread.as_ref().map(|thread| thread.root);
+        let own = |m: &&Message| {
+            let sent = m.way == crate::telegram::model::Way::Sent;
+            m.out && sent && m.service.is_none() && root.is_none_or(|root| m.thread == root)
+        };
+        let Some(message) = found.messages.iter().rfind(own).cloned() else { return false };
+        let (chat, secret) = (found.id, found.secret.is_some());
+        let Some(client) = self.client() else {
+            // As `open_menu` decides for the made-up chats.
+            let fixed = message.media.as_ref().is_some_and(|media| {
+                matches!(media.kind, MediaKind::Sticker | MediaKind::Circle)
+            });
+            if fixed || secret {
+                return false;
+            }
+            let text = Written::new(message.text.clone(), &message.entities);
+            self.start_edit(message, &text, window, cx);
+            return true;
+        };
+        let id = message.id;
+        cx.spawn_in(window, async move |this, cx| {
+            let rights = functions::get_message_properties(chat, id, client).await;
+            let full = functions::get_message(chat, id, client).await;
+            let (Ok(MessageProperties::MessageProperties(rights)), Ok(tdlib_rs::enums::Message::Message(full))) =
+                (rights, full)
+            else {
+                return;
+            };
+            let Some(text) = editable(&full.content).filter(|_| rights.can_be_edited) else { return };
+            let _ = this.update_in(cx, |this, window, cx| {
+                // The user may have written something or gone away meanwhile.
+                let empty = this.composer.read(cx).text().is_empty();
+                if this.selected == Some(chat) && empty && this.editing.is_none() {
+                    this.start_edit(message, &Written::read(&text), window, cx);
+                }
+            });
+        })
+        .detach();
+        true
+    }
+
     pub fn on_folders(&mut self, update: types::UpdateChatFolders, cx: &mut Context<Self>) {
         self.folder_tags = update.are_tags_enabled;
         let mut folders: Vec<Folder> = update

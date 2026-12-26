@@ -106,7 +106,15 @@ impl Rustgram {
         pick: impl Fn(&mut Self, i64, &mut Window, &mut Context<Self>) + Clone + 'static,
     ) -> Div {
         let empty = targets.is_empty();
-        let rows = targets.into_iter().map(|id| {
+        // The arrows choose a row and Enter takes it: `kit/boxes.rs`.
+        let (cursor, scroll) = {
+            let taken: crate::app::keys::Pick = std::rc::Rc::new(pick.clone());
+            let picker = &mut cx.global_mut::<crate::app::keys::Keys>().picker;
+            picker.at = picker.at.filter(|at| *at < targets.len());
+            (picker.rows, picker.pick) = (targets.clone(), Some(taken));
+            (picker.at, picker.scroll.clone())
+        };
+        let rows = targets.into_iter().enumerate().map(|(at, id)| {
             let (title, pick) = (self.chat_name(id), pick.clone());
             let photo = self.chat(id).and_then(|chat| chat.photo.as_ref());
             let photo = photo.or_else(|| self.files.get(&self.people.get(&id)?.photo));
@@ -120,6 +128,7 @@ impl Rustgram {
                 .py(px(6.))
                 .cursor_pointer()
                 .hover(|s| s.bg(c("windowBgOver")))
+                .when(cursor == Some(at), |el| el.bg(c("windowBgOver")))
                 .child(avatar(id, &title, photo, 36.))
                 .child(
                     div()
@@ -135,6 +144,7 @@ impl Rustgram {
         });
         let list = div()
             .id("pick")
+            .track_scroll(&scroll)
             .h(px(320.))
             .overflow_y_scroll()
             .mx(px(-24.))

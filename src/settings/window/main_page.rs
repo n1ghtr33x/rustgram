@@ -42,6 +42,7 @@ impl Rustgram {
             Page::Data => "Данные и память",
             Page::Folders => "Папки с чатами",
             Page::System => "Система",
+            Page::Shortcuts => t("lng_settings_shortcuts"),
         };
         let body = match page {
             Page::Main => self.main_page(scale, cx),
@@ -61,6 +62,7 @@ impl Rustgram {
             Page::Data => self.data_page(settings, cx),
             Page::Folders => self.folders_page(scale, cx),
             Page::System => self.system_page(settings.autostart, cx),
+            Page::Shortcuts => self.shortcuts_page(scale, cx),
         };
         let button = |id: &'static str, name: &'static str| {
             div()
@@ -118,6 +120,10 @@ impl Rustgram {
                 // A new page starts at its top.
                 div()
                     .id(SharedString::from(format!("settings-{page:?}")))
+                    // Tab and the arrows stay among the rows of the page; a
+                    // click gives this focus nothing.
+                    .track_focus(&crate::ui::page_focus(cx))
+                    .on_any_mouse_down(|_, window, _| window.prevent_default())
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
@@ -198,6 +204,7 @@ impl Rustgram {
             link("settings-stickers", "menu_stickers", "Стикеры", String::new(), Page::Stickers),
             link("settings-data", "menu_storage", "Данные и память", String::new(), Page::Data),
             link("settings-system", "menu_settings", "Система", String::new(), Page::System),
+            link("settings-shortcuts", "menu_shortcut", t("lng_settings_shortcuts"), String::new(), Page::Shortcuts),
         ]);
         body.push(
             page_row(

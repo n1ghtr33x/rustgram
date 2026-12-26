@@ -78,6 +78,24 @@ impl Rustgram {
         self.ask(Dialog::Dates { year, month, day, pick: None }, window, cx);
     }
 
+    /// The arrows and the keys for pages turn the months, and Home and End go
+    /// to the first and to the last one: CalendarBox::keyPressEvent.
+    pub fn dates_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let Some(Dialog::Dates { year, month, .. }) = &mut self.dialog else { return false };
+        let (this_year, this_month, _) = model::civil(model::day(model::now()));
+        let last = (this_year, this_month);
+        let to = match key {
+            "left" | "up" | "pageup" => step((*year, *month), -1),
+            "right" | "down" | "pagedown" => step((*year, *month), 1),
+            "home" => FIRST,
+            "end" => last,
+            _ => return false,
+        };
+        (*year, *month) = to.clamp(FIRST, last);
+        cx.notify();
+        true
+    }
+
     /// The date of the message at the top of what is visible.
     pub fn date_in_view(&self) -> i64 {
         let top = self.list.logical_scroll_top().item_ix;
