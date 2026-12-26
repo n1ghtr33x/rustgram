@@ -3,6 +3,7 @@
 //! the plate that tells about the connection.
 
 use crate::{
+    groups::manage::Sure,
     kit::anim,
     kit::boxes::Dialog,
     kit::icons::icon,
@@ -18,7 +19,7 @@ use gpui::{
 };
 use std::{collections::HashSet, time::Duration};
 use tdlib_rs::{
-    enums::{ChatList, StarSubscriptionType, StarSubscriptions},
+    enums::{StarSubscriptionType, StarSubscriptions},
     functions,
 };
 
@@ -329,7 +330,7 @@ impl Rustgram {
         let read = menu_item("archive-read", "menu_read", words, scale)
             .on_click(cx.listener(|this, _, window, cx| {
                 this.chat_list.archive_menu = None;
-                this.ask_archive_read(window, cx);
+                this.ask_read_all(ARCHIVE, window, cx);
             }));
         let (unread, _) = self.unread_in(ARCHIVE);
         let items = [Some(fold), (unread > 0).then_some(read)].into_iter().flatten().collect();
@@ -340,27 +341,18 @@ impl Rustgram {
         Some(popup(at, items, close))
     }
 
-    /// «Mark all chats as read» in the menu of the archive. When very much is
-    /// unread, the user is asked first: AddChatListAction.
-    fn ask_archive_read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let archived = self.chats.iter().filter(|chat| chat.lists.contains_key(&ARCHIVE));
-        let unread: i64 = archived.map(|chat| chat.unread as i64).sum();
+    /// «Mark as read» in the menu of a folder or of the archive. When very
+    /// much is unread, the user is asked first: AddChatListAction.
+    pub fn ask_read_all(&mut self, folder: i32, window: &mut Window, cx: &mut Context<Self>) {
+        let chats = self.chats.iter().filter(|chat| chat.lists.contains_key(&folder));
+        let unread: i64 = chats.map(|chat| chat.unread as i64).sum();
+        let sure = Sure::ReadAll { folder };
         match unread > MANY_UNREAD {
-            true => self.ask(Dialog::ReadArchive, window, cx),
-            false => self.archive_read(cx),
+            true => self.ask(Dialog::Sure(sure), window, cx),
+            false => self.do_sure(sure, window, cx),
         }
-    }
-
-    /// Marks every chat of the archive as read.
-    pub fn archive_read(&mut self, cx: &mut Context<Self>) {
+        // The menu is gone.
         cx.notify();
-        let Some(client) = self.client() else {
-            let archived = self.chats.iter_mut().filter(|chat| chat.lists.contains_key(&ARCHIVE));
-            archived.for_each(|chat| (chat.unread, chat.marked, chat.mentions, chat.hearts) = (0, false, 0, 0));
-            return;
-        };
-        let request = functions::read_chat_list(ChatList::Archive, client);
-        self.attempt(t("own_archive_read_failed"), cx, request);
     }
 }
 

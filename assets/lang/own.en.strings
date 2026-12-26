@@ -4,7 +4,7 @@ The same keys are in own.ru.strings. They start with own_, so that they
 never meet a key of Telegram. New lines go anywhere: git joins them.
 */
 "own_theme_claude" = "Claude";
-"own_archive_read_failed" = "The archive could not be marked as read";
+"own_read_all_failed" = "The chats could not be marked as read";
 "own_connection_waiting" = "Waiting for network";
 "own_connection_updating" = "Updating...";
 "own_news_hide_failed" = "The announcement could not be hidden";

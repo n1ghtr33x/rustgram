@@ -160,8 +160,6 @@ pub enum Dialog {
     /// Windows decides whether it is night, and the user wants another theme
     /// (or, with none, the other time of day): the main button ends that.
     AutoNight(Option<crate::kit::theme::Theme>),
-    /// Whether to read every chat of the archive, where very much is unread
-    ReadArchive,
     Terms { id: String, text: String },
     /// Signing out of a site, or of all with zero
     LeaveSite { id: i64, name: String },
@@ -469,7 +467,6 @@ impl Rustgram {
             }
             Dialog::Stickers(set) => self.keep_set(set, cx),
             Dialog::AutoNight(theme) => self.theme_auto_off(theme, cx),
-            Dialog::ReadArchive => self.archive_read(cx),
             Dialog::Rate(rating) => self.send_rating(rating, cx),
             Dialog::Album { id, story, field } => {
                 let name = field.read(cx).text().trim().to_string();
@@ -755,7 +752,10 @@ impl Rustgram {
             }
             Dialog::Sure(sure) => {
                 let (title, _, action) = self.sure_words(sure);
-                (title, self.sure_box(sure, scale, cx), action, "attentionButtonFg")
+                // Reading is asked about with the usual button: MakeConfirmBox.
+                let reads = matches!(sure, crate::groups::manage::Sure::ReadAll { .. });
+                let color = if reads { "lightButtonFg" } else { "attentionButtonFg" };
+                (title, self.sure_box(sure, scale, cx), action, color)
             }
             Dialog::Secret(ask) => self.secret_box(*ask, cx),
             Dialog::StopPoll { .. } => (
@@ -956,12 +956,6 @@ impl Rustgram {
                 use crate::kit::lang::t;
                 let words = text(t("lng_settings_auto_night_warning").into());
                 ("Telegram", words, t("lng_settings_auto_night_disable"), "lightButtonFg")
-            }
-            // AddChatListAction of menu_mark_as_read.cpp
-            Dialog::ReadArchive => {
-                use crate::kit::lang::t;
-                let words = text(t("lng_context_mark_read_archive_sure").into());
-                ("Telegram", words, t("lng_box_ok"), "lightButtonFg")
             }
             Dialog::Terms { text: words, .. } => {
                 let body = div()
