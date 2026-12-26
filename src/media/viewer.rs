@@ -365,10 +365,9 @@ fn keep_from_capture(window: &Window, on: bool) {
 
 /// The picture as PNG, for the clipboard.
 fn png(image: &RenderImage) -> Option<Vec<u8>> {
-    let size = image.size(0);
-    let mut pixels = image.as_bytes(0)?.to_vec();
-    pixels.chunks_exact_mut(4).for_each(|pixel| pixel.swap(0, 2));
-    let picture = image::RgbaImage::from_raw(size.width.0 as u32, size.height.0 as u32, pixels)?;
+    let (size, pixels) = (image.size(0), image.as_bytes(0)?.to_vec());
+    let mut picture = image::RgbaImage::from_raw(size.width.0 as u32, size.height.0 as u32, pixels)?;
+    picture.pixels_mut().for_each(|pixel| pixel.0.swap(0, 2));
     let mut bytes = Vec::new();
     picture.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).ok()?;
     Some(bytes)
@@ -563,7 +562,7 @@ impl Rustgram {
         let Some(viewer) = &mut self.viewer else { return };
         (viewer.place, viewer.glide, viewer.press) = (None, None, None);
         (viewer.flip, viewer.full, viewer.menu) = ((false, false), false, None);
-        (viewer.film.speeds, viewer.boost) = (None, Boost::default());
+        (viewer.film, viewer.boost) = (Film::default(), Boost::default());
         let shot = viewer.shot().clone();
         let goes_on =
             self.playing.borrow().as_ref().is_some_and(|p| p.plays(shot.chat, shot.message));
@@ -759,7 +758,7 @@ impl Rustgram {
         let view = window.viewport_size();
         let film = viewer.shot().media.kind == MediaKind::Video;
         let strip = if viewer.album().len() > 1 { STRIP } else { 0. };
-        let below = if film { PANEL.1 + 2. * SKIP + strip } else { 0. };
+        let below = if film { self.viewer_panel_tall(viewer) + 2. * SKIP + strip } else { 0. };
         let room = Room { view: (view.width.as_f32(), view.height.as_f32()), below, full: viewer.full };
         let size = viewer.size();
         Some((room, size, viewer.place.unwrap_or_else(|| room.usual(size))))
@@ -1287,7 +1286,7 @@ impl Rustgram {
         let transfer = self.progress.get(&file).filter(|_| !loaded).copied();
 
         let strip = if viewer.album().len() > 1 && !viewer.full { STRIP } else { 0. };
-        let panel_top = vh - strip - PANEL.1 - SKIP;
+        let panel_top = vh - strip - self.viewer_panel_tall(viewer) - SKIP;
 
         // The words at the bottom left (updateHeader, updateControls).
         let message = self.shot_message(shot);
@@ -1355,11 +1354,17 @@ impl Rustgram {
                 bar: c("mediaviewCaptionFg"),
                 selection: c("mediaviewCaptionFg").opacity(0.3),
             };
+            let pictures = entities.iter().filter_map(|entity| {
+                let rich::Kind::Custom(id) = entity.kind else { return None };
+                let file = self.custom.get(&id)?.media.as_ref()?.motion?;
+                let frame = self.motions.show(file, self.files.get(&file)?, (18. * scale, 18. * scale))?;
+                Some((entity.range.clone(), frame))
+            });
             let text = rich::draw(
                 key,
                 &shot.caption,
                 &entities,
-                Vec::new(),
+                pictures.collect(),
                 Vec::new(),
                 &room.long,
                 look,
@@ -1582,7 +1587,8 @@ impl Rustgram {
                     }
                 }
             }))
-            .children(self.viewer_boost_sign(viewer, window));
+            .children(self.viewer_boost_sign(viewer, window))
+            .children(self.viewer_chapter_sign(viewer, window));
         // What is not seen still works: a click on an arrow comes without a move.
         let overlay = if !viewer.full {
             overlay
