@@ -294,8 +294,6 @@ impl Rustgram {
     ) -> Entity<TextInput> {
         let field =
             cx.new(|cx| TextInput::new(hint, cx));
-        // Tab stops at the fields of a box.
-        let _ = field.focus_handle(cx).tab_stop(true);
         field.update(cx, |field, cx| field.set(text, cx));
         cx.subscribe_in(&field, window, |this, _, event, window, cx| {
             if matches!(event, InputEvent::Submitted) {
@@ -327,10 +325,6 @@ impl Rustgram {
             "up" if !writing => false,
             _ => return false,
         };
-        // A field that had the focus is a stop on the way back.
-        if writing && let Some(field) = window.focused(cx) {
-            let _ = field.tab_stop(true);
-        }
         step_focus(forward, &self.dialog_focus.clone(), window, cx);
         cx.notify();
         true

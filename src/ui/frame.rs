@@ -535,10 +535,6 @@ impl Rustgram {
             }
             _ => return false,
         };
-        // A field that had the focus is a stop on the way back.
-        if writing && let Some(field) = window.focused(cx) {
-            let _ = field.tab_stop(true);
-        }
         // The keys stay among the rows of the settings: what lies under them
         // has stops too. A page for signing in has the window to itself.
         // ponytail: a row that the arrows come to outside of what is seen is

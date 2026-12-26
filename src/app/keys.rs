@@ -649,6 +649,8 @@ fn table(shortcuts: &Shortcuts) -> Vec<Row> {
         row("ctrl-enter", field, input::Send),
         row("shift-enter", field, input::Newline),
     ];
+    // For the time being: the keys that the field has added itself.
+    table.extend(input::keys().into_iter().map(|(keys, action)| (keys.into(), field, action)));
     table.extend(FIXED.iter().map(|(keys, command)| row(keys, None, Key(vec![*command]))));
     table.extend(shortcuts.now.iter().map(|(keys, commands)| row(keys, None, Key(commands.clone()))));
     table

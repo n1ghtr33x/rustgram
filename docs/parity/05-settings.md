@@ -177,7 +177,7 @@
 | Тёмные темы Tinted и Night | window/themes/window_themes_embedded.cpp:382; window/themes/window_themes_embedded.cpp:393 | kit/theme.rs:76; kit/theme.rs:77 | есть | – | – | вид |
 | Акцентный цвет темы: готовые и свой | settings/sections/settings_chat.cpp:737; settings/sections/settings_chat.cpp:1968 | — | нет | Кружки цветов, окно своего цвета, пересчёт палитры от акцента (window/themes/window_themes_embedded.cpp:400) | M | вид |
 | Системный акцентный цвет Windows | settings/sections/settings_chat.cpp:746 | — | нет | Чтение цвета Windows и выключатель | S | вид |
-| Авто-ночной режим по теме системы | settings/sections/settings_chat.cpp:778; window/themes/window_theme.cpp:1322 | settings/window/themes.rs:96; main.rs:126; kit/theme.rs:125 | частично | кнопка «Отключить» написана (`Dialog::AutoNight` в kit/boxes.rs, settings/window/themes.rs), но ещё не собрана и не проверена на экране | S | вид |
+| Авто-ночной режим по теме системы | settings/sections/settings_chat.cpp:778; window/themes/window_theme.cpp:1322 | settings/window/themes.rs:96; main.rs:126; kit/theme.rs:125 | есть | – | – | вид |
 | Ночной режим из главного меню | window/window_main_menu.cpp:819 | people/profile.rs:1248; settings/window/themes.rs:138 | есть | – | – | вид |
 | Шрифт интерфейса | settings/sections/settings_chat.cpp:787; settings/sections/settings_chat.cpp:2205 | — | нет | Выбор системного или своего шрифта с превью; шрифт зашит (ui::FONT) | M | вид |
 | Облачные темы: список, применить, «показать все» | settings/sections/settings_chat.cpp:804; settings/sections/settings_chat.cpp:2075 | — | нет | Загрузка тем аккаунта, плитки, меню «поделиться, изменить, удалить» (window/themes/window_themes_cloud_list.cpp:802) | L | редкое |
