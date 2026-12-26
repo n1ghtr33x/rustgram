@@ -8,3 +8,5 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_connection_waiting" = "Waiting for network";
 "own_connection_updating" = "Updating...";
 "own_news_hide_failed" = "The announcement could not be hidden";
+"own_formatting_folded" = "Collapsed quote";
+"own_formatting_code" = "Code block...";

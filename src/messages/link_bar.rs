@@ -77,6 +77,21 @@ impl Rustgram {
         .detach();
     }
 
+    /// The keys take the page of the link away, or bring it back: the command
+    /// that Telegram Desktop calls «Toggle link preview».
+    pub fn toggle_link_page(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(link) = self.link_bar.link.clone() else { return false };
+        if self.link_bar.off.take().is_none() {
+            (self.link_bar.off, self.link_bar.page) = (Some(link), None);
+        } else {
+            // Telegram is asked about the page anew.
+            self.link_bar.link = None;
+            self.update_link_bar(cx);
+        }
+        cx.notify();
+        true
+    }
+
     pub fn link_options(&self, text: &str) -> Option<types::LinkPreviewOptions> {
         options(&self.link_bar.off, text)
     }
