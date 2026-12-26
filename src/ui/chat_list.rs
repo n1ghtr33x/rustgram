@@ -333,6 +333,8 @@ impl Rustgram {
         if let Some(list) = topics.and_then(|id| self.render_topics(id, width, narrow, scale, cx)) {
             return list;
         }
+        // The next frame may ask for more chats by what this one measures.
+        self.chat_list.drawn.set(true);
         let searching = !self.search.read(cx).text().trim().is_empty();
         let archived = self.chats.iter().any(|chat| chat.lists.contains_key(&ARCHIVE));
         let mut chats = self.visible_chats(cx);

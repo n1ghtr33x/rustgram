@@ -34,6 +34,9 @@ pub struct ListState {
     /// Where the chats are scrolled to, and the folder that they are of
     pub scroll: ScrollHandle,
     folder: i32,
+    /// Whether the chats were drawn in the last frame. `dialogs` says so, and
+    /// the next frame takes it: without it `scroll` tells of an older time.
+    pub drawn: std::cell::Cell<bool>,
     /// Whether the search field has the focus
     pub focused: bool,
     /// Where the menu of the archive is open
@@ -121,7 +124,8 @@ impl Rustgram {
         let folder = self.folder;
         // Another folder is shown from its first chat. The topics of a group
         // are not scrolled here, so the way back from them finds the old place.
-        if std::mem::replace(&mut self.chat_list.folder, folder) != folder {
+        let moved = std::mem::replace(&mut self.chat_list.folder, folder) != folder;
+        if moved {
             self.chat_list.scroll.set_offset(point(px(0.), px(0.)));
         }
         let (top, most) = self.chats_scrolled();
@@ -129,8 +133,12 @@ impl Rustgram {
         if top > 62. {
             self.chat_list.stories_open = false;
         }
+        // How far the chats can be scrolled is known from the last frame. It
+        // says nothing if they were not drawn then, because a chat or the
+        // topics of a group stood in their place, or if the folder is new.
+        let known = self.chat_list.drawn.take() && !moved;
         // A list that is shorter than the window asks too: visibleTopBottomUpdated.
-        let near = most - top < NEAR && self.forums.open.is_none();
+        let near = known && most - top < NEAR;
         // What is found, and what was found lately, stands in the place of the
         // chats and is scrolled like them: its end is not theirs.
         if near && self.search.read(cx).text().trim().is_empty() && self.recent_chats().is_empty() {
