@@ -9,7 +9,7 @@ use crate::{
 };
 use futures::{StreamExt, channel::mpsc};
 use gpui::{Context, prelude::*};
-use std::{collections::{HashMap, HashSet}, fs, path::PathBuf, rc::Rc, sync::Mutex, thread};
+use std::{collections::{HashMap, HashSet}, fs, path::{Path, PathBuf}, rc::Rc, sync::Mutex, thread};
 use tdlib_rs::{
     enums::{
         AuthorizationState, Update,
@@ -69,7 +69,10 @@ pub struct Config {
 pub fn root() -> PathBuf {
     // Windows starts programs in any folder, so only their own place counts.
     let exe = std::env::current_exe().unwrap_or_default();
-    let found = exe.ancestors().skip(1).find(|dir| dir.join("config.toml").exists());
+    // A checkout without `config.toml` is a root too: a worktree inside the
+    // main folder must never find the account that lives above it.
+    let here = |dir: &&Path| dir.join("config.toml").exists() || dir.join("Cargo.toml").exists();
+    let found = exe.ancestors().skip(1).find(here);
     found.map_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")), PathBuf::from)
 }
 
