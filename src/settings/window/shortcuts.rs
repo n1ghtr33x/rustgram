@@ -143,8 +143,12 @@ impl Rustgram {
         let usual = Shortcuts::default().keys(command);
         let own = now.get(at).is_some_and(|keys| !usual.contains(keys));
         let kept = usual.iter().all(|keys| now.contains(keys));
+        // The words stand apart from the calls: a test takes every name in
+        // such a call for the name of an icon.
+        let (add, delete, restore) =
+            (t("lng_shortcuts_add_another"), t("lng_box_delete"), t("lng_shortcuts_reset"));
         let mut items = vec![
-            menu_item("shortcut-add", "menu_topics", t("lng_shortcuts_add_another"), scale).on_click(
+            menu_item("shortcut-add", "menu_topics", add, scale).on_click(
                 cx.listener(move |_, _, _, cx| {
                     let keys = cx.global_mut::<Keys>();
                     // A command without keys has an empty row for them already.
@@ -155,11 +159,11 @@ impl Rustgram {
             ),
         ];
         if kept && own {
-            items.push(menu_item("shortcut-delete", "menu_delete", t("lng_box_delete"), scale).on_click(
+            items.push(menu_item("shortcut-delete", "menu_delete", delete, scale).on_click(
                 cx.listener(move |this, _, _, cx| this.delete_shortcut(command, at, cx)),
             ));
         } else if !kept && (own || now.get(at).is_none()) {
-            items.push(menu_item("shortcut-restore", "menu_restore", t("lng_shortcuts_reset"), scale).on_click(
+            items.push(menu_item("shortcut-restore", "menu_restore", restore, scale).on_click(
                 cx.listener(move |this, _, _, cx| this.restore_shortcut(command, at, cx)),
             ));
         }
