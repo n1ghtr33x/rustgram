@@ -381,7 +381,7 @@ impl Rustgram {
         if !searching && !narrow {
             rows.splice(0..0, self.frequent(cx));
         }
-        let state = &self.recent.list;
+        let state = &self.chat_list;
         let archive = self.folder == ALL && !searching && !recently && archived;
         let empty = rows.is_empty() && !archive;
         // Nor are there stories while the user searches.
@@ -559,7 +559,7 @@ impl Rustgram {
                             .size_full()
                             .overflow_y_scroll()
                             .when(archive, |el| {
-                                let row = match state.archive_folded {
+                                let row = match self.layout.archive_folded {
                                     true => self.archive_line(self.unread_in(ARCHIVE).0, narrow, scale),
                                     false => self.archive_row(scale),
                                 };
@@ -620,6 +620,8 @@ impl Rustgram {
             .rounded(px(17.))
             .bg(c("windowBg"))
             .shadow_md()
+            // The chat below it is not clicked.
+            .occlude()
             .flex()
             .items_center()
             .child(crate::chats::list::connecting_ring())
@@ -705,16 +707,19 @@ impl Rustgram {
         });
         let said = last.filter(|m| m.service.is_none() && news.is_none());
         let wrapped = |from: &str| tf("lng_dialogs_text_from_wrapped", &[("from", from)]);
+        // toPreview of history_item.cpp names the sender only where the chat is
+        // not with a user, secret chats and «Saved Messages» included; the
+        // posts of a channel hide theirs.
         let author = said.and_then(|m| match (m.out, chat.kind) {
-            (true, ChatKind::Channel) | (false, ChatKind::Channel | ChatKind::Private) => None,
-            (true, _) => Some(wrapped(t("lng_from_you"))),
+            (_, ChatKind::Channel | ChatKind::Private) => None,
+            (true, ChatKind::Group) => Some(wrapped(t("lng_from_you"))),
             (false, ChatKind::Group) => {
                 Some(wrapped(m.sender.split_whitespace().next().unwrap_or(&m.sender)))
             }
         });
         let author = match draft {
             Some(_) => Some(wrapped(t("lng_from_draft"))),
-            None => author.filter(|_| doing.is_none() && special != Some(Special::Saved)),
+            None => author.filter(|_| doing.is_none()),
         };
         // dialogsTextPaletteInTopic names the author like the chat.
         let author_fg = match (draft, &topics) {
@@ -881,13 +886,15 @@ impl Rustgram {
                     .text_color(pick("dialogsDateFg"))
                     .child(words)
             }));
-        // PaintBadges, from the right: the count, or the button of a bot, or the
-        // pin; then a mention or else a reaction.
+        // PaintBadges, from the right: the count and then a mention or else a
+        // reaction. Without a count the button of a bot stands alone, and the
+        // pin is there only when nothing else is: displayPinnedIcon.
         let mut signs: Vec<AnyElement> = Vec::new();
-        if chat.mentions > 0 {
+        let alone = chat.main_app && !chat.is_unread();
+        if chat.mentions > 0 && !alone {
             let color = if active { c("dialogsNameFgActive") } else { c("dialogsMentionIconFg") };
             signs.push(rows::sign("dialogs_dialogs_chatlist_mention", color, scale).into_any_element());
-        } else if chat.hearts > 0 {
+        } else if chat.hearts > 0 && !alone {
             let color = match (active, chat.muted) {
                 (true, _) => c("dialogsNameFgActive"),
                 (false, true) => c("dialogsUnreadBgMuted"),
@@ -909,7 +916,7 @@ impl Rustgram {
                 },
             ));
             signs.push(open.into_any_element());
-        } else if pinned {
+        } else if pinned && signs.is_empty() {
             let pin = icon("dialogs_dialogs_pinned", pick("dialogsUnreadBgMuted"), scale);
             signs.push(pin.into_any_element());
         }

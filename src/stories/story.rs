@@ -500,8 +500,8 @@ impl Rustgram {
             .cursor_pointer()
             .children(photos)
             .on_click(cx.listener(|this, _, _, cx| {
-                this.recent.list.stories_open = true;
-                this.recent.list.scroll.set_offset(gpui::point(px(0.), px(0.)));
+                this.chat_list.stories_open = true;
+                this.chat_list.scroll.set_offset(gpui::point(px(0.), px(0.)));
                 cx.notify();
             }));
         Some((strip, width))

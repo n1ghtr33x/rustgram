@@ -30,8 +30,6 @@ pub struct Recent {
     open: bool,
     /// When the user left it
     left: Option<Instant>,
-    /// The list of chats itself: where it is scrolled to and what is folded
-    pub list: crate::chats::list::ListState,
 }
 
 impl Recent {
@@ -41,8 +39,7 @@ impl Recent {
 
     pub fn closed(&mut self) -> Self {
         let top = std::mem::take(&mut self.top);
-        let list = std::mem::take(&mut self.list);
-        Self { chats: std::mem::take(&mut self.chats), top, list, ..Self::default() }
+        Self { chats: std::mem::take(&mut self.chats), top, ..Self::default() }
     }
 }
 

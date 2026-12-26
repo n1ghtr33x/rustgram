@@ -583,7 +583,7 @@ impl Rustgram {
             ChatType::Private(p) => {
                 chat.peer = p.user_id;
                 chat.bot = self.people.get(&p.user_id).is_some_and(|person| person.bot);
-                chat.main_app = self.recent.list.apps.contains(&p.user_id);
+                chat.main_app = self.chat_list.apps.contains(&p.user_id);
             }
             ChatType::Secret(s) => {
                 chat.peer = s.user_id;
@@ -596,7 +596,7 @@ impl Rustgram {
             _ => {}
         }
         chat.timer = raw.message_auto_delete_time;
-        chat.subscribed = self.recent.list.paid.contains(&raw.id);
+        chat.subscribed = self.chat_list.paid.contains(&raw.id);
         chat.requests = raw.pending_join_requests.as_ref().map_or(0, |asks| asks.total_count);
         let bar = raw.action_bar.as_ref();
         chat.offer = bar.and_then(|bar| crate::people::strangers::Offer::new(bar, kind));

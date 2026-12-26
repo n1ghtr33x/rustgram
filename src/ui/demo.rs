@@ -117,7 +117,7 @@ impl Rustgram {
                 chat.last = chat.messages.last().cloned();
             }
             self.refresh();
-            self.link = Some(("Подключение", Instant::now()));
+            self.link = Some((crate::kit::lang::t("lng_connecting"), Instant::now()));
         }
         cx.notify();
     }

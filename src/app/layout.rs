@@ -27,6 +27,8 @@ pub struct Layout {
     /// Chosen by the user; otherwise it follows the window
     width: Option<f32>,
     pub collapsed: bool,
+    /// The archive is one line above the chats
+    pub archive_folded: bool,
     dragging: bool,
     /// Made-up chats must not change the settings.
     kept: bool,
@@ -129,9 +131,10 @@ impl Layout {
     }
 
     /// The settings that are only written down when they are on
-    fn flags(&mut self) -> [(&'static str, &mut bool); 14] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 15] {
         [
             ("auto_night", &mut self.themes.auto),
+            ("archive_folded", &mut self.archive_folded),
             ("notification_sound_off", &mut self.no_sound),
             ("notification_text_off", &mut self.no_preview),
             ("send_with_ctrl_enter", &mut self.ctrl_enter),
@@ -515,6 +518,9 @@ mod tests {
         assert_eq!(Layout::parse(&layout.text()), layout);
         let layout = Layout { english: true, ..Layout::default() };
         assert_eq!(Layout::parse(&layout.text()), layout);
+        let layout = Layout { archive_folded: true, ..Layout::default() };
+        assert_eq!(Layout::parse(&layout.text()), layout);
+        assert!(Layout::parse("archive_folded = true").archive_folded);
         // Russian is the language until another one is named.
         assert_eq!(Layout::parse("language = ru"), Layout::default());
         let mut layout = Layout::default();
