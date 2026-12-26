@@ -13,7 +13,7 @@
 | Скруглённый квадрат вместо круга у групп с темами | boxes/moderate_messages_box.cpp:300 (значение Ui::ForumUserpicRadiusMultiplier в подмодуле lib_ui, не скачан; по памяти 0.3) | ui/chat_list.rs:662-664 | есть | – | – | вид |
 | Кольцо историй вокруг аватара | dialogs/dialogs_row.cpp:697-745 | ui/chat_list.rs:360-363 | есть | – | – | вид |
 | Зелёная точка «в сети» у личных чатов | dialogs/dialogs_row.cpp:673-688; dialogs/dialogs.style:185-188 | ui/chat_list.rs:670-683 | есть | – | – | вид |
-| Значок идущего видеочата на аватаре группы | dialogs/dialogs_row.cpp:476; dialogs/dialogs.style:190-191 | chats/rows.rs:180-188; telegram/td/updates.rs:478, 581 | частично | Кружок с тремя полосками есть (вид покоя). Полоски не двигаются, когда в чате говорят: в TDLib 1.8.61 нет действия «говорит» (tdlib-rs tl/api.tl:5565-5607, только chatActionTyping и подобные) | S | повседневное |
+| Значок идущего видеочата на аватаре группы | dialogs/dialogs_row.cpp:476; dialogs/dialogs.style:190-191 | chats/rows.rs:180-188; telegram/td/updates.rs:478, 581 | частично | Кружок с тремя полосками есть (вид покоя). Полоски не двигаются, когда в чате говорят. Среди chatAction* действия «говорит» нет (tdlib-rs tl/api.tl:5565-5607), но признак есть в звонке: groupCallRecentSpeaker.is_speaking в groupCall.recent_speakers (api.tl:6307, 6343), обновление updateGroupCall (api.tl:9870); звонок чата берётся по videoChat.group_call_id через getGroupCall. Не проверено, приходит ли обновление до входа в звонок | S | повседневное |
 | Значок таймера автоудаления на аватаре | dialogs/dialogs_row.cpp:174-204, 483; dialogs/dialogs.style:202-206 | chats/rows.rs:101-153, 189-220 | частично | Кольцо и срок есть. Подложка — тёмный круг msgDateImgBg, а не размытая и затемнённая часть фото (BlurredDarkenedPart) | S | вид |
 | Звезда платной подписки на канал на аватаре | dialogs/dialogs_row.cpp:165-171, 477, 584-592 | chats/rows.rs:175-179; chats/list.rs:65-88 | частично | Вместо значка звёзд с вырезом по форме стоит эмодзи ⭐ в круглом вырезе; читается только первая страница getStarSubscriptions; на настоящем аккаунте не проверено | S | платное |
 | Значок типа чата перед названием: группа, канал, бот, форум | dialogs/ui/dialogs_layout.cpp:1123-1158 | ui/chat_list.rs:686-693, 819-826 | есть | – | – | вид |
@@ -31,7 +31,7 @@
 | Пустой кружок «помечено непрочитанным» | dialogs/ui/dialogs_layout.cpp:218-231 | ui/chat_list.rs:825; chats/chat_menu.rs:335-345 | есть | – | – | повседневное |
 | Значок упоминания «@» | dialogs/ui/dialogs_layout.cpp:241-270 | ui/chat_list.rs:810-823 | есть | – | – | повседневное |
 | Значок непрочитанной реакции (сердце) | dialogs/ui/dialogs_layout.cpp:241-270 | ui/chat_list.rs:886-897; chats/rows.rs:224-226 | есть | – | – | повседневное |
-| Значок непрочитанного голоса в опросе | dialogs/ui/dialogs_layout.cpp:271-281 | – | нет | Невозможно в TDLib 1.8.61: у чата есть только unread_mention_count и unread_reaction_count (tdlib-rs tl/api.tl:3255), счётчика голосов в опросах нет | S | редкое |
+| Значок непрочитанного голоса в опросе | dialogs/ui/dialogs_layout.cpp:271-281 | – | невозможно | нет в TDLib 1.8.61: в TDLib нет счётчика непрочитанных голосов: у chat только unread_mention_count и unread_reaction_count (api.tl:3255); эталон: messages.getUnreadPollVotes (api/api_unread_things.cpp:205) | – | редкое |
 | Булавка у закреплённого чата без непрочитанных | dialogs/ui/dialogs_layout.cpp:233-240 | ui/chat_list.rs:832-834 | есть | – | – | вид |
 | Кнопка «Открыть» у ботов с главным мини-приложением | dialogs/ui/dialogs_layout.cpp:107-156; dialogs/dialogs_inner_widget.cpp:1992-2029 | chats/rows.rs:229-247; ui/chat_list.rs:902-911; chats/list.rs:53-63 | есть | – | – | редкое |
 | Строка форума: последние темы и клик по теме сразу открывает её | dialogs/ui/dialogs_topics_view.cpp:195-262; dialogs/dialogs.style:119-125 | chats/forum.rs:228-313; ui/chat_list.rs:748-758, 970-988 | частично | Строка 80 с темами и переход в тему последнего сообщения есть. Вогнутый угол между плашкой темы и плашкой сообщения не скругляется, волны нажатия в плашке нет | S | повседневное |
@@ -75,8 +75,8 @@
 | Плашка «новый вход, это вы?» | dialogs/ui/dialogs_top_bar_suggestion_content.cpp:261-290; dialogs/suggestions/suggestion_unreviewed_auth.cpp:1 | people/strangers.rs:224-271; telegram/td/updates.rs:454 | есть | – | – | редкое |
 | Остальные плашки: укажите день рождения, поставьте фото, предложения Premium, мало звёзд, аукционы подарков | dialogs/suggestions/suggestion_birthday_setup.cpp:1; dialogs/suggestions/suggestion_userpic_setup.cpp:1; dialogs/suggestions/suggestion_premium_offer.cpp:1; dialogs/suggestions/suggestion_low_credits_subs.cpp:1 | – | нет | Предложения Telegram (suggested actions) не читаются | M | платное |
 | Смена списка при переходе между папками и в архив с анимацией | dialogs/dialogs_widget.cpp:2617-2660 | ui/chat_list.rs:583-594 | есть | – | – | вид |
-| Сообщества: несколько чатов одной строкой, «Разгруппировать» | dialogs/dialogs_community_chats_list.cpp:1; window/window_peer_menu.cpp:851-862 | – | не применимо | В TDLib 1.8.61 (tdlib-rs 1.4.0) нет методов для сообществ | – | редкое |
-| Раздел «Новости» | dialogs/dialogs_news_section.cpp:1; window/window_main_menu.cpp:770 | – | не применимо | В TDLib 1.8.61 нет методов для новостной ленты | – | редкое |
+| Сообщества: несколько чатов одной строкой, «Разгруппировать» | dialogs/dialogs_community_chats_list.cpp:1; window/window_peer_menu.cpp:851-862 | – | невозможно | нет в TDLib 1.8.61: в TDLib нет сообществ (в api.tl нет ничего по словам communit, chat_group); эталон: communities.toggleCommunityCollapsedInDialogs (api/api_communities.cpp:228) | – | редкое |
+| Раздел «Новости» | dialogs/dialogs_news_section.cpp:1; window/window_main_menu.cpp:770 | – | невозможно | нет в TDLib 1.8.61: в TDLib нет ленты новостей (в api.tl нет news, feed, for_you); эталон: feed.getFeed (api/api_news_feed.cpp:315) | – | редкое |
 
 ## Меню чата (правая кнопка и «⋮»)
 
@@ -249,7 +249,7 @@
 | Экспорт одной темы форума | window/window_peer_menu.cpp:1115-1120 | – | нет | Сохраняется весь чат | S | редкое |
 | Чат с запретом копирования не экспортируется | window/window_peer_menu.cpp:1109-1112; data/data_peer.cpp:799-801 | chats/export.rs:549-552, 457-459 | есть | – | – | редкое |
 | Полный экспорт данных аккаунта: сведения, контакты, истории, все чаты по видам, сеансы | settings/sections/settings_advanced.cpp:1313; export/view/export_view_settings.cpp:155-246 | – | нет | В настройках такого пункта нет | L | редкое |
-| Отсрочка экспорта на сутки для новых сеансов | export/view/export_view_panel_controller.cpp:53-67, 239-243 | – | не применимо | Rustgram читает историю обычными запросами TDLib (chats/export.rs:558), особого режима выгрузки с отсрочкой в TDLib нет | – | редкое |
+| Отсрочка экспорта на сутки для новых сеансов | export/view/export_view_panel_controller.cpp:53-67, 239-243 | – | невозможно | нет в TDLib 1.8.61: в TDLib нет режима takeout (в api.tl нет takeout); эталон: account.initTakeoutSession (export/export_api_wrap.cpp:1151) | – | редкое |
 
 ## Создание группы и канала
 
@@ -278,7 +278,7 @@
 | «Создать группу» и «Создать канал» | window/window_main_menu.cpp:709-725 | people/profile.rs:1188-1201 | есть | – | – | повседневное |
 | «Контакты» | window/window_main_menu.cpp:727-732 | people/profile.rs:1202-1204; people/contacts.rs:48 | есть | – | – | повседневное |
 | «Звонки» | window/window_main_menu.cpp:733-738 | people/profile.rs:1205-1207 | есть | – | – | повседневное |
-| «Кошелёк» | window/window_main_menu.cpp:746-761 | – | нет | Пункта нет; кошелёк в эталоне отдельная подсистема вне TDLib | L | платное |
+| «Кошелёк» | window/window_main_menu.cpp:746-761 | – | невозможно | нет в TDLib 1.8.61: в TDLib нет кошелька (в api.tl слова wallet нет; есть только баланс Toncoin на стороне Telegram, api.tl:10067, 14377); эталон: wallet.getState (wallet/wallet_session.cpp:2459) | – | платное |
 | «Настройки» | window/window_main_menu.cpp:812-817 | people/profile.rs:1237-1243 | есть | – | – | повседневное |
 | Переключатель «Ночной режим» | window/window_main_menu.cpp:819-855 | settings/window/main_page.rs:265-271, 291-293 | частично | Тема выбирается только в «Настройках чатов», в меню переключателя нет | S | вид |
 | Низ меню: версия и «О программе» | window/window_main_menu.cpp:386-411 | settings/window/main_page.rs:213 | частично | Версия написана внизу настроек; окна «О программе» нет | S | вид |

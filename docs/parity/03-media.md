@@ -40,7 +40,7 @@
 | Предзагрузка соседних медиа | media/view/media_view_overlay_widget.cpp:4252 | – | нет | загрузка следующего и предыдущего заранее | S | вид |
 | Защита от снимков экрана для защищённого контента | media/view/media_view_overlay_widget.cpp:957, :4964 | – | нет | запрет захвата окна | S | редкое |
 | Листание жестом тачпада | media/view/media_view_overlay_widget.cpp:8006 | – | нет | жест с индикатором | S | редкое |
-| Кнопка голосования и список голосов для опроса с медиа | media/view/media_view_overlay_widget.cpp:2097, :2158 | – | нет | оба элемента | S | редкое |
+| Кнопка голосования и список голосов для опроса с медиа | media/view/media_view_overlay_widget.cpp:2097, :2158 | – | невозможно | нет в TDLib 1.8.61: в TDLib нет медиа в вариантах опроса: pollOption и poll без медиа (api.tl:390, 586); эталон: PollAnswerMediaItem (media/view/media_view_overlay_widget.cpp:2073-2090) | – | редкое |
 | Распознавание текста на фото | platform/win/text_recognition_win.h:15 | – | не применимо | на Windows в эталоне выключено (IsAvailable возвращает false) | – | редкое |
 
 ## Управление видео
@@ -99,7 +99,7 @@
 | Плейлист выпадающим списком | media/player/media_player_panel.cpp:41, media/player/media_player_widget.cpp:557 | – | нет | панель со списком треков чата | M | повседневное |
 | Мультимедийные клавиши клавиатуры | media/player/media_player_instance.cpp:1533 | – | нет | пуск/пауза, следующий, предыдущий | S | повседневное |
 | Музыка в системной панели Windows (SMTC) | media/system_media_controls_manager.cpp:278 | – | нет | название, обложка, кнопки | M | редкое |
-| Учёт прослушивания музыки | media/player/media_player_listen_tracker.cpp:23 | – | не применимо | отдельного метода в схеме TDLib (tl/api.tl) нет; о прослушивании TDLib узнаёт из openMessageContent, который вызывается (telegram/td/loading.rs:392) | – | редкое |
+| Учёт прослушивания музыки | media/player/media_player_listen_tracker.cpp:23 | – | невозможно | нет в TDLib 1.8.61: в TDLib нет отчёта о прослушивании (ближайшее openMessageContent, api.tl:11978, без длительности); эталон: messages.reportMusicListen (media/player/media_player_listen_tracker.cpp:79) | – | редкое |
 
 ## Запись голосовых и кружков
 

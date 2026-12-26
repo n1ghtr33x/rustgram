@@ -92,7 +92,7 @@
 | Удалить все исключения | settings/sections/settings_notifications_type.cpp:739 | media/downloads.rs:348; media/downloads.rs:417 | есть | – | – | редкое |
 | Реакции: от кого уведомлять | settings/sections/settings_notifications_reactions.cpp:181 | settings/window/notifications.rs:158; chats/greet.rs:217 | есть | – | – | редкое |
 | Реакции: показывать отправителя и текст | settings/sections/settings_notifications_reactions.cpp:218 | — | нет | Выключатель show_preview в ReactionNotificationSettings | S | редкое |
-| Голоса в опросах: от кого уведомлять | settings/sections/settings_notifications_reactions.cpp:166 | — | не применимо | В reactionNotificationSettings TDLib 1.8.61 такого поля нет (api.tl:3054) | – | редкое |
+| Голоса в опросах: от кого уведомлять | settings/sections/settings_notifications_reactions.cpp:166 | — | невозможно | нет в TDLib 1.8.61: в TDLib нет такого поля: в reactionNotificationSettings только реакции на сообщения и истории (api.tl:3054); эталон: poll_votes_notify_from (api/api_reactions_notify_settings.cpp:133) | – | редкое |
 | События: «контакт теперь в Telegram» и закреплённые сообщения | settings/sections/settings_notifications.cpp:1247; settings/sections/settings_notifications.cpp:1264 | — | нет | Два выключателя (setOption disable_contact_registered_notifications и поле disable_pinned_message_notifications) | S | редкое |
 | Принимать звонки на этом устройстве | settings/sections/settings_notifications.cpp:1298 | settings/window/privacy.rs:646; people/looks.rs:133 | есть | Лежит в списке устройств, а не в уведомлениях | – | редкое |
 | Счётчик непрочитанного: учитывать чаты без звука, папки, считать сообщения | settings/sections/settings_notifications.cpp:1329; settings/sections/settings_notifications.cpp:1346 | — | нет | Три выключателя; сейчас всегда считаются чаты со звуком из основного списка (app/tray.rs:402) | S | повседневное |
@@ -123,7 +123,7 @@
 | Группы и каналы: кто может приглашать | settings/sections/settings_privacy_security.cpp:947; settings/settings_privacy_controllers.cpp:784 | settings/window/mod.rs:118 | есть | – | – | повседневное |
 | Исключения «всегда» и «никогда»: люди и группы, счётчик в строке | boxes/edit_privacy_box.cpp:805 | settings/account.rs:1387; settings/account.rs:1464; settings/window/mod.rs:180 | есть | – | – | повседневное |
 | Исключения по типам: пользователи Premium, боты и мини-приложения | boxes/edit_privacy_box.cpp:242; boxes/edit_privacy_box.cpp:359 | — | нет | Правила AllowPremiumUsers, AllowBots, RestrictBots в окне исключений | S | редкое |
-| Вариант «Близкие друзья» в правилах | boxes/edit_privacy_box.cpp:620 | — | не применимо | В TDLib 1.8.61 нет такого правила (api.tl:8104–8134). Сам список близких друзей в Rustgram есть: settings/account.rs:1408 | – | редкое |
+| Вариант «Близкие друзья» в правилах | boxes/edit_privacy_box.cpp:620 | — | невозможно | нет в TDLib 1.8.61: в TDLib нет такого правила: 11 видов UserPrivacySettingRule (api.tl:8104-8134), близких друзей нет; эталон: inputPrivacyValueAllowCloseFriends (api/api_user_privacy.cpp:98) | – | редкое |
 | Новые чаты от незнакомых сразу в архив | settings/sections/settings_privacy_security.cpp:988 | settings/window/privacy.rs:286; settings/window/privacy.rs:525 | есть | – | – | редкое |
 | Настройки архива: держать в архиве чаты со звуком и чаты из папок | settings/sections/settings_chat.cpp:969; settings/sections/settings_advanced.cpp:1955 | — | нет | Два выключателя; поля уже читаются (settings/window/privacy.rs:50), но меняется только одно | S | редкое |
 | Боты: очистить платёжные данные и адрес доставки | settings/sections/settings_privacy_security.cpp:1024 | — | нет | deleteSavedOrderInfo и deleteSavedCredentials с окном выбора (эталон :150–199) | S | редкое |
@@ -320,7 +320,7 @@
 | FAQ и «Возможности Telegram» | settings/sections/settings_main.cpp:593; settings/sections/settings_main.cpp:627 | — | нет | Две строки, открывающие страницу FAQ и канал с советами | S | редкое |
 | Задать вопрос поддержке | settings/sections/settings_main.cpp:635; settings/sections/settings_main.cpp:1227 | — | нет | Окно-предупреждение и чат с поддержкой (getSupportUser) | S | редкое |
 | Telegram Passport | passport/passport_panel.cpp:27; core/local_url_handlers.cpp:708 | — | нет | Вся подсистема: формы документов, сканы, шифрование паролем, отправка сервису | L | редкое |
-| Настройки ленты «Новости» | settings/sections/settings_news.cpp:197 | — | не применимо | В TDLib 1.8.61 нет API ленты новостей (поиск по api.tl пуст) | – | редкое |
+| Настройки ленты «Новости» | settings/sections/settings_news.cpp:197 | — | невозможно | нет в TDLib 1.8.61: в TDLib нет ленты новостей; эталон: feed.getSettings (api/api_news_settings.cpp:118) | – | редкое |
 
 ## Сомнения
 
