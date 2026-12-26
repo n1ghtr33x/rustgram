@@ -940,6 +940,11 @@ impl TextInput {
     }
 
     fn mouse_move(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if e.pressed_button != Some(MouseButton::Left) {
+            // The button was released where the window could not hear it.
+            self.press = None;
+            return cx.notify();
+        }
         let (offset, _) = self.offset_for_mouse(e.position);
         match &mut self.press {
             Some(Press::Select(clicks, origin)) => {
