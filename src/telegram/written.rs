@@ -82,6 +82,11 @@ impl Written {
         self.cut(0, self.text.trim_end())
     }
 
+    /// The part between two places, with its formatting
+    pub fn part(&self, range: &Range<usize>) -> Self {
+        self.cut(range.start, &self.text[range.clone()])
+    }
+
     /// Only the part `text`, which begins at `start`
     pub fn cut(&self, start: usize, text: &str) -> Self {
         let text = text.to_string();
@@ -182,6 +187,19 @@ pub fn add(entities: &mut Vec<Entity>, part: &Range<usize>, kind: Kind) {
     entities.push(Entity { range, kind });
 }
 
+/// Adds the formatting of a text that has been put in at `at`.
+pub fn insert(entities: &mut Vec<Entity>, at: usize, new: &[Entity]) {
+    for Entity { range, kind } in new {
+        let range = range.start + at..range.end + at;
+        // Two custom emoji side by side stay two.
+        if matches!(kind, Kind::Custom(_)) {
+            entities.push(Entity { range, kind: kind.clone() });
+        } else {
+            add(entities, &range, kind.clone());
+        }
+    }
+}
+
 /// Turns `**bold**`, `__italic__`, `` `code` ``, `~~strike~~` and `||spoiler||` into formatting.
 pub async fn markdown(text: &mut types::FormattedText, client: i32) {
     if let Ok(tdlib_rs::enums::FormattedText::FormattedText(parsed)) =
@@ -279,6 +297,24 @@ mod tests {
         ];
         let written = Written { text: text.clone(), entities };
         assert_eq!(Written::read(&written.write()), written);
+    }
+
+    #[test]
+    fn a_piece_is_taken_out_and_put_in_with_its_formatting() {
+        let text = "раз два три".to_string();
+        let at = |part: &str| text.find(part).unwrap();
+        let custom = |range: Range<usize>, id| Entity { range, kind: Kind::Custom(id) };
+        let written = Written {
+            text: text.clone(),
+            entities: vec![bold(at("аз")..at("три")), custom(at("три")..text.len(), 5)],
+        };
+        let piece = written.part(&(at("два")..text.len()));
+        assert_eq!(piece.text, "два три");
+        assert_eq!(piece.entities, [bold(0..7), custom(7..13, 5)]);
+        // Bold words join the bold ones they touch; emoji stay apart.
+        let mut entities = vec![bold(0..4), custom(4..10, 1)];
+        insert(&mut entities, 4, &piece.entities);
+        assert_eq!(entities, [custom(4..10, 1), bold(0..11), custom(11..17, 5)]);
     }
 
     #[test]
