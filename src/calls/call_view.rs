@@ -280,7 +280,8 @@ impl Rustgram {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(icon(name, c("windowFgActive"), scale)),
+                        // White is not seen on what is light by day.
+                        .child(icon(name, c(if color == "windowBgOver" { "windowBoldFg" } else { "windowFgActive" }), scale)),
                 )
                 .child(div().text_size(px(12.)).child(label))
         };

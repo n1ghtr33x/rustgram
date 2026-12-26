@@ -203,3 +203,8 @@ historyCallArrowMissedInFg: #d5645a;
 inputBorderFg: #4a4944;
 dialogsVerifiedIconBg: windowBgActive;
 dialogsVerifiedIconFg: #ffffff;
+
+// The field under a story
+groupCallMembersBg: historyComposeAreaBg;
+groupCallMembersFg: historyComposeAreaFg;
+groupCallMemberInactiveIcon: historyComposeIconFg;
