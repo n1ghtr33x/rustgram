@@ -854,7 +854,8 @@ impl Rustgram {
         crate::ui::begin_menus();
         // Whether what has the focus is still there is known when the frame
         // is drawn.
-        cx.defer_in(window, |this, window, cx| this.key_mend_focus(window, cx));
+        let seen = window.focused(cx);
+        cx.defer_in(window, move |this, window, cx| this.key_mend_focus(seen, window, cx));
         self.switcher_note_chat(cx);
         // A chat that is opened takes the choice of the arrows away, or the
         // keys would go on to mean a chat that was chosen long ago.
@@ -871,9 +872,12 @@ impl Rustgram {
     /// keys had come to loses the focus when it is drawn no more, and a text
     /// field that is hidden keeps it. GPUI then tells nothing in the window
     /// about the keys, not even Esc. So the focus goes to the open box, or
-    /// else to the window itself.
-    fn key_mend_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if window.focused(cx).is_some_and(|focus| focus.is_rendered(window)) {
+    /// else to the window itself. `seen` had the focus when the frame was
+    /// begun: a key may have moved the focus since, to something that the
+    /// next frame draws for the first time.
+    fn key_mend_focus(&mut self, seen: Option<FocusHandle>, window: &mut Window, cx: &mut Context<Self>) {
+        let now = window.focused(cx);
+        if now != seen || now.is_some_and(|focus| focus.is_rendered(window)) {
             return;
         }
         let boxed = self.dialog.is_some() && self.dialog_focus.is_rendered(window);
