@@ -1,7 +1,119 @@
-//! Keys for moving between chats and folders.
+//! Every key combination in one table, and what the keys of the window do.
 
-use crate::ui::Rustgram;
-use gpui::{Context, KeyDownEvent, Window};
+use crate::{kit::input, ui::Rustgram};
+use gpui::{Action, App, Context, Focusable, KeyBinding, KeyBindingContextPredicate, Window};
+
+/// What a key combination asks the window for.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Command {
+    Lock,
+    /// The chat after this one or before it.
+    Chat(isize),
+    /// The same by Ctrl+Tab, which the suggestions over the field take first.
+    Tab(isize),
+    /// Answers the message above, or else the one below.
+    Reply(bool),
+    Saved,
+    /// By its place in the list.
+    Folder(usize),
+    Search,
+}
+
+/// A command on its way from the keys to the window.
+#[derive(Clone, PartialEq, Debug, Action)]
+#[action(namespace = keys, no_json)]
+pub struct Key(pub Command);
+
+/// The keys of the window: they work wherever the focus is.
+const KEYS: &[(&str, Command)] = &[
+    ("ctrl-l", Command::Lock),
+    ("ctrl-tab", Command::Tab(1)),
+    ("ctrl-shift-tab", Command::Tab(-1)),
+    ("alt-down", Command::Chat(1)),
+    ("alt-up", Command::Chat(-1)),
+    ("ctrl-up", Command::Reply(true)),
+    ("ctrl-down", Command::Reply(false)),
+    ("ctrl-0", Command::Saved),
+    ("ctrl-1", Command::Folder(0)),
+    ("ctrl-2", Command::Folder(1)),
+    ("ctrl-3", Command::Folder(2)),
+    ("ctrl-4", Command::Folder(3)),
+    ("ctrl-5", Command::Folder(4)),
+    ("ctrl-6", Command::Folder(5)),
+    ("ctrl-7", Command::Folder(6)),
+    ("ctrl-8", Command::Folder(7)),
+    ("ctrl-9", Command::Folder(8)),
+    ("ctrl-f", Command::Search),
+];
+
+/// A row of the table: the keys, the place where they work, what they do.
+type Row = (&'static str, Option<&'static str>, Box<dyn Action>);
+
+/// Every key combination of the program. The keys are written as the English
+/// layout has them: a sign means the key in that place, whatever the layout.
+fn table() -> Vec<Row> {
+    fn row(keys: &'static str, context: Option<&'static str>, action: impl Action) -> Row {
+        (keys, context, Box::new(action))
+    }
+    let field = Some(input::CONTEXT);
+    let mut table: Vec<Row> = vec![
+        row("backspace", field, input::Backspace),
+        row("delete", field, input::Delete),
+        row("left", field, input::Left),
+        row("right", field, input::Right),
+        row("up", field, input::Up),
+        row("down", field, input::Down),
+        row("shift-left", field, input::SelectLeft),
+        row("shift-right", field, input::SelectRight),
+        row("ctrl-a", field, input::SelectAll),
+        row("ctrl-v", field, input::Paste),
+        row("ctrl-c", field, input::Copy),
+        // For text selected in messages when no field has the focus
+        row("ctrl-c", None, input::Copy),
+        row("ctrl-x", field, input::Cut),
+        row("ctrl-b", field, input::Bold),
+        row("ctrl-i", field, input::Italic),
+        row("ctrl-u", field, input::Underline),
+        row("ctrl-shift-x", field, input::Strike),
+        row("ctrl-shift-m", field, input::Code),
+        row("ctrl-shift-p", field, input::Spoiler),
+        row("ctrl-k", field, input::MakeLink),
+        row("ctrl-shift-n", field, input::Plain),
+        row("ctrl-shift-.", field, input::Quote),
+        row("ctrl-shift-k", field, input::CodeBlock),
+        row("home", field, input::Home),
+        row("end", field, input::End),
+        row("enter", field, input::Submit),
+        row("ctrl-enter", field, input::Send),
+        row("shift-enter", field, input::Newline),
+    ];
+    table.extend(KEYS.iter().map(|(keys, command)| row(keys, None, Key(*command))));
+    table
+}
+
+/// Binds the table, and again whenever the layout changes: what Windows calls
+/// a key with a sign depends on the layout, so GPUI looks its name up anew.
+pub fn bind(cx: &mut App) {
+    load(cx);
+    cx.on_keyboard_layout_change(|cx| {
+        cx.clear_key_bindings();
+        load(cx);
+    })
+    .detach();
+}
+
+fn load(cx: &mut App) {
+    let bindings: Vec<_> = table()
+        .into_iter()
+        .map(|(keys, context, action)| {
+            let context =
+                context.map(|context| KeyBindingContextPredicate::parse(context).unwrap().into());
+            // `true`: the keys are places on the English layout, not signs.
+            KeyBinding::load(keys, action, context, true, None, cx).unwrap()
+        })
+        .collect();
+    cx.bind_keys(bindings);
+}
 
 /// The neighbour in a list, which begins anew after its end
 fn beside(list: &[i64], now: Option<i64>, step: isize) -> Option<i64> {
@@ -14,51 +126,38 @@ fn beside(list: &[i64], now: Option<i64>, step: isize) -> Option<i64> {
 }
 
 impl Rustgram {
-    /// Returns whether the key was used.
-    pub fn chat_key(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let held = event.keystroke.modifiers;
-        if held.control
-            && !held.alt
-            && !held.shift
-            && event.keystroke.key == "l"
-            && self.layout.lock.is_some()
+    /// Returns whether the command was done. The keys of a refused one go on
+    /// to the listeners of the window, as before there was a table.
+    pub fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // The suggestions over the field take Tab first, whatever is held with it.
+        if matches!(command, Command::Tab(_))
+            && self.composer.focus_handle(cx).is_focused(window)
+            && self.take_hint(true, cx)
         {
-            self.ask_lock(cx);
             return true;
         }
-        let busy = self.dialog.is_some()
-            || self.settings.is_some()
-            || !self.photos.is_empty()
-            || !self.articles.is_empty()
-            || self.login.is_some();
-        let key = event.keystroke.key.as_str();
-        if busy || held.platform {
+        // Stories and the viewer take every key themselves.
+        let writing = self.story_reply.focus_handle(cx).is_focused(window);
+        if (self.story.is_some() && !writing) || self.viewer.is_some() {
             return false;
         }
-        if held.control && !held.alt && key == "tab" {
-            self.step_chat(if held.shift { -1 } else { 1 }, window, cx);
-        } else if held.alt && !held.control && !held.shift && matches!(key, "up" | "down") {
-            self.step_chat(if key == "up" { -1 } else { 1 }, window, cx);
-        } else if held.control && !held.alt && !held.shift && matches!(key, "up" | "down") {
-            self.step_reply(key == "up", window, cx);
-        } else if held.control && !held.alt && !held.shift && key == "0" {
-            self.open_peer(self.me, window, cx);
-        } else if held.control
-            && !held.alt
-            && !held.shift
-            && let Some(number @ 1..=9) = key.parse::<usize>().ok()
-        {
-            let Some(folder) = self.folders.get(number - 1) else { return false };
-            self.folder = folder.id;
-            self.forums.open = None;
-            cx.notify();
-        } else {
-            return false;
+        let covered = self.dialog.is_some() || self.settings.is_some() || !self.photos.is_empty();
+        let busy = covered || !self.articles.is_empty() || self.login.is_some();
+        match command {
+            Command::Lock if self.layout.lock.is_some() => self.ask_lock(cx),
+            Command::Lock => return false,
+            Command::Search if covered => return false,
+            Command::Search => self.open_finder(window, cx),
+            _ if busy => return false,
+            Command::Tab(step) | Command::Chat(step) => self.step_chat(step, window, cx),
+            Command::Reply(up) => self.step_reply(up, window, cx),
+            Command::Saved => self.open_peer(self.me, window, cx),
+            Command::Folder(at) => {
+                let Some(folder) = self.folders.get(at) else { return false };
+                self.folder = folder.id;
+                self.forums.open = None;
+                cx.notify();
+            }
         }
         true
     }
@@ -104,7 +203,9 @@ impl Rustgram {
 
 #[cfg(test)]
 mod tests {
-    use super::beside;
+    use super::{KEYS, beside, input, table};
+    use gpui::Keystroke;
+    use std::collections::HashSet;
 
     #[test]
     fn the_list_of_chats_has_no_end() {
@@ -114,5 +215,19 @@ mod tests {
         assert_eq!(beside(&[5, 6, 7], None, 1), Some(5));
         assert_eq!(beside(&[5, 6, 7], Some(9), -1), Some(5));
         assert_eq!(beside(&[], Some(5), 1), None);
+    }
+
+    #[test]
+    fn every_row_of_the_table_is_a_key_of_its_own() {
+        let mut seen = HashSet::new();
+        for (keys, context, _) in table() {
+            let keystroke = Keystroke::parse(keys).expect(keys);
+            assert!(seen.insert((context, keystroke)), "{keys} is in the table twice");
+        }
+        // A key of the window would take the same key away from the field.
+        for (keys, _) in KEYS {
+            let keystroke = Keystroke::parse(keys).unwrap();
+            assert!(!seen.contains(&(Some(input::CONTEXT), keystroke)), "{keys} is a key of the field");
+        }
     }
 }
