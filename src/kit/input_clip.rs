@@ -184,8 +184,7 @@ fn desktop_tags(mut data: &[u8]) -> Vec<Tag> {
         let bytes = if bytes == u32::MAX as usize { 0 } else { bytes };
         let (name, rest) = data.split_at_checked(bytes)?;
         *data = rest;
-        let name: Vec<u16> =
-            name.chunks_exact(2).map(|pair| u16::from_be_bytes([pair[0], pair[1]])).collect();
+        let name: Vec<u16> = name.as_chunks::<2>().0.iter().map(|pair| u16::from_be_bytes(*pair)).collect();
         Some((start, length, String::from_utf16_lossy(&name)))
     }
     // One more than is taken, so that too many are seen to be too many.
