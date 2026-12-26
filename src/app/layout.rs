@@ -39,6 +39,8 @@ pub struct Layout {
     pub no_sound: bool,
     pub no_preview: bool,
     pub theme: Theme,
+    /// English words and not Russian ones. Only `main` looks at it, at the launch.
+    pub english: bool,
     /// Size of the text in messages
     pub text: Option<u32>,
     /// Enter starts a new line
@@ -163,6 +165,7 @@ impl Layout {
                 }
                 ("chats_collapsed", value) => layout.collapsed = value == "true",
                 ("notifications", value) => layout.quiet = value == "off",
+                ("language", value) => layout.english = value == "en",
                 ("microphone", id) if !id.is_empty() => layout.microphone = Some(id.into()),
                 ("speaker", id) if !id.is_empty() => layout.speaker = Some(id.into()),
                 ("camera", id) if !id.is_empty() => layout.camera = Some(id.into()),
@@ -213,6 +216,7 @@ impl Layout {
             })
             .unwrap_or_default();
         let quiet = if self.quiet { "notifications = off\n" } else { "" };
+        let language = if self.english { "language = en\n" } else { "" };
         let device = |name, id: &Option<String>| {
             id.as_ref().map(|id| format!("{name} = {id}\n")).unwrap_or_default()
         };
@@ -237,7 +241,7 @@ impl Layout {
         let collapsed = self.collapsed;
         let back = self.backdrop.as_ref();
         let back = back.map(|back| format!("chat_background = {}\n", back.text())).unwrap_or_default();
-        format!("{width}chats_collapsed = {collapsed}\n{window}{quiet}{devices}{size}{theme}{back}{recent}{lock}{after}{flags}")
+        format!("{width}chats_collapsed = {collapsed}\n{window}{quiet}{language}{devices}{size}{theme}{back}{recent}{lock}{after}{flags}")
     }
 
     pub fn save(&self) {
@@ -499,6 +503,10 @@ mod tests {
         assert!(night.text().contains("theme = night\n") && !night.text().contains("night_theme"));
         assert_eq!(Layout::parse("night_theme = false\ntheme = day"), Layout::default());
         assert_eq!(Layout::parse("night_theme = true\ntheme = claude"), Layout::default());
+        let layout = Layout { english: true, ..Layout::default() };
+        assert_eq!(Layout::parse(&layout.text()), layout);
+        // Russian is the language until another one is named.
+        assert_eq!(Layout::parse("language = ru"), Layout::default());
         let mut layout = Layout::default();
         layout.flags().into_iter().for_each(|(_, on)| *on = true);
         assert_eq!(Layout::parse(&layout.text()), layout);

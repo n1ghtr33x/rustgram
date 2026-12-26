@@ -222,6 +222,8 @@ mod tests {
         let mut seen = HashSet::new();
         for (keys, context, _) in table() {
             let keystroke = Keystroke::parse(keys).expect(keys);
+            // `ctrl->` and `ctrl-shift-.` are one key, and only the second says so.
+            assert!(!"~!@#$%^&*()_+{}|:\"<>?".contains(keystroke.key.as_str()), "{keys}: write the key and shift");
             assert!(seen.insert((context, keystroke)), "{keys} is in the table twice");
         }
         // A key of the window would take the same key away from the field.

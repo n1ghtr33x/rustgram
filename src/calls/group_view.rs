@@ -5,8 +5,8 @@ use crate::{
     kit::emoji,
     calls::group_call::{Film, Group, Info, Member, begins},
     kit::icons::icon,
+    kit::lang::tn,
     calls::link_call::Step,
-    telegram::model::plural,
     kit::theme::c,
     ui::{Rustgram, avatar, menu_item, popup},
 };
@@ -24,7 +24,7 @@ const LIST: f32 = 300.;
 const WIDE: f32 = 760.;
 
 fn people(count: i32) -> String {
-    format!("{count} {}", plural(count, ["участник", "участника", "участников"]))
+    tn("lng_group_call_members", count.into(), &[])
 }
 
 /// What is written under a name, and in which colour

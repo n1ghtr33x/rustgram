@@ -456,7 +456,7 @@ impl Rustgram {
                 .rich()
         });
         let search = cx.new(|cx| {
-            TextInput::new("Поиск", cx)
+            TextInput::new(crate::kit::lang::t("lng_dlg_filter"), cx)
         });
         let caption = cx.new(|cx| {
             TextInput::new("Добавить подпись...", cx)

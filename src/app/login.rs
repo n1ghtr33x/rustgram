@@ -4,6 +4,7 @@ use crate::{
     app::entry::Want,
     kit::icons::icon,
     kit::input::TextInput,
+    kit::lang::{t, tf},
     kit::theme::c,
     ui::{Rustgram, active_button},
 };
@@ -212,7 +213,7 @@ impl Rustgram {
                         .line_height(px(22.))
                         .child(input.clone()),
                 )
-                .when(!hint.is_empty(), |el| el.child(note(format!("Подсказка: {hint}"))))
+                .when(!hint.is_empty(), |el| el.child(note(tf("lng_signin_hint", &[("password_hint", hint)]))))
                 .children(problem.clone().map(error))
                 .child(
                     active_button("password", "Продолжить")
@@ -224,7 +225,7 @@ impl Rustgram {
                         .id("forgot")
                         .cursor_pointer()
                         .text_color(c("windowActiveTextFg"))
-                        .child("Забыли пароль?")
+                        .child(t("lng_signin_recover"))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.forgot_password(true, email.clone(), window, cx)
                         }))

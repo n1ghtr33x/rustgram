@@ -5,6 +5,7 @@ use crate::{
     kit::anim,
     kit::emoji,
     kit::icons::icon,
+    kit::lang::t,
     telegram::model::{
         self, ALL, ARCHIVE, Chat, ChatKind, Folder, Message,
     },
@@ -189,7 +190,7 @@ impl Rustgram {
                             .line_height(px(15.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(c("sideBarTextFg"))
-                            .child("Настройки"),
+                            .child(t("lng_menu_settings")),
                     )
                     .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
             )
@@ -298,7 +299,7 @@ impl Rustgram {
                     .top(px(10.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c("dialogsNameFg"))
-                    .child("Архив"),
+                    .child(t("lng_archived_name")),
             )
             .child(
                 line()
@@ -496,7 +497,7 @@ impl Rustgram {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(c("dialogsNameFg"))
                         .child(icon("info_back", c("menuIconFg"), scale))
-                        .when(!narrow, |el| el.child("Архив"))
+                        .when(!narrow, |el| el.child(t("lng_archived_name")))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.folder = ALL;
                             this.forums.open = None;

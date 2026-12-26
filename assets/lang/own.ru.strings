@@ -1,0 +1,5 @@
+/*
+Words of Rustgram that Telegram Desktop does not have, in Russian.
+The same keys are in own.en.strings. They start with own_, so that they
+never meet a key of Telegram. New lines go anywhere: git joins them.
+*/

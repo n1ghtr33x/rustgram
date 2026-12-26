@@ -94,7 +94,13 @@ mod tests {
 
     #[test]
     fn every_icon_named_in_the_sources_exists() {
-        let exists = |name: &str, file: &str| assert!(bytes(name).is_some(), "{name} in {file}");
+        // All of them at once: a new family of icons can bring many at a time.
+        let mut missing = Vec::new();
+        let mut exists = |name: &str, file: &str| {
+            if bytes(name).is_none() {
+                missing.push(format!("{name} in {file}"));
+            }
+        };
         let families: Vec<&str> = ICONS.iter().map(|(name, _)| family(name)).collect();
         // This file names no icons, only the words to look for.
         let sources = crate::app::hidden::sources().into_iter().filter(|(file, _)| file != "icons.rs");
@@ -119,5 +125,6 @@ mod tests {
                 }
             }
         }
+        assert!(missing.is_empty(), "no such icons, or add what is not an icon to OTHER: {missing:?}");
     }
 }
