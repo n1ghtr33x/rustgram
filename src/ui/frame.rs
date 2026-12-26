@@ -3,6 +3,7 @@
 use super::*;
 use crate::{
     kit::anim,
+    app::keys::Key,
     media::attach::Source,
     kit::icons::icon,
     kit::input::Copy,
@@ -246,18 +247,6 @@ impl Render for Rustgram {
                     cx.stop_propagation();
                     return;
                 }
-                if this.chat_key(event, window, cx) {
-                    cx.stop_propagation();
-                    return;
-                }
-                let keystroke = &event.keystroke;
-                // The same key gives another letter in the Russian layout.
-                if keystroke.modifiers.control && matches!(keystroke.key.as_str(), "f" | "а") {
-                    if this.dialog.is_none() && this.settings.is_none() && this.photos.is_empty() {
-                        this.open_finder(window, cx);
-                    }
-                    return;
-                }
                 if event.keystroke.key != "escape" {
                     return;
                 }
@@ -318,6 +307,12 @@ impl Render for Rustgram {
                     cx.notify();
                 } else {
                     this.clear_search(cx);
+                }
+            }))
+            // The keys of `app/keys.rs` come here before the listener above.
+            .on_action(cx.listener(|this, key: &Key, window, cx| {
+                if !this.run(key.0, window, cx) {
+                    cx.propagate();
                 }
             }))
             .on_action(cx.listener(|this, _: &Copy, _, cx| {
