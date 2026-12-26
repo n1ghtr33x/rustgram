@@ -36,7 +36,15 @@ pub fn icon(name: &'static str, color: Hsla, scale: f32) -> Img {
 }
 
 fn render(name: &str, tint: [u8; 4], scale: f32) -> (Arc<RenderImage>, f32, f32) {
-    let base = decode(name).unwrap_or_else(|| panic!("missing icon {name}"));
+    let base = decode(name).unwrap_or_else(|| {
+        // The test below reads the names in the sources. A name that it cannot
+        // see leaves an empty place instead of ending the program.
+        if cfg!(debug_assertions) {
+            panic!("missing icon {name}");
+        }
+        log::error!("missing icon {name}");
+        RgbaImage::new(1, 1)
+    });
     let (w, h) = base.dimensions();
     let target = (
         (w as f32 * scale).round() as u32,
@@ -58,4 +66,58 @@ fn render(name: &str, tint: [u8; 4], scale: f32) -> (Arc<RenderImage>, f32, f32)
     }
     let frames: SmallVec<[Frame; 1]> = SmallVec::from_elem(Frame::new(out), 1);
     (Arc::new(RenderImage::new(frames)), w as f32, h as f32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Settings and events of mini apps that begin like the names of icons
+    const OTHER: [&str; 5] = [
+        "chat_background",
+        "chats_collapsed",
+        "chats_width",
+        "emoji_status_access_requested",
+        "emoji_status_failed",
+    ];
+    /// What is given the name of an icon among other things
+    const HELPERS: [&str; 5] = ["icon(", "menu_item(", "page_row(", "play_circle(", "top_button("];
+
+    /// Whether it is written like the name of an icon: `menu_boosts`
+    fn named(word: &str) -> bool {
+        word.contains('_') && word.bytes().all(|b| b == b'_' || b.is_ascii_lowercase() || b.is_ascii_digit())
+    }
+
+    fn family(name: &str) -> &str {
+        name.split('_').next().unwrap()
+    }
+
+    #[test]
+    fn every_icon_named_in_the_sources_exists() {
+        let exists = |name: &str, file: &str| assert!(bytes(name).is_some(), "{name} in {file}");
+        let families: Vec<&str> = ICONS.iter().map(|(name, _)| family(name)).collect();
+        // This file names no icons, only the words to look for.
+        let sources = crate::app::hidden::sources().into_iter().filter(|(file, _)| file != "icons.rs");
+        for (file, text) in sources {
+            for (at, call) in text.match_indices("icon(\"") {
+                let name = text[at + call.len()..].split('"').next().unwrap();
+                // `folder_icon` is given the name that Telegram has for a folder.
+                if !text[..at].ends_with("folder_") {
+                    exists(name, &file);
+                }
+            }
+            // The strings of a call up to its first bracket; the others are ids, labels and colours.
+            for call in HELPERS.iter().flat_map(|helper| text.split(helper).skip(1)) {
+                let given = call.split(')').next().unwrap();
+                given.split('"').skip(1).step_by(2).filter(|word| named(word)).for_each(|name| exists(name, &file));
+            }
+            // Most names pass through closures, tables and `match`, so every string
+            // that begins like the icons of some family has to be one of them.
+            for word in text.split('"').filter(|word| named(word) && !OTHER.contains(word)) {
+                if families.contains(&family(word)) {
+                    exists(word, &file);
+                }
+            }
+        }
+    }
 }
