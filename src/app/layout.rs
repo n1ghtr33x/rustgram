@@ -1,7 +1,10 @@
 //! What is remembered between launches: the place of the window and the width
 //! of the chat list, which can be dragged or collapsed to the photos.
 
-use crate::ui::{FOLDERS, Rustgram};
+use crate::{
+    kit::theme::Theme,
+    ui::{FOLDERS, Rustgram},
+};
 use gpui::{
     App, Bounds, Context, CursorStyle, Div, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, PlatformDisplay,
     Stateful, Window, WindowBounds, WindowOptions, div, point, prelude::*, px, size,
@@ -35,8 +38,7 @@ pub struct Layout {
     /// Notifications without a sound, and without the text
     pub no_sound: bool,
     pub no_preview: bool,
-    /// Telegram's blue night theme
-    pub night: bool,
+    pub theme: Theme,
     /// Size of the text in messages
     pub text: Option<u32>,
     /// Enter starts a new line
@@ -117,17 +119,16 @@ impl Layout {
     /// Tells the parts that draw and listen what the user has chosen.
     pub fn apply(&self) {
         crate::messages::rich::set_size(self.text_size());
-        crate::kit::theme::USE_BLUE.store(self.night, Ordering::Relaxed);
+        crate::kit::theme::set(self.theme);
         crate::kit::input::CTRL_ENTER.store(self.ctrl_enter, Ordering::Relaxed);
         crate::kit::anim::STILL.store(self.still, Ordering::Relaxed);
     }
 
     /// The settings that are only written down when they are on
-    fn flags(&mut self) -> [(&'static str, &mut bool); 14] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 13] {
         [
             ("notification_sound_off", &mut self.no_sound),
             ("notification_text_off", &mut self.no_preview),
-            ("night_theme", &mut self.night),
             ("send_with_ctrl_enter", &mut self.ctrl_enter),
             ("double_click_reacts", &mut self.quick),
             ("animations_off", &mut self.still),
@@ -185,6 +186,12 @@ impl Layout {
                     let size = value.parse().ok();
                     layout.text = size.filter(|size| crate::settings::window::SIZES.contains(size));
                 }
+                ("theme", name) => {
+                    let theme = Theme::ALL.into_iter().find(|theme| theme.name() == name);
+                    layout.theme = theme.unwrap_or(layout.theme);
+                }
+                // How the night theme was written before there was `theme`
+                ("night_theme", "true") => layout.theme = Theme::Night,
                 (name, value) => {
                     for (flag, on) in layout.flags() {
                         if flag == name {
@@ -213,6 +220,7 @@ impl Layout {
             + &device("speaker", &self.speaker)
             + &device("camera", &self.camera);
         let size = self.text.map(|size| format!("text_size = {size}\n")).unwrap_or_default();
+        let theme = format!("theme = {}\n", self.theme.name());
         let mut copy = self.clone();
         let flags: String = copy
             .flags()
@@ -229,7 +237,7 @@ impl Layout {
         let collapsed = self.collapsed;
         let back = self.backdrop.as_ref();
         let back = back.map(|back| format!("chat_background = {}\n", back.text())).unwrap_or_default();
-        format!("{width}chats_collapsed = {collapsed}\n{window}{quiet}{devices}{size}{back}{recent}{lock}{after}{flags}")
+        format!("{width}chats_collapsed = {collapsed}\n{window}{quiet}{devices}{size}{theme}{back}{recent}{lock}{after}{flags}")
     }
 
     pub fn save(&self) {
@@ -478,8 +486,19 @@ mod tests {
         let microphone = Some("{0.0.1.00000000}.{e2ab-9}".to_string());
         let layout = Layout { speaker: microphone.clone(), microphone, ..Layout::default() };
         assert_eq!(Layout::parse(&layout.text()), layout);
-        let layout = Layout { text: Some(16), night: true, no_films: true, ..Layout::default() };
+        let layout = Layout { text: Some(16), no_films: true, ..Layout::default() };
         assert_eq!(Layout::parse(&layout.text()), layout);
+        for theme in Theme::ALL {
+            let layout = Layout { theme, ..Layout::default() };
+            assert_eq!(Layout::parse(&layout.text()), layout);
+        }
+        // The old key is still read and never written.
+        let night = Layout { theme: Theme::Night, ..Layout::default() };
+        assert_eq!(Layout::parse("night_theme = true"), night);
+        assert_eq!(Layout::parse("theme = night"), night);
+        assert!(night.text().contains("theme = night\n") && !night.text().contains("night_theme"));
+        assert_eq!(Layout::parse("night_theme = false\ntheme = day"), Layout::default());
+        assert_eq!(Layout::parse("night_theme = true\ntheme = claude"), Layout::default());
         let mut layout = Layout::default();
         layout.flags().into_iter().for_each(|(_, on)| *on = true);
         assert_eq!(Layout::parse(&layout.text()), layout);

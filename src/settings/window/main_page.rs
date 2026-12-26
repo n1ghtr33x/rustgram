@@ -7,7 +7,7 @@ use crate::{
     kit::icons::icon,
     app::layout::is_single,
     telegram::model::{self, plural},
-    kit::theme::c,
+    kit::theme::{Theme, c},
     ui::{Rustgram, avatar},
 };
 use gpui::{
@@ -262,10 +262,10 @@ impl Rustgram {
                 .line_height(px(crate::messages::rich::line_height()))
                 .child("Так будут выглядеть сообщения"),
         );
-        let theme = |id: &'static str, label, night: bool| {
-            choice(id, label, layout.night == night)
+        let theme = |id: &'static str, label, to: Theme| {
+            choice(id, label, layout.theme == to)
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.change_layout(|layout| layout.night = night, cx)
+                    this.change_layout(|layout| layout.theme = to, cx)
                 }))
                 .into_any_element()
         };
@@ -289,8 +289,8 @@ impl Rustgram {
         };
         vec![
             head("Тема").into_any_element(),
-            theme("theme-claude", "Тёплая, как у Claude", false),
-            theme("theme-night", "Синяя ночная, как в Telegram", true),
+            theme("theme-claude", "Тёплая, как у Claude", Theme::Claude),
+            theme("theme-night", "Синяя ночная, как в Telegram", Theme::Night),
             gap().into_any_element(),
             head("Фон чатов").into_any_element(),
             backdrop.into_any_element(),
