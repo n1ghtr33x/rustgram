@@ -19,6 +19,12 @@
 см. `LICENSE` и `LEGAL-tdesktop.txt`), поэтому проект распространяется под GPLv3.
 Готовая TDLib 1.8.61 в `vendor/tdlib` взята из релиза tdlib-rs 1.4.0.
 
+Строки интерфейса берутся по ключам Telegram Desktop (`src/kit/lang.rs`). Английские лежат в `assets/lang/en.strings`:
+это файл `Telegram/Resources/langs/lang.strings` из Telegram Desktop 7.5.4 (коммит `ee5819b`), лицензия та же, GPLv3 с исключением для OpenSSL.
+Русские лежат в `assets/lang/ru.strings`: это официальный русский пакет Telegram Desktop с translations.telegram.org, выгруженный 26.12.2026.
+Строки, которых в Telegram Desktop нет, записаны в `own.ru.strings` и `own.en.strings` рядом. Язык задаёт строка `language = en` в `layout.txt`,
+без неё он русский; новый язык действует после перезапуска. На ключи пока переведены только первые строки, остальные остаются русскими при любом языке.
+
 Цвета в духе приложения Claude лежат в `assets/themes/claude.tdesktop-theme` поверх ночной темы
 Telegram Desktop. Синяя ночная тема включается в настройках чатов.
 
