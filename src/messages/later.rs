@@ -112,7 +112,7 @@ pub fn small(id: impl Into<gpui::ElementId>, label: &'static str, color: &str) -
 
 impl Rustgram {
     /// Sends what is in the composer, or in the box with photos, in some way.
-    fn send_as(&mut self, how: How, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn send_as(&mut self, how: How, window: &mut Window, cx: &mut Context<Self>) {
         self.send_menu = None;
         // Pictures and what is edited go without an effect.
         let effect = if self.photos.is_empty() { self.effects.chosen } else { 0 };
@@ -176,7 +176,7 @@ impl Rustgram {
         ))
     }
 
-    fn ask_when(
+    pub fn ask_when(
         &mut self,
         chat: i64,
         message: Option<i64>,
