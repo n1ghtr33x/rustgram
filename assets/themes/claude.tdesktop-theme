@@ -242,3 +242,10 @@ msgOutBgSelected: #d9775766;
 historyLinkInFgSelected: #e8a089;
 sliderBgActive: #c6613f;
 boxSearchBg: #30302e;
+// The cover of the first page of the way in
+introCoverTopBg: #a04e33;
+introCoverBottomBg: #c6613f;
+introCoverIconsFg: #d97757;
+introCoverPlaneTrace: #d9775769;
+introCoverPlaneInner: #e8ddd2;
+introCoverPlaneOuter: #cdbfb0;

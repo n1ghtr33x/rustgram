@@ -538,7 +538,7 @@ impl Rustgram {
                 return is_open(self, u.chat_id);
             }
             Update::ServiceNotification(u) => self.on_service(u, cx),
-            Update::EmojiChatThemes(u) => self.on_looks(u.chat_themes),
+            Update::EmojiChatThemes(u) => self.on_looks(u.chat_themes, cx),
             Update::ChatTheme(u) => self.on_chat_look(u.chat_id, u.theme.as_ref(), cx),
             Update::ChatBackground(u) => self.on_wall(u.chat_id, u.background.as_ref(), cx),
             Update::FreezeState(u) => self.on_freeze(u, cx),

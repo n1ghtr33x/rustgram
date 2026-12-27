@@ -184,7 +184,7 @@ impl Rustgram {
         self.group = None;
         self.rooms.clear();
         self.drawer = false;
-        self.dialog = None;
+        self.drop_boxes();
         self.settings = None;
         self.files = Rc::default();
         self.panel.clear_stickers();

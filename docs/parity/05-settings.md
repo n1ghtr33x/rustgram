@@ -52,10 +52,10 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Стартовый экран с кнопкой начала | intro/intro_start.cpp:25 | — | нет | Rustgram сразу показывает QR-код (app/login.rs:151); нет экрана-приветствия | S | вид |
+| Стартовый экран с кнопкой начала | intro/intro_start.cpp:25 | app/login.rs:283-316, 412-426, 511-513, 614, 684; Enter и пробел: ui/frame.rs:532-541 | есть | – | – | вид |
 | Вход по QR-коду | intro/intro_qr.cpp:239 | app/login.rs:151; app/login.rs:59 | есть | – | – | повседневное |
-| Вход по номеру телефона | intro/intro_phone.cpp:91 | app/entry.rs:148; app/login.rs:167 | частично | Одно текстовое поле: нет выбора страны, кода страны отдельным полем и автоформата номера (эталон :64–65) | M | повседневное |
-| Ввод кода входа | intro/intro_code.cpp:100 | app/entry.rs:79; app/entry.rs:171 | частично | Нет ячеек под цифры и автоотправки (intro/intro_code_input.cpp), таймера «позвоним через…» (:124–144), кнопки Fragment (:425), есть только текст | S | повседневное |
+| Вход по номеру телефона | intro/intro_phone.cpp:91 | app/entry.rs:266; app/login.rs:452-486 | частично | Шаг разложен по intro.style, но поле одно: нет выбора страны, кода страны отдельным полем и автоформата номера (эталон :64–65) | M | повседневное |
+| Ввод кода входа | intro/intro_code.cpp:100 | app/entry.rs:41-134, 196-232; app/login.rs:322-404 | частично | Ячейки под цифры, вставка и автоотправка есть; нет таймера «позвоним через…» (:124–144) и кнопки Fragment (:425), есть только текст | S | повседневное |
 | Привязка почты и код из письма при входе | intro/intro_email.cpp:45 | app/entry.rs:84; app/entry.rs:153 | есть | – | – | редкое |
 | Облачный пароль при входе с подсказкой | intro/intro_password_check.cpp:60 | app/login.rs:202; telegram/td/signing.rs:66 | есть | – | – | повседневное |
 | Восстановление пароля по почте при входе | intro/intro_password_check.cpp:79 | settings/account.rs:632; settings/account.rs:475 | есть | – | – | редкое |
@@ -64,7 +64,7 @@
 | Регистрация нового аккаунта | intro/intro_signup.cpp:57 | — | нет | На шаге WaitRegistration показан отказ «создайте аккаунт на телефоне» (app/entry.rs:93); нужны имя, фамилия, фото, registerUser | M | редкое |
 | Условия использования: принять или отклонить | intro/intro_widget.cpp:662 | chats/greet.rs:203; kit/boxes.rs:947 | частично | Есть окно с кнопкой «Принять» при обновлении условий; нет отказа с удалением аккаунта и показа условий при регистрации (:517) | S | редкое |
 | Окно «номер заблокирован» со ссылкой на помощь | boxes/phone_banned_box.cpp:61 | settings/account.rs:321 | частично | Только строка ошибки; нет кнопки письма в поддержку | S | редкое |
-| Настройки с экрана входа: язык, масштаб, тема, прокси | settings/settings_intro.cpp:253; intro/intro_widget.cpp:89 | app/login.rs:247 | частично | До входа доступен только прокси | M | редкое |
+| Настройки с экрана входа: язык, масштаб, тема, прокси | settings/settings_intro.cpp:253; intro/intro_widget.cpp:89 | app/login.rs:652-659 | частично | До входа доступен только прокси: его кнопка стоит на месте кнопки настроек | M | редкое |
 | Несколько аккаунтов: добавить и переключить | settings/sections/settings_information.cpp:1266; main/main_domain.h:39 | app/accounts.rs:337; app/accounts.rs:533 | есть | Лимит другой: 5 против 3 (6 с Premium) в эталоне | – | повседневное |
 | Счётчик непрочитанного у других аккаунтов | settings/sections/settings_information.cpp:1576 | app/accounts.rs:561 | есть | – | – | повседневное |
 | Порядок аккаунтов перетаскиванием | settings/sections/settings_information.cpp:1111 | — | нет | Перетаскивание и запись порядка в accounts.txt | M | редкое |
@@ -186,12 +186,12 @@
 | Редактор тем: палитра, поиск ключей, импорт и экспорт | settings/sections/settings_chat.cpp:1182; window/themes/window_theme_editor.cpp:755 | — | нет | Весь редактор и окно создания темы (window/themes/window_theme_editor_box.cpp:716) | L | редкое |
 | Публикация темы: название, ссылка, фон | window/themes/window_theme_editor_box.cpp:840 | — | нет | Сохранение темы в облако и ссылка t.me/addtheme | L | редкое |
 | Ссылки на темы t.me/addtheme | core/local_url_handlers.cpp:1886 | — | нет | Такая ссылка попадает в «пока не поддерживаются» (telegram/deep.rs:100) | M | редкое |
-| Темы отдельных чатов | ui/chat/choose_theme_controller.cpp:245 | chats/wall.rs:314; chats/wall.rs:349 | частично | Символы подарка на узоре темы подарка не рисуются (ui/chat/chat_theme.cpp:125-207); с настоящим клиентом не проверялось, только в примере | S | вид |
-| Фон чатов из галереи Telegram | settings/sections/settings_chat.cpp:830; boxes/background_box.cpp:162 | settings/window/wallpapers.rs:177; settings/window/wallpapers.rs:480; выбор темы плиткой возвращает фон темы (settings/window/themes.rs:151); с настоящим клиентом не проверялось, только в примере | есть | – | – | вид |
-| Свой фон из файла | settings/sections/settings_chat.cpp:838; boxes/background_box.cpp:175 | settings/window/wallpapers.rs:226; settings/window/wallpapers.rs:315; с настоящим клиентом не проверялось, только в примере | есть | – | – | вид |
-| Предпросмотр фона: размытие, затемнение, образцы сообщений | boxes/background_preview_box.cpp:344; boxes/background_preview_box.cpp:546 | settings/window/wallpapers.rs:573; settings/window/wallpapers.rs:697 | частично | Нет кнопки, которая показывает окно в другом виде, светлом или тёмном (background_preview_box.cpp:502-507), выбора «для меня и собеседника» у обоев чата (740-812; ставятся только для себя) и круга загрузки (913); «Поделиться» относится к ссылкам t.me/bg | S | вид |
-| Замостить фон | settings/sections/settings_chat.cpp:1518 | settings/window/wallpapers.rs:393; kit/backdrop.rs:426 | есть | – | – | вид |
-| Убрать или сбросить фон | boxes/background_box.cpp:185; boxes/background_box.cpp:305 | chats/wall.rs:339; settings/window/wallpapers.rs:363 | есть | – | – | вид |
+| Темы отдельных чатов | ui/chat/choose_theme_controller.cpp:245 | chats/wall.rs:318; chats/wall.rs:353 | частично | Символы подарка на узоре темы подарка не рисуются (ui/chat/chat_theme.cpp:125-207); с настоящим клиентом не проверялось, только в примере | S | вид |
+| Фон чатов из галереи Telegram | settings/sections/settings_chat.cpp:830; boxes/background_box.cpp:162 | settings/window/wallpapers.rs:180; settings/window/wallpapers.rs:477; выбор темы плиткой возвращает фон темы (settings/window/themes.rs:151); с настоящим клиентом не проверялось, только в примере | есть | – | – | вид |
+| Свой фон из файла | settings/sections/settings_chat.cpp:838; boxes/background_box.cpp:175 | settings/window/wallpapers.rs:229; settings/window/wallpapers.rs:315; копия лежит в подпапке wallpapers рядом с настройками, лишние копии убираются при запуске только там (kit/backdrop.rs:242, 1039); с настоящим клиентом не проверялось, только в примере | есть | – | – | вид |
+| Предпросмотр фона: размытие, затемнение, образцы сообщений | boxes/background_preview_box.cpp:344; boxes/background_preview_box.cpp:546 | settings/window/wallpapers.rs:570; settings/window/wallpapers.rs:694 | частично | Нет кнопки, которая показывает окно в другом виде, светлом или тёмном (background_preview_box.cpp:502-507), выбора «для меня и собеседника» у обоев чата (740-812; ставятся только для себя) и круга загрузки (913); «Поделиться» относится к ссылкам t.me/bg | S | вид |
+| Замостить фон | settings/sections/settings_chat.cpp:1518 | settings/window/wallpapers.rs:390; kit/backdrop.rs:444 | есть | – | – | вид |
+| Убрать или сбросить фон | boxes/background_box.cpp:185; boxes/background_box.cpp:305 | chats/wall.rs:343; settings/window/wallpapers.rs:360 | есть | – | – | вид |
 | Ссылки на обои t.me/bg и «поделиться» | boxes/background_preview_box.cpp:499; boxes/background_preview_box.cpp:1156 | — | нет | searchBackground по ссылке и копирование ссылки | M | редкое |
 
 ## 8. Настройки чатов: сообщения и управление

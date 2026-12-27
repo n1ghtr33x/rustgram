@@ -183,12 +183,12 @@ impl Rustgram {
                             .child(icon("menu_calls_receive", c("windowActiveTextFg"), scale))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
-                                this.close_dialog(window, cx);
+                                this.close_boxes(window, cx);
                                 this.open_call(user, cx);
                             })),
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.close_dialog(window, cx);
+                        this.close_boxes(window, cx);
                         this.open_far(id, window, cx);
                     }))
             })

@@ -442,7 +442,7 @@ impl Rustgram {
                         )
                         .child(div().flex_none().text_size(px(18.)).child(emoji::text(word)))
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.close_dialog(window, cx);
+                            this.close_boxes(window, cx);
                             this.open_profile(id, cx);
                         }))
                         .into_any_element(),

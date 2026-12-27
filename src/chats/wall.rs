@@ -210,12 +210,16 @@ fn turned((chat, last, count, turn): (i64, i64, usize, u32), id: i64, newest: i6
 }
 
 impl Rustgram {
-    pub fn on_looks(&mut self, themes: Vec<types::EmojiChatTheme>) {
+    pub fn on_looks(&mut self, themes: Vec<types::EmojiChatTheme>, cx: &mut Context<Self>) {
         self.looks.retain(Look::of_gift);
         let read = |theme: types::EmojiChatTheme| {
             Look::read(theme.name, &theme.light_settings, &theme.dark_settings)
         };
         self.looks.extend(themes.into_iter().map(read));
+        // A chat that was opened before Telegram told the themes has asked for no pattern yet.
+        if let Some(chat) = self.selected {
+            self.want_wall(chat, cx);
+        }
     }
 
     pub fn on_chat_look(&mut self, chat: i64, theme: Option<&ChatTheme>, cx: &mut Context<Self>) {

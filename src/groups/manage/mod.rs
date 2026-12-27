@@ -342,10 +342,10 @@ fn line(input: &Entity<TextInput>) -> Div {
 
 impl Rustgram {
     pub fn manage(&mut self) -> Option<&mut Manage> {
-        match &mut self.dialog {
-            Some(Dialog::Manage(manage)) => Some(manage),
+        self.open_box(|dialog| match dialog {
+            Dialog::Manage(manage) => Some(manage),
             _ => None,
-        }
+        })
     }
 
     fn is_channel(&self, chat: i64) -> bool {
@@ -683,7 +683,7 @@ impl Rustgram {
                         if open {
                             match next {
                                 Some(page) => this.ask_manage(id, page, window, cx),
-                                None => this.close_dialog(window, cx),
+                                None => this.close_box(|dialog| matches!(dialog, Dialog::Manage(_)), window, cx),
                             }
                         }
                         if chat != 0 && id != chat && this.selected == Some(chat) {
@@ -840,7 +840,7 @@ impl Rustgram {
                 let member = |id| (id, Status::Member(Default::default()));
                 known.statuses.extend(people.into_iter().map(member));
             }
-            self.close_dialog(window, cx);
+            self.close_boxes(window, cx);
             return self.open(id, window, cx);
         };
         if let Some(manage) = self.manage() {
@@ -870,7 +870,7 @@ impl Rustgram {
             let _ = this.update_in(cx, |this, window, cx| match result {
                 Ok((id, failed)) => {
                     if this.manage().is_some_and(|manage| manage.number == number) {
-                        this.close_dialog(window, cx);
+                        this.close_boxes(window, cx);
                         this.open(id, window, cx);
                     }
                     this.tell_failed(&failed, cx);
