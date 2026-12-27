@@ -223,37 +223,33 @@ impl Render for Rustgram {
             })
         }));
         // toast.cpp: in the middle of the window, where it only fades in and
-        // out. It times itself, so what a ghost keeps of it is not drawn.
-        let notice = draw!(self.notice, notice, {
-            self.notice.as_ref().filter(|_| anim::shield().is_none()).map(|(text, number)| {
-                // defaultMultilineToast
-                let toast = div()
-                    .min_w(px(160.))
-                    .max_w(px(360.))
-                    .px(px(19.))
-                    .pt(px(13.))
-                    .pb(px(12.))
-                    .rounded(px(8.))
-                    .bg(c("toastBg"))
-                    .text_color(c("toastFg"))
-                    .child(text.clone());
-                let line = div().absolute().inset_0().top(px(TITLE)).flex().items_center().justify_center();
-                // durationFadeIn, the rest of kDefaultDuration, durationFadeOut
-                let steps = vec![
-                    Animation::new(anim::span(200)),
-                    Animation::new(Duration::from_millis(1300)).with_steps(1),
-                    Animation::new(anim::span(1000)),
-                ];
-                let shown = line.child(toast).with_animations(("notice-in", *number), steps, |el, step, t| {
-                    el.opacity(match step {
-                        0 => t,
-                        1 => 1.,
-                        _ => 1. - t,
-                    })
-                });
-                // Above the menus and the date that floats over the messages
-                deferred(shown).with_priority(3)
-            })
+        // out. It times itself and stays behind unseen.
+        let notice = self.notice.as_ref().map(|(text, number)| {
+            // defaultMultilineToast
+            let toast = div()
+                .min_w(px(160.))
+                .max_w(px(360.))
+                .px(px(19.))
+                .pt(px(13.))
+                .pb(px(12.))
+                .rounded(px(8.))
+                .bg(c("toastBg"))
+                .text_color(c("toastFg"))
+                .child(text.clone());
+            let line = div().absolute().inset_0().top(px(TITLE)).flex().items_center().justify_center();
+            // durationFadeIn, what is left of kDefaultDuration after it, durationFadeOut
+            let (come, go) = (anim::span(200), anim::span(1000));
+            let stay = Duration::from_millis(1500).saturating_sub(come).max(Duration::from_millis(1));
+            let steps = vec![Animation::new(come), Animation::new(stay).with_steps(1), Animation::new(go)];
+            let shown = line.child(toast).with_animations(("notice-in", *number), steps, |el, step, t| {
+                el.opacity(match step {
+                    0 => t,
+                    1 => 1.,
+                    _ => 1. - t,
+                })
+            });
+            // Above the menus and the date that floats over the messages
+            deferred(shown).with_priority(3)
         });
         let frame = div()
             .track_focus(&self.root_focus)

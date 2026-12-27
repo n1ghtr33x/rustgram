@@ -447,7 +447,7 @@ impl Rustgram {
                     .w(px(364.)) // boxWideWidth
                     .rounded(px(8.)) // boxRadius
                     .bg(c("boxBg"))
-                    .shadow_lg()
+                    .shadow(crate::kit::shadow::layer())
                     .child(
                         div()
                             .h(px(48.)) // boxTitleHeight

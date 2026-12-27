@@ -206,7 +206,7 @@ impl Rustgram {
         };
         div()
             .child(
-                div().id("asks").mx(px(-24.)).max_h(px(330.)).overflow_y_scroll().children(rows),
+                crate::kit::scroll::scrolled("asks-scroll", div().id("asks").mx(px(-24.)).max_h(px(330.)).overflow_y_scroll().children(rows), |bar| bar.solid().edges()),
             )
             .when(asking.len() > 1, |el| {
                 el.child(

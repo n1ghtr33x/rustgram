@@ -711,12 +711,35 @@ fn reach(from: (f32, f32), angle: f32, half: (f32, f32), corner: f32) -> f32 {
     -along + inside.max(0.).sqrt()
 }
 
-/// The line under the tabs of one strip: the tab it is under, and where it is
+/// The line under the tabs of one strip: the tab it is under, how far it is
+/// from that tab and how much wider, and where it was drawn last
 struct TabLine {
     tab: u64,
     left: Run,
-    width: Run,
+    wider: Run,
+    shown: (f32, f32),
     drawn: Instant,
+}
+
+impl TabLine {
+    /// Where the line is, as its left edge and its width, when the chosen
+    /// `tab` lies at `own`, and whether it is still on its way. It is led
+    /// from its tab and not from the window: a strip that moves as a whole
+    /// takes the line along.
+    fn step(&mut self, tab: u64, own: (f32, f32), now: Instant) -> ((f32, f32), bool) {
+        if self.tab != tab {
+            // A strip that comes back after a while has its line in place.
+            let lately = now.duration_since(self.drawn) < Duration::from_millis(300);
+            let from = if lately { (self.shown.0 - own.0, self.shown.1 - own.1) } else { (0., 0.) };
+            self.left = Run { from: from.0, to: 0., start: Some(now) };
+            self.wider = Run { from: from.1, to: 0., start: Some(now) };
+            self.tab = tab;
+        }
+        let (left, a) = self.left.step(0., SLIDE_WRAP_DURATION, now);
+        let (wider, b) = self.wider.step(0., SLIDE_WRAP_DURATION, now);
+        (self.shown, self.drawn) = ((own.0 + left, own.1 + wider), now);
+        (self.shown, a || b)
+    }
 }
 
 thread_local! {
@@ -736,22 +759,12 @@ pub fn tab_line(strip: &'static str, tab: u64, chosen: bool, color: &'static str
                 return;
             }
             let now = Instant::now();
-            let to = (bounds.left().as_f32(), bounds.size.width.as_f32());
-            let (left, width, moving) = TAB_LINES.with_borrow_mut(|lines| {
+            let own = (bounds.left().as_f32(), bounds.size.width.as_f32());
+            let ((left, width), moving) = TAB_LINES.with_borrow_mut(|lines| {
                 let line = lines.entry(strip).or_insert_with(|| {
-                    TabLine { tab, left: Run::at(to.0), width: Run::at(to.1), drawn: now }
+                    TabLine { tab, left: Run::at(0.), wider: Run::at(0.), shown: own, drawn: now }
                 });
-                // Only another tab makes it slide. When its own tab has moved
-                // with the strip, or the strip is back after a while, it is
-                // where its tab is.
-                let lately = now.duration_since(line.drawn) < Duration::from_millis(300);
-                if (line.tab == tab || !lately) && (line.left.to, line.width.to) != to {
-                    (line.left, line.width) = (Run::at(to.0), Run::at(to.1));
-                }
-                (line.tab, line.drawn) = (tab, now);
-                let (left, a) = line.left.step(to.0, SLIDE_WRAP_DURATION, now);
-                let (width, b) = line.width.step(to.1, SLIDE_WRAP_DURATION, now);
-                (left, width, a || b)
+                line.step(tab, own, now)
             });
             let line = Bounds::new(point(px(left), bounds.top()), size(px(width), bounds.size.height));
             // barRadius
@@ -928,6 +941,24 @@ mod tests {
         let (quarter, _) = run.step(0., 120, later(120));
         assert!((from - 0.5).abs() < 0.01 && (quarter - 0.25).abs() < 0.01);
         assert_eq!(run.step(0., 120, later(400)), (0., false));
+    }
+
+    #[test]
+    fn the_line_under_the_tabs_slides_with_its_strip() {
+        let start = Instant::now();
+        let later = |ms| start + Duration::from_millis(ms);
+        let mut line = TabLine { tab: 1, left: Run::at(0.), wider: Run::at(0.), shown: (10., 40.), drawn: start };
+        assert_eq!(line.step(1, (10., 40.), later(10)), ((10., 40.), false));
+        // Another tab is chosen while the whole strip has moved by 30: the
+        // line starts where it was seen and is half of the way after 75 ms.
+        assert_eq!(line.step(2, (130., 60.), later(20)), ((10., 40.), true));
+        let ((left, width), moving) = line.step(2, (100., 60.), later(95));
+        assert!(moving && (left - 40.).abs() < 0.5 && (width - 50.).abs() < 0.5, "{left} {width}");
+        assert_eq!(line.step(2, (100., 60.), later(400)), ((100., 60.), false));
+        // Its tab moves: it goes along at once.
+        assert_eq!(line.step(2, (70., 60.), later(410)), ((70., 60.), false));
+        // The strip is back after a while with another tab: no slide.
+        assert_eq!(line.step(3, (200., 30.), later(2000)).0, (200., 30.));
     }
 
     #[test]

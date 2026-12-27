@@ -240,6 +240,11 @@ impl Rustgram {
         block.h(px(160.)).text_color(c("windowSubTextFg")).child(words).children(link)
     }
 
+    /// The made-up chats are on their way, for the scene `--loading`.
+    pub fn chats_demo_loading(&mut self) {
+        self.chat_list.asking.insert(self.folder);
+    }
+
     /// Rows of grey shapes while the first chats are on their way.
     pub fn chats_skeleton(&self, narrow: bool) -> Option<Div> {
         if !self.chat_list.asking.contains(&self.folder) {

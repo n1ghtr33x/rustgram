@@ -532,7 +532,7 @@ impl Rustgram {
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .hover(|s| s.bg(c("windowBgOver")))
+                                // dialogsMenuToggle: nothing but its ripple answers the pointer.
                                 .child(anim::ripple_of("ripple", anim::Shape::Circle(20.), "windowBgOver"))
                                 .child(icon("dialogs_dialogs_menu", c("dialogsMenuIconFg"), scale))
                                 .on_click(cx.listener(|this, _, _, cx| {

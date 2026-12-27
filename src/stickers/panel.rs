@@ -258,10 +258,10 @@ fn sticker_row(
     }
 }
 
-/// A list of the panel under emojiScroll, whose bar stands at the edge of the
+/// A list of the panel with the bar of emojiScroll, which stands at the edge of the
 /// panel: the list has 11 to its right.
 fn with_bar(rows: gpui::List, state: &ListState) -> gpui::AnyElement {
-    let bar = crate::kit::scroll::list_bar(state).solid().outside(11.);
+    let bar = crate::kit::scroll::list_bar(state).emoji().outside(11.);
     div().size_full().child(rows).child(bar).into_any_element()
 }
 

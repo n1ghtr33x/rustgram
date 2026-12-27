@@ -666,7 +666,7 @@ pub fn chips(
                 None => div().w(px(18.)).child(symbol).into_any_element(),
             })
             .child(short_count(reaction.count))
-            .when(reaction.count >= 1000, |el| crate::kit::tooltip::tip(el, reaction.count.to_string()))
+            .when(reaction.count >= 1000, |el| crate::kit::tooltip::tip_at_rest(el, reaction.count.to_string()))
             .relative()
             .children(sparks)
             .on_click(move |_, _, cx| {

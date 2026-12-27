@@ -484,6 +484,11 @@ pub fn overlay(
                 .left(px((w - PLAY) / 2.))
                 .top(px((h - PLAY) / 2.))
                 .id("play")
+                // RadialAnimation: msgFileRadialLine inside the circle
+                .children(transfer.map(|(done, total)| {
+                    let share = *done as f32 / (*total).max(1) as f32;
+                    crate::kit::radial::radial("radial", share, c("historyFileThumbRadialFg")).absolute().inset(px(3.))
+                }))
                 .when(film, |el| el.on_click(presser(context, message, clip.file, action)))
         }))
         .children(status.map(|text| {

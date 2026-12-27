@@ -566,7 +566,7 @@ impl Rustgram {
                 .rounded(px(12.))
                 .overflow_hidden()
                 .bg(c("boxBg"))
-                .shadow_lg()
+                .shadow(crate::kit::shadow::layer())
                 .flex()
                 .flex_col()
                 .child(side.flex_1())

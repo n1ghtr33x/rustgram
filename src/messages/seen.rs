@@ -140,7 +140,7 @@ impl Rustgram {
                 }))
         });
         div().child(
-            div().id("seen-list").mx(px(-24.)).max_h(px(360.)).overflow_y_scroll().children(rows),
+            crate::kit::scroll::scrolled("seen-list-scroll", div().id("seen-list").mx(px(-24.)).max_h(px(360.)).overflow_y_scroll().children(rows), |bar| bar.solid().edges()),
         )
     }
 }

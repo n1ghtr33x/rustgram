@@ -72,6 +72,10 @@ pub fn radial(id: impl Into<ElementId>, progress: f32, color: Hsla) -> Canvas<()
             let still = STILL.load(Ordering::Relaxed);
             let (length, turned, solid) = state.borrow_mut().step(progress, now, still);
             if solid <= 0. {
+                // It is not seen in its first frame, and nothing else may draw the next one.
+                if progress < 1. {
+                    window.request_animation_frame();
+                }
                 return;
             }
             let center = bounds.center();
@@ -93,7 +97,8 @@ pub fn radial(id: impl Into<ElementId>, progress: f32, color: Hsla) -> Canvas<()
             if let Ok(path) = path.build() {
                 window.paint_path(path, color.opacity(solid));
             }
-            if !still {
+            // Without animations it only fades in and out.
+            if !still || solid < 1. {
                 window.request_animation_frame();
             }
         },

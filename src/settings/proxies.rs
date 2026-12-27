@@ -89,19 +89,6 @@ fn made(
     Ok(types::Proxy { server: server.into(), port, r#type })
 }
 
-fn radio(on: bool) -> Div {
-    div()
-        .flex_none()
-        .size(px(18.))
-        .rounded_full()
-        .border_2()
-        .border_color(c(if on { "windowBgActive" } else { "checkboxFg" }))
-        .flex()
-        .items_center()
-        .justify_center()
-        .when(on, |el| el.child(div().size(px(8.)).rounded_full().bg(c("windowBgActive"))))
-}
-
 fn line(id: impl Into<gpui::ElementId>) -> Stateful<Div> {
     div()
         .id(id)
@@ -276,7 +263,7 @@ impl Rustgram {
         let dim = c("windowSubTextFg");
         if let Some(edit) = &proxies.edit {
             let kinds = Kind::ALL.map(|kind| {
-                line(kind.label()).px(px(0.)).child(radio(edit.kind == kind)).child(kind.label()).on_click(
+                line(kind.label()).px(px(0.)).child(crate::kit::toggles::radio("radio", edit.kind == kind)).child(kind.label()).on_click(
                     cx.listener(move |this, _, _, cx| {
                         if let Some(edit) = this.proxies().and_then(|p| p.edit.as_mut()) {
                             edit.kind = kind;
@@ -314,7 +301,7 @@ impl Rustgram {
             };
             let about = format!("{}, {state}", Kind::of(&added.proxy.r#type).label());
             line(("proxy", id as u64))
-                .child(radio(added.is_enabled))
+                .child(crate::kit::toggles::radio("radio", added.is_enabled))
                 .child(
                     div()
                         .flex_1()
@@ -348,7 +335,7 @@ impl Rustgram {
             .overflow_y_scroll()
             .child(
                 line("proxy-none")
-                    .child(radio(none))
+                    .child(crate::kit::toggles::radio("radio", none))
                     .child("Без прокси")
                     .on_click(cx.listener(|this, _, _, cx| this.choose_proxy(None, cx))),
             )

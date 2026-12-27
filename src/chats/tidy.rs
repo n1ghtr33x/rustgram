@@ -148,7 +148,7 @@ impl Rustgram {
             div()
                 .mt(px(16.))
                 .child(head)
-                .child(div().id("revoked").mt(px(4.)).max_h(px(90.)).overflow_y_scroll().children(rows)),
+                .child(crate::kit::scroll::scrolled("revoked-scroll", div().id("revoked").mt(px(4.)).max_h(px(90.)).overflow_y_scroll().children(rows), |bar| bar.solid().edges())),
         )
     }
 

@@ -277,21 +277,32 @@ impl TextInput {
         rows.into_iter().enumerate().map(shown).collect()
     }
 
-    /// The plate of a list of defaultPopupMenu.
+    /// popup_menu.cpp: a list opens from its corner at `at`, as `ui::popup`
+    /// does. The plate brings neither a background nor a shadow.
+    fn menu_opening(id: impl Into<ElementId>, plate: Div, at: Point<Pixels>) -> anim::Unfold {
+        let seen = Rc::new(Cell::new((0., 1.)));
+        let body = anim::show_as(id, 200, anim::linear, plate, {
+            let seen = seen.clone();
+            move |el, t| {
+                seen.set((t, 1.));
+                el.opacity(anim::unfolded_alpha(t))
+            }
+        });
+        anim::unfold(body, at, seen, c("boxBg"))
+    }
+
+    /// The rows of a list of defaultPopupMenu.
     fn menu_plate(&self, rows: Vec<Stateful<Div>>, cx: &mut Context<Self>) -> Div {
         div()
             .relative()
             .occlude()
             .min_w(px(156.)) // widthMin
             .py(px(8.)) // scrollPadding
-            .rounded(px(8.))
-            .bg(c("boxBg"))
             .text_color(c("windowFg"))
             .text_size(px(13.))
             .line_height(px(18.))
             .font_weight(FontWeight::NORMAL)
             .whitespace_nowrap()
-            .shadow_lg()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 if let Some(menu) = &mut this.menu {
                     menu.closing = true;
@@ -332,18 +343,17 @@ impl TextInput {
             }));
         let rows = self.menu_items("field-menu", rows, picked, Some(formatting), cx);
         let id = SharedString::from(format!("field-menu-{}-{}", at.x.as_f32(), at.y.as_f32()));
-        let list = anim::show(id, anim::QUICK, self.menu_plate(rows, cx), |el, seen| {
-            el.opacity(seen).top(px(-10. * (1. - seen)))
-        });
-        let list = anchored().position(at).snap_to_window().child(list);
+        // Without room it stands on the other side of the pointer.
+        let list = anchored().position(at).child(Self::menu_opening(id, self.menu_plate(rows, cx), at));
         let mut lists = vec![deferred(list).with_priority(1).into_any_element()];
         if open {
             // Its first row stands beside the row that opens it.
             let rows = self.menu_items("field-format", self.format_rows(), beside, None, cx);
+            let corner = place.get().corner(Anchor::TopRight);
             let list = anchored()
                 .attach(place.get(), Anchor::TopRight)
                 .offset(point(px(0.), px(-8.)))
-                .child(self.menu_plate(rows, cx));
+                .child(Self::menu_opening("field-format-in", self.menu_plate(rows, cx), corner));
             lists.push(deferred(list).with_priority(2).into_any_element());
         }
         lists

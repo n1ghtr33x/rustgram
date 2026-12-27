@@ -398,7 +398,7 @@ impl Rustgram {
                 .h(px(if shape > 1. { side / shape } else { side }))
                 .rounded(px(8.))
                 .overflow_hidden()
-                .shadow_lg()
+                .shadow(crate::kit::shadow::layer())
                 .bg(gpui::black())
                 .child(picture(image, ObjectFit::Contain).rounded(px(8.)))
         };
@@ -504,7 +504,7 @@ impl Rustgram {
             .h(px(440.))
             .rounded(px(12.))
             .bg(c("boxBg"))
-            .shadow_lg()
+            .shadow(crate::kit::shadow::layer())
             .flex()
             .flex_col()
             .items_center()

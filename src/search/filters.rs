@@ -441,7 +441,7 @@ impl Rustgram {
                 }))
         });
         div().child(
-            div().id("senders").mx(px(-24.)).max_h(px(360.)).overflow_y_scroll().children(rows),
+            crate::kit::scroll::scrolled("senders-scroll", div().id("senders").mx(px(-24.)).max_h(px(360.)).overflow_y_scroll().children(rows), |bar| bar.solid().edges()),
         )
     }
 }

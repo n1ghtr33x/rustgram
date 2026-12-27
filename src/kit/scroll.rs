@@ -30,9 +30,12 @@ struct Look {
     side: f32,
     /// deltat and deltab
     ends: f32,
+    /// Less than nothing makes the ends of the bar round.
     round: f32,
     /// minHeight, or scrollBarMin where the list is an ElasticScroll
     least: f32,
+    /// An ElasticScroll shows its bar for a moment when it is first drawn.
+    elastic: bool,
     /// hiding: whether it goes away when nothing moves
     hides: bool,
     /// bg, bgOver, barBg, barBgOver
@@ -46,6 +49,7 @@ const USUAL: Look = Look {
     ends: 3.,
     round: 2.,
     least: 20.,
+    elastic: false,
     hides: true,
     colors: ["scrollBg", "scrollBgOver", "scrollBarBg", "scrollBarBgOver"],
 };
@@ -113,20 +117,26 @@ pub fn list_bar(list: &ListState) -> Bar {
 impl Bar {
     /// scrollBarMin: the chat list and the messages are ElasticScroll.
     pub fn long(mut self) -> Self {
-        self.look.least = 40.;
+        (self.look.least, self.look.elastic) = (40., true);
         self
     }
 
     /// historyScroll
     pub fn history(mut self) -> Self {
         let colors = ["historyScrollBg", "historyScrollBgOver", "historyScrollBarBg", "historyScrollBarBgOver"];
-        self.look = Look { width: 12., round: 3., least: 40., colors, ..USUAL };
+        self.look = Look { width: 12., round: 3., least: 40., elastic: true, colors, ..USUAL };
         self
     }
 
-    /// defaultSolidScroll of the boxes and of the emoji panel: it stays.
+    /// defaultSolidScroll of the boxes: it stays.
     pub fn solid(mut self) -> Self {
         self.look = Look { width: 14., side: 5., ends: 6., hides: false, ..USUAL };
+        self
+    }
+
+    /// emojiScroll of the emoji panel: a thin bar with round ends that stays.
+    pub fn emoji(mut self) -> Self {
+        self.look = Look { width: 7., side: 2., round: -1., hides: false, ..USUAL };
         self
     }
 
@@ -155,8 +165,10 @@ struct State {
     /// How far it was scrolled and could be when it was drawn last
     place: (f32, f32),
     /// When it last had a reason to be seen, and for when it is woken
-    awake: Instant,
+    awake: Option<Instant>,
     woken: Option<Instant>,
+    /// Whether the pointer is over the list
+    inside: bool,
     wake: Option<Task<()>>,
     shown: Run,
     /// The pointer is over its room, and over the bar itself
@@ -197,21 +209,23 @@ impl RenderOnce for Bar {
                 // The wheel still reaches the list under it.
                 move |_, window, _| {
                     let scrolls = source.place().1 > 0.;
-                    scrolls.then(|| window.insert_hitbox(room(), HitboxBehavior::BlockMouseExceptScroll))
+                    // The list itself is watched for the pointer that comes.
+                    scrolls.then(|| {
+                        let list = window.insert_hitbox(source.view(), HitboxBehavior::Normal);
+                        (list, window.insert_hitbox(room(), HitboxBehavior::BlockMouseExceptScroll))
+                    })
                 }
             },
-            move |_, hitbox, window, cx| {
-                let Some(hitbox) = hitbox else { return };
+            move |_, hitboxes, window, cx| {
+                let Some((list, hitbox)) = hitboxes else { return };
                 let now = Instant::now();
                 let (view, (top, most)) = (view(), source.place());
                 let track = Bounds::new(
                     point(view.right() - px(look.width - look.side), view.top() + px(look.ends)),
                     size(px(look.width - look.side * 2.), view.size.height - px(look.ends * 2.)),
                 );
-                let (seen, available) = (view.size.height.as_f32(), track.size.height.as_f32());
-                // ElasticScrollBar::refreshGeometry
-                let length = (available * seen / (most + seen)).max(look.least.min(available / 2.));
-                let free = (available - length).max(1.);
+                let (length, free) =
+                    bar_of(track.size.height.as_f32(), view.size.height.as_f32(), most, look.least);
                 let bar = Bounds::new(
                     track.origin + point(px(0.), px(free * (top / most).clamp(0., 1.))),
                     size(track.size.width, px(length)),
@@ -221,9 +235,11 @@ impl RenderOnce for Bar {
                         let state = state.unwrap_or_else(|| {
                             let (on, off) = (Run::at(f32::from(!look.hides)), Run::at(0.));
                             Rc::new(RefCell::new(State {
-                                place: (f32::NAN, f32::NAN),
-                                awake: now,
+                                // scroll_area.cpp shows no bar before something moves.
+                                place: if look.elastic { (f32::NAN, f32::NAN) } else { (top, most) },
+                                awake: None,
                                 woken: None,
+                                inside: false,
                                 wake: None,
                                 shown: on,
                                 over: off,
@@ -241,8 +257,7 @@ impl RenderOnce for Bar {
                 let pull = {
                     let (source, moved) = (source.clone(), moved.clone());
                     move |y: Pixels, held: f32, window: &mut Window, cx: &mut App| {
-                        let at = ((y - track.top()).as_f32() - held).clamp(0., free);
-                        source.scroll_to(most * at / free);
+                        source.scroll_to(pulled((y - track.top()).as_f32(), held, free, most));
                         if let Some(moved) = &moved {
                             moved(&(), window, cx);
                         }
@@ -294,7 +309,13 @@ impl RenderOnce for Bar {
                             None => {}
                         }
                         let over = hitbox.is_hovered(window);
-                        if before != (over, over && bar.contains(&event.position)) {
+                        // enterEventHook: the pointer has come to the list.
+                        let inside = list.is_hovered(window);
+                        let came = inside && !std::mem::replace(&mut state.borrow_mut().inside, inside);
+                        if came {
+                            state.borrow_mut().awake = Some(Instant::now());
+                        }
+                        if came || before != (over, over && bar.contains(&event.position)) {
                             window.refresh();
                         }
                     }
@@ -312,17 +333,18 @@ impl RenderOnce for Bar {
                 // ElasticScrollBar: it shows itself when the list has moved
                 // and while the pointer is over it or holds it.
                 if state.place != (top, most) || over || held {
-                    (state.place, state.awake) = ((top, most), now);
+                    (state.place, state.awake) = ((top, most), Some(now));
                 }
                 state.pointer = (over, over_bar);
-                let stays = !look.hides || now.duration_since(state.awake) < HIDING;
+                let since = state.awake.map(|at| now.duration_since(at));
+                let stays = !look.hides || since.is_some_and(|since| since < HIDING);
                 let (lit_bar, a) = state.over_bar.step(f32::from(over_bar || held), DURATION, now);
                 let (lit, b) = state.over.step(f32::from(over || held), DURATION, now);
                 let (shown, c3) = state.shown.step(f32::from(stays), DURATION, now);
                 let lit = lit.max(lit_bar);
                 let shown = shown.max(lit);
                 let [bg, bg_over, bar_bg, bar_over] = look.colors.map(c);
-                let round = px(look.round);
+                let round = if look.round < 0. { track.size.width / 2. } else { px(look.round) };
                 window.paint_quad(fill(track, anim::mix(bg, bg_over, lit).opacity(shown)).corner_radii(round));
                 window.paint_quad(fill(bar, anim::mix(bar_bg, bar_over, lit_bar).opacity(shown)).corner_radii(round));
                 let mut moving = a || b || c3;
@@ -337,10 +359,10 @@ impl RenderOnce for Bar {
                 }
                 if moving {
                     window.request_animation_frame();
-                } else if look.hides && stays && state.woken != Some(state.awake) {
+                } else if look.hides && stays && state.woken != state.awake {
                     // Nothing draws the window when the time to go has come.
-                    let left = HIDING.saturating_sub(now.duration_since(state.awake)) + Duration::from_millis(10);
-                    state.woken = Some(state.awake);
+                    let left = HIDING.saturating_sub(since.unwrap_or_default()) + Duration::from_millis(10);
+                    state.woken = state.awake;
                     state.wake = Some(window.spawn(cx, async move |cx| {
                         cx.background_executor().timer(left).await;
                         cx.update(|window, _| window.refresh()).ok();
@@ -351,6 +373,20 @@ impl RenderOnce for Bar {
         .absolute()
         .size_0()
     }
+}
+
+/// ElasticScrollBar::refreshGeometry: how long the bar is and how far it can
+/// go in a track of `room`, for a list that shows `seen` of itself and can be
+/// scrolled by `most`.
+fn bar_of(room: f32, seen: f32, most: f32, least: f32) -> (f32, f32) {
+    let length = (room * seen / (most + seen)).max(least.min(room / 2.));
+    (length, (room - length).max(1.))
+}
+
+/// How far the list is scrolled when the pointer is `at` below the top of the
+/// track and holds the bar `held` below the top of the bar.
+fn pulled(at: f32, held: f32, free: f32, most: f32) -> f32 {
+    most * (at - held).clamp(0., free) / free
 }
 
 /// A `div` that scrolls and keeps no handle of its own gets one here, and its
@@ -415,5 +451,27 @@ impl Element for Scrolled {
         cx: &mut App,
     ) {
         list.paint(window, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_bar_shows_how_much_is_seen() {
+        // Half of the list is seen: half of the track, and half of it to go.
+        assert_eq!(bar_of(100., 300., 300., 20.), (50., 50.));
+        // A long list has a bar of the least length; a short track halves it.
+        assert_eq!(bar_of(100., 300., 30000., 20.), (20., 80.));
+        assert_eq!(bar_of(30., 300., 30000., 40.), (15., 15.));
+        // A list that all fits, or an empty one, divides nothing by nothing.
+        assert_eq!(bar_of(100., 300., 0., 20.), (100., 1.));
+        assert_eq!(bar_of(0., 0., 10., 20.).1, 1.);
+        // Dragged: the middle of the way is the middle of the list, and the
+        // ends hold.
+        assert_eq!(pulled(35., 10., 50., 600.), 300.);
+        assert_eq!(pulled(-20., 10., 50., 600.), 0.);
+        assert_eq!(pulled(500., 10., 50., 600.), 600.);
     }
 }
