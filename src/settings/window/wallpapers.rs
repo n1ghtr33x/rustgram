@@ -128,10 +128,13 @@ fn sorted(mut list: Vec<Wall>, now: i64, dark: bool) -> Vec<Wall> {
     list
 }
 
-/// Stores a smaller copy of a picture of the user and tells where.
+/// Stores a smaller copy of a picture of the user and tells where. The file
+/// is neither read nor decoded beyond what every wallpaper may be.
 fn keep(picture: PathBuf, folder: PathBuf) -> anyhow::Result<PathBuf> {
     let side = |w: u32, h: u32| (w.min(SIDE), h.min(SIDE));
-    let flat = attach::upright(fs::read(picture)?, side)?;
+    let bytes = backdrop::file_bytes(&picture)?;
+    backdrop::fits(&bytes)?;
+    let flat = attach::upright(bytes, side)?;
     let made = attach::store(&flat, &attach::outgoing())?;
     fs::create_dir_all(&folder)?;
     let kept = folder.join(backdrop::new_name("jpg"));
@@ -242,8 +245,8 @@ impl Rustgram {
             multiple: false,
             prompt: Some(t("lng_choose_image").into()),
         });
-        // That of all chats stays beside the settings, that of a chat only until it is sent.
-        let folder = if chat.is_none() { self.layout.folder() } else { attach::outgoing() };
+        // That of all chats stays with the copies of the settings, that of a chat only until it is sent.
+        let folder = if chat.is_none() { backdrop::home(&self.layout) } else { attach::outgoing() };
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else { return };
             let Some(path) = paths.into_iter().next() else { return };
@@ -260,16 +263,13 @@ impl Rustgram {
     }
 
     /// Cancelling a wallpaper that is tried on, or the question about one,
-    /// leads back to the gallery. Tells whether it did.
+    /// leads back to the gallery. Tells whether it did. The picture that was
+    /// tried on may be somebody else's file, so nothing is removed here: a
+    /// copy that was not taken goes at the next start, `backdrop::tidy`.
     pub fn wallpapers_back(&mut self) -> bool {
-        let folder = self.layout.folder();
         let Some(papers) = self.wallpapers() else { return false };
         let asked = papers.removing.take().is_some();
         let tried = papers.tried.take();
-        // A picture that was not taken is not kept.
-        if let Some(own) = tried.as_ref().and_then(|tried| tried.own.as_ref()).filter(|own| own.starts_with(&folder)) {
-            let _ = fs::remove_file(own);
-        }
         asked || (tried.is_some() && papers.listed)
     }
 
@@ -314,16 +314,17 @@ impl Rustgram {
     /// so that Telegram hears of nothing that is not kept here.
     fn wallpaper_to_all(&mut self, tried: &Tried, cx: &mut Context<Self>) {
         let dark = self.layout.themes.dark;
-        let folder = self.layout.folder();
+        let home = backdrop::home(&self.layout);
         let Some(mut paper) = tried.paper(&self.files) else { return };
         let (kind, input) = (wall::kind(&paper), tried.input(Some(&paper)));
-        // A picture of the user is there already.
+        // A picture of the user is a copy there already. Every other file is
+        // somebody else's, also what Telegram has downloaded beside the settings.
         if let Some(from) = paper.kept().cloned() {
-            let name = match from.strip_prefix(&folder) {
-                Ok(name) => Ok(name.to_path_buf()),
-                Err(_) => {
+            let name = match backdrop::copied(&home, &from) {
+                Some(name) => Ok(name),
+                None => {
                     let name = backdrop::new_name(extension(&from));
-                    fs::create_dir_all(&folder).and_then(|_| fs::copy(&from, folder.join(&name))).map(|_| name.into())
+                    fs::create_dir_all(&home).and_then(|_| fs::copy(&from, home.join(&name))).map(|_| name.into())
                 }
             };
             match name {
@@ -346,14 +347,10 @@ impl Rustgram {
     }
 
     /// Writes down the wallpaper of all chats for the day or for the night. The
-    /// file of the one before goes, unless the other time of day has it too.
+    /// copy of the one before stays until the next start: only then is it
+    /// known that the settings which name the new one were written, and
+    /// `backdrop::tidy` removes what they no longer name.
     fn wallpaper_put(&mut self, night: bool, paper: Option<Paper>, cx: &mut Context<Self>) {
-        let old = self.layout.backdrop[night as usize].take();
-        let named = |paper: &Option<Paper>| paper.as_ref().and_then(|paper| paper.kept().cloned());
-        let stays = [named(&self.layout.backdrop[!night as usize]), named(&paper)];
-        if let Some(name) = named(&old).filter(|name| !stays.contains(&Some(name.clone()))) {
-            let _ = fs::remove_file(self.layout.folder().join(name));
-        }
         self.change_layout(|layout| layout.backdrop[night as usize] = paper, cx);
     }
 
@@ -791,6 +788,15 @@ mod tests {
         assert!(source.exists());
         fs::write(dir.join("a.png"), b"text").unwrap();
         assert!(keep(dir.join("a.png"), dir.clone()).is_err());
+        // The beginning of a picture of 60000 by 60000 points is refused before it is decoded.
+        let mut huge = b"BM".to_vec();
+        huge.extend([0u32, 0, 54, 40].iter().flat_map(|number| number.to_le_bytes()));
+        huge.extend([60_000i32, 60_000].iter().flat_map(|number| number.to_le_bytes()));
+        huge.extend([1u16, 24].iter().flat_map(|number| number.to_le_bytes()));
+        huge.extend([0u32; 6].iter().flat_map(|number| number.to_le_bytes()));
+        fs::write(dir.join("huge.bmp"), &huge).unwrap();
+        let refused = keep(dir.join("huge.bmp"), dir.join("kept")).unwrap_err();
+        assert!(refused.to_string().contains("too large"), "{refused:#}");
         fs::remove_dir_all(&dir).unwrap();
     }
 
