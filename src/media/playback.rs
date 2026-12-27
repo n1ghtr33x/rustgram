@@ -1,6 +1,7 @@
 //! Watching videos, listening to voice messages and handling files in the chat.
 
 use crate::{
+    kit::anim::{self, Run},
     kit::icons::icon,
     kit::lang::t,
     kit::radial,
@@ -425,7 +426,7 @@ pub fn overlay(
                     .child(icon("volume_mute", c("historyFileThumbIconFg"), scale)),
             )
         })
-        .when_some(player.filter(|_| circle), |el, player| el.child(ring(player.progress())))
+        .when(circle && player.is_some(), |el| el.child(round_seek(message, &context.playing)))
         .when_some(player.filter(|_| !circle), |el, player| {
             // The picture itself opens the viewer, so pausing has its own button.
             let width = w - 50.;
@@ -488,6 +489,137 @@ fn arc(turn: f32, part: f32, line: f32, inset: f32, color: Hsla) -> impl IntoEle
             {
                 window.paint_path(path, color);
             }
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
+/// How the line along the edge of a round message that plays looks
+struct RoundSeek {
+    /// How far it has come inside to be dragged, and how far its mark is grabbed
+    shown: Run,
+    grab: Run,
+    held: bool,
+}
+
+/// history_view_video_message_seek.cpp: the played part of a round message
+/// along its edge. Under the pointer the line comes inside, gets thicker and
+/// has a mark, and pressing near the edge drags the playing round with it.
+fn round_seek(id: i64, playing: &Playing) -> impl IntoElement {
+    let playing = playing.clone();
+    canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |bounds: Bounds<Pixels>, hitbox, window, _| {
+            let state = window.with_global_id(("round-seek", id as u64).into(), |id, window| {
+                window.with_element_state(id, |state: Option<Rc<RefCell<RoundSeek>>>, _| {
+                    let state = state.unwrap_or_else(|| {
+                        Rc::new(RefCell::new(RoundSeek { shown: Run::at(0.), grab: Run::at(0.), held: false }))
+                    });
+                    (state.clone(), state)
+                })
+            });
+            let (center, radius) = (bounds.center(), bounds.size.width.as_f32() / 2.);
+            let far = move |at: Point<Pixels>| {
+                let (dx, dy) = ((at.x - center.x).as_f32(), (at.y - center.y).as_f32());
+                (dx * dx + dy * dy).sqrt()
+            };
+            // updateRoundSeeking: the part of the circle from the top, with the clock
+            let part = move |at: Point<Pixels>| {
+                let (dx, dy) = ((at.x - center.x).as_f32(), (at.y - center.y).as_f32());
+                (dx.atan2(-dy) / std::f32::consts::TAU).rem_euclid(1.)
+            };
+            let now = std::time::Instant::now();
+            let (amount, grabbed, moving) = {
+                let mut seek = state.borrow_mut();
+                let over = seek.held || (hitbox.is_hovered(window) && far(window.mouse_position()) <= radius);
+                // kShowDuration with easeOutBack, kHideDuration, kGrabDuration
+                let (shown, coming) = seek.shown.step(if over { 1. } else { 0. }, if over { 220 } else { 150 }, now);
+                let held = seek.held;
+                let (grabbed, grabbing) = seek.grab.step(if held { 1. } else { 0. }, 150, now);
+                (if over { anim::ease_out_back(shown) } else { shown }, grabbed, coming || grabbing)
+            };
+            if moving {
+                window.request_animation_frame();
+            }
+            let progress = playing.borrow().as_ref().map_or(0., Player::progress);
+            let solid = amount.clamp(0., 1.);
+            // radialLine and historyVideoMessageSeekLine; one and a half lines
+            // inside the edge, or historyVideoMessageSeekInset
+            let line = 3. + (5. - 3.) * solid;
+            let ring = radius - (4.5 + (18. - 4.5) * amount);
+            let color = c("historyFileThumbIconFg");
+            let at = |turn: f32| {
+                let angle = turn * std::f32::consts::TAU;
+                point(center.x + px(ring * angle.sin()), center.y - px(ring * angle.cos()))
+            };
+            let mut arc = |share: f32, color: Hsla| {
+                let mut path = PathBuilder::stroke(px(line));
+                let steps = (share * 120.).ceil().max(1.) as usize;
+                (0..=steps).for_each(|step| {
+                    let to = at(share * step as f32 / steps as f32);
+                    if step == 0 { path.move_to(to) } else { path.line_to(to) }
+                });
+                if share > 0.
+                    && let Ok(path) = path.build()
+                {
+                    window.paint_path(path, color);
+                }
+            };
+            // kTrackOpacity, historyVideoMessageProgressOpacity
+            arc(1., color.opacity(0.2 * solid));
+            arc(progress, color.opacity(0.72));
+            if solid > 0. {
+                // historyVideoMessageSeekDotSizeMin, DotSize and DotSizeGrabbed
+                let dot = 6. + (16. - 6.) * amount + (22. - 16.) * grabbed;
+                let middle = at(progress);
+                let mark = Bounds::new(point(middle.x - px(dot / 2.), middle.y - px(dot / 2.)), size(px(dot), px(dot)));
+                window.paint_quad(fill(mark, color.opacity(solid)).corner_radii(px(dot / 2.)));
+            }
+            window.on_mouse_event({
+                let (playing, state, hitbox) = (playing.clone(), state.clone(), hitbox.clone());
+                move |event: &MouseDownEvent, phase, window, cx| {
+                    // grabPoint: within historyVideoMessageSeekGrabBand of the edge
+                    let near = (radius - 40.)..=radius;
+                    let grabs = hitbox.is_hovered(window) && near.contains(&far(event.position));
+                    if phase.bubble() && event.button == MouseButton::Left && grabs && amount > 0. {
+                        cx.stop_propagation();
+                        if let Some(player) = playing.borrow_mut().as_mut() {
+                            state.borrow_mut().held = true;
+                            player.seeking = Some(part(event.position));
+                        }
+                        window.refresh();
+                    }
+                }
+            });
+            window.on_mouse_event({
+                let (playing, state) = (playing.clone(), state.clone());
+                move |event: &MouseMoveEvent, phase, window, _| {
+                    if !phase.capture() || !state.borrow().held {
+                        return;
+                    }
+                    let mut playing = playing.borrow_mut();
+                    let Some(player) = playing.as_mut() else { return };
+                    // The button may have been released outside the window.
+                    if event.pressed_button == Some(MouseButton::Left) {
+                        player.seeking = Some(part(event.position));
+                    } else if let Some(to) = player.seeking.take() {
+                        state.borrow_mut().held = false;
+                        player.seek(to as f64);
+                    }
+                    window.refresh();
+                }
+            });
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, _| {
+                let held = std::mem::take(&mut state.borrow_mut().held);
+                if phase.capture() && event.button == MouseButton::Left && held {
+                    if let Some(player) = playing.borrow_mut().as_mut() {
+                        player.seeking = None;
+                        player.seek(part(event.position) as f64);
+                    }
+                    window.refresh();
+                }
+            });
         },
     )
     .absolute()
