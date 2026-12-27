@@ -94,6 +94,11 @@ impl Rustgram {
             self.open_forum(id, window, cx);
             return;
         }
+        // The topics stay where they are if the answer is no.
+        let leaves = self.selected != Some(id) || self.thread.is_some();
+        if leaves && self.record_first(window, cx, move |this, window, cx| this.open(id, window, cx)) {
+            return;
+        }
         self.forums.open = None;
         self.open_whole(id, window, cx);
     }

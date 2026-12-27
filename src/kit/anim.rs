@@ -451,6 +451,16 @@ impl Run {
         Self { from: value, to: value, start: None }
     }
 
+    /// Whether it was still on its way when it was drawn last
+    pub fn moves(&self) -> bool {
+        self.start.is_some()
+    }
+
+    /// Whether it was drawn last where it was to go
+    pub fn rests_at(&self, to: f32) -> bool {
+        self.start.is_none() && self.to == to
+    }
+
     /// Where it is on its way to `to`, and whether it is still moving.
     pub fn step(&mut self, to: f32, ms: u64, now: Instant) -> (f32, bool) {
         let t = self.start.map_or(1., |start| part(now.duration_since(start), ms).min(1.));

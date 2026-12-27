@@ -3,7 +3,7 @@
 //! A recording lives on threads of its own. Nothing is captured before
 //! `Recorder::start`, and everything stops as soon as the recorder is dropped.
 
-use crate::{media::motion, media::video};
+use crate::{kit::anim::UNIVERSAL_DURATION, media::motion, media::video};
 use anyhow::{Context as _, Result, bail, ensure};
 use gpui::RenderImage;
 use image::{RgbImage, RgbaImage, imageops};
@@ -38,6 +38,8 @@ pub const LONGEST_CIRCLE: f32 = 60.;
 const LONGEST_VOICE: f32 = 6000.;
 /// kMinSamples and kMinDuration: there is nothing to send in less
 pub const SHORTEST: f32 = 0.2;
+/// startRecording: nothing is captured before the bar has come.
+const APPEARS: Duration = Duration::from_millis(UNIVERSAL_DURATION);
 /// kMinithumbsPerSecond of round_video_recorder.cpp, and their side: 23 points
 /// at twice the size
 const THUMBS: f32 = 5.;
@@ -90,6 +92,9 @@ struct Shared {
     cut: Option<Cut>,
     /// It is as long as it may be
     full: bool,
+    /// What went wrong after something had been made: that waits, to be sent
+    /// as it is or to go on.
+    trouble: Option<anyhow::Error>,
     /// Set once the threads have finished. Nothing inside means it was too short.
     result: Option<Result<Option<Recording>>>,
 }
@@ -114,6 +119,8 @@ pub struct Recorder {
     pub heard: Option<Recording>,
     /// It has become as long as it may be, and waits
     pub full: bool,
+    /// Something went wrong, and what was made before waits
+    pub trouble: Option<anyhow::Error>,
     flags: Arc<Flags>,
     shared: Arc<Mutex<Shared>>,
 }
@@ -126,6 +133,14 @@ impl Flags {
     fn pause(&self) {
         self.paused.store(true, Ordering::Release);
         self.halt.store(true, Ordering::Relaxed);
+    }
+
+    /// Something went wrong: what there is waits, even if it was to be
+    /// finished. False if nobody wants it any more.
+    fn hold(&self) -> bool {
+        self.pause();
+        self.stop.store(false, Ordering::SeqCst);
+        !self.discard.load(Ordering::SeqCst)
     }
 
     fn stopped(&self) -> bool {
@@ -151,10 +166,10 @@ fn remove(path: &Path) {
 
 impl Drop for Recorder {
     fn drop(&mut self) {
-        // Without `finish` nobody wants the file.
-        if !self.flags.stop.swap(true, Ordering::Relaxed) {
-            self.flags.discard.store(true, Ordering::Relaxed);
-        }
+        // Whoever wants the file waits for the result with the recorder in
+        // hand. In this order, because `hold` takes the second one back.
+        self.flags.discard.store(true, Ordering::SeqCst);
+        self.flags.stop.store(true, Ordering::SeqCst);
         self.flags.halt.store(true, Ordering::Relaxed);
     }
 }
@@ -171,19 +186,38 @@ impl Recorder {
     }
 
     fn begin(circle: bool, dir: PathBuf, pretend: bool) -> Self {
+        Self::run(circle, move |flags, shared| match (circle, pretend) {
+            (true, false) => record_circle(&dir, flags, shared, film_camera),
+            (true, true) => record_circle(&dir, flags, shared, film_nothing),
+            (false, false) => {
+                let mut opened = Some(Microphone::open()?);
+                record_voice(&dir, flags, shared, |halt, heard| {
+                    // One that has failed is opened anew, perhaps another one.
+                    let microphone = opened.take().map_or_else(Microphone::open, Ok)?;
+                    microphone.listen(halt, heard)?;
+                    opened = Some(microphone);
+                    Ok(())
+                })
+            }
+            (false, true) => record_voice(&dir, flags, shared, pretend_microphone()),
+        })
+    }
+
+    /// Records with `work` on a thread of its own, once the bar has come.
+    fn run(
+        circle: bool,
+        work: impl FnOnce(&Flags, &Mutex<Shared>) -> Result<Option<Recording>> + Send + 'static,
+    ) -> Self {
         let flags = Arc::<Flags>::default();
         let shared = Arc::<Mutex<Shared>>::default();
         thread::spawn({
             let (flags, shared) = (flags.clone(), shared.clone());
             move || {
-                let result = match (circle, pretend) {
-                    (true, false) => record_circle(&dir, &flags, &shared, film_camera),
-                    (true, true) => record_circle(&dir, &flags, &shared, film_nothing),
-                    (false, false) => Microphone::open().and_then(|microphone| {
-                        record_voice(&dir, &flags, &shared, |halt, heard| microphone.listen(halt, heard))
-                    }),
-                    (false, true) => record_voice(&dir, &flags, &shared, pretend_microphone()),
-                };
+                let start = Instant::now();
+                while start.elapsed() < APPEARS && !flags.stopped() {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                let result = if flags.stopped() { Ok(None) } else { work(&flags, &shared) };
                 let discarded = flags.discard.load(Ordering::Relaxed);
                 let result = result.map(|recording| {
                     recording.filter(|made| {
@@ -197,14 +231,17 @@ impl Recorder {
                 lock(&shared).result = Some(result);
             }
         });
-        Self { circle, seconds: 0., level: 0., shown: None, heard: None, full: false, flags, shared }
+        Self { circle, seconds: 0., level: 0., shown: None, heard: None, full: false, trouble: None, flags, shared }
     }
 
     /// Stops recording; `poll` returns the result a little later, or that
     /// part of it which is kept.
     pub fn finish(&self, cut: Option<Cut>) {
-        // The one that records looks for it once it sees the flag.
-        lock(&self.shared).cut = cut;
+        // The one that records looks for it once it sees the flag. What
+        // `resume` has left there may not have been cut yet.
+        if cut.is_some() {
+            lock(&self.shared).cut = cut;
+        }
         self.flags.stop.store(true, Ordering::Release);
         self.flags.halt.store(true, Ordering::Relaxed);
     }
@@ -237,6 +274,9 @@ impl Recorder {
         self.seconds = shared.seconds;
         self.level = shared.level;
         self.full = shared.full;
+        if let Some(trouble) = shared.trouble.take() {
+            (self.trouble, self.heard) = (Some(trouble), None);
+        }
         if let Some(heard) = shared.heard.take() {
             self.heard = Some(heard);
         }
@@ -488,7 +528,8 @@ fn shape(peaks: &[u16]) -> Vec<u8> {
 
 /// Records what `listen` hears until it is told to stop. `listen` goes on
 /// until the flag it is given is set. While the recording waits, what there
-/// is so far lies in a file to be listened to.
+/// is so far lies in a file to be listened to. If `listen` fails, what was
+/// heard before waits like that.
 fn record_voice(
     dir: &Path,
     flags: &Flags,
@@ -518,7 +559,7 @@ fn record_voice(
             if over {
                 break;
             }
-            listen(&flags.halt, &mut |samples| {
+            let listened = listen(&flags.halt, &mut |samples| {
                 voice.write(samples)?;
                 let mut shared = lock(shared);
                 shared.seconds = voice.seconds();
@@ -532,7 +573,16 @@ fn record_voice(
                     flags.pause();
                 }
                 Ok(())
-            })?;
+            });
+            if let Err(error) = listened {
+                if voice.seconds() < SHORTEST {
+                    return Err(error);
+                }
+                if !flags.hold() {
+                    return Ok(None);
+                }
+                lock(shared).trouble = Some(error);
+            }
             if flags.waits() {
                 if voice.peaks.is_empty() {
                     return Ok(None);
@@ -572,6 +622,8 @@ pub struct FilmWriter {
     audio: u32,
     /// Samples written so far
     heard: u64,
+    /// Where the last picture ends
+    shown: Duration,
 }
 
 impl FilmWriter {
@@ -626,7 +678,7 @@ impl FilmWriter {
             input.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, RATE * 2)?;
             writer.SetInputMediaType(audio, &input, None)?;
             writer.BeginWriting()?;
-            Ok(Self { size, writer, video, audio, heard: 0 })
+            Ok(Self { size, writer, video, audio, heard: 0, shown: Duration::ZERO })
         }
     }
 
@@ -651,6 +703,7 @@ impl FilmWriter {
     pub fn picture(&mut self, picture: &RgbImage, at: Duration) -> Result<()> {
         ensure!(picture.dimensions() == self.size, "wrong size");
         let data: Vec<u8> = picture.pixels().flat_map(|p| [p[2], p[1], p[0], 255]).collect();
+        self.shown = self.shown.max(at + Duration::from_millis(33));
         self.write(self.video, &data, at, Duration::from_millis(33))
     }
 
@@ -667,6 +720,14 @@ impl FilmWriter {
             self.heard += part.len() as u64;
         }
         Ok(())
+    }
+
+    /// Silence goes on for as long as the pictures do: a film without any
+    /// sound would have no place for it, and could not be joined or cut.
+    fn finish_circle(mut self) -> Result<()> {
+        let silence = self.shown.saturating_sub(self.heard()).as_secs_f64() * RATE as f64;
+        self.sound(&vec![0; silence.ceil() as usize])?;
+        self.finish()
     }
 
     pub fn finish(self) -> Result<()> {
@@ -784,17 +845,15 @@ struct Round {
 
 impl Round {
     /// What was recorded after a wait is put after what there was before.
-    fn join(mut self, next: Round, dir: &Path) -> Result<Self> {
+    fn join(&self, next: &Round, dir: &Path) -> Result<Self> {
         let film = Temp::new(dir);
         join(&[self.film.path(), next.film.path()], film.path())?;
-        self.film = film;
-        self.seconds += next.seconds;
-        self.thumbs.extend(next.thumbs);
-        Ok(self)
+        let thumbs = [&self.thumbs[..], &next.thumbs[..]].concat();
+        Ok(Self { film, seconds: self.seconds + next.seconds, thumbs, still: self.still.clone() })
     }
 
     /// Leaves out what lies before and after a part.
-    fn cut(self, (from, till): Cut, dir: &Path) -> Result<Self> {
+    fn cut(&self, (from, till): Cut, dir: &Path) -> Result<Self> {
         let film = Temp::new(dir);
         let (from, till) = (from.clamp(0., 1.), till.clamp(0., 1.));
         let still = cut_film(self.film.path(), film.path(), from * self.seconds..till * self.seconds)?;
@@ -887,7 +946,7 @@ fn cut_film(from: &Path, to: &Path, part: std::ops::Range<f32>) -> Result<RgbIma
         }
     }
     sound.try_for_each(|samples| writer.sound(samples))?;
-    writer.finish()?;
+    writer.finish_circle()?;
     still.context("nothing is left of the video")
 }
 
@@ -895,9 +954,11 @@ fn cut_film(from: &Path, to: &Path, part: std::ops::Range<f32>) -> Result<RgbIma
 type Seen<'a> = &'a mut dyn FnMut(f32, &RgbImage) -> bool;
 
 /// Films one stretch into a file, until the flag is set or `seen` says no.
+/// The file may be whole even if it fails.
 type Take = fn(&Path, &AtomicBool, &Mutex<Shared>, Seen) -> Result<()>;
 
 /// Records a round message with waits in between until it is told to stop.
+/// Whatever fails, what was made before waits to be sent or to go on.
 fn record_circle(dir: &Path, flags: &Flags, shared: &Mutex<Shared>, take: Take) -> Result<Option<Recording>> {
     fs::create_dir_all(dir)?;
     let mut made: Option<Round> = None;
@@ -911,15 +972,23 @@ fn record_circle(dir: &Path, flags: &Flags, shared: &Mutex<Shared>, take: Take) 
         let part = cut.map_or(1., |(from, till)| till - from);
         let before = made.as_ref().map_or(0., |round| round.seconds * part);
         lock(shared).seconds = before;
-        if over {
-            if let (Some(cut), Some(round)) = (cut, made.take_if(|_| cut.is_some())) {
-                made = Some(round.cut(cut, dir)?);
+        let keep = |made: &mut Option<Round>| -> Result<()> {
+            if let (Some(cut), Some(round)) = (cut, made.as_mut()) {
+                *round = round.cut(cut, dir)?;
             }
-            break;
+            Ok(())
+        };
+        if over {
+            // The whole must not be sent in place of the part that is kept.
+            let Err(error) = keep(&mut made) else { break };
+            if !waits_after(error, &made, flags, shared)? {
+                return Ok(None);
+            }
+            continue;
         }
         let mut next = Round { film: Temp::new(dir), seconds: 0., thumbs: Vec::new(), still: None };
         let (mut any, mut full) = (false, false);
-        take(next.film.path(), &flags.halt, shared, &mut |at, picture| {
+        let taken = take(next.film.path(), &flags.halt, shared, &mut |at, picture| {
             any = true;
             (next.seconds, full) = (at, before + at >= LONGEST_CIRCLE);
             if at * THUMBS >= next.thumbs.len() as f32 {
@@ -931,18 +1000,23 @@ fn record_circle(dir: &Path, flags: &Flags, shared: &Mutex<Shared>, take: Take) 
             shared.seconds = (before + at).min(LONGEST_CIRCLE);
             shared.frame = Some(frame);
             !full
-        })?;
+        });
+        any = any && (taken.is_ok() || video::Film::open(next.film.path()).is_ok());
         // Cutting takes a while, and the camera must not wait for it.
-        if let (Some(cut), Some(round)) = (cut, made.take_if(|_| cut.is_some())) {
-            made = Some(round.cut(cut, dir)?);
-        }
-        if any {
-            made = Some(match made.take() {
-                Some(round) => round.join(next, dir)?,
-                None => next,
-            });
-        }
-        if full && !flags.stopped() {
+        let kept = keep(&mut made);
+        let joined = match &mut made {
+            _ if !any => Ok(()),
+            Some(round) => round.join(&next, dir).map(|both| *round = both),
+            None => {
+                made = Some(next);
+                Ok(())
+            }
+        };
+        if let Err(error) = taken.and(kept).and(joined) {
+            if !waits_after(error, &made, flags, shared)? {
+                return Ok(None);
+            }
+        } else if full && !flags.stopped() {
             lock(shared).full = true;
             flags.pause();
         }
@@ -959,9 +1033,23 @@ fn record_circle(dir: &Path, flags: &Flags, shared: &Mutex<Shared>, take: Take) 
     Ok(Some(round.recording(film.keep(), still)))
 }
 
+/// Lets a round message wait after something went wrong. False if nobody
+/// wants it, and the error itself if there is nothing to keep.
+fn waits_after(error: anyhow::Error, made: &Option<Round>, flags: &Flags, shared: &Mutex<Shared>) -> Result<bool> {
+    let Some(round) = made.as_ref().filter(|round| round.seconds >= SHORTEST) else { return Err(error) };
+    if !flags.hold() {
+        return Ok(false);
+    }
+    let mut shared = lock(shared);
+    (shared.trouble, shared.seconds) = (Some(error), round.seconds);
+    shared.heard = Some(round.recording(round.film.path().into(), None));
+    Ok(true)
+}
+
 /// Films with the camera and the microphone.
 fn film_camera(path: &Path, halt: &AtomicBool, shared: &Mutex<Shared>, seen: Seen) -> Result<()> {
     let mut camera = open_camera(None)?;
+    let mut writer = FilmWriter::circle(path)?;
     let (sender, heard): (Sender<Vec<i16>>, Receiver<Vec<i16>>) = channel();
     // The microphone must not go on listening when the camera fails.
     let end = AtomicBool::new(false);
@@ -976,8 +1064,7 @@ fn film_camera(path: &Path, halt: &AtomicBool, shared: &Mutex<Shared>, seen: See
             })
         });
         let start = Instant::now();
-        let mut film = || -> Result<FilmWriter> {
-            let mut writer = FilmWriter::circle(path)?;
+        let mut film = || -> Result<()> {
             let first = round_cut(&first);
             writer.picture(&first, Duration::ZERO)?;
             seen(0., &first);
@@ -988,21 +1075,22 @@ fn film_camera(path: &Path, halt: &AtomicBool, shared: &Mutex<Shared>, seen: See
                 for samples in heard.try_iter() {
                     writer.sound(&samples)?;
                 }
-                if !seen(at.as_secs_f32(), &picture) || halt.load(Ordering::Relaxed) {
+                let over = halt.load(Ordering::Relaxed) || listener.is_finished();
+                if !seen(at.as_secs_f32(), &picture) || over {
                     break;
                 }
             }
-            Ok(writer)
+            Ok(())
         };
         let film = film();
         end.store(true, Ordering::Relaxed);
         let sound = listener.join().unwrap_or_else(|_| bail!("the microphone thread failed"));
-        let mut writer = film?;
-        sound?;
         for samples in heard.try_iter() {
             writer.sound(&samples)?;
         }
-        writer.finish()
+        // What was filmed until something failed is whole nevertheless.
+        writer.finish_circle()?;
+        film.and(sound)
     })
 }
 
@@ -1022,7 +1110,7 @@ fn film_nothing(path: &Path, halt: &AtomicBool, shared: &Mutex<Shared>, seen: Se
         film.sound(&sound)?;
         lock(shared).level = loudness(&sound.iter().map(|s| s / 5).collect::<Vec<_>>());
         if !seen(at.as_secs_f32(), &picture) || halt.load(Ordering::Relaxed) {
-            return film.finish();
+            return film.finish_circle();
         }
         thread::sleep(Duration::from_millis(33));
     }
@@ -1156,6 +1244,183 @@ mod tests {
     #[test]
     fn a_round_message_waits_is_cut_and_goes_on() {
         in_two_parts(true);
+    }
+
+    fn longer(than: f32) -> impl FnMut(&mut Recorder) -> Option<()> {
+        move |r| {
+            r.poll();
+            (r.seconds > than).then_some(())
+        }
+    }
+
+    fn written(r: &mut Recorder) -> Option<Recording> {
+        r.poll();
+        r.heard.clone()
+    }
+
+    fn left_in(dir: &Path) -> usize {
+        fs::read_dir(dir).unwrap().count()
+    }
+
+    /// Sent at once after it has gone on, when the part that is kept may not
+    /// have been cut yet: that is cut once, neither twice nor not at all.
+    #[test]
+    fn what_is_kept_is_cut_once() {
+        for circle in [false, true] {
+            let dir = dir(if circle { "round-once" } else { "voice-once" });
+            let mut recorder = Recorder::pretend(circle, dir.clone());
+            until(&mut recorder, longer(1.6));
+            recorder.pause();
+            until(&mut recorder, written);
+            let whole = recorder.seconds;
+            recorder.resume(Some((0.5, 1.)));
+            recorder.finish(None);
+            let made = until(&mut recorder, |r| r.poll().1).unwrap().unwrap();
+            let long = recorder.seconds;
+            assert!((whole * 0.45..whole * 0.5 + 0.3).contains(&long), "{long} of {whole}");
+            made.remove();
+            assert_eq!(left_in(&dir), 0);
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    /// A recorder that is let go of while the file is made leaves nothing.
+    #[test]
+    fn what_nobody_waits_for_is_deleted() {
+        let dir = dir("voice-dropped");
+        let mut recorder = Recorder::pretend(false, dir.clone());
+        until(&mut recorder, longer(0.3));
+        recorder.finish(None);
+        let shared = recorder.shared.clone();
+        drop(recorder);
+        let start = Instant::now();
+        while lock(&shared).result.is_none() {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(left_in(&dir), 0);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The camera may wait before the microphone has given anything.
+    #[test]
+    fn a_film_without_sound_can_be_joined_and_cut() {
+        let dir = dir("round-silent");
+        let film = |name: &str, pictures: usize, sound: usize| {
+            let path = dir.join(name);
+            let mut writer = FilmWriter::circle(&path).unwrap();
+            for n in 0..pictures {
+                let at = n as f32 / 30.;
+                writer.picture(&test_picture(at), Duration::from_secs_f32(at)).unwrap();
+            }
+            writer.sound(&tone(0, sound)).unwrap();
+            writer.finish_circle().unwrap();
+            path
+        };
+        let one = film("one.mp4", 1, 0);
+        let silent = film("silent.mp4", 30, 0);
+        let normal = film("normal.mp4", 30, RATE as usize);
+        for (parts, long) in [([&one, &normal], 1.03), ([&normal, &silent], 2.), ([&silent, &silent], 2.)] {
+            let (both, cut) = (dir.join("both.mp4"), dir.join("cut.mp4"));
+            join(&parts.map(PathBuf::as_path), &both).unwrap();
+            let heard = |path: &Path| video::sound(path, Duration::from_secs(10)).unwrap().len() as f32 / RATE as f32;
+            assert!((heard(&both) - long).abs() < 0.2, "{} of {long}", heard(&both));
+            cut_film(&both, &cut, 0.5..1.).unwrap();
+            assert!((heard(&cut) - 0.5).abs() < 0.2, "{}", heard(&cut));
+            assert!(video::probe(&cut).unwrap().first_frame.is_some());
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The microphone goes away in the middle, is still away when the
+    /// recording is to go on, and what was heard before is sent.
+    #[test]
+    fn voice_outlives_its_microphone() {
+        let dir = dir("voice-trouble");
+        let mut times = 0;
+        let mut recorder = Recorder::run(false, {
+            let dir = dir.clone();
+            move |flags, shared| {
+                record_voice(&dir, flags, shared, |_, heard| {
+                    times += 1;
+                    if times == 1 {
+                        heard(&tone(0, RATE as usize))?;
+                    }
+                    bail!("no microphone")
+                })
+            }
+        });
+        for time in 0..2 {
+            let heard = until(&mut recorder, written);
+            assert!(recorder.trouble.take().is_some() && recorder.paused(), "{time}");
+            assert!(heard.path.exists() && recorder.seconds == 1., "{}", recorder.seconds);
+            if time == 0 {
+                recorder.resume(None);
+            }
+        }
+        recorder.finish(None);
+        let made = until(&mut recorder, |r| r.poll().1).unwrap().unwrap();
+        assert_eq!((made.seconds, left_in(&dir)), (1, 1));
+        // With nothing made before there is only the error.
+        let mut recorder = Recorder::run(false, {
+            let dir = dir.clone();
+            move |flags, shared| record_voice(&dir, flags, shared, |_, _| bail!("no microphone"))
+        });
+        assert!(until(&mut recorder, |r| r.poll().1).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Films, and fails when it is asked to go on.
+    fn film_once(path: &Path, halt: &AtomicBool, shared: &Mutex<Shared>, seen: Seen) -> Result<()> {
+        ensure!(lock(shared).seconds == 0., "no camera");
+        film_nothing(path, halt, shared, seen)
+    }
+
+    /// Films, and breaks off with the file written.
+    fn film_breaks(path: &Path, _: &AtomicBool, shared: &Mutex<Shared>, seen: Seen) -> Result<()> {
+        let start = Instant::now();
+        let mut enough = |at: f32, picture: &RgbImage| seen(at, picture) && start.elapsed().as_secs_f32() < 0.6;
+        film_nothing(path, &AtomicBool::new(false), shared, &mut enough)?;
+        bail!("no camera")
+    }
+
+    #[test]
+    fn a_round_message_outlives_its_camera() {
+        for (name, take) in [("round-busy", film_once as Take), ("round-breaks", film_breaks as Take)] {
+            let dir = dir(name);
+            let mut recorder = Recorder::run(true, {
+                let dir = dir.clone();
+                move |flags, shared| record_circle(&dir, flags, shared, take)
+            });
+            until(&mut recorder, longer(0.4));
+            if name == "round-busy" {
+                recorder.pause();
+                until(&mut recorder, written);
+                assert!(recorder.trouble.is_none());
+                recorder.resume(None);
+            }
+            let heard = until(&mut recorder, written);
+            assert!(recorder.trouble.take().is_some() && heard.path.exists());
+            let long = recorder.seconds;
+            assert!(long > 0.4);
+            // What cannot be cut is not sent whole, but waits again.
+            let aside = dir.join("aside");
+            fs::rename(&heard.path, &aside).unwrap();
+            recorder.finish(Some((0.5, 1.)));
+            until(&mut recorder, |r| {
+                r.poll();
+                r.trouble.take()
+            });
+            assert!(recorder.paused() && recorder.seconds == long);
+            assert_eq!(recorder.heard.as_ref().unwrap().path, heard.path);
+            fs::rename(&aside, &heard.path).unwrap();
+            recorder.finish(Some((0.5, 1.)));
+            let made = until(&mut recorder, |r| r.poll().1).unwrap().unwrap();
+            assert!((recorder.seconds - long / 2.).abs() < 0.01);
+            made.remove();
+            assert_eq!(left_in(&dir), 0);
+            fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     #[test]

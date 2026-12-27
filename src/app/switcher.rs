@@ -199,10 +199,19 @@ impl Rustgram {
     }
 
     /// Ctrl+Q takes the chosen chat out of the past: ChatSwitchProcess::remove.
-    fn switcher_forget(&mut self, cx: &mut Context<Self>) {
-        let switcher = &mut cx.global_mut::<Keys>().switcher;
+    fn switcher_forget(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let switcher = &cx.global::<Keys>().switcher;
         let Some(at) = switcher.selected.filter(|at| *at < switcher.list.len()) else { return };
-        let id = switcher.list.remove(at);
+        let id = switcher.list[at];
+        let goes = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+            cx.global_mut::<Keys>().switcher.opened.retain(|other| *other != id);
+            this.leave_chat(cx);
+        };
+        if self.selected == Some(id) && self.record_first(window, cx, goes) {
+            return self.close_switcher(cx);
+        }
+        let switcher = &mut cx.global_mut::<Keys>().switcher;
+        switcher.list.remove(at);
         switcher.opened.retain(|other| *other != id);
         // The choice goes to the chat before; the first one leaves none.
         switcher.selected = at.checked_sub(1);
@@ -234,7 +243,7 @@ impl Rustgram {
             "up" => self.switcher_move(Way::Up, window, cx),
             "down" => self.switcher_move(Way::Down, window, cx),
             // A letter is the same key in every layout.
-            "q" => self.switcher_forget(cx),
+            "q" => self.switcher_forget(window, cx),
             // HandleEvent: no command is run while the chats are on offer.
             _ => {}
         }

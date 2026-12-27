@@ -111,7 +111,7 @@ impl Rustgram {
         let found = self.chat(chat).into_iter().flat_map(|chat| &chat.messages).chain(shared);
         let found = found.chain(viewed).find(|m| m.id == message).cloned();
         // And what the player has found for its list
-        let found = found.or_else(|| player_bar::found_track(chat, message));
+        let found = found.or_else(|| player_bar::found_track((self.client(), chat), message));
         let song = |m: &Message| match m.card.as_ref().map(|card| &card.kind) {
             Some(CardKind::Song { name, .. }) => Some(name.clone()),
             _ => None,

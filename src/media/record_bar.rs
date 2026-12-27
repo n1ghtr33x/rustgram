@@ -25,7 +25,7 @@ use crate::{
     media::voice,
     messages::later::How,
     telegram::model::{Card, CardKind, ChatKind, Clip, Media, MediaKind, Message, duration},
-    ui::Rustgram,
+    ui::{Rustgram, Thread},
 };
 use gpui::{
     AnyElement, App, Bounds, BoxShadow, Context, Div, FocusHandle, Focusable, FontWeight, HighlightStyle, KeyDownEvent,
@@ -56,13 +56,14 @@ const HEARD: [f32; 4] = [5., 8., 5., 9.];
 const PREVIEW: f32 = 300.;
 const COMES: f32 = 0.7;
 /// How long the word about «Play once» stays after a click (kTimeout)
-const TOLD: u64 = 3000;
+const TOLD: Duration = Duration::from_millis(3000);
 /// How often the others are told that something is recorded: they forget it
 /// after a little more
 const TELL: Duration = Duration::from_secs(5);
-/// A shorter press is a click: the recording begins after universalDuration
-/// and has to go on for another 120 ms.
-const CLICK: Duration = Duration::from_millis(UNIVERSAL_DURATION + 120);
+/// A shorter press is a click (checkTipRequired): the bar comes after
+/// universalDuration, and kMinSamples have to fit in after that. Something is
+/// captured once the bar has come and until it has gone again.
+const CLICK: Duration = Duration::from_millis(UNIVERSAL_DURATION + (record::SHORTEST * 1000.) as u64);
 
 /// What the button at the right of the field shows (SendButton::Type)
 #[derive(Clone, Copy, PartialEq)]
@@ -146,7 +147,9 @@ impl Default for Recordings {
 
 pub struct Current {
     recorder: Recorder,
+    /// Where it is sent, wherever the user is by then
     chat: i64,
+    thread: Option<Thread>,
     /// When it began, for the red dot
     start: Instant,
     /// How much of the bar is seen (showAnimation)
@@ -303,6 +306,19 @@ impl Heard {
         self.pictures.into_iter().for_each(|picture| cx.drop_image(picture, None));
     }
 
+    /// What is seen of the players, to know when it has changed
+    fn looks(&self) -> [(usize, u32, bool, bool); 2] {
+        let look = |playing: &Playing, silent: bool| {
+            playing.borrow().as_ref().map_or((0, 0, true, false), |player| {
+                let picture = player.shown.as_ref().map_or(0, |shown| Arc::as_ptr(shown) as usize);
+                // Nothing tells how far the silent one has got but its picture.
+                let progress = if silent { 0 } else { player.progress().to_bits() };
+                (picture, progress, player.state.paused, true)
+            })
+        };
+        [look(&self.player, false), self.silent.as_ref().map_or((0, 0, true, false), |silent| look(silent, true))]
+    }
+
     /// Goes on with what plays, inside the part that is kept.
     fn follow(&self, cx: &mut App) {
         let (from, till) = self.trim;
@@ -351,8 +367,9 @@ pub struct Discard {
 }
 
 impl Current {
-    fn new(recorder: Recorder, chat: i64, locked: bool, focus: FocusHandle) -> Self {
+    fn new(recorder: Recorder, (chat, thread): (i64, Option<Thread>), locked: bool, focus: FocusHandle) -> Self {
         Self {
+            thread,
             focus,
             focused: Cell::new(false),
             recorder,
@@ -373,6 +390,21 @@ impl Current {
             listening: Cell::new(Run::at(0.)),
             flip: Cell::new(Run::at(0.)),
         }
+    }
+
+    /// Whether it waits to be listened to and everything has come to rest:
+    /// then nothing is drawn anew until something changes.
+    fn rests(&self) -> bool {
+        let lock = &self.lock;
+        let runs = [&self.seen, &self.listening, &self.flip, &self.once_shown, &lock.shown, &lock.closed, &lock.stop];
+        let Some(heard) = self.heard.as_ref().filter(|_| self.listens && self.leaving.is_none()) else { return false };
+        self.listening.get().rests_at(1.) && !runs.iter().any(|run| run.get().moves()) && !heard.label.get().moves()
+    }
+
+    /// The part that is kept when it ends now. What has been cut once is not
+    /// cut again, though it is still seen while the recording goes on.
+    fn cut(&self) -> Option<record::Cut> {
+        self.heard.as_ref().filter(|_| self.listens).and_then(Heard::cut)
     }
 
     /// How far what was recorded has taken the place of the recording
@@ -427,7 +459,11 @@ impl Rustgram {
             Recorder::pretend(circle, outgoing())
         };
         self.show_recording(chat, Some(circle), cx);
-        self.recordings.current = Some(Current::new(recorder, chat, locked, cx.focus_handle()));
+        self.recordings.current = Some(Current::new(recorder, (chat, self.thread.clone()), locked, cx.focus_handle()));
+        self.watch_recording(cx);
+    }
+
+    fn watch_recording(&mut self, cx: &mut Context<Self>) {
         let number = self.recordings.number;
         cx.spawn(async move |this, cx| {
             let mut last = Instant::now();
@@ -455,17 +491,36 @@ impl Rustgram {
         if let Some(old) = old {
             cx.drop_image(old, None);
         }
+        // Something went wrong, and what was made before waits.
+        if let Some(error) = current.recorder.trouble.take()
+            && current.leaving != Some(false)
+        {
+            (self.recordings.held, current.leaving) = (None, None);
+            current.lock.close();
+            let chat = current.chat;
+            self.show_recording(chat, None, cx);
+            self.recording_failed(&error, cx);
+        }
+        let Some(current) = &mut self.recordings.current else { return false };
+        let mut changed = !current.rests();
         // What was recorded has been written, to be listened to.
         if current.heard.is_none() && current.recorder.paused()
             && let Some(recording) = current.recorder.heard.clone()
         {
             (current.heard, current.listens) = (Some(Heard::new(recording, current.recorder.seconds)), true);
+            changed = true;
         }
         if !current.listens && current.listening() <= 0. && let Some(heard) = current.heard.take() {
             heard.close(cx);
         }
         if let Some(heard) = &current.heard {
+            let before = heard.looks();
             heard.follow(cx);
+            changed |= heard.looks() != before;
+        }
+        // The word about «Play once» has been there long enough.
+        if current.once_told.take_if(|at| at.elapsed() >= TOLD).is_some() {
+            changed = true;
         }
         // The lock is only pulled while the button is held and something is heard.
         if held && current.recorder.seconds > 0. && !glide(&current.lock.shown, 1., LOCK_SHOW).1 {
@@ -476,7 +531,10 @@ impl Rustgram {
             let (chat, circle) = (current.chat, current.recorder.circle);
             self.show_recording(chat, Some(circle), cx);
         }
-        cx.notify();
+        if changed {
+            eprintln!("notify {}", current.rests());
+            cx.notify();
+        }
         // Without a button that is held or was locked nobody decides any more.
         if let Some(result) = result {
             self.recordings.held = None;
@@ -536,14 +594,18 @@ impl Rustgram {
         let Some(current) = self.recordings.current.take() else { return };
         self.recordings.held = None;
         self.recordings.number += 1;
-        let cut = current.heard.as_ref().and_then(Heard::cut);
-        let Current { mut recorder, chat, how, once, .. } = self.drop_recording(current, cx);
-        recorder.finish(cut);
+        let (cut, chat) = (current.cut(), current.chat);
+        let mut current = self.drop_recording(current, cx);
+        current.recorder.finish(cut);
         let (reply_to, topic) = (self.reply_to.take(), self.topic(chat));
         cx.spawn(async move |this, cx| {
             let result = loop {
-                if let (_, Some(result)) = recorder.poll() {
+                if let (_, Some(result)) = current.recorder.poll() {
                     break result;
+                }
+                if let Some(error) = current.recorder.trouble.take() {
+                    let _ = this.update(cx, |this, cx| this.recording_back(current, reply_to, &error, cx));
+                    return;
                 }
                 cx.background_executor().timer(Duration::from_millis(16)).await;
             };
@@ -553,11 +615,16 @@ impl Rustgram {
                     Ok(None) => return,
                     Err(error) => return this.recording_failed(&error, cx),
                 };
+                let Current { how, once, thread, .. } = current;
                 let before = std::mem::replace(&mut this.how, how);
                 if this.td.is_some() {
                     this.post_recording(chat, recording, topic, reply_to.map(|m| m.id), once, cx);
                 } else {
+                    // It belongs where it was recorded.
+                    let shown = std::mem::replace(&mut this.thread, thread);
                     this.add_demo_recording(chat, recording, reply_to, cx);
+                    this.thread = shown;
+                    this.rebuild();
                 }
                 this.how = before;
             });
@@ -565,8 +632,36 @@ impl Rustgram {
         .detach();
     }
 
-    /// Ends the recording at once, without sending anything.
+    /// It could not be finished as it was asked to be. What there is waits
+    /// again, if its chat is still open.
+    fn recording_back(
+        &mut self,
+        old: Current,
+        reply_to: Option<Message>,
+        error: &anyhow::Error,
+        cx: &mut Context<Self>,
+    ) {
+        self.recording_failed(error, cx);
+        let root = |thread: &Option<Thread>| thread.as_ref().map(|thread| (thread.chat, thread.root));
+        let here = self.selected == Some(old.chat) && root(&self.thread) == root(&old.thread);
+        if !here || self.recordings.current.is_some() {
+            return;
+        }
+        self.reply_to = self.reply_to.take().or(reply_to);
+        self.recordings.number += 1;
+        let (how, once) = (old.how, old.once);
+        let back = Current::new(old.recorder, (old.chat, old.thread), true, old.focus);
+        self.recordings.current = Some(Current { how, once, ..back });
+        self.watch_recording(cx);
+    }
+
+    /// Ends the recording at once. Nothing is sent, unless it was to be sent
+    /// already and only the bar has not gone yet: that goes to its own chat,
+    /// so this comes before another one is opened.
     pub fn cancel_recording(&mut self, cx: &mut Context<Self>) {
+        if self.recordings.current.as_ref().is_some_and(|current| current.leaving == Some(true)) {
+            return self.finish_recording(cx);
+        }
         self.recordings.held = None;
         self.recordings.number += 1;
         // Dropping the recorder stops it and deletes the file.
@@ -901,6 +996,7 @@ impl Rustgram {
     /// is recorded. The bar comes and goes in universalDuration; in between
     /// the composer is not there at all.
     pub fn record_over(&self, field: Div, scale: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        eprintln!("draw {} rests {:?}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis(), self.recordings.current.as_ref().map(|c| c.rests()));
         // Nothing else has the keys: neither a box nor another field.
         let composer = self.composer.focus_handle(cx);
         let free = window.focused(cx).is_none_or(|focus| focus == self.root_focus || focus == composer);
@@ -910,8 +1006,6 @@ impl Rustgram {
             }
             return field.into_any_element();
         };
-        // The dot, the shapes around the button and the lock all move.
-        window.request_animation_frame();
         // They come back to the bar when a question about it has been closed.
         if !current.focused.replace(true) || (free && self.dialog.is_none()) {
             self.recordings.had_keys.set(true);
@@ -920,6 +1014,11 @@ impl Rustgram {
         let (seen, _) = glide(&current.seen, if current.leaving.is_some() { 0. } else { 1. }, UNIVERSAL_DURATION);
         let under = if seen >= 1. { div().flex_none().h(px(SEND.1)) } else { field };
         let bar = self.record_bar(current, seen, scale, window, cx);
+        // The dot, the shapes around the button and the lock all move, until
+        // what was recorded waits.
+        if !current.rests() {
+            window.request_animation_frame();
+        }
         div().relative().flex_none().child(under).child(bar).into_any_element()
     }
 
@@ -1140,7 +1239,7 @@ impl Rustgram {
             .when(goes, |el| el.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.record_once(cx))));
         // The word about it: until the first click what it is for, and then
         // for a while what it has done
-        let told = current.once_told.is_some_and(|at| at.elapsed() < Duration::from_millis(TOLD));
+        let told = current.once_told.is_some();
         let words = match (told, self.layout.once_known, current.recorder.circle) {
             (true, _, true) => Some("lng_record_once_active_video"),
             (true, _, false) => Some("lng_record_once_active_tooltip"),
@@ -1440,6 +1539,12 @@ mod tests {
     fn stars_make_words_bold() {
         assert_eq!(marked("Так **исчезло** оно"), ("Так исчезло оно".into(), vec![7..21]));
         assert_eq!(marked("Просто"), ("Просто".into(), vec![]));
+    }
+
+    /// checkTipRequired: 120 ms until the bar comes and 200 ms of sound
+    #[test]
+    fn a_click_is_shorter_than_what_can_be_sent() {
+        assert_eq!(CLICK, Duration::from_millis(320));
     }
 
     #[test]

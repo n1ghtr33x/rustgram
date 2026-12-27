@@ -82,6 +82,10 @@ enum Open {
     List,
 }
 
+/// A chat of an account: private chats have the same number in all of them,
+/// and the files of one are not those of another.
+type Place = (Option<i32>, i64);
+
 /// How the player is set, for every account as in Telegram Desktop, and what
 /// is open on its strip. How it is set is kept in `layout.txt`, see `lines`.
 struct Bar {
@@ -100,10 +104,12 @@ struct Bar {
     moves: u64,
     /// What Telegram has found around the track that plays: the chat,
     /// whether it is music, and the messages
-    found: Option<(i64, bool, Vec<Message>)>,
+    found: Option<(Place, bool, Vec<Message>)>,
     /// Whether it has been asked, by chat and message
-    asked: Option<(i64, i64)>,
-    /// A random order: the tracks that were played, and which of them plays
+    asked: Option<(Place, i64)>,
+    /// A random order: where it goes on, the tracks that were played, and
+    /// which of them plays
+    plays_in: Place,
     played: Vec<i64>,
     at: usize,
     seed: u32,
@@ -122,6 +128,7 @@ thread_local! {
             moves: 0,
             found: None,
             asked: None,
+            plays_in: (None, 0),
             played: Vec::new(),
             at: 0,
             seed: 0x9E37_79B9,
@@ -212,9 +219,9 @@ pub fn read(name: &str, value: &str) -> bool {
 }
 
 /// What Telegram has found for the list of a chat, if it knows this message.
-pub fn found_track(chat: i64, message: i64) -> Option<Message> {
+pub fn found_track(place: Place, message: i64) -> Option<Message> {
     BAR.with_borrow(|bar| {
-        let (_, _, found) = bar.found.as_ref().filter(|(of, ..)| *of == chat)?;
+        let (_, _, found) = bar.found.as_ref().filter(|(of, ..)| *of == place)?;
         found.iter().find(|m| m.id == message).cloned()
     })
 }
@@ -342,8 +349,9 @@ impl Rustgram {
         let loaded = self.chat(track.chat).into_iter().flat_map(|chat| &chat.messages);
         let shared = self.profile.iter().filter(|profile| profile.peer == track.chat).flat_map(|p| &p.shared);
         let mut all: Vec<(i64, i32)> = loaded.chain(shared).filter_map(|m| sound(m, track.song)).collect();
+        let place = (self.client(), track.chat);
         BAR.with_borrow(|bar| {
-            if let Some((_, _, found)) = bar.found.as_ref().filter(|(chat, songs, _)| (*chat, *songs) == (track.chat, track.song)) {
+            if let Some((_, _, found)) = bar.found.as_ref().filter(|(of, songs, _)| (*of, *songs) == (place, track.song)) {
                 all.extend(found.iter().filter_map(|m| sound(m, track.song)));
             }
         });
@@ -356,7 +364,7 @@ impl Rustgram {
     fn player_message(&self, chat: i64, message: i64) -> Option<Message> {
         let loaded = self.chat(chat).into_iter().flat_map(|chat| &chat.messages);
         let shared = self.profile.iter().flat_map(|profile| &profile.shared);
-        loaded.chain(shared).find(|m| m.id == message).cloned().or_else(|| found_track(chat, message))
+        loaded.chain(shared).find(|m| m.id == message).cloned().or_else(|| found_track((self.client(), chat), message))
     }
 
     /// The track `step` places further than a track, as the order and the
@@ -370,7 +378,11 @@ impl Rustgram {
             false => (Order::Default, Repeat::None),
         };
         if order == Order::Shuffle {
+            let place = (self.client(), track.chat);
             return BAR.with_borrow_mut(|bar| {
+                if std::mem::replace(&mut bar.plays_in, place) != place {
+                    (bar.played, bar.at) = (Vec::new(), 0);
+                }
                 if bar.played.get(bar.at) != Some(&track.message) {
                     bar.played.push(track.message);
                     bar.at = bar.played.len() - 1;
@@ -408,7 +420,8 @@ impl Rustgram {
         // The made-up chats are loaded whole.
         let Some(client) = self.client() else { return };
         let (chat, message, songs) = (track.chat, track.message, track.song);
-        let known = BAR.with_borrow_mut(|bar| bar.asked.replace((chat, message)) == Some((chat, message)));
+        let place = (Some(client), chat);
+        let known = BAR.with_borrow_mut(|bar| bar.asked.replace((place, message)) == Some((place, message)));
         if known || track.film {
             return;
         }
@@ -423,7 +436,7 @@ impl Rustgram {
             let _ = this.update(cx, |this, cx| match found {
                 Ok(FoundChatMessages::FoundChatMessages(found)) => {
                     let messages = found.messages.iter().map(|m| convert(m, &this.chats, &this.people)).collect();
-                    BAR.with_borrow_mut(|bar| bar.found = Some((chat, songs, messages)));
+                    BAR.with_borrow_mut(|bar| bar.found = Some((place, songs, messages)));
                     cx.notify();
                 }
                 Err(error) => eprintln!("TDLib: {} {}", error.code, error.message),
@@ -975,6 +988,15 @@ mod tests {
         assert_eq!(speed_of(&track(true, 100)), None);
         assert_eq!(speed_of(&track(true, LONG_SONG)), Some(1.));
         assert_eq!(speed_of(&track(false, 3)), Some(2.));
+    }
+
+    /// Two accounts talk to the same person: the chat has one number.
+    #[test]
+    fn what_was_found_for_one_account_is_not_for_another() {
+        let found = vec![Message { id: 6, ..Message::default() }];
+        BAR.with_borrow_mut(|bar| bar.found = Some(((Some(1), 70), false, found)));
+        assert!(found_track((Some(1), 70), 6).is_some());
+        assert!(found_track((Some(2), 70), 6).is_none() && found_track((Some(1), 71), 6).is_none());
     }
 
     #[test]
