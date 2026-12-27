@@ -237,3 +237,7 @@ tooltipBorderFg: #3a3a37;
 // The gallery of wallpapers and the slider that dims one
 overviewCheckBorder: windowBg;
 mediaPlayerInactiveFg: #4a4a46;
+// What the accents of other themes are checked with
+msgOutBgSelected: #d9775766;
+historyLinkInFgSelected: #e8a089;
+sliderBgActive: #c6613f;

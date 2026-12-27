@@ -138,17 +138,18 @@ impl Layout {
     /// Tells the parts that draw and listen what the user has chosen.
     pub fn apply(&self) {
         crate::messages::rich::set_size(self.text_size());
-        crate::kit::theme::set(self.themes.theme());
+        crate::kit::theme::set(self.themes);
         crate::kit::input::CTRL_ENTER.store(self.ctrl_enter, Ordering::Relaxed);
         crate::kit::anim::STILL.store(self.still, Ordering::Relaxed);
     }
 
     /// The settings that are only written down when they are on
-    fn flags(&mut self) -> [(&'static str, &mut bool); 17] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 18] {
         [
             ("wallpaper_tile", &mut self.tile_day),
             ("wallpaper_night_tile_off", &mut self.no_tile_night),
             ("auto_night", &mut self.themes.auto),
+            ("system_accent", &mut self.themes.system_accent),
             ("archive_folded", &mut self.archive_folded),
             ("notification_sound_off", &mut self.no_sound),
             ("notification_text_off", &mut self.no_preview),
@@ -239,6 +240,10 @@ impl Layout {
                 }
                 // How the tinted night theme was written before there was `theme`
                 ("night_theme", "true") => layout.themes.choose(Theme::Tinted),
+                // The accent colour of a theme of Telegram Desktop, as six hex digits
+                (name @ ("accent_classic" | "accent_day" | "accent_tinted" | "accent_night"), color) => {
+                    layout.themes.read_accent(name, color)
+                }
                 (name, value) => {
                     for (flag, on) in layout.flags() {
                         if flag == name {
@@ -271,6 +276,7 @@ impl Layout {
         let Themes { day, night, .. } = self.themes;
         let (day, night, theme) = (day.name(), night.name(), self.themes.theme().name());
         let theme = format!("theme_day = {day}\ntheme_night = {night}\ntheme = {theme}\n");
+        let theme = theme + &self.themes.accent_lines();
         let mut copy = self.clone();
         let flags: String = copy
             .flags()
@@ -597,5 +603,23 @@ mod tests {
         // A theme of the day cannot be that of the night.
         assert_eq!(themes("theme_night = day\ntheme_day = claude"), Themes::default());
         assert_eq!(themes("theme_night = night\ntheme = classic").night, Theme::Night);
+    }
+
+    #[test]
+    fn accents_are_remembered() {
+        let themes = |text: &str| Layout::parse(text).themes;
+        let accents = [Some(0xd46c99), None, Some(0x00a0ff), None];
+        let layout = Layout { themes: Themes { accents, system_accent: true, ..Themes::NEW }, ..Layout::default() };
+        let text = layout.text();
+        assert!(text.contains("accent_classic = d46c99\naccent_tinted = 00a0ff\n") && text.contains("system_accent = true"));
+        assert_eq!(Layout::parse(&text), layout);
+        // A file from before the accents has none, and writes nothing about them.
+        let old = "theme_day = day\ntheme_night = tinted\ntheme = tinted\nauto_night = true\n";
+        assert_eq!((themes(old).accents, themes(old).system_accent), ([None; 4], false));
+        assert!(!Layout::parse(old).text().contains("accent"));
+        // Claude has the one accent, and a colour is six hex digits.
+        let wrong = "accent_claude = d97757\naccent_day = blue\naccent_night = 1234567\nsystem_accent = yes";
+        assert_eq!(themes(wrong), Themes::default());
+        assert_eq!(themes("accent_night = 4E9C57").accents[3], Some(0x4e9c57));
     }
 }
