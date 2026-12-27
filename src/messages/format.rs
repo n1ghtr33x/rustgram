@@ -35,7 +35,7 @@ impl Rustgram {
         let Some(Dialog::Code { field, part, language }) = &self.dialog else { return };
         let (field, part) = (field.clone(), part.clone());
         let language = language.read(cx).text().trim().to_lowercase();
-        self.dialog = None;
+        self.close_dialog(window, cx);
         window.focus(&field.focus_handle(cx), cx);
         field.update(cx, |field, cx| field.put_code(part, language, cx));
         cx.notify();
@@ -51,7 +51,7 @@ impl Rustgram {
             return;
         };
         let text = if text.trim().is_empty() { url.clone() } else { text };
-        self.dialog = None;
+        self.close_dialog(window, cx);
         window.focus(&field.focus_handle(cx), cx);
         field.update(cx, |field, cx| field.put_link(part, &text, url, cx));
         cx.notify();

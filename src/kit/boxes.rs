@@ -200,8 +200,23 @@ pub enum Dialog {
 /// `Rustgram::dialog`: LayerStackWidget.
 #[derive(Default)]
 pub struct Boxes {
+    /// The boxes that the open one lies over, the lowest first. They are not
+    /// drawn: pushLayer hides the layer that another one covers.
+    under: Vec<Dialog>,
     /// The box that is fading away
     gone: anim::Ghost<Dialog>,
+}
+
+/// Where a new box goes: LayerOption::KeepOther. It lies over the boxes that
+/// are open, and closing it brings the one under it back. A box of a kind
+/// that is in the stack already is the next step of that box: it takes its
+/// place, and what lay over it is closed. Returns the boxes under the new one.
+fn stacked(mut open: Vec<Dialog>, new: &Dialog) -> Vec<Dialog> {
+    let kind = std::mem::discriminant(new);
+    if let Some(at) = open.iter().position(|other| std::mem::discriminant(other) == kind) {
+        open.truncate(at);
+    }
+    open
 }
 
 /// defaultBoxButton, and attentionBoxButton for what cannot be taken back:
@@ -263,7 +278,22 @@ impl Rustgram {
         self.folder_menu = None;
         // Another box has another list for the arrows.
         cx.global_mut::<Keys>().picker = Default::default();
-        match &dialog {
+        self.box_focus(&dialog, window, cx);
+        let mut open = std::mem::take(&mut self.boxes.under);
+        // Without an open box nothing is under it.
+        match self.dialog.take() {
+            Some(top) => open.push(top),
+            None => open.clear(),
+        }
+        self.boxes.under = stacked(open, &dialog);
+        self.dialog = Some(dialog);
+        cx.notify();
+    }
+
+    /// The focus goes into a box that is shown: to its first field, or to
+    /// the box itself.
+    fn box_focus(&self, dialog: &Dialog, window: &mut Window, cx: &mut Context<Self>) {
+        match dialog {
             Dialog::Link { text, url, .. } => {
                 let empty = text.read(cx).text().is_empty();
                 window.focus(&if empty { text } else { url }.focus_handle(cx), cx)
@@ -292,8 +322,6 @@ impl Rustgram {
             // Otherwise Enter would send what is in the composer.
             _ => window.focus(&self.dialog_focus, cx),
         }
-        self.dialog = Some(dialog);
-        cx.notify();
     }
 
     /// A field of a box. Enter in it presses the main button.
@@ -402,16 +430,26 @@ impl Rustgram {
         if self.wallpapers_back() {
             return cx.notify();
         }
-        self.dialog = None;
         cx.global_mut::<Keys>().picker = Default::default();
         self.cancel_pending();
-        if self.settings.is_some() {
+        // closeLayer: the box under the closed one is shown again.
+        self.dialog = self.boxes.under.pop();
+        if let Some(under) = &self.dialog {
+            self.box_focus(under, window, cx);
+        } else if self.settings.is_some() {
             window.focus(&self.root_focus, cx);
         } else {
             let field = if self.photos.is_empty() { &self.composer } else { &self.caption };
             window.focus(&field.focus_handle(cx), cx);
         }
         cx.notify();
+    }
+
+    /// A click beside the box closes all of them:
+    /// LayerStackWidget::backgroundClicked.
+    fn close_boxes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.boxes.under.clear();
+        self.close_dialog(window, cx);
     }
 
     /// The main button of the open box was pressed.
@@ -516,6 +554,12 @@ impl Rustgram {
         }
         let Some(dialog) = self.dialog.take() else { return };
         let pending = self.web_pending.take();
+        // An answer ends what the boxes were about, so those under this one
+        // are closed with it. A box that only tells something closes alone.
+        let tells = matches!(dialog, Dialog::Alert(_) | Dialog::Notice(_) | Dialog::Giveaway(_) | Dialog::Qr(_) | Dialog::Open(_));
+        if !tells {
+            self.boxes.under.clear();
+        }
         self.close_dialog(window, cx);
         match dialog {
             Dialog::Delete { chat, messages, revoke, .. } => {
@@ -628,6 +672,11 @@ impl Rustgram {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        // A box that was taken away without `close_dialog` takes the ones
+        // under it along.
+        if self.dialog.is_none() {
+            self.boxes.under.clear();
+        }
         let last = self.boxes.gone.step_for(self.dialog.as_ref(), now, anim::BOX_DURATION);
         let seen = last.as_ref().map(|(_, seen)| *seen);
         if let Some((last, _)) = last {
@@ -1237,7 +1286,7 @@ impl Rustgram {
             .flex()
             .items_center()
             .justify_center()
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.close_dialog(window, cx)))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.close_boxes(window, cx)))
             .child(frame)
             .children(anim::shield());
         // BackgroundWidget::checkWasShown: the shade comes along easeOutCirc
@@ -1246,5 +1295,22 @@ impl Rustgram {
             el.bg(c("layerBg").opacity(t))
         });
         Some(shade.into_any_element())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_box_lies_over_the_open_ones_and_its_next_step_takes_its_place() {
+        let kinds = |boxes: &[Dialog]| boxes.iter().map(std::mem::discriminant).collect::<Vec<_>>();
+        // A question over a box: the box stays under it.
+        let under = stacked(vec![Dialog::Saved], &Dialog::LogOut);
+        assert_eq!(kinds(&under), kinds(&[Dialog::Saved]));
+        // The next step of a box that is in the stack: it and what lay over it go.
+        let open = vec![Dialog::Saved, Dialog::Qr("a".into()), Dialog::LogOut];
+        assert_eq!(kinds(&stacked(open, &Dialog::Qr("b".into()))), kinds(&[Dialog::Saved]));
+        assert!(stacked(Vec::new(), &Dialog::Saved).is_empty());
     }
 }
