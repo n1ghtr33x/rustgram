@@ -52,6 +52,8 @@ pub struct Shown {
     /// What is quoted of the message that is marked, and where it is drawn
     pub part: Option<(i64, Quote)>,
     pub places: Places,
+    /// The drag at the edge of the chat that scrolls it
+    pub pull: Option<crate::messages::batch::Pull>,
     /// Whether the message that the chat is going to is newer than what is seen
     newer: bool,
     /// The messages whose answers were followed: the button that leads down

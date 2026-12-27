@@ -3,6 +3,7 @@
 use super::*;
 use crate::{
     kit::boxes::Dialog,
+    kit::lang::t,
     messages::forward::Parcel,
     messages::interact::{self},
     telegram::model::{
@@ -25,6 +26,30 @@ impl Rustgram {
             .filter(|_| !secret)
             .and_then(|range| crate::messages::quotes::Quoted::new(&menu.message, range));
         menu.link = self.selecting.borrow().link(key);
+        menu.may_choose = self.may_select() && crate::messages::batch::may_choose(&menu.message);
+        menu.up_to = menu.may_choose && self.may_choose_up_to(menu.message.id);
+        menu.kept = !self.may_copy_words();
+        menu.choosing = (!self.chosen.ids.is_empty()).then(|| self.chosen.ids.contains(&key.1));
+        if menu.choosing == Some(false) {
+            // HistoryInner::showContextMenu while isUponSelected is -2: an
+            // answer, the text and the choosing are left.
+            menu = Menu {
+                edit: None,
+                favorite: None,
+                seen: Default::default(),
+                offered: Vec::new(),
+                may_save: false,
+                may_link: false,
+                may_embed: false,
+                may_report: false,
+                may_count: false,
+                may_pin: false,
+                may_forward: false,
+                for_self: false,
+                for_all: false,
+                ..menu
+            };
+        }
         let useful = self.can_write()
             || !menu.offered.is_empty()
             || menu.edit.is_some()
@@ -32,6 +57,8 @@ impl Rustgram {
             || menu.for_all
             || menu.may_pin
             || menu.may_forward
+            || menu.may_choose
+            || menu.choosing == Some(true)
             || !menu.message.text.is_empty()
             || menu.seen != Default::default()
             || self.message_file(&menu.message).is_some();
@@ -53,6 +80,13 @@ pub fn message_menu(
     cx: &mut Context<Rustgram>,
 ) -> AnyElement {
     let message = &menu.message;
+    let close = cx.listener(|this: &mut Rustgram, _: &gpui::MouseDownEvent, _, cx| {
+        this.menu = None;
+        cx.notify();
+    });
+    if menu.choosing == Some(true) {
+        return popup(menu.at, crate::messages::batch::chosen_menu(!menu.kept, scale, cx), close);
+    }
     // The sender chooses the name, so only films may be opened from here.
     let film = file.clone().filter(|path| crate::media::video::is_video(path));
     let mut items = Vec::new();
@@ -61,7 +95,7 @@ pub fn message_menu(
             interact::reaction_strip(message.id, &menu.offered, &message.reactions, scale, cx);
         items.push(strip);
     }
-    if let Some(picked) = menu.picked.clone() {
+    if let Some(picked) = menu.picked.clone().filter(|_| !menu.kept) {
         let item = menu_item("copy-picked", "menu_copy", "Копировать выделенное", scale);
         items.push(item.on_click(cx.listener(move |this, _, _, cx| {
             this.menu = None;
@@ -124,7 +158,8 @@ pub fn message_menu(
             },
         )));
     }
-    if !message.text.is_empty() {
+    // HistoryInner: what only tells of an event is not copied.
+    if !message.text.is_empty() && message.service.is_none() && !menu.kept {
         let text = message.text.clone();
         items.push(menu_item("copy", "menu_copy", "Копировать текст", scale).on_click(cx.listener(
             move |this, _, _, cx| {
@@ -260,21 +295,24 @@ pub fn message_menu(
         );
     }
     let id = message.id;
-    if crate::messages::batch::may_choose(message) {
-        items.push(menu_item("choose", "menu_select", "Выбрать", scale).on_click(cx.listener(
+    if menu.may_choose {
+        let words = t("lng_context_select_msg");
+        items.push(menu_item("choose", "menu_select", words, scale).on_click(cx.listener(
             move |this, _, _, cx| {
                 this.menu = None;
                 this.choose_message(id, false, cx);
             },
         )));
     }
+    if menu.up_to {
+        let words = t("lng_context_select_msg_bulk");
+        items.push(menu_item("choose-up-to", "menu_select", words, scale).on_click(cx.listener(
+            move |this, _, _, cx| {
+                this.menu = None;
+                this.choose_up_to(id, cx);
+            },
+        )));
+    }
     items.extend(crate::messages::seen::entry(menu, scale, cx));
-    popup(
-        menu.at,
-        items,
-        cx.listener(|this, _, _, cx| {
-            this.menu = None;
-            cx.notify();
-        }),
-    )
+    popup(menu.at, items, close)
 }

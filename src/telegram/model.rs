@@ -507,6 +507,8 @@ pub struct Chat {
     pub draft: Option<crate::chats::drafts::Draft>,
     /// Whether its messages may be deleted for the user alone, and for everyone
     pub erase: (bool, bool),
+    /// Whether its messages may not be passed on or copied
+    pub protected: bool,
     /// Outgoing messages up to this id have been read.
     pub read_outbox: i64,
     /// Incoming ones up to this id have been read.
@@ -590,6 +592,7 @@ impl Chat {
             marked: false,
             draft: None,
             erase: (true, true),
+            protected: false,
             read_outbox: 0,
             read_inbox: 0,
             mentions: 0,

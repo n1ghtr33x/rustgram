@@ -249,13 +249,16 @@ impl Rustgram {
             let fixed = message.media.as_ref().is_some_and(|media| {
                 matches!(media.kind, MediaKind::Sticker | MediaKind::Circle)
             });
-            let edit = (message.out && !fixed)
+            // As TDLib has it: what only tells of an event is neither
+            // edited, pinned, passed on nor copied.
+            let told = message.service.is_some();
+            let edit = (message.out && !fixed && !told)
                 .then(|| Written::new(message.text.clone(), &message.entities));
             let own = self.can_write();
             let secret = self.chat(chat).is_some_and(|chat| chat.secret.is_some());
             let edit = edit.filter(|_| !secret);
             let mut offered = ["👍", "❤", "🔥", "😁", "😢", "🎉", "👏"].map(String::from).to_vec();
-            if secret {
+            if secret || told {
                 offered.clear();
             }
             let seen = self.demo_seen(&message);
@@ -264,14 +267,18 @@ impl Rustgram {
                 edit,
                 for_self: own,
                 for_all: own,
-                may_pin: own && !secret,
-                may_forward: !secret,
-                may_copy: true,
-                may_save: !secret,
+                may_pin: own && !secret && !told,
+                may_forward: !secret && !told,
+                may_copy: !told,
+                may_save: !secret && !told,
                 may_link: !secret,
                 may_embed: message.views > 0,
                 may_report: !message.out && message.service.is_none(),
                 may_count: message.views > 0 && self.has_stats(chat),
+                may_choose: false,
+                up_to: false,
+                choosing: None,
+                kept: false,
                 favorite: crate::messages::about::demo_favorite(&message),
                 seen,
                 offered,
@@ -324,6 +331,10 @@ impl Rustgram {
                     may_embed: false,
                     may_report: false,
                     may_count: false,
+                    may_choose: false,
+                    up_to: false,
+                    choosing: None,
+                    kept: false,
                     favorite,
                     seen: Default::default(),
                     offered,

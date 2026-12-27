@@ -6,20 +6,31 @@ use crate::{
     messages::forward::Parcel,
     kit::icons::icon,
     telegram::model::{self, Message, plural},
-    kit::theme::c,
-    ui::{Row, Rustgram, RowContext},
+    kit::{lang::t, theme::c},
+    ui::{Row, Rustgram, RowContext, menu_item},
 };
 use gpui::{
     AnyElement, Bounds, Canvas, ClickEvent, Context, FontWeight, HitboxBehavior, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, Stateful, Window, canvas, div, prelude::*, px,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Stateful, Task, Window, canvas, div, point, prelude::*, px,
 };
-use std::{collections::BTreeSet, ops::RangeInclusive, rc::Rc};
+use std::{collections::BTreeSet, ops::RangeInclusive, rc::Rc, time::Duration};
 use tdlib_rs::{enums::MessageProperties, functions};
 
 /// Telegram forwards no more than this at once.
 const MOST: usize = 100;
 /// QApplication::startDragDistance
 const DRAG: f32 = 10.;
+/// DraggingScrollManager: how often the chat is scrolled under a drag that is
+/// held at its edge, in milliseconds, and how far at most
+const PULL_EVERY: u64 = 15;
+const PULL_MOST: i32 = 37;
+
+/// A drag that is held over or under the chat and scrolls it. It goes on for
+/// as long as this lives.
+pub struct Pull {
+    at: Point<Pixels>,
+    _task: Task<()>,
+}
 
 #[derive(Clone, Default)]
 pub struct Chosen {
@@ -27,10 +38,10 @@ pub struct Chosen {
     pub ids: BTreeSet<i64>,
     /// Where a click with Shift begins
     last: i64,
-    /// The message over whose row the left button went down, the edges of its
-    /// bubble then, how high the pointer was, and whether it was inside. The
-    /// chat may be scrolled since.
-    press: Option<(i64, (f32, f32), f32, bool)>,
+    /// The message over whose row the left button went down, the height of
+    /// its bubble, how far below the top of the bubble the pointer was, and
+    /// whether it was inside. The chat may be scrolled since.
+    press: Option<(i64, f32, f32, bool)>,
     /// What a drag over the chat is about to take or, with `false`, to give
     /// back: the first and the last message
     swept: Option<(i64, i64, bool)>,
@@ -74,6 +85,63 @@ fn swept_rows(from: Touched, to: Touched, began_inside: bool, still_inside: bool
     Some(first.min(last)..=first.max(last))
 }
 
+/// What a drag over these rows takes or, with `false`, gives back: the first
+/// and the last message, and whether the first one that it has come to was
+/// not `chosen` yet.
+fn swept(rows: &[Row], over: RangeInclusive<usize>, down: bool, chosen: &BTreeSet<i64>) -> Option<(i64, i64, bool)> {
+    // Some may have gone since the rows were drawn.
+    let ids: BTreeSet<i64> = rows.get(over)?.iter().flat_map(ids_of).collect();
+    let first = if down { ids.first() } else { ids.last() };
+    Some((*ids.first()?, *ids.last()?, !chosen.contains(first?)))
+}
+
+/// The messages that a row stands for, when they can be chosen.
+fn ids_of(row: &Row) -> Vec<i64> {
+    match row {
+        Row::Message { message, album, .. } if may_choose(message) => {
+            let mut ids: Vec<i64> = album.iter().map(|part| part.id).chain([message.id]).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            ids
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// What "Select up to this message" adds: everything from the nearest chosen
+/// message to `item`. Nothing when it is not offered: none is chosen, `item`
+/// is chosen itself, the nearest one is not among the rows, or there would be
+/// too many.
+fn up_to(rows: &[Row], chosen: &BTreeSet<i64>, item: i64) -> Option<Vec<i64>> {
+    let rows: Vec<Vec<i64>> = rows.iter().map(ids_of).collect();
+    let to = *rows.iter().find(|ids| ids.contains(&item))?.first()?;
+    let nearest = *chosen.iter().min_by_key(|id| (*id - to).abs())?;
+    if nearest == to || !rows.iter().flatten().any(|id| *id == nearest) {
+        return None;
+    }
+    let way = nearest.min(to)..=nearest.max(to);
+    let count = rows.iter().flatten().filter(|id| way.contains(id)).count();
+    // Telegram Desktop counts the nearest one twice on the way down.
+    if count > (MOST + usize::from(nearest > to)).saturating_sub(chosen.len()) {
+        return None;
+    }
+    // Pictures shown as one are chosen as one.
+    let taken = rows.into_iter().filter(|ids| ids.iter().any(|id| way.contains(id)));
+    let taken: Vec<i64> = taken.flatten().filter(|id| !chosen.contains(id)).collect();
+    (chosen.len() + taken.len() <= MOST).then_some(taken)
+}
+
+/// DraggingScrollManager: how far the chat is scrolled at a time while a drag
+/// is held at `pointer`, over or under the list.
+fn pull(pointer: f32, top: f32, bottom: f32) -> f32 {
+    let over = match pointer {
+        y if y < top => y - top,
+        y if y >= bottom => y - bottom + 1.,
+        _ => return 0.,
+    };
+    ((over.abs() as i32 * 3 / 20 + 1).min(PULL_MOST) as f32).copysign(over)
+}
+
 /// What may be done with one message.
 #[derive(Clone, Copy)]
 struct Rights {
@@ -113,6 +181,14 @@ pub fn may_choose(message: &Message) -> bool {
 }
 
 impl Chosen {
+    /// HistoryInner::itemRemoved: what is deleted is not chosen any more.
+    fn forget(&mut self, gone: &[i64]) {
+        self.ids.retain(|id| !gone.contains(id));
+        if gone.contains(&self.last) {
+            self.last = 0;
+        }
+    }
+
     /// Adds or removes a message; with Shift, adds everything on the way to it.
     fn press(&mut self, id: i64, shift: bool, known: &[i64]) {
         let range = self.last.min(id)..=self.last.max(id);
@@ -126,9 +202,43 @@ impl Chosen {
 }
 
 impl Rustgram {
+    /// HistoryInner::hasSelectRestriction: what may not be passed on is not
+    /// chosen either, but by those who may delete it.
+    pub fn may_select(&self) -> bool {
+        let chat = self.selected.and_then(|id| self.chat(id));
+        chat.is_some_and(|chat| !chat.protected || chat.kind != model::ChatKind::Private && chat.power.erase)
+    }
+
+    /// The chat does not let its messages be passed on any more, or does again.
+    pub fn on_protected(&mut self, id: i64, protected: bool, cx: &mut Context<Self>) {
+        if let Some(chat) = self.chat_mut(id) {
+            chat.protected = protected;
+        }
+        if self.selected == Some(id) && !self.may_select() {
+            self.chosen_cancel(cx);
+            self.chosen = Default::default();
+        }
+    }
+
+    /// Whether the messages from the nearest chosen one to this are offered.
+    pub fn may_choose_up_to(&self, id: i64) -> bool {
+        self.may_select() && up_to(&self.rows, &self.chosen.ids, id).is_some()
+    }
+
+    pub fn choose_up_to(&mut self, id: i64, cx: &mut Context<Self>) {
+        // The menu may have been open for long.
+        if let Some(taken) = up_to(&self.rows, &self.chosen.ids, id).filter(|_| self.may_select()) {
+            self.chosen.ids.extend(taken);
+            self.chosen.last = id;
+            self.selecting.borrow_mut().clear();
+        }
+        cx.notify();
+    }
+
     /// The messages of the open chat that can be chosen, in its order.
     fn chosen_known(&self) -> Vec<i64> {
-        let Some(chat) = self.selected.and_then(|id| self.chat(id)) else { return Vec::new() };
+        let chat = self.selected.filter(|_| self.may_select()).and_then(|id| self.chat(id));
+        let Some(chat) = chat else { return Vec::new() };
         let thread = self.thread.as_ref().map(|thread| thread.root);
         chat.messages
             .iter()
@@ -203,51 +313,108 @@ impl Rustgram {
     /// The left button went down over the rows of the chat.
     fn chosen_press(&mut self, at: Point<Pixels>) {
         self.chosen.dragged = false;
-        self.chosen.press = self.chosen_touched(at).and_then(|((row, bubble, y), inside)| match self.rows.get(row) {
-            Some(Row::Message { message, .. }) => Some((message.id, bubble, y, inside)),
+        let touched = self.chosen_touched(at).filter(|_| self.may_select());
+        self.chosen.press = touched.and_then(|((row, bubble, y), inside)| match self.rows.get(row) {
+            Some(Row::Message { message, .. }) => Some((message.id, bubble.1 - bubble.0, y - bubble.0, inside)),
             _ => None,
         });
     }
 
     /// The pointer moves with the button down: from one message to another
     /// it takes the messages on its way, or gives them back when the first
-    /// of them was chosen.
+    /// of them was chosen. Over or under the chat it scrolls it.
     fn chosen_drag(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let Some((pressed, bubble, began, began_inside)) = self.chosen.press else { return };
-        // The button went down on the bar that scrolls the chat.
-        if self.list.is_scrollbar_dragging() {
-            self.chosen.press = None;
-            return;
-        }
+        let Some((pressed, height, began, began_inside)) = self.chosen.press else { return };
         let from = self.rows.iter().position(|row| matches!(row, Row::Message { message, .. } if message.id == pressed));
-        let swept = from.zip(self.chosen_touched(at)).and_then(|(from, (to, still_inside))| {
-            let from = (from, bubble, began);
-            let rows = swept_rows(from, to, began_inside, still_inside && to.0 == from.0)?;
-            // Some may have gone since the rows were drawn.
-            let ids = self.rows.get(rows)?.iter().flat_map(|row| match row {
-                Row::Message { message, album, .. } if may_choose(message) => {
-                    album.iter().map(|part| part.id).chain([message.id]).collect()
-                }
-                _ => Vec::new(),
-            });
-            let ids: BTreeSet<i64> = ids.collect();
-            let first = if from.0 <= to.0 { ids.first() } else { ids.last() };
-            Some((*ids.first()?, *ids.last()?, !self.chosen.ids.contains(first?)))
-        });
-        if swept == self.chosen.swept {
+        // The button went down on the bar that scrolls the chat, or the
+        // message under it is gone: HistoryInner::mouseActionCancel.
+        let Some(from) = from.filter(|_| !self.list.is_scrollbar_dragging()) else {
+            self.chosen_cancel(cx);
             return;
+        };
+        // HistoryWidget::clampMousePosition: only what is seen is touched.
+        let view = self.list.viewport_bounds();
+        let inside = point(at.x, at.y.min(view.bottom() - px(1.)).max(view.top()));
+        let over = self.chosen_touched(inside).and_then(|((to, edges, y), still_inside)| {
+            // In its own row the pointer has moved as far as in the message.
+            let up = if to == from { edges.0 } else { 0. };
+            let to = (to, (edges.0 - up, edges.1 - up), y - up);
+            let down = from <= to.0;
+            let from = (from, (0., height), began);
+            Some((swept_rows(from, to, began_inside, still_inside && to.0 == from.0)?, down))
+        });
+        let selects = over.is_some() || self.selecting.borrow().is_held();
+        let swept = over.and_then(|(rows, down)| swept(&self.rows, rows, down, &self.chosen.ids));
+        if swept != self.chosen.swept {
+            if swept.is_some() {
+                // It is messages that are chosen now, not their text.
+                self.selecting.borrow_mut().clear();
+            }
+            self.chosen.swept = swept;
+            cx.notify();
         }
-        if swept.is_some() {
-            // It is messages that are chosen now, not their text.
-            self.selecting.borrow_mut().clear();
-        }
-        self.chosen.swept = swept;
-        cx.notify();
+        self.pull_chat(at, selects, cx);
     }
 
+    /// Scrolls the chat for as long as a drag that `selects` is held over or
+    /// under it: DraggingScrollManager::checkDeltaScroll.
+    fn pull_chat(&mut self, at: Point<Pixels>, selects: bool, cx: &mut Context<Self>) {
+        let shown = &mut self.bar.shown;
+        let view = self.list.viewport_bounds();
+        let by = pull(at.y.as_f32(), view.top().as_f32(), view.bottom().as_f32());
+        if !selects || by == 0. {
+            shown.pull = None;
+        } else if let Some(pull) = &mut shown.pull {
+            pull.at = at;
+        } else {
+            let task = cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_millis(PULL_EVERY)).await;
+                    if !this.update(cx, |this, cx| this.pulled(cx)).unwrap_or(false) {
+                        break;
+                    }
+                }
+            });
+            shown.pull = Some(Pull { at, _task: task });
+        }
+    }
+
+    /// The chat goes a step on under the drag that is held at its edge.
+    /// Returns whether the drag still is.
+    fn pulled(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(at) = self.bar.shown.pull.as_ref().map(|pull| pull.at) else { return false };
+        // Other messages are under the pointer since the last step.
+        self.chosen_drag(at, cx);
+        if self.bar.shown.pull.is_none() || self.chosen.press.is_none() {
+            self.bar.shown.pull = None;
+            return false;
+        }
+        let view = self.list.viewport_bounds();
+        let by = pull(at.y.as_f32(), view.top().as_f32(), view.bottom().as_f32());
+        let was = self.list.scroll_px_offset_for_scrollbar();
+        self.list.set_offset_from_scrollbar(point(was.x, was.y - px(by)));
+        // At the end of the chat nothing moves and nothing is drawn.
+        if self.list.scroll_px_offset_for_scrollbar() != was {
+            let end = self.bar.shown.spots.borrow().keys().next_back().map_or(0, |last| last + 1);
+            self.on_scroll(end, cx);
+            cx.notify();
+        }
+        true
+    }
+
+    /// HistoryInner::mouseActionCancel: the drag counts for nothing, for its
+    /// message is gone or the window has lost it.
+    pub fn chosen_cancel(&mut self, cx: &mut Context<Self>) {
+        self.chosen.press = None;
+        self.bar.shown.pull = None;
+        if self.chosen.swept.take().is_some() {
+            cx.notify();
+        }
+    }
     /// The button is up again: what the drag has taken is chosen.
     fn chosen_release(&mut self, cx: &mut Context<Self>) {
         self.chosen.press = None;
+        self.bar.shown.pull = None;
         if self.chosen.swept.is_none() {
             return;
         }
@@ -307,11 +474,16 @@ impl Rustgram {
         .inset_0()
     }
 
-    /// HistoryInner::itemRemoved: what is deleted is not chosen any more.
     pub fn unchoose_deleted(&mut self, chat: i64, ids: &[i64]) {
         if self.selected == Some(chat) {
-            self.chosen.ids.retain(|id| !ids.contains(id));
+            self.chosen.forget(ids);
         }
+    }
+
+    /// HistoryInner::hasCopyRestriction: those who may delete the messages
+    /// of a protected chat choose them, but do not copy them.
+    pub fn may_copy_words(&self) -> bool {
+        self.selected.and_then(|id| self.chat(id)).is_none_or(|chat| !chat.protected)
     }
 
     /// Those of the chosen messages that still exist.
@@ -454,10 +626,10 @@ impl Rustgram {
                 .child(button("delete-chosen", "УДАЛИТЬ").on_click(
                     cx.listener(|this, _, window, cx| this.delete_chosen(window, cx)),
                 ))
-                .child(
+                .children(self.may_copy_words().then(|| {
                     small("copy-chosen", "menu_copy")
-                        .on_click(cx.listener(|this, _, _, cx| this.copy_chosen(cx))),
-                )
+                        .on_click(cx.listener(|this, _, _, cx| this.copy_chosen(cx)))
+                }))
                 .child(div().flex_1())
                 .child(small("drop-chosen", "info_close").on_click(cx.listener(|this, _, _, cx| {
                     this.chosen = Chosen::default();
@@ -467,10 +639,34 @@ impl Rustgram {
     }
 }
 
+/// The menu of a message that is chosen is about all of them:
+/// HistoryInner::showContextMenu while isUponSelected is 2.
+pub fn chosen_menu(may_copy: bool, scale: f32, cx: &mut Context<Rustgram>) -> Vec<Stateful<gpui::Div>> {
+    type Act = fn(&mut Rustgram, &mut Window, &mut Context<Rustgram>);
+    let entry = |id: &'static str, name: &'static str, words: &'static str, act: Act, cx: &mut Context<Rustgram>| {
+        menu_item(id, name, words, scale).on_click(cx.listener(move |this, _, window, cx| {
+            this.menu = None;
+            act(this, window, cx);
+            cx.notify();
+        }))
+    };
+    let words = t("lng_context_copy_selected_items");
+    let copy = entry("copy-all", "menu_copy", words, |this, _, cx| this.copy_chosen(cx), cx);
+    let words = t("lng_context_forward_selected");
+    let forward = entry("forward-all", "menu_forward", words, |this, window, cx| this.forward_chosen(window, cx), cx);
+    let words = t("lng_context_delete_selected");
+    let delete = entry("delete-all", "menu_delete", words, |this, window, cx| this.delete_chosen(window, cx), cx);
+    let words = t("lng_context_clear_selection");
+    let clear = entry("choose-none", "menu_select", words, |this, _, _| this.chosen = Chosen::default(), cx);
+    let delete = delete.text_color(c("attentionButtonFg"));
+    may_copy.then_some(copy).into_iter().chain([forward, delete, clear]).collect()
+}
+
 /// Lies over a message while the user chooses, so that a click anywhere counts.
-pub fn cover(id: i64, row: &RowContext) -> Option<Stateful<gpui::Div>> {
+pub fn cover(message: &Message, row: &RowContext) -> Option<Stateful<gpui::Div>> {
     row.chosen.as_ref()?;
-    let view = row.view.clone();
+    let (id, view) = (message.id, row.view.clone());
+    let (menu, message) = (view.clone(), message.clone());
     Some(
         div()
             .id(("choose", id as u64))
@@ -478,6 +674,9 @@ pub fn cover(id: i64, row: &RowContext) -> Option<Stateful<gpui::Div>> {
             .inset_0()
             .block_mouse_except_scroll()
             .cursor_pointer()
+            .on_mouse_down(MouseButton::Right, move |event, _, cx| {
+                let _ = menu.update(cx, |this, cx| this.open_menu(event.position, message.clone(), cx));
+            })
             .on_click(move |event: &ClickEvent, _, cx| {
                 cx.stop_propagation();
                 let shift = event.modifiers().shift;
@@ -571,6 +770,80 @@ mod tests {
         assert_eq!(swept_rows(row(2, 179.), row(4, 270.), false, false), Some(3..=4));
         assert_eq!(swept_rows(row(2, 130.), row(4, 243.), true, false), Some(2..=3));
         assert_eq!(swept_rows(row(2, 179.), row(3, 183.), false, false), None);
+    }
+
+    fn row(id: i64) -> Row {
+        let message = Message { id, ..Message::default() };
+        Row::Message { message, first: true, last: true, read: true, face: None, album: Vec::new() }
+    }
+
+    fn told(id: i64) -> Row {
+        let message = Message { id, service: Some(0), ..Message::default() };
+        Row::Message { message, first: true, last: true, read: true, face: None, album: Vec::new() }
+    }
+
+    fn album(ids: &[i64]) -> Row {
+        let part = |id: &i64| Message { id: *id, ..Message::default() };
+        let (album, message) = (ids.iter().map(part).collect(), part(&ids[0]));
+        Row::Message { message, first: true, last: true, read: true, face: None, album }
+    }
+
+    #[test]
+    fn a_drag_goes_on_while_the_rows_change() {
+        let none = BTreeSet::new();
+        let rows = [Row::Day("day".into()), row(10), told(11), row(12), album(&[13, 14])];
+        assert_eq!(swept(&rows, 1..=4, true, &none), Some((10, 14, true)));
+        // The first message on the way says whether they are taken or given back.
+        assert_eq!(swept(&rows, 1..=4, true, &[10].into()), Some((10, 14, false)));
+        assert_eq!(swept(&rows, 1..=4, false, &[10].into()), Some((10, 14, true)));
+        // Messages were deleted since the rows were drawn: these are not there.
+        assert_eq!(swept(&rows[..3], 1..=4, true, &none), None);
+        assert_eq!(swept(&[], 0..=0, true, &none), None);
+        // Only what cannot be chosen is under it.
+        assert_eq!(swept(&rows, 2..=2, true, &none), None);
+        assert_eq!(swept(&rows, 0..=0, true, &none), None);
+    }
+
+    #[test]
+    fn deleted_messages_are_not_chosen_any_more() {
+        let mut chosen = Chosen { ids: [10, 12, 13].into(), last: 12, ..Default::default() };
+        chosen.forget(&[12, 99]);
+        assert_eq!(chosen.ids, [10, 13].into());
+        // Shift no longer begins at the one that is gone.
+        chosen.press(14, true, &[10, 13, 14, 15]);
+        assert_eq!(chosen.ids, [10, 13, 14].into());
+        chosen.forget(&[10, 13, 14]);
+        assert!(chosen.ids.is_empty());
+    }
+
+    #[test]
+    fn everything_up_to_a_message_is_chosen() {
+        let rows = [row(1), told(2), row(3), album(&[4, 5]), Row::Unread, row(6), row(7)];
+        // Down and up from the nearest chosen one.
+        assert_eq!(up_to(&rows, &[1].into(), 6), Some(vec![3, 4, 5, 6]));
+        assert_eq!(up_to(&rows, &[1, 7].into(), 3), Some(vec![3]));
+        assert_eq!(up_to(&rows, &[7].into(), 3), Some(vec![3, 4, 5, 6]));
+        // Pictures shown as one are all taken, whichever was clicked.
+        assert_eq!(up_to(&rows, &[3].into(), 5), Some(vec![4, 5]));
+        // None is chosen, or this one is, or the chosen one is not shown.
+        assert_eq!(up_to(&rows, &BTreeSet::new(), 3), None);
+        assert_eq!(up_to(&rows, &[3].into(), 3), None);
+        assert_eq!(up_to(&rows, &[0].into(), 3), None);
+        assert_eq!(up_to(&rows, &[1].into(), 2), None);
+        // No more than Telegram forwards at once.
+        let many: Vec<Row> = (1..=200).map(row).collect();
+        assert_eq!(up_to(&many, &[1].into(), 99).map(|ids| ids.len()), Some(98));
+        assert_eq!(up_to(&many, &[1].into(), 100), None);
+        assert_eq!(up_to(&many, &[200].into(), 101).map(|ids| ids.len()), Some(99));
+        assert_eq!(up_to(&many, &[200].into(), 100), None);
+    }
+
+    #[test]
+    fn a_drag_at_the_edge_scrolls_faster_farther_out() {
+        let by = |y: f32| pull(y, 100., 500.);
+        assert_eq!([by(100.), by(300.), by(499.)], [0., 0., 0.]);
+        assert_eq!([by(500.), by(539.), by(99.), by(60.)], [1., 7., -1., -7.]);
+        assert_eq!([by(2000.), by(-2000.)], [37., -37.]);
     }
 
     #[test]

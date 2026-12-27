@@ -357,7 +357,7 @@ pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut
             el.child(interact::inline_keyboard(message, body_width.max(wide), context))
         });
 
-    let cover = crate::messages::batch::cover(message.id, context);
+    let cover = crate::messages::batch::cover(message, context);
     let line = div()
         .id(("message", message.id as u64))
         .relative()
