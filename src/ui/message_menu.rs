@@ -260,12 +260,14 @@ pub fn message_menu(
         );
     }
     let id = message.id;
-    items.push(menu_item("choose", "menu_select", "Выбрать", scale).on_click(cx.listener(
-        move |this, _, _, cx| {
-            this.menu = None;
-            this.choose_message(id, false, cx);
-        },
-    )));
+    if crate::messages::batch::may_choose(message) {
+        items.push(menu_item("choose", "menu_select", "Выбрать", scale).on_click(cx.listener(
+            move |this, _, _, cx| {
+                this.menu = None;
+                this.choose_message(id, false, cx);
+            },
+        )));
+    }
     items.extend(crate::messages::seen::entry(menu, scale, cx));
     popup(
         menu.at,

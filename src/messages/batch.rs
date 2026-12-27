@@ -27,8 +27,10 @@ pub struct Chosen {
     pub ids: BTreeSet<i64>,
     /// Where a click with Shift begins
     last: i64,
-    /// The message over whose row the left button went down, and where
-    press: Option<(i64, Point<Pixels>)>,
+    /// The message over whose row the left button went down, the edges of its
+    /// bubble then, how high the pointer was, and whether it was inside. The
+    /// chat may be scrolled since.
+    press: Option<(i64, (f32, f32), f32, bool)>,
     /// What a drag over the chat is about to take or, with `false`, to give
     /// back: the first and the last message
     swept: Option<(i64, i64, bool)>,
@@ -104,6 +106,12 @@ fn transcript(messages: &[Message]) -> String {
     parts.join("\n\n")
 }
 
+/// HistoryItem::canBeSelected: not what only tells of an event, and not what
+/// Telegram does not have yet.
+pub fn may_choose(message: &Message) -> bool {
+    message.service.is_none() && message.way == model::Way::Sent
+}
+
 impl Chosen {
     /// Adds or removes a message; with Shift, adds everything on the way to it.
     fn press(&mut self, id: i64, shift: bool, known: &[i64]) {
@@ -118,15 +126,14 @@ impl Chosen {
 }
 
 impl Rustgram {
-    /// The messages of the open chat that can be chosen, in its order:
-    /// HistoryItem::canBeSelected leaves out what only tells of an event.
+    /// The messages of the open chat that can be chosen, in its order.
     fn chosen_known(&self) -> Vec<i64> {
         let Some(chat) = self.selected.and_then(|id| self.chat(id)) else { return Vec::new() };
         let thread = self.thread.as_ref().map(|thread| thread.root);
         chat.messages
             .iter()
             .filter(|message| thread.is_none_or(|thread| message.thread == thread))
-            .filter(|message| message.service.is_none())
+            .filter(|message| may_choose(message))
             .map(|message| message.id)
             .collect()
     }
@@ -196,8 +203,8 @@ impl Rustgram {
     /// The left button went down over the rows of the chat.
     fn chosen_press(&mut self, at: Point<Pixels>) {
         self.chosen.dragged = false;
-        self.chosen.press = self.chosen_touched(at).and_then(|((row, ..), _)| match self.rows.get(row) {
-            Some(Row::Message { message, .. }) => Some((message.id, at)),
+        self.chosen.press = self.chosen_touched(at).and_then(|((row, bubble, y), inside)| match self.rows.get(row) {
+            Some(Row::Message { message, .. }) => Some((message.id, bubble, y, inside)),
             _ => None,
         });
     }
@@ -206,19 +213,19 @@ impl Rustgram {
     /// it takes the messages on its way, or gives them back when the first
     /// of them was chosen.
     fn chosen_drag(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let Some((pressed, began)) = self.chosen.press else { return };
+        let Some((pressed, bubble, began, began_inside)) = self.chosen.press else { return };
         // The button went down on the bar that scrolls the chat.
         if self.list.is_scrollbar_dragging() {
             self.chosen.press = None;
             return;
         }
         let from = self.rows.iter().position(|row| matches!(row, Row::Message { message, .. } if message.id == pressed));
-        let touched = from.zip(self.chosen_touched(began)).zip(self.chosen_touched(at));
-        let swept = touched.and_then(|((from, ((_, bubble, _), began_inside)), (to, still_inside))| {
-            let from = (from, bubble, began.y.as_f32());
+        let swept = from.zip(self.chosen_touched(at)).and_then(|(from, (to, still_inside))| {
+            let from = (from, bubble, began);
             let rows = swept_rows(from, to, began_inside, still_inside && to.0 == from.0)?;
-            let ids = self.rows[rows].iter().flat_map(|row| match row {
-                Row::Message { message, album, .. } if message.service.is_none() => {
+            // Some may have gone since the rows were drawn.
+            let ids = self.rows.get(rows)?.iter().flat_map(|row| match row {
+                Row::Message { message, album, .. } if may_choose(message) => {
                     album.iter().map(|part| part.id).chain([message.id]).collect()
                 }
                 _ => Vec::new(),
@@ -298,6 +305,13 @@ impl Rustgram {
         )
         .absolute()
         .inset_0()
+    }
+
+    /// HistoryInner::itemRemoved: what is deleted is not chosen any more.
+    pub fn unchoose_deleted(&mut self, chat: i64, ids: &[i64]) {
+        if self.selected == Some(chat) {
+            self.chosen.ids.retain(|id| !ids.contains(id));
+        }
     }
 
     /// Those of the chosen messages that still exist.
@@ -557,6 +571,16 @@ mod tests {
         assert_eq!(swept_rows(row(2, 179.), row(4, 270.), false, false), Some(3..=4));
         assert_eq!(swept_rows(row(2, 130.), row(4, 243.), true, false), Some(2..=3));
         assert_eq!(swept_rows(row(2, 179.), row(3, 183.), false, false), None);
+    }
+
+    #[test]
+    fn only_messages_that_telegram_has_are_chosen() {
+        let usual = Message::default();
+        assert!(may_choose(&usual));
+        // Someone has joined, or the message is still on its way.
+        assert!(!may_choose(&Message { service: Some(0), ..usual.clone() }));
+        assert!(!may_choose(&Message { way: model::Way::Sending, ..usual.clone() }));
+        assert!(!may_choose(&Message { way: model::Way::Failed, ..usual }));
     }
 
     #[test]
