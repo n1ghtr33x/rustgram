@@ -20,6 +20,7 @@ mod main_page;
 mod notifications;
 mod privacy;
 mod rows;
+mod shortcuts;
 mod storage;
 mod themes;
 mod wallpapers;
@@ -56,6 +57,8 @@ pub enum Page {
     Folders,
     Stickers,
     System,
+    /// The key combinations
+    Shortcuts,
 }
 
 /// What others may see or do.

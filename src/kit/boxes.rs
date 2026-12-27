@@ -1,6 +1,7 @@
 //! Small boxes over the window: confirmations, a new contact, a QR code.
 
 use crate::{
+    app::keys::{Keys, typing},
     messages::batch,
     kit::emoji,
     chats::folders::Page,
@@ -12,7 +13,7 @@ use crate::{
     telegram::model::{ChatKind, plural},
     kit::theme::c,
     chats::secret::Ask,
-    ui::Rustgram,
+    ui::{Rustgram, key_stop, step_focus},
 };
 use gpui::{
     AnimationExt,
@@ -189,11 +190,15 @@ pub enum Dialog {
     ToFolder { chat: i64 },
     /// Whether to accept an invitation
     Join { link: String, title: String, members: i32, request: bool },
+    /// Whether all key combinations become the usual ones again
+    ResetKeys,
+    /// Whether what was changed in a message is thrown away
+    CancelEdit,
 }
 
 /// defaultBoxButton
 fn button(id: &'static str, label: &'static str, color: &str) -> Stateful<Div> {
-    div()
+    let button = div()
         .id(id)
         .relative()
         .h(px(36.))
@@ -206,7 +211,8 @@ fn button(id: &'static str, label: &'static str, color: &str) -> Stateful<Div> {
         .text_color(c(color))
         .hover(|s| s.bg(c("lightButtonBgOver")))
         .child(crate::kit::anim::ripple("ripple", None))
-        .child(label)
+        .child(label);
+    key_stop(button, "lightButtonBgOver")
 }
 
 pub fn checkbox(id: &'static str, label: String, checked: bool, scale: f32) -> Stateful<Div> {
@@ -215,13 +221,8 @@ pub fn checkbox(id: &'static str, label: String, checked: bool, scale: f32) -> S
     } else {
         (c("boxBg"), c("checkboxFg"))
     };
-    div()
-        .id(id)
-        .mt(px(16.))
-        .flex()
-        .items_center()
-        .gap(px(10.))
-        .cursor_pointer()
+    let row = div().id(id).mt(px(16.)).rounded(px(4.)).flex().items_center().gap(px(10.)).cursor_pointer();
+    key_stop(row, "windowBgOver")
         .child(
             div()
                 .flex_none()
@@ -250,6 +251,8 @@ impl Rustgram {
         self.profile_menu = None;
         self.chat_menu = None;
         self.folder_menu = None;
+        // Another box has another list for the arrows.
+        cx.global_mut::<Keys>().picker = Default::default();
         match &dialog {
             Dialog::Link { text, url, .. } => {
                 let empty = text.read(cx).text().is_empty();
@@ -310,12 +313,87 @@ impl Rustgram {
         self.ask(Dialog::Contact { user, first, last, share: false }, window, cx);
     }
 
+    /// The keys of the open box. Tab goes from a field or a button to the
+    /// next one and never leaves the box: FocusNextPrevChildBlocked. So do
+    /// the arrows, unless a field has them for its text.
+    pub fn dialog_key(&mut self, key: &str, shift: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.dates_key(key, cx) || self.picker_key(key, window, cx) {
+            return true;
+        }
+        let writing = typing(window);
+        let forward = match key {
+            "tab" => !shift,
+            "down" if !writing => true,
+            "up" if !writing => false,
+            _ => return false,
+        };
+        step_focus(forward, &self.dialog_focus.clone(), window, cx);
+        cx.notify();
+        true
+    }
+
+    /// The arrows in a box with a list of chats choose a row of it, and Enter
+    /// takes that row, while the field above the list keeps the focus:
+    /// ShareBox::keyPressEvent.
+    fn picker_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let picker = &cx.global::<Keys>().picker;
+        let (count, at) = (picker.rows.len(), picker.at);
+        let chosen = at.and_then(|at| Some((*picker.rows.get(at)?, picker.pick.clone()?)));
+        if count == 0 {
+            return false;
+        }
+        // A button that Tab has come to is pressed by Enter itself.
+        let own = typing(window) || self.dialog_focus.is_focused(window);
+        // activateSkipPage: about as many rows as the list shows
+        const PAGE: usize = 6;
+        let to = match (key, at) {
+            ("down", None) | ("pagedown", None) => 0,
+            ("down", Some(at)) => at + 1,
+            ("up", Some(at)) => at.saturating_sub(1),
+            ("pagedown", Some(at)) => at + PAGE,
+            ("pageup", Some(at)) => at.saturating_sub(PAGE),
+            ("enter", Some(_)) if own => {
+                if let Some((id, pick)) = chosen {
+                    pick(self, id, window, cx);
+                }
+                // Held on, Enter would press the button of the next box.
+                Keys::spend(cx);
+                return true;
+            }
+            _ => return false,
+        };
+        let to = to.min(count - 1);
+        let picker = &mut cx.global_mut::<Keys>().picker;
+        picker.at = Some(to);
+        picker.scroll.scroll_to_item(to);
+        cx.notify();
+        true
+    }
+
+    /// Esc first empties the field that filters the list of a box:
+    /// PeerListBox::keyPressEvent.
+    pub fn clear_dialog_query(&mut self, cx: &mut Context<Self>) -> bool {
+        let field = match &self.dialog {
+            Some(Dialog::Forward { find, .. } | Dialog::LinkCall(Step::Invite { find, .. })) => find.clone(),
+            Some(Dialog::Hand(hand)) => hand.find.clone(),
+            Some(Dialog::Except(except)) => except.find.clone(),
+            _ => return false,
+        };
+        let full = !field.read(cx).text().is_empty();
+        if full {
+            field.update(cx, |field, cx| field.set("", cx));
+            cx.notify();
+        }
+        full
+    }
+
     pub fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The gallery of wallpapers is behind the one that is tried on.
         if self.wallpapers_back() {
             return cx.notify();
         }
         self.dialog = None;
+        cx.global_mut::<Keys>().picker = Default::default();
         self.cancel_pending();
         if self.settings.is_some() {
             window.focus(&self.root_focus, cx);
@@ -527,6 +605,8 @@ impl Rustgram {
             Dialog::ResetNotifications => self.reset_notifications(cx),
             Dialog::Except(except) => self.save_except(except, cx),
             Dialog::Form(_) => {}
+            Dialog::ResetKeys => self.reset_shortcuts(cx),
+            Dialog::CancelEdit => self.cancel_edit(cx),
         }
     }
 
@@ -1039,6 +1119,18 @@ impl Rustgram {
                 let action = if *request { "Подать заявку" } else { "Вступить" };
                 ("Приглашение", body, action, "lightButtonFg")
             }
+            // MakeConfirmBox of settings_shortcuts.cpp
+            Dialog::ResetKeys => {
+                use crate::kit::lang::t;
+                let words = text(t("lng_shortcuts_reset_sure").into());
+                (t("lng_settings_shortcuts"), words, t("lng_shortcuts_reset"), "lightButtonFg")
+            }
+            // HistoryWidget::escape
+            Dialog::CancelEdit => {
+                use crate::kit::lang::t;
+                let words = text(t("lng_cancel_edit_post_sure").into());
+                ("Telegram", words, t("lng_cancel_edit_post_yes"), "lightButtonFg")
+            }
         };
         let cancel = if action.is_empty() { "Закрыть" } else { "Отмена" };
         // boxWideWidth, and nothing around what it shows
@@ -1047,11 +1139,16 @@ impl Rustgram {
             div()
                 .track_focus(&self.dialog_focus)
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                    // Paying takes a click on the button.
+                    // Paying takes a click on the button. A button that the
+                    // keys have come to is pressed by Enter itself.
                     let paying = matches!(this.dialog, Some(Dialog::Pay(_)));
-                    if event.keystroke.key == "enter" && !paying {
+                    let own = this.dialog_focus.is_focused(window);
+                    if event.keystroke.key == "enter" && !paying && own {
                         cx.stop_propagation();
                         this.confirm(window, cx);
+                        // Held on, Enter would send what is in the field
+                        // that gets the focus next.
+                        Keys::spend(cx);
                     }
                 }))
                 .absolute()

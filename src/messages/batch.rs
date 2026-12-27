@@ -164,7 +164,7 @@ impl Rustgram {
         });
     }
 
-    fn delete_chosen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn delete_chosen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.with_rights(window, cx, |this, chat, messages, rights, window, cx| {
             let Some((revoke, choice)) = erasure(&rights) else {
                 this.notify_user("Среди выбранных есть то, что нельзя удалить".into(), cx);
@@ -175,7 +175,7 @@ impl Rustgram {
         });
     }
 
-    fn copy_chosen(&mut self, cx: &mut Context<Self>) {
+    pub fn copy_chosen(&mut self, cx: &mut Context<Self>) {
         let text = transcript(&self.chosen_messages());
         self.chosen = Chosen::default();
         self.copy_text(text, cx);

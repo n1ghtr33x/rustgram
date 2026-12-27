@@ -1,22 +1,83 @@
-//! Photos and videos on the whole screen. Sizes are mediaview's.
+//! Photos and videos on the whole screen: what is shown, the keys and the
+//! mouse. Sizes are those of media_view.style.
 
 use crate::{
+    kit::anim,
     kit::emoji,
     kit::icons::icon,
-    telegram::model::{self, Media, MediaKind, Message, fit},
-    media::playback::seek_area,
+    kit::lang::{t, tf, tn},
     kit::theme::c,
-    ui::Rustgram,
+    media::playback::{Action, countdown, radial},
+    media::viewer_film::{Boost, Film},
+    media::viewer_list::List,
+    media::viewer_menu::Shown,
+    media::viewer_place::{Place, Room},
+    media::viewer_thumbs::Strip,
+    messages::rich,
+    telegram::model::{self, CardKind, Media, MediaKind, Message},
+    ui::{LINE, Rustgram, measure},
 };
 use gpui::{
-    AnyElement, Context, Div, Focusable, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ObjectFit, Pixels, Point, ScrollEvent, Stateful, Window, div, img,
+    AnyElement, Context, Div, Focusable, FontWeight, Hsla, KeyDownEvent, KeyUpEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PinchEvent, Pixels, Point,
+    RenderImage, Rgba, ScrollDelta, ScrollEvent, Stateful, TouchPhase, Window, div, img,
     prelude::*, px,
 };
 use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
 };
+use tdlib_rs::{
+    enums::{self, MessageProperties, MessageSelfDestructType},
+    functions,
+};
+
+/// mediaviewWaitHide, mediaviewHideDuration, mediaviewShowDuration, mediaviewFadeDuration
+const WAIT: u64 = 1100;
+pub(super) const HIDE: u64 = 600;
+pub(super) const SHOW: u64 = 200;
+pub(super) const FADE: u64 = 150;
+/// mediaviewDeltaFromLastAction
+const DELTA: f32 = 5.;
+/// QApplication::startDragDistance
+const DRAG: f32 = 10.;
+/// mediaviewSwipeDistance
+const SWIPE: f32 = 80.;
+/// kPinchZoomStep
+const PINCH: f32 = 0.25;
+/// mediaviewTitleButton
+const TITLE: (f32, f32) = (44., 32.);
+/// mediaviewControllerSize, and mediaviewCaptionPadding.bottom around it
+pub(super) const PANEL: (f32, f32) = (480., 72.);
+pub(super) const SKIP: f32 = 6.;
+/// mediaviewGroupPadding above and below mediaviewGroupHeight
+pub(super) const STRIP: f32 = 14. + 80. + 14.;
+/// mediaviewCaptionMargin
+const MARGIN: f32 = 11.;
+/// kMaximizedIconOpacity and kOverBackgroundOpacity
+const DIM: f32 = 0.6;
+const OVER: f32 = 0.2775;
+/// mediaviewSaveMsgShowing, mediaviewSaveMsgShown, mediaviewSaveMsgHiding
+const SAVED: [u64; 3] = [200, 2000, 2500];
+/// kMaxDisplayImageSize, and kReadMaxArea of pictures that came as files
+const LARGEST: f32 = 4096.;
+const MOST_POINTS: u64 = 12_032 * 9_024;
+
+thread_local! {
+    /// Whether the window is kept out of screenshots now
+    static KEPT: Cell<bool> = const { Cell::new(false) };
+    /// Quarter turns against the clock by chat and message. They last until
+    /// the program ends, as in Telegram Desktop.
+    static TURNS: RefCell<HashMap<(i64, i64), u8>> = RefCell::default();
+}
+
+/// The message, the turns and the mirroring that a picture was made for.
+type MadeKey = (i64, u8, (bool, bool));
 
 /// One picture or video among those that can be leafed through.
 #[derive(Clone)]
@@ -31,30 +92,186 @@ pub struct Shot {
     pub vanishes: bool,
 }
 
+/// What the mouse can be over.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Over {
+    Left,
+    Right,
+    Save,
+    Turn,
+    More,
+    Close,
+    Header,
+    Name,
+    Date,
+}
+
+/// A value that goes to another one in a straight line.
+#[derive(Clone, Copy)]
+pub(super) struct Fade {
+    from: f32,
+    to: f32,
+    since: Instant,
+    ms: u64,
+}
+
+impl Fade {
+    pub fn at(value: f32) -> Self {
+        Self { from: value, to: value, since: Instant::now(), ms: 1 }
+    }
+
+    pub fn now(&self) -> f32 {
+        let part = self.since.elapsed().as_secs_f32() / anim::span(self.ms).as_secs_f32();
+        self.from + (self.to - self.from) * part.min(1.)
+    }
+
+    pub fn go(&mut self, to: f32, ms: u64) {
+        if self.to != to {
+            *self = Self { from: self.now(), to, since: Instant::now(), ms };
+        }
+    }
+
+    pub fn goal(&self) -> f32 {
+        self.to
+    }
+
+    pub fn moving(&self) -> bool {
+        self.from != self.to && self.since.elapsed() < anim::span(self.ms)
+    }
+}
+
+/// What may be done with the message that is shown.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Rights {
+    pub forward: bool,
+    /// Without the name of the author
+    pub copy: bool,
+    pub save: bool,
+    pub for_self: bool,
+    pub for_all: bool,
+}
+
+/// How a picture that disappears goes: once it was seen, or when its time is over.
+#[derive(Clone, Copy)]
+pub(super) enum Ttl {
+    Once,
+    Timer { until: Instant, total: f32 },
+}
+
+/// A press of the left button that has not been released.
+#[derive(Clone, Copy)]
+struct Press {
+    from: Point<Pixels>,
+    place: Place,
+    moved: bool,
+    /// It began on the picture, which can be dragged then
+    inside: bool,
+    /// It began on a video
+    film: bool,
+}
+
+/// A photo as it looks turned or mirrored.
+#[derive(Clone)]
+pub(super) struct Made {
+    key: MadeKey,
+    image: Arc<RenderImage>,
+}
+
+/// The word that a file was saved, with the file.
+#[derive(Clone)]
+pub(super) struct Saved {
+    path: PathBuf,
+    film: bool,
+    since: Instant,
+}
+
 #[derive(Clone)]
 pub struct Viewer {
-    shots: Vec<Shot>,
-    at: usize,
-    zoom: f32,
-    pan: (f32, f32),
-    /// Where the button was pressed, the pan at that time, and whether it moved.
-    drag: Option<(Point<Pixels>, (f32, f32), bool)>,
+    pub(super) shots: Rc<Vec<Shot>>,
+    pub(super) at: usize,
+    /// For each of them the album it was sent in, or zero
+    pub(super) albums: Rc<Vec<i64>>,
+    /// GIFs are leafed through apart from photos and videos.
+    pub(super) gifs: bool,
+    /// Where the picture lies once it was zoomed or moved. Until then it follows the window.
+    place: Option<Place>,
+    /// Where it glides from, and since when
+    glide: Option<((f32, f32, f32, f32), Instant)>,
+    press: Option<Press>,
+    /// Where an arrow was pressed last: a click there does not close the viewer.
+    leafed: Option<Point<Pixels>>,
+    mouse: Point<Pixels>,
+    /// Parts of a step of the wheel, of a swipe and of a pinch
+    wheel: f32,
+    swipe: f32,
+    pinch: f32,
+    flip: (bool, bool),
+    pub(super) made: Option<Made>,
+    /// What is being made
+    making: Option<MadeKey>,
+    /// A video takes the whole screen
+    pub(super) full: bool,
     /// The window was not full screen before.
     restore: bool,
+    /// How much is seen of the buttons and texts, and of the panel of a video
+    pub(super) controls: Fade,
+    pub(super) panel: Fade,
+    /// Changes with everything the user does
+    awake: u64,
+    overs: [Fade; 9],
+    pub(super) menu: Option<Shown>,
+    pub(super) film: Film,
+    pub(super) boost: Boost,
+    saved: Option<Saved>,
+    pub(super) rights: Option<(i64, Rights)>,
+    /// How the shown message disappears, if it does
+    ttl: Option<(i64, Ttl)>,
+    pub(super) list: List,
+    pub(super) strip: Strip,
 }
 
 impl Viewer {
     pub fn shows(&self, chat: i64, message: i64) -> bool {
         self.shots.get(self.at).is_some_and(|s| s.chat == chat && s.message == message)
     }
+
+    pub(super) fn shot(&self) -> &Shot {
+        &self.shots[self.at]
+    }
+
+    pub(super) fn turns(&self) -> u8 {
+        let key = (self.shot().chat, self.shot().message);
+        TURNS.with_borrow(|turns| turns.get(&key).copied().unwrap_or(0))
+    }
+
+    /// The size of the picture as it is turned.
+    fn size(&self) -> (f32, f32) {
+        let media = &self.shot().media;
+        let (w, h) = (media.width.max(1.), media.height.max(1.));
+        if self.turns() % 2 == 1 { (h, w) } else { (w, h) }
+    }
+
+    /// What may be done with the message that is shown, once it is known.
+    pub(super) fn rights(&self) -> Rights {
+        let known = self.rights.filter(|(message, _)| *message == self.shot().message);
+        known.map(|(_, rights)| rights).unwrap_or_default()
+    }
+
+    pub(super) fn over(&self, over: Over) -> f32 {
+        self.overs[over as usize].now()
+    }
 }
 
-/// Everything among the messages that can be looked at on the whole screen.
-pub fn shots(chat: i64, messages: &[Message]) -> Vec<Shot> {
+/// Photos and videos among the messages, or the GIFs.
+pub(super) fn kinds(chat: i64, messages: &[Message], gifs: bool) -> Vec<Shot> {
     let shot = |m: &Message| {
         let media = m.media.clone()?;
-        let seen = matches!(media.kind, MediaKind::Photo | MediaKind::Video) && m.story.is_none();
-        seen.then(|| Shot {
+        let seen = match media.kind {
+            MediaKind::Photo | MediaKind::Video => !gifs,
+            MediaKind::Gif => gifs,
+            _ => false,
+        };
+        (seen && m.story.is_none()).then(|| Shot {
             chat,
             message: m.id,
             title: m.sender.clone(),
@@ -67,31 +284,15 @@ pub fn shots(chat: i64, messages: &[Message]) -> Vec<Shot> {
     messages.iter().filter_map(shot).collect()
 }
 
-/// The size on the screen before zooming.
-fn shown_size(media: &Media, (vw, vh): (f32, f32)) -> (f32, f32) {
-    if media.clip.is_some() {
-        // Videos fill the screen, photos only shrink.
-        let ratio = (vw / media.width.max(1.)).min(vh / media.height.max(1.));
-        (media.width * ratio, media.height * ratio)
-    } else {
-        fit(media.width, media.height, vw, vh)
-    }
+/// Everything among the messages that can be looked at on the whole screen.
+pub fn shots(chat: i64, messages: &[Message]) -> Vec<Shot> {
+    kinds(chat, messages, false)
 }
 
-/// A picture moves only as far as it is larger than the window.
-fn keep_inside(pan: (f32, f32), size: (f32, f32), view: (f32, f32)) -> (f32, f32) {
-    let room = |size: f32, view: f32| ((size - view) / 2.).max(0.);
-    let (x, y) = (room(size.0, view.0), room(size.1, view.1));
-    (pan.0.clamp(-x, x), pan.1.clamp(-y, y))
-}
-
-impl Viewer {
-    fn keep_inside(&mut self, window: &Window) {
-        let view = window.viewport_size();
-        let view = (view.width.as_f32(), view.height.as_f32());
-        let (w, h) = shown_size(&self.shots[self.at].media, view);
-        self.pan = keep_inside(self.pan, (w * self.zoom, h * self.zoom), view);
-    }
+/// Whether a file is a picture that can be looked at here, by its name.
+fn pictured(name: &str) -> bool {
+    let extension = Path::new(name).extension().map(|e| e.to_string_lossy().to_ascii_lowercase());
+    extension.is_some_and(|e| ["jpg", "jpeg", "png", "webp", "bmp"].contains(&e.as_str()))
 }
 
 /// A name that is not taken yet, as `photo (2).jpg`.
@@ -108,6 +309,112 @@ fn free_name(dir: &Path, name: &Path) -> PathBuf {
         .expect("some number is free")
 }
 
+/// A date with its time, as `today at 12:38` (Ui::FormatDateTime).
+fn when(date: i64) -> String {
+    let time = model::clock(date);
+    match model::day(model::now()) - model::day(date) {
+        0 => tf("lng_mediaview_today", &[("time", &time)]),
+        1 => tf("lng_mediaview_yesterday", &[("time", &time)]),
+        _ => {
+            let (year, month, day) = model::civil(model::day(date));
+            let month = tf(&format!("lng_month_day{month}"), &[]);
+            let (day, year) = (day.to_string(), year.to_string());
+            let date =
+                tf("lng_month_day_year", &[("day", &day), ("month", &month), ("year", &year)]);
+            tf("lng_mediaview_date_time", &[("date", &date), ("time", &time)])
+        }
+    }
+}
+
+/// What lights up behind a button under the mouse (OverBackgroundColor).
+fn over_color() -> Hsla {
+    let back = Rgba::from(c("mediaviewBg"));
+    let mix = |part: f32| part * (0.15 * 0.85 / (1. - 0.85 * 0.85)) + 0.15 / (1. - 0.85 * 0.85);
+    Rgba { r: mix(back.r), g: mix(back.g), b: mix(back.b), a: 1. }.into()
+}
+
+/// How many lines one step of the wheel scrolls, as Windows is set up.
+fn wheel_lines() -> f32 {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SPI_GETWHEELSCROLLLINES, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+    };
+    let mut lines = 3u32;
+    // SAFETY: Windows writes one number to where it is told.
+    let _ = unsafe {
+        SystemParametersInfoW(
+            SPI_GETWHEELSCROLLLINES,
+            0,
+            Some(&mut lines as *mut u32 as *mut _),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    (lines as f32).clamp(1., 100.)
+}
+
+/// Takes the mouse pointer away until it moves, if it is over this window.
+fn hide_pointer(window: &Window) {
+    use windows::Win32::{
+        Foundation::{HWND, POINT},
+        UI::WindowsAndMessaging::{GetCursorPos, SetCursor, WindowFromPoint},
+    };
+    let Some(handle) = crate::app::hidden::handle(window) else { return };
+    let mut at = POINT::default();
+    // SAFETY: plain calls; the pointer is only changed while it is over this window.
+    unsafe {
+        if GetCursorPos(&mut at).is_ok() && WindowFromPoint(at) == HWND(handle as *mut _) {
+            SetCursor(None);
+        }
+    }
+}
+
+/// Keeps the window out of screenshots and recordings, or lets it into them
+/// again (applyScreenshotProtection). It is asked with every picture that is
+/// drawn, so that nothing is seen before it is kept, or after it was let go.
+fn keep_from_capture(window: &Window, on: bool) {
+    use windows::Win32::{
+        Foundation::HWND,
+        UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE},
+    };
+    if KEPT.replace(on) == on {
+        return;
+    }
+    let Some(handle) = crate::app::hidden::handle(window) else { return };
+    let affinity = if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
+    // SAFETY: a plain call for the window's own handle.
+    let _ = unsafe { SetWindowDisplayAffinity(HWND(handle as *mut _), affinity) };
+}
+
+/// The picture as PNG, for the clipboard.
+fn png(image: &RenderImage) -> Option<Vec<u8>> {
+    let (size, pixels) = (image.size(0), image.as_bytes(0)?.to_vec());
+    let mut picture = image::RgbaImage::from_raw(size.width.0 as u32, size.height.0 as u32, pixels)?;
+    picture.pixels_mut().for_each(|pixel| pixel.0.swap(0, 2));
+    let mut bytes = Vec::new();
+    picture.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).ok()?;
+    Some(bytes)
+}
+
+/// Reads a photo, mirrors and turns it, and makes it no larger than is shown.
+fn make(path: &Path, turns: u8, flip: (bool, bool)) -> Option<Arc<RenderImage>> {
+    let reader = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    let mut picture = reader.decode().ok()?.to_rgba8();
+    if flip.0 {
+        image::imageops::flip_horizontal_in_place(&mut picture);
+    }
+    if flip.1 {
+        image::imageops::flip_vertical_in_place(&mut picture);
+    }
+    let (w, h) = picture.dimensions();
+    let fit = LARGEST / w.max(h) as f32;
+    if fit < 1. {
+        let side = |v: u32| ((v as f32 * fit).round() as u32).max(1);
+        picture = image::imageops::resize(&picture, side(w), side(h), image::imageops::FilterType::Triangle);
+    }
+    let mut picture = crate::media::player::turned(picture, turns);
+    picture.pixels_mut().for_each(|pixel| pixel.0.swap(0, 2));
+    Some(crate::media::motion::opaque_bgra(picture))
+}
+
 impl Rustgram {
     /// Shows a message of a chat, with the others of the same chat beside it.
     pub fn view_message(
@@ -121,15 +428,85 @@ impl Rustgram {
             self.watch_shared(story, window, cx);
             return;
         }
-        let loaded = self.chat(chat).map(|chat| shots(chat.id, &chat.messages));
+        let kind = self.message(chat, message).and_then(|m| Some(m.media.as_ref()?.kind));
+        let gifs = kind == Some(MediaKind::Gif);
+        let loaded = self.chat(chat).map(|chat| kinds(chat.id, &chat.messages, gifs));
         let mut loaded = loaded.unwrap_or_default();
         // Pictures that disappear are only opened by a click on them.
-        if loaded.iter().any(|shot| shot.message == message && shot.vanishes) {
+        let alone = loaded.iter().any(|shot| shot.message == message && shot.vanishes);
+        if alone {
             loaded.retain(|shot| shot.message == message);
         } else {
             loaded.retain(|shot| !shot.vanishes);
         }
         self.view(loaded, message, window, cx);
+        if let Some(viewer) = &mut self.viewer {
+            viewer.gifs = gifs;
+            viewer.list.whole = !alone;
+        }
+        self.viewer_load(cx);
+    }
+
+    /// Shows a picture that was sent as a file, with the others of the chat
+    /// that have come already. Returns whether there was one to show.
+    pub fn view_file(
+        &mut self,
+        chat: i64,
+        message: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let file = |m: &Message| {
+            let card = m.card.as_ref().filter(|_| !m.vanishes)?;
+            let CardKind::Document { name } = &card.kind else { return None };
+            let path = self.files.get(&card.file).filter(|_| pictured(name))?;
+            Some((card.file, name.clone(), path.clone()))
+        };
+        // Whether the clicked file is a picture is told without reading any.
+        let clicked = self.message(chat, message).and_then(file);
+        if clicked.is_none() {
+            return false;
+        }
+        let shot = |m: &Message| {
+            let (file, name, path) = file(m)?;
+            // ponytail: the size is read from each such file at every opening;
+            // keep it with the card if chats hold hundreds of them.
+            let (width, height) = image::image_dimensions(&path).ok()?;
+            if width as u64 * height as u64 > MOST_POINTS {
+                return None;
+            }
+            // Larger ones are shown smaller, as they are made.
+            let fit = (LARGEST / width.max(height) as f32).min(1.);
+            let media = Media {
+                kind: MediaKind::Photo,
+                label: name,
+                file,
+                full: file,
+                thumb: file,
+                motion: None,
+                clip: None,
+                width: (width as f32 * fit).round(),
+                height: (height as f32 * fit).round(),
+                preview: None,
+                veiled: false,
+            };
+            Some(Shot {
+                chat,
+                message: m.id,
+                title: m.sender.clone(),
+                date: m.date,
+                caption: m.text.clone(),
+                media,
+                vanishes: false,
+            })
+        };
+        let shots: Vec<Shot> =
+            self.chat(chat).map(|c| c.messages.iter().filter_map(shot).collect()).unwrap_or_default();
+        if shots.iter().all(|shot| shot.message != message) {
+            return false;
+        }
+        self.view(shots, message, window, cx);
+        true
     }
 
     pub fn view(
@@ -145,15 +522,50 @@ impl Rustgram {
             crate::app::hidden::toggle_fullscreen(window);
         }
         self.menu = None;
-        self.viewer = Some(Viewer { shots, at, zoom: 1., pan: (0., 0.), drag: None, restore });
+        self.viewer = Some(Viewer {
+            shots: Rc::new(shots),
+            at,
+            albums: Rc::default(),
+            gifs: false,
+            place: None,
+            glide: None,
+            press: None,
+            leafed: None,
+            mouse: window.mouse_position(),
+            wheel: 0.,
+            swipe: 0.,
+            pinch: 0.,
+            flip: (false, false),
+            made: None,
+            making: None,
+            full: false,
+            restore,
+            controls: Fade::at(1.),
+            panel: Fade::at(1.),
+            awake: 0,
+            overs: [Fade::at(0.); 9],
+            menu: None,
+            film: Film::default(),
+            boost: Boost::default(),
+            saved: None,
+            rights: None,
+            ttl: None,
+            list: List::default(),
+            strip: Strip::default(),
+        });
         window.focus(&self.viewer_focus, cx);
-        self.show_shot(cx);
+        self.viewer_index();
+        self.show_shot(0, cx);
+        self.viewer_wake(cx);
     }
 
     pub fn close_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(viewer) = self.viewer.take() else { return };
         if viewer.restore && window.is_fullscreen() {
             crate::app::hidden::toggle_fullscreen(window);
+        }
+        if let Some(made) = viewer.made {
+            cx.drop_image(made.image, None);
         }
         self.stop_film(cx);
         window.focus(&self.composer.focus_handle(cx), cx);
@@ -162,7 +574,7 @@ impl Rustgram {
 
     /// Whether the viewer shows a picture whose time is over.
     pub fn view_is_over(&self) -> bool {
-        let Some(shot) = self.viewer.as_ref().map(|viewer| &viewer.shots[viewer.at]) else {
+        let Some(shot) = self.viewer.as_ref().map(Viewer::shot) else {
             return false;
         };
         let message = self
@@ -171,17 +583,35 @@ impl Rustgram {
         shot.vanishes && message.is_none_or(|message| message.media.is_none())
     }
 
+    /// The message of a shot, wherever it was found.
+    pub(super) fn shot_message(&self, shot: &Shot) -> Option<&Message> {
+        let found = self.viewer.iter().flat_map(|viewer| viewer.list.found.iter());
+        let shared = self.profile.iter().flat_map(|profile| &profile.shared);
+        self.message(shot.chat, shot.message)
+            .or_else(|| found.chain(shared).find(|m| m.id == shot.message))
+    }
+
+    /// Whether a shot is a picture that was sent as a file.
+    pub(super) fn shot_is_file(&self, shot: &Shot) -> bool {
+        shot.media.clip.is_none() && self.shot_message(shot).is_some_and(|m| m.card.is_some())
+    }
+
     /// Asks for the file of the current picture, or starts the current video.
-    fn show_shot(&mut self, cx: &mut Context<Self>) {
+    /// `step` tells which way the user leafs.
+    fn show_shot(&mut self, step: isize, cx: &mut Context<Self>) {
         let Some(viewer) = &mut self.viewer else { return };
-        (viewer.zoom, viewer.pan, viewer.drag) = (1., (0., 0.), None);
-        let shot = viewer.shots[viewer.at].clone();
+        (viewer.place, viewer.glide, viewer.press) = (None, None, None);
+        (viewer.flip, viewer.full, viewer.menu) = ((false, false), false, None);
+        (viewer.film, viewer.boost) = (Film::default(), Boost::default());
+        let shot = viewer.shot().clone();
         let goes_on =
             self.playing.borrow().as_ref().is_some_and(|p| p.plays(shot.chat, shot.message));
         if !goes_on {
             self.stop_film(cx);
         }
         match shot.media.clip {
+            // A GIF plays as it does in the chat, beside whatever sounds.
+            Some(clip) if shot.media.kind == MediaKind::Gif => self.want_files(&[clip.file], cx),
             Some(clip) if self.files.contains_key(&clip.file) => {
                 if !goes_on {
                     self.start_playing(shot.chat, shot.message, clip.file, cx);
@@ -195,17 +625,304 @@ impl Rustgram {
         if shot.vanishes && shot.media.clip.is_none() {
             self.mark_opened(shot.chat, shot.message, cx);
         }
+        self.viewer_make(cx);
+        self.viewer_ask_rights(cx);
+        self.viewer_preload(step, cx);
+        self.viewer_strip_moved(cx);
+        self.viewer_load(cx);
         cx.notify();
     }
 
-    fn leaf(&mut self, step: isize, cx: &mut Context<Self>) {
+    /// Loads the neighbours before they are asked for (preloadData).
+    fn viewer_preload(&mut self, step: isize, cx: &mut Context<Self>) {
+        let Some(viewer) = &self.viewer else { return };
+        let (back, on) = match step {
+            0 => (1, 1),
+            step if step < 0 => (3, 1),
+            _ => (1, 3),
+        };
+        let near = viewer.at.saturating_sub(back)..=(viewer.at + on).min(viewer.shots.len() - 1);
+        let wanted: Vec<i32> = viewer.shots[near]
+            .iter()
+            .filter(|shot| !shot.vanishes)
+            .flat_map(|shot| match shot.media.clip {
+                // Films come when they are opened, their pictures now.
+                Some(_) => [shot.media.file, shot.media.thumb],
+                None => [shot.media.full, shot.media.thumb],
+            })
+            .collect();
+        self.want_files(&wanted, cx);
+    }
+
+    /// Finds out what may be done with the message that is shown.
+    fn viewer_ask_rights(&mut self, cx: &mut Context<Self>) {
+        let client = self.client();
         let Some(viewer) = &mut self.viewer else { return };
-        let Some(at) = viewer.at.checked_add_signed(step).filter(|at| *at < viewer.shots.len())
-        else {
+        let (chat, message, vanishes) = {
+            let shot = viewer.shot();
+            (shot.chat, shot.message, shot.vanishes)
+        };
+        if message <= 0 || viewer.rights.is_some_and(|(known, _)| known == message) {
+            return;
+        }
+        let Some(client) = client else {
+            // The made-up chats allow everything, as the menu of a message does.
+            let all = !vanishes;
+            let rights = Rights { forward: all, copy: all, save: all, for_self: true, for_all: true };
+            viewer.rights = Some((message, rights));
+            // Half a minute, to see the time go.
+            let timer = Ttl::Timer { until: Instant::now() + Duration::from_secs(30), total: 30. };
+            viewer.ttl = vanishes.then_some((message, timer));
             return;
         };
+        cx.spawn(async move |this, cx| {
+            let Ok(MessageProperties::MessageProperties(found)) =
+                functions::get_message_properties(chat, message, client).await
+            else {
+                return;
+            };
+            // Its time runs from the moment it was opened, which was asked for before this.
+            let sent = match vanishes {
+                true => functions::get_message(chat, message, client).await.ok(),
+                false => None,
+            };
+            let ttl = sent.and_then(|enums::Message::Message(sent)| match sent.self_destruct_type? {
+                MessageSelfDestructType::Immediately => Some(Ttl::Once),
+                MessageSelfDestructType::Timer(timer) => {
+                    let total = timer.self_destruct_time.max(1) as f32;
+                    let left = Some(sent.self_destruct_in as f32).filter(|left| *left > 0.);
+                    let until = Instant::now() + Duration::from_secs_f32(left.unwrap_or(total));
+                    Some(Ttl::Timer { until, total })
+                }
+            });
+            let rights = Rights {
+                forward: found.can_be_forwarded,
+                copy: found.can_be_copied,
+                save: found.can_be_saved,
+                for_self: found.can_be_deleted_only_for_self,
+                for_all: found.can_be_deleted_for_all_users,
+            };
+            let _ = this.update(cx, |this, cx| {
+                if let Some(viewer) = this.viewer.as_mut().filter(|v| v.shows(chat, message)) {
+                    viewer.rights = Some((message, rights));
+                    viewer.ttl = ttl.map(|ttl| (message, ttl));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Returns whether there was a picture to go to.
+    pub(super) fn leaf(&mut self, step: isize, cx: &mut Context<Self>) -> bool {
+        let Some(viewer) = &mut self.viewer else { return false };
+        let Some(at) = viewer.at.checked_add_signed(step).filter(|at| *at < viewer.shots.len())
+        else {
+            return false;
+        };
         viewer.at = at;
-        self.show_shot(cx);
+        self.show_shot(step, cx);
+        true
+    }
+
+    pub(super) fn viewer_go(&mut self, message: i64, cx: &mut Context<Self>) {
+        let Some(viewer) = &mut self.viewer else { return };
+        if let Some(at) = viewer.shots.iter().position(|shot| shot.message == message) {
+            let step = at as isize - viewer.at as isize;
+            viewer.at = at;
+            self.show_shot(step, cx);
+        }
+    }
+
+    /// Shows the buttons again and lets them go when nothing happens (activateControls).
+    pub(super) fn viewer_wake(&mut self, cx: &mut Context<Self>) {
+        let Some(viewer) = &mut self.viewer else { return };
+        viewer.controls.go(1., SHOW);
+        viewer.panel.go(1., SHOW);
+        viewer.awake += 1;
+        let number = viewer.awake;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(anim::span(WAIT)).await;
+            let _ = this.update_in(cx, |this, window, cx| this.viewer_doze(number, window, cx));
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Lets the buttons go, unless the user is busy with them (hideControls).
+    fn viewer_doze(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(viewer) = &mut self.viewer else { return };
+        let busy = viewer.menu.as_ref().is_some_and(Shown::is_open)
+            || viewer.film.speeds.as_ref().is_some_and(Shown::is_open)
+            || viewer.film.sliding
+            || viewer.press.is_some();
+        if viewer.awake != number || busy {
+            return;
+        }
+        viewer.controls.go(0., HIDE);
+        if viewer.full {
+            viewer.panel.go(0., HIDE);
+        }
+        hide_pointer(window);
+        cx.notify();
+    }
+
+    fn viewer_over(&mut self, over: Over, on: bool, cx: &mut Context<Self>) {
+        let Some(viewer) = &mut self.viewer else { return };
+        viewer.overs[over as usize].go(if on { 1. } else { 0. }, FADE);
+        if over == Over::More && on {
+            self.viewer_drop_down(cx);
+        }
+        cx.notify();
+    }
+
+    /// The window as a room for the shown picture, the size of the picture
+    /// and where it lies.
+    fn viewer_lie(&self, window: &Window) -> Option<(Room, (f32, f32), Place)> {
+        let viewer = self.viewer.as_ref()?;
+        let view = window.viewport_size();
+        let film = viewer.shot().media.kind == MediaKind::Video;
+        let strip = if viewer.album().len() > 1 { STRIP } else { 0. };
+        let below = if film { self.viewer_panel_tall(viewer) + 2. * SKIP + strip } else { 0. };
+        let room = Room { view: (view.width.as_f32(), view.height.as_f32()), below, full: viewer.full };
+        let size = viewer.size();
+        Some((room, size, viewer.place.unwrap_or_else(|| room.usual(size))))
+    }
+
+    /// The left, top, width and height of the picture at this moment.
+    fn viewer_rect(&self, window: &Window) -> Option<(f32, f32, f32, f32)> {
+        let (room, size, place) = self.viewer_lie(window)?;
+        let to = room.rect(size, place);
+        let glide = self.viewer.as_ref()?.glide;
+        let Some((from, since)) = glide.filter(|(_, since)| since.elapsed() < anim::span(SHOW))
+        else {
+            return Some(to);
+        };
+        // widgetFadeDuration, in a straight line
+        let t = since.elapsed().as_secs_f32() / anim::span(SHOW).as_secs_f32();
+        let between = |a: f32, b: f32| a + (b - a) * t;
+        Some((between(from.0, to.0), between(from.1, to.1), between(from.2, to.2), between(from.3, to.3)))
+    }
+
+    /// Lets the picture glide from where it is to a new place.
+    fn viewer_move(&mut self, place: Place, window: &Window, cx: &mut Context<Self>) {
+        let from = self.viewer_rect(window);
+        let Some(viewer) = &mut self.viewer else { return };
+        viewer.glide = from.map(|from| (from, Instant::now()));
+        viewer.place = Some(place);
+        cx.notify();
+    }
+
+    /// One step larger or smaller around a point, or with zero to the size
+    /// of the room and back.
+    pub fn viewer_zoom(
+        &mut self,
+        step: i32,
+        anchor: Option<Point<Pixels>>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((room, size, place)) = self.viewer_lie(window) else { return };
+        let anchor = anchor.map(|at| (at.x.as_f32(), at.y.as_f32()));
+        let new = match step {
+            0 => room.reset(size, place),
+            step if step > 0 => room.larger(size, place, anchor),
+            _ => room.smaller(size, place, anchor),
+        };
+        if new != place {
+            self.viewer_move(new, window, cx);
+        }
+    }
+
+    /// A video takes the whole screen, or gives it back (playbackToggleFullScreen).
+    pub fn viewer_full(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let from = self.viewer_rect(window);
+        let Some(viewer) = &mut self.viewer else { return };
+        if viewer.shot().media.kind != MediaKind::Video {
+            return;
+        }
+        viewer.full = !viewer.full;
+        (viewer.place, viewer.menu) = (None, None);
+        viewer.glide = from.map(|from| (from, Instant::now()));
+        self.viewer_wake(cx);
+    }
+
+    /// Turns the picture by a quarter against the clock (playbackControlsRotate).
+    fn viewer_turn(&mut self, cx: &mut Context<Self>) {
+        let Some(viewer) = &mut self.viewer else { return };
+        let (key, turns) = ((viewer.shot().chat, viewer.shot().message), (viewer.turns() + 1) % 4);
+        TURNS.with_borrow_mut(|all| all.insert(key, turns));
+        (viewer.place, viewer.glide) = (None, None);
+        self.viewer_make(cx);
+        cx.notify();
+    }
+
+    /// Mirrors a photo.
+    fn viewer_flip(&mut self, upside: bool, cx: &mut Context<Self>) {
+        let Some(viewer) = &mut self.viewer else { return };
+        if viewer.shot().media.kind != MediaKind::Photo {
+            return;
+        }
+        if upside {
+            viewer.flip.1 = !viewer.flip.1;
+        } else {
+            viewer.flip.0 = !viewer.flip.0;
+        }
+        self.viewer_make(cx);
+        cx.notify();
+    }
+
+    /// What the shown picture is to be made as, and from which file, if it
+    /// cannot be drawn as it lies there: it is turned or mirrored, or it came
+    /// as a file and may be of any size. A film is turned by its player; this
+    /// is for what stands for it until it plays.
+    fn viewer_to_make(&self, viewer: &Viewer) -> Option<(MadeKey, i32)> {
+        let shot = viewer.shot();
+        let key = (shot.message, viewer.turns(), viewer.flip);
+        let plain = key.1 == 0 && key.2 == (false, false) && !self.shot_is_file(shot);
+        let file = if shot.media.clip.is_some() { shot.media.file } else { shot.media.full };
+        (!plain).then_some((key, file))
+    }
+
+    /// Whether that picture is neither made nor being made, though its file is here.
+    fn viewer_lacks_made(&self, viewer: &Viewer) -> bool {
+        self.viewer_to_make(viewer).is_some_and(|(key, file)| {
+            let known = viewer.made.as_ref().is_some_and(|made| made.key == key);
+            !known && viewer.making != Some(key) && self.files.contains_key(&file)
+        })
+    }
+
+    /// Makes the picture that the shown one is drawn as, where it needs one.
+    fn viewer_make(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.viewer.as_ref().map(|viewer| (self.viewer_to_make(viewer), self.viewer_lacks_made(viewer)));
+        let Some(viewer) = &mut self.viewer else { return };
+        let (key, file) = match wanted {
+            Some((Some(wanted), true)) => wanted,
+            Some((None, _)) => {
+                if let Some(made) = viewer.made.take() {
+                    cx.drop_image(made.image, None);
+                }
+                return;
+            }
+            _ => return,
+        };
+        let Some(path) = self.files.get(&file).cloned() else { return };
+        viewer.making = Some(key);
+        let work = cx.background_executor().spawn(async move { make(&path, key.1, key.2) });
+        cx.spawn(async move |this, cx| {
+            let Some(image) = work.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                let Some(viewer) = &mut this.viewer else { return };
+                let now = (viewer.shot().message, viewer.turns(), viewer.flip);
+                if now == key
+                    && let Some(old) = viewer.made.replace(Made { key, image })
+                {
+                    cx.drop_image(old.image, None);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Returns whether the key was meant for the viewer.
@@ -216,125 +933,643 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(viewer) = &mut self.viewer else { return false };
-        match event.keystroke.key.as_str() {
-            "escape" => self.close_viewer(window, cx),
-            "left" => self.leaf(-1, cx),
-            "right" => self.leaf(1, cx),
-            "space" => self.press_shot(cx),
-            "f" | "f11" => crate::app::hidden::toggle_fullscreen(window),
-            "0" => (viewer.zoom, viewer.pan) = (1., (0., 0.)),
+        let key = event.keystroke.key.as_str();
+        let film = viewer.shot().media.kind == MediaKind::Video;
+        let (full, awake) = (viewer.full, viewer.controls.goal() > 0.);
+        let menus = viewer.menu.as_ref().is_some_and(Shown::is_open)
+            || viewer.film.speeds.as_ref().is_some_and(Shown::is_open);
+        let digit = key.parse::<u8>().ok().filter(|_| key.len() == 1);
+        match key {
+            "escape" if menus => {
+                self.viewer_close_menus(cx);
+            }
+            "k" if film => self.viewer_play(cx),
+            // A short press pauses, a long one plays faster while it lasts.
+            "space" if film => {
+                if !event.is_held {
+                    self.viewer_hold(None, cx);
+                }
+            }
+            "j" | "l" if film => {
+                self.viewer_wake(cx);
+                self.viewer_skip(if key == "j" { -10. } else { 10. });
+            }
+            "escape" if full => self.viewer_full(window, cx),
+            _ if full => {
+                // The whole screen belongs to the film: the keys move in it.
+                let held = event.keystroke.modifiers.control;
+                match (key, digit) {
+                    (_, Some(tenths)) if !held => {
+                        self.viewer_wake(cx);
+                        self.viewer_seek(tenths as f64 / 10.);
+                    }
+                    ("left", _) | ("right", _) if !held => {
+                        self.viewer_wake(cx);
+                        self.viewer_skip(if key == "left" { -5. } else { 5. });
+                    }
+                    ("f", _) => self.viewer_full(window, cx),
+                    _ => {}
+                }
+            }
+            "escape" => {
+                let shot = viewer.shot().clone();
+                let file = shot.media.clip.map(|clip| clip.file);
+                match file.filter(|file| self.progress.contains_key(file) && !self.files.contains_key(file)) {
+                    Some(file) => self.cancel_download(file, cx),
+                    None => self.close_viewer(window, cx),
+                }
+            }
+            "enter" if film => self.viewer_play(cx),
+            "left" | "right" => {
+                if awake {
+                    self.viewer_wake(cx);
+                }
+                self.leaf(if key == "left" { -1 } else { 1 }, cx);
+            }
+            "h" => self.viewer_flip(false, cx),
+            "v" => self.viewer_flip(true, cx),
+            "f" => self.viewer_full(window, cx),
+            "f11" => crate::app::hidden::toggle_fullscreen(window),
+            "0" if event.keystroke.modifiers.control => self.viewer_zoom(0, None, window, cx),
             _ => {}
         }
         cx.notify();
         true
     }
 
-    /// Play or pause.
-    fn press_shot(&mut self, cx: &mut Context<Self>) {
-        let Some(shot) = self.viewer.as_ref().map(|v| v.shots[v.at].clone()) else { return };
-        if let Some(clip) = shot.media.clip {
-            self.press(shot.chat, shot.message, clip.file, crate::media::playback::Action::Play, cx);
+    fn viewer_key_up(&mut self, event: &KeyUpEvent, cx: &mut Context<Self>) {
+        if event.keystroke.key == "space" && self.viewer_let_go(cx) {
+            self.viewer_play(cx);
         }
     }
 
-    /// Puts the photo that is shown into the clipboard.
+    /// Plays or pauses the video that is shown.
+    pub(super) fn viewer_play(&mut self, cx: &mut Context<Self>) {
+        let Some(shot) = self.viewer.as_ref().map(|v| v.shot().clone()) else { return };
+        let Some(clip) = shot.media.clip else { return };
+        let plays = self.playing.borrow().as_ref().is_some_and(|p| p.plays(shot.chat, shot.message));
+        // A film that is still coming is left alone: this is not its button.
+        if plays || self.files.contains_key(&clip.file) {
+            self.press(shot.chat, shot.message, clip.file, Action::Play, cx);
+        }
+        self.viewer_wake(cx);
+    }
+
+    /// Goes on in the film by so many seconds, or back (seekRelativeTime).
+    fn viewer_skip(&mut self, seconds: f64) {
+        if let Some(player) = self.playing.borrow().as_ref().filter(|player| player.track.film) {
+            player.skip(seconds);
+        }
+    }
+
+    /// Shows the next picture of a film that stands, or the one before; the
+    /// keys for it are `.` and `,`. Nothing calls it until the table of keys
+    /// has them.
+    #[allow(dead_code)]
+    pub fn viewer_frame_step(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let playing = self.playing.borrow();
+        let film = playing.as_ref().filter(|player| player.track.film && player.state.paused);
+        let shown = film.filter(|p| self.viewer.as_ref().is_some_and(|v| v.shows(p.track.chat, p.track.message)));
+        let Some(player) = shown else { return };
+        player.step(forward);
+        drop(playing);
+        self.viewer_wake(cx);
+    }
+
+    /// Goes to a part of the film (restartAtProgress).
+    fn viewer_seek(&mut self, part: f64) {
+        if let Some(player) = self.playing.borrow().as_ref().filter(|player| player.track.film) {
+            player.seek(part);
+        }
+    }
+
+    /// The picture of a GIF at this moment. It plays as it does in the chat.
+    /// ponytail: what plays it draws no side longer than 1024, so a larger
+    /// GIF is shown softer; its own player would be needed for more.
+    fn viewer_gif(&self, media: &Media) -> Option<Arc<RenderImage>> {
+        let file = media.motion.filter(|_| media.kind == MediaKind::Gif)?;
+        let fit = (1024. / media.width.max(media.height).max(1.)).min(1.);
+        self.motions.show(file, self.files.get(&file)?, (media.width * fit, media.height * fit))
+    }
+
+    /// Puts the photo that is shown, or the frame of the video, into the clipboard.
     pub fn copy_shot(&mut self, cx: &mut Context<Self>) {
-        let Some(shot) = self.viewer.as_ref().map(|v| &v.shots[v.at]) else { return };
-        if shot.vanishes || shot.media.kind != MediaKind::Photo {
+        let Some(viewer) = &self.viewer else { return };
+        let shot = viewer.shot().clone();
+        if shot.vanishes || (shot.message > 0 && !viewer.rights().save) {
             return;
         }
-        match self.files.get(&shot.media.full).cloned() {
-            Some(path) => self.copy_picture(path, cx),
-            None => self.notify_user("Файл ещё загружается".into(), cx),
+        let made = viewer.made.as_ref().map(|made| made.image.clone());
+        let playing = self.playing.borrow();
+        let film = playing.as_ref().filter(|p| p.plays(shot.chat, shot.message));
+        if let Some(player) = film.filter(|player| player.shown.is_some()) {
+            // A frame is copied as large as the film is, not as it is shown.
+            player.ask_still();
+            let shown = player.shown.clone();
+            drop(playing);
+            cx.spawn(async move |this, cx| {
+                let mut still = None;
+                for _ in 0..50 {
+                    cx.background_executor().timer(Duration::from_millis(20)).await;
+                    let taken = this.update(cx, |this, _| {
+                        let playing = this.playing.borrow();
+                        let film = playing.as_ref().filter(|p| p.plays(shot.chat, shot.message));
+                        film.and_then(|player| player.take_still())
+                    });
+                    match taken {
+                        Ok(None) => continue,
+                        Ok(taken) => still = taken,
+                        Err(_) => return,
+                    }
+                    break;
+                }
+                if let Some(image) = still.or(shown) {
+                    let _ = this.update(cx, |this, cx| this.copy_image(image, cx));
+                }
+            })
+            .detach();
+            return;
         }
+        drop(playing);
+        match (self.viewer_gif(&shot.media).or(made), self.files.get(&shot.media.full).cloned()) {
+            (Some(image), _) => self.copy_image(image, cx),
+            (None, Some(path)) if shot.media.kind == MediaKind::Photo => self.copy_picture(path, cx),
+            _ => self.notify_user(t("own_file_loading").into(), cx),
+        }
+    }
+
+    /// Puts a picture into the clipboard as PNG.
+    fn copy_image(&mut self, image: Arc<RenderImage>, cx: &mut Context<Self>) {
+        let packed = cx.background_executor().spawn(async move { png(&image) });
+        cx.spawn(async move |this, cx| {
+            let packed = packed.await;
+            let _ = this.update(cx, |this, cx| {
+                let text = match packed {
+                    Some(bytes) => {
+                        let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes);
+                        crate::app::hidden::copy(cx, gpui::ClipboardItem::new_image(&image));
+                        t("own_image_copied")
+                    }
+                    None => t("own_image_copy_failed"),
+                };
+                this.notify_user(text.into(), cx);
+            });
+        })
+        .detach();
+    }
+
+    /// The file of the picture or video that is shown, if it has come.
+    pub(super) fn shot_file(&self) -> Option<PathBuf> {
+        let shot = self.viewer.as_ref()?.shot();
+        let file = shot.media.clip.map_or(shot.media.full, |clip| clip.file);
+        self.files.get(&file).cloned()
     }
 
     /// Copies the picture or video to the downloads folder.
-    fn save_shot(&mut self, cx: &mut Context<Self>) {
-        let Some(shot) = self.viewer.as_ref().map(|v| &v.shots[v.at]) else { return };
+    pub(super) fn save_shot(&mut self, cx: &mut Context<Self>) {
+        let Some(shot) = self.viewer.as_ref().map(Viewer::shot) else { return };
         if shot.vanishes {
-            return self.notify_user("Исчезающие фото и видео не сохраняются".into(), cx);
+            return self.notify_user(t("own_vanishing_not_saved").into(), cx);
         }
-        let file = shot.media.clip.map_or(shot.media.full, |clip| clip.file);
-        let Some(path) = self.files.get(&file).cloned() else {
-            self.notify_user("Файл ещё загружается".into(), cx);
+        let film = shot.media.clip.is_some();
+        let Some(path) = self.shot_file() else {
+            self.notify_user(t("own_file_loading").into(), cx);
             return;
         };
-        let folder = std::env::var_os("USERPROFILE").map(|home| Path::new(&home).join("Downloads"));
-        let Some(folder) = folder.filter(|folder| folder.is_dir()) else {
+        let Some(folder) = crate::media::save::downloads() else {
             cx.reveal_path(&path);
             return;
         };
         let copy = cx.background_executor().spawn(async move {
             let name = path.file_name().map(PathBuf::from).unwrap_or_else(|| "photo.jpg".into());
-            fs::copy(&path, free_name(&folder, &name))
+            let to = free_name(&folder, &name);
+            fs::copy(&path, &to).map(|_| to)
         });
         cx.spawn(async move |this, cx| {
-            let text = match copy.await {
-                Ok(_) => "Сохранено в папку «Загрузки»",
+            let done = copy.await;
+            let _ = this.update(cx, |this, cx| match done {
+                Ok(path) => this.viewer_saved(path, film, cx),
                 Err(error) => {
                     eprintln!("viewer: {error}");
-                    "Не удалось сохранить файл"
+                    this.notify_user(t("own_file_save_failed").into(), cx);
                 }
-            };
-            let _ = this.update(cx, |this, cx| this.notify_user(text.into(), cx));
+            });
         })
         .detach();
     }
 
+    /// Tells in the middle of the viewer where the file went (showSaveMsgToast).
+    fn viewer_saved(&mut self, path: PathBuf, film: bool, cx: &mut Context<Self>) {
+        let Some(viewer) = &mut self.viewer else { return };
+        viewer.saved = Some(Saved { path, film, since: Instant::now() });
+        // It stays as it is for a while, so somebody has to draw its leaving.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(anim::span(SAVED[0] + SAVED[1])).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn viewer_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.viewer_wake(cx);
+        if self.viewer_close_menus(cx) {
+            return;
+        }
+        let Some((_, _, place)) = self.viewer_lie(window) else { return };
+        let Some((left, top, w, h)) = self.viewer_rect(window) else { return };
+        let Some(viewer) = &mut self.viewer else { return };
+        let (x, y) = (event.position.x.as_f32(), event.position.y.as_f32());
+        let inside = (left..left + w).contains(&x) && (top..top + h).contains(&y);
+        let film = viewer.shot().media.kind == MediaKind::Video && (inside || viewer.full);
+        if film && event.click_count == 2 {
+            // The first click has paused it, this one makes up for that.
+            viewer.press = None;
+            self.viewer_let_go(cx);
+            self.viewer_full(window, cx);
+            self.viewer_play(cx);
+            return;
+        }
+        viewer.press = Some(Press { from: event.position, place, moved: false, inside, film });
+        if film {
+            self.viewer_hold(Some(x), cx);
+        }
+    }
+
+    fn viewer_moved(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((room, size, _)) = self.viewer_lie(window) else { return };
+        let Some(viewer) = &mut self.viewer else { return };
+        let far = |from: Point<Pixels>| {
+            (event.position.x - from.x).as_f32().abs() + (event.position.y - from.y).as_f32().abs()
+        };
+        if viewer.leafed.is_some_and(|at| far(at) >= DELTA) {
+            viewer.leafed = None;
+        }
+        let stirred = far(viewer.mouse) >= DELTA;
+        if stirred {
+            viewer.mouse = event.position;
+        }
+        if event.pressed_button != Some(MouseButton::Left) {
+            viewer.press = None;
+        } else if let Some(press) = viewer.press.as_mut().filter(|press| !press.film) {
+            press.moved |= far(press.from) >= DRAG;
+            if press.moved && press.inside {
+                let x = press.place.x + (event.position.x - press.from.x).as_f32();
+                let y = press.place.y + (event.position.y - press.from.y).as_f32();
+                viewer.place = Some(room.kept(size, Place { x, y, ..press.place }));
+                viewer.glide = None;
+                cx.notify();
+            }
+        }
+        self.viewer_boost_drag(event.position.x.as_f32(), cx);
+        if stirred {
+            self.viewer_wake(cx);
+        }
+    }
+
+    fn viewer_up(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.viewer_wake(cx);
+        let rect = self.viewer_rect(window);
+        let Some(viewer) = &mut self.viewer else { return };
+        let Some(press) = viewer.press.take() else { return };
+        let (x, y) = (event.position.x.as_f32(), event.position.y.as_f32());
+        let inside = rect.is_some_and(|(left, top, w, h)| {
+            (left..left + w).contains(&x) && (top..top + h).contains(&y)
+        });
+        let near = |at: Point<Pixels>| (x - at.x.as_f32()).abs() + (y - at.y.as_f32()).abs() < DELTA;
+        if press.film {
+            // A long press only played faster.
+            if self.viewer_let_go(cx) && (inside || self.viewer.as_ref().is_some_and(|v| v.full)) {
+                self.viewer_play(cx);
+            }
+        } else if !press.moved && y > TITLE.1 && !viewer.leafed.is_some_and(near) {
+            self.close_viewer(window, cx);
+        }
+    }
+
+    fn viewer_wheel(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(viewer) = &mut self.viewer else { return };
+        if viewer.menu.as_ref().is_some_and(Shown::is_open) {
+            return;
+        }
+        let (across, along, exact) = match event.delta {
+            ScrollDelta::Lines(lines) => (lines.x, lines.y / wheel_lines(), false),
+            // 120 is one step of a wheel.
+            ScrollDelta::Pixels(far) => (far.x.as_f32(), far.y.as_f32() / 120., true),
+        };
+        // Every gesture of fingers is counted anew.
+        if event.touch_phase != TouchPhase::Moved {
+            viewer.swipe = 0.;
+        }
+        if exact && across.abs() > along.abs() * 120. {
+            // A swipe with fingers leafs once it is long enough.
+            viewer.wheel = 0.;
+            let before = viewer.swipe;
+            viewer.swipe += across;
+            if before.abs() < SWIPE && viewer.swipe.abs() >= SWIPE && !viewer.full {
+                let step = if viewer.swipe > 0. { -1 } else { 1 };
+                self.leaf(step, cx);
+            }
+            return;
+        }
+        viewer.swipe = 0.;
+        viewer.wheel += along;
+        while let Some(viewer) = self.viewer.as_mut().filter(|viewer| viewer.wheel.abs() >= 1.) {
+            let up = viewer.wheel > 0.;
+            viewer.wheel -= if up { 1. } else { -1. };
+            if event.modifiers.control {
+                self.viewer_zoom(if up { 1 } else { -1 }, Some(event.position), window, cx);
+            } else if !exact && !viewer.full {
+                // Only a real wheel leafs.
+                self.leaf(if up { -1 } else { 1 }, cx);
+            }
+        }
+    }
+
+    fn viewer_pinch(&mut self, event: &PinchEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(viewer) = &mut self.viewer else { return };
+        viewer.pinch += event.delta;
+        while let Some(viewer) = self.viewer.as_mut().filter(|viewer| viewer.pinch.abs() >= PINCH) {
+            let grows = viewer.pinch > 0.;
+            viewer.pinch -= if grows { PINCH } else { -PINCH };
+            self.viewer_zoom(if grows { 1 } else { -1 }, Some(event.position), window, cx);
+        }
+    }
+
+    /// A round button with a picture: lighter and on a disc under the mouse.
+    fn viewer_button(
+        &self,
+        viewer: &Viewer,
+        over: Over,
+        names: &[(&'static str, &'static str)],
+        seen: f32,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let level = viewer.over(over);
+        let light = (level + (1. - level) * DIM) * seen;
+        div()
+            .id(over as usize)
+            .absolute()
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_hover(cx.listener(move |this, on: &bool, _, cx| this.viewer_over(over, *on, cx)))
+            .child(
+                div()
+                    .relative()
+                    .size(px(36.)) // mediaviewIconOver
+                    .rounded(px(18.))
+                    .bg(over_color().opacity(OVER * level * seen))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .children(names.iter().map(|(name, color)| {
+                        icon(name, c(color), scale).absolute().opacity(light)
+                    })),
+            )
+    }
+
     pub fn render_viewer(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let viewer = self.viewer.as_ref()?;
+        let Some(viewer) = self.viewer.as_ref() else {
+            keep_from_capture(window, false);
+            return None;
+        };
+        // The file of a picture that is to be made may have come only now.
+        if self.viewer_lacks_made(viewer) {
+            let view = cx.weak_entity();
+            cx.defer(move |cx| {
+                let _ = view.update(cx, |this, cx| this.viewer_make(cx));
+            });
+        }
+        // Nothing here changes it, so the pieces can share it.
+        let cx = &*cx;
         let scale = window.scale_factor();
-        let shot = &viewer.shots[viewer.at];
+        let shot = viewer.shot();
         let media = &shot.media;
         let view = window.viewport_size();
         let (vw, vh) = (view.width.as_f32(), view.height.as_f32());
-        let film = media.clip.is_some();
-        let (w, h) = shown_size(media, (vw, vh));
-        let (w, h) = (w * viewer.zoom, h * viewer.zoom);
-        let pan = keep_inside(viewer.pan, (w, h), (vw, vh));
-        let (left, top) = ((vw - w) / 2. + pan.0, (vh - h) / 2. + pan.1);
+        let film = media.kind == MediaKind::Video;
+        let rights = viewer.rights();
+        // What may not be saved is not for screenshots either, and nothing is
+        // until it is known what may be done with a message. This also holds
+        // for a picture that is leaving (refreshScreenshotProtection).
+        let known = viewer.rights.is_some_and(|(message, _)| message == shot.message);
+        let free = shot.message <= 0 || (known && rights.save);
+        keep_from_capture(window, shot.vanishes || !free);
+        let (left, top, w, h) = self.viewer_rect(window)?;
+        let turns = viewer.turns();
+        let changed = self.viewer_to_make(viewer).is_some();
+        // In a film on the whole screen only its panel is left.
+        let seen = if viewer.full { 0. } else { viewer.controls.now() };
 
         let mut playing = self.playing.borrow_mut();
         let mut player = playing.as_mut().filter(|p| p.plays(shot.chat, shot.message));
         let frame = player.as_mut().and_then(|player| {
+            player.turn(turns);
             // No sharper than the video itself.
-            let ratio = (media.width.max(1.) / (w * scale)).min(1.);
+            let ratio = (media.width.max(media.height).max(1.) / (w.max(h) * scale)).min(1.);
             player.resize((w * scale * ratio, h * scale * ratio));
             player.shown.clone()
         });
         let state = player.as_ref().map(|player| (player.state.clone(), player.progress()));
         drop(playing);
+        let frame = frame.or_else(|| self.viewer_gif(media));
 
-        let own = frame.map(img).or_else(|| {
+        let made = viewer.made.as_ref().filter(|made| made.key == (shot.message, turns, viewer.flip));
+        let own = frame.map(img).or(made.map(|made| img(made.image.clone()))).or_else(|| {
+            // As it lies in the file it would be stretched.
             let path = self.files.get(&media.full).or_else(|| self.files.get(&media.file))?;
-            Some(img(path.clone()))
+            (!changed).then(|| img(path.clone()))
         });
         let layer = |image: gpui::Img| {
             image.absolute().left_0().top_0().size_full().object_fit(ObjectFit::Contain)
         };
         let file = media.clip.map_or(media.full, |clip| clip.file);
-        let transfer = self.progress.get(&file).filter(|_| !self.files.contains_key(&file));
-        let header = match (viewer.shots.len(), film) {
-            (1, _) => String::new(),
-            (n, _) => format!("{} из {n}", viewer.at + 1),
+        let loaded = self.files.contains_key(&file);
+        let transfer = self.progress.get(&file).filter(|_| !loaded).copied();
+
+        let strip = if viewer.album().len() > 1 && !viewer.full { STRIP } else { 0. };
+        let panel_top = vh - strip - self.viewer_panel_tall(viewer) - SKIP;
+
+        // The words at the bottom left (updateHeader, updateControls).
+        let message = self.shot_message(shot);
+        let header = self.viewer_header(viewer);
+        let has_all = shot.message > 0 && !viewer.gifs;
+        let date = when(shot.date);
+        let name = shot.title.clone();
+        let width_of = |text: &str, weight| measure(text, 4000., weight, window).0.ceil();
+        let header_width = width_of(&header, FontWeight::SEMIBOLD).min(vw / 3.);
+        let name_width = width_of(&name, FontWeight::NORMAL).min(vw / 3.);
+        let bullet = "\u{2022}";
+        let words = match name.is_empty() {
+            true => width_of(&date, FontWeight::NORMAL),
+            // mediaviewTextSkipHalf on both sides of the bullet
+            false => {
+                name_width + 5. + width_of(bullet, FontWeight::NORMAL) + 5. + width_of(&date, FontWeight::NORMAL)
+            }
         };
-        let control = |id: &'static str, name: &'static str| {
+        // What the album and the caption may take (resizeCenteredControls).
+        let beside = 14. + header_width.max(words) + MARGIN;
+        let middle = (vw - 2. * beside).max(160. + 2. * MARGIN); // msgMinWidth
+
+        let word = |over: Over, top: f32, link: bool| {
+            let level = if link { viewer.over(over) } else { 0. };
             div()
-                .id(id)
-                .size(px(50.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .opacity(0.8)
-                .hover(|s| s.opacity(1.))
+                .id(over as usize)
+                .relative()
+                .h(px(LINE))
+                .opacity((level + (1. - level) * DIM) * seen)
+                .when(link, |el| {
+                    el.cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_hover(cx.listener(move |this, on: &bool, _, cx| this.viewer_over(over, *on, cx)))
+                        .child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .right_0()
+                                .top(px(top))
+                                .h(px(1.))
+                                .bg(c("mediaviewControlFg").opacity(level)),
+                        )
+                })
+        };
+        // The line under a link lies one below the letters.
+        let under = LINE - 3.;
+
+        let caption = (!shot.caption.is_empty() && !viewer.full).then(|| {
+            let key = (shot.chat, shot.message);
+            let entities = message.map(|m| m.entities.clone()).unwrap_or_default();
+            let room =
+                rich::measure(key, &shot.caption, &entities, middle - 2. * MARGIN, &self.selecting, window);
+            // No more than a quarter of the screen, in whole lines.
+            let most = ((vh / 4.) / rich::line_height()).floor().max(1.) * rich::line_height();
+            let tall = (room.lines as f32 * rich::line_height() + room.extra).min(most);
+            let bottom = match (film, strip > 0.) {
+                (true, _) => panel_top - MARGIN,
+                (false, true) => vh - strip,
+                (false, false) => vh - MARGIN,
+            };
+            let look = rich::Look {
+                text: c("mediaviewCaptionFg"),
+                link: c("mediaviewTextLinkFg"),
+                mono: c("mediaviewCaptionFg"),
+                bar: c("mediaviewCaptionFg"),
+                selection: c("mediaviewCaptionFg").opacity(0.3),
+            };
+            let pictures = entities.iter().filter_map(|entity| {
+                let rich::Kind::Custom(id) = entity.kind else { return None };
+                let file = self.custom.get(&id)?.media.as_ref()?.motion?;
+                let frame = self.motions.show(file, self.files.get(&file)?, (18. * scale, 18. * scale))?;
+                Some((entity.range.clone(), frame))
+            });
+            let text = rich::draw(
+                key,
+                &shot.caption,
+                &entities,
+                pictures.collect(),
+                Vec::new(),
+                &room.long,
+                look,
+                scale,
+                &self.selecting,
+                &cx.weak_entity(),
+            );
+            div()
+                .id("caption")
+                .absolute()
+                .left(px(((vw - room.widest) / 2.).floor() - MARGIN))
+                .top(px(bottom - tall - 2. * SKIP))
+                .px(px(MARGIN)) // mediaviewCaptionPadding
+                .py(px(SKIP))
+                .rounded(px(6.)) // mediaviewCaptionRadius
+                .bg(c("mediaviewCaptionBg"))
+                .text_color(c("mediaviewCaptionFg"))
+                .opacity(seen)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(icon(name, c("mediaviewControlFg"), scale))
+                .child(div().w(px(room.widest + 1.)).h(px(tall)).overflow_hidden().child(text))
+        });
+
+        let nav = |over: Over, name: &'static str, shadow: &'static str| {
+            // mediaviewControlSize wide, mediaviewHeaderTop from the top and the bottom
+            self.viewer_button(viewer, over, &[(shadow, "windowShadowFg"), (name, "mediaviewControlFg")], seen, scale, cx)
+                .top(px(47.))
+                .w(px(90.))
+                .h(px(vh - 2. * 47.))
         };
-        let side = |id: &'static str, name: &'static str| {
-            control(id, name).absolute().top(px(50.)).w(px(90.)).h(px(vh - 180.)) // mediaviewControlSize
+        // mediaviewIconSize, counted from the right
+        let corner = |over: Over, name: &'static str, place: f32| {
+            self.viewer_button(viewer, over, &[(name, "mediaviewControlFg")], seen, scale, cx)
+                .left(px(vw - 46. * place))
+                .top(px(vh - 54.))
+                .w(px(46.))
+                .h(px(54.))
         };
+        let saves = !shot.vanishes && (shot.message <= 0 || rights.save);
+
+        let saved = viewer.saved.as_ref().and_then(|saved| {
+            let passed = saved.since.elapsed().as_secs_f32() / anim::span(1).as_secs_f32();
+            let [showing, shown, hiding] = SAVED.map(|ms| ms as f32);
+            let seen = match passed {
+                passed if passed < showing => passed / showing,
+                passed if passed < showing + shown => 1.,
+                passed => 1. - (passed - showing - shown) / hiding,
+            };
+            (seen > 0.).then(|| {
+                if seen < 1. {
+                    window.request_animation_frame();
+                }
+                let key = if saved.film { "lng_mediaview_video_saved_to" } else { "lng_mediaview_saved_to" };
+                let (before, after) = t(key).split_once("{downloads}").unwrap_or((t(key), ""));
+                let path = saved.path.clone();
+                let line = div().absolute().inset_0().flex().items_center().justify_center();
+                line.child(
+                    div()
+                        .id("saved")
+                        .relative()
+                        .pl(px(55.)) // mediaviewSaveMsgPadding
+                        .pt(px(19.))
+                        .pr(px(29.))
+                        .pb(px(20.))
+                        .rounded(px(9.)) // mediaviewControllerRadius
+                        .bg(c("mediaviewSaveMsgBg"))
+                        .text_color(c("mediaviewSaveMsgFg"))
+                        .text_size(px(16.)) // mediaviewSaveMsgStyle
+                        .opacity(seen)
+                        .flex()
+                        .whitespace_nowrap()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(
+                            icon("mediaview_save_check", c("mediaviewSaveMsgFg"), scale)
+                                .absolute()
+                                .left(px(23.)) // mediaviewSaveMsgCheckPos
+                                .top(px(21.)),
+                        )
+                        .child(before.to_string())
+                        .child(
+                            div()
+                                .id("saved-where")
+                                .cursor_pointer()
+                                .text_color(c("mediaviewTextLinkFg"))
+                                .child(t("lng_mediaview_downloads"))
+                                .on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(&path))),
+                        )
+                        .child(after.to_string()),
+                )
+            })
+        });
+
+        let moving = viewer.controls.moving()
+            || viewer.panel.moving()
+            || viewer.overs.iter().any(Fade::moving)
+            || viewer.glide.is_some_and(|(_, since)| since.elapsed() < anim::span(SHOW))
+            || transfer.is_some();
+        if moving {
+            window.request_animation_frame();
+        }
 
         let overlay = div()
             .id("viewer")
@@ -343,68 +1578,32 @@ impl Rustgram {
             .absolute()
             .inset_0()
             .overflow_hidden()
-            .bg(if film { c("mediaviewVideoBg") } else { c("mediaviewBg") })
+            .bg(if viewer.full { c("mediaviewVideoBg") } else { c("mediaviewBg") })
             .text_color(c("mediaviewControlFg"))
+            .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, cx| this.viewer_key_up(event, cx)))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::viewer_down))
             .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, _, _| {
-                    if let Some(viewer) = &mut this.viewer {
-                        viewer.drag = Some((event.position, viewer.pan, false));
-                    }
-                }),
-            )
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                let Some(viewer) = &mut this.viewer else { return };
-                if event.pressed_button != Some(MouseButton::Left) {
-                    viewer.drag = None;
-                } else if let Some((from, pan, moved)) = &mut viewer.drag {
-                    let dx = (event.position.x - from.x).as_f32();
-                    let dy = (event.position.y - from.y).as_f32();
-                    if *moved || dx.abs() + dy.abs() > 6. {
-                        *moved = true;
-                        viewer.pan = (pan.0 + dx, pan.1 + dy);
-                        viewer.keep_inside(window);
-                        cx.notify();
-                    }
-                }
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(move |this, event: &gpui::MouseUpEvent, window, cx| {
-                    let drag = this.viewer.as_mut().and_then(|viewer| viewer.drag.take());
-                    let Some((_, _, false)) = drag else { return };
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                     let (x, y) = (event.position.x.as_f32(), event.position.y.as_f32());
                     let inside = (left..left + w).contains(&x) && (top..top + h).contains(&y);
-                    if film {
-                        this.press_shot(cx);
-                    } else if !inside {
-                        this.close_viewer(window, cx);
+                    // Beside the picture there is nothing to ask about (handleContextMenu).
+                    if !this.viewer_close_menus(cx) && inside && y > TITLE.1 {
+                        this.viewer_menu(event.position, cx);
                     }
                 }),
             )
-            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
-                let Some(viewer) = &mut this.viewer else { return };
-                let turn = event.delta.pixel_delta(px(40.)).y.as_f32();
-                let zoom = (viewer.zoom * (turn / 200.).exp()).clamp(1., 8.);
-                // The point under the cursor stays where it is.
-                let view = window.viewport_size();
-                let cursor = (
-                    event.position.x.as_f32() - view.width.as_f32() / 2.,
-                    event.position.y.as_f32() - view.height.as_f32() / 2.,
-                );
-                let grown = zoom / viewer.zoom;
-                viewer.pan = if zoom == 1. {
-                    (0., 0.)
-                } else {
-                    (
-                        cursor.0 - (cursor.0 - viewer.pan.0) * grown,
-                        cursor.1 - (cursor.1 - viewer.pan.1) * grown,
-                    )
-                };
-                viewer.zoom = zoom;
-                viewer.keep_inside(window);
-                cx.notify();
-            }))
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    this.viewer_wake(cx);
+                    this.viewer_zoom(0, None, window, cx);
+                }),
+            )
+            .on_mouse_move(cx.listener(Self::viewer_moved))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::viewer_up))
+            .on_scroll(cx.listener(Self::viewer_wheel))
+            .on_pinch(cx.listener(Self::viewer_pinch))
             .child(
                 div()
                     .absolute()
@@ -412,173 +1611,264 @@ impl Rustgram {
                     .top(px(top))
                     .w(px(w))
                     .h(px(h))
-                    .children(media.preview.clone().map(|preview| layer(img(preview))))
-                    .children(own.map(layer)),
-            )
-            .children(transfer.map(|(done, total)| {
-                div().absolute().left_0().right_0().top(px(vh / 2. - 14.)).flex().justify_center().child(
-                    div()
-                        .px(px(12.))
-                        .py(px(5.))
-                        .rounded(px(14.))
-                        .bg(c("radialBg"))
-                        .child(model::transferred(*done, *total)),
-                )
-            }))
-            .when(viewer.at > 0, |el| {
-                el.child(
-                    side("previous", "mediaview_prev")
-                        .left_0()
-                        .on_click(cx.listener(|this, _, _, cx| this.leaf(-1, cx))),
-                )
-            })
-            .when(viewer.at + 1 < viewer.shots.len(), |el| {
-                el.child(
-                    side("next", "mediaview_next")
-                        .right_0()
-                        .on_click(cx.listener(|this, _, _, cx| this.leaf(1, cx))),
-                )
-            })
-            .child(
-                control("close-viewer", "player_panel_close")
-                    .absolute()
-                    .top_0()
-                    .right_0()
-                    .on_click(cx.listener(|this, _, window, cx| this.close_viewer(window, cx))),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left(px(14.)) // mediaviewTextLeft
-                    .bottom(px(10.))
-                    .max_w(px(((vw - 480.) / 2. - 24.).max(200.)))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(header))
-                    .child(
-                        div()
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(emoji::text(&shot.title)),
-                    )
-                    .child(div().opacity(0.7).child(model::date_time(shot.date))),
-            )
-            .child(
-                control("save", "mediaview_download")
-                    .absolute()
-                    .right(px(6.))
-                    .bottom(px(6.))
-                    .on_click(cx.listener(|this, _, _, cx| this.save_shot(cx))),
-            )
-            .when(!shot.caption.is_empty(), |el| {
-                el.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .right_0()
-                        .bottom(px(if film { 108. } else { 56. }))
-                        .flex()
-                        .justify_center()
+                    .overflow_hidden()
+                    .children(media.preview.clone().filter(|_| !changed).map(|preview| layer(img(preview))))
+                    .children(own.map(layer))
+                    // The shades that keep the buttons seen on a light picture
+                    .when(seen > 0., |el| {
+                        el.child(
+                            icon("mediaview_shadow_bottom", c("windowShadowFg"), scale)
+                                .absolute()
+                                .left(px(-left))
+                                .top(px(vh - 70. - top))
+                                .w(px(vw))
+                                .h(px(70.))
+                                .object_fit(ObjectFit::Fill)
+                                .opacity(seen),
+                        )
                         .child(
-                            div()
-                                .max_w(px((vw * 0.7).min(700.)))
-                                .max_h(px(vh * 0.3))
-                                .overflow_hidden()
-                                .px(px(11.)) // mediaviewCaptionPadding
-                                .py(px(6.))
-                                .rounded(px(6.))
-                                .bg(c("mediaviewCaptionBg"))
-                                .child(emoji::text(&shot.caption)),
-                        ),
-                )
-            });
-        Some(if film {
-            let controls = self.controls(shot, state, (vw - 16.).min(480.), scale, cx);
-            let bottom = div().absolute().left_0().right_0().bottom(px(if vw < 940. { 84. } else { 24. })).flex().justify_center();
-            overlay.child(bottom.child(controls)).into_any_element()
-        } else {
-            overlay.into_any_element()
-        })
-    }
-
-    /// The panel under a video: mediaviewControllerSize 480x72.
-    fn controls(
-        &self,
-        shot: &Shot,
-        state: Option<(crate::media::player::State, f32)>,
-        panel: f32,
-        scale: f32,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let button = |id: &'static str, name: &'static str| {
-            div()
-                .id(id)
-                .absolute()
-                .top(px(4.))
-                .size(px(36.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .child(icon(name, c("mediaviewPlaybackIconFgOver"), scale))
-        };
-        let seconds = shot.media.clip.map_or(0, |clip| clip.seconds);
-        let (position, total, paused, progress) = match &state {
-            Some((state, progress)) => (
-                state.position as i32,
-                if state.duration > 0. { state.duration as i32 } else { seconds },
-                state.paused,
-                *progress,
-            ),
-            None => (0, seconds, true, 0.),
-        };
-        let play = if paused { "player_player_play_big" } else { "player_player_pause_big" };
-        let volume = if self.muted { "player_player_volume_off" } else { "player_player_volume_on" };
-        let label = || {
-            div().absolute().top(px(44.)).text_size(px(12.)).text_color(c("mediaviewPlaybackProgressFg"))
-        };
-        let width = panel - 120.;
-        div()
-            .id("controls")
-            .relative()
-            .w(px(panel))
-            .h(px(72.))
-            .rounded(px(9.)) // mediaviewControllerRadius
-            .bg(c("mediaviewSaveMsgBg"))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                button("sound", volume)
-                    .left(px(6.))
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_mute_player(cx))),
-            )
-            .child(
-                button("play", play)
-                    .left(px(panel / 2. - 18.))
-                    .on_click(cx.listener(|this, _, _, cx| this.press_shot(cx))),
-            )
-            .child(
-                button("fullscreen", "player_player_fullscreen").right(px(8.)).on_click(
-                    cx.listener(|_, _, window, _| crate::app::hidden::toggle_fullscreen(window)),
-                ),
-            )
-            .child(label().left(px(12.)).child(model::duration(position)))
-            .child(label().right(px(12.)).child(model::duration(total)))
-            .child(
-                div()
-                    .absolute()
-                    .left(px(60.))
-                    .top(px(45.))
-                    .w(px(width))
-                    .h(px(16.))
-                    .child(line(width, c("mediaviewPlaybackInactiveOver")))
-                    .child(line(width * progress, c("mediaviewPlaybackActiveOver")))
-                    .when(state.is_some(), |el| {
-                        el.child(seek_area(shot.message, &self.playing))
+                            icon("mediaview_shadow_top", c("windowShadowFg"), scale)
+                                .absolute()
+                                .left(px(vw - 150. - left))
+                                .top(px(-top))
+                                .opacity(seen),
+                        )
                     }),
             )
+            .children((transfer.is_some() || (film && !loaded && state.is_none())).then(|| {
+                // radialSize, in the middle of the window
+                let (done, total) = transfer.unwrap_or((0, 0));
+                let part = if total > 0 { done as f32 / total as f32 } else { 0. };
+                let name = match (film, transfer.is_some()) {
+                    (false, _) => None,
+                    (true, true) => Some("history_file_cancel"),
+                    (true, false) => Some("history_file_download"),
+                };
+                let (chat, id) = (shot.chat, shot.message);
+                div()
+                    .id("loading")
+                    .absolute()
+                    .left(px((vw - 50.) / 2.))
+                    .top(px((vh - 50.) / 2.))
+                    .size(px(50.))
+                    .rounded(px(25.))
+                    .bg(c("radialBg"))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(transfer.is_some(), |el| el.child(radial(part)))
+                    .children(name.map(|name| icon(name, c("historyFileThumbIconFg"), scale)))
+                    .when(film, |el| {
+                        el.cursor_pointer()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.press(chat, id, file, Action::Play, cx);
+                            }))
+                    })
+            }))
+            .children(saved)
+            .children(viewer.ttl.filter(|(message, _)| *message == shot.message).map(|(_, ttl)| {
+                // ttlMediaBadgeSize, mediaviewTtlSkip from the corner that has no buttons
+                let badge = div()
+                    .absolute()
+                    .left(px(16.))
+                    .top(px(16.))
+                    .size(px(44.))
+                    .rounded(px(22.))
+                    .bg(c("radialBg"))
+                    .text_color(c("radialFg"))
+                    .flex()
+                    .items_center()
+                    .justify_center();
+                match ttl {
+                    Ttl::Once => badge.child(icon("chat_audio_once", c("mediaviewControlFg"), scale)),
+                    Ttl::Timer { until, total } => {
+                        let left = until.saturating_duration_since(Instant::now()).as_secs_f32();
+                        if left > 0. {
+                            window.request_animation_frame();
+                        }
+                        badge
+                            .child(countdown((left / total).min(1.)))
+                            .child(tn("lng_seconds_tiny", left.ceil() as i64, &[]))
+                    }
+                }
+            }))
+            .children(self.viewer_boost_sign(viewer, window))
+            .children(self.viewer_chapter_sign(viewer, window));
+        // What is not seen still works: a click on an arrow comes without a move.
+        let overlay = if !viewer.full {
+            overlay
+                .when(viewer.at > 0, |el| {
+                    el.child(
+                        nav(Over::Left, "mediaview_prev", "mediaview_prev_shadow").left_0().on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                if this.leaf(-1, cx)
+                                    && let Some(viewer) = &mut this.viewer
+                                {
+                                    viewer.leafed = Some(event.position);
+                                }
+                                this.viewer_wake(cx);
+                            }),
+                        ),
+                    )
+                })
+                .when(viewer.at + 1 < viewer.shots.len(), |el| {
+                    el.child(
+                        nav(Over::Right, "mediaview_next", "mediaview_next_shadow")
+                            .left(px(vw - 90.))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    if this.leaf(1, cx)
+                                        && let Some(viewer) = &mut this.viewer
+                                    {
+                                        viewer.leafed = Some(event.position);
+                                    }
+                                    this.viewer_wake(cx);
+                                }),
+                            ),
+                    )
+                })
+                .child({
+                    let level = viewer.over(Over::Close);
+                    div()
+                        .id("close-viewer")
+                        .absolute()
+                        .left(px(vw - TITLE.0))
+                        .top_0()
+                        .w(px(TITLE.0))
+                        .h(px(TITLE.1))
+                        .bg(over_color().opacity(OVER * level * seen))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_hover(cx.listener(|this, on: &bool, _, cx| this.viewer_over(Over::Close, *on, cx)))
+                        .on_click(cx.listener(|this, _, window, cx| this.close_viewer(window, cx)))
+                        .children(
+                            [("mediaview_title_viewer_shadow_close", "windowShadowFg"), ("mediaview_title_viewer_button_close", "mediaviewControlFg")]
+                                .map(|(name, color)| {
+                                    icon(name, c(color), scale)
+                                        .absolute()
+                                        .left_0()
+                                        .top_0()
+                                        .opacity((level + (1. - level) * DIM) * seen)
+                                }),
+                        )
+                })
+                .child(
+                    corner(Over::More, "title_menu_dots", 1.)
+                        .on_click(cx.listener(|this, _, _, cx| this.viewer_drop_down(cx))),
+                )
+                // What plays a GIF does not turn it, so it has no such button.
+                .when(media.kind != MediaKind::Gif, |el| {
+                    el.child(
+                        corner(Over::Turn, "mediaview_rotate", 2.)
+                            .on_click(cx.listener(|this, _, _, cx| this.viewer_turn(cx))),
+                    )
+                })
+                .when(saves, |el| {
+                    let place = if media.kind == MediaKind::Gif { 2. } else { 3. };
+                    el.child(
+                        corner(Over::Save, "mediaview_download", place)
+                            .on_click(cx.listener(|this, _, _, cx| this.save_shot(cx))),
+                    )
+                })
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(14.)) // mediaviewTextLeft
+                        .top(px(vh - 47.)) // mediaviewHeaderTop
+                        .max_w(px(vw / 3.))
+                        .flex()
+                        .child(
+                            word(Over::Header, under, has_all)
+                                .min_w_0()
+                                .truncate()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(header)
+                                .when(has_all, |el| {
+                                    el.on_click(cx.listener(|this, _, window, cx| this.viewer_show_all(window, cx)))
+                                }),
+                        ),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(14.))
+                        .top(px(vh - 26.)) // mediaviewTextTop
+                        .flex()
+                        .gap(px(5.))
+                        .whitespace_nowrap()
+                        .when(!name.is_empty(), |el| {
+                            let sender = message.map(|m| m.sender_id).filter(|id| *id != 0);
+                            el.child(
+                                word(Over::Name, under, sender.is_some())
+                                    .max_w(px(vw / 3.))
+                                    .truncate()
+                                    .child(emoji::text(&name))
+                                    .when_some(sender, |el, sender| {
+                                        el.on_click(cx.listener(move |this, _, window, cx| {
+                                            this.close_viewer(window, cx);
+                                            this.open_profile(sender, cx);
+                                        }))
+                                    }),
+                            )
+                            .child(div().opacity(DIM * seen).child(bullet))
+                        })
+                        .child(
+                            word(Over::Date, under, shot.message > 0)
+                                .child(date)
+                                .when(shot.message > 0, |el| {
+                                    el.on_click(cx.listener(|this, _, window, cx| this.viewer_to_message(window, cx)))
+                                }),
+                        ),
+                )
+                .children(caption)
+                .children(self.viewer_strip(viewer, middle, seen, (vw, vh), window, cx))
+        } else {
+            overlay
+        };
+        let overlay = if film {
+            overlay.children(self.viewer_panel(viewer, state, panel_top, vw, scale, cx))
+        } else {
+            overlay
+        };
+        Some(overlay.children(self.viewer_menus(viewer, (vw, vh), panel_top, scale, window, cx)).into_any_element())
     }
-}
 
-fn line(width: f32, color: gpui::Hsla) -> Div {
-    div().absolute().left_0().top(px(6.)).h(px(4.)).w(px(width)).rounded(px(2.)).bg(color)
+    /// What stands above the name: which picture of how many it is.
+    fn viewer_header(&self, viewer: &Viewer) -> String {
+        let shot = viewer.shot();
+        // Films and pictures sent as files are called as their files are.
+        let sent_as_file = self.shot_is_file(shot);
+        let film = shot.media.clip.is_some() || sent_as_file;
+        let file = || {
+            let name = self.shot_file().and_then(|path| Some(path.file_name()?.to_string_lossy().into_owned()));
+            let name = if sent_as_file { Some(shot.media.label.clone()) } else { name };
+            name.unwrap_or_else(|| t("lng_mediaview_doc_image").into())
+        };
+        let (index, count) = viewer.list.counted(viewer.at, viewer.shots.len());
+        if count > 1 {
+            let (n, amount) = ((index + 1).to_string(), count.to_string());
+            return match film {
+                true => tf("lng_mediaview_file_n_of_amount", &[("file", &file()), ("n", &n), ("amount", &amount)]),
+                false => tf("lng_mediaview_n_of_amount", &[("n", &n), ("amount", &amount)]),
+            };
+        }
+        match (shot.vanishes, film) {
+            (true, true) => t("lng_mediaview_disappearing_video").into(),
+            (true, false) => t("lng_mediaview_disappearing_photo").into(),
+            (false, true) => file(),
+            (false, false) if shot.message > 0 => t("lng_mediaview_single_photo").into(),
+            (false, false) => t(match self.chat(shot.chat).map(|chat| chat.kind) {
+                Some(model::ChatKind::Channel) => "lng_mediaview_channel_photo",
+                Some(model::ChatKind::Group) => "lng_mediaview_group_photo",
+                _ => "lng_mediaview_profile_photo",
+            })
+            .into(),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -587,7 +1877,7 @@ mod tests {
 
     #[test]
     fn saved_files_never_replace_others() {
-        let dir = std::env::temp_dir().join(format!("rustgram-save-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rustgram-free-name-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let name = Path::new("a b.jpg");
         assert_eq!(free_name(&dir, name), dir.join("a b.jpg"));
@@ -597,21 +1887,45 @@ mod tests {
     }
 
     #[test]
-    fn pictures_move_only_when_larger_than_the_window() {
-        let view = (1000., 800.);
-        assert_eq!(keep_inside((300., -200.), (400., 700.), view), (0., 0.));
-        // Taller but not wider: only up and down, and never past the edge.
-        assert_eq!(keep_inside((300., -200.), (900., 1000.), view), (0., -100.));
-        assert_eq!(keep_inside((300., -50.), (2000., 1000.), view), (300., -50.));
-    }
-
-    #[test]
-    fn only_photos_and_videos_are_leafed_through() {
+    fn photos_and_videos_are_leafed_through_apart_from_gifs() {
         let chats = model::demo();
         let found = shots(3, &chats[0].messages);
         assert_eq!(found.len(), 2);
         assert!(found[1].media.clip.is_some());
         // Only the album: everything else there plays in the chat.
         assert_eq!(shots(13, &chats[2].messages).len(), 5);
+        let gifs = kinds(13, &chats[2].messages, true);
+        assert_eq!(gifs.len(), 1);
+        assert_eq!(gifs[0].media.kind, MediaKind::Gif);
+    }
+
+    #[test]
+    fn values_go_in_a_straight_line() {
+        let mut fade = Fade::at(1.);
+        assert!(!fade.moving() && fade.now() == 1.);
+        fade.go(0., 60_000);
+        assert!(fade.moving() && fade.now() > 0.9);
+        // Turning round starts from where it is.
+        fade.go(1., 1);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        assert!(!fade.moving() && fade.now() == 1.);
+    }
+
+    #[test]
+    fn a_picture_is_mirrored_before_it_is_turned() {
+        let path = std::env::temp_dir().join(format!("rustgram-turn-{}.png", std::process::id()));
+        // Red on the left, blue on the right
+        let picture = image::RgbaImage::from_fn(2, 1, |x, _| {
+            image::Rgba(if x == 0 { [255, 0, 0, 255] } else { [0, 0, 255, 255] })
+        });
+        picture.save(&path).unwrap();
+        // Mirrored, the blue is on the left; a quarter against the clock puts the left below.
+        let made = make(&path, 1, (true, false)).unwrap();
+        fs::remove_file(&path).unwrap();
+        assert_eq!((made.size(0).width.0, made.size(0).height.0), (1, 2));
+        let bytes = made.as_bytes(0).unwrap();
+        // BGRA: red above, blue below
+        assert_eq!(&bytes[..4], [0, 0, 255, 255]);
+        assert_eq!(&bytes[4..], [255, 0, 0, 255]);
     }
 }

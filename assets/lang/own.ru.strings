@@ -13,3 +13,9 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_wallpaper_failed" = "Не удалось поставить обои";
 "own_wallpaper_unreadable" = "Не удалось открыть это фото";
 "own_wallpaper_stays" = "Не удалось убрать обои из галереи";
+"own_image_copied" = "Изображение скопировано";
+"own_image_copy_failed" = "Не удалось скопировать изображение";
+"own_file_loading" = "Файл ещё загружается";
+"own_file_saved" = "Файл сохранён";
+"own_file_save_failed" = "Не удалось сохранить файл";
+"own_vanishing_not_saved" = "Исчезающие фото и видео не сохраняются";

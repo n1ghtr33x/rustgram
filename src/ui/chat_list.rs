@@ -2,6 +2,8 @@
 
 use super::*;
 use crate::{
+    app::keys::Keys,
+    app::layout::is_single,
     bots::webapp::{From, Launch},
     chats::rows::{self, Special, Words},
     kit::anim,
@@ -14,8 +16,8 @@ use crate::{
     kit::theme::c,
 };
 use gpui::{
-    AnyElement, Context, Div, FontWeight, MouseButton,
-    SharedString, Stateful, div, px,
+    AnyElement, App, Context, Div, Focusable, FontWeight, MouseButton,
+    SharedString, Stateful, div, point, px,
 };
 use std::time::{Duration, Instant};
 
@@ -35,6 +37,93 @@ impl Rustgram {
             self.chats.iter().filter_map(|chat| Some((order(chat)?, chat))).collect();
         chats.sort_by_key(|(order, chat)| std::cmp::Reverse((*order, chat.id)));
         chats.into_iter().map(|(_, chat)| chat).collect()
+    }
+
+    /// The chats that the list shows, from the top: the ones that `dialogs`
+    /// draws. The topics of a group are not chats.
+    pub fn key_list_chats(&self, window: &Window, cx: &Context<Self>) -> Vec<i64> {
+        if self.forums.open.is_some() {
+            return Vec::new();
+        }
+        let narrow = !is_single(window) && self.layout.collapsed;
+        let searching = !self.search.read(cx).text().trim().is_empty();
+        let recent = if searching || narrow { Vec::new() } else { self.recent_chats() };
+        if !recent.is_empty() {
+            return recent;
+        }
+        let mut chats: Vec<i64> = self.visible_chats(cx).iter().map(|chat| chat.id).collect();
+        if searching && (self.global.posts || self.global.filters.active()) {
+            chats.clear();
+        } else if searching {
+            let more = self.more_known(&chats);
+            chats.extend(more);
+        }
+        chats
+    }
+
+    /// A key of the list of chats: processKeyDispatch of the list and
+    /// keyPressEvent of the widget around it. `search` tells that the field
+    /// above the list has the focus.
+    pub fn list_key(&mut self, key: &str, search: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let chats = self.key_list_chats(window, cx);
+        let cursor = cx.global::<Keys>().cursor;
+        let now = cursor.and_then(|id| chats.iter().position(|other| *other == id));
+        // selectSkipPage: as many rows as the list shows at once
+        let height = self.chat_list.scroll.bounds().size.height.as_f32();
+        let page = ((height / ROW) as usize).max(1);
+        let to = match (key, now) {
+            // Without a chosen row the first one is chosen: selectSkip.
+            ("down" | "up" | "pagedown" | "pageup", None) => 0,
+            ("down", Some(at)) => at + 1,
+            ("up", Some(at)) => at.saturating_sub(1),
+            ("pagedown", Some(at)) => at + page,
+            ("pageup", Some(at)) => at.saturating_sub(page),
+            // The field has Home and End for its own text.
+            ("home", _) if !search => 0,
+            ("end", _) if !search => usize::MAX,
+            // Widget::submit: the chosen row, or else the first one. A key
+            // that is held was pressed for something else.
+            ("enter", _) if Keys::repeats(cx) => return true,
+            ("enter", at) => {
+                let Some(id) = chats.get(at.unwrap_or(0)).copied() else { return false };
+                let listed = !self.search.read(cx).text().trim().is_empty() || !self.recent_chats().is_empty();
+                if listed {
+                    self.add_recent(id, cx);
+                }
+                self.open(id, window, cx);
+                // Held on, it would send what is written in the chat.
+                Keys::spend(cx);
+                return true;
+            }
+            // Backspace or Tab in the empty field leave the search. Held on,
+            // Backspace would go on to delete what is written in the chat.
+            ("backspace" | "tab", _) if search && self.search.read(cx).text().is_empty() => {
+                if Keys::repeats(cx) {
+                    return true;
+                }
+                Keys::spend(cx);
+                self.recent = self.recent.closed();
+                let writes = self.selected.is_some() && self.can_write();
+                let next = if writes { self.composer.focus_handle(cx) } else { self.root_focus.clone() };
+                window.focus(&next, cx);
+                cx.notify();
+                return true;
+            }
+            _ => return false,
+        };
+        let Some(id) = chats.get(to.min(chats.len().saturating_sub(1))).copied() else { return false };
+        let keys = cx.global_mut::<Keys>();
+        (keys.cursor, keys.reveal) = (Some(id), true);
+        cx.notify();
+        true
+    }
+
+    /// Where the chat that the arrows have chosen is drawn: its menu opens there.
+    pub fn key_cursor_place(&self, cx: &App) -> Option<Point<Pixels>> {
+        let scroll = &self.chat_list.scroll;
+        let row = scroll.bounds_for_item(cx.global::<Keys>().cursor_row?)?;
+        // nameLeft of the row, and its middle
+        Some(point(row.left() + px(68.), row.top() + scroll.offset().y + row.size.height / 2.))
     }
 
     /// Unread chats of a folder, and whether all of them are muted.
@@ -377,6 +466,7 @@ impl Rustgram {
         if searching {
             rows.extend(self.global_rows(&shown, cx));
         }
+        let after = rows.len() - shown.len();
         if recently {
             rows.insert(0, self.recent_head(cx).into_any_element());
         }
@@ -385,6 +475,19 @@ impl Rustgram {
         }
         let state = &self.chat_list;
         let archive = self.folder == ALL && !searching && !recently && archived;
+        // The chat that the arrows have chosen is a child of the list, and
+        // the list scrolls to it once.
+        let before = rows.len() - after - shown.len() + usize::from(archive);
+        let chosen = cx.global::<Keys>().cursor.and_then(|id| shown.iter().position(|other| *other == id));
+        let chosen = chosen.map(|at| at + before);
+        if cx.global::<Keys>().reveal || cx.global::<Keys>().cursor_row != chosen {
+            let keys = cx.global_mut::<Keys>();
+            keys.cursor_row = chosen;
+            let reveal = std::mem::take(&mut keys.reveal);
+            if let Some(row) = chosen.filter(|_| reveal) {
+                state.scroll.scroll_to_item(row);
+            }
+        }
         let empty = rows.is_empty() && !archive;
         // Nor are there stories while the user searches.
         let stories = self.folder == ALL && !searching && !narrow && !recently && !state.focused;
@@ -555,6 +658,13 @@ impl Rustgram {
                         div()
                             .id("dialogs")
                             .track_scroll(&state.scroll)
+                            // The mouse takes the choice of the arrows away.
+                            .on_mouse_move(cx.listener(|_, _, _, cx| {
+                                if cx.global::<Keys>().cursor.is_some() {
+                                    cx.global_mut::<Keys>().cursor = None;
+                                    cx.notify();
+                                }
+                            }))
                             .on_drop(cx.listener(|this, drag: &crate::chats::order::Drag, _, cx| {
                                 this.drop_pinned(drag, cx)
                             }))
@@ -771,8 +881,11 @@ impl Rustgram {
             .w_full()
             .h(px(height))
             .cursor_pointer();
+        // The row that the arrows have chosen looks like one under the mouse.
         let row = if active {
             row.bg(c("dialogsBgActive"))
+        } else if cx.global::<Keys>().cursor == Some(id) {
+            row.bg(c("dialogsBgOver"))
         } else {
             row.hover(|s| s.bg(c("dialogsBgOver")))
         };
