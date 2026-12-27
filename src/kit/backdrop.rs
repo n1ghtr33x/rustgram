@@ -48,6 +48,9 @@ const LARGEST: u64 = 12_032 * 9_024;
 const ELEMENTS: usize = 100_000;
 const NESTING: usize = 100;
 const LAYERS: usize = 8;
+/// How many shapes of one pattern may be drawn apart at all, one after
+/// another: each of them is such a picture again.
+const APART: usize = 256;
 /// What a pattern is made of. The usual one has only `svg` and `path`.
 const SHAPES: [&str; 10] = ["g", "path", "rect", "circle", "ellipse", "line", "polygon", "polyline", "title", "desc"];
 /// The stack of the thread that draws patterns
@@ -59,6 +62,8 @@ const READ: usize = 64 * 1024 * 1024;
 /// before a wallpaper is made anew for it
 const WAIT: Duration = Duration::from_millis(200);
 const PREFIX: &str = "background-";
+/// The folder of the copies, beside the settings
+const HOME: &str = "wallpapers";
 const PATTERN: &[u8] = include_bytes!("../../assets/wallpapers/pattern.tgv");
 
 /// The gradients this program had before the wallpapers of Telegram: `chat_background = 1` to `5`.
@@ -224,12 +229,25 @@ impl Paper {
     }
 }
 
-/// Only a name that this program gave to a file of its own is taken.
+/// Only a name that this program gave to a copy of its own is taken:
+/// `background-`, the time in digits and the kind of the file.
 fn file(name: &str) -> Option<Picture> {
-    let safe = |ch: char| ch.is_ascii_alphanumeric() || "-.".contains(ch);
-    let known = [".jpg", ".png", ".tgv"].iter().any(|end| name.ends_with(end));
-    (name.starts_with(PREFIX) && known && !name.contains("..") && name.chars().all(safe))
-        .then(|| Picture::File(name.into()))
+    let time = name.strip_prefix(PREFIX)?;
+    let time = [".jpg", ".png", ".tgv"].iter().find_map(|kind| time.strip_suffix(*kind))?;
+    (!time.is_empty() && time.bytes().all(|digit| digit.is_ascii_digit())).then(|| Picture::File(name.into()))
+}
+
+/// Where the copies of the wallpapers of all chats are kept: a folder of
+/// their own beside the settings. Nothing outside of it is ever removed.
+pub fn home(layout: &Layout) -> PathBuf {
+    layout.folder().join(HOME)
+}
+
+/// The name of a file, if it is one of the copies in that folder. Every other
+/// file belongs to somebody else and has to be copied.
+pub fn copied(home: &Path, file_of: &Path) -> Option<PathBuf> {
+    let name = file_of.file_name()?.to_str()?;
+    (file_of.parent() == Some(home) && file(name).is_some()).then(|| name.into())
 }
 
 /// A new name for a file of the wallpaper of all chats
@@ -245,7 +263,7 @@ pub fn common(layout: &Layout) -> Option<Paper> {
     let night = layout.themes.dark;
     let chosen = layout.backdrop[night as usize].clone().map(|mut paper| {
         if let Some(Picture::File(name)) = &mut paper.picture {
-            *name = layout.folder().join(&*name);
+            *name = home(layout).join(&*name);
         }
         paper.tile = layout.backdrop_tiled();
         paper
@@ -489,8 +507,8 @@ fn only_draws(svg: &str) -> bool {
     if refused.iter().any(|word| lower.contains(word)) || !svg.split('&').skip(1).all(known) {
         return false;
     }
-    // Whether each open element is drawn apart from the rest
-    let (mut open, mut elements) = (Vec::<bool>::new(), 0);
+    // Whether each open element is drawn apart from the rest, and how many are
+    let (mut open, mut elements, mut apart_all) = (Vec::<bool>::new(), 0, 0);
     let mut rest = svg;
     while let Some(at) = rest.find('<') {
         rest = &rest[at + 1..];
@@ -532,7 +550,9 @@ fn only_draws(svg: &str) -> bool {
         let apart = ["opacity", "blend", "isolat"].iter().any(|word| words.contains(word));
         let layers = open.iter().filter(|apart| **apart).count() + apart as usize;
         elements += 1;
-        if !fits || through || elements > ELEMENTS || open.len() >= NESTING || layers > LAYERS {
+        apart_all += apart as usize;
+        let many = elements > ELEMENTS || apart_all > APART || open.len() >= NESTING || layers > LAYERS;
+        if !fits || through || many {
             return false;
         }
         if !tag.ends_with('/') {
@@ -552,8 +572,9 @@ fn drawn(text: &[u8], svg: &SvgRenderer) -> Result<GrayImage> {
     Ok(GrayImage::from_fn(w, h, |x, y| Luma([pixels[((y * w + x) * 4 + 3) as usize]])))
 }
 
-/// A pattern to draw, and where to tell about it
-type Job = (Picture, Vec<u8>, SvgRenderer, oneshot::Sender<Result<Arc<Loaded>>>);
+/// A pattern to draw, and where to tell about it. Its file is read by the
+/// thread that draws, so that those that wait hold nothing of it.
+type Job = (Picture, SvgRenderer, oneshot::Sender<Result<Arc<Loaded>>>);
 
 /// Patterns are drawn one after another by a thread of their own. Its stack is
 /// deep enough for every drawing that `only_draws` lets through, whatever
@@ -562,11 +583,11 @@ type Job = (Picture, Vec<u8>, SvgRenderer, oneshot::Sender<Result<Arc<Loaded>>>)
 static PATTERNS: LazyLock<mpsc::Sender<Job>> = LazyLock::new(|| {
     let (jobs, taken) = mpsc::channel::<Job>();
     let work = move || {
-        for (picture, text, svg, reply) in taken {
+        for (picture, svg, reply) in taken {
             // Somebody else may have asked for the same in the meantime.
             let made = loaded(&picture, true, false).map_or_else(
                 || {
-                    let lines = catch_unwind(AssertUnwindSafe(|| drawn(&text, &svg)));
+                    let lines = catch_unwind(AssertUnwindSafe(|| pattern_lines(&picture, &svg)));
                     let lines = lines.unwrap_or_else(|_| Err(anyhow!("the pattern cannot be drawn")))?;
                     Ok(remember(&picture, true, false, Loaded::Mask(middle(lines))))
                 },
@@ -591,9 +612,16 @@ fn middle<P: image::Pixel + 'static>(picture: ImageBuffer<P, Vec<P::Subpixel>>) 
     imageops::crop_imm(&picture, (w - kw) / 2, (h - kh) / 2, kw, kh).to_image()
 }
 
+/// The bytes of a file, unless it is too heavy to be read at all: kReadBytesLimit
+pub fn file_bytes(path: &Path) -> Result<Vec<u8>> {
+    let heavy = fs::metadata(path).with_context(|| path.display().to_string())?.len() > HEAVIEST;
+    anyhow::ensure!(!heavy, "{} is too large", path.display());
+    Ok(fs::read(path)?)
+}
+
 /// Refuses a picture that is too large for the memory, by what its beginning
 /// says and before anything of it is decoded: kReadMaxArea.
-fn fits(bytes: &[u8]) -> Result<()> {
+pub fn fits(bytes: &[u8]) -> Result<()> {
     let (w, h) = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?.into_dimensions()?;
     anyhow::ensure!(w as u64 * h as u64 <= LARGEST, "the picture is too large: {w}x{h}");
     Ok(())
@@ -630,37 +658,39 @@ fn read_pattern(bytes: &[u8]) -> Result<Pattern> {
     Ok(Pattern::Drawing(bytes.to_vec()))
 }
 
-async fn load(picture: &Picture, pattern: bool, blurred: bool, svg: &SvgRenderer) -> Result<Arc<Loaded>> {
-    if let Some(found) = loaded(picture, pattern, blurred) {
-        return Ok(found);
-    }
+/// How opaque the lines of a pattern are: its file is read, looked through and drawn.
+fn pattern_lines(picture: &Picture, svg: &SvgRenderer) -> Result<GrayImage> {
     let read;
     let bytes = match picture {
         Picture::Usual => PATTERN,
         Picture::File(path) => {
-            // kReadBytesLimit
-            let heavy = fs::metadata(path).with_context(|| path.display().to_string())?.len() > HEAVIEST;
-            anyhow::ensure!(!heavy, "{} is too large", path.display());
-            read = fs::read(path)?;
+            read = file_bytes(path)?;
             &read[..]
         }
     };
-    if !pattern {
-        fits(bytes)?;
-        let side = |w: u32, h: u32| (w.min(LONGEST), h.min(LONGEST));
-        let photo = middle(attach::upright(bytes.to_vec(), side)?);
-        let photo = Loaded::Photo(if blurred { blur(photo) } else { photo });
-        return Ok(remember(picture, false, blurred, photo));
-    }
     match read_pattern(bytes)? {
-        Pattern::Lines(lines) => Ok(remember(picture, true, false, Loaded::Mask(middle(lines)))),
-        Pattern::Drawing(text) => {
-            let (reply, made) = oneshot::channel();
-            let sent = PATTERNS.send((picture.clone(), text, svg.clone(), reply));
-            sent.ok().context("nothing draws patterns")?;
-            made.await.context("the pattern was not drawn")?
-        }
+        Pattern::Lines(lines) => Ok(lines),
+        Pattern::Drawing(text) => drawn(&text, svg),
     }
+}
+
+async fn load(picture: &Picture, pattern: bool, blurred: bool, svg: &SvgRenderer) -> Result<Arc<Loaded>> {
+    if let Some(found) = loaded(picture, pattern, blurred) {
+        return Ok(found);
+    }
+    if pattern {
+        let (reply, made) = oneshot::channel();
+        let sent = PATTERNS.send((picture.clone(), svg.clone(), reply));
+        sent.ok().context("nothing draws patterns")?;
+        return made.await.context("the pattern was not drawn")?;
+    }
+    let Picture::File(path) = picture else { bail!("the usual pattern is no picture") };
+    let bytes = file_bytes(path)?;
+    fits(&bytes)?;
+    let side = |w: u32, h: u32| (w.min(LONGEST), h.min(LONGEST));
+    let photo = middle(attach::upright(bytes, side)?);
+    let photo = Loaded::Photo(if blurred { blur(photo) } else { photo });
+    Ok(remember(picture, false, blurred, photo))
 }
 
 /// PrepareBlurredBackground: a stack blur of 24 on at most 900 points, which
@@ -1000,13 +1030,27 @@ pub fn service_bg() -> Hsla {
     PLATE.get().unwrap_or_else(|| c("msgServiceBg"))
 }
 
-/// Removes the files of wallpapers that the settings no longer name: copies
-/// that were left when the program ended at a bad moment.
+/// Removes the copies of wallpapers that the settings no longer name, in the
+/// folder of the copies and nowhere else. Before there was that folder the
+/// copies lay beside the settings: those that the settings name move in, and
+/// everything else beside the settings stays as it is.
 pub fn tidy(folder: &Path, kept: &[Option<Paper>; 2]) {
-    let named = |name: &str| kept.iter().flatten().any(|paper| paper.kept().is_some_and(|kept| kept == Path::new(name)));
-    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+    let home = folder.join(HOME);
+    let names: Vec<&PathBuf> = kept.iter().flatten().filter_map(Paper::kept).collect();
+    for name in &names {
+        let (old, new) = (folder.join(name), home.join(name));
+        if !new.exists() && old.is_file() {
+            let moved = fs::create_dir_all(&home)
+                .and_then(|_| fs::rename(&old, &new).or_else(|_| fs::copy(&old, &new).map(drop)));
+            if let Err(error) = moved {
+                eprintln!("wallpaper: {error}");
+            }
+        }
+    }
+    for entry in fs::read_dir(home).into_iter().flatten().flatten() {
         let name = entry.file_name();
-        if name.to_str().is_some_and(|name| file(name).is_some() && !named(name)) {
+        let ours = name.to_str().is_some_and(|name| file(name).is_some());
+        if ours && !names.iter().any(|kept| kept.as_os_str() == name.as_os_str()) {
             let _ = fs::remove_file(entry.path());
         }
     }
@@ -1041,6 +1085,16 @@ mod tests {
         }
         for text in ["", "3", "background-17.jpg", "picture:background-../../a.jpg", "picture:background-1.exe"] {
             assert_eq!(Paper::parse(text), None, "{text}");
+        }
+        // A file of the user may be called alike, but not with the time in digits alone.
+        for name in ["background-family.jpg", "background-.jpg", "background-17.jpg.exe", "background-1a.png"] {
+            assert_eq!((Paper::old(name, true), Paper::parse(&format!("picture:{name}"))), (None, None), "{name}");
+        }
+        // Only a copy in the folder of the copies needs no other copy.
+        let home = Path::new("settings").join(HOME);
+        assert_eq!(copied(&home, &home.join("background-17.jpg")), Some("background-17.jpg".into()));
+        for other in [home.join("background-family.jpg"), home.join("deeper").join("background-17.jpg"), "settings/background-17.jpg".into()] {
+            assert_eq!(copied(&home, &other), None, "{}", other.display());
         }
         for text in ["colors:1,2,3,4,5", "colors:zz", "pattern:50 colors:ffffff", "id:5", "what:1"] {
             assert_eq!(Paper::parse(text), None, "{text}");
@@ -1134,6 +1188,9 @@ mod tests {
         // Each group that is drawn apart takes a picture as large as the pattern.
         assert!(refused(&nested(LAYERS + 1, "<g opacity=\".9\">")) && !refused(&nested(LAYERS, "<g opacity=\".9\">")));
         assert!(refused(&svg("<svg><path d=\"M0 0h9v9z\"/></svg>")));
+        // And so does each that comes after another: thousands of them keep the thread busy for minutes.
+        let apart = |many: usize| svg(&"<g opacity=\".9\"><path d=\"M0 0h1440v2960z\"/></g>".repeat(many));
+        assert!(refused(&apart(APART + 1)) && !refused(&apart(APART)));
         // An entity of its own makes a small file large in the memory.
         let entity = format!("<!DOCTYPE svg [<!ENTITY a \"{}\">]>{}", "x".repeat(1000), svg(&format!("<title>{}</title>", "&a;".repeat(1000))));
         assert!(refused(&entity) && refused(&svg("<title>&a;</title>")));
@@ -1245,13 +1302,28 @@ mod tests {
     #[test]
     fn copies_that_nobody_names_are_removed() {
         let dir = std::env::temp_dir().join(format!("rustgram-tidy-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let names = ["background-1.jpg", "background-2.jpg", "background-3.tgv", "photo.jpg", "background-4.exe"];
-        names.iter().for_each(|name| fs::write(dir.join(name), b"a").unwrap());
-        let kept = Paper { picture: Some(Picture::File("background-1.jpg".into())), ..Paper::default() };
-        tidy(&dir, &[Some(kept), Some(Paper::usual())]);
-        let left = names.iter().filter(|name| dir.join(name).exists()).copied().collect::<Vec<_>>();
-        assert_eq!(left, ["background-1.jpg", "photo.jpg", "background-4.exe"]);
+        let home = dir.join(HOME);
+        fs::create_dir_all(&home).unwrap();
+        // Beside the settings are files of the user and copies of older versions,
+        let beside = ["background-1.jpg", "background-2.jpg", "background-family.jpg", "photo.jpg"];
+        beside.iter().for_each(|name| fs::write(dir.join(name), b"a").unwrap());
+        // and in the folder of the copies there may be something else too.
+        let inside = ["background-3.tgv", "background-4.jpg", "background-family.jpg", "notes.txt"];
+        inside.iter().for_each(|name| fs::write(home.join(name), b"a").unwrap());
+        let named = |name: &str| Some(Paper { picture: Some(Picture::File(name.into())), ..Paper::default() });
+        tidy(&dir, &[named("background-1.jpg"), named("background-4.jpg")]);
+        let left = |folder: &Path, names: &[&'static str]| {
+            names.iter().filter(|name| folder.join(name).exists()).copied().collect::<Vec<_>>()
+        };
+        // The copy that the settings name has moved in; nothing else beside them is touched.
+        assert_eq!(left(&dir, &beside), ["background-2.jpg", "background-family.jpg", "photo.jpg"]);
+        assert!(home.join("background-1.jpg").exists());
+        // Of the folder only the copy that nobody names is gone.
+        assert_eq!(left(&home, &inside), ["background-4.jpg", "background-family.jpg", "notes.txt"]);
+        // Without that folder nothing happens.
+        fs::remove_dir_all(&home).unwrap();
+        tidy(&dir, &[None, None]);
+        assert_eq!(left(&dir, &beside), ["background-2.jpg", "background-family.jpg", "photo.jpg"]);
         fs::remove_dir_all(&dir).unwrap();
     }
 
