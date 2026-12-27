@@ -6,6 +6,7 @@ pub mod batch;
 pub mod code;
 pub mod dates;
 pub mod effects;
+pub mod floating;
 pub mod format;
 pub mod forward;
 pub mod hints;

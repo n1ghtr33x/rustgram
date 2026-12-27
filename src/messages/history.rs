@@ -7,12 +7,24 @@ use crate::{
     kit::theme::c,
     ui::{Row, Rustgram, Thread},
 };
-use gpui::{AnimationExt, AnyElement, Context, ListOffset, div, prelude::*, px};
-use std::{ops::Range, rc::Rc};
+use gpui::{AnimationExt, AnyElement, Bounds, Context, ListOffset, Pixels, div, prelude::*, px};
+use std::{cell::RefCell, collections::BTreeMap, ops::Range, rc::Rc};
 use tdlib_rs::{enums::Messages, functions, types};
 
 /// How close to the edge, in rows, the next part is asked for.
 const NEAR: usize = 12;
+
+/// Where the rows that are drawn lie in the window, by their numbers. Each
+/// row writes its place down while it is drawn: at its end the list itself
+/// does not tell where its rows are.
+pub type Spots = Rc<RefCell<BTreeMap<usize, Bounds<Pixels>>>>;
+
+/// How the open chat is shown at the moment. Every chat begins with a new one.
+#[derive(Default)]
+pub struct Shown {
+    pub spots: Spots,
+    pub dates: crate::messages::floating::Dates,
+}
 
 /// What has to be replaced to turn `old` rows into `new` ones: a range of the
 /// old rows and the number of rows that take its place.
@@ -145,6 +157,7 @@ impl Rustgram {
         if visible_end + NEAR >= self.rows.len() {
             self.load_newer(cx);
         }
+        self.dates_scrolled(cx);
         self.read_soon(cx);
     }
 

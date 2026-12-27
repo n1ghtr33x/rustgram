@@ -29,6 +29,9 @@ pub struct Bar {
     read: i64,
     /// Whether a look at what is visible is planned
     soon: bool,
+    /// How the chat is shown. It lives here because this is what every chat
+    /// begins anew with.
+    pub shown: crate::messages::history::Shown,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -82,7 +85,7 @@ impl Rustgram {
             && chat.end == i64::MAX
             && chat.start <= after
             && chat.messages.iter().any(|m| m.id > after && !m.out);
-        self.bar = Bar { after, pending: true, read: after, soon: false };
+        self.bar = Bar { after, pending: true, read: after, ..Bar::default() };
         let Some(client) = client.filter(|_| !there) else {
             self.show_line(cx);
             return true;

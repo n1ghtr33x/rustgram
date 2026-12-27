@@ -14,10 +14,41 @@ use crate::{
     kit::theme::c,
 };
 use gpui::{
-    Context, Div, FontWeight,
-    KeyDownEvent, MouseButton, Window, div, list, px,
+    AnyElement, Context, Div, FontWeight,
+    KeyDownEvent, MouseButton, Window, canvas, div, list, px,
 };
 use std::rc::Rc;
+
+/// One row of the open chat as the list draws it.
+fn history_row(ix: usize, rows: &[Row], row_cx: &RowContext, width: f32, window: &mut Window) -> AnyElement {
+    let Some(row) = rows.get(ix) else { return div().into_any_element() };
+    let message = match row {
+        // The dates are drawn over the rows: `messages/floating.rs`.
+        Row::Day(_) => return div().w_full().h(px(crate::messages::floating::ROW)).into_any_element(),
+        Row::Unread => return crate::messages::unread::line().into_any_element(),
+        Row::Message { message, .. } => message,
+    };
+    let shown = message_row(row, row_cx, window);
+    if let Some(start) = row_cx.leaving.get(&message.id) {
+        return anim::shrink(shown, width, *start).into_any_element();
+    }
+    match row_cx.fresh.get(&message.id).filter(|start| anim::growing(**start)) {
+        Some(start) => anim::grow(shown, width, *start).into_any_element(),
+        None => shown,
+    }
+}
+
+/// Lets a row write down where it is drawn.
+fn spotted(ix: usize, row: AnyElement, spots: &crate::messages::history::Spots) -> AnyElement {
+    let spots = spots.clone();
+    let note = canvas(
+        move |bounds, _, _| {
+            spots.borrow_mut().insert(ix, bounds);
+        },
+        |_, _, _, _| {},
+    );
+    div().relative().w_full().child(row).child(note.absolute().inset_0()).into_any_element()
+}
 
 impl Rustgram {
     pub fn history(&self, width: f32, scale: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -110,6 +141,8 @@ impl Rustgram {
         let has_keyboard = chat.keyboard.is_some();
         let status_fg = if chat.online || busy { c("windowActiveTextFg") } else { c("windowSubTextFg") };
         let rows = self.rows.clone();
+        // The rows that are drawn write their places down anew.
+        self.bar.shown.spots.borrow_mut().clear();
         let row_cx = RowContext {
             chat: id,
             covered: self.viewer.is_some() || self.story.is_some(),
@@ -349,58 +382,20 @@ impl Rustgram {
                         cx.notify();
                     }
                 }))
+                .on_mouse_move(cx.listener(|this, _, _, cx| this.dates_keep(cx)))
                 .overflow_hidden()
                 .children(self.wall_layer(id, &self.layout))
                 .child(anim::show(
                 ("chat-in", self.glide.number),
                 anim::USUAL,
                 div().relative().size_full().child({
-                list(self.list.clone(), move |ix, window, _| match rows.get(ix) {
-                    Some(Row::Day(label)) => div()
-                        .w_full()
-                        .flex()
-                        .justify_center()
-                        .pt(px(10.)) // msgServiceMargin
-                        .pb(px(2.))
-                        .child({
-                            // The label belongs to the message below it.
-                            let date = match rows.get(ix + 1) {
-                                Some(Row::Message { message, .. }) => Some(message.date),
-                                _ => match rows.get(ix + 2) {
-                                    Some(Row::Message { message, .. }) => Some(message.date),
-                                    _ => None,
-                                },
-                            };
-                            let view = row_cx.view.clone();
-                            let label = service(label.clone()).id(("day-label", ix));
-                            label.when_some(date, |el, date| {
-                                el.cursor_pointer().on_click(move |_, window, cx| {
-                                    let _ = view.update(cx, |this, cx| this.ask_day(date, window, cx));
-                                })
-                            })
-                        })
-                        .into_any_element(),
-                    Some(Row::Unread) => crate::messages::unread::line().into_any_element(),
-                    Some(row) => {
-                        let (start, gone) = match row {
-                            Row::Message { message, .. } => {
-                                (row_cx.fresh.get(&message.id), row_cx.leaving.get(&message.id))
-                            }
-                            Row::Day(_) | Row::Unread => (None, None),
-                        };
-                        let shown = message_row(row, &row_cx, window);
-                        if let Some(start) = gone {
-                            return anim::shrink(shown, width, *start).into_any_element();
-                        }
-                        match start.filter(|start| anim::growing(**start)) {
-                            Some(start) => anim::grow(shown, width, *start).into_any_element(),
-                            None => shown,
-                        }
-                    }
-                    None => div().into_any_element(),
+                    let spots = self.bar.shown.spots.clone();
+                    list(self.list.clone(), move |ix, window, _| {
+                        spotted(ix, history_row(ix, &rows, &row_cx, width, window), &spots)
+                    })
+                    .size_full()
                 })
-                .size_full()
-                }),
+                .child(self.dates_layer(cx)),
                 {
                     let (x, y) = self.glide.from;
                     move |el, t| el.opacity(t).left(px(x * (1. - t))).top(px(y * (1. - t)))
