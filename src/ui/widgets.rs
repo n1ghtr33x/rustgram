@@ -166,15 +166,29 @@ pub fn popup(
     items: Vec<Stateful<Div>>,
     close: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    // menu.cpp and popup_menu.cpp: the arrows go through the entries, and
-    // Enter or the space bar press the one they are at. A menu that is
-    // fading away has no keys: the focus is elsewhere by then.
+    popup_of(at, items.into_iter().map(menu_stop).collect(), close)
+}
+
+/// An entry of a menu as the keys reach it. menu.cpp and popup_menu.cpp: the
+/// arrows go through the entries, and Enter or the space bar press the one
+/// they are at. A menu that is fading away has no keys: the focus is
+/// elsewhere by then.
+pub fn menu_stop(entry: Stateful<Div>) -> Stateful<Div> {
+    if anim::shield().is_some() { entry } else { key_stop(entry, "windowBgOver") }
+}
+
+/// A menu whose entries are not what it is given: they lie in a list that
+/// scrolls, and each of them is a `menu_stop` already.
+pub fn popup_of(
+    at: Point<Pixels>,
+    items: Vec<Stateful<Div>>,
+    close: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
     let leaving = anim::shield().is_some();
     if !leaving {
         MENU_DRAWN.set(true);
     }
     let focus = MENU_FOCUS.with_borrow(|focus| focus.clone()).filter(|_| !leaving);
-    let items = items.into_iter().map(move |item| if leaving { item } else { key_stop(item, "windowBgOver") });
     deferred(
         anchored().position(at).snap_to_window().child(anim::show(
             SharedString::from(format!("popup-{}-{}", at.x.as_f32(), at.y.as_f32())),
