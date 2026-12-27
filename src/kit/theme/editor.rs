@@ -5,12 +5,13 @@
 use super::colorize::{hsl, limited, of_hsl};
 use crate::{
     kit::boxes::Dialog,
+    kit::icons::icon,
     kit::input::{InputEvent, TextInput},
     kit::theme::c,
     ui::Rustgram,
 };
 use gpui::{
-    Bounds, Context, CursorStyle, Div, Entity, Focusable, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, PathBuilder,
+    Bounds, Context, CursorStyle, Div, Entity, Focusable, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent,
     Pixels, Point, ScrollDelta, ScrollEvent, Window, canvas, div, fill, linear_color_stop, linear_gradient,
     point, prelude::*, px, rgb, size,
 };
@@ -129,33 +130,12 @@ fn seen([r, g, b]: [u8; 3]) -> Hsla {
     rgb(u32::from_be_bytes([0, r, g, b])).into()
 }
 
-/// colorSliderArrowTop and colorSliderArrowBottom: a triangle of seven that
-/// points at the slider
-fn arrow(down: bool) -> gpui::Canvas<()> {
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let (flat, tip) = if down { (bounds.top() + px(1.), bounds.bottom()) } else { (bounds.bottom() - px(1.), bounds.top()) };
-            let mut path = PathBuilder::fill();
-            path.move_to(point(bounds.left(), flat));
-            path.line_to(point(bounds.right(), flat));
-            path.line_to(point(bounds.center().x, tip));
-            path.close();
-            if let Ok(path) = path.build() {
-                window.paint_path(path, c("sliderBgActive"));
-            }
-        },
-    )
-    .absolute()
-    .size(px(7.))
-}
-
 impl Rustgram {
     fn accent_editor(&mut self) -> Option<&mut Editor> {
-        match &mut self.dialog {
-            Some(Dialog::Accent(editor)) => Some(editor),
+        self.open_box(|dialog| match dialog {
+            Dialog::Accent(editor) => Some(editor),
             _ => None,
-        }
+        })
     }
 
     /// The button after the circles: the box opens with the accent that is on.
@@ -313,7 +293,7 @@ impl Rustgram {
     /// ColorEditor: the field of hues and saturations, the slider of the
     /// lightness under it, and beside them the new colour over the old one,
     /// the inputs and the hex digits.
-    pub fn accent_box(&self, editor: &Editor, cx: &mut Context<Self>) -> Div {
+    pub fn accent_box(&self, editor: &Editor, scale: f32, cx: &mut Context<Self>) -> Div {
         let Made { hsl: [hue, saturation, lightness], now } = editor.made;
         let (darkest, lightest) = editor.limits;
         let shadow = crate::kit::shadow::menu;
@@ -380,7 +360,9 @@ impl Rustgram {
             .child(part(darkest, middle))
             .child(part(middle, lightest))
             .child(follow);
+        // colorSliderArrowTop and colorSliderArrowBottom, seven wide
         let arrows = px(SLIDER_SKIP + (at * FIELD).round() - 3.5);
+        let arrow = |name: &'static str| icon(name, c("sliderBgActive"), scale).absolute().left(arrows);
         let slider = div()
             .id("accent-lightness")
             .absolute()
@@ -390,8 +372,8 @@ impl Rustgram {
             .h(px(SLIDER + SLIDER_SKIP * 2.))
             .cursor_pointer()
             .child(bar)
-            .child(arrow(true).left(arrows).top_0())
-            .child(arrow(false).left(arrows).bottom_0())
+            .child(arrow("color_slider_arrow_vertical").top_0())
+            .child(arrow("color_slider_arrow_vertical_flipped").bottom_0())
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                 this.accent_press(Held::Slider, event.position, bounds.get(), cx)
             }));
@@ -426,6 +408,14 @@ impl Rustgram {
                 },
             );
             let label = |text: &'static str| div().absolute().top(px(3.)).text_color(c("windowSubTextFg")).child(text);
+            // What is too long for its place is cut off at the letter, and
+            // its end stays in sight, where it is typed.
+            let room = SAMPLE.0 + SKIP - 16. - if unit.is_empty() { 0. } else { 12. };
+            let system = cx.text_system();
+            let font = system.resolve_font(&gpui::font(crate::ui::FONT));
+            let advance = |sign: char| system.advance(font, px(14.), sign).map_or(0., |size| size.width.as_f32());
+            let text: f32 = editor.inputs[at].read(cx).text().chars().map(advance).sum();
+            let hidden = (text + 2. - room).max(0.);
             div()
                 .id(("accent-input", at))
                 .absolute()
@@ -438,7 +428,15 @@ impl Rustgram {
                 .child(line.absolute().size_full())
                 .child(label(letter).left_0())
                 .child(label(unit).right_0())
-                .child(div().absolute().left(px(16.)).right(px(12.)).top(px(3.)).child(editor.inputs[at].clone()))
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(16.))
+                        .top(px(3.))
+                        .w(px(room))
+                        .overflow_hidden()
+                        .child(div().ml(px(-hidden)).w(px(room + hidden)).child(editor.inputs[at].clone())),
+                )
                 .on_scroll(cx.listener(move |this, event: &ScrollEvent, window, cx| {
                     // ponytail: a notch of the wheel is taken for the usual three lines; it is 24 steps there.
                     let steps = match event.delta {

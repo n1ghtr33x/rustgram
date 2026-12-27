@@ -169,17 +169,34 @@ impl Rustgram {
     }
 
     /// Under the circles: whether the theme takes the accent colour of
-    /// Windows. A theme without accents has no such choice, and neither has
-    /// a Windows that tells no colour: IsSystemAccentColorSupported.
-    pub fn theme_system_accent_row(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    /// Windows, a check box of settingsCheckbox in settingsCheckboxPadding. A
+    /// theme without accents has no such choice, and neither has a Windows
+    /// that tells no colour: IsSystemAccentColorSupported.
+    pub fn theme_system_accent_row(&self, scale: f32, cx: &mut Context<Self>) -> Option<Div> {
         let themes = self.layout.themes;
         themes.theme().accents().and(crate::kit::theme::system_accent())?;
-        let row = toggle("system-accent", t("lng_settings_theme_system_accent_color"), themes.system_accent);
-        Some(row.on_click(cx.listener(|this, _, _, cx| {
-            // The theme is applied anew, as after a circle.
+        let label = t("lng_settings_theme_system_accent_color").to_string();
+        // Its text is 15 from the square, and nothing stands above it here.
+        let check = crate::kit::boxes::checkbox("system-accent", label, themes.system_accent, scale);
+        let check = check.mt(px(0.)).gap(px(15.)).on_click(cx.listener(|this, _, _, cx| {
+            // The theme is applied anew, as after a circle, with the colour
+            // that Windows has at this moment.
+            crate::kit::theme::note_system_accent();
             this.theme_change(|themes| themes.system_accent = !themes.system_accent, cx);
             this.wallpaper_of_theme(this.layout.themes.dark, cx);
-        })))
+        }));
+        Some(div().flex_none().flex().pl(px(22.)).pr(px(10.)).py(px(10.)).child(check))
+    }
+
+    /// The window has come to the front, and Windows may have another accent
+    /// colour by now: a theme that takes it is applied anew, as
+    /// ChatBackground does it when the palette of the system has changed.
+    pub fn theme_follow_accent(&mut self, cx: &mut Context<Self>) {
+        let themes = self.layout.themes;
+        if crate::kit::theme::note_system_accent() && themes.system_accent && themes.theme().accents().is_some() {
+            self.theme_change(|_| {}, cx);
+            self.wallpaper_of_theme(themes.dark, cx);
+        }
     }
 
     /// The row under the tiles: whether Windows turns the night mode on and off.

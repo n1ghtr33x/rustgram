@@ -1205,7 +1205,7 @@ impl Rustgram {
             Dialog::Accent(editor) => {
                 use crate::kit::lang::t;
                 let title = t("lng_settings_theme_accent_title");
-                (title, self.accent_box(editor, cx), t("lng_settings_save"), "lightButtonFg")
+                (title, self.accent_box(editor, scale, cx), t("lng_settings_save"), "lightButtonFg")
             }
             // ChooseFontBox
             Dialog::Font(fonts) => {

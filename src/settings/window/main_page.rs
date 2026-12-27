@@ -229,7 +229,7 @@ impl Rustgram {
     pub fn chats_page(&self, scale: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let backdrop = self.backdrop_rows(cx);
         let (tiles, accents, auto_night) = (self.theme_tiles(cx), self.theme_accents(cx), self.theme_auto_row(scale, cx));
-        let (system_accent, font) = (self.theme_system_accent_row(cx), self.font_row(scale, cx));
+        let (system_accent, font) = (self.theme_system_accent_row(scale, cx), self.font_row(scale, cx));
         let layout = &self.layout;
         let size = layout.text_size();
         let step = |id: &'static str, label: &'static str, to: u32| {

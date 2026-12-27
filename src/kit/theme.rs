@@ -12,7 +12,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     sync::{
         LazyLock, RwLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
 };
 
@@ -140,8 +140,13 @@ impl Theme {
     }
 }
 
-/// SystemAccentColor: the accent colour of Windows, as its window manager keeps it
-pub fn system_accent() -> Option<u32> {
+/// The accent colour of Windows as it was when it was asked for last, and no
+/// colour above white while Windows tells none. Everything is drawn with
+/// this one, so that the palette, the tiles and the circles agree.
+static SYSTEM_ACCENT: LazyLock<AtomicU32> = LazyLock::new(|| AtomicU32::new(read_system_accent()));
+
+/// The accent colour of Windows, as its window manager keeps it
+fn read_system_accent() -> u32 {
     use windows::{
         Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW},
         core::w,
@@ -151,7 +156,20 @@ pub fn system_accent() -> Option<u32> {
     let to = Some((&raw mut color).cast());
     let read = unsafe { RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, None, to, Some(&mut size)) };
     // It is kept as opacity, blue, green and red.
-    read.is_ok().then(|| color.swap_bytes() >> 8)
+    if read.is_ok() { color.swap_bytes() >> 8 } else { u32::MAX }
+}
+
+/// SystemAccentColor
+pub fn system_accent() -> Option<u32> {
+    Some(SYSTEM_ACCENT.load(Ordering::Relaxed)).filter(|color| *color != u32::MAX)
+}
+
+/// Asks Windows for its accent colour anew, and tells whether it is another
+/// one now: QGuiApplication::paletteChanged. GPUI does not tell of that, so
+/// it is asked whenever the window comes to the front.
+pub fn note_system_accent() -> bool {
+    let now = read_system_accent();
+    SYSTEM_ACCENT.swap(now, Ordering::Relaxed) != now
 }
 
 /// Whether Windows is dark. `main` says it at the start and after every change.
@@ -247,7 +265,9 @@ impl Themes {
 
     pub fn read_accent(&mut self, name: &str, color: &str) {
         let at = Theme::ALL.iter().position(|theme| name.strip_prefix("accent_") == Some(theme.name()));
-        let color = u32::from_str_radix(color, 16).ok().filter(|color| *color <= 0xffffff);
+        // Six hex digits and nothing else: `from_str_radix` would take a sign too.
+        let digits = color.len() == 6 && color.bytes().all(|digit| digit.is_ascii_hexdigit());
+        let color = u32::from_str_radix(color, 16).ok().filter(|_| digits);
         if let Some(chosen) = at.and_then(|at| self.accents.get_mut(at)) {
             *chosen = color;
         }
@@ -454,9 +474,11 @@ mod tests {
         crate::app::hidden::sources().into_iter().map(|(_, text)| text).collect()
     });
 
-    /// Every string in the sources that names a colour, however it is passed on.
+    /// Every string in the sources that names a colour, however it is passed
+    /// on. What only the tests of a file name is not drawn.
     fn used(colors: &Colors) -> Vec<&'static str> {
-        SOURCES.iter().flat_map(|s| s.split('"')).filter(|s| colors.contains_key(*s)).collect()
+        let drawn = |source: &'static String| source.split("mod tests {").next().unwrap_or_default();
+        SOURCES.iter().map(drawn).flat_map(|s| s.split('"')).filter(|s| colors.contains_key(*s)).collect()
     }
 
     #[test]
@@ -694,6 +716,10 @@ mod tests {
         read.read_accent("accent_night", "1234567");
         read.read_accent("accent_classic", "pink");
         assert_eq!(read.accents, [None; 4]);
+        for (wrong, right) in [("fff", None), ("+d46c9", None), ("d46c99 ", None), ("D46C99", Some(0xd46c99))] {
+            read.read_accent("accent_day", wrong);
+            assert_eq!(read.accents[1], right, "{wrong}");
+        }
     }
 
     /// With every accent what is read keeps the contrast of WCAG, and in a

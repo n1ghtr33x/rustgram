@@ -31,6 +31,21 @@ const LIST: f32 = 492. - SAMPLE - SEARCH;
 const ROW: f32 = 40.;
 
 static CHOSEN: RwLock<Option<SharedString>> = RwLock::new(None);
+/// The families that Windows has: `main` tells them before the settings are
+/// read, and the box tells them again when it opens.
+static FAMILIES: RwLock<Vec<String>> = RwLock::new(Vec::new());
+
+pub fn learn(families: Vec<String>) {
+    *FAMILIES.write().unwrap() = families;
+}
+
+/// The family that a choice is written in. One that Windows does not have
+/// is none: GPUI would write it in a font of its own without a semibold, and
+/// Open Sans has one. The choice itself stays as it is.
+pub fn real(family: Option<&str>) -> Option<&str> {
+    let known = FAMILIES.read().unwrap();
+    family.filter(|family| *family == SYSTEM || known.is_empty() || known.iter().any(|name| name.eq_ignore_ascii_case(family)))
+}
 
 /// What `ui::FONT` is: the family, looked up whenever something is drawn
 #[derive(Clone, Copy)]
@@ -46,7 +61,7 @@ impl From<Family> for SharedString {
 
 /// Everything that is drawn from now on is written in this family.
 pub fn set(family: Option<&str>) {
-    *CHOSEN.write().unwrap() = family.map(|family| family.to_string().into());
+    *CHOSEN.write().unwrap() = real(family).map(|family| family.to_string().into());
 }
 
 /// How a family is called: «Default», «System font», or its name
@@ -76,12 +91,10 @@ fn words(text: &str) -> Vec<String> {
 }
 
 /// applyFilter: the rows in which every word of the search begins some word
-fn found(rows: &[Option<String>], query: &str) -> Vec<usize> {
+/// of theirs
+fn found(rows: &[Vec<String>], query: &str) -> Vec<usize> {
     let wanted = words(query);
-    let has = |row: &Option<String>| {
-        let words = words(&label(row.as_deref()));
-        wanted.iter().all(|wanted| words.iter().any(|word| word.starts_with(wanted)))
-    };
+    let has = |words: &Vec<String>| wanted.iter().all(|wanted| words.iter().any(|word| word.starts_with(wanted)));
     (0..rows.len()).filter(|at| has(&rows[*at])).collect()
 }
 
@@ -106,6 +119,8 @@ pub struct Fonts {
     family: Option<String>,
     find: Entity<TextInput>,
     rows: Rc<Vec<Option<String>>>,
+    /// The words of every row, which the search goes through
+    words: Rc<Vec<Vec<String>>>,
     /// The row that the arrows are at, among those that the search leaves
     at: Option<usize>,
     scroll: UniformListScrollHandle,
@@ -124,16 +139,19 @@ impl Fonts {
 
 impl Rustgram {
     fn font_choice(&mut self) -> Option<&mut Fonts> {
-        match &mut self.dialog {
-            Some(Dialog::Font(fonts)) => Some(fonts),
+        self.open_box(|dialog| match dialog {
+            Dialog::Font(fonts) => Some(fonts),
             _ => None,
-        }
+        })
     }
 
     /// The row «Font family» of the settings: the box opens at the family that is on.
     pub fn font_ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let family = self.layout.font.clone();
-        let rows = Rc::new(full_list(cx.text_system().all_font_names(), family.as_deref()));
+        let families = cx.text_system().all_font_names();
+        learn(families.clone());
+        let family = real(self.layout.font.as_deref()).map(String::from);
+        let rows = Rc::new(full_list(families, family.as_deref()));
+        let words = Rc::new(rows.iter().map(|row| words(&label(row.as_deref()))).collect());
         let find = cx.new(|cx| TextInput::new(t("lng_participant_filter"), cx));
         cx.subscribe_in(&find, window, |this, _, event, _, cx| match event {
             // Another search has other rows.
@@ -151,7 +169,7 @@ impl Rustgram {
         // initScroll
         let now = rows.iter().position(|row| *row == family).unwrap_or(0);
         scroll.scroll_to_item(now, ScrollStrategy::Center);
-        self.ask(Dialog::Font(Fonts { family, find, rows, at: None, scroll }), window, cx);
+        self.ask(Dialog::Font(Fonts { family, find, rows, words, at: None, scroll }), window, cx);
     }
 
     /// A row of the box: its family is chosen there, the search ends, and the
@@ -171,7 +189,7 @@ impl Rustgram {
     fn font_enter(&mut self, cx: &mut Context<Self>) {
         let Some(fonts) = self.font_choice() else { return };
         let query = fonts.find.read(cx).text().to_string();
-        let shown = found(&fonts.rows, &query);
+        let shown = found(&fonts.words, &query);
         let first = (!words(&query).is_empty()).then_some(0);
         if let Some(row) = fonts.at.or(first).and_then(|at| shown.get(at)) {
             let family = fonts.rows[*row].clone();
@@ -183,7 +201,7 @@ impl Rustgram {
     /// keeps the focus: Selector::selectSkip.
     pub fn font_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
         let Some(fonts) = self.font_choice() else { return false };
-        let count = found(&fonts.rows, fonts.find.read(cx).text()).len();
+        let count = found(&fonts.words, fonts.find.read(cx).text()).len();
         let Some(at) = stepped(fonts.at, key, count, (LIST / ROW) as usize) else { return false };
         let Some(fonts) = self.font_choice() else { return false };
         fonts.at = at;
@@ -192,9 +210,10 @@ impl Rustgram {
         true
     }
 
-    /// «Save»: the whole program is written in the family at once.
+    /// «Save»: the whole program is written in the family at once. A choice
+    /// that Windows has no font for stays until another one is made.
     pub fn font_save(&mut self, family: Option<String>, cx: &mut Context<Self>) {
-        if family != self.layout.font {
+        if family.as_deref() != real(self.layout.font.as_deref()) {
             self.change_layout(|layout| layout.font = family, cx);
             cx.refresh_windows();
         }
@@ -202,7 +221,7 @@ impl Rustgram {
 
     /// The row of the settings that opens the box
     pub fn font_row(&self, scale: f32, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        let (name, now) = (t("lng_settings_font_family"), label(self.layout.font.as_deref()).to_string());
+        let (name, now) = (t("lng_settings_font_family"), label(real(self.layout.font.as_deref())).to_string());
         crate::settings::window::page_row("font-family", "menu_fonts", name, now, scale)
             .on_click(cx.listener(|this, _, window, cx| this.font_ask(window, cx)))
     }
@@ -264,7 +283,7 @@ impl Rustgram {
     /// for every family, written in that family.
     pub fn font_box(&self, fonts: &Fonts, scale: f32, cx: &mut Context<Self>) -> Div {
         let query = fonts.find.read(cx).text().to_string();
-        let shown = Rc::new(found(&fonts.rows, &query));
+        let shown = Rc::new(found(&fonts.words, &query));
         let chosen = fonts.family.clone();
         let sample: SharedString = chosen.clone().map_or(SharedString::new_static(USUAL), Into::into);
         // defaultMultiSelect: the icon, the field 36 from the left, and a cross while something is typed
@@ -335,7 +354,7 @@ impl Rustgram {
         // The box has no room around what it shows.
         div()
             .mx(px(-24.))
-            .mt(px(-4.))
+            .mb(px(-8.))
             .child(self.font_sample(sample, scale))
             .child(search)
             .child(
@@ -368,7 +387,9 @@ mod tests {
         assert_eq!(names(Some("Gone"))[2], "Gone");
         // Every word of the search begins a word of the name.
         let list = full_list(families(), None);
-        let search = |query: &str| found(&list, query).into_iter().map(|at| label(list[at].as_deref()).to_string()).collect::<Vec<_>>();
+        let names: Vec<_> = list.iter().map(|row| label(row.as_deref()).to_string()).collect();
+        let spelled: Vec<_> = names.iter().map(|name| words(name)).collect();
+        let search = |query: &str| found(&spelled, query).into_iter().map(|at| names[at].clone()).collect::<Vec<_>>();
         assert_eq!(search("se u"), ["Segoe UI"]);
         assert_eq!(search("ARI"), ["arial", "Arial"]);
         assert_eq!(search("goe"), [""; 0]);
@@ -391,10 +412,18 @@ mod tests {
 
     #[test]
     fn the_family_is_looked_up_when_something_is_drawn() {
-        // No other test chooses a family.
+        // No other test chooses a family or tells those of Windows.
         assert_eq!(SharedString::from(FONT).as_ref(), USUAL);
         set(Some("Segoe UI"));
         assert_eq!(SharedString::from(FONT).as_ref(), "Segoe UI");
+        // A family that Windows does not have leaves the usual one, with its semibold.
+        learn(vec!["Arial".into(), "Segoe UI".into()]);
+        for (family, written) in [("NoSuchFont Qwerty", USUAL), ("segoe ui", "segoe ui"), (SYSTEM, SYSTEM)] {
+            set(Some(family));
+            assert_eq!(SharedString::from(FONT).as_ref(), written);
+        }
+        assert_eq!((real(Some("Gone")), real(Some("Arial")), real(None)), (None, Some("Arial"), None));
+        learn(Vec::new());
         set(None);
         assert_eq!(SharedString::from(FONT).as_ref(), USUAL);
     }
