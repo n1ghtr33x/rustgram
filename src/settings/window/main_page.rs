@@ -229,6 +229,7 @@ impl Rustgram {
     pub fn chats_page(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let backdrop = self.backdrop_rows(cx);
         let (tiles, accents, auto_night) = (self.theme_tiles(cx), self.theme_accents(cx), self.theme_auto_row(cx));
+        let system_accent = self.theme_system_accent_row(cx);
         let layout = &self.layout;
         let size = layout.text_size();
         let step = |id: &'static str, label: &'static str, to: u32| {
@@ -308,6 +309,7 @@ impl Rustgram {
             tiles.into_any_element(),
         ];
         body.extend(accents.map(IntoElement::into_any_element));
+        body.extend(system_accent.map(IntoElement::into_any_element));
         body.extend([
             auto_night.into_any_element(),
             gap().into_any_element(),

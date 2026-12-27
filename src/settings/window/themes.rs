@@ -168,6 +168,20 @@ impl Rustgram {
         self.wallpaper_of_theme(self.layout.themes.dark, cx);
     }
 
+    /// Under the circles: whether the theme takes the accent colour of
+    /// Windows. A theme without accents has no such choice, and neither has
+    /// a Windows that tells no colour: IsSystemAccentColorSupported.
+    pub fn theme_system_accent_row(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let themes = self.layout.themes;
+        themes.theme().accents().and(crate::kit::theme::system_accent())?;
+        let row = toggle("system-accent", t("lng_settings_theme_system_accent_color"), themes.system_accent);
+        Some(row.on_click(cx.listener(|this, _, _, cx| {
+            // The theme is applied anew, as after a circle.
+            this.theme_change(|themes| themes.system_accent = !themes.system_accent, cx);
+            this.wallpaper_of_theme(this.layout.themes.dark, cx);
+        })))
+    }
+
     /// The row under the tiles: whether Windows turns the night mode on and off.
     pub fn theme_auto_row(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let value = match self.layout.themes.auto {
