@@ -208,9 +208,10 @@ impl Sight {
     }
 }
 
-/// Whether the pointer has just come: `inside` now, and it `was` not.
+/// Whether the pointer has just come: `inside` now, and it `was` not. What it
+/// `was` is written in any case, or a leaving would never be noted.
 fn entered(was: &mut bool, inside: bool) -> bool {
-    inside && !std::mem::replace(was, inside)
+    !std::mem::replace(was, inside) && inside
 }
 
 impl RenderOnce for Bar {
