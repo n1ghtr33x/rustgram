@@ -204,7 +204,7 @@
 | Выбор быстрой реакции | boxes/reactions_settings_box.cpp:632 | settings/window/main_page.rs:309; messages/quick.rs:53 | частично | Выбор из 16 зашитых эмодзи (messages/quick.rs:20); нет полного списка реакций, кастомных эмодзи и превью на сообщении | S | повседневное |
 | Кнопки ответа и реакции в углу сообщения | settings/sections/settings_chat.cpp:907; settings/sections/settings_chat.cpp:918 | — | нет | Двух выключателей нет | S | вид |
 | Адаптивная вёрстка для широких экранов | settings/sections/settings_chat.cpp:846 | — | нет | Выключатель | S | вид |
-| Быстрое действие в списке чатов (свайп и средняя кнопка) | settings/sections/settings_chat.cpp:867; settings/sections/settings_chat.cpp:1703 | — | нет | Выбор действия: без звука, закрепить, прочитать, архив, удалить | M | редкое |
+| Быстрое действие в списке чатов (свайп и средняя кнопка) | settings/sections/settings_chat.cpp:867; settings/sections/settings_chat.cpp:1703 | chats/quick.rs:340-430; settings/window/main_page.rs:342; app/layout.rs:55 | частично | Значки в строке и образце неподвижные | S | редкое |
 | Свайп к следующему непрочитанному каналу | settings/sections/settings_chat.cpp:1450 | — | нет | Выключатель и сам жест | S | редкое |
 | Настраиваемые горячие клавиши | settings/sections/settings_chat.cpp:958; settings/sections/settings_shortcuts.cpp:703 | settings/window/shortcuts.rs:180; app/keys.rs:574-609 | есть | – | – | вид |
 | Справка по клавишам (легенда) | boxes/keys_legend.cpp:172; settings/sections/settings_main.cpp:610 | app/legend.rs:242; ui/frame.rs:264; settings/window/shortcuts.rs:186 | есть | – | – | вид |

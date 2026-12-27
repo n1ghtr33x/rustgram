@@ -352,7 +352,7 @@ impl Rustgram {
     pub fn chats_demo_many(&mut self) {
         let start = crate::telegram::model::now() - 86400;
         self.chats.extend((0..1000).map(|number| {
-            let mut chat = Chat::new(20_000 + number, ChatKind::Private, &format!("Собеседник {}", number + 1));
+            let mut chat = Chat::new(20_000 + number, ChatKind::Private, format!("Собеседник {}", number + 1));
             chat.status = "был(а) недавно".into();
             chat.place(ALL, start - number, false);
             chat

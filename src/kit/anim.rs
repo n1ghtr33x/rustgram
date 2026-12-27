@@ -756,7 +756,9 @@ pub fn doing(kind: Doing, color: Hsla) -> Canvas<()> {
                     }
                 }
             }
-            if !STILL.load(Ordering::Relaxed) {
+            // A row that is scrolled out of sight does not wake the window.
+            let seen = window.content_mask().bounds.intersects(&bounds);
+            if seen && !STILL.load(Ordering::Relaxed) {
                 window.request_animation_frame();
             }
         },

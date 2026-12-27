@@ -281,20 +281,22 @@ impl Rustgram {
 
     /// The ripple at the end of the row that the middle button is on. It
     /// uncovers the picture and the words as it spreads.
-    pub fn quick_ripple(&self, chat: i64, height: f32, scale: f32, cx: &App) -> Option<Div> {
+    pub fn quick_ripple(&self, chat: i64, (width, height): (f32, f32), scale: f32, cx: &App) -> Option<Div> {
         let press = self.chat_list.press.as_ref().filter(|press| press.chat == chat)?;
-        let far = (RIPPLE / 2.).hypot(height / 2.);
+        // The narrow list has not that much room.
+        let wide = RIPPLE.min(width);
+        let far = (wide / 2.).hypot(height / 2.);
         let radius = far * anim::ease_out_quint(anim::progress(press.start, SHOW));
         let seen = press.released.map_or(1., |at| 1. - anim::progress(at, HIDE));
-        let (left, top) = (RIPPLE / 2. - radius, height / 2. - radius);
+        let (left, top) = (wide / 2. - radius, height / 2. - radius);
         let round = || div().absolute().left(px(left)).top(px(top)).size(px(radius * 2.));
-        let drawing = drawing(press.label, (RIPPLE, height), false, scale, cx);
+        let drawing = drawing(press.label, (wide, height), false, scale, cx);
         Some(
             div()
                 .absolute()
                 .right_0()
                 .top_0()
-                .w(px(RIPPLE))
+                .w(px(wide))
                 .h(px(height))
                 .overflow_hidden()
                 .opacity(seen)

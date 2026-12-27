@@ -775,10 +775,11 @@ impl Rustgram {
                 None => stand.child(row),
             };
             if own {
-                stand = stand.children(self.quick_ripple(id, place.height, scale, cx));
+                stand = stand.children(self.quick_ripple(id, (width, place.height), scale, cx));
             }
             match raised == Some(id) {
-                true => above = Some(stand.bg(c("dialogsBg"))),
+                // The row below it does not feel the mouse.
+                true => above = Some(stand.bg(c("dialogsBg")).occlude()),
                 false => rows.push(stand),
             }
         }
