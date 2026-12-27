@@ -258,6 +258,13 @@ fn sticker_row(
     }
 }
 
+/// A list of the panel under emojiScroll, whose bar stands at the edge of the
+/// panel: the list has 11 to its right.
+fn with_bar(rows: gpui::List, state: &ListState) -> gpui::AnyElement {
+    let bar = crate::kit::scroll::list_bar(state).solid().outside(11.);
+    div().size_full().child(rows).child(bar).into_any_element()
+}
+
 impl Rustgram {
     pub fn toggle_panel(&mut self, cx: &mut Context<Self>) {
         self.panel.open = !self.panel.open;
@@ -314,24 +321,21 @@ impl Rustgram {
         let body = match panel.tab {
             Tab::Emoji if !panel.emoji_rows.is_empty() => {
                 let rows = panel.emoji_rows.clone();
-                list(panel.emoji.clone(), move |ix, _, _| {
+                let rows = list(panel.emoji.clone(), move |ix, _, _| {
                     emoji_row(rows.get(ix), scale, &view).into_any_element()
-                })
-                .size_full()
-                .into_any_element()
+                });
+                with_bar(rows.size_full(), &panel.emoji)
             }
             Tab::Gifs if !panel.shown_gifs().is_empty() => {
                 let (rows, files) = (panel.shown_gifs().clone(), self.files.clone());
                 let kept = panel.found_gifs.is_none();
                 let motions = self.motions.clone();
-                list(panel.gifs.clone(), move |ix, _, cx| {
+                let rows = list(panel.gifs.clone(), move |ix, _, cx| {
                     panel_find::want(rows.get(ix), &files, &view, cx);
                     panel_find::gif_row(rows.get(ix), kept, &files, &motions, scale, &view)
                         .into_any_element()
-                })
-                .size_full()
-                .pt(px(8.))
-                .into_any_element()
+                });
+                with_bar(rows.size_full().pt(px(8.)), &panel.gifs)
             }
             _ if panel.waiting => panel_find::nothing("Поиск...").into_any_element(),
             _ if !panel.query.is_empty() && !matches!(panel.tab, Tab::Stickers if !panel.shown_stickers().is_empty()) => {
@@ -348,7 +352,7 @@ impl Rustgram {
             Tab::Stickers => {
                 let (rows, files) = (panel.shown_stickers().clone(), self.files.clone());
                 let motions = self.motions.clone();
-                list(panel.stickers.clone(), move |ix, _, cx| {
+                let rows = list(panel.stickers.clone(), move |ix, _, cx| {
                     // Only what has been scrolled to is downloaded.
                     panel_find::want(rows.get(ix), &files, &view, cx);
                     let title = rows[..=ix.min(rows.len() - 1)].iter().rev().find_map(|row| match row {
@@ -356,9 +360,8 @@ impl Rustgram {
                         _ => None,
                     });
                     sticker_row(rows.get(ix), title.unwrap_or_default(), &files, &motions, scale, &view).into_any_element()
-                })
-                .size_full()
-                .into_any_element()
+                });
+                with_bar(rows.size_full(), &panel.stickers)
             }
         };
         let top = panel.emoji.logical_scroll_top().item_ix;

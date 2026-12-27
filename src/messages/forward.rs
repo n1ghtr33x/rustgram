@@ -149,6 +149,7 @@ impl Rustgram {
             .overflow_y_scroll()
             .mx(px(-24.))
             .children(rows)
+            .child(crate::kit::scroll::bar(&scroll).solid().edges())
             .when(empty, |el| {
                 el.child(
                     div()

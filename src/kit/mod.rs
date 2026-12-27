@@ -8,5 +8,6 @@ pub mod emoji;
 pub mod icons;
 pub mod input;
 pub mod lang;
+pub mod scroll;
 pub mod shadow;
 pub mod theme;

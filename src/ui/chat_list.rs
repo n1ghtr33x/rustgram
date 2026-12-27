@@ -691,7 +691,8 @@ impl Rustgram {
                             .when(empty && !searching, |el| match self.chats_skeleton(narrow) {
                                 Some(skeleton) => el.child(skeleton),
                                 None => el.when(!narrow, |el| el.child(self.chats_empty(cx))),
-                            }),
+                            })
+                            .child(crate::kit::scroll::bar(&state.scroll).long()),
                     )
                     .child(self.chats_up_button(narrow, scale, cx))
                     .children(self.connection_plate(narrow)),

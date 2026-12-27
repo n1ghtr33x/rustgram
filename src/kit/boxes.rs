@@ -868,15 +868,15 @@ impl Rustgram {
                 ("QR-код", body, "", "lightButtonFg")
             }
             Dialog::Open(url) => {
-                let body = text("Открыть эту ссылку в браузере?".into()).child(
-                    div()
-                        .id("address")
-                        .mt(px(8.))
-                        .max_h(px(160.))
-                        .overflow_y_scroll()
-                        .text_color(c("windowActiveTextFg"))
-                        .child(url.clone()),
-                );
+                let address = div()
+                    .id("address")
+                    .mt(px(8.))
+                    .max_h(px(160.))
+                    .overflow_y_scroll()
+                    .text_color(c("windowActiveTextFg"))
+                    .child(url.clone());
+                let body = text("Открыть эту ссылку в браузере?".into())
+                    .child(crate::kit::scroll::scrolled("address-scroll", address, |bar| bar.solid().edges()));
                 ("Ссылка", body, "Открыть", "lightButtonFg")
             }
             Dialog::Alert(message) => ("Сообщение от бота", text(message.clone()), "", "lightButtonFg"),
@@ -1043,6 +1043,7 @@ impl Rustgram {
                     .max_h(px(360.))
                     .overflow_y_scroll()
                     .child(words.clone());
+                let body = crate::kit::scroll::scrolled("terms-scroll", body, |bar| bar.solid().edges());
                 ("Условия использования", div().child(body), "Принять", "lightButtonFg")
             }
             Dialog::LeaveSite { id: 0, .. } => {
