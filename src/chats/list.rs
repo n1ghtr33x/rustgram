@@ -213,6 +213,8 @@ impl Rustgram {
             self.chat_list.scroll.set_offset(point(px(0.), px(0.)));
             // The row of the middle button is another one there.
             (self.chat_list.press, self.chat_list.pressed) = (None, None);
+            // Nor is a swipe that has not led here about these chats.
+            self.chat_list.swipe.finish(false);
         }
         // A folder that was deleted meanwhile has nothing left to slide away.
         let there = |slide: &Slide| self.folders.iter().any(|folder| folder.id == slide.from);

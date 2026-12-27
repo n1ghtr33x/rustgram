@@ -726,7 +726,7 @@ impl Rustgram {
             .min_h_0()
             .flex()
             .flex_col()
-            .child(list.restrict_scroll_to_axis())
+            .child(list)
             .child(self.list_gestures(cx));
         let base = div().flex_none().flex().flex_col().w(px(width)).h_full();
         Some(base.bg(c("dialogsBg")).child(top).child(list))

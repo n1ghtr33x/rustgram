@@ -1,5 +1,5 @@
 //! Where the rows of the list of chats stand, and what moves them: the list
-//! glides to a chat, a chat that goes into the archive folds up, and the
+//! glides back to its top, a chat that goes into the archive folds up, and the
 //! pinned chats make way for the one that is dragged.
 
 use crate::{
@@ -276,19 +276,18 @@ impl Rustgram {
         let scroll = &self.chat_list.scroll;
         let (top, view) = (-scroll.offset().y.as_f32(), scroll.bounds().size.height.as_f32());
         let to = to.clamp(0., scroll.max_offset().y.as_f32());
-        // A key that is held: the list is where the key before it has led,
-        // or it would never arrive.
-        let top = self.chat_list.moving.glide.take().map_or(top, |glide| glide.to);
+
         self.chat_list.moving.glide = Some(Glide::new(top, to, view, Instant::now()));
     }
 
-    /// Scrolls so far that the row of a chat is seen.
+    /// Scrolls so far that the row of a chat is seen, at once: scrollToY,
+    /// which the keys ask for.
     pub fn list_reveal(&mut self, id: i64) {
+        self.chat_list.moving.glide = None;
         let begin = self.rows_begin();
         let scroll = &self.chat_list.scroll;
         let view = scroll.bounds().size.height.as_f32();
-        let glide = &self.chat_list.moving.glide;
-        let now = glide.as_ref().map_or(-scroll.offset().y.as_f32(), |glide| glide.to);
+        let now = -scroll.offset().y.as_f32();
         let drawn = self.chat_list.rows.borrow();
         let Some(at) = drawn.rows.iter().position(|row| row.id == id) else { return };
         let top = begin + drawn.rows[at].top;
@@ -300,8 +299,7 @@ impl Rustgram {
             _ if bottom > now + view => bottom - view,
             _ => return,
         };
-        drop(drawn);
-        self.list_glide(to);
+        scroll.set_offset(point(px(0.), px(-to.clamp(0., scroll.max_offset().y.as_f32()))));
     }
 
     /// Moves everything that is on its way. `drawn` tells whether the rows

@@ -1,11 +1,13 @@
 //! Swipes with two fingers over the list of chats: over a row for its quick
-//! action, and back out of the archive, the topics or the search.
+//! action, and back out of the archive or the topics.
 //! swipe_handler.cpp and setupSwipeBack of dialogs_widget.cpp.
 //!
 //! GPUI tells a touchpad from a wheel by the phases of its events: only the
-//! touchpad says when the fingers come down and when they go. While the
-//! contents run on after the fingers have gone, it still says `Moved`, so a
-//! fling counts as a longer swipe.
+//! touchpad says when the fingers come down. That they have gone it says only
+//! after the contents have run on, which look like more `Moved`. Contents
+//! that run on never become faster and never stand still, so a swipe counts
+//! as far enough only where one of the two has shown that the fingers were
+//! still down. What is left in doubt does nothing.
 
 use crate::{
     chats::quick::{Label, Quick},
@@ -15,9 +17,10 @@ use crate::{
 };
 use gpui::{
     Canvas, Context, Focusable, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, ScrollEvent, TouchPhase, Window, canvas, prelude::*, px,
+    Point, ScrollDelta, ScrollEvent, TouchPhase, Window, canvas, prelude::*, px,
 };
 use std::{
+    collections::VecDeque,
     f32::consts::TAU,
     time::{Duration, Instant},
 };
@@ -30,12 +33,21 @@ const WIDTH: f32 = 50.;
 const BACK: f32 = 0.35;
 /// swipeBackSize: the arrow that comes from the side
 const ARROW: f32 = 150.;
+/// Over how long a time the speed of the fingers is measured
+const PACE: Duration = Duration::from_millis(80);
+/// How often it is looked whether the fingers rest
+const TICK: Duration = Duration::from_millis(90);
+/// So many times without a move, and they do.
+const RESTS: u32 = 3;
+/// So many, and the end of the swipe was lost.
+const LOST: u32 = 33;
+/// So far may the list scroll before the fingers go aside.
+const DRIFT: f32 = 15.;
 
 /// Where a swipe leads
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Goal {
     Quick { chat: i64, label: Label },
-    LeaveSearch,
     LeaveArchive,
     LeaveForum,
     Menu,
@@ -72,9 +84,14 @@ struct Shown {
 
 impl Shown {
     fn ratio(&self) -> f32 {
-        let Some((from, start)) = self.end else { return self.ratio };
+        let Some((from, start)) = self.end else { return self.held() };
         let ms = (from.min(1.) * anim::SLIDE_WRAP_DURATION as f32) as u64;
         from * (1. - anim::progress(start, ms.max(1)))
+    }
+
+    /// What is in doubt is not shown as more than enough.
+    fn held(&self) -> f32 {
+        if self.reach.0 { self.ratio } else { self.ratio.min(1.) }
     }
 
     /// reachRatio: how much of its answer to a swipe that is far enough
@@ -90,6 +107,42 @@ impl Shown {
     }
 }
 
+/// Whether what moves is still moved by the fingers
+#[derive(Default)]
+struct Pace {
+    /// When, how far along the way, and at which ratio of it
+    steps: VecDeque<(Instant, f32, f32)>,
+    /// The slowest since it has become faster last
+    slowest: Option<f32>,
+}
+
+impl Pace {
+    /// Takes the next step. Returns whether the speed has grown, which only
+    /// fingers can do, and the swipe was far enough before it did.
+    fn step(&mut self, now: Instant, along: f32, ratio: f32) -> bool {
+        self.steps.push_back((now, along, ratio));
+        while self.steps.get(1).is_some_and(|(at, ..)| now.duration_since(*at) >= PACE) {
+            self.steps.pop_front();
+        }
+        let Some((at, from, was)) = self.steps.front().copied() else { return false };
+        let passed = now.duration_since(at);
+        if passed < PACE / 2 {
+            return false;
+        }
+        let speed = ((along - from) / passed.as_secs_f32()).max(0.);
+        let slowest = self.slowest.unwrap_or(speed);
+        // Frames are not even, so a little more says nothing.
+        let faster = speed > slowest * 1.2 + 30.;
+        self.slowest = Some(if faster { speed } else { slowest.min(speed) });
+        faster && enough(was)
+    }
+}
+
+/// A way back is held at 1 by its range, give or take the rounding.
+fn enough(ratio: f32) -> bool {
+    ratio >= 0.999
+}
+
 /// One swipe, from the fingers coming down to their going
 #[derive(Default)]
 pub struct Swipe {
@@ -102,6 +155,14 @@ pub struct Swipe {
     /// Where it leads, and 1 to the right or -1 to the left
     goal: Option<(Goal, f32)>,
     sum: (f32, f32),
+    /// How far they have gone up and down before it was known
+    drift: f32,
+    pace: Pace,
+    /// Which swipe it is, whether it was heard of since the last look, and
+    /// how many looks have heard nothing
+    round: u64,
+    heard: bool,
+    quiet: u32,
     /// RatioRange: the way back counts from the point that was furthest away.
     least: f32,
     /// Where the pointer is
@@ -124,9 +185,19 @@ fn travel(ratio: f32, threshold: f32) -> f32 {
 impl Swipe {
     /// The fingers move. `find` tells where a swipe to the right, or else to
     /// the left, leads. Returns whether the list must not scroll.
-    fn feed(&mut self, (dx, dy): (f32, f32), find: impl FnOnce(bool) -> Option<Goal>) -> bool {
+    fn feed(&mut self, (dx, dy): (f32, f32), now: Instant, find: impl FnOnce(bool) -> Option<Goal>) -> bool {
+        self.heard = true;
         if !self.down || self.aside == Some(false) {
             return false;
+        }
+        if self.aside.is_none() {
+            // Until then the list goes with the fingers, and what has
+            // scrolled it is no swipe any more: checkSwipe asks `scrolls`.
+            self.drift += dy.abs();
+            if self.drift > DRIFT {
+                self.aside = Some(false);
+                return false;
+            }
         }
         let Some((goal, way)) = self.goal else {
             if dx != 0. {
@@ -154,6 +225,7 @@ impl Swipe {
             ratio -= self.least;
         }
         let ratio = ratio.max(0.);
+        let sure = self.pace.step(now, self.sum.0 * way / SLOW, ratio);
         let fresh = Shown { goal, ratio, reach: (false, None), end: None };
         let shown = self.shown.get_or_insert(fresh);
         if shown.end.is_some() {
@@ -161,7 +233,7 @@ impl Swipe {
         }
         shown.ratio = ratio;
         match shown.reach.0 {
-            false if ratio >= 1. => shown.reach = (true, Some(Instant::now())),
+            false if sure && enough(ratio) => shown.reach = (true, Some(now)),
             // kResetReachedOn; provideReachOutRatio is only there for a row.
             true if ratio < 0.95 => {
                 shown.reach = (false, (!goal.is_back()).then(Instant::now));
@@ -171,18 +243,37 @@ impl Swipe {
         true
     }
 
+    /// The fingers have rested where they are: nothing runs on.
+    fn rest(&mut self) {
+        let touches = self.touches();
+        let shown = self.shown.as_mut().filter(|shown| touches && shown.end.is_none());
+        if let Some(shown) = shown.filter(|shown| !shown.reach.0 && enough(shown.ratio)) {
+            shown.reach = (true, Some(Instant::now()));
+        }
+    }
+
+    /// Looks whether the fingers have moved since the last look. Returns
+    /// whether the swipe goes on: its end may have been lost.
+    fn look(&mut self) -> bool {
+        self.quiet = if std::mem::take(&mut self.heard) { 0 } else { self.quiet + 1 };
+        if self.quiet == RESTS {
+            self.rest();
+        }
+        self.quiet < LOST
+    }
+
     /// The fingers go, or something else has come between. Returns where the
-    /// swipe leads if it was far enough.
-    fn finish(&mut self) -> Option<Goal> {
+    /// swipe leads if it was far enough and the fingers have ended it.
+    pub fn finish(&mut self, done: bool) -> Option<Goal> {
         let aside = self.aside == Some(true);
-        let done = Self { at: self.at, played: self.played, shown: self.shown, ..Self::default() };
-        *self = done;
+        let (at, played, shown, round) = (self.at, self.played, self.shown, self.round);
+        *self = Self { at, played, shown, round, ..Self::default() };
         // What goes back already is over.
         let shown = self.shown.as_mut().filter(|shown| aside && shown.end.is_none())?;
         // kMaxRatio
-        let ratio = shown.ratio.clamp(0., 1.5);
+        let ratio = shown.held().clamp(0., 1.5);
         shown.end = Some((ratio, Instant::now()));
-        (ratio >= 1.).then_some(shown.goal)
+        (done && shown.reach.0 && enough(ratio)).then_some(shown.goal)
     }
 
     fn touches(&self) -> bool {
@@ -196,13 +287,13 @@ impl Rustgram {
         if self.chat_list.moving.dragging() {
             return None;
         }
-        // Telegram Desktop goes from tab to tab there.
-        let searching = !self.search.read(cx).text().trim().is_empty();
-        if searching || !self.recent_chats().is_empty() {
-            return right.then_some(Goal::LeaveSearch);
-        }
         if self.forums.open.is_some() {
             return right.then_some(Goal::LeaveForum);
+        }
+        // Telegram Desktop goes from tab to tab there and never leaves it.
+        let searching = !self.search.read(cx).text().trim().is_empty();
+        if searching || self.chat_list.focused || !self.recent_chats().is_empty() {
+            return None;
         }
         if !right
             && let Some(chat) = self.row_under(at)
@@ -231,19 +322,20 @@ impl Rustgram {
         match goal {
             Goal::Quick { chat, .. } => {
                 // The row is back in its place first: slideWrapDuration.
-                let (client, wait) = (self.client(), anim::span(anim::SLIDE_WRAP_DURATION));
+                let (client, folder) = (self.client(), self.folder);
+                let wait = anim::span(anim::SLIDE_WRAP_DURATION);
                 cx.spawn_in(window, async move |this, cx| {
                     cx.background_executor().timer(wait).await;
                     let _ = this.update_in(cx, |this, window, cx| {
-                        // Another account has other chats.
-                        if this.client() == client {
+                        // Another account has other chats, and another
+                        // folder other pinned ones.
+                        if this.client() == client && this.folder == folder {
                             this.quick_perform(chat, window, cx);
                         }
                     });
                 })
                 .detach();
             }
-            Goal::LeaveSearch => self.leave_search(window, cx),
             Goal::LeaveArchive if self.folder == ARCHIVE => self.folder = ALL,
             Goal::LeaveForum => self.forums.open = None,
             Goal::Menu => self.drawer = true,
@@ -265,10 +357,12 @@ impl Rustgram {
         cx.notify();
     }
 
-    fn swipe_finish(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The swipe is over. `done` tells that the fingers have ended it over
+    /// the list; whatever else comes between does not do what it leads to.
+    fn swipe_finish(&mut self, done: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.stories_let_go(cx);
         let touches = self.chat_list.swipe.touches();
-        if let Some(goal) = self.chat_list.swipe.finish() {
+        if let Some(goal) = self.chat_list.swipe.finish(done) {
             self.swipe_reached(goal, window, cx);
         }
         if touches {
@@ -279,46 +373,91 @@ impl Rustgram {
     /// Something else happens over the list: interrupt.
     fn swipe_interrupt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.chat_list.swipe.down {
-            self.swipe_finish(window, cx);
+            self.swipe_finish(false, window, cx);
         }
     }
 
-    /// The list, or what stands in its place, is about to be scrolled.
-    /// Returns whether it must not be.
-    fn swipe_scrolls(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    /// Looks from time to time whether the fingers rest, for as long as they
+    /// are down. Each look waits for the one before it, so a window that was
+    /// busy for a while does not take that for a rest.
+    fn swipe_watch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.chat_list.swipe.round += 1;
+        let round = self.chat_list.swipe.round;
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(TICK).await;
+                let goes = this.update_in(cx, |this, window, cx| {
+                    let swipe = &mut this.chat_list.swipe;
+                    if !swipe.down || swipe.round != round {
+                        return false;
+                    }
+                    let before = swipe.shown.map(|shown| shown.reach.0);
+                    let goes = swipe.look();
+                    if swipe.shown.map(|shown| shown.reach.0) != before {
+                        cx.notify();
+                    }
+                    if !goes {
+                        this.swipe_interrupt(window, cx);
+                    }
+                    goes
+                });
+                if !goes.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Something is about to be scrolled, `over` the list or what stands in
+    /// its place, or elsewhere. Returns whether it must not be.
+    fn swipe_scrolls(&mut self, event: &ScrollEvent, over: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let delta = event.delta.pixel_delta(px(crate::ui::LINE));
         let delta = (delta.x.as_f32(), delta.y.as_f32());
         let mut phase = event.touch_phase;
-        if self.chat_list.touchpad {
+        if self.chat_list.touchpad && over {
             phase = self.swipe_played(window, cx);
+        }
+        // The end is heard wherever the pointer is by then.
+        if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+            let done = over && phase == TouchPhase::Ended;
+            self.swipe_finish(done, window, cx);
+            return false;
+        }
+        if !over {
+            return false;
+        }
+        if matches!(event.delta, ScrollDelta::Lines(_)) && !self.chat_list.touchpad {
+            // A wheel has come between.
+            self.swipe_interrupt(window, cx);
+            return false;
         }
         match phase {
             TouchPhase::Started => {
-                self.swipe_finish(window, cx);
+                self.swipe_interrupt(window, cx);
                 let at_top = self.chat_list.scroll.offset().y >= px(-0.5);
                 let swipe = &mut self.chat_list.swipe;
                 (swipe.down, swipe.at_top, swipe.at) = (true, at_top, event.position);
+                self.swipe_watch(window, cx);
             }
-            TouchPhase::Ended | TouchPhase::Cancelled => {
-                self.swipe_finish(window, cx);
-                return false;
-            }
-            TouchPhase::Moved => {}
+            TouchPhase::Moved | TouchPhase::Ended | TouchPhase::Cancelled => {}
         }
-        // A wheel never says that it has started.
+        // It began elsewhere, or is over for us.
         if !self.chat_list.swipe.down {
             return false;
         }
         let at = event.position;
         // `find` needs the whole state, so the swipe is taken out for a moment.
         let mut swipe = std::mem::take(&mut self.chat_list.swipe);
-        let stops = swipe.feed(delta, |right| self.swipe_goal(right, at, cx));
+        let stops = swipe.feed(delta, Instant::now(), |right| self.swipe_goal(right, at, cx));
         let (aside, at_top) = (swipe.aside == Some(true), swipe.at_top);
         self.chat_list.swipe = swipe;
         if stops {
             cx.notify();
         }
-        stops || (!aside && at_top && self.stories_pull(delta.1, cx))
+        // The topics would scroll by what goes aside alone.
+        let sideways = self.forums.open.is_some() && delta.1 == 0.;
+        stops || sideways || (!aside && at_top && self.stories_pull(delta.1, cx))
     }
 
     /// With `--touchpad` the wheel of the example stands for two fingers: they
@@ -331,7 +470,7 @@ impl Rustgram {
             cx.background_executor().timer(REST).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if this.chat_list.swipe.played == Some(now) {
-                    this.swipe_finish(window, cx);
+                    this.swipe_finish(true, window, cx);
                 }
             });
         })
@@ -376,10 +515,11 @@ impl Rustgram {
                 window.on_mouse_event({
                     let view = view.clone();
                     move |event: &ScrollEvent, phase, window, cx| {
-                        if !phase.capture() || !hitbox.should_handle_scroll(window) {
+                        if !phase.capture() {
                             return;
                         }
-                        let stops = view.update(cx, |this, cx| this.swipe_scrolls(event, window, cx));
+                        let over = hitbox.should_handle_scroll(window);
+                        let stops = view.update(cx, |this, cx| this.swipe_scrolls(event, over, window, cx));
                         if stops.unwrap_or(false) {
                             cx.stop_propagation();
                         }
@@ -503,69 +643,161 @@ mod tests {
 
     const ROW: Goal = Goal::Quick { chat: 3, label: Label::Mute };
 
-    fn begun() -> Swipe {
-        Swipe { down: true, ..Swipe::default() }
+    /// A frame of the screen, in which the touchpad says something once
+    const FRAME: Duration = Duration::from_millis(16);
+
+    /// Feeds steps of the fingers to a new swipe that leads to `goal`, one a frame.
+    fn play(goal: Goal, steps: &[(f32, f32)]) -> Swipe {
+        let mut swipe = Swipe { down: true, ..Swipe::default() };
+        let start = Instant::now();
+        for (at, step) in steps.iter().enumerate() {
+            // Frames come a little early or late.
+            let early = Duration::from_millis([0, 3, 1, 4][at % 4]);
+            swipe.feed(*step, start + FRAME * at as u32 + early, |_| Some(goal));
+        }
+        swipe
     }
 
-    /// Feeds steps of the fingers to a swipe that leads to `goal`.
-    fn play(swipe: &mut Swipe, goal: Goal, step: (f32, f32), times: usize) -> bool {
-        (0..times).map(|_| swipe.feed(step, |_| Some(goal))).last().unwrap_or(false)
+    /// `count` steps aside, as fingers do them: they begin slowly.
+    fn drag(step: f32, count: usize) -> Vec<(f32, f32)> {
+        let speed = |at: usize| ((at + 1) as f32 / 8.).min(1.) * (1. + 0.05 * (at % 3) as f32);
+        (0..count).map(|at| (step * speed(at), 0.)).collect()
+    }
+
+    /// The contents run on: a step of `step` that shrinks by 5% a frame
+    fn tail(step: f32) -> Vec<(f32, f32)> {
+        (1..90).map(|at| (step * 0.95f32.powi(at), 0.)).collect()
+    }
+
+    /// Looks as often as the fingers would have rested.
+    fn hold(swipe: &mut Swipe) {
+        swipe.heard = false;
+        (0..RESTS).for_each(|_| assert!(swipe.look()));
     }
 
     #[test]
-    fn a_long_swipe_reaches_its_goal() {
-        let mut swipe = begun();
-        // The first step only finds the goal; 250 of the fingers are 50 of the row.
-        assert!(!play(&mut swipe, ROW, (-10., 0.), 1));
-        assert!(play(&mut swipe, ROW, (-10., 0.), 26));
-        let shown = swipe.shown.unwrap();
-        assert!((shown.ratio - 1.04).abs() < 1e-3 && shown.reach.0);
-        assert_eq!(swipe.finish(), Some(ROW));
+    fn a_slow_drag_that_rests_reaches_its_goal() {
+        let mut swipe = play(ROW, &drag(-6., 60));
+        // Nothing says yet that the fingers are there.
+        assert!(swipe.shown.is_some_and(|shown| shown.ratio > 1. && !shown.reach.0 && shown.ratio() == 1.));
+        hold(&mut swipe);
+        assert!(swipe.shown.unwrap().reach.0);
+        assert_eq!(swipe.finish(true), Some(ROW));
         // It is reached once, and nothing listens until the fingers come again.
-        assert_eq!(swipe.finish(), None);
-        assert!(!swipe.feed((-10., 0.), |_| Some(ROW)));
+        assert_eq!(swipe.finish(true), None);
+        assert!(!swipe.feed((-10., 0.), Instant::now(), |_| Some(ROW)));
     }
 
     #[test]
-    fn a_short_swipe_goes_back() {
-        let mut swipe = begun();
-        play(&mut swipe, ROW, (-10., 0.), 20);
-        assert_eq!(swipe.finish(), None);
-        assert!(swipe.shown.is_some_and(|shown| shown.end.is_some()));
-        // Far enough, and then back below 0.95 of the way
-        let mut swipe = begun();
-        play(&mut swipe, ROW, (-10., 0.), 30);
-        play(&mut swipe, ROW, (10., 0.), 8);
+    fn fingers_that_become_faster_need_no_rest() {
+        let mut steps = drag(-6., 60);
+        steps.extend([(-14., 0.); 8]);
+        steps.extend(tail(-14.));
+        assert_eq!(play(ROW, &steps).finish(true), Some(ROW));
+    }
+
+    #[test]
+    fn a_flick_does_nothing() {
+        // The fingers go 90 of the 250, and the contents run on for 500.
+        for step in [-15., -25., -40.] {
+            let mut steps = drag(step, 7);
+            steps.extend(tail(step));
+            assert!(steps.iter().map(|step| step.0).sum::<f32>() < -250.);
+            let mut swipe = play(ROW, &steps);
+            assert!(swipe.shown.is_some_and(|shown| shown.ratio > 1. && !shown.reach.0), "{step}");
+            assert_eq!(swipe.finish(true), None);
+        }
+        // Nor does a short one lead back, though that needs only 87.
+        let mut steps = drag(12., 6);
+        steps.extend(tail(12.));
+        assert_eq!(play(Goal::Menu, &steps).finish(true), None);
+    }
+
+    #[test]
+    fn an_uneven_screen_makes_no_fingers() {
+        // Every few frames one is lost, and the next step has both.
+        let mut swipe = Swipe { down: true, ..Swipe::default() };
+        let start = Instant::now();
+        let mut steps = drag(-25., 7);
+        steps.extend(tail(-25.));
+        let mut lost = 0.;
+        for (at, (dx, _)) in steps.into_iter().enumerate() {
+            if at % 5 == 4 || (30..42).contains(&at) {
+                lost += dx;
+                continue;
+            }
+            swipe.feed((dx + std::mem::take(&mut lost), 0.), start + FRAME * at as u32, |_| Some(ROW));
+        }
+        assert_eq!((swipe.shown.unwrap().ratio > 1., swipe.finish(true)), (true, None));
+    }
+
+    #[test]
+    fn a_flick_back_takes_it_back() {
+        let mut steps = drag(-8., 60);
+        steps.extend([(-18., 0.); 8]);
+        assert!(play(ROW, &steps).shown.unwrap().reach.0);
+        steps.extend(drag(30., 8));
+        steps.extend(tail(30.));
+        let mut swipe = play(ROW, &steps);
         assert!(!swipe.shown.unwrap().reach.0);
-        assert_eq!(swipe.finish(), None);
+        assert_eq!(swipe.finish(true), None);
+        // A short one goes back by itself.
+        let mut swipe = play(ROW, &drag(-6., 30));
+        hold(&mut swipe);
+        assert_eq!(swipe.finish(true), None);
+        assert!(swipe.shown.is_some_and(|shown| shown.end.is_some()));
+    }
+
+    #[test]
+    fn what_comes_between_does_nothing() {
+        let mut swipe = play(ROW, &drag(-6., 60));
+        hold(&mut swipe);
+        assert_eq!(swipe.finish(false), None);
+        // The end was lost: it is dropped after a while.
+        let mut swipe = play(ROW, &drag(-6., 60));
+        assert_eq!((0..100).take_while(|_| swipe.look()).count(), LOST as usize);
     }
 
     #[test]
     fn scrolling_is_no_swipe() {
-        let mut swipe = begun();
-        assert!(!play(&mut swipe, ROW, (1., -20.), 10));
+        let swipe = play(ROW, &[(1., -20.); 10]);
         assert_eq!((swipe.aside, swipe.shown.is_none()), (Some(false), true));
-        // Going aside later changes nothing, and neither does a place without a goal.
-        assert!(!play(&mut swipe, ROW, (-50., 0.), 10));
-        let mut swipe = begun();
-        assert!(!swipe.feed((-50., 0.), |_| None) && !swipe.feed((-50., 0.), |_| Some(ROW)));
-        assert_eq!(swipe.finish(), None);
+        // Going aside after the list has scrolled changes nothing, neither
+        // where the way aside was found before nor where it was not.
+        for first in [(0., -8.), (-7., -8.)] {
+            let mut steps = vec![first; 5];
+            steps.extend(drag(-10., 60));
+            let swipe = play(ROW, &steps);
+            assert_eq!((swipe.aside, swipe.shown.is_none()), (Some(false), true), "{first:?}");
+        }
+        // Fingers are never quite even.
+        let mut steps = vec![(-1., -2.), (-2., 1.)];
+        steps.extend(drag(-10., 40));
+        assert_eq!(play(ROW, &steps).aside, Some(true));
+        // A place without a goal
+        let mut swipe = Swipe { down: true, ..Swipe::default() };
+        let now = Instant::now();
+        assert!(!swipe.feed((-50., 0.), now, |_| None) && !swipe.feed((-50., 0.), now, |_| Some(ROW)));
+        assert_eq!(swipe.finish(true), None);
         // A wheel never puts fingers down.
-        assert!(!play(&mut Swipe::default(), ROW, (-50., 0.), 10));
+        assert!(!Swipe::default().feed((-50., 0.), now, |_| Some(ROW)));
     }
 
     #[test]
     fn the_way_back_counts_from_the_furthest_point() {
-        let mut swipe = begun();
         // 0.35 of the width: 87.5 of the fingers
-        play(&mut swipe, Goal::LeaveArchive, (10., 0.), 60);
+        let mut steps = drag(10., 60);
+        let mut swipe = play(Goal::LeaveArchive, &steps);
         assert!((swipe.shown.unwrap().ratio - 1.).abs() < 1e-3);
+        hold(&mut swipe);
+        assert_eq!(swipe.finish(true), Some(Goal::LeaveArchive));
         // A third of that back, and it is no longer far enough.
-        play(&mut swipe, Goal::LeaveArchive, (-10., 0.), 3);
+        steps.extend([(-10., 0.); 3]);
+        let mut swipe = play(Goal::LeaveArchive, &steps);
         assert!((swipe.shown.unwrap().ratio - 0.657).abs() < 1e-2);
-        assert_eq!(swipe.finish(), None);
+        hold(&mut swipe);
+        assert_eq!(swipe.finish(true), None);
     }
-
     #[test]
     fn a_row_goes_slower_beyond_the_end() {
         assert_eq!((travel(0.5, 50.), travel(1., 50.)), (25., 50.));

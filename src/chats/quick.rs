@@ -171,6 +171,24 @@ fn fit(widths_at_13: f32, room: f32) -> f32 {
     (5..=13).rev().map(|size| size as f32).find(|size| widths_at_13 * size / 13. <= room).unwrap_or(5.)
 }
 
+/// The strips of a place of this size that lie in a circle around its middle:
+/// left, top, width and height of each
+fn bands(radius: f32, (wide, high): (f32, f32)) -> Vec<(f32, f32, f32, f32)> {
+    const BAND: f32 = 4.;
+    if radius >= (wide / 2.).hypot(high / 2.) - 0.5 {
+        return vec![(0., 0., wide, high)];
+    }
+    let strips = (0..(high / BAND).ceil() as usize).filter_map(|at| {
+        let top = at as f32 * BAND;
+        let tall = BAND.min(high - top);
+        // Its edge that is further from the middle is the narrower one.
+        let far = (top - high / 2.).abs().max((top + tall - high / 2.).abs());
+        let half = (radius * radius - far * far).max(0.).sqrt().min(wide / 2.);
+        (half > 0.).then_some((wide / 2. - half, top, half * 2., tall))
+    });
+    strips.collect()
+}
+
 /// How wide some words are in semiboldFont
 fn width(words: &str, cx: &App) -> f32 {
     let texts = cx.text_system();
@@ -289,8 +307,14 @@ impl Rustgram {
         let radius = far * anim::ease_out_quint(anim::progress(press.start, SHOW));
         let seen = press.released.map_or(1., |at| 1. - anim::progress(at, HIDE));
         let (left, top) = (wide / 2. - radius, height / 2. - radius);
-        let round = || div().absolute().left(px(left)).top(px(top)).size(px(radius * 2.));
-        let drawing = drawing(press.label, (wide, height), false, scale, cx);
+        let round = div().absolute().left(px(left)).top(px(top)).size(px(radius * 2.));
+        // A mask has no round edges: the drawing is cut in strips as wide as
+        // the circle is there, until the circle covers it all.
+        let strips = bands(radius, (wide, height)).into_iter().map(|(left, top, wide_here, high)| {
+            let strip = div().absolute().left(px(left)).top(px(top)).w(px(wide_here)).h(px(high));
+            let drawing = drawing(press.label, (wide, height), false, scale, cx);
+            strip.overflow_hidden().child(drawing.left(px(-left)).top(px(-top)))
+        });
         Some(
             div()
                 .absolute()
@@ -300,10 +324,8 @@ impl Rustgram {
                 .h(px(height))
                 .overflow_hidden()
                 .opacity(seen)
-                .child(round().rounded_full().bg(c(press.label.ground())))
-                // ponytail: cut by the square around the circle and not by
-                // the circle, because a content mask has no round edges.
-                .child(round().overflow_hidden().child(drawing.left(px(-left)).top(px(-top)))),
+                .child(round.rounded_full().bg(c(press.label.ground())))
+                .children(strips),
         )
     }
 
@@ -466,6 +488,19 @@ mod tests {
         forum.forum = true;
         assert_eq!(label(Quick::Read, &forum, false, ALL, true), None);
         assert_eq!(label(Quick::Delete, &forum, false, ALL, false), None);
+    }
+
+    #[test]
+    fn a_drawing_is_cut_by_its_circle() {
+        assert!(bands(0., (80., 62.)).is_empty());
+        let strips = bands(20., (80., 62.));
+        assert_eq!(strips.len(), 10);
+        for (left, top, wide, high) in strips {
+            for (x, y) in [(left, top), (left + wide, top + high)] {
+                assert!((x - 40.).hypot(y - 31.) <= 20.01);
+            }
+        }
+        assert_eq!(bands(60., (80., 62.)), [(0., 0., 80., 62.)]);
     }
 
     #[test]
