@@ -83,8 +83,8 @@ fn group_caps(shortcuts: &Shortcuts, commands: impl IntoIterator<Item = Command>
 
 /// What the window tells. A command without keys has no row.
 /// ponytail: only what works here is listed. Telegram Desktop also tells of
-/// more keys of the list of chats, of the messages, of the field and of the
-/// page of an article; their rows belong here once those keys are there.
+/// more keys of the list of chats, of the messages and of the page of an
+/// article; their rows belong here once those keys are there.
 fn sections(shortcuts: &Shortcuts) -> Vec<Section> {
     use Command::*;
     let keys = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>();
@@ -167,7 +167,9 @@ fn sections(shortcuts: &Shortcuts) -> Vec<Section> {
                 row(keys(&["Ctrl", "↑"]), t("lng_keys_legend_reply_prev")),
                 row(keys(&["Ctrl", "↓"]), t("lng_keys_legend_reply_next")),
                 row(keys(&["Ctrl", "O"]), t("lng_keys_legend_attach")),
+                row(keys(&["Ctrl", "Shift", "V"]), t("lng_keys_legend_paste_plain")),
                 row(of(StashMessage), t("lng_shortcuts_stash_message")),
+                row(of(RecordVoice), t("lng_shortcuts_record_voice_message")),
             ],
             stick: false,
         },

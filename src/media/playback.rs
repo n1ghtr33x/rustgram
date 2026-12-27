@@ -220,7 +220,9 @@ impl Rustgram {
         all.get(at.checked_add_signed(step)?).copied()
     }
 
-    fn play_neighbour(&mut self, track: &Track, step: isize, cx: &mut Context<Self>) {
+    /// Plays the neighbour of a track, if it has one; the commands of the
+    /// keys for it are «Previous track» and «Next track».
+    pub fn play_neighbour(&mut self, track: &Track, step: isize, cx: &mut Context<Self>) {
         if let Some((message, file)) = self.neighbour(track, step) {
             self.press(track.chat, message, file, Action::Play, cx);
         }

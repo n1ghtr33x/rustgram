@@ -1084,12 +1084,12 @@ impl Rustgram {
             // HistoryWidget::setupShortcuts: while the open chat shows the
             // button that records, these keys are its own, and the list of
             // chats does not get them.
-            // ponytail: the keys are taken and nothing is recorded yet. A
-            // recording that needs no holding is begun by `media/record_bar.rs`
-            // alone, which belongs to another task.
             RecordVoice | RecordRound => {
-                let idle = self.editing.is_none() && !self.finder.open;
-                return in_chat && idle && self.can_write() && self.composer.read(cx).text().is_empty();
+                let idle = self.editing.is_none() && !self.finder.open && !self.may_start();
+                if !(in_chat && idle && self.can_write() && self.composer.read(cx).text().is_empty()) {
+                    return false;
+                }
+                self.record_and_lock(command == RecordRound, cx);
             }
             ReadChat => {
                 let Some(id) = cursor else { return false };
@@ -1150,15 +1150,13 @@ impl Rustgram {
     /// The media keys: Instance::setupShortcuts.
     fn run_player(&mut self, command: Command, cx: &mut Context<Self>) -> bool {
         let playing = self.playing.clone();
-        let Some(paused) = playing.borrow().as_ref().map(|player| player.state.paused) else {
-            return false;
-        };
+        let now = playing.borrow().as_ref().map(|player| (player.state.paused, player.track.clone()));
+        let Some((paused, track)) = now else { return false };
         match command {
             Command::MediaStop => self.stop_playing(cx),
             Command::MediaPause if paused => {}
-            // ponytail: the neighbour of a track is known to `media/playback.rs`
-            // alone, which belongs to another task.
-            Command::MediaPrevious | Command::MediaNext => return false,
+            Command::MediaPrevious => self.play_neighbour(&track, -1, cx),
+            Command::MediaNext => self.play_neighbour(&track, 1, cx),
             _ => {
                 if let Some(player) = playing.borrow().as_ref() {
                     player.toggle();
