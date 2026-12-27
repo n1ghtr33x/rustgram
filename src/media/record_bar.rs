@@ -532,7 +532,6 @@ impl Rustgram {
             self.show_recording(chat, Some(circle), cx);
         }
         if changed {
-            eprintln!("notify {}", current.rests());
             cx.notify();
         }
         // Without a button that is held or was locked nobody decides any more.
@@ -996,7 +995,6 @@ impl Rustgram {
     /// is recorded. The bar comes and goes in universalDuration; in between
     /// the composer is not there at all.
     pub fn record_over(&self, field: Div, scale: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        eprintln!("draw {} rests {:?}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis(), self.recordings.current.as_ref().map(|c| c.rests()));
         // Nothing else has the keys: neither a box nor another field.
         let composer = self.composer.focus_handle(cx);
         let free = window.focused(cx).is_none_or(|focus| focus == self.root_focus || focus == composer);

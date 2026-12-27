@@ -86,17 +86,17 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Панель над чатом: название, пуск/пауза, закрыть | media/player/media_player_widget.cpp:40, :122, :310 | media/player_bar.rs:703 | есть | – | – | повседневное |
-| Предыдущий и следующий трек | media/player/media_player_widget.cpp:798, media/player/media_player_instance.cpp:599 | media/player_bar.rs:365, media/player_bar.rs:407, media/playback.rs:228 | есть | у сервера спрашивается по 50 сообщений с каждой стороны от того, что играет, и снова у каждого следующего | – | повседневное |
-| Перемотка по полосе | media/player/media_player_widget.cpp:108, :384 | media/player_bar.rs:911, media/playback.rs:264 | есть | – | – | повседневное |
-| Клик по названию ведёт к сообщению | media/player/media_player_widget.cpp:313 | media/player_bar.rs:883 | есть | – | – | повседневное |
-| Время трека в панели | media/player/media_player_widget.cpp:712 | media/player_bar.rs:745 | есть | как в эталоне: одно число, где играет, а пока не играет, вся длина | – | вид |
-| Скорость голосовых: меню и ползунок 0,5–2,5× | media/player/media_player_dropdown.cpp:45, :179, :221 | media/player_bar.rs:515, media/player_bar.rs:435 | есть | – | – | повседневное |
-| Скорость музыки | media/player/media_player_widget.cpp:69 | media/player_bar.rs:147, media/player_bar.rs:515 | есть | как в эталоне, только у записей от 20 минут | – | редкое |
-| Громкость ползунком | media/player/media_player_volume_controller.cpp:25, media/player/media_player_widget.cpp:199 | media/player_bar.rs:610, media/player_bar.rs:456, media/player_bar.rs:152 | есть | – | – | повседневное |
-| Повтор: один трек, все | media/player/media_player_widget.cpp:145, :616, media/player/media_player_instance.cpp:201 | media/player_bar.rs:365, media/playback.rs:177 | есть | – | – | повседневное |
-| Порядок: обратный, случайный | media/player/media_player_dropdown.cpp:700, media/player/media_player_instance.cpp:209, :666 | media/player_bar.rs:574, media/player_bar.rs:365 | есть | – | – | редкое |
-| Плейлист выпадающим списком | media/player/media_player_panel.cpp:41, media/player/media_player_widget.cpp:557 | media/player_bar.rs:628 | есть | – | – | повседневное |
+| Панель над чатом: название, пуск/пауза, закрыть | media/player/media_player_widget.cpp:40, :122, :310 | media/player_bar.rs:716 | есть | – | – | повседневное |
+| Предыдущий и следующий трек | media/player/media_player_widget.cpp:798, media/player/media_player_instance.cpp:599 | media/player_bar.rs:373, media/player_bar.rs:419, media/playback.rs:228 | есть | у сервера спрашивается по 50 сообщений с каждой стороны от того, что играет, и снова у каждого следующего | – | повседневное |
+| Перемотка по полосе | media/player/media_player_widget.cpp:108, :384 | media/player_bar.rs:924, media/playback.rs:264 | есть | – | – | повседневное |
+| Клик по названию ведёт к сообщению | media/player/media_player_widget.cpp:313 | media/player_bar.rs:896 | есть | – | – | повседневное |
+| Время трека в панели | media/player/media_player_widget.cpp:712 | media/player_bar.rs:758 | есть | как в эталоне: одно число, где играет, а пока не играет, вся длина | – | вид |
+| Скорость голосовых: меню и ползунок 0,5–2,5× | media/player/media_player_dropdown.cpp:45, :179, :221 | media/player_bar.rs:528, media/player_bar.rs:448 | есть | – | – | повседневное |
+| Скорость музыки | media/player/media_player_widget.cpp:69 | media/player_bar.rs:154, media/player_bar.rs:528 | есть | как в эталоне, только у записей от 20 минут | – | редкое |
+| Громкость ползунком | media/player/media_player_volume_controller.cpp:25, media/player/media_player_widget.cpp:199 | media/player_bar.rs:623, media/player_bar.rs:469, media/player_bar.rs:159 | есть | – | – | повседневное |
+| Повтор: один трек, все | media/player/media_player_widget.cpp:145, :616, media/player/media_player_instance.cpp:201 | media/player_bar.rs:373, media/playback.rs:177 | есть | – | – | повседневное |
+| Порядок: обратный, случайный | media/player/media_player_dropdown.cpp:700, media/player/media_player_instance.cpp:209, :666 | media/player_bar.rs:587, media/player_bar.rs:373 | есть | – | – | редкое |
+| Плейлист выпадающим списком | media/player/media_player_panel.cpp:41, media/player/media_player_widget.cpp:557 | media/player_bar.rs:641 | есть | – | – | повседневное |
 | Мультимедийные клавиши клавиатуры | media/player/media_player_instance.cpp:1533 | – | нет | пуск/пауза, следующий, предыдущий | S | повседневное |
 | Музыка в системной панели Windows (SMTC) | media/system_media_controls_manager.cpp:278 | – | нет | название, обложка, кнопки | M | редкое |
 | Учёт прослушивания музыки | media/player/media_player_listen_tracker.cpp:23 | – | невозможно | нет в TDLib 1.8.61: в TDLib нет отчёта о прослушивании (ближайшее openMessageContent, api.tl:11978, без длительности); эталон: messages.reportMusicListen (media/player/media_player_listen_tracker.cpp:79) | – | редкое |
@@ -105,25 +105,25 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Удержание кнопки записывает, отпускание отправляет | history/view/controls/history_view_voice_record_bar.cpp:3120, :3413 | media/record_bar.rs:387, media/record_bar.rs:799, media/record.rs:492 | есть | – | – | повседневное |
-| Клик переключает голосовое и кружок | history/view/controls/history_view_voice_record_button.cpp:65 | media/record_bar.rs:799, media/record_bar.rs:880 | есть | – | – | повседневное |
-| Подсказка «удерживайте кнопку» | history/view/controls/history_view_voice_record_bar.cpp:3379 | media/record_bar.rs:799 | есть | – | – | вид |
-| Отмена записи: отпустить вне поля | history/view/controls/history_view_voice_record_bar.cpp:2444, :2479 | media/record_bar.rs:770, media/record_bar.rs:799 | есть | – | – | вид |
-| Замок: запись без удержания | history/view/controls/history_view_voice_record_bar.cpp:2129, :3097 | media/record_bar.rs:228, media/record_bar.rs:770, media/record_lock.rs:46 | есть | – | – | вид |
-| Пауза и продолжение записи | history/view/controls/history_view_voice_record_bar.cpp:3440, :2811 | media/record_bar.rs:663, media/record.rs:213, media/record.rs:816 | есть | – | – | повседневное |
-| Прослушать записанное перед отправкой | history/view/controls/history_view_voice_record_bar.cpp:782, :1229 | media/record_bar.rs:685, media/record_bar.rs:1211 | есть | – | – | повседневное |
-| Обрезка записи перед отправкой | history/view/controls/history_view_voice_record_bar.cpp:2917, history/view/controls/history_view_voice_record_cut.cpp:15 | media/record_trim.rs:67, media/record_bar.rs:705, media/record.rs:452, media/record.rs:865 | есть | – | – | редкое |
-| Одноразовое голосовое или кружок («прослушать один раз») | history/view/controls/history_view_voice_record_bar.cpp:612, :4023 | media/record_bar.rs:1094, media/record_bar.rs:728, telegram/td/sending.rs:335 | есть | отправка с самоуничтожением на сервере не проверена: пример работает без аккаунта | – | редкое |
-| Подтверждение при отмене закреплённой записи | history/view/controls/history_view_voice_record_bar.cpp:4084 | media/record_bar.rs:605, media/record_bar.rs:631, ui/opening.rs:63, kit/boxes.rs:204 | есть | – | – | редкое |
-| Таймер, мигающая точка, круг по уровню звука | history/view/controls/history_view_voice_record_bar.cpp:3776, :3799, :3082 | media/record_bar.rs:926, media/blobs.rs:182 | есть | – | – | вид |
-| Кружок: предпросмотр с камеры, кольцо времени, предел 60 с | ui/controls/round_video_recorder.cpp:246, history/view/controls/history_view_voice_record_bar.cpp:4120 | media/record_bar.rs:1370, media/record.rs:901, media/record.rs:36 | есть | – | – | повседневное |
-| Кружок: просмотр записанного перед отправкой | history/view/controls/history_view_voice_record_bar.cpp:129 | media/record_bar.rs:1370, media/record_trim.rs:171 | есть | – | – | редкое |
-| Отправить запись без звука или по расписанию | history/view/controls/history_view_voice_record_bar.cpp:3828 | messages/later.rs:115, messages/later.rs:144, media/record_bar.rs:592 | есть | – | – | редкое |
-| Статус «записывает голосовое» для собеседника | history/view/controls/history_view_voice_record_bar.cpp:3859 | media/record_bar.rs:451, telegram/td/sending.rs:324 | есть | – | – | повседневное |
-| Сочетания клавиш для записи | core/shortcuts.cpp:131, :144 | app/keys.rs:67, media/record_bar.rs:408 | есть | – | – | редкое |
+| Удержание кнопки записывает, отпускание отправляет | history/view/controls/history_view_voice_record_bar.cpp:3120, :3413 | media/record_bar.rs:419, media/record_bar.rs:893, media/record.rs:533 | есть | – | – | повседневное |
+| Клик переключает голосовое и кружок | history/view/controls/history_view_voice_record_button.cpp:65 | media/record_bar.rs:893, media/record_bar.rs:974 | есть | – | – | повседневное |
+| Подсказка «удерживайте кнопку» | history/view/controls/history_view_voice_record_bar.cpp:3379 | media/record_bar.rs:893 | есть | – | – | вид |
+| Отмена записи: отпустить вне поля | history/view/controls/history_view_voice_record_bar.cpp:2444, :2479 | media/record_bar.rs:864, media/record_bar.rs:893 | есть | – | – | вид |
+| Замок: запись без удержания | history/view/controls/history_view_voice_record_bar.cpp:2129, :3097 | media/record_bar.rs:231, media/record_bar.rs:864, media/record_lock.rs:46 | есть | – | – | вид |
+| Пауза и продолжение записи | history/view/controls/history_view_voice_record_bar.cpp:3440, :2811 | media/record_bar.rs:757, media/record.rs:250, media/record.rs:875 | есть | – | – | повседневное |
+| Прослушать записанное перед отправкой | history/view/controls/history_view_voice_record_bar.cpp:782, :1229 | media/record_bar.rs:779, media/record_bar.rs:1308 | есть | – | – | повседневное |
+| Обрезка записи перед отправкой | history/view/controls/history_view_voice_record_bar.cpp:2917, history/view/controls/history_view_voice_record_cut.cpp:15 | media/record_trim.rs:67, media/record_bar.rs:799, media/record.rs:492, media/record.rs:924 | есть | – | – | редкое |
+| Одноразовое голосовое или кружок («прослушать один раз») | history/view/controls/history_view_voice_record_bar.cpp:612, :4023 | media/record_bar.rs:1191, media/record_bar.rs:822, telegram/td/sending.rs:335 | есть | отправка с самоуничтожением на сервере не проверена: пример работает без аккаунта | – | редкое |
+| Подтверждение при отмене закреплённой записи | history/view/controls/history_view_voice_record_bar.cpp:4084 | media/record_bar.rs:699, media/record_bar.rs:725, ui/opening.rs:63, kit/boxes.rs:204 | есть | – | – | редкое |
+| Таймер, мигающая точка, круг по уровню звука | history/view/controls/history_view_voice_record_bar.cpp:3776, :3799, :3082 | media/record_bar.rs:1023, media/blobs.rs:182 | есть | – | – | вид |
+| Кружок: предпросмотр с камеры, кольцо времени, предел 60 с | ui/controls/round_video_recorder.cpp:246, history/view/controls/history_view_voice_record_bar.cpp:4120 | media/record_bar.rs:1467, media/record.rs:962, media/record.rs:36 | есть | – | – | повседневное |
+| Кружок: просмотр записанного перед отправкой | history/view/controls/history_view_voice_record_bar.cpp:129 | media/record_bar.rs:1467, media/record_trim.rs:171 | есть | – | – | редкое |
+| Отправить запись без звука или по расписанию | history/view/controls/history_view_voice_record_bar.cpp:3828 | messages/later.rs:115, messages/later.rs:144, media/record_bar.rs:686 | есть | – | – | редкое |
+| Статус «записывает голосовое» для собеседника | history/view/controls/history_view_voice_record_bar.cpp:3859 | media/record_bar.rs:487, telegram/td/sending.rs:324 | есть | – | – | повседневное |
+| Сочетания клавиш для записи | core/shortcuts.cpp:131, :144 | app/keys.rs:67, media/record_bar.rs:440 | есть | – | – | редкое |
 | Текст по мере записи (распознавание на лету) | history/view/controls/history_view_voice_live_text.cpp:236, history/view/controls/history_view_voice_record_bar.cpp:3341 | – | нет | вся функция | L | редкое |
 | Отправить аудиофайл как голосовое | boxes/send_files_box.cpp:1977 | – | нет | галочка в окне отправки и перекодирование | S | редкое |
-| Запись в Opus/Ogg с волной | media/audio/media_audio_capture.cpp:141 | media/record.rs:330, :379 | есть | – | – | повседневное |
+| Запись в Opus/Ogg с волной | media/audio/media_audio_capture.cpp:141 | media/record.rs:369, :416 | есть | – | – | повседневное |
 
 ## Редактор фото и видео перед отправкой
 
