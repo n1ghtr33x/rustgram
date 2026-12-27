@@ -112,8 +112,7 @@ fn tags(written: &Written) -> Vec<Tag> {
 
 fn formatted(text: String, tags: &[Tag]) -> Written {
     let places = offsets(&text);
-    // Telegram Desktop takes no more tags than the text has units either.
-    if tags.len() > MOST.min(places.len() - 1) {
+    if tags.len() > MOST {
         return text.into();
     }
     let place = |units: usize| places.get(units).copied().flatten();
@@ -124,8 +123,10 @@ fn formatted(text: String, tags: &[Tag]) -> Written {
         let room = MOST.saturating_sub(found.len());
         for kind in kinds(names).into_iter().filter(|_| start < end).take(room) {
             // Telegram Desktop cuts a quote where the formatting inside it
-            // changes; the piece before is among the last ones.
-            let before = |entity: &&mut Entity| entity.kind == kind && entity.range.end == start;
+            // changes; the piece before is among the last ones. Two of the
+            // same custom emoji side by side are two all the same.
+            let joins = !matches!(kind, Kind::Custom(_));
+            let before = |entity: &&mut Entity| joins && entity.kind == kind && entity.range.end == start;
             match found.iter_mut().rev().take(16).find(before) {
                 Some(entity) => entity.range.end = end,
                 None => found.push(Entity { range: start..end, kind }),
@@ -135,6 +136,15 @@ fn formatted(text: String, tags: &[Tag]) -> Written {
     let mut entities = Vec::new();
     written::insert(&mut entities, 0, &found);
     Written { text, entities }
+}
+
+/// What the formats of Telegram Desktop say. Its tags lie one after another,
+/// so it takes no more of them than the text has units, and neither does this.
+fn from_desktop(text: String, tags: &[Tag]) -> Written {
+    if tags.len() > units(&text) {
+        return text.into();
+    }
+    formatted(text, tags)
 }
 
 /// The plain text of a copy: a hidden address follows its words in brackets.
@@ -206,8 +216,11 @@ fn desktop_tags_of(written: &Written) -> Vec<Tag> {
             continue;
         }
         let (start, length) = (units(&written.text[..from]), units(&written.text[from..to]));
+        // Two of the same custom emoji side by side stay two tags: one tag
+        // over both would be one emoji there.
+        let joins = !tag.contains("custom-emoji://");
         match tags.last_mut() {
-            Some((before, long, same)) if *before + *long == start && *same == tag => *long += length,
+            Some((before, long, same)) if joins && *before + *long == start && *same == tag => *long += length,
             _ => tags.push((start, length, tag)),
         }
     }
@@ -314,7 +327,7 @@ pub fn read(item: &ClipboardItem) -> Option<Written> {
     }
     let (text, tags) = desktop()?;
     let text = String::from_utf8(text).ok()?;
-    Some(formatted(text.trim_end_matches('\0').to_string(), &desktop_tags(&tags)))
+    Some(from_desktop(text.trim_end_matches('\0').to_string(), &desktop_tags(&tags)))
 }
 
 /// An address in the clipboard, for the box that makes a link.
@@ -358,6 +371,22 @@ mod tests {
         // Plain text has nothing beside it.
         assert_eq!(super::item(&"просто".to_string().into()).metadata(), None);
         assert_eq!(kept("{}"), None);
+        // One sign may have more kinds of formatting than it has units.
+        let both = [Kind::Bold, Kind::Italic].map(|kind| Entity { range: 0..2, kind });
+        let both = Written { text: "я".into(), entities: both.to_vec() };
+        assert_eq!(kept(super::item(&both).metadata().unwrap()).unwrap().entities.len(), 2);
+    }
+
+    #[test]
+    fn the_same_custom_emoji_side_by_side_stay_two() {
+        let text = "😀😀".to_string();
+        let entities = [0..4, 4..8].map(|range| Entity { range, kind: Kind::Custom(7) }).to_vec();
+        let written = Written { text: text.clone(), entities };
+        assert_eq!(kept(item(&written).metadata().unwrap()).unwrap(), written);
+        // Telegram Desktop gets a tag for each, and gives a tag for each.
+        let tags = desktop_tags_of(&written);
+        assert_eq!(tags, [0, 2].map(|start| (start, 2, "custom-emoji://7".to_string())));
+        assert_eq!(from_desktop(text, &tags), written);
     }
 
     /// A tag the way `QDataStream` writes it.
@@ -399,7 +428,7 @@ mod tests {
         assert!(formatted(text.clone(), &wrong).entities.is_empty());
         // More tags than the text has units are not formatting at all.
         let many = vec![(0, 1, "**".to_string()); 20];
-        assert!(formatted(text.clone(), &many).entities.is_empty());
+        assert!(from_desktop(text.clone(), &many).entities.is_empty());
         assert_eq!(formatted(text.clone(), &many[..2]).entities.len(), 1);
         // One name may not stand for kinds without end.
         let long = [(0, 2, "**\\".repeat(MOST * 2))];
