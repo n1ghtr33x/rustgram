@@ -13,7 +13,7 @@ use windows::{
                 CloseClipboard, GetClipboardSequenceNumber, OpenClipboard, RegisterClipboardFormatW,
                 SetClipboardData,
             },
-            Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
+            Memory::{GMEM_MOVEABLE, GMEM_ZEROINIT, GlobalAlloc, GlobalLock, GlobalUnlock},
         },
         UI::WindowsAndMessaging::{
             GWL_EXSTYLE, GetWindowLongPtrW, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
@@ -52,7 +52,9 @@ pub fn copy_with(cx: &App, item: ClipboardItem, beside: Vec<(PCWSTR, Vec<u8>)>) 
         }
         for (name, bytes) in beside {
             let format = RegisterClipboardFormatW(name);
-            let Ok(memory) = GlobalAlloc(GMEM_MOVEABLE, bytes.len()) else { continue };
+            // Windows may give more memory than was asked for, and whoever reads
+            // the format gets all of it: what is not written is zero.
+            let Ok(memory) = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, bytes.len()) else { continue };
             let start = GlobalLock(memory) as *mut u8;
             let mut put = false;
             if format != 0 && !start.is_null() {
