@@ -54,9 +54,7 @@ impl Tip {
     /// drawn again, and whether to wake it when the wait is over.
     fn moved(&mut self, over: bool, to: Point<Pixels>, rest: bool, now: Instant) -> (bool, bool) {
         if !over {
-            let shown = self.at.take().is_some();
-            (self.over, self.gone, self.wake) = (false, false, None);
-            return (shown, false);
+            return (self.left(), false);
         }
         if !std::mem::replace(&mut self.over, true) {
             self.since = now;
@@ -78,6 +76,20 @@ impl Tip {
     }
 }
 
+impl Tip {
+    /// The pointer is over the element no more. Returns whether the tip was there.
+    fn left(&mut self) -> bool {
+        let shown = self.at.take().is_some();
+        (self.over, self.gone, self.wake) = (false, false, None);
+        shown
+    }
+
+    /// Whether the pointer has waited long enough
+    fn due(&self, now: Instant) -> bool {
+        self.over && !self.gone && now.duration_since(self.since) >= DELAY
+    }
+}
+
 /// Lies over its element, watches the pointer there and draws the tip.
 fn watch(text: SharedString, rest: bool) -> impl IntoElement {
     canvas(
@@ -94,8 +106,13 @@ fn watch(text: SharedString, rest: bool) -> impl IntoElement {
             });
             let shown = {
                 let mut tip = tip.borrow_mut();
-                let due = tip.over && !tip.gone && now.duration_since(tip.since) >= DELAY;
-                due.then(|| *tip.at.get_or_insert(window.mouse_position()))
+                // What is scrolled away from under a pointer that rests gets
+                // no move of the pointer, so each frame looks where it is.
+                let seen = bounds.intersect(&window.content_mask().bounds);
+                if tip.over && !seen.contains(&window.mouse_position()) {
+                    tip.left();
+                }
+                tip.due(now).then(|| *tip.at.get_or_insert(window.mouse_position()))
             };
             if let Some(at) = shown {
                 // defaultTooltip
@@ -205,6 +222,11 @@ mod tests {
         tip.at = Some(at(3.));
         assert_eq!(tip.moved(true, at(40.), true, later(4000)), (true, true));
         assert!(!tip.gone && tip.since == later(4000));
+        // The wait is over; what is scrolled away under the pointer has no tip.
+        assert!(!tip.due(later(4900)) && tip.due(later(5000)));
+        tip.at = Some(at(40.));
+        assert!(tip.left() && !tip.left());
+        assert!(!tip.due(later(9000)) && tip.at.is_none());
     }
 
     #[test]

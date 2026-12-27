@@ -286,6 +286,10 @@ impl Element for Unfold {
         window: &mut Window,
         cx: &mut App,
     ) -> (bool, bool) {
+        // The whole body takes the mouse from the first frame, also where it is
+        // not seen yet: PopupMenu::mousePressEvent hands a press to the menu
+        // by its full place while it opens, and Menu::handleMousePress
+        // presses the entry there.
         self.body.prepaint(window, cx);
         // PopupMenu::prepareGeometryFor: the corner that the pointer is at.
         let center = bounds.center();
