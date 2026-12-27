@@ -47,6 +47,13 @@ pub fn first_unread(messages: &[&Message], after: i64) -> Option<i64> {
     messages.iter().find(|m| m.id > after && !m.out).map(|m| m.id)
 }
 
+/// Whether a row begins below the lower edge `bottom` of the list, which shows
+/// the rows from `top` on. Its own upper edge is `place`: the list measures
+/// the rows that are near, so one without a place is far below.
+fn is_below(row: usize, top: usize, place: Option<f32>, bottom: f32) -> bool {
+    row >= top && place.is_none_or(|place| place >= bottom)
+}
+
 /// In made-up chats the last message that is read follows from the count.
 fn read_in_demo(chat: &Chat) -> i64 {
     let incoming = chat.messages.iter().rev().filter(|m| !m.out);
@@ -224,11 +231,10 @@ impl Rustgram {
         let read = read.max(self.bar.read);
         let unread = |row: &Row| matches!(row, Row::Message { message, .. } if message.id > read && !message.out);
         let Some(first) = self.rows.iter().position(unread) else { return false };
-        let spots = self.bar.shown.spots.borrow();
-        match spots.get(&first) {
-            Some(spot) => spot.top() >= self.list.viewport_bounds().bottom(),
-            None => spots.keys().next_back().is_some_and(|last| first > *last),
-        }
+        let top = self.list.logical_scroll_top().item_ix;
+        let known = top < self.rows.len() && self.list.bounds_for_item(top).is_some();
+        let place = self.list.bounds_for_item(first).map(|row| row.top().as_f32());
+        known && is_below(first, top, place, self.list.viewport_bounds().bottom().as_f32())
     }
 
     /// The right button marks all of them as seen.
@@ -354,6 +360,17 @@ mod tests {
         assert_eq!(first_unread(&all, 2), Some(4));
         assert_eq!(first_unread(&all, 0), None);
         assert_eq!(first_unread(&all, 4), None);
+    }
+
+    #[test]
+    fn a_row_below_the_edge_is_told() {
+        // The list shows the rows from the fourth on and ends at 500.
+        assert!(is_below(7, 4, Some(500.), 500.));
+        assert!(!is_below(6, 4, Some(460.), 500.));
+        // It has just come, or is too far to be measured.
+        assert!(is_below(40, 4, None, 500.));
+        // The list does not say where the rows above are.
+        assert!(!is_below(2, 4, None, 500.));
     }
 
     #[test]

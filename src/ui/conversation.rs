@@ -14,7 +14,7 @@ use crate::{
     kit::theme::c,
 };
 use gpui::{
-    AnyElement, Context, Div, FontWeight,
+    AnyElement, App, Context, Div, FontWeight,
     KeyDownEvent, MouseButton, Window, canvas, div, list, px,
 };
 use std::rc::Rc;
@@ -148,9 +148,6 @@ impl Rustgram {
         let has_keyboard = chat.keyboard.is_some();
         let status_fg = if chat.online || busy { c("windowActiveTextFg") } else { c("windowSubTextFg") };
         let rows = self.rows.clone();
-        // The rows that are drawn write their places down anew.
-        self.bar.shown.spots.borrow_mut().clear();
-        self.bar.shown.bodies.borrow_mut().clear();
         let chosen = self.chosen_drawn();
         // SelectionModeResult::progress: the marks of the messages come and
         // go in universalDuration.
@@ -188,17 +185,43 @@ impl Rustgram {
             marked: self.finder.marked(),
             chosen,
         });
-        // The chat on its way to a message: its rows are measured to put the
-        // list where the way has come to.
-        let across = self.list.viewport_bounds().size.width;
-        let room = gpui::size(gpui::AvailableSpace::Definite(across), gpui::AvailableSpace::MinContent);
-        let moving = self.flight_step(&mut |ix| {
-            let mut row = history_row(ix, &rows, &row_cx, &more, width, window);
-            row.layout_as_root(room, window, cx).height.as_f32()
-        });
-        if moving {
-            window.request_animation_frame();
-        }
+        // Before the list lays out its rows: they write their places down
+        // anew, and the chat goes on its way to a message. The rows on that
+        // way are measured here and not above, where they would not have the
+        // font of the window yet.
+        let guide = {
+            let (view, rows, row_cx, more) = (cx.weak_entity(), rows.clone(), row_cx.clone(), more.clone());
+            let prepare = move |bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, cx: &mut App| {
+                let _ = view.update(cx, |this, cx| {
+                    this.bar.shown.spots.borrow_mut().clear();
+                    this.bar.shown.bodies.borrow_mut().clear();
+                    let across = gpui::AvailableSpace::Definite(bounds.size.width);
+                    let room = gpui::size(across, gpui::AvailableSpace::MinContent);
+                    let moved = this.flight_step(bounds.size.height.as_f32(), &mut |ix| {
+                        let mut row = history_row(ix, &rows, &row_cx, &more, width, window);
+                        row.layout_as_root(room, window, cx).height.as_f32()
+                    });
+                    if moved {
+                        this.dates_scrolled(cx);
+                        window.request_animation_frame();
+                    } else {
+                        this.dates_drawn();
+                    }
+                });
+            };
+            canvas(prepare, |_, _, _, _| {}).absolute().inset_0()
+        };
+        // Only when the rows are laid out is it known how far the end is.
+        let away = self.is_away();
+        let settle = {
+            let view = cx.weak_entity();
+            let look = move |_, window: &mut Window, cx: &mut App| {
+                if view.read_with(cx, |this, _| this.is_away()).is_ok_and(|now| now != away) {
+                    window.request_animation_frame();
+                }
+            };
+            canvas(look, |_, _, _, _| {}).absolute().inset_0()
+        };
         let single = is_single(window);
         let editing = self.editing.is_some();
         let has_text = editing || !self.composer.read(cx).text().is_empty();
@@ -433,13 +456,14 @@ impl Rustgram {
                 .child(anim::show(
                 ("chat-in", self.glide.number),
                 anim::USUAL,
-                div().relative().size_full().child({
+                div().relative().size_full().child(guide).child({
                     let spots = self.bar.shown.spots.clone();
                     list(self.list.clone(), move |ix, window, _| {
                         spotted(ix, history_row(ix, &rows, &row_cx, &more, width, window), &spots)
                     })
                     .size_full()
                 })
+                .child(settle)
                 .child(self.chosen_sweeper(covered, cx))
                 .children(self.faces_layer(cx))
                 .child(self.dates_layer(cx)),
@@ -464,7 +488,7 @@ impl Rustgram {
                         })
                     }))
                 })
-                .children(self.corner_buttons(scale, cx).filter(|_| !self.panel.open))
+                .children(self.corner_buttons(away, scale, cx).filter(|_| !self.panel.open))
                 .children(inline)
                 .children(hints)
                 .children(found.map(|found| {

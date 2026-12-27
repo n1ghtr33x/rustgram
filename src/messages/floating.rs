@@ -55,10 +55,13 @@ impl Dates {
     /// The chat was scrolled: HistoryInner::scrollDateCheck on the way up
     /// and scrollDateCheckDownward on the way down. Returns in how many
     /// milliseconds the date is to go, zero for at once.
+    /// Nothing when it stays as it was.
     fn scrolled(&mut self, top: (usize, f32), day: Option<String>) -> Option<u64> {
-        let up = self.top.is_some_and(|before| top < before);
-        let crossed = !up && self.day.is_some() && day.is_some() && self.day != day;
-        (self.top, self.day) = (Some(top), day);
+        let before = self.top;
+        let crossed = self.day.is_some() && day.is_some() && self.day != day;
+        self.drawn(top, day);
+        // The first look only remembers where the chat is.
+        let up = top < before?;
         if up {
             (self.shown, self.crossed) = (true, false);
             Some(HIDE)
@@ -68,6 +71,17 @@ impl Dates {
         } else {
             (!self.crossed).then_some(0)
         }
+    }
+
+    /// The chat is drawn at this place, whatever has brought it there: the
+    /// next scroll begins here, also the very first one.
+    fn drawn(&mut self, top: (usize, f32), day: Option<String>) {
+        (self.top, self.day) = (Some(top), day);
+    }
+
+    /// The rows have got other numbers, so the last place says nothing.
+    pub fn moved(&mut self) {
+        self.top = None;
     }
 }
 
@@ -100,10 +114,9 @@ fn placed(rows: &[Row], spots: &BTreeMap<usize, Bounds<Pixels>>, top: f32) -> Ve
 }
 
 impl Rustgram {
-    /// Takes note of where the chat is scrolled to: on the way up the date at
-    /// the top shows itself for a second, on the way down for three when
-    /// another day comes to the top.
-    pub fn dates_scrolled(&mut self, cx: &mut Context<Self>) {
+    /// Where the chat is scrolled to: the row at its top, how far into it,
+    /// and the day of that row.
+    fn dates_place(&self) -> ((usize, f32), Option<String>) {
         let top = self.list.logical_scroll_top();
         let last = self.rows.len().saturating_sub(1);
         let day = self.rows[..self.rows.len().min(top.item_ix + 1)].iter().rev().find_map(|row| match row {
@@ -111,7 +124,20 @@ impl Rustgram {
             _ => None,
         });
         // At its end the list names the row after the last one.
-        let top = (top.item_ix.min(last + 1), top.offset_in_item.as_f32());
+        ((top.item_ix.min(last + 1), top.offset_in_item.as_f32()), day)
+    }
+
+    /// Remembers where the chat is drawn, for the scroll that comes next.
+    pub fn dates_drawn(&mut self) {
+        let (top, day) = self.dates_place();
+        self.bar.shown.dates.drawn(top, day);
+    }
+
+    /// Takes note of where the chat is scrolled to: on the way up the date at
+    /// the top shows itself for a second, on the way down for three when
+    /// another day comes to the top.
+    pub fn dates_scrolled(&mut self, cx: &mut Context<Self>) {
+        let (top, day) = self.dates_place();
         let dates = &mut self.bar.shown.dates;
         let was = dates.shown;
         match dates.scrolled(top, day) {
@@ -263,8 +289,11 @@ mod tests {
         let mut dates = Dates::default();
         let day = |name: &str| Some(name.to_string());
         // The first look only remembers where the chat is.
-        assert_eq!(dates.scrolled((9, 0.), day("b")), Some(0));
+        assert_eq!(dates.scrolled((9, 0.), day("b")), None);
         assert!(!dates.shown);
+        // A chat that has only been drawn shows it with the very first scroll.
+        dates = Dates::default();
+        dates.drawn((9, 0.), day("b"));
         assert_eq!(dates.scrolled((8, 20.), day("b")), Some(HIDE));
         assert!(dates.shown);
         // Down again: it goes at once.
@@ -273,5 +302,12 @@ mod tests {
         assert_eq!(dates.scrolled((3, 0.), day("a")), Some(HIDE));
         assert_eq!(dates.scrolled((8, 0.), day("b")), Some(HIDE_CROSSED));
         assert_eq!(dates.scrolled((8, 30.), day("b")), None);
+        // Older messages have come: the numbers from before say nothing, and
+        // the date that is there stays.
+        assert_eq!(dates.scrolled((2, 0.), day("a")), Some(HIDE));
+        dates.moved();
+        assert_eq!(dates.scrolled((31, 0.), day("a")), None);
+        assert!(dates.shown);
+        assert_eq!(dates.scrolled((30, 0.), day("a")), Some(HIDE));
     }
 }

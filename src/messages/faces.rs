@@ -70,18 +70,18 @@ impl Rustgram {
                     .borrow()
                     .iter()
                     .map(|(ix, spot)| {
-                        let (above, joined, face) = match &rows[*ix] {
-                            Row::Message { message, first, last, .. } => {
+                        let (above, joined, face) = match rows.get(*ix) {
+                            Some(Row::Message { message, first, last, .. }) => {
                                 (if *first { 6. } else { 0. }, !last, !message.out && message.service.is_none())
                             }
-                            Row::Day(_) | Row::Unread => (0., false, false),
+                            _ => (0., false, false),
                         };
                         Seen { row: *ix, top: spot.top().as_f32(), bottom: spot.bottom().as_f32(), above, joined, face }
                     })
                     .collect();
                 let mut photos = Vec::new();
                 for (ix, top) in placed(&seen, bounds.bottom().as_f32()) {
-                    let Row::Message { message, face, .. } = &rows[ix] else { continue };
+                    let Some(Row::Message { message, face, .. }) = rows.get(ix) else { continue };
                     let photo = avatar(message.sender_id, &message.sender, face.as_ref(), SIDE)
                         .id(("face", message.id as u64))
                         .cursor_pointer()

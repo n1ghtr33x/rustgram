@@ -37,8 +37,9 @@ pub struct Shown {
     flight: Cell<Option<Flight>>,
     /// What an answer quotes of the message that the chat is going to
     quote: Option<(i64, String)>,
-    /// The quoted part of the message that is marked
-    pub part: Option<(i64, Range<usize>)>,
+    /// What is quoted of the message that is marked. The words and not their
+    /// place: the message may be edited while it is marked.
+    pub part: Option<(i64, String)>,
     /// Whether the message that the chat is going to is newer than what is seen
     newer: bool,
     /// The messages whose answers were followed: the button that leads down
@@ -165,7 +166,7 @@ pub fn marked(start: Instant, part: bool) -> (f32, f32) {
 
 /// The part of a text that an answer quotes, unless it is the whole text.
 /// A quote comes in one line.
-fn quoted_part(text: &str, quote: &str) -> Option<Range<usize>> {
+pub fn quoted_part(text: &str, quote: &str) -> Option<Range<usize>> {
     let line = text.replace('\n', " ");
     let start = line.find(quote).filter(|_| !quote.is_empty() && quote.len() < line.trim().len())?;
     Some(start..start + quote.len())
@@ -302,6 +303,7 @@ impl Rustgram {
         }
         let top = self.list.logical_scroll_top();
         self.list.splice(range.clone(), count);
+        self.bar.shown.dates.moved();
         // Days move when older messages come, so hold on to a message.
         let day = matches!(old.get(top.item_ix), Some(Row::Day(_) | Row::Unread));
         if !day && !range.contains(&top.item_ix) {
@@ -318,6 +320,8 @@ impl Rustgram {
 
     /// Asks for more when an edge of what is loaded is near.
     pub fn on_scroll(&mut self, visible_end: usize, cx: &mut Context<Self>) {
+        // Before older messages come and change the numbers of the rows.
+        self.dates_scrolled(cx);
         if self.list.logical_scroll_top().item_ix < NEAR {
             self.load_older(cx);
         }
@@ -327,7 +331,6 @@ impl Rustgram {
         // Whoever scrolls takes the chat off its way to a message.
         self.bar.shown.flight.set(None);
         self.check_returns();
-        self.dates_scrolled(cx);
         self.read_soon(cx);
     }
 
@@ -699,9 +702,8 @@ impl Rustgram {
         let Some(Row::Message { message, .. }) = row.map(|row| &self.rows[row]) else { return false };
         let (to, now) = (message.id, Instant::now());
         let quote = self.bar.shown.quote.take().filter(|(of, _)| *of == id);
-        let part = quote.and_then(|(_, quote)| quoted_part(&message.text, &quote));
         let shown = &mut self.bar.shown;
-        shown.part = part.map(|part| (to, part));
+        shown.part = quote.map(|(_, quote)| (to, quote));
         let side = if shown.newer { 1. } else { -1. };
         shown.flight.set(Some(Flight { to, from: None, side, start: now }));
         self.flash = Some((to, now));
@@ -709,19 +711,20 @@ impl Rustgram {
     }
 
     /// Moves the chat a step along its way to a message; `height` measures a
-    /// row. The list is put where the way has come to, so that the rows
-    /// scroll by as HistoryWidget::animatedScrollToY lets them: over one
-    /// height of the list at most, in slideDuration, along anim::sineInOut.
-    /// Returns whether the way goes on.
-    pub fn flight_step(&self, height: &mut dyn FnMut(usize) -> f32) -> bool {
+    /// row and `view` is the height of the list. The rows have to be measured
+    /// where the list draws them, with the font that they have there. The
+    /// list is put where the way has come to, so that the rows scroll by as
+    /// HistoryWidget::animatedScrollToY lets them: over one height of the
+    /// list at most, in slideDuration, along anim::sineInOut.
+    /// Returns whether it was on its way.
+    pub fn flight_step(&self, view: f32, height: &mut dyn FnMut(usize) -> f32) -> bool {
         let Some(mut flight) = self.bar.shown.flight.take() else { return false };
         let reaches = |row: &Row| matches!(row, Row::Message { message, .. } if message.id == flight.to);
         let Some(to) = self.rows.iter().position(reaches) else { return false };
-        let view = self.list.viewport_bounds().size.height.as_f32();
         if view <= 0. {
-            // Nothing has been drawn yet, so there is nowhere to come from.
-            self.list.scroll_to_reveal_item(to);
-            return false;
+            // There is no room to come from anywhere.
+            self.list.scroll_to(ListOffset { item_ix: to, offset_in_item: px(0.) });
+            return true;
         }
         let count = self.rows.len();
         let mut known = HashMap::new();
@@ -745,12 +748,12 @@ impl Rustgram {
         } else if at_end {
             // Past its last row the list stays with the newest messages.
             self.list.scroll_to(ListOffset { item_ix: count, offset_in_item: px(0.) });
-            return false;
+            return true;
         }
         let left = if moving { from * (1. - anim::sine_in_out(passed)) } else { 0. };
         let (item_ix, into) = start_for(to, rest + left, count, &mut height);
         self.list.scroll_to(ListOffset { item_ix, offset_in_item: px(into) });
-        moving
+        true
     }
 
     /// CornerButtons::downClick: back to the message whose answer was
@@ -827,7 +830,8 @@ impl Rustgram {
     /// CornerButtons::updatePositions puts them: the one that leads down
     /// comes up from under the edge, those to mentions and reactions come in
     /// from the side above it, each in historyToDownDuration and evenly.
-    pub fn corner_buttons(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// `away` tells whether the first of them is wanted.
+    pub fn corner_buttons(&self, away: bool, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let chat = self.selected.and_then(|id| self.chat(id))?;
         let unread = if self.thread.is_none() { chat.unread } else { 0 };
         let down = round_button("to-end", "history_down_arrow", scale)
@@ -837,7 +841,7 @@ impl Rustgram {
                 this.go_down(event.modifiers().control, cx)
             }));
         let [(mentions, mention), (reactions, reaction)] = self.thing_buttons(scale, cx);
-        let wanted = [self.is_away(), mentions, reactions].map(f32::from);
+        let wanted = [away, mentions, reactions].map(f32::from);
         let id = ("corner-buttons", chat.id as u64);
         let corner = div().absolute().inset_0();
         let buttons = anim::follow(id, wanted, TO_DOWN_DURATION, corner, move |el, [down_in, mention_in, reaction_in]| {
@@ -936,6 +940,9 @@ mod tests {
         assert_eq!(quoted_part("one two", "one two"), None);
         assert_eq!(quoted_part("one two", "four"), None);
         assert_eq!(quoted_part("one two", ""), None);
+        // The message is edited while it is marked: the part moves or goes.
+        assert_eq!(quoted_part("ещё one two", "two"), Some(11..14));
+        assert_eq!(quoted_part("да", "two"), None);
     }
 
     fn plan(old: &str, new: &str) -> (std::ops::Range<usize>, usize) {

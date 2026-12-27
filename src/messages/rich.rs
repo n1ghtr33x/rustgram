@@ -418,6 +418,10 @@ impl Laid {
         let (from, to) = (from - self.range.start, to - self.range.start);
         let (area, line) = (self.layout.bounds(), self.layout.line_height());
         let text = self.layout.text();
+        // A part that was found in what the text was before an edit
+        if !text.is_char_boundary(from) || !text.is_char_boundary(to) {
+            return Vec::new();
+        }
         let (Some(mut first), Some(last)) =
             (self.layout.position_for_index(from), self.layout.position_for_index(to))
         else {

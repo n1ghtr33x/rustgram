@@ -711,7 +711,22 @@ pub fn comments_label(count: i32) -> String {
 }
 
 /// A poll below its message. The time goes into its last line.
-pub fn poll_view(message: &Message, poll: &Poll, accent: Hsla, dim: Hsla, context: &RowContext) -> Div {
+/// `(out, selected)` tells whose message it is and whether it is chosen.
+pub fn poll_view(
+    message: &Message,
+    poll: &Poll,
+    (out, selected): (bool, bool),
+    accent: Hsla,
+    dim: Hsla,
+    context: &RowContext,
+) -> Div {
+    // msgFileBg, and historyPollChoiceRight with historyPollChosen upon it
+    let (filling, sign) = match (out, selected) {
+        (true, false) => ("msgFileOutBg", "historyFileOutIconFg"),
+        (true, true) => ("msgFileOutBgSelected", "historyFileOutIconFgSelected"),
+        (false, false) => ("msgFileInBg", "historyFileInIconFg"),
+        (false, true) => ("msgFileInBgSelected", "historyFileInIconFgSelected"),
+    };
     let (chat, id, scale) = (context.chat, message.id, context.scale);
     let results = poll.shows_results();
     let picks = context.picks.get(&(chat, id));
@@ -728,7 +743,13 @@ pub fn poll_view(message: &Message, poll: &Poll, accent: Hsla, dim: Hsla, contex
         // Only quizzes know right from wrong.
         let right = poll.quiz.filter(|_| results).filter(|right| *right >= 0);
         let wrong = option.chosen && right.is_some_and(|right| right != i as i32);
-        let color = if wrong { c("attentionButtonFg") } else { accent };
+        // Poll::Options::paintFilling: Incorrect, Correct and Default
+        let correct = option.chosen && right == Some(i as i32) && !out;
+        let (color, sign) = match (wrong, correct) {
+            (true, _) => (c("boxTextFgError"), c("activeButtonFg")),
+            (_, true) => (c("boxTextFgGood"), c("activeButtonFg")),
+            _ => (c(filling), c(sign)),
+        };
         let mark = match (results, right == Some(i as i32), option.chosen) {
             (true, true, _) => Some("poll_choice_right"),
             (true, false, true) if wrong => Some("poll_choice_wrong"),
@@ -757,7 +778,7 @@ pub fn poll_view(message: &Message, poll: &Poll, accent: Hsla, dim: Hsla, contex
                         .items_center()
                         .justify_center()
                         .when(picked, |el| {
-                            el.child(icon("poll_select_check", c("historyFileInIconFg"), scale))
+                            el.child(icon("poll_select_check", sign, scale))
                         }),
                 )
             })
@@ -795,7 +816,7 @@ pub fn poll_view(message: &Message, poll: &Poll, accent: Hsla, dim: Hsla, contex
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(icon(name, c("historyFileInIconFg"), scale))
+                    .child(icon(name, sign, scale))
             }))
             .child(emoji::text(&option.text))
             .on_click(move |_, _, cx| {

@@ -22,8 +22,8 @@ use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc};
 /// What a row is told beside its `RowContext`, which `ui/mod.rs` owns.
 #[derive(Default)]
 pub struct RowMore {
-    /// The quoted part of the message that is marked
-    pub part: Option<(i64, Range<usize>)>,
+    /// What is quoted of the message that is marked
+    pub part: Option<(i64, String)>,
     /// How far the choosing of messages has come in, from 0 to 1
     pub choosing: f32,
     /// Where the rows write down the places of their bubbles
@@ -226,7 +226,8 @@ pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut
 
     // msgMargin.top or msgMarginTopAttached above it, msgMargin.bottom below
     let margins = (if first { 6. } else { 0. }, 2.);
-    let part = more.part.as_ref().filter(|(id, _)| *id == message.id).map(|(_, part)| part.clone());
+    let part = more.part.as_ref().filter(|(id, _)| *id == message.id);
+    let part = part.and_then(|(_, quote)| crate::messages::history::quoted_part(&message.text, quote));
     let flash = mark(message.id, part.is_some(), margins, context, window);
     // The part shows once the mark begins to draw itself together on it.
     let quoted = part.filter(|_| flash.as_ref().is_some_and(|(_, folded)| *folded > 0.));
@@ -540,7 +541,8 @@ pub fn bubble(
         .rounded_tl(px(radii[0]))
         .rounded_tr(px(radii[1]))
         .rounded_br(px(radii[2]))
-        .rounded_bl(px(radii[3]));
+        .rounded_bl(px(radii[3]))
+        .shadow(vec![gpui::BoxShadow::new(px(0.), px(SHADOW), shade(out, chosen))]);
     let headless =
         name.is_none() && message.reply.is_none() && origin.is_none() && via.is_none();
     let width = text_width + 22.;
@@ -630,7 +632,7 @@ pub fn bubble(
                 .when(!captioned, |el| el.child(plate(time.clone()))),
         );
         if !captioned {
-            return (bubble.children(bar).child(shadow(out, chosen, radii, false)), width, false);
+            return (bubble.children(bar), width, false);
         }
     }
     if let Some(card) = &message.card {
@@ -638,7 +640,7 @@ pub fn bubble(
         bubble = bubble.child(row.when(!message.text.is_empty(), |el| el.mb(px(6.))));
     }
     if let Some(poll) = &message.poll {
-        bubble = bubble.child(interact::poll_view(message, poll, accent, date_fg, context));
+        bubble = bubble.child(interact::poll_view(message, poll, (out, chosen), accent, date_fg, context));
     }
     if let Some(tasks) = &message.tasks {
         bubble = bubble.child(crate::messages::tasks::view(message, tasks, accent, date_fg, context));
@@ -755,31 +757,33 @@ pub fn bubble(
     if last {
         let tail = if out { "bubble_tail_flipped" } else { "bubble_tail" };
         let tail = icon(tail, bg, scale).absolute().bottom_0();
-        bubble = bubble.child(if out { tail.right(px(-TAIL)) } else { tail.left(px(-TAIL)) });
+        // PaintBubbleGeneric: the shadow goes on under the tail.
+        let under = div().absolute().bottom(px(-SHADOW)).w(px(TAIL)).h(px(SHADOW)).bg(shade(out, chosen));
+        bubble = match out {
+            true => bubble.child(tail.right(px(-TAIL))).child(under.right(px(-TAIL))),
+            false => bubble.child(tail.left(px(-TAIL))).child(under.left(px(-TAIL))),
+        };
     }
-    (bubble.child(shadow(out, chosen, radii, last)), width, true)
+    (bubble, width, true)
 }
 
 /// The width of the picture of a tail
 const TAIL: f32 = 6.;
 
-/// msgShadow: the line of two pixels under a bubble. PaintBubbleGeneric lays
-/// it from the rounding of one lower corner to that of the other, and under
-/// the tail. `radii` go clockwise from the top left.
-fn shadow(out: bool, chosen: bool, radii: [f32; 4], tailed: bool) -> Div {
-    let tail = |there: bool| if tailed && there { TAIL } else { 0. };
-    div()
-        .absolute()
-        .left(px(radii[3] - tail(!out)))
-        .right(px(radii[2] - tail(out)))
-        .bottom(px(-2.))
-        .h(px(2.))
-        .bg(c(match (out, chosen) {
-            (true, false) => "msgOutShadow",
-            (true, true) => "msgOutShadowSelected",
-            (false, false) => "msgInShadow",
-            (false, true) => "msgInShadowSelected",
-        }))
+/// msgShadow: how far the shadow of a bubble shows below it. It is the bubble
+/// itself, that much lower: Images::PrepareCorners lays the same under the
+/// rounded corners, and PaintBubbleGeneric a line between them.
+// ponytail: GPUI lays it under the whole bubble, so a palette whose bubbles
+// let the wallpaper through gets them darker by it; those of ours have no shadow.
+const SHADOW: f32 = 2.;
+
+fn shade(out: bool, chosen: bool) -> Hsla {
+    c(match (out, chosen) {
+        (true, false) => "msgOutShadow",
+        (true, true) => "msgOutShadowSelected",
+        (false, false) => "msgInShadow",
+        (false, true) => "msgInShadowSelected",
+    })
 }
 
 #[cfg(test)]

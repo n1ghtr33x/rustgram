@@ -721,6 +721,7 @@ impl Rustgram {
     /// Recomputes the rows of the open chat after its messages changed.
     pub fn rebuild(&mut self) {
         self.update_rows();
+        self.bar.shown.dates.moved();
         self.list.reset(self.rows.len());
     }
 

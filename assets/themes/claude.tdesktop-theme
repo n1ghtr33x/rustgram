@@ -246,6 +246,10 @@ msgSelectOverlay: #d977574c;
 historyToDownBgRipple: #55544f;
 // Chosen messages
 msgOutBgSelected: #d9775766;
+msgFileInBgSelected: #ffffff;
+msgFileOutBgSelected: #ffffff;
+historyFileInIconFgSelected: #774f41;
+historyFileOutIconFgSelected: #633b2e;
 msgInShadowSelected: #00000000;
 msgOutShadowSelected: #00000000;
 historyLinkInFgSelected: #f0b8a4;
