@@ -36,6 +36,13 @@ pub fn copy(cx: &App, item: ClipboardItem) {
     }
 }
 
+/// A number that grows with everything that is put into the clipboard. What
+/// was asked to be copied a while ago must not replace what was copied since.
+pub fn clipboard_number() -> u32 {
+    // SAFETY: a plain call that only reads a counter.
+    unsafe { GetClipboardSequenceNumber() }
+}
+
 /// Copies an item and, beside it, what other programs read in formats of
 /// their own, by the names of those formats.
 pub fn copy_with(cx: &App, item: ClipboardItem, beside: Vec<(PCWSTR, Vec<u8>)>) {
