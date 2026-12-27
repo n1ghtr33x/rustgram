@@ -107,9 +107,10 @@ Chats open at the first unread message, and only what is on the screen is marked
 
 Who has read a message (`src/messages/seen.rs`) is at the end of its menu. The calendar for going to a day (`src/messages/dates.rs`) opens from a date in a chat or from the search in it.
 
-Pinned chats can be dragged into another order (`src/chats/order.rs`). Both searches can be narrowed down by kind, chats, time or author (`src/search/filters.rs`).
+Pinned chats can be dragged into another order (`src/chats/moving.rs`). The middle button on a chat, or a swipe over it with two fingers, does a quick action that is chosen in the chat settings (`src/chats/quick.rs`, `src/chats/swipe.rs`). Both searches can be narrowed down by kind, chats, time or author (`src/search/filters.rs`).
 
 `--strangers` shows what is offered with unknown people and new sign-ins (`src/people/strangers.rs`), and `--password` the page where the password is asked for (with `--demo`).
+`--many` adds a thousand chats to the list, and with `--touchpad` the wheel stands for two fingers on a touchpad, so that swipes over the list can be tried without one (with `--demo`).
 
 What happens in a chat is told in the middle of it (`src/telegram/events.rs`), and links show what is behind them (`src/messages/previews.rs`).
 
