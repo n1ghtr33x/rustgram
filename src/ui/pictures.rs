@@ -218,7 +218,7 @@ pub fn unwrapped(
 ) -> Div {
     let time = message.stamp();
     let time_width = measure(&time, 200., FontWeight::NORMAL, window).0;
-    let (bg, fg) = (c("msgServiceBg"), c("msgServiceFg"));
+    let (bg, fg) = (crate::kit::backdrop::service_bg(), c("msgServiceFg"));
     let plate = time_plate(time, time_width, sent, bg, fg, row.scale).bottom_0();
     // Next to an incoming sticker, but over an outgoing one.
     let plate = plate.right(px(if sent.is_some() { 0. } else { -time_width }));

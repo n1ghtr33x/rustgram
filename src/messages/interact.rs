@@ -539,7 +539,7 @@ pub fn inline_keyboard(message: &Message, width: f32, context: &RowContext) -> D
                 .justify_center()
                 .cursor_pointer()
                 .bg(match button.look {
-                    ButtonLook::Usual => c("msgServiceBg"),
+                    ButtonLook::Usual => crate::kit::backdrop::service_bg(),
                     ButtonLook::Primary => c("botKbInlinePrimaryBg"),
                     ButtonLook::Danger => c("botKbInlineDangerBg"),
                     ButtonLook::Success => c("botKbInlineSuccessBg"),
@@ -615,7 +615,7 @@ pub fn chips(
         let (kind, view) = (reaction.kind.clone(), context.view.clone());
         let (bg, fg) = match (reaction.chosen, plain) {
             (true, _) => (c("msgFileInBg"), c("historyFileInIconFg")),
-            (false, true) => (c("msgServiceBg"), c("msgServiceFg")),
+            (false, true) => (crate::kit::backdrop::service_bg(), c("msgServiceFg")),
             (false, false) => (accent.opacity(0.15), accent),
         };
         let symbol = match &reaction.kind {

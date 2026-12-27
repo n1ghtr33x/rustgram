@@ -539,7 +539,7 @@ impl Rustgram {
             }
             Update::ServiceNotification(u) => self.on_service(u, cx),
             Update::EmojiChatThemes(u) => self.on_looks(u.chat_themes),
-            Update::ChatTheme(u) => self.on_chat_look(u.chat_id, u.theme.as_ref()),
+            Update::ChatTheme(u) => self.on_chat_look(u.chat_id, u.theme.as_ref(), cx),
             Update::ChatBackground(u) => self.on_wall(u.chat_id, u.background.as_ref(), cx),
             Update::FreezeState(u) => self.on_freeze(u, cx),
             Update::TermsOfService(u) => self.on_terms(u, cx),
@@ -629,7 +629,7 @@ impl Rustgram {
         if self.chat(raw.id).is_none() {
             self.chats.push(chat);
         }
-        self.on_chat_look(raw.id, theme.as_ref());
+        self.on_chat_look(raw.id, theme.as_ref(), cx);
         self.on_wall(raw.id, wall.as_ref(), cx);
         self.want_photo(raw.id, raw.photo, cx);
     }

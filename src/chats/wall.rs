@@ -6,6 +6,7 @@ use crate::{
     kit::backdrop::{self, Lines, Paper, Picture},
     kit::boxes::Dialog,
     kit::emoji,
+    kit::lang::t,
     kit::theme::c,
     ui::{Files, Rustgram},
 };
@@ -35,6 +36,9 @@ pub struct Wall {
     pub dim: i32,
     /// The wallpaper of this theme is meant
     theme: String,
+    /// It is made for the night, and it is one of those that everybody has
+    pub night: bool,
+    pub offered: bool,
 }
 
 /// One of the themes that Telegram offers
@@ -122,6 +126,8 @@ impl Wall {
             ready: [document.and_then(|document| here(&document.document)), thumb.and_then(|thumb| here(&thumb.file))],
             dim,
             theme,
+            night: background.is_dark,
+            offered: background.is_default,
         }
     }
 
@@ -137,8 +143,8 @@ impl Wall {
         self.ready[at].clone().or_else(|| files.get(&file).cloned())
     }
 
-    /// What to draw. A pattern that is not downloaded yet leaves its colours;
-    /// a picture leaves nothing.
+    /// What to draw. A pattern that is not downloaded yet leaves its colours,
+    /// or black if only its lines have them; a picture leaves nothing.
     pub fn paper(&self, files: &Files, dark: bool, small: bool) -> Option<Paper> {
         let mut paper = self.paper.clone();
         if paper.id == backdrop::USUAL && paper.pattern.is_some() {
@@ -146,7 +152,7 @@ impl Wall {
         } else if self.file != 0 {
             paper.picture = self.path(files, small).map(Picture::File);
         }
-        if paper.picture.is_none() {
+        if paper.picture.is_none() && paper.pattern.is_some_and(|strong| strong >= 0) {
             paper.pattern = None;
         }
         paper.dim = if dark && paper.pattern.is_none() { self.dim } else { 0 };
@@ -212,7 +218,7 @@ impl Rustgram {
         self.looks.extend(themes.into_iter().map(read));
     }
 
-    pub fn on_chat_look(&mut self, chat: i64, theme: Option<&ChatTheme>) {
+    pub fn on_chat_look(&mut self, chat: i64, theme: Option<&ChatTheme>, cx: &mut Context<Self>) {
         let name = match theme {
             Some(ChatTheme::Emoji(theme)) => theme.name.clone(),
             Some(ChatTheme::Gift(theme)) => {
@@ -226,6 +232,10 @@ impl Rustgram {
         };
         if let Some(chat) = self.chat_mut(chat) {
             chat.look = name;
+        }
+        // The pattern of a theme that an open chat has got just now
+        if self.selected == Some(chat) {
+            self.want_wall(chat, cx);
         }
     }
 
@@ -319,7 +329,7 @@ impl Rustgram {
             let theme = (!name.is_empty())
                 .then_some(InputChatTheme::Emoji(types::InputChatThemeEmoji { name }));
             let request = functions::set_chat_theme(chat, theme, client);
-            self.attempt("Не удалось изменить тему", cx, request);
+            self.attempt(t("own_chat_theme_failed"), cx, request);
         } else if let Some(chat) = self.chat_mut(chat) {
             chat.look = name;
         }
@@ -329,7 +339,7 @@ impl Rustgram {
     fn drop_wall(&mut self, chat: i64, cx: &mut Context<Self>) {
         if let Some(client) = self.client() {
             let request = functions::delete_chat_background(chat, false, client);
-            self.attempt("Не удалось убрать обои", cx, request);
+            self.attempt(t("own_chat_wallpaper_stays"), cx, request);
         } else if let Some(chat) = self.chat_mut(chat) {
             chat.wall = None;
         }
@@ -364,7 +374,7 @@ impl Rustgram {
             now.is_empty(),
             backdrop::layer("look-none", 0, usual.as_ref(), 0, false, Lines::Tall(480)),
             c("msgOutBg"),
-            div().text_size(px(12.)).child("Обычная").into_any_element(),
+            div().text_size(px(12.)).line_height(px(14.)).text_center().child(t("lng_chat_theme_none")).into_any_element(),
         )
         .on_click(cx.listener(move |this, _, _, cx| this.set_look(id, String::new(), cx)));
         let mut tiles = div()
@@ -404,11 +414,11 @@ impl Rustgram {
                     .mt(px(14.))
                     .flex()
                     .gap(px(20.))
-                    .child(link("wall-pick", "Выбрать обои").on_click(
+                    .child(link("wall-pick", if has_wall { t("lng_chat_theme_change_wallpaper") } else { t("lng_chat_theme_wallpaper") }).on_click(
                         cx.listener(move |this, _, window, cx| this.wallpapers_ask(Some(id), window, cx)),
                     ))
                     .when(has_wall, |el| {
-                        el.child(link("wall-drop", "Убрать обои").on_click(
+                        el.child(link("wall-drop", t("lng_settings_bg_remove")).on_click(
                             cx.listener(move |this, _, _, cx| this.drop_wall(id, cx)),
                         ))
                     }),
@@ -417,7 +427,7 @@ impl Rustgram {
                 div()
                     .mt(px(10.))
                     .text_color(c("windowSubTextFg"))
-                    .child("Тему увидит и собеседник, а обои – только вы."),
+                    .child(t("own_chat_theme_about")),
             )
     }
 }
@@ -456,9 +466,13 @@ mod tests {
         let whole = Paper { picture: Some(Picture::Usual), ..wall.paper.clone() };
         assert_eq!(kind(&whole), pattern);
         let files = Files::default();
-        // Without its file a pattern is only its colours.
+        // Without its file black waits for the lines that have the colours,
+        // and a pattern that lies on the colours leaves them alone.
         let waiting = Wall { file: 5, ..wall.clone() };
-        assert_eq!(waiting.paper(&files, true, false).unwrap().pattern, None);
+        let dark = waiting.paper(&files, true, false).unwrap();
+        assert_eq!((dark.pattern, dark.picture), (Some(-40), None));
+        let light = Wall { paper: Paper { pattern: Some(40), ..waiting.paper.clone() }, ..waiting };
+        assert_eq!(light.paper(&files, false, false).unwrap().pattern, None);
         let two = BackgroundFill::Gradient(types::BackgroundFillGradient {
             top_color: 0x112233,
             bottom_color: 0x445566,

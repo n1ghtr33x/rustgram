@@ -19,3 +19,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_file_saved" = "File saved";
 "own_file_save_failed" = "The file could not be saved";
 "own_vanishing_not_saved" = "Disappearing photos and videos cannot be saved";
+"own_chat_theme_failed" = "Could not change the theme";
+"own_chat_wallpaper_stays" = "Could not remove the wallpaper";
+"own_chat_theme_about" = "The theme is seen by both of you, the wallpaper only by you.";

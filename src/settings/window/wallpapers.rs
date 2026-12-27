@@ -32,8 +32,9 @@ use tdlib_rs::{
 const SIDE: u32 = 2560;
 /// boxWideWidth: the box, and the square where a wallpaper is tried on
 const WIDE: f32 = 364.;
-/// What stands in the gallery for the look that a theme has by itself
-const OWN_OF_THEME: i64 = -1;
+/// kLegacy3DefaultBackground and kLegacy2DefaultBackground: what Telegram
+/// Desktop began with in earlier years
+const EARLIER: [i64; 2] = [5_778_236_420_632_084_488, 5_947_530_738_516_623_361];
 
 /// The box of wallpapers: the gallery of Telegram, one wallpaper tried on, or
 /// the question whether to take one out of the gallery
@@ -56,16 +57,15 @@ struct Tried {
     /// A picture of the user, made ready for Telegram, which does not have it yet
     own: Option<PathBuf>,
     blurred: bool,
-    /// Percent of black at night, over the wallpaper of one chat
+    /// Percent of black at night, over the wallpaper of one chat, and whether
+    /// the slider of that is held
     dim: i32,
+    sliding: bool,
 }
 
 impl Tried {
     /// What is seen of it: colours at once, a picture once it is downloaded
     fn paper(&self, files: &crate::ui::Files) -> Option<Paper> {
-        if self.wall.paper.id == OWN_OF_THEME {
-            return None;
-        }
         let own = self.own.clone().map(|path| Paper { picture: Some(Picture::File(path)), ..Paper::default() });
         // The small picture stands in until the whole one is downloaded. The
         // slider shows the black itself, so that the picture is made once.
@@ -101,15 +101,31 @@ impl Tried {
 fn demo_walls() -> Vec<Wall> {
     let colors = |id, colors: &[u32], angle| Wall::made_up(Paper { id, colors: colors.into(), angle, ..Paper::default() }, 0);
     let night = Paper { id: 2, colors: vec![0xfec496, 0xdd6cb9, 0x962fbf, 0x4f5bd5], pattern: Some(-40), ..Paper::usual() };
+    let for_night = |mut wall: Wall| {
+        wall.night = true;
+        wall
+    };
     vec![
         Wall::made_up(Paper::usual(), 0),
-        Wall::made_up(night, 0),
+        for_night(Wall::made_up(night, 0)),
         colors(3, &[0x7fa381, 0xfff5c5, 0x336f55, 0xfbe37d], 0),
-        colors(4, &[0x2c5e8a, 0x151a36], 45),
+        for_night(colors(4, &[0x2c5e8a, 0x151a36], 45)),
         // DEMO_FILES: the photo
         Wall::made_up(Paper { id: 5, ..Paper::default() }, 1),
         colors(6, &[0x5a7fa6], 0),
     ]
+}
+
+/// BackgroundBox::Inner::sortPapers: the one that is on, those for this time
+/// of day, the usual one, those that the user has added, what Telegram
+/// Desktop began with in earlier years, and the rest as Telegram tells them.
+fn sorted(mut list: Vec<Wall>, now: i64, dark: bool) -> Vec<Wall> {
+    list.sort_by_key(|wall| {
+        let id = wall.paper.id;
+        let first = (id == now, wall.night == dark, id == backdrop::USUAL, !wall.offered, id == EARLIER[0], id == EARLIER[1]);
+        std::cmp::Reverse(first)
+    });
+    list
 }
 
 /// Stores a smaller copy of a picture of the user and tells where.
@@ -149,9 +165,10 @@ impl Rustgram {
         match chat {
             Some(chat) => own(chat).unwrap_or(0),
             None => {
+                // What a theme has by itself is in the gallery only for the classic one.
                 let chosen = self.layout.backdrop[self.layout.themes.dark as usize].as_ref();
                 let usual = self.layout.themes.theme() == crate::kit::theme::Theme::Classic;
-                chosen.map_or(if usual { backdrop::USUAL } else { OWN_OF_THEME }, |paper| paper.id)
+                chosen.map_or(if usual { backdrop::USUAL } else { 0 }, |paper| paper.id)
             }
         }
     }
@@ -180,27 +197,13 @@ impl Rustgram {
         .detach();
     }
 
-    /// The one that is on comes first, as BackgroundBox::Inner::sortPapers has it.
+    /// What the gallery shows, anew after every choice: BackgroundBox::Inner::updatePapers.
     fn wallpapers_loaded(&mut self, mut list: Vec<Wall>, cx: &mut Context<Self>) {
         let Some(chat) = self.wallpapers().map(|papers| papers.chat) else { return };
         // A pattern without colours cannot be drawn; a chat cannot have the usual one.
         list.retain(|wall| wall.paper.pattern.is_none() || !wall.paper.colors.is_empty());
         list.retain(|wall| chat.is_none() || wall.paper.id != backdrop::USUAL);
-        let now = self.wallpaper_now(chat);
-        if chat.is_none() && now != OWN_OF_THEME {
-            // The way back to what the theme has, which Telegram Desktop needs
-            // no tile for: there the theme is chosen anew.
-            let usual = self.layout.themes.theme() == crate::kit::theme::Theme::Classic;
-            if !usual {
-                list.insert(0, Wall::made_up(Paper { id: OWN_OF_THEME, ..Paper::default() }, 0));
-            } else if !list.iter().any(|wall| wall.paper.id == backdrop::USUAL) {
-                list.insert(0, Wall::made_up(Paper::usual(), 0));
-            }
-        }
-        if let Some(at) = list.iter().position(|wall| wall.paper.id == now) {
-            let on = list.remove(at);
-            list.insert(0, on);
-        }
+        let list = sorted(list, self.wallpaper_now(chat), self.layout.themes.dark);
         let small: Vec<i32> = list.iter().map(|wall| if wall.thumb != 0 { wall.thumb } else { wall.file }).collect();
         self.want_files(&small, cx);
         if let Some(papers) = self.wallpapers() {
@@ -214,7 +217,7 @@ impl Rustgram {
         self.want_files(&[wall.file], cx);
         let (blurred, dim) = (wall.paper.blurred, wall.dim);
         if let Some(papers) = self.wallpapers() {
-            papers.tried = Some(Tried { wall, own: None, blurred, dim });
+            papers.tried = Some(Tried { wall, own: None, blurred, dim, sliding: false });
         }
         cx.notify();
     }
@@ -223,7 +226,7 @@ impl Rustgram {
     pub fn wallpaper_pick(&mut self, chat: Option<i64>, window: &mut Window, cx: &mut Context<Self>) {
         let listed = self.wallpapers().is_some();
         let show = move |this: &mut Self, own: PathBuf, window: &mut Window, cx: &mut Context<Self>| {
-            let tried = Tried { wall: Wall::default(), own: Some(own), blurred: false, dim: 0 };
+            let tried = Tried { wall: Wall::default(), own: Some(own), blurred: false, dim: 0, sliding: false };
             let list = this.wallpapers().and_then(|papers| papers.list.take());
             let papers = Wallpapers { chat, list, tried: Some(tried), listed, removing: None };
             this.ask(Dialog::Wallpaper(papers), window, cx);
@@ -292,46 +295,30 @@ impl Rustgram {
             Some(chat) => self.wallpaper_to_chat(chat, &tried, cx),
             None => self.wallpaper_to_all(&tried, cx),
         }
-        match self.wallpapers() {
-            // The gallery stays, and its mark moves to what was taken.
-            Some(papers) if listed => {
+        if listed {
+            // The gallery stays, in the order that the new choice gives it.
+            let list = self.wallpapers().and_then(|papers| {
                 papers.tried = None;
-                let now = tried.wall.paper.id;
-                if let Some(list) = &mut papers.list
-                    && let Some(at) = list.iter().position(|wall| wall.paper.id == now && now != 0)
-                {
-                    let on = list.remove(at);
-                    list.insert(0, on);
-                }
-            }
-            _ => self.dialog = None,
-        }
-        if self.dialog.is_none() {
+                papers.list.take()
+            });
+            self.wallpapers_loaded(list.unwrap_or_default(), cx);
+        } else {
+            self.dialog = None;
             self.close_dialog(window, cx);
         }
         cx.notify();
     }
 
     /// Local::writeBackground and what Telegram is told: the wallpaper of all
-    /// chats for this time of day. Its file is copied to the settings.
+    /// chats for this time of day. Its file is copied to the settings first,
+    /// so that Telegram hears of nothing that is not kept here.
     fn wallpaper_to_all(&mut self, tried: &Tried, cx: &mut Context<Self>) {
         let dark = self.layout.themes.dark;
         let folder = self.layout.folder();
-        let mut paper = tried.paper(&self.files);
-        let picture = paper.as_ref().and_then(|paper| paper.kept().cloned());
-        if let Some(client) = self.client() {
-            let kind = paper.as_ref().map(wall::kind);
-            let input = tried.input(paper.as_ref());
-            let request = async move {
-                match kind {
-                    Some(kind) => functions::set_default_background(input, Some(kind), dark, client).await.map(drop),
-                    None => functions::delete_default_background(dark, client).await,
-                }
-            };
-            self.attempt(t("own_wallpaper_failed"), cx, request);
-        }
-        // A file of Telegram is copied; a picture of the user is there already.
-        if let (Some(paper), Some(from)) = (&mut paper, picture) {
+        let Some(mut paper) = tried.paper(&self.files) else { return };
+        let (kind, input) = (wall::kind(&paper), tried.input(Some(&paper)));
+        // A picture of the user is there already.
+        if let Some(from) = paper.kept().cloned() {
             let name = match from.strip_prefix(&folder) {
                 Ok(name) => Ok(name.to_path_buf()),
                 Err(_) => {
@@ -347,15 +334,40 @@ impl Rustgram {
                 }
             }
         }
+        if let Some(client) = self.client() {
+            let request = async move {
+                functions::set_default_background(input, Some(kind), dark, client).await.map(drop)
+            };
+            self.attempt(t("own_wallpaper_failed"), cx, request);
+        }
         // The usual pattern is what the classic theme has by itself.
         let classic = self.layout.themes.theme() == crate::kit::theme::Theme::Classic;
-        let paper = paper.filter(|paper| !(classic && paper.id == backdrop::USUAL));
-        let old = self.layout.backdrop[dark as usize].take();
-        let other = self.layout.backdrop[!dark as usize].as_ref().and_then(|paper| paper.kept());
-        if let Some(name) = old.as_ref().and_then(|old| old.kept()).filter(|name| Some(*name) != other) {
-            let _ = fs::remove_file(folder.join(name));
+        self.wallpaper_put(dark, Some(paper).filter(|paper| !(classic && paper.id == backdrop::USUAL)), cx);
+    }
+
+    /// Writes down the wallpaper of all chats for the day or for the night. The
+    /// file of the one before goes, unless the other time of day has it too.
+    fn wallpaper_put(&mut self, night: bool, paper: Option<Paper>, cx: &mut Context<Self>) {
+        let old = self.layout.backdrop[night as usize].take();
+        let named = |paper: &Option<Paper>| paper.as_ref().and_then(|paper| paper.kept().cloned());
+        let stays = [named(&self.layout.backdrop[!night as usize]), named(&paper)];
+        if let Some(name) = named(&old).filter(|name| !stays.contains(&Some(name.clone()))) {
+            let _ = fs::remove_file(self.layout.folder().join(name));
         }
-        self.change_layout(|layout| layout.backdrop[dark as usize] = paper, cx);
+        self.change_layout(|layout| layout.backdrop[night as usize] = paper, cx);
+    }
+
+    /// ApplyDefaultWithPath and ToggleNightMode with a theme: a theme that is
+    /// chosen brings its own wallpaper for its time of day, which is the
+    /// usual pattern for the classic one and one colour for the others.
+    pub fn wallpaper_of_theme(&mut self, night: bool, cx: &mut Context<Self>) {
+        if self.layout.backdrop[night as usize].is_none() {
+            return;
+        }
+        if let Some(client) = self.client() {
+            self.attempt(t("own_wallpaper_failed"), cx, functions::delete_default_background(night, client));
+        }
+        self.wallpaper_put(night, None, cx);
     }
 
     /// The wallpaper of one chat, which only the user sees there.
@@ -490,7 +502,7 @@ impl Rustgram {
         // backgroundSize, backgroundPadding, overviewCheck and overviewCheckSkip
         let tile = |at: usize, wall: &Wall| {
             let id = wall.paper.id;
-            let paper = wall.paper(&self.files, dark, true).filter(|_| id != OWN_OF_THEME);
+            let paper = wall.paper(&self.files, dark, true);
             let place = SharedString::from(format!("wallpaper-{id}"));
             let group = SharedString::from(format!("wallpaper-group-{at}"));
             let check = div()
@@ -668,33 +680,47 @@ impl Rustgram {
             )
     }
 
+    /// The slider of the dimming follows the pointer to `x` while it is held.
+    fn wallpaper_slide(&mut self, x: Pixels, track: Bounds<Pixels>, held: bool, cx: &mut Context<Self>) {
+        let tried = self.wallpapers().and_then(|papers| papers.tried.as_mut());
+        let Some(tried) = tried.filter(|tried| tried.sliding) else { return };
+        // The button may have been released outside of the window.
+        tried.sliding = held;
+        if held && track.size.width > px(0.) {
+            tried.dim = (((x - track.left()) / track.size.width).clamp(0., 1.) * 100.).round() as i32;
+        }
+        cx.notify();
+    }
+
     /// The dimming of a wallpaper for the night: a subsection title and a
     /// defaultContinuousSlider with localStorageLimitMargin
     fn wallpaper_slider(&self, dim: i32, cx: &mut Context<Self>) -> Div {
         let bounds: Rc<Cell<Bounds<Pixels>>> = Rc::default();
         let part = dim.clamp(0, 100) as f32 / 100.;
-        let set = {
-            let bounds = bounds.clone();
-            move |this: &mut Self, at: Pixels, cx: &mut Context<Self>| {
-                let bounds = bounds.get();
-                if bounds.size.width <= px(0.) {
-                    return;
-                }
-                let part = ((at - bounds.left()) / bounds.size.width).clamp(0., 1.);
-                if let Some(tried) = this.wallpapers().and_then(|papers| papers.tried.as_mut()) {
-                    tried.dim = (part * 100.).round() as i32;
-                }
-                cx.notify();
-            }
-        };
-        let drag = set.clone();
+        let view = cx.weak_entity();
+        // The pointer is followed wherever it goes while the button is held,
+        // as a slider of Telegram Desktop takes the mouse.
+        let follow = canvas(
+            {
+                let bounds = bounds.clone();
+                move |area, _, _| bounds.set(area)
+            },
+            move |area, _, window, _| {
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase.capture() {
+                        let held = event.pressed_button == Some(MouseButton::Left);
+                        let _ = view.update(cx, |this, cx| this.wallpaper_slide(event.position.x, area, held, cx));
+                    }
+                });
+            },
+        );
         let line = |color| div().absolute().top(px(3.)).h(px(3.)).rounded(px(1.5)).bg(c(color));
         let track = div()
             .id("wallpaper-dim")
             .relative()
             .h(px(9.))
             .cursor_pointer()
-            .child(canvas(move |area, _, _| bounds.set(area), |_, _, _, _| {}).absolute().size_full())
+            .child(follow.absolute().size_full())
             .child(line("mediaPlayerInactiveFg").left_0().right_0())
             .child(line("mediaPlayerActiveFg").left_0().w(gpui::relative(part)))
             .child(
@@ -702,12 +728,10 @@ impl Rustgram {
             )
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
                 cx.stop_propagation();
-                set(this, event.position.x, cx);
-            }))
-            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-                if event.pressed_button == Some(MouseButton::Left) {
-                    drag(this, event.position.x, cx);
+                if let Some(tried) = this.wallpapers().and_then(|papers| papers.tried.as_mut()) {
+                    tried.sliding = true;
                 }
+                this.wallpaper_slide(event.position.x, bounds.get(), true, cx);
             }));
         div()
             .flex_none()
@@ -730,13 +754,54 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_gallery_begins_with_what_is_on() {
+        let wall = |id, night, offered| {
+            let mut wall = Wall::made_up(Paper { id, ..Paper::default() }, 0);
+            (wall.night, wall.offered) = (night, offered);
+            wall
+        };
+        let told = vec![
+            wall(EARLIER[1], false, true),
+            wall(1, true, true),
+            wall(2, false, true),
+            wall(backdrop::USUAL, false, true),
+            wall(3, false, false),
+            wall(4, true, false),
+            wall(5, false, true),
+        ];
+        let order = |now, dark| sorted(told.clone(), now, dark).iter().map(|wall| wall.paper.id).collect::<Vec<i64>>();
+        // By day: the usual one, the user's own, an earlier one, the others as
+        // Telegram tells them, and then those of the night
+        assert_eq!(order(0, false), [backdrop::USUAL, 3, EARLIER[1], 2, 5, 4, 1]);
+        assert_eq!(order(5, false)[..3], [5, backdrop::USUAL, 3]);
+        assert_eq!(order(5, true), [5, 4, 1, backdrop::USUAL, 3, EARLIER[1], 2]);
+    }
+
+    #[test]
+    fn a_picture_of_the_user_is_kept_as_a_copy() {
+        let dir = std::env::temp_dir().join(format!("rustgram-wallpaper-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("wide.png");
+        image::RgbImage::from_pixel(5120, 100, image::Rgb([9, 9, 9])).save(&source).unwrap();
+        let kept = keep(source.clone(), dir.join("kept")).unwrap();
+        // Beside the settings, under a name that they take, and no larger than a wallpaper is
+        let name = kept.strip_prefix(dir.join("kept")).unwrap().to_str().unwrap();
+        assert!(Paper::parse(&format!("picture:{name}")).is_some());
+        assert_eq!(image::image_dimensions(&kept).unwrap(), (2560, 50));
+        assert!(source.exists());
+        fs::write(dir.join("a.png"), b"text").unwrap();
+        assert!(keep(dir.join("a.png"), dir.clone()).is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_wallpaper_is_tried_on() {
         let files = crate::ui::Files::default();
         let walls = demo_walls();
         // Every kind is there: a pattern by day and one for the night, colours and a picture.
         assert!(walls[0].paper.pattern == Some(50) && walls[1].paper.pattern.is_some_and(|strong| strong < 0));
         assert!(walls.iter().any(|wall| wall.file != 0) && walls.iter().any(|wall| wall.paper.colors.len() == 1));
-        let tried = |wall: &Wall| Tried { wall: wall.clone(), own: None, blurred: true, dim: 40 };
+        let tried = |wall: &Wall| Tried { wall: wall.clone(), own: None, blurred: true, dim: 40, sliding: false };
         // Colours are whole at once; a picture waits for its file and is the only thing to blur or dim.
         let pattern = tried(&walls[0]);
         assert!(pattern.whole(&files) && !pattern.dims(Some(1)));
@@ -750,7 +815,5 @@ mod tests {
         let paper = own.paper(&files).unwrap();
         assert!(own.whole(&files) && paper.blurred && paper.dim == 0);
         assert!(matches!(own.input(Some(&paper)), Some(InputBackground::Local(_))));
-        let none = tried(&Wall::made_up(Paper { id: OWN_OF_THEME, ..Paper::default() }, 0));
-        assert!(none.whole(&files) && none.paper(&files).is_none());
     }
 }

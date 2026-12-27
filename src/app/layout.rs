@@ -115,6 +115,11 @@ impl Layout {
     pub fn load() -> Self {
         let text = fs::read_to_string(Self::path()).unwrap_or_default();
         let mut layout = Self { kept: true, ..Self::parse(&text) };
+        // Copies of wallpapers that the settings no longer name. A file that
+        // could not be read names none, and then none is removed.
+        if !text.trim().is_empty() {
+            crate::kit::backdrop::tidy(&layout.folder(), &layout.backdrop);
+        }
         layout.themes.follow_system();
         layout.share_microphone();
         layout.apply();
@@ -195,8 +200,7 @@ impl Layout {
                 ("passcode_after", value) => layout.lock_after = value.parse().ok(),
                 // Before there was one for the day and one for the night
                 ("chat_background", value) => {
-                    let old = crate::kit::backdrop::Paper::parse(value);
-                    layout.backdrop = [old.clone(), old];
+                    layout.backdrop = [false, true].map(|night| crate::kit::backdrop::Paper::old(value, night));
                 }
                 ("wallpaper_day", value) => {
                     layout.backdrop[0] = crate::kit::backdrop::Paper::parse(value);
@@ -553,6 +557,8 @@ mod tests {
         // The one background of older versions was for the day and for the night.
         let old = Layout::parse("chat_background = background-17.jpg").backdrop;
         assert!(old[0].is_some() && old[0] == old[1]);
+        let [day, night] = Layout::parse("chat_background = 2").backdrop;
+        assert!(day.is_some() && night.is_some() && day != night);
         assert_eq!(Layout::parse("text_size = 900"), Layout::default());
         assert_eq!(Layout::parse("window = 1 2 3"), Layout::default());
         // Minimized

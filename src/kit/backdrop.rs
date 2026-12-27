@@ -4,20 +4,25 @@
 //! one for the night.
 
 use crate::{app::layout::Layout, kit::theme::c, media::attach};
-use anyhow::{Context as _, Result, bail};
+use anyhow::{Context as _, Result, anyhow, bail};
+use futures::channel::oneshot;
 use gpui::{
     App, DevicePixels, Div, Hsla, ObjectFit, RenderImage, SharedString, SvgRenderer, SvgSize,
     Window, canvas, div, img, prelude::*, rgb, size,
 };
-use image::{GrayImage, Luma, Rgb, Rgb32FImage, RgbImage, Rgba, RgbaImage, imageops};
+use image::{
+    GrayImage, ImageBuffer, ImageReader, Luma, Rgb, Rgb32FImage, RgbImage, Rgba, RgbaImage, imageops,
+};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     fs,
-    io::Read as _,
-    path::PathBuf,
-    sync::{Arc, Mutex},
-    time::Instant,
+    io::{Cursor, Read as _},
+    panic::{AssertUnwindSafe, catch_unwind},
+    path::{Path, PathBuf},
+    sync::{Arc, LazyLock, Mutex, mpsc},
+    thread,
+    time::{Duration, Instant},
 };
 
 /// kDefaultBackground: the pattern that Telegram Desktop starts with
@@ -34,12 +39,30 @@ const LONGEST: u32 = 2960;
 const PATTERN_WIDTH: i32 = 1440;
 /// kMaxGzipFileSize
 const UNPACKED: u64 = 5 * 1024 * 1024;
-/// How much is kept of what was made, in bytes
+/// kReadBytesLimit and kReadMaxArea: what is read of a picture at all
+const HEAVIEST: u64 = 64 * 1024 * 1024;
+const LARGEST: u64 = 12_032 * 9_024;
+/// kMaxSvgElements and kMaxSvgNesting, and how many shapes that are drawn
+/// apart from the rest may lie in each other: the rasterizer takes a picture
+/// as large as the pattern for each of them.
+const ELEMENTS: usize = 100_000;
+const NESTING: usize = 100;
+const LAYERS: usize = 8;
+/// What a pattern is made of. The usual one has only `svg` and `path`.
+const SHAPES: [&str; 10] = ["g", "path", "rect", "circle", "ellipse", "line", "polygon", "polyline", "title", "desc"];
+/// The stack of the thread that draws patterns
+const STACK: usize = 8 * 1024 * 1024;
+/// How much is kept of what was made and of the files that were read, in bytes
 const KEPT: usize = 48 * 1024 * 1024;
+const READ: usize = 64 * 1024 * 1024;
+/// kCacheBackgroundFastTimeout: a place has to keep its size for so long
+/// before a wallpaper is made anew for it
+const WAIT: Duration = Duration::from_millis(200);
 const PREFIX: &str = "background-";
 const PATTERN: &[u8] = include_bytes!("../../assets/wallpapers/pattern.tgv");
 
-/// The gradients this program had before the wallpapers of Telegram: `chat_background = 1` to `5`
+/// The gradients this program had before the wallpapers of Telegram: `chat_background = 1` to `5`.
+/// They were made for the night.
 const OLD: [(u32, u32); 5] = [
     (0x4a2f26, 0x1f1b1a),
     (0x24402f, 0x161d1a),
@@ -99,15 +122,26 @@ impl Paper {
         }
     }
 
-    /// A line of `layout.txt`, also as older versions wrote it.
-    pub fn parse(text: &str) -> Option<Self> {
-        if let Ok(n) = text.parse::<usize>() {
-            let (from, to) = *OLD.get(n.checked_sub(1)?)?;
-            return Some(Self { colors: vec![from, to], angle: 45, ..Self::default() });
-        }
+    /// `chat_background` of the versions before the wallpapers of Telegram: a
+    /// picture of the user, or one of five gradients from the upper left
+    /// corner, which the day showed as light as they are dark.
+    pub fn old(text: &str, night: bool) -> Option<Self> {
         if let Some(picture) = file(text) {
             return Some(Self { picture: Some(picture), ..Self::default() });
         }
+        let (from, to) = *OLD.get(text.parse::<usize>().ok()?.checked_sub(1)?)?;
+        let seen = |value: u32| {
+            let color = Hsla::from(rgb(value));
+            let color = if night { color } else { Hsla { l: 1. - color.l * 1.4, ..color } };
+            let seen = gpui::Rgba::from(color);
+            let [r, g, b] = [seen.r, seen.g, seen.b].map(|part| (part * 255.).round() as u8);
+            u32::from_be_bytes([0, r, g, b])
+        };
+        Some(Self { colors: vec![seen(from), seen(to)], angle: 315, ..Self::default() })
+    }
+
+    /// A line of `layout.txt`
+    pub fn parse(text: &str) -> Option<Self> {
         let mut paper = Self::default();
         for word in text.split_whitespace() {
             let (name, value) = word.split_once(':').unwrap_or((word, ""));
@@ -174,12 +208,18 @@ impl Paper {
         self.pattern.is_some_and(|intensity| intensity > 0) && value as f32 / 255. <= 0.3
     }
 
+    /// Only the lines of the pattern have the colours, on black. Without the
+    /// pattern there is black alone: waitingForNegativePattern.
+    fn dark_lines(&self) -> bool {
+        self.pattern.is_some_and(|intensity| intensity < 0)
+    }
+
     /// What is seen before the picture is there
     fn flat(&self) -> Hsla {
-        match (self.pattern, mean(&self.colors)) {
-            (Some(intensity), _) if intensity < 0 => gpui::black(),
-            (_, Some([r, g, b])) => rgb(u32::from_be_bytes([0, r, g, b])).into(),
-            (_, None) => c("chatBg"),
+        match mean(&self.colors) {
+            _ if self.dark_lines() => gpui::black(),
+            Some([r, g, b]) => rgb(u32::from_be_bytes([0, r, g, b])).into(),
+            None => c("chatBg"),
         }
     }
 }
@@ -405,6 +445,7 @@ fn pictured(photo: &RgbImage, (w, h): (u32, u32), paper: &Paper) -> RgbaImage {
 }
 
 /// What a file of a wallpaper holds: how opaque a pattern is, or a picture
+#[derive(Debug)]
 enum Loaded {
     Mask(GrayImage),
     Photo(RgbImage),
@@ -416,22 +457,157 @@ type Read = (Picture, bool, bool, Arc<Loaded>);
 /// The last files that were read
 static LOADED: Mutex<Vec<Read>> = Mutex::new(Vec::new());
 
-/// A pattern may only draw. SanitizeSvg of Telegram Desktop is far more
-/// careful; this refuses everything that could reach for another file.
-fn only_draws(svg: &str) -> bool {
-    const DRAWING: [&str; 16] = [
-        "svg", "g", "path", "rect", "circle", "ellipse", "line", "polygon", "polyline", "defs",
-        "title", "desc", "clipPath", "linearGradient", "radialGradient", "stop",
-    ];
-    let named = |tag: &str| {
-        let name: String = tag.chars().take_while(|ch| ch.is_alphanumeric() || *ch == ':').collect();
-        tag.starts_with(['/', '?', '!']) || DRAWING.contains(&name.as_str())
-    };
-    !svg.contains("href") && svg.split('<').skip(1).all(named)
+fn loaded(picture: &Picture, pattern: bool, blurred: bool) -> Option<Arc<Loaded>> {
+    let same = |(other, a, b, _): &&Read| (other, *a, *b) == (picture, pattern, blurred);
+    LOADED.lock().unwrap().iter().find(same).map(|found| found.3.clone())
 }
 
-/// ReadGzipSvg: how opaque the lines of a pattern are
-fn mask(bytes: &[u8], svg: &SvgRenderer) -> Result<GrayImage> {
+fn remember(picture: &Picture, pattern: bool, blurred: bool, new: Loaded) -> Arc<Loaded> {
+    let bytes = |read: &Read| match &*read.3 {
+        Loaded::Mask(mask) => mask.as_raw().len(),
+        Loaded::Photo(photo) => photo.as_raw().len(),
+    };
+    let new = Arc::new(new);
+    let mut kept = LOADED.lock().unwrap();
+    kept.push((picture.clone(), pattern, blurred, new.clone()));
+    while kept.len() > 1 && kept.iter().map(bytes).sum::<usize>() > READ {
+        kept.remove(0);
+    }
+    new
+}
+
+/// A pattern may only draw, and not much. SanitizeSvg of Telegram Desktop
+/// lets more through; this leaves what the parser and the rasterizer that
+/// GPUI has can bear: no entities of its own, nothing from elsewhere, nothing
+/// that is drawn through something else, and neither too many shapes nor
+/// too many in each other.
+fn only_draws(svg: &str) -> bool {
+    let lower = svg.to_ascii_lowercase();
+    let refused = ["<!doctype", "<!entity", "<![cdata[", "href", "url("];
+    // Of the entities only those of XML itself, and numbers of characters
+    let known = |rest: &str| ["amp;", "lt;", "gt;", "quot;", "apos;", "#"].iter().any(|name| rest.starts_with(name));
+    if refused.iter().any(|word| lower.contains(word)) || !svg.split('&').skip(1).all(known) {
+        return false;
+    }
+    // Whether each open element is drawn apart from the rest
+    let (mut open, mut elements) = (Vec::<bool>::new(), 0);
+    let mut rest = svg;
+    while let Some(at) = rest.find('<') {
+        rest = &rest[at + 1..];
+        if let Some(comment) = rest.strip_prefix("!--") {
+            rest = comment.split_once("-->").map_or("", |(_, after)| after);
+            continue;
+        }
+        // A tag ends where its quotes are closed.
+        let mut quote = None;
+        let closes = |(_, ch): &(usize, char)| match quote {
+            None if *ch == '>' => true,
+            None if matches!(ch, '"' | '\'') => {
+                quote = Some(*ch);
+                false
+            }
+            Some(open) if open == *ch => {
+                quote = None;
+                false
+            }
+            _ => false,
+        };
+        let Some((end, _)) = rest.char_indices().find(closes) else { return false };
+        let tag = &rest[..end];
+        rest = &rest[end + 1..];
+        if tag.starts_with("?xml") && tag.ends_with('?') {
+            continue;
+        }
+        if tag.starts_with('/') {
+            if open.pop().is_none() {
+                return false;
+            }
+            continue;
+        }
+        let name = tag.split(|ch: char| ch.is_whitespace() || ch == '/').next().unwrap_or_default();
+        let words = tag.to_ascii_lowercase();
+        let through = ["filter", "mask", "clip-path"].iter().any(|word| words.contains(word));
+        // A drawing inside a drawing is cut to its frame, which is a mask as well.
+        let fits = if name == "svg" { open.is_empty() } else { SHAPES.contains(&name) };
+        let apart = ["opacity", "blend", "isolat"].iter().any(|word| words.contains(word));
+        let layers = open.iter().filter(|apart| **apart).count() + apart as usize;
+        elements += 1;
+        if !fits || through || elements > ELEMENTS || open.len() >= NESTING || layers > LAYERS {
+            return false;
+        }
+        if !tag.ends_with('/') {
+            open.push(apart);
+        }
+    }
+    true
+}
+
+/// How opaque the lines of a pattern are, once `only_draws` has let it through
+fn drawn(text: &[u8], svg: &SvgRenderer) -> Result<GrayImage> {
+    let parsed = svg.parse_svg(text).context("the pattern")?;
+    let width = SvgSize::Size(size(DevicePixels(PATTERN_WIDTH), DevicePixels(0)));
+    let drawn = svg.render_parsed(&parsed, width).context("the pattern")?;
+    let (side, pixels) = (drawn.size(0), drawn.as_bytes(0).context("no pattern")?);
+    let (w, h) = (side.width.0 as u32, side.height.0 as u32);
+    Ok(GrayImage::from_fn(w, h, |x, y| Luma([pixels[((y * w + x) * 4 + 3) as usize]])))
+}
+
+/// A pattern to draw, and where to tell about it
+type Job = (Picture, Vec<u8>, SvgRenderer, oneshot::Sender<Result<Arc<Loaded>>>);
+
+/// Patterns are drawn one after another by a thread of their own. Its stack is
+/// deep enough for every drawing that `only_draws` lets through, whatever
+/// the thread that asks has, and a drawing that takes long keeps nothing else
+/// waiting.
+static PATTERNS: LazyLock<mpsc::Sender<Job>> = LazyLock::new(|| {
+    let (jobs, taken) = mpsc::channel::<Job>();
+    let work = move || {
+        for (picture, text, svg, reply) in taken {
+            // Somebody else may have asked for the same in the meantime.
+            let made = loaded(&picture, true, false).map_or_else(
+                || {
+                    let lines = catch_unwind(AssertUnwindSafe(|| drawn(&text, &svg)));
+                    let lines = lines.unwrap_or_else(|_| Err(anyhow!("the pattern cannot be drawn")))?;
+                    Ok(remember(&picture, true, false, Loaded::Mask(middle(lines))))
+                },
+                Ok,
+            );
+            let _ = reply.send(made);
+        }
+    };
+    // Without the thread nothing takes the patterns, and each is refused.
+    let _ = thread::Builder::new().name("patterns".into()).stack_size(STACK).spawn(work);
+    jobs
+});
+
+/// PreprocessBackgroundImage: no side is more than forty times the other, the
+/// middle is what stays.
+fn middle<P: image::Pixel + 'static>(picture: ImageBuffer<P, Vec<P::Subpixel>>) -> ImageBuffer<P, Vec<P::Subpixel>> {
+    let (w, h) = picture.dimensions();
+    let (kw, kh) = (w.min(h.saturating_mul(40)), h.min(w.saturating_mul(40)));
+    if (kw, kh) == (w, h) {
+        return picture;
+    }
+    imageops::crop_imm(&picture, (w - kw) / 2, (h - kh) / 2, kw, kh).to_image()
+}
+
+/// Refuses a picture that is too large for the memory, by what its beginning
+/// says and before anything of it is decoded: kReadMaxArea.
+fn fits(bytes: &[u8]) -> Result<()> {
+    let (w, h) = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?.into_dimensions()?;
+    anyhow::ensure!(w as u64 * h as u64 <= LARGEST, "the picture is too large: {w}x{h}");
+    Ok(())
+}
+
+/// What the file of a pattern holds: a drawing that only draws, or, in older
+/// patterns, a picture of the lines
+enum Pattern {
+    Drawing(Vec<u8>),
+    Lines(GrayImage),
+}
+
+/// ReadGzipSvg: the file of a pattern, unpacked and looked through
+fn read_pattern(bytes: &[u8]) -> Result<Pattern> {
     let mut unpacked = Vec::new();
     let bytes = if bytes.starts_with(&[0x1f, 0x8b]) {
         flate2::read::GzDecoder::new(bytes).take(UNPACKED + 1).read_to_end(&mut unpacked)?;
@@ -441,51 +617,50 @@ fn mask(bytes: &[u8], svg: &SvgRenderer) -> Result<GrayImage> {
         bytes
     };
     let Ok(text) = std::str::from_utf8(bytes) else {
-        // Older patterns are pictures.
+        fits(bytes)?;
         let picture = image::load_from_memory(bytes)?;
         let clear = picture.color().has_alpha();
-        let picture = picture.into_rgba8();
-        return Ok(GrayImage::from_fn(picture.width(), picture.height(), |x, y| {
+        let picture = picture.thumbnail(LONGEST, LONGEST).into_rgba8();
+        return Ok(Pattern::Lines(GrayImage::from_fn(picture.width(), picture.height(), |x, y| {
             let [r, g, b, a] = picture.get_pixel(x, y).0;
             Luma([if clear { a } else { 255 - ((r as u16 + g as u16 + b as u16) / 3) as u8 }])
-        }));
+        })));
     };
     anyhow::ensure!(only_draws(text), "the pattern does more than draw");
-    let parsed = svg.parse_svg(bytes).context("the pattern")?;
-    let width = SvgSize::Size(size(DevicePixels(PATTERN_WIDTH), DevicePixels(0)));
-    let drawn = svg.render_parsed(&parsed, width).context("the pattern")?;
-    let (side, pixels) = (drawn.size(0), drawn.as_bytes(0).context("no pattern")?);
-    let (w, h) = (side.width.0 as u32, side.height.0 as u32);
-    Ok(GrayImage::from_fn(w, h, |x, y| Luma([pixels[((y * w + x) * 4 + 3) as usize]])))
+    Ok(Pattern::Drawing(bytes.to_vec()))
 }
 
-fn load(picture: &Picture, pattern: bool, blurred: bool, svg: &SvgRenderer) -> Result<Arc<Loaded>> {
-    let same = |(other, a, b, _): &Read| (other, *a, *b) == (picture, pattern, blurred);
-    if let Some(found) = LOADED.lock().unwrap().iter().find(|kept| same(kept)) {
-        return Ok(found.3.clone());
+async fn load(picture: &Picture, pattern: bool, blurred: bool, svg: &SvgRenderer) -> Result<Arc<Loaded>> {
+    if let Some(found) = loaded(picture, pattern, blurred) {
+        return Ok(found);
     }
     let read;
     let bytes = match picture {
         Picture::Usual => PATTERN,
         Picture::File(path) => {
-            read = fs::read(path).with_context(|| path.display().to_string())?;
+            // kReadBytesLimit
+            let heavy = fs::metadata(path).with_context(|| path.display().to_string())?.len() > HEAVIEST;
+            anyhow::ensure!(!heavy, "{} is too large", path.display());
+            read = fs::read(path)?;
             &read[..]
         }
     };
-    let loaded = if pattern {
-        Loaded::Mask(mask(bytes, svg)?)
-    } else {
+    if !pattern {
+        fits(bytes)?;
         let side = |w: u32, h: u32| (w.min(LONGEST), h.min(LONGEST));
-        let photo = attach::upright(bytes.to_vec(), side)?;
-        Loaded::Photo(if blurred { blur(photo) } else { photo })
-    };
-    let loaded = Arc::new(loaded);
-    let mut kept = LOADED.lock().unwrap();
-    kept.push((picture.clone(), pattern, blurred, loaded.clone()));
-    if kept.len() > 3 {
-        kept.remove(0);
+        let photo = middle(attach::upright(bytes.to_vec(), side)?);
+        let photo = Loaded::Photo(if blurred { blur(photo) } else { photo });
+        return Ok(remember(picture, false, blurred, photo));
     }
-    Ok(loaded)
+    match read_pattern(bytes)? {
+        Pattern::Lines(lines) => Ok(remember(picture, true, false, Loaded::Mask(middle(lines)))),
+        Pattern::Drawing(text) => {
+            let (reply, made) = oneshot::channel();
+            let sent = PATTERNS.send((picture.clone(), text, svg.clone(), reply));
+            sent.ok().context("nothing draws patterns")?;
+            made.await.context("the pattern was not drawn")?
+        }
+    }
 }
 
 /// PrepareBlurredBackground: a stack blur of 24 on at most 900 points, which
@@ -513,9 +688,9 @@ fn plain(paper: &Paper, turn: u32) -> RgbaImage {
 
 /// CacheBackgroundByRequest: a wallpaper with a picture for a place of this
 /// size in the byte order of GPUI, and its mean colour
-fn compose(paper: &Paper, turn: u32, (w, h): (u32, u32), lines: Lines, svg: &SvgRenderer) -> Result<(RgbaImage, Option<Color>)> {
+async fn compose(paper: &Paper, turn: u32, (w, h): (u32, u32), lines: Lines, svg: &SvgRenderer) -> Result<(RgbaImage, Option<Color>)> {
     let Some(picture) = &paper.picture else { bail!("no picture") };
-    match &*load(picture, paper.pattern.is_some(), paper.blurred, svg)? {
+    match &*load(picture, paper.pattern.is_some(), paper.blurred && paper.pattern.is_none(), svg).await? {
         Loaded::Mask(mask) => {
             let (mw, mh) = (mask.width().max(1) as u64, mask.height().max(1) as u64);
             // In a chat it fits a square as high as the place.
@@ -558,6 +733,10 @@ struct Look {
     turn: u32,
     flat: Hsla,
     image: Option<Arc<RenderImage>>,
+    /// The picture is one of colours alone, with an edge to hide: `plain`
+    small: bool,
+    /// The size and the pattern that the picture was made for
+    fit: ((u32, u32), Lines),
 }
 
 #[derive(Default)]
@@ -566,17 +745,20 @@ struct Place {
     now: Option<Look>,
     /// What `now` appears over, and since when
     was: Option<(Look, Instant)>,
-    /// In the points of the screen, as the last frame laid it out
+    /// In the points of the screen, as the last frame laid it out, and when that changed
     size: (u32, u32),
+    resized: Option<Instant>,
     lines: Lines,
+    /// A picture is being made, and the size is waited for to stay
     busy: bool,
+    waits: bool,
+    /// Service messages over it take its colour
+    tint: bool,
+    drawn: Option<Instant>,
 }
 
 thread_local! {
     static MADE: RefCell<Vec<Made>> = const { RefCell::new(Vec::new()) };
-    // ponytail: a place is never forgotten, so each small picture of the gallery
-    // stays until the program ends. Forget those that were not drawn for a
-    // while if somebody has hundreds of wallpapers.
     static PLACES: RefCell<HashMap<SharedString, Place>> = RefCell::new(HashMap::new());
     /// The colour of service messages over the wallpaper that is being laid out
     static PLATE: Cell<Option<Hsla>> = const { Cell::new(None) };
@@ -587,6 +769,7 @@ fn made<R>(paper: &Paper, turn: u32, size: (u32, u32), lines: Lines, read: impl 
     MADE.with_borrow(|made| made.iter().find(same).map(read))
 }
 
+/// A place keeps what it shows, so the oldest of the others can go.
 fn keep(new: Made) {
     MADE.with_borrow_mut(|made| {
         made.push(new);
@@ -612,15 +795,26 @@ impl Place {
     /// What to draw now, and what it appears over and how far it has come.
     fn show(&mut self, chat: i64, paper: Option<&Paper>, turn: u32) -> (Look, Option<(Look, f32)>) {
         let sized = paper.is_some_and(|paper| paper.picture.is_some());
-        let image = match paper {
-            Some(paper) if sized => made(paper, turn, self.size, self.lines, |made| made.image.clone()).flatten(),
-            Some(paper) if paper.colors.len() > 1 => made_now(paper, turn),
-            _ => None,
+        // Colours alone, if there are several and no pattern is waited for in the dark
+        let colours = |paper: &Paper| {
+            let alone = Paper { picture: None, pattern: None, ..paper.clone() };
+            (paper.colors.len() > 1 && !paper.dark_lines()).then(|| made_now(&alone, turn)).flatten()
+        };
+        let fit = (self.size, self.lines);
+        let (image, small, failed) = match paper {
+            Some(paper) if sized => match made(paper, turn, self.size, self.lines, |made| made.image.clone()) {
+                Some(Some(image)) => (Some(image), false, false),
+                // What cannot be made leaves its colours.
+                Some(None) => (colours(paper), true, true),
+                None => (None, false, false),
+            },
+            Some(paper) => (colours(paper), true, false),
+            None => (None, false, false),
         };
         let flat = paper.map_or_else(|| c("chatBg"), Paper::flat);
-        let new = Look { paper: paper.cloned(), turn, flat, image };
+        let new = Look { paper: paper.cloned(), turn, flat, image, small, fit };
         let here = self.chat == chat;
-        self.chat = chat;
+        (self.chat, self.drawn) = (chat, Some(Instant::now()));
         match &mut self.now {
             Some(old) if here && old.paper == new.paper && old.turn == turn && old.flat == flat => {
                 // The same in another size takes its place at once.
@@ -628,11 +822,11 @@ impl Place {
                     if old.image.is_none() {
                         self.was = Some((old.clone(), Instant::now()));
                     }
-                    old.image = new.image;
+                    (old.image, old.small, old.fit) = (new.image, new.small, new.fit);
                 }
             }
             // The old one stays until the new one is made: rotateComplexGradientBackground.
-            Some(old) if here && sized && new.image.is_none() && old.image.is_some() => {}
+            Some(old) if here && sized && !failed && new.image.is_none() && old.image.is_some() => {}
             Some(old) if here => {
                 self.was = Some((old.clone(), Instant::now()));
                 self.now = Some(new);
@@ -650,6 +844,14 @@ impl Place {
         let was = self.was.as_ref().map(|(old, _)| old.clone()).zip(shown);
         (self.now.clone().expect("set above"), was)
     }
+
+    /// Whether the picture that is shown is the one for this wallpaper in this size
+    fn shows(&self, paper: &Paper, turn: u32) -> bool {
+        self.now.as_ref().is_some_and(|look| {
+            let same = look.paper.as_ref() == Some(paper) && look.turn == turn;
+            same && look.image.is_some() && !look.small && look.fit == (self.size, self.lines)
+        })
+    }
 }
 
 /// Makes a wallpaper with a picture for a place, on another thread.
@@ -657,7 +859,7 @@ fn make_later(place: SharedString, paper: Paper, turn: u32, size: (u32, u32), li
     let (svg, handle) = (cx.svg_renderer(), window.window_handle());
     let work = cx.background_executor().spawn({
         let paper = paper.clone();
-        async move { compose(&paper, turn, size, lines, &svg) }
+        async move { compose(&paper, turn, size, lines, &svg).await }
     });
     cx.spawn(async move |cx| {
         let composed = work.await;
@@ -674,6 +876,26 @@ fn make_later(place: SharedString, paper: Paper, turn: u32, size: (u32, u32), li
                 if let Some(place) = places.get_mut(&place) {
                     place.busy = false;
                 }
+                // What was not drawn for a minute, such as a closed gallery, is forgotten.
+                let old = |place: &Place| place.drawn.is_some_and(|at| at.elapsed() > Duration::from_secs(60));
+                places.retain(|_, place| place.busy || !old(place));
+            });
+            let _ = handle.update(cx, |_, window, _| window.refresh());
+        });
+    })
+    .detach();
+}
+
+/// Draws the window again when a place may have kept its size for long enough.
+fn look_later(place: SharedString, window: &Window, cx: &mut App) {
+    let handle = window.window_handle();
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(WAIT).await;
+        cx.update(|cx| {
+            PLACES.with_borrow_mut(|places| {
+                if let Some(place) = places.get_mut(&place) {
+                    place.waits = false;
+                }
             });
             let _ = handle.update(cx, |_, window, _| window.refresh());
         });
@@ -682,10 +904,11 @@ fn make_later(place: SharedString, paper: Paper, turn: u32, size: (u32, u32), li
 }
 
 /// The colour of service messages over what a place shows: msgServiceBg with
-/// the hue of the wallpaper, or as the theme has it over no wallpaper
+/// the hue of the wallpaper, or as the theme has it where the wallpaper is
+/// the theme's own or there is none
 pub fn service_at(place: &str) -> Hsla {
     let mean = PLACES.with_borrow(|places| {
-        let place = places.get(place)?;
+        let place = places.get(place).filter(|place| place.tint)?;
         let (paper, turn) = place.now.as_ref().and_then(|look| Some((look.paper.as_ref()?, look.turn)))?;
         mean(&paper.colors).or_else(|| made(paper, turn, place.size, place.lines, |made| made.mean).flatten())
     });
@@ -695,18 +918,19 @@ pub fn service_at(place: &str) -> Hsla {
 /// Fills what it is put into with a wallpaper, or with `chatBg` without one,
 /// under everything that comes after it. `place` names where that is: what
 /// changes there while `chat` stays appears over the old look in 200 ms. With
-/// `tint` service messages that are laid out after it take its colour.
+/// `tint` service messages over it take its colour: `service_at` tells it,
+/// and `service_bg` while what comes after is laid out.
 pub fn layer(place: impl Into<SharedString>, chat: i64, paper: Option<&Paper>, turn: u32, tint: bool, lines: Lines) -> Div {
     let place: SharedString = place.into();
     // Only free gradients turn, and after sixteen messages they are where they were.
     let turn = if paper.is_some_and(|paper| paper.colors.len() > 2) { turn % 16 } else { 0 };
     let (now, was) = PLACES.with_borrow_mut(|places| {
-        places.entry(place.clone()).or_default().show(chat, paper, turn)
+        let at = places.entry(place.clone()).or_default();
+        at.tint = tint && paper.is_some();
+        at.show(chat, paper, turn)
     });
     let look = |look: &Look| {
-        // Colours alone are a small picture with an edge to hide: `plain`.
-        let small = look.paper.as_ref().is_some_and(|paper| paper.picture.is_none());
-        let (edge, whole) = if small { (-1. / PLAIN as f32, 1. + 2. / PLAIN as f32) } else { (0., 1.) };
+        let (edge, whole) = if look.small { (-1. / PLAIN as f32, 1. + 2. / PLAIN as f32) } else { (0., 1.) };
         let picture = look.image.clone().map(|image| {
             img(image)
                 .absolute()
@@ -731,12 +955,26 @@ pub fn layer(place: impl Into<SharedString>, chat: i64, paper: Option<&Paper>, t
             };
             let fading = PLACES.with_borrow_mut(|places| {
                 let Some(at) = places.get_mut(&place) else { return false };
+                // The first size is no change of it.
+                if at.size != size && at.size != (0, 0) {
+                    at.resized = Some(Instant::now());
+                }
                 (at.size, at.lines) = (size, lines);
-                let missing = wanted
-                    .filter(|paper| size.0 * size.1 > 0 && made(paper, turn, size, lines, |_| ()).is_none());
-                if let Some(paper) = missing.filter(|_| !at.busy) {
-                    at.busy = true;
-                    make_later(place.clone(), paper, turn, size, lines, window, cx);
+                let missing = wanted.filter(|paper| {
+                    size.0 * size.1 > 0 && !at.shows(paper, turn) && made(paper, turn, size, lines, |_| ()).is_none()
+                });
+                // While the window is stretched the old picture is stretched with it.
+                let settled = at.resized.is_none_or(|at| at.elapsed() >= WAIT);
+                match missing {
+                    Some(paper) if !at.busy && settled => {
+                        at.busy = true;
+                        make_later(place.clone(), paper, turn, size, lines, window, cx);
+                    }
+                    Some(_) if !at.busy && !at.waits => {
+                        at.waits = true;
+                        look_later(place.clone(), window, cx);
+                    }
+                    _ => {}
                 }
                 at.was.is_some()
             });
@@ -762,6 +1000,18 @@ pub fn service_bg() -> Hsla {
     PLATE.get().unwrap_or_else(|| c("msgServiceBg"))
 }
 
+/// Removes the files of wallpapers that the settings no longer name: copies
+/// that were left when the program ended at a bad moment.
+pub fn tidy(folder: &Path, kept: &[Option<Paper>; 2]) {
+    let named = |name: &str| kept.iter().flatten().any(|paper| paper.kept().is_some_and(|kept| kept == Path::new(name)));
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        if name.to_str().is_some_and(|name| file(name).is_some() && !named(name)) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -779,10 +1029,17 @@ mod tests {
         for paper in [Paper::usual(), dark, own, lines] {
             assert_eq!(Paper::parse(&paper.text()), Some(paper));
         }
-        // As versions before the wallpapers of Telegram wrote it
-        assert_eq!(Paper::parse("3").unwrap().colors, [0x223a52, 0x15191f]);
-        assert!(Paper::parse("background-17.jpg").unwrap().kept().is_some());
-        for text in ["", "0", "6", "photo.jpg", "picture:background-../../a.jpg", "picture:background-1.exe"] {
+        // As versions before the wallpapers of Telegram wrote it: dark for the
+        // night and light for the day, from the upper left corner
+        let night = Paper::old("3", true).unwrap();
+        assert_eq!((night.colors.clone(), night.angle), (vec![0x223a52, 0x15191f], 315));
+        let day = Paper::old("3", false).unwrap().colors.iter().map(|value| Hsla::from(rgb(*value)).l).collect::<Vec<f32>>();
+        assert!(day.iter().all(|light| *light > 0.6) && day[0] < day[1], "{day:?}");
+        assert!(Paper::old("background-17.jpg", false).unwrap().kept().is_some());
+        for text in ["", "0", "6", "photo.jpg", "background-../../a.jpg", "background-1.exe"] {
+            assert_eq!(Paper::old(text, true), None, "{text}");
+        }
+        for text in ["", "3", "background-17.jpg", "picture:background-../../a.jpg", "picture:background-1.exe"] {
             assert_eq!(Paper::parse(text), None, "{text}");
         }
         for text in ["colors:1,2,3,4,5", "colors:zz", "pattern:50 colors:ffffff", "id:5", "what:1"] {
@@ -843,16 +1100,159 @@ mod tests {
         assert!(!Paper::usual().light_lines());
     }
 
+    fn packed(text: &str) -> Vec<u8> {
+        let mut packer = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        std::io::Write::write_all(&mut packer, text.as_bytes()).unwrap();
+        packer.finish().unwrap()
+    }
+
     #[test]
     fn the_usual_pattern_is_drawn() {
         let svg = SvgRenderer::new(Arc::new(()));
-        let lines = mask(PATTERN, &svg).unwrap();
+        // By the thread for patterns, as the program does it
+        let usual = futures::executor::block_on(load(&Picture::Usual, true, false, &svg)).unwrap();
+        let Loaded::Mask(lines) = &*usual else { panic!("no lines") };
         assert_eq!(lines.dimensions(), (1440, 2960));
         let dark = lines.pixels().filter(|pixel| pixel.0[0] > 128).count();
         assert!(dark > 100_000 && dark < 1440 * 2960 / 2, "{dark}");
-        assert!(!only_draws("<svg><image href=\"C:/secret.png\"/></svg>"));
-        assert!(!only_draws("<svg><script>1</script></svg>") && only_draws("<svg><g><path d=\"\"/></g></svg>"));
-        assert!(mask(b"<svg><text>a</text></svg>", &svg).is_err());
+        // What is written like a drawing is one: `&amp;`, a comment, shapes in a group
+        let fine = "<?xml version=\"1.0\"?><!-- <g><g> --><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"8\"><title>a &amp; b &#33;</title>\
+                    <g opacity=\".5\"><path fill-rule=\"evenodd\" clip-rule=\"evenodd\" d=\"M0 0h4v4z\"/></g></svg>";
+        let Pattern::Drawing(text) = read_pattern(&packed(fine)).unwrap() else { panic!("no drawing") };
+        assert_eq!(drawn(&text, &svg).unwrap().dimensions(), (1440, 2880));
+    }
+
+    #[test]
+    fn a_pattern_that_does_more_than_draw_is_refused() {
+        let svg = |inside: &str| format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1440\" height=\"2960\">{inside}</svg>");
+        let nested = |deep: usize, open: &str| svg(&format!("{}<path d=\"M0 0h9v9z\"/>{}", open.repeat(deep), "</g>".repeat(deep)));
+        let refused = |text: &str| read_pattern(&packed(text)).is_err();
+        // Groups in each other use up the stack of the thread that draws: a
+        // thousand of them ended the program. A shape may lie in ninety-nine others.
+        assert!(refused(&nested(1000, "<g>")) && refused(&nested(NESTING - 1, "<g>")));
+        assert!(!refused(&nested(NESTING - 2, "<g>")));
+        // Each group that is drawn apart takes a picture as large as the pattern.
+        assert!(refused(&nested(LAYERS + 1, "<g opacity=\".9\">")) && !refused(&nested(LAYERS, "<g opacity=\".9\">")));
+        assert!(refused(&svg("<svg><path d=\"M0 0h9v9z\"/></svg>")));
+        // An entity of its own makes a small file large in the memory.
+        let entity = format!("<!DOCTYPE svg [<!ENTITY a \"{}\">]>{}", "x".repeat(1000), svg(&format!("<title>{}</title>", "&a;".repeat(1000))));
+        assert!(refused(&entity) && refused(&svg("<title>&a;</title>")));
+        // Shapes that are cut by shapes that are cut by shapes take seconds for each step.
+        let mut cut = String::from("<defs><clipPath id=\"c0\"><rect width=\"1440\" height=\"2960\"/></clipPath>");
+        for step in 1..=8 {
+            let shape = format!("<rect width=\"1440\" height=\"2960\" clip-path=\"url(#c{})\"/>", step - 1);
+            cut += &format!("<clipPath id=\"c{step}\">{}</clipPath>", shape.repeat(4));
+        }
+        assert!(refused(&svg(&(cut + "</defs><rect width=\"1440\" height=\"2960\" clip-path=\"url(#c8)\"/>"))));
+        let stops = format!("<linearGradient id=\"a\">{}</linearGradient>", "<stop offset=\"1\"/>".repeat(50_000));
+        assert!(refused(&svg(&(stops + "<rect width=\"9\" height=\"9\" fill=\"url(#a)\"/>"))));
+        // Neither another file nor anything that is drawn through something else
+        for inside in [
+            "<image href=\"C:/secret.png\"/>",
+            "<script>1</script>",
+            "<text>a</text>",
+            "<style>path{opacity:.5}</style>",
+            "<path filter=\"blur(40px)\" d=\"M0 0h9v9z\"/>",
+            "<path style=\"mask:none\" d=\"M0 0h9v9z\"/>",
+            "<path fill=\"URL(#a)\" d=\"M0 0h9v9z\"/>",
+            "<![CDATA[<g>]]>",
+            "</g>",
+        ] {
+            assert!(refused(&svg(inside)), "{inside}");
+        }
+        assert!(refused(&"<path/>".repeat(ELEMENTS + 1)));
+        // The whole way: the file is refused, and nothing ends.
+        let dir = std::env::temp_dir().join(format!("rustgram-pattern-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("background-1.tgv");
+        fs::write(&file, packed(&nested(1000, "<g>"))).unwrap();
+        let renderer = SvgRenderer::new(Arc::new(()));
+        let loaded = futures::executor::block_on(load(&Picture::File(file), true, false, &renderer));
+        assert!(loaded.unwrap_err().to_string().contains("more than draw"));
+        // The deepest that is let through is drawn, by the thread with the stack for it.
+        let deep = dir.join("background-2.tgv");
+        fs::write(&deep, packed(&nested(NESTING - 2, "<g>"))).unwrap();
+        let loaded = futures::executor::block_on(load(&Picture::File(deep), true, false, &renderer)).unwrap();
+        assert!(matches!(&*loaded, Loaded::Mask(lines) if lines.dimensions() == (1440, 2960)));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_picture_too_large_for_the_memory_is_refused() {
+        // The beginning of a picture of 60000 by 60000 points, which is all that is read of it
+        let mut huge = b"BM".to_vec();
+        huge.extend([0u32, 0, 54, 40].iter().flat_map(|number| number.to_le_bytes()));
+        huge.extend([60_000i32, 60_000].iter().flat_map(|number| number.to_le_bytes()));
+        huge.extend([1u16, 24].iter().flat_map(|number| number.to_le_bytes()));
+        huge.extend([0u32; 6].iter().flat_map(|number| number.to_le_bytes()));
+        assert!(fits(&huge).unwrap_err().to_string().contains("too large"));
+        // As a wallpaper and as an older pattern
+        let dir = std::env::temp_dir().join(format!("rustgram-huge-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = Picture::File(dir.join("background-1.jpg"));
+        fs::write(dir.join("background-1.jpg"), &huge).unwrap();
+        let svg = SvgRenderer::new(Arc::new(()));
+        for pattern in [false, true] {
+            let loaded = futures::executor::block_on(load(&file, pattern, false, &svg));
+            assert!(loaded.unwrap_err().to_string().contains("too large"), "{pattern}");
+        }
+        fs::remove_dir_all(&dir).unwrap();
+        let mut small = Vec::new();
+        RgbImage::new(40, 30).write_to(&mut Cursor::new(&mut small), image::ImageFormat::Png).unwrap();
+        assert!(fits(&small).is_ok());
+        // No side is more than forty times the other.
+        assert_eq!(middle(GrayImage::new(2, 400)).dimensions(), (2, 80));
+        assert_eq!(middle(RgbImage::new(500, 3)).dimensions(), (120, 3));
+        assert_eq!(middle(GrayImage::new(30, 40)).dimensions(), (30, 40));
+    }
+
+    #[test]
+    fn a_place_shows_what_is_made() {
+        let two = Paper { colors: vec![0x112233, 0x445566], ..Paper::default() };
+        let free = Paper { colors: vec![1, 2, 3], ..Paper::default() };
+        let mut place = Place::default();
+        // The first look is there at once, and so is that of another chat.
+        let (now, was) = place.show(1, Some(&two), 0);
+        assert!(now.image.is_some() && now.small && was.is_none());
+        assert!(place.show(2, Some(&free), 0).1.is_none());
+        // In the same chat another wallpaper and a turn appear over the old look.
+        let (now, was) = place.show(2, Some(&two), 0);
+        assert!(now.paper.as_ref() == Some(&two) && was.is_some_and(|(old, shown)| old.paper.as_ref() == Some(&free) && shown < 1.));
+        place.show(2, Some(&free), 0);
+        place.was = None;
+        assert!(place.show(2, Some(&free), 1).1.is_some_and(|(old, _)| old.turn == 0));
+        // A picture that is not made yet leaves the old look. One that cannot be made does not.
+        let photo = Paper { picture: Some(Picture::File("nowhere.jpg".into())), ..Paper::default() };
+        place.was = None;
+        let (now, was) = place.show(2, Some(&photo), 0);
+        assert!(now.paper.as_ref() == Some(&free) && was.is_none() && !place.shows(&photo, 0));
+        keep(Made { paper: photo.clone(), turn: 0, size: place.size, lines: place.lines, image: None, mean: None });
+        let (now, was) = place.show(2, Some(&photo), 0);
+        assert!(now.paper.as_ref() == Some(&photo) && now.image.is_none() && was.is_some());
+        // Lines on black wait in the dark; a pattern that cannot be drawn leaves its colours.
+        let dark = Paper { pattern: Some(-40), picture: None, ..Paper::usual() };
+        let (now, _) = Place::default().show(1, Some(&dark), 0);
+        assert!(now.image.is_none() && now.flat == gpui::black());
+        let broken = Paper { picture: Some(Picture::File("nowhere.tgv".into())), ..Paper::usual() };
+        keep(Made { paper: broken.clone(), turn: 0, size: (0, 0), lines: Lines::High, image: None, mean: None });
+        let (now, _) = Place::default().show(1, Some(&broken), 0);
+        assert!(now.image.is_some() && now.small);
+        // The oldest go when a new one needs their room.
+        keep(Made { paper: two, turn: 0, size: (4096, 4096), lines: Lines::High, image: None, mean: None });
+        assert_eq!(MADE.with_borrow(|made| made.len()), 1);
+    }
+
+    #[test]
+    fn copies_that_nobody_names_are_removed() {
+        let dir = std::env::temp_dir().join(format!("rustgram-tidy-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let names = ["background-1.jpg", "background-2.jpg", "background-3.tgv", "photo.jpg", "background-4.exe"];
+        names.iter().for_each(|name| fs::write(dir.join(name), b"a").unwrap());
+        let kept = Paper { picture: Some(Picture::File("background-1.jpg".into())), ..Paper::default() };
+        tidy(&dir, &[Some(kept), Some(Paper::usual())]);
+        let left = names.iter().filter(|name| dir.join(name).exists()).copied().collect::<Vec<_>>();
+        assert_eq!(left, ["background-1.jpg", "photo.jpg", "background-4.exe"]);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
