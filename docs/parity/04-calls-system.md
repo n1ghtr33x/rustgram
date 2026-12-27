@@ -44,9 +44,9 @@
 | Сообщения об ошибках: запрет в приватности, старая программа, камера, звук | calls/calls_call.cpp:1755; calls/calls_call.cpp:1780; calls/calls_panel.cpp:863 | calls/call.rs:654; calls/call.rs:937; calls/call_view.rs:60 | есть | – | – | повседневное |
 | Проверка разрешения Windows на микрофон с переходом в параметры | calls/calls_instance.cpp:1205; platform/win/specific_win.cpp:625; settings/sections/settings_calls.cpp:755 | – | нет | Нет проверки и ссылки в параметры | S | редкое |
 | Не давать компьютеру засыпать во время звонка | calls/calls_window.cpp:277 | – | нет | Нет запроса к системе | S | повседневное |
-| Музыка и голосовые ставятся на паузу на время звонка и продолжаются после | media/player/media_player_instance.cpp:223 | calls/call.rs:778; media/playback.rs:354 | частично | Воспроизведение останавливается и после звонка не продолжается | S | повседневное |
+| Музыка и голосовые ставятся на паузу на время звонка и продолжаются после | media/player/media_player_instance.cpp:223 | calls/call.rs:778; media/playback.rs:356 | частично | Воспроизведение останавливается и после звонка не продолжается | S | повседневное |
 | Вопрос «завершить текущий звонок и начать другой?» | calls/calls_instance.cpp:404 | calls/call.rs:608; calls/group_call.rs:461 | частично | Только отказ с подсказкой, без предложения завершить текущий | S | редкое |
-| Завершение звонка при выходе из программы | calls/calls_instance.cpp:894 | calls/call.rs:822; ui/mod.rs:528 | есть | – | – | редкое |
+| Завершение звонка при выходе из программы | calls/calls_instance.cpp:894 | calls/call.rs:822; ui/mod.rs:519 | есть | – | – | редкое |
 | Карточка звонка в чате, клик перезванивает | history/view/media/history_view_call.cpp:41 | calls/call.rs:262; calls/call.rs:306 | есть | – | – | повседневное |
 | Журнал звонков | calls/calls_box_controller.cpp:556 | calls/call_log.rs:61; calls/call_log.rs:118 | есть | – | – | повседневное |
 | Очистить журнал звонков | calls/calls_box_controller.cpp:975 | calls/call_log.rs:203 | есть | – | – | редкое |
@@ -215,7 +215,7 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Своя строка заголовка с кнопками «свернуть», «развернуть», «закрыть» | window/main_window.cpp:724 (сами кнопки в подмодуле lib_ui, не скачан) | ui/frame.rs:377 | есть | – | – | вид |
+| Своя строка заголовка с кнопками «свернуть», «развернуть», «закрыть» | window/main_window.cpp:724 (сами кнопки в подмодуле lib_ui, не скачан) | ui/frame.rs:374 | есть | – | – | вид |
 | Системная рамка окна по желанию | settings/sections/settings_advanced.cpp:414 | – | нет | Нет переключателя | S | редкое |
 | Заголовок окна: имя чата, аккаунт, число непрочитанного, и настройки этого | window/main_window.cpp:971; settings/sections/settings_advanced.cpp:353 | main.rs:98 | нет | Заголовок всегда «Rustgram», на панели задач счётчика не видно | S | повседневное |
 | Наименьший размер окна 380×480 | window/window.style:13; window/main_window.cpp:698 | main.rs:96 | есть | – | – | вид |
@@ -229,7 +229,7 @@
 | Восстановление открытых окон при запуске | settings/sections/settings_advanced.cpp:785; window/window_saved_windows.cpp:533 | – | нет | Зависит от отдельных окон | M | редкое |
 | Закрыть другие окна, вернуть закрытое (Ctrl+Shift+W, Ctrl+Shift+T) | core/shortcuts.cpp:567 | – | нет | Зависит от отдельных окон | S | редкое |
 | Клавиши окна: Ctrl+W закрыть, Ctrl+M свернуть, Ctrl+Q выйти | core/shortcuts.cpp:562 | app/keys.rs:18 | нет | Таких клавиш нет | S | вид |
-| Просмотр медиа отдельным окном | media/view/media_view_overlay_widget.cpp:662 | media/viewer.rs:143 | частично | Слой в главном окне, которое уходит в полный экран (подробности у агента 3) | L | вид |
+| Просмотр медиа отдельным окном | media/view/media_view_overlay_widget.cpp:662 | media/viewer.rs:146 | частично | Слой в главном окне, которое уходит в полный экран (подробности у агента 3) | L | вид |
 | Видео поверх всех окон (картинка в картинке) | media/view/media_view_pip.cpp:910 | – | нет | Нет (подробности у агента 3) | L | повседневное |
 | Индикатор «Соединение…» с отсчётом, «Повторить сейчас» и входом в прокси | window/window_connecting_widget.cpp:462; window/window_connecting_widget.cpp:483 | ui/chat_list.rs:534; ui/chat_list.rs:555 | частично | Только слова о состоянии; нет отсчёта, повтора и перехода в прокси | S | повседневное |
 | Вопрос перед выходом, если идёт отправка, загрузка или экспорт | core/application.cpp:1237 | app/tray.rs:407 | нет | Выход сразу | S | редкое |
@@ -251,15 +251,15 @@
 | Ключи -workdir (несколько установок) и -scale | core/launcher.cpp:610; core/launcher.cpp:612 | main.rs:55 | нет | Папка данных и масштаб не задаются ключами | S | редкое |
 | Отправка файлов через «Отправить» в Проводнике | platform/win/specific_win.cpp:834; settings/sections/settings_advanced.cpp:808 | – | нет | Нет ярлыка в SendTo и его настройки | S | редкое |
 | Файлы в аргументах запуска открывают окно отправки | mainwindow.cpp:801; core/application.cpp:1319 | main.rs:78 | нет | `--photo=` действует только в примере без сети | S | редкое |
-| Перетаскивание файлов из Проводника в окно | history/history_widget.cpp:739 | ui/frame.rs:330 | частично | Файлы принимаются, но нет зон «как фото» и «как файл» с подсветкой | S | вид |
+| Перетаскивание файлов из Проводника в окно | history/history_widget.cpp:739 | ui/frame.rs:328 | частично | Файлы принимаются, но нет зон «как фото» и «как файл» с подсветкой | S | вид |
 | Перетаскивание фото и файлов из чата в Проводник | window/main_window.cpp:1309; history/history_inner_widget.cpp:2508 | – | нет | GPUI не умеет отдавать файлы наружу, нужен свой источник перетаскивания | M | повседневное |
 | Автообновление программы | core/update_checker.cpp:2050; core/update_checker.cpp:2378; settings/sections/settings_advanced.cpp:1178 | settings/window/main_page.rs:213 | нет | Только номер версии; нет проверки, загрузки и установки | L | повседневное |
 | «Проверить обновления», бета-версии, кнопка «Обновить» в списке чатов | settings/sections/settings_advanced.cpp:1230; settings/sections/settings_advanced.cpp:1222; dialogs/dialogs_widget.cpp:2677 | – | нет | Зависит от автообновления | S | редкое |
-| Тёмный системный заголовок окна | platform/win/main_window_win.cpp:685 | ui/frame.rs:377 | не применимо | Системного заголовка у главного окна нет, он рисуется самой программой; у окна мини-приложений тёмный заголовок есть (bots/webview.rs:181) | – | вид |
+| Тёмный системный заголовок окна | platform/win/main_window_win.cpp:685 | ui/frame.rs:374 | не применимо | Системного заголовка у главного окна нет, он рисуется самой программой; у окна мини-приложений тёмный заголовок есть (bots/webview.rs:181) | – | вид |
 | Следовать тёмной теме Windows | platform/win/specific_win.cpp:380; core/application.cpp:588; settings/sections/settings_chat.cpp:779 | settings/window/main_page.rs:292 | нет | Тема выбирается только вручную | S | вид |
 | Высокое DPI и смена масштаба между мониторами | core/launcher.cpp:361; core/sandbox.cpp:319 | kit/icons.rs:1; app/notify.rs:166 (WM_DPICHANGED ведёт GPUI: gpui_platform_windows-0.3.0/src/events.rs:107) | есть | – | – | вид |
 | Свой масштаб интерфейса | settings/sections/settings_main.cpp:1068 | settings/window/main_page.rs:241 | нет | Меняется только размер текста сообщений | M | вид |
-| Ввод через IME | platform/win/main_window_win.cpp:570 | kit/input.rs:536 | есть | – | – | повседневное |
+| Ввод через IME | platform/win/main_window_win.cpp:570 | kit/input.rs:533 | есть | – | – | повседневное |
 | Сон компьютера и смена времени: переподключение | platform/win/integration_win.cpp:224; platform/win/integration_win.cpp:238 | – | нет | После пробуждения вызвать setNetworkType (tdlib-rs tl/api.tl:14450), он заново открывает соединения, как requestConnectionCheck в эталоне (platform/win/integration_win.cpp:252, 263); по смене времени пересчитать автоблокировку (:224-226) | S | редкое |
 | AppUserModelID и проверка закреплённого ярлыка | platform/win/windows_app_user_model_id.cpp:469; platform/win/windows_app_user_model_id.cpp:354 | – | нет | Не задаётся; понадобится для системных уведомлений | S | редкое |
 | Меню «Открыть с помощью» для файла | platform/win/file_utilities_win.cpp:171 | ui/message_menu.rs:230 | частично | Открывает только программой по умолчанию | S | редкое |
