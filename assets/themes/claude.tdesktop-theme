@@ -242,3 +242,5 @@ msgInShadow: #00000000;
 msgOutShadow: #00000000;
 // The mark over a message that the chat has gone to
 msgSelectOverlay: #d977574c;
+// The ripple of the round buttons in the corner of a chat
+historyToDownBgRipple: #55544f;

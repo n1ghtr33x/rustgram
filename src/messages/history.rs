@@ -9,7 +9,7 @@ use crate::{
     kit::theme::c,
     ui::{Row, Rustgram, Thread},
 };
-use gpui::{AnimationExt, AnyElement, Bounds, Context, ListOffset, Pixels, div, prelude::*, px};
+use gpui::{AnyElement, Bounds, Context, ListOffset, Pixels, div, prelude::*, px};
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, HashMap},
@@ -793,49 +793,76 @@ impl Rustgram {
         cx.notify();
     }
 
-    /// Whether the newest messages are not on the screen.
+    /// Whether the button that leads down is wanted:
+    /// HistoryWidget::cornerButtonsDownShown.
     pub fn is_away(&self) -> bool {
         let Some(chat) = self.selected.and_then(|id| self.chat(id)) else { return false };
-        self.thread.as_ref().map_or(chat.end, |thread| thread.end) != i64::MAX
-            || self.list.logical_scroll_top().item_ix < Rc::as_ref(&self.rows).len()
-                && self.list.is_scrolled_to_end() != Some(true)
+        if self.thread.as_ref().map_or(chat.end, |thread| thread.end) != i64::MAX
+            || !self.bar.shown.returns.is_empty()
+        {
+            return true;
+        }
+        let left = self.list.max_offset_for_scrollbar().y + self.list.scroll_px_offset_for_scrollbar().y;
+        left > px(TO_DOWN_SHOWN_AFTER) || self.unread_below()
     }
 
-    /// The round button that leads to the newest messages.
-    pub fn down_button(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The round buttons in the corner of the open chat, where
+    /// CornerButtons::updatePositions puts them: the one that leads down
+    /// comes up from under the edge, those to mentions and reactions come in
+    /// from the side above it, each in historyToDownDuration and evenly.
+    pub fn corner_buttons(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let chat = self.selected.and_then(|id| self.chat(id))?;
         let unread = if self.thread.is_none() { chat.unread } else { 0 };
-        let muted = chat.muted;
-        let button = div()
-                .id("to-end")
-                .absolute()
-                .right(px(12.)) // historyToDownPosition
-                .bottom(px(10.))
-                .size(px(42.))
-                .rounded_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .shadow(crate::kit::shadow::button())
-                .bg(c("historyToDownBg"))
-                .hover(|s| s.bg(c("historyToDownBgOver")))
-                .child(icon("history_down_arrow", c("historyToDownFg"), scale))
-                .when(unread > 0, |el| el.child(crate::messages::unread::count_above(unread, muted)))
-                .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
-                    // With Ctrl it goes past the answers that were followed.
-                    this.go_down(event.modifiers().control, cx)
-                }));
-        let there = crate::kit::anim::spring(self.is_away());
-        let button = button.with_spring(("to-end-in", chat.id as u64), there, |el, p| {
-            let p = p.0.clamp(0., 1.);
-            if p < 0.02 {
-                return el.size(px(0.)).invisible();
-            }
-            el.opacity(p).bottom(px(10. - 30. * (1. - p)))
+        let down = round_button("to-end", "history_down_arrow", scale)
+            .when(unread > 0, |el| el.child(crate::messages::unread::count_above(unread)))
+            .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
+                // With Ctrl it goes past the answers that were followed.
+                this.go_down(event.modifiers().control, cx)
+            }));
+        let [(mentions, mention), (reactions, reaction)] = self.thing_buttons(scale, cx);
+        let wanted = [self.is_away(), mentions, reactions].map(f32::from);
+        let id = ("corner-buttons", chat.id as u64);
+        let corner = div().absolute().inset_0();
+        let buttons = anim::follow(id, wanted, TO_DOWN_DURATION, corner, move |el, [down_in, mention_in, reaction_in]| {
+            // A button is 52 by 62 with its circle at (5, 15), and stands
+            // historyToDownPosition (12, 10) from the corner; the next one
+            // is historyUnreadThingsSkip 4 above it.
+            let there = |shown: f32, button: gpui::Stateful<gpui::Div>| (shown > 0.).then_some(button);
+            let from_side = |shown: f32| px(64. * shown - 47.);
+            let above = 15. + 66. * down_in;
+            el.children(there(down_in, down).map(|el| el.right(px(17.)).bottom(px(72. * down_in - 57.))))
+                .children(there(mention_in, mention).map(|el| el.right(from_side(mention_in)).bottom(px(above))))
+                .children(there(reaction_in, reaction).map(|el| {
+                    el.right(from_side(reaction_in)).bottom(px(above + 66. * mention_in))
+                }))
         });
-        Some(button.into_any_element())
+        Some(buttons.into_any_element())
     }
+}
+
+/// historyToDownShownAfter: how far from its end the chat shows the button
+/// that leads there
+const TO_DOWN_SHOWN_AFTER: f32 = 480.;
+/// historyToDownDuration
+const TO_DOWN_DURATION: u64 = 150;
+
+/// historyToDown: the circle of a button in the corner of the chat, with its
+/// shadow, its ripple and its icon. Whoever shows it says where it stands.
+pub fn round_button(id: &'static str, name: &'static str, scale: f32) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .absolute()
+        .size(px(42.))
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .shadow(crate::kit::shadow::button())
+        .bg(c("historyToDownBg"))
+        .hover(|s| s.bg(c("historyToDownBgOver")))
+        .child(anim::ripple_of("ripple", anim::Shape::Circle(21.), "historyToDownBgRipple"))
+        .child(icon(name, c("historyToDownFg"), scale))
 }
 
 #[cfg(test)]

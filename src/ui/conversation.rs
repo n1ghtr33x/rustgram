@@ -436,8 +436,7 @@ impl Rustgram {
                         })
                     }))
                 })
-                .children(self.down_button(scale, cx).filter(|_| !self.panel.open))
-                .children(self.thing_buttons(scale, cx).into_iter().filter(|_| !self.panel.open))
+                .children(self.corner_buttons(scale, cx).filter(|_| !self.panel.open))
                 .children(self.render_inline(scale, cx))
                 .children(self.render_hints(cx))
                 .children(self.found_list(cx).map(|found| {

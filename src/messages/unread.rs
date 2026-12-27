@@ -2,13 +2,12 @@
 //! read what is seen, and the buttons to mentions and reactions.
 
 use crate::{
-    kit::icons::icon,
     telegram::model::{Chat, Message},
     telegram::td::HISTORY,
     kit::theme::c,
-    ui::{Row, Rustgram, badge},
+    ui::{Row, Rustgram},
 };
-use gpui::{AnyElement, Context, FontWeight, ListOffset, div, prelude::*, px};
+use gpui::{Context, FontWeight, ListOffset, Stateful, div, prelude::*, px};
 use std::time::Duration;
 use tdlib_rs::{
     enums::{FoundChatMessages, Messages, SearchMessagesFilter},
@@ -195,43 +194,41 @@ impl Rustgram {
         self.mark_read(id, ids, cx);
     }
 
-    /// The round buttons above the one that leads down.
-    pub fn thing_buttons(&self, scale: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let chat = self.selected.and_then(|id| self.chat(id));
-        let Some(chat) = chat.filter(|_| self.thread.is_none()) else { return Vec::new() };
-        let below = self.is_away() as usize;
+    /// The round buttons to the mentions and to the reactions that have not
+    /// been seen, and whether each is wanted.
+    pub fn thing_buttons(&self, scale: f32, cx: &mut Context<Self>) -> [(bool, Stateful<gpui::Div>); 2] {
+        let chat = self.selected.and_then(|id| self.chat(id)).filter(|_| self.thread.is_none());
+        let (mentions, hearts) = chat.map_or((0, 0), |chat| (chat.mentions, chat.hearts));
         [
-            (Thing::Mention, "to-mention", "history_unread_mention", chat.mentions),
-            (Thing::Reaction, "to-reaction", "history_unread_reaction", chat.hearts),
+            (Thing::Mention, "to-mention", "history_unread_mention", mentions),
+            (Thing::Reaction, "to-reaction", "history_unread_reaction", hearts),
         ]
-        .into_iter()
-        .filter(|(.., count)| *count > 0)
-        .enumerate()
-        .map(|(at, (thing, id, name, count))| {
-            div()
-                .id(id)
-                .absolute()
-                .right(px(12.))
-                .bottom(px(10. + (at + below) as f32 * 54.))
-                .size(px(42.))
-                .rounded_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .shadow(crate::kit::shadow::button())
-                .bg(c("historyToDownBg"))
-                .hover(|s| s.bg(c("historyToDownBgOver")))
-                .child(icon(name, c("historyToDownFg"), scale))
-                .child(count_above(count, false))
+        .map(|(thing, id, name, count)| {
+            let button = crate::messages::history::round_button(id, name, scale)
+                .when(count > 0, |el| el.child(count_above(count)))
                 .on_click(cx.listener(move |this, _, _, cx| this.next_thing(thing, cx)))
                 .on_mouse_down(
                     gpui::MouseButton::Right,
                     cx.listener(move |this, _, _, cx| this.read_things(thing, cx)),
-                )
-                .into_any_element()
+                );
+            (count > 0, button)
         })
-        .collect()
+    }
+
+    /// Whether the first message that has not been read lies below what is
+    /// seen: the button that leads down is there for it.
+    pub fn unread_below(&self) -> bool {
+        let chat = self.selected.and_then(|id| self.chat(id));
+        let Some(chat) = chat.filter(|chat| chat.unread > 0 && self.thread.is_none()) else { return false };
+        let read = if self.td.is_some() { chat.read_inbox } else { read_in_demo(chat) };
+        let read = read.max(self.bar.read);
+        let unread = |row: &Row| matches!(row, Row::Message { message, .. } if message.id > read && !message.out);
+        let Some(first) = self.rows.iter().position(unread) else { return false };
+        let spots = self.bar.shown.spots.borrow();
+        match spots.get(&first) {
+            Some(spot) => spot.top() >= self.list.viewport_bounds().bottom(),
+            None => spots.keys().next_back().is_some_and(|last| first > *last),
+        }
     }
 
     /// The right button marks all of them as seen.
@@ -313,18 +310,32 @@ impl Rustgram {
     }
 }
 
-/// The number at the top of a round button.
-pub fn count_above(count: i32, muted: bool) -> gpui::Div {
-    let text = if count > 999 { "999+".into() } else { count.to_string() };
-    let bg = c(if muted { "dialogsUnreadBgMuted" } else { "dialogsUnreadBg" });
-    div()
-        .absolute()
-        .top(px(-9.))
-        .left(px(-10.))
-        .right(px(-10.))
-        .flex()
-        .justify_center()
-        .child(badge(text, bg, c("dialogsUnreadFg"), 19.).px(px(5.)))
+/// The number at the top of a round button: JumpDownButton::paintEvent. It
+/// is historyToDownBadgeSize high, begins with the button of 52 by 62, which
+/// is 15 above its circle, and never has the colour of a muted chat.
+pub fn count_above(count: i32) -> gpui::Div {
+    div().absolute().top(px(-15.)).left(px(-10.)).right(px(-10.)).flex().justify_center().child(
+        div()
+            .flex_none()
+            .h(px(22.))
+            .min_w(px(22.))
+            .px(px(5.)) // dialogsUnreadPadding
+            .rounded(px(11.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(c("dialogsUnreadBg"))
+            .text_color(c("dialogsUnreadFg"))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(badge_text(count)),
+    )
+}
+
+/// ComputeUnreadBadgeText with four digits allowed: longer numbers keep
+/// their last four after two dots.
+fn badge_text(count: i32) -> String {
+    let text = count.to_string();
+    if text.len() > 5 { format!("..{}", &text[text.len() - 4..]) } else { text }
 }
 
 #[cfg(test)]
@@ -343,6 +354,13 @@ mod tests {
         assert_eq!(first_unread(&all, 2), Some(4));
         assert_eq!(first_unread(&all, 0), None);
         assert_eq!(first_unread(&all, 4), None);
+    }
+
+    #[test]
+    fn long_numbers_keep_their_end() {
+        assert_eq!(badge_text(7), "7");
+        assert_eq!(badge_text(12345), "12345");
+        assert_eq!(badge_text(123456), "..3456");
     }
 
     #[test]
