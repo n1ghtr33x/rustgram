@@ -6,9 +6,10 @@ use crate::kit::theme::c;
 use gpui::{
     Animation, AnimationElement, AnimationExt, AnyElement, App, AvailableSpace, Bounds,
     Canvas, ContentMask, Corners, Div, Element, ElementId, GlobalElementId, HitboxBehavior, Hsla,
-    InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseUpEvent,
-    PathBuilder, Pixels, Point, Rgba, SpringAnimation, SpringConfig, Style, Window, canvas, div,
-    fill, linear_color_stop, linear_gradient, point, prelude::*, px, size,
+    InspectorElementId, IntoElement, LayoutId, LineCap, LineJoin, MouseButton, MouseDownEvent,
+    MouseUpEvent, PathBuilder, PathStyle, Pixels, Point, Rgba, SpringAnimation, SpringConfig,
+    StrokeOptions, Style, Window, canvas, div, fill, linear_color_stop, linear_gradient, point,
+    prelude::*, px, size,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -589,16 +590,297 @@ pub fn fold(
         .into_any_element()
 }
 
-/// The three dots of somebody who is typing.
-pub fn dots(color: Hsla) -> Div {
-    let dot = |i: usize| {
-        let wave = Animation::new(Duration::from_millis(1100)).repeat_synced().with_max_fps(20.);
-        div().size(px(3.)).rounded_full().bg(color).with_animation(("dot", i), wave, move |el, t| {
-            let phase = (t - i as f32 * 0.16).rem_euclid(1.);
-            el.opacity(0.3 + 0.7 * (phase * std::f32::consts::PI).sin().powi(4))
-        })
+/// What somebody does in a chat, by the drawing that
+/// send_action_animations.cpp has for it
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Doing {
+    /// Typing, and what has no drawing of its own
+    Typing,
+    /// Recording a voice message or a video
+    Record,
+    /// Sending a file, a photo, a video or a voice message
+    Upload,
+    /// Recording or sending a round video
+    Round,
+    ChooseSticker,
+}
+
+impl Doing {
+    /// Impl::width: the room before the words
+    fn width(self) -> f32 {
+        match self {
+            // historySendActionTypingPosition.x and three of TypingDelta
+            Self::Typing => 4. + 3. * 6.,
+            // RecordPosition.x and five of RecordDelta
+            Self::Record => 1. + 5. * 4.,
+            // four of UploadDelta
+            Self::Upload => 4. * 5.,
+            // RoundPosition.x and RoundRadius twice, and lineWidth twice
+            Self::Round => 2. * 3. + 2. * 4. + 2.,
+            // ChooseStickerPosition.x, two eyes with a step after each, and three steps
+            Self::ChooseSticker => 1. + 2. * (7. + 2.) + 2. + 2. * 2.,
+        }
+    }
+}
+
+/// Impl::frameTime: the milliseconds that the drawings which repeat
+/// themselves count. They share one clock, and without animations it stands.
+fn frame_ms() -> f32 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    if STILL.load(Ordering::Relaxed) {
+        return 0.;
+    }
+    START.get_or_init(Instant::now).elapsed().as_secs_f32() * 1000. / slow()
+}
+
+/// TypingAnimation: the radius of the dot `dot` at `ms` of
+/// historySendActionTypingDuration. Each grows and shrinks in two of
+/// TypingHalfPeriod, TypingDeltaTime after the one before it.
+fn typing_radius(ms: f32, dot: usize) -> f32 {
+    // TypingSmallNumerator and TypingLargeNumerator by TypingDenominator
+    let (small, large) = (16. / 12., 28. / 12.);
+    let ms = (ms - 150. * dot as f32).rem_euclid(800.);
+    let grown = match ms {
+        ms if ms < 320. => ease_out_circ(ms / 320.),
+        ms if ms < 640. => 1. - ease_out_circ((ms - 320.) / 320.),
+        _ => 0.,
     };
-    div().flex_none().flex().items_end().gap(px(2.)).pl(px(3.)).h(px(13.)).children((0..3).map(dot))
+    small + (large - small) * grown
+}
+
+/// ChooseStickerAnimation at `ms` of its two seconds: how far the pupils
+/// stand from the left of their eyes, how far the eyes have moved to the
+/// right, and by how much they are lower while they blink.
+fn sticker_eyes(ms: f32) -> (f32, f32, f32) {
+    // inLeftOffset, inRightOffset, outXOffset, minProgress, outHeightOffset
+    let (left, right, shift, least, lower) = (1.5, 7. - 2.5, 1.5, 0.3, 1.5);
+    let ms = ms.rem_euclid(2000.);
+    let forth = ms < 1000.;
+    // It moves in the first half of each second and rests in the other.
+    let progress = ms / 500. - if forth { 0. } else { 2. };
+    let moved = progress.min(1.);
+    let near = ease_in_circ((moved / least).min(1.));
+    let open = ease_out_circ(((moved - least) / (1. - least)).max(0.));
+    let pupil = if forth { left * near + right * (1. - near) } else { left * (1. - near) + right * near };
+    let eyes = shift * if forth { 1. - ease_out_circ(progress / 2.) } else { ease_out_quint(progress / 2.) };
+    (pupil, eyes, (near - open) * lower)
+}
+
+/// A line of `width` with round ends and corners through `points`.
+pub fn paint_line(points: &[(f32, f32)], width: f32, color: Hsla, window: &mut Window) {
+    let line = StrokeOptions {
+        line_width: width,
+        line_cap: LineCap::Round,
+        line_join: LineJoin::Round,
+        ..Default::default()
+    };
+    let mut path = PathBuilder::fill().with_style(PathStyle::Stroke(line));
+    for (at, (x, y)) in points.iter().enumerate() {
+        let to = point(px(*x), px(*y));
+        if at == 0 { path.move_to(to) } else { path.line_to(to) }
+    }
+    if let Ok(path) = path.build() {
+        window.paint_path(path, color);
+    }
+}
+
+pub fn paint_disc(center: (f32, f32), radius: f32, color: Hsla, window: &mut Window) {
+    let corner = point(px(center.0 - radius), px(center.1 - radius));
+    let disc = Bounds::new(corner, size(px(radius * 2.), px(radius * 2.)));
+    window.paint_quad(fill(disc, color).corner_radii(px(radius)));
+}
+
+/// SendActionAnimation: the drawing that moves before the words about what
+/// somebody does in a chat. It is as wide as Telegram Desktop makes it and
+/// as high as a line of text, and stands where that line begins.
+pub fn doing(kind: Doing, color: Hsla) -> Canvas<()> {
+    let drawing = canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let ms = frame_ms();
+            // SendActionPainter::paint gives the base line: normalFont->ascent
+            let (x, y) = (bounds.left().as_f32(), bounds.top().as_f32() + 14.);
+            // The first of the arcs or arrows comes, the last one goes.
+            let seen = |at: usize, last: usize, progress: f32| match at {
+                0 => progress,
+                at if at == last => 1. - progress,
+                _ => 1.,
+            };
+            match kind {
+                Doing::Typing => {
+                    for dot in 0..3 {
+                        // TypingPosition and TypingDelta
+                        let center = (x + 0.5 + 4. + 6. * dot as f32, y - 0.5 - 4.);
+                        paint_disc(center, typing_radius(ms, dot), color, window);
+                    }
+                }
+                Doing::Record => {
+                    // historySendActionRecordDuration: four arcs of a twelfth
+                    // of a circle run to the right by RecordDelta.
+                    let progress = ms.rem_euclid(500.) / 500.;
+                    let center = (x, y - 4.);
+                    for arc in 0..4 {
+                        let radius = 1. + 4. * (progress + arc as f32);
+                        let points: Vec<_> = (0..=6)
+                            .map(|step| {
+                                let angle = (step as f32 / 6. - 0.5) * TAU / 12.;
+                                (center.0 + radius * angle.cos(), center.1 + radius * angle.sin())
+                            })
+                            .collect();
+                        paint_line(&points, 2., color.opacity(seen(arc, 3, progress)), window);
+                    }
+                }
+                Doing::Upload => {
+                    // historySendActionUploadDuration: three arrows run to
+                    // the right by UploadDelta.
+                    let progress = ms.rem_euclid(500.) / 500.;
+                    for arrow in 0..3 {
+                        let (left, middle) = (x + 5. * (progress + arrow as f32), y - 4.);
+                        // UploadSizeNumerator by UploadDenominator
+                        let points = [(left, middle - 4.), (left + 4., middle), (left, middle + 4.)];
+                        paint_line(&points, 2., color.opacity(seen(arrow, 2, progress)), window);
+                    }
+                }
+                Doing::Round => {
+                    // kRoundPeriod: a disc that dims to kMinOpacity and back
+                    let half = ms.rem_euclid(800.) / 400.;
+                    let bright = if STILL.load(Ordering::Relaxed) { 1. } else { 1. - (half - 1.).abs() };
+                    let least = 55. / 255.;
+                    // RoundPosition and RoundRadius
+                    paint_disc((x + 3. + 4., y - 4.), 4., color.opacity(least + (1. - least) * bright), window);
+                }
+                Doing::ChooseSticker => {
+                    let (pupil, eyes, lower) = sticker_eyes(ms);
+                    // ChooseStickerPosition; EyeWidth, EyeHeight and EyeStep
+                    let (left, top) = (x + 1. + eyes, y - 10.);
+                    for eye in 0..2 {
+                        let left = left + (7. + 2.) * eye as f32;
+                        let (wide, high) = (7. / 2., (11. - lower) / 2.);
+                        let middle = (left + wide, top + lower + high);
+                        let around: Vec<_> = (0..=24)
+                            .map(|step| {
+                                let angle = step as f32 / 24. * TAU;
+                                (middle.0 + wide * angle.cos(), middle.1 + high * angle.sin())
+                            })
+                            .collect();
+                        // outStrokeWidth; the pupil of inSize with inStrokeWidth around it
+                        paint_line(&around, 0.8 * 1.3, color, window);
+                        paint_disc((left + pupil + 1., top + (11. - 2.) / 2. + 1.), 1. + 0.6 * 1.3, color, window);
+                    }
+                }
+            }
+            // A row that is scrolled out of sight does not wake the window.
+            let seen = window.content_mask().bounds.intersects(&bounds);
+            if seen && !STILL.load(Ordering::Relaxed) {
+                window.request_animation_frame();
+            }
+        },
+    );
+    drawing.flex_none().w(px(kind.width())).h(px(18.))
+}
+
+/// CrossAnimation::paint without its loading: the cross of a CrossButton
+/// that is `shown` of the way there. It grows from `least` of itself, turns
+/// a quarter and becomes solid. `side` is the square that it stands in the
+/// middle of, `skip` what the square leaves around it, `stroke` its line.
+pub fn cross(shown: f32, (side, skip, stroke, least): (f32, f32, f32, f32), color: Hsla) -> Canvas<()> {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let scale = shown + least * (1. - shown);
+            let skip = scale * skip + (1. - scale) * side / 2.;
+            let (wide, line) = (side - 2. * skip, stroke / std::f32::consts::SQRT_2);
+            let half = wide / 2.;
+            // Around its middle, clockwise from the left end of the upper left arm
+            let outline = [
+                (-half, line - half),
+                (line - half, -half),
+                (0., -line),
+                (half - line, -half),
+                (half, line - half),
+                (line, 0.),
+                (half, half - line),
+                (half - line, half),
+                (0., line),
+                (line - half, half),
+                (-half, half - line),
+                (-line, 0.),
+            ];
+            let (sin, cos) = ((1. - shown) * PI / 2.).sin_cos();
+            let middle = bounds.origin + point(px(side / 2.), px(side / 2.));
+            let mut path = PathBuilder::fill();
+            for (at, (x, y)) in outline.into_iter().enumerate() {
+                let to = middle + point(px(x * cos - y * sin), px(y * cos + x * sin));
+                if at == 0 { path.move_to(to) } else { path.line_to(to) }
+            }
+            path.close();
+            if let Ok(path) = path.build() {
+                window.paint_path(path, color.opacity(shown));
+            }
+        },
+    )
+    .size(px(side))
+}
+
+/// InfiniteRadialAnimation::computeState with defaultInfiniteRadialAnimation,
+/// `ms` after its start: where the arc begins and how long it is, as shares
+/// of a circle that are counted as Qt counts them, against the clock from
+/// three o'clock. It turns once in linearPeriod, and in every sinePeriod it
+/// grows from arcMin to arcMax and shrinks again.
+fn infinite_arc(ms: f32) -> (f32, f32) {
+    // arcMin and arcMax
+    let (least, most) = (0.0625, 0.75);
+    // linearPeriod, sinePeriod, sineDuration; sineShift less sineDuration
+    let (turn, period, change, rest) = (1000., 3000., 1000., 500.);
+    let linear = 1. - (ms / turn).fract();
+    let (cycles, relative) = ((ms / period).floor(), ms.rem_euclid(period));
+    let basic = (linear + least + cycles * (1. + least - most)).fract();
+    let length = match relative {
+        ms if ms <= rest => least,
+        ms if ms <= rest + change => least + (most - least) * sine_in_out((ms - rest) / change),
+        ms if ms <= period - change => most,
+        ms => most - (most - least) * sine_in_out((ms - (period - change)) / change),
+    };
+    (basic - length, length)
+}
+
+/// InfiniteRadialAnimation: an arc of `thickness` in a square of `side`
+/// that turns for as long as it is drawn.
+pub fn infinite_radial(id: impl Into<ElementId>, side: f32, thickness: f32, color: Hsla) -> Canvas<()> {
+    let id = id.into();
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let still = STILL.load(Ordering::Relaxed);
+            let start = window.with_global_id(id, |id, window| {
+                window.with_element_state(id, |start: Option<Instant>, _| {
+                    let start = start.unwrap_or_else(Instant::now);
+                    (start, start)
+                })
+            });
+            // anim::Disabled: the whole circle.
+            let (from, length) = match still {
+                true => (0., 1.),
+                false => infinite_arc(start.elapsed().as_secs_f32() * 1000. / slow()),
+            };
+            let center = bounds.center();
+            // The line stays inside the square.
+            let radius = (side - thickness) / 2.;
+            let steps = (length * 90.).ceil().max(1.) as usize;
+            let points: Vec<_> = (0..=steps)
+                .map(|step| {
+                    let angle = (from + length * step as f32 / steps as f32) * TAU;
+                    (center.x.as_f32() + radius * angle.cos(), center.y.as_f32() - radius * angle.sin())
+                })
+                .collect();
+            paint_line(&points, thickness, color, window);
+            if !still {
+                window.request_animation_frame();
+            }
+        },
+    )
+    .flex_none()
+    .size(px(side))
 }
 
 /// Presses, and when each was released
@@ -1019,6 +1301,29 @@ mod tests {
         assert_eq!(line.step(2, (70., 60.), later(410)), ((70., 60.), false));
         // The strip is back after a while with another tab: no slide.
         assert_eq!(line.step(3, (200., 30.), later(2000)).0, (200., 30.));
+    }
+
+    #[test]
+    fn what_somebody_does_is_drawn_as_in_telegram() {
+        let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+        // A dot is small, large after TypingHalfPeriod and small again; the
+        // next one follows TypingDeltaTime later.
+        let (small, large) = (16. / 12., 28. / 12.);
+        assert!(near(typing_radius(0., 0), small) && near(typing_radius(320., 0), large));
+        assert!(near(typing_radius(700., 0), small) && near(typing_radius(800., 0), small));
+        assert!(near(typing_radius(470., 1), large) && near(typing_radius(100., 1), small));
+        assert_eq!([Doing::Typing, Doing::Record, Doing::Upload, Doing::Round, Doing::ChooseSticker].map(Doing::width), [22., 21., 20., 16., 25.]);
+        // The pupils go from the right of their eyes to the left and back.
+        let (pupil, eyes, lower) = sticker_eyes(0.);
+        assert!(near(pupil, 4.5) && near(eyes, 1.5) && near(lower, 0.));
+        let (pupil, eyes, _) = sticker_eyes(999.);
+        assert!(near(pupil, 1.5) && eyes < 0.01);
+        assert!(near(sticker_eyes(1999.).0, 4.5));
+        // The arc of «Connecting» begins short, is at its longest in the
+        // middle of sinePeriod, and has turned on when it is short again.
+        assert!(near(infinite_arc(0.).1, 0.0625) && near(infinite_arc(1750.).1, 0.75));
+        let (from, length) = infinite_arc(3000.);
+        assert!(near(length, 0.0625) && near(from, 0.375 - 0.0625), "{from}");
     }
 
     #[test]

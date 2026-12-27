@@ -730,6 +730,15 @@ impl Rustgram {
                     .text_color(c("windowSubTextFg"))
                     .child(note)
             }));
+        // The fingers lead back to the chats.
+        let list = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(list)
+            .child(self.list_gestures(cx));
         let base = div().flex_none().flex().flex_col().w(px(width)).h_full();
         Some(base.bg(c("dialogsBg")).child(top).child(list))
     }

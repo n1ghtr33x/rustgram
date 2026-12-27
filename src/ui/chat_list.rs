@@ -5,6 +5,8 @@ use crate::{
     app::keys::Keys,
     app::layout::is_single,
     bots::webapp::{From, Launch},
+    chats::list::Slide,
+    chats::moving::{Drawn, stack, within},
     chats::rows::{self, Special, Words},
     kit::anim,
     kit::emoji,
@@ -14,22 +16,43 @@ use crate::{
         self, ALL, ARCHIVE, Chat, ChatKind, Folder, Promo,
     },
     kit::theme::c,
+    stories::unfold::FULL,
 };
 use gpui::{
-    AnyElement, App, Context, Div, Focusable, FontWeight, MouseButton,
+    AnyElement, App, Context, Div, Focusable, FontWeight, MouseButton, ScrollHandle,
     SharedString, Stateful, div, point, px,
 };
 use std::time::{Duration, Instant};
 
+/// How far above and below what is seen the rows are made too. It is more
+/// than all that can stand before the first row.
+const SPARE: f32 = 400.;
+
+/// defaultDialogRow, taggedDialogRow, forumDialogRow, taggedForumDialogRow:
+/// the height of a row, and where its text and its labels are
+fn row_shape(topics: bool, marks: bool) -> (f32, f32, f32) {
+    match (topics, marks) {
+        (false, false) => (ROW, 34., 0.),
+        (false, true) => (72., 30., 52.),
+        (true, false) => (80., 32., 0.),
+        (true, true) => (96., 32., 77.),
+    }
+}
+
 impl Rustgram {
     /// The chats of the open folder, or everything that is searched for.
     pub fn visible_chats(&self, cx: &Context<Self>) -> Vec<&Chat> {
-        let query = self.search.read(cx).text().trim().to_lowercase();
+        self.chats_in(self.folder, &self.search.read(cx).text().trim().to_lowercase())
+    }
+
+    /// The chats of a folder in their order, or all that have `query` in
+    /// their names.
+    fn chats_in(&self, folder: i32, query: &str) -> Vec<&Chat> {
         let order = |chat: &Chat| {
             if query.is_empty() {
-                chat.lists.get(&self.folder).map(|(order, _)| *order)
+                chat.lists.get(&folder).map(|(order, _)| *order)
             } else {
-                let found = chat.title.to_lowercase().contains(&query);
+                let found = chat.title.to_lowercase().contains(query);
                 chat.lists.values().map(|(order, _)| *order).max().filter(|_| found)
             }
         };
@@ -120,10 +143,9 @@ impl Rustgram {
 
     /// Where the chat that the arrows have chosen is drawn: its menu opens there.
     pub fn key_cursor_place(&self, cx: &App) -> Option<Point<Pixels>> {
-        let scroll = &self.chat_list.scroll;
-        let row = scroll.bounds_for_item(cx.global::<Keys>().cursor_row?)?;
+        let middle = self.row_middle(cx.global::<Keys>().cursor?)?;
         // nameLeft of the row, and its middle
-        Some(point(row.left() + px(68.), row.top() + scroll.offset().y + row.size.height / 2.))
+        Some(point(self.chat_list.scroll.bounds().left() + px(68.), px(middle)))
     }
 
     /// Unread chats of a folder, and whether all of them are muted.
@@ -435,73 +457,54 @@ impl Rustgram {
         if recently {
             chats = recent.into_iter().filter_map(|id| self.chat(id)).collect();
         }
-        let shown: Vec<i64> = chats.iter().map(|chat| chat.id).collect();
-        let mut rows: Vec<AnyElement> = chats
-            .into_iter()
-            .map(|chat| {
-                let id = chat.id;
-                let pinned =
-                    !searching && !recently && chat.lists.get(&self.folder).is_some_and(|(_, pinned)| *pinned);
-                let row = self.chat_row(chat, pinned, narrow, width, scale, cx);
-                let row = if pinned { self.movable(row, id, width, narrow, cx) } else { row };
-                row.on_click(cx.listener(move |this, _, window, cx| {
-                    if searching || recently {
-                        this.add_recent(id, cx);
-                    }
-                    this.open(id, window, cx)
-                }))
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                        this.open_chat_menu(id, event.position, cx)
-                    }),
-                )
-                .into_any_element()
-            })
-            .collect();
-        if searching {
-            rows.extend(self.global_rows(&shown, cx));
-        }
-        let after = rows.len() - shown.len();
-        if recently {
-            rows.insert(0, self.recent_head(cx).into_any_element());
-        }
-        if !searching && !narrow {
-            rows.splice(0..0, self.frequent(cx));
-        }
         let state = &self.chat_list;
         let archive = self.folder == ALL && !searching && !recently && archived;
-        // The chat that the arrows have chosen is a child of the list, and
-        // the list scrolls to it once.
-        let before = rows.len() - after - shown.len() + usize::from(archive);
-        let chosen = cx.global::<Keys>().cursor.and_then(|id| shown.iter().position(|other| *other == id));
-        let chosen = chosen.map(|at| at + before);
-        if cx.global::<Keys>().reveal || cx.global::<Keys>().cursor_row != chosen {
-            let keys = cx.global_mut::<Keys>();
-            keys.cursor_row = chosen;
-            let reveal = std::mem::take(&mut keys.reveal);
-            if let Some(row) = chosen.filter(|_| reveal) {
-                state.scroll.scroll_to_item(row);
-            }
+        // What stands before the chats and after them
+        let mut before: Vec<AnyElement> = Vec::new();
+        if !searching && !narrow {
+            before.extend(self.frequent(cx));
         }
-        let empty = rows.is_empty() && !archive;
-        // Nor are there stories while the user searches.
-        let stories = self.folder == ALL && !searching && !narrow && !recently && !state.focused;
+        if recently {
+            before.push(self.recent_head(cx).into_any_element());
+        }
+        let after = match searching {
+            true => {
+                let shown: Vec<i64> = chats.iter().map(|chat| chat.id).collect();
+                self.global_rows(&shown, cx)
+            }
+            false => Vec::new(),
+        };
+        let empty = chats.is_empty() && before.is_empty() && after.is_empty() && !archive;
+        let plain = !searching && !recently;
+        let child = before.len() + usize::from(archive);
+        let rows = self.chats_rows(chats, self.folder, Some((child, plain)), &state.scroll, narrow, width, scale, cx);
+        let stories = self.stories_shown(narrow, cx);
+        let unfolded = state.unfold.shown;
+        // The cross is there while the user is in the search: updateCancelSearch.
+        let crossed = searching || recently || state.focused;
         // dialogsFilter: another ground and a line around it with the focus
         let (field_bg, field_line) = match state.focused {
             true => (c("filterInputActiveBg"), c("windowBgRipple")),
             false => (c("filterInputInactiveBg"), gpui::transparent_black()),
         };
         // The rings on the photos remain in the narrow list.
-        let small = (stories && !state.stories_open).then(|| self.story_strip_small(field_bg, cx)).flatten();
-        let large = (stories && state.stories_open).then(|| self.story_strip(scale, cx)).flatten();
-        let locks = self.layout.lock.is_some() && !searching;
-        let beside = small.as_ref().map_or(0., |(_, width)| *width);
+        let small = (stories && unfolded <= 0.).then(|| self.story_strip_small(field_bg, cx)).flatten();
+        let large = (stories && unfolded >= 1.).then(|| self.story_strip(scale, cx)).flatten();
+        let locks = self.layout.lock.is_some() && !crossed;
+        let beside = if stories { self.stories_small_width() * (1. - unfolded) } else { 0. };
         let (left, right) = match (single, narrow) {
             (true, _) => (7., 11.),
             (false, false) => (11., 7.),
             (false, true) => (7., 7.),
         };
+        let between = (stories && unfolded > 0. && unfolded < 1.).then(|| {
+            // The button beside the field is 30 wide and 4 from it.
+            let edge = width - right - if single { 0. } else { 34. };
+            let small = (edge - self.stories_small_width() + 8., 16.);
+            // chatsFiltersTabs and the line under them
+            let large = TOP_BAR + if single && self.folders.len() > 1 { 34. } else { 0. };
+            self.stories_between(unfolded, (small, large), width, field_bg, scale)
+        });
         div()
             .flex_none()
             .flex()
@@ -574,28 +577,7 @@ impl Rustgram {
                             )
                         })
                         .children(small.map(|(strip, _)| strip))
-                        .when(searching, |el| {
-                            el.child(
-                                div()
-                                    .id("clear-search")
-                                    .absolute()
-                                    .right(px(-2.))
-                                    .top(px(-2.))
-                                    .size(px(35.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .child(icon(
-                                        "dialogs_cancel_search",
-                                        c("dialogsMenuIconFg"),
-                                        scale,
-                                    ))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.clear_search(cx);
-                                    })),
-                            )
-                        }),
+                        .child(self.search_cross(crossed, cx)),
                     ))
                     .when(!single, |el| {
                         let name = if narrow { "chats_expand" } else { "chats_collapse" };
@@ -618,8 +600,9 @@ impl Rustgram {
             )
             .when(searching && !narrow, |el| el.child(self.global_filters(scale, cx)))
             .when(single && self.folders.len() > 1, |el| el.child(self.folder_tabs(cx)))
-            // dialogsStoriesFull
-            .child(anim::fold("stories-in", 77., c("dialogsBg"), large))
+            .when(unfolded > 0., |el| {
+                el.child(div().flex_none().w_full().h(px(FULL * unfolded)).overflow_hidden().children(large))
+            })
             .children(self.entrance_plate(narrow, cx))
             .children(self.birthday_plate(narrow, scale, cx))
             .when(self.folder == ARCHIVE && !searching, |el| {
@@ -645,13 +628,8 @@ impl Rustgram {
                         })),
                 )
             })
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        div()
+            .child({
+                let list = div()
                             .id("dialogs")
                             .track_scroll(&state.scroll)
                             // The mouse takes the choice of the arrows away.
@@ -661,19 +639,27 @@ impl Rustgram {
                                     cx.notify();
                                 }
                             }))
-                            .on_drop(cx.listener(|this, drag: &crate::chats::order::Drag, _, cx| {
-                                this.drop_pinned(drag, cx)
-                            }))
                             .size_full()
                             .overflow_y_scroll()
+                            // A swipe is not for scrolling, but a wheel that
+                            // is tilted or turned with Shift is.
+                            .restrict_scroll_to_axis()
+                            .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, _, cx| {
+                                if let gpui::ScrollDelta::Lines(lines) = event.delta
+                                    && lines.y == 0.
+                                    && !this.chat_list.touchpad
+                                {
+                                    let scroll = &this.chat_list.scroll;
+                                    scroll.set_offset(scroll.offset() + point(px(0.), px(lines.x * LINE)));
+                                    cx.notify();
+                                }
+                            }))
                             .when(archive, |el| {
-                                let row = match self.layout.archive_folded {
-                                    true => self.archive_line(self.unread_in(ARCHIVE).0, narrow, scale),
-                                    false => self.archive_row(scale),
-                                };
-                                el.child(self.archive_clicks(row, cx))
+                                el.child(self.archive_clicks(self.archive_entry(narrow, scale), cx))
                             })
-                            .children(rows)
+                            .children(before)
+                            .child(rows)
+                            .children(after)
                             .when(empty && searching && !narrow, |el| {
                                 el.child(
                                     div()
@@ -688,12 +674,245 @@ impl Rustgram {
                                 Some(skeleton) => el.child(skeleton),
                                 None => el.when(!narrow, |el| el.child(self.chats_empty(cx))),
                             })
-                            .child(crate::kit::scroll::bar(&state.scroll).long()),
-                    )
+                            .child(crate::kit::scroll::bar(&state.scroll).long());
+                let area = div().relative().flex_1().min_h_0().overflow_hidden();
+                let area = match &state.slide {
+                    Some(slide) => area.children(self.chats_slide(slide, list, narrow, width, scale, cx)),
+                    None => area.child(list),
+                };
+                area.child(self.list_gestures(cx))
                     .child(self.chats_up_button(narrow, scale, cx))
-                    .children(self.connection_plate(narrow)),
-            )
+                    .child(self.connection_plate(narrow))
+            })
+            .children(between)
             .children(self.archive_menu(scale, cx))
+    }
+
+    /// dialogsCancelSearch: the cross at the end of the search field, which
+    /// grows and turns when the search begins and goes the same way
+    fn search_cross(&self, shown: bool, cx: &mut Context<Self>) -> AnyElement {
+        let place = div()
+            .id("clear-search")
+            .group("clear-search")
+            .absolute()
+            .right(px(-2.))
+            .top(px(-2.))
+            .size(px(35.))
+            .when(shown, |el| {
+                el.cursor_pointer().on_click(cx.listener(|this, _, window, cx| {
+                    // The first press empties the field, the next one leaves it.
+                    if !this.clear_search(cx) {
+                        this.leave_search(window, cx);
+                    }
+                }))
+            });
+        anim::follow("clear-search-in", [f32::from(shown)], anim::QUICK, place, |el, [t]| {
+            if t <= 0. {
+                return el.invisible();
+            }
+            // width, cross.skip, cross.stroke, cross.minScale
+            let cross = |color| anim::cross(t, (35., 12., 1.5, 0.3), c(color)).absolute().left_0().top_0();
+            let over = div().absolute().inset_0().invisible().child(cross("dialogsMenuIconFgOver"));
+            let usual = div().absolute().inset_0().child(cross("dialogsMenuIconFg"));
+            el.child(usual.group_hover("clear-search", |s| s.invisible()))
+                .child(over.group_hover("clear-search", |s| s.visible()))
+        })
+        .into_any_element()
+    }
+
+    /// How high the row of a chat is
+    fn chat_row_height(&self, chat: &Chat, narrow: bool) -> f32 {
+        if narrow {
+            return ROW;
+        }
+        row_shape(chat.forum, !self.folder_marks(chat).is_empty()).0
+    }
+
+    /// The rows of these chats in one block that is as high as all of them.
+    /// Only those near what `scroll` shows are made. For the list that is
+    /// open `live` tells which child of it this is and whether these are the
+    /// chats of the folder; the rows of another one answer nothing.
+    #[allow(clippy::too_many_arguments)]
+    fn chats_rows(
+        &self,
+        mut chats: Vec<&Chat>,
+        folder: i32,
+        live: Option<(usize, bool)>,
+        scroll: &ScrollHandle,
+        narrow: bool,
+        width: f32,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let moving = &self.chat_list.moving;
+        let plain = live.is_none_or(|(_, plain)| plain);
+        let own = live.is_some() && plain;
+        if let Some(order) = moving.order().filter(|_| own) {
+            // A pinned chat is being dragged.
+            chats.sort_by_key(|chat| order.iter().position(|id| *id == chat.id).unwrap_or(usize::MAX));
+        }
+        let folding = if own { moving.folding() } else { Vec::new() };
+        let rooms: Vec<(f32, f32)> = folding.iter().map(|(_, room)| *room).collect();
+        let pinned = |chat: &Chat| plain && chat.lists.get(&folder).is_some_and(|(_, pinned)| *pinned);
+        let sizes = chats.iter().map(|chat| (chat.id, self.chat_row_height(chat, narrow), pinned(chat)));
+        let (places, tops, height) = stack(sizes, &rooms);
+        // Before the first frame nobody knows how much there is to see.
+        let view = Some(scroll.bounds().size.height.as_f32()).filter(|view| *view > 0.).unwrap_or(1200.);
+        let top = (-scroll.offset().y.as_f32()).min(height + SPARE - view).max(0.);
+        let seen = within(&places, top - SPARE, top + view + SPARE);
+        let dragged = self.pins_dragged().filter(|_| own);
+        let raised = moving.above().filter(|_| own);
+        let (mut rows, mut above) = (Vec::with_capacity(seen.len()), None);
+        for (place, chat) in places[seen.clone()].iter().zip(&chats[seen]) {
+            let id = chat.id;
+            let row = self.chat_row(chat, place.pinned, narrow, width, scale, cx);
+            let row = match live {
+                Some(_) => self.chat_row_answers(row, id, plain, place.pinned, cx),
+                None => row,
+            };
+            let by = match dragged {
+                Some((other, by)) if other == id => by,
+                _ if own => moving.shift(id),
+                _ => 0.,
+            };
+            let mut stand = div().absolute().left_0().top(px(place.top + by)).w_full().h(px(place.height)).overflow_hidden();
+            stand = match self.swiped_row(id).filter(|_| own) {
+                Some((aside, label, reach)) => {
+                    let wide = aside.min(width);
+                    stand
+                        .child(row.absolute().top_0().left(px(-wide)))
+                        .child(self.quick_swiped(label, wide, reach, place.height, scale, cx))
+                }
+                None => stand.child(row),
+            };
+            if own {
+                stand = stand.children(self.quick_ripple(id, (width, place.height), scale, cx));
+            }
+            match raised == Some(id) {
+                // The row below it does not feel the mouse.
+                true => above = Some(stand.bg(c("dialogsBg")).occlude()),
+                false => rows.push(stand),
+            }
+        }
+        // RemovedRowSlide: the lower part of what has gone, over less and less room
+        let gone = folding.iter().zip(tops).filter_map(|((row, (_, left)), top)| {
+            let chat = self.chat(row.id)?;
+            let old = self.chat_row(chat, false, narrow, width, scale, cx);
+            let old = div().absolute().left_0().bottom_0().w_full().h(px(row.height)).child(old);
+            let room = div().absolute().left_0().top(px(top)).w_full().h(px(*left)).overflow_hidden();
+            Some(room.child(old).child(div().absolute().inset_0().occlude()))
+        });
+        let gone: Vec<Div> = gone.collect();
+        if let Some((child, plain)) = live {
+            *self.chat_list.rows.borrow_mut() = Drawn { folder, plain, child, rows: places };
+        }
+        div().relative().flex_none().w_full().h(px(height)).children(rows).children(gone).children(above)
+    }
+
+    /// What the mouse does with the row of a chat
+    fn chat_row_answers(
+        &self,
+        row: Stateful<Div>,
+        id: i64,
+        plain: bool,
+        pinned: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let row = row
+            .on_click(cx.listener(move |this, _, window, cx| {
+                // The press has moved the row to another place.
+                if this.chat_list.moving.was_dragged() {
+                    return;
+                }
+                if !plain {
+                    this.add_recent(id, cx);
+                }
+                this.open(id, window, cx)
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                    this.open_chat_menu(id, event.position, cx)
+                }),
+            );
+        if !plain {
+            return row;
+        }
+        row.on_mouse_down(MouseButton::Middle, cx.listener(move |this, _, _, cx| this.quick_press(id, cx)))
+            .on_mouse_up(
+                MouseButton::Middle,
+                cx.listener(move |this, _, window, cx| this.quick_release(id, window, cx)),
+            )
+            .when(pinned, |el| {
+                el.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, _, _| {
+                        this.pins_press(id, event.position.y)
+                    }),
+                )
+            })
+    }
+
+    /// The archive at the top of all chats, as a row or as one line.
+    fn archive_entry(&self, narrow: bool, scale: f32) -> Stateful<Div> {
+        match self.layout.archive_folded {
+            true => self.archive_line(self.unread_in(ARCHIVE).0, narrow, scale),
+            false => self.archive_row(scale),
+        }
+    }
+
+    /// startChatsFilterSlide: the chats of the folder that was open and
+    /// those of the new one, `list`, as SlideAnimation moves them without
+    /// fading. The one that stands later slides over the whole width; the
+    /// other moves by slideShift under slideFadeOutBg.
+    fn chats_slide(
+        &self,
+        slide: &Slide,
+        list: Stateful<Div>,
+        narrow: bool,
+        width: f32,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> [AnyElement; 3] {
+        let folder = slide.from;
+        let chats = self.chats_in(folder, "");
+        let rows = self.chats_rows(chats, folder, None, &slide.scroll, narrow, width, scale, cx);
+        let archived = folder == ALL && self.chats.iter().any(|chat| chat.lists.contains_key(&ARCHIVE));
+        let was = div()
+            .id("dialogs-was")
+            .track_scroll(&slide.scroll)
+            .size_full()
+            .overflow_y_scroll()
+            .children(archived.then(|| self.archive_entry(narrow, scale)))
+            .child(rows);
+        let shown = anim::ease_out_circ(slide.progress());
+        // From the left it runs backwards, with the two lists in each other's place.
+        let progress = if slide.left { 1. - shown } else { shown };
+        let (under_left, over_left) = (-100. * progress, width * (1. - progress));
+        let pane = || div().absolute().top_0().bottom_0().w(px(width));
+        // Nothing of what leaves answers the mouse.
+        let was = pane().child(was).child(div().absolute().inset_0().occlude());
+        let (under, over) = if slide.left { (pane().child(list), was) } else { (was, pane().child(list)) };
+        let shade = div().absolute().inset_0().bg(c("slideFadeOutBg").opacity(progress));
+        let under = div()
+            .absolute()
+            .left_0()
+            .top_0()
+            .bottom_0()
+            .w(px(over_left))
+            .overflow_hidden()
+            .child(under.left(px(under_left)))
+            .child(shade);
+        // slideShadow before the edge of the upper list, as wide as its picture
+        let shadow = icon("slide_shadow", c("slideFadeOutShadowFg"), scale)
+            .object_fit(gpui::ObjectFit::Fill)
+            .absolute()
+            .top_0()
+            .left(px(over_left - 48.))
+            .h_full()
+            .opacity(progress);
+        let over = over.left(px(over_left)).bg(c("dialogsBg"));
+        [under.into_any_element(), shadow.into_any_element(), over.into_any_element()]
     }
 
     pub fn on_connection(&mut self, state: &tdlib_rs::enums::ConnectionState, cx: &mut Context<Self>) {
@@ -716,10 +935,21 @@ impl Rustgram {
         }
     }
 
+    /// Remembers what the plate about the connection says, for the moment in
+    /// which it leaves. Called with every frame.
+    pub fn plate_step(&mut self) {
+        let words = self.link.filter(|(_, since)| since.elapsed() >= QUIET).map(|(words, _)| words);
+        let plate = &mut self.chat_list.plate;
+        *plate = match words {
+            Some(words) => Some((words, true)),
+            None => plate.map(|(words, _)| (words, false)),
+        };
+    }
+
     /// The plate in the lower left corner while there is no connection:
     /// window_connecting_widget.cpp. The narrow list has room for its ring.
-    pub fn connection_plate(&self, narrow: bool) -> Option<AnyElement> {
-        let (words, _) = self.link.filter(|(_, since)| since.elapsed() >= QUIET)?;
+    fn connection_plate(&self, narrow: bool) -> AnyElement {
+        let (words, shown) = self.chat_list.plate.unwrap_or_default();
         let plate = div()
             .absolute()
             .left(px(5.)) // connectingMargin and the shadow of connecting_left
@@ -732,17 +962,21 @@ impl Rustgram {
             // The chat below it is not clicked.
             .occlude()
             .flex()
-            .items_center()
-            .child(crate::chats::list::connecting_ring())
-            .when(!narrow, |el| {
-                // connectingTextPadding
-                el.child(div().pl(px(8.)).pr(px(11.)).text_color(c("windowSubTextFg")).child(words))
-            });
-        // connectingDuration
-        let shown = anim::show_as("connecting-in", anim::QUICK, anim::linear, plate, |el, t| {
+            .items_center();
+        // connectingDuration, linearly
+        anim::follow("connecting-in", [f32::from(shown)], anim::QUICK, plate, move |el, [t]| {
+            if t <= 0. {
+                return el.size(px(0.)).invisible();
+            }
+            // connectingRadial
             el.bottom(px(5. - 44. * (1. - t)))
-        });
-        Some(shown.into_any_element())
+                .child(anim::infinite_radial("connecting", 20., 2., c("menuIconFg")))
+                .when(!narrow, |el| {
+                    // connectingTextPadding
+                    el.child(div().pl(px(8.)).pr(px(11.)).text_color(c("windowSubTextFg")).child(words))
+                })
+        })
+        .into_any_element()
     }
 
     /// The chats, or the topics of a group. `width` is on its way to `end`.
@@ -755,9 +989,11 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let narrow = !single && self.layout.collapsed;
-        let key = format!("list-{}-{:?}-{narrow}", self.folder, self.forums.open);
+        // One folder comes in place of another in its own way: `chats_slide`.
+        let key = format!("list-{}-{:?}-{narrow}", self.folder == ARCHIVE, self.forums.open);
         let list = self.dialogs(end, single, scale, cx).relative();
         div()
+            .relative()
             .flex_none()
             .w(px(width))
             .h_full()
@@ -766,6 +1002,7 @@ impl Rustgram {
             .child(anim::show(SharedString::from(key), anim::USUAL, list, |el, t| {
                 el.opacity(t).left(px(-18. * (1. - t)))
             }))
+            .children(self.swipe_arrow(width))
             .into_any_element()
     }
 
@@ -786,13 +1023,7 @@ impl Rustgram {
         let special = Special::of(chat, self.me);
         let marks = if narrow { Vec::new() } else { self.folder_marks(chat) };
         let topics = (chat.forum && !narrow).then(|| self.forum_row_topics(chat, active, scale));
-        // defaultDialogRow, taggedDialogRow, forumDialogRow, taggedForumDialogRow
-        let (height, text_top, tag_top) = match (topics.is_some(), marks.is_empty()) {
-            (false, true) => (ROW, 34., 0.),
-            (false, false) => (72., 30., 52.),
-            (true, true) => (80., 32., 0.),
-            (true, false) => (96., 32., 77.),
-        };
+        let (height, text_top, tag_top) = row_shape(topics.is_some(), !marks.is_empty());
         // ChatTypeIcon
         let type_icon = match chat.kind {
             _ if special.is_some() => None,
@@ -866,7 +1097,9 @@ impl Rustgram {
                 .group_hover("row", |s| s.bg(c("dialogsRippleBg")))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    this.open_topic(id, topic, 0, window, cx);
+                    if !this.chat_list.moving.was_dragged() {
+                        this.open_topic(id, topic, 0, window, cx);
+                    }
                 }))
         };
 
@@ -1065,6 +1298,8 @@ impl Rustgram {
             .when(!pictures.is_empty(), |el| {
                 el.child(div().flex_none().flex().mr(px(3.)).children(std::mem::take(&mut pictures)))
             })
+            // SendActionPainter::paint: the drawing stands before the words.
+            .when(typing, |el| el.child(anim::doing(rows::doing_kind(&said.text), preview_fg)))
             .child(
                 div()
                     .min_w_0()
@@ -1072,7 +1307,6 @@ impl Rustgram {
                     .text_color(preview_fg)
                     .child(rows::covered_text(&said.text, own, said.hidden, preview_fg)),
             )
-            .when(typing, |el| el.child(anim::dots(preview_fg)))
             .when(jump.is_some(), |el| {
                 // forumDialogJumpArrow in forumDialogJumpArrowSkip and the padding
                 let arrow = icon("dialogs_dialogs_topic_arrow", pick("dialogsTextFg"), scale);

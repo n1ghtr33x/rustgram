@@ -44,8 +44,8 @@
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
 | Закрепить и открепить чат | window/window_peer_menu.cpp:556-596 | chats/chat_menu.rs:84-92, 313-332 | есть | – | – | повседневное |
-| Порядок закреплённых чатов перетаскиванием | dialogs/dialogs_inner_widget.cpp:3129-3190 | chats/order.rs:69-152; ui/chat_list.rs:365, 510-512 | есть | – | – | повседневное |
-| Сдвиг соседних строк при перетаскивании, плавное удаление строки | dialogs/dialogs_inner_widget.cpp:3342; dialogs/dialogs_removed_row_slide.cpp:1 | chats/order.rs:97-106 | частично | Вместо сдвига строк показана линия вставки; удаление строки без анимации | S | вид |
+| Порядок закреплённых чатов перетаскиванием | dialogs/dialogs_inner_widget.cpp:3129-3190 | chats/order.rs:39; chats/moving.rs:378-489; ui/chat_list.rs:813 | есть | – | – | повседневное |
+| Сдвиг соседних строк при перетаскивании, плавное удаление строки | dialogs/dialogs_inner_widget.cpp:3342; dialogs/dialogs_removed_row_slide.cpp:1 | chats/moving.rs:171, 341, 412; ui/chat_list.rs:736 | есть | – | – | вид |
 | Окно лимита закреплённых с предложением Premium | window/window_peer_menu.cpp:443; boxes/premium_limits_box.cpp:934 | chats/chat_menu.rs:318-323 | частично | При отказе показана только общая ошибка «Не удалось закрепить чат» | S | платное |
 | Строка «Архив» вверху списка: имена чатов и счётчик | dialogs/ui/dialogs_layout.cpp:343-372 | ui/chat_list.rs:267-329, 516-518 | есть | – | – | повседневное |
 | Открыть архив и вернуться | dialogs/dialogs_widget.cpp:2332 | ui/chat_list.rs:324-328, 484-506 | есть | – | – | повседневное |
@@ -58,7 +58,7 @@
 | Меню чата по правой кнопке | window/window_peer_menu.cpp:1954-1989 | chats/chat_menu.rs:28-297; ui/chat_list.rs:372-377 | есть | – | – | повседневное |
 | Открыть чат в отдельном окне (пункт меню, Ctrl+клик), предложение восстановить окна | window/window_peer_menu.cpp:778-849; dialogs/ui/restore_windows_offer.cpp:40-68 | – | нет | Окно одно; отдельных окон для чата, архива, темы нет | L | повседневное |
 | Выбор нескольких чатов и действия над ними: папки, прочитать, звук, архив, закрепить, очистить, удалить | dialogs/dialogs_selection.cpp:391-789; window/window_peer_menu.cpp:1979-1983 | – | нет | Режима выбора чатов нет | L | повседневное |
-| Быстрое действие свайпом по строке или средней кнопкой (выбирается в настройках) | dialogs/dialogs_quick_action.cpp:239-259; settings/sections/settings_chat.cpp:861-868 | – | нет | Жестов и настройки нет | M | редкое |
+| Быстрое действие свайпом по строке или средней кнопкой (выбирается в настройках) | dialogs/dialogs_quick_action.cpp:239-259; settings/sections/settings_chat.cpp:861-868 | chats/quick.rs:142, 240, 302, 337; chats/swipe.rs; app/layout.rs:287 | частично | Значки неподвижные (в эталоне `swipe_action/*.tgs`); в сообществах нет «Убрать из сообщества» | S | редкое |
 | Предпросмотр чата без открытия (удержание на аватаре, Ctrl+]) | dialogs/dialogs_inner_widget.cpp:2867, 4527-4540; window/window_chat_preview.h:22 | – | нет | Окошка предпросмотра нет | L | редкое |
 | Перетащить файлы, текст или сообщения на чат в списке | dialogs/dialogs_widget.cpp:3837-4023; dialogs/dialogs_inner_widget.cpp:5169 | – | нет | Файлы принимает только окно целиком в открытый чат (ui/frame.rs:328) | M | повседневное |
 | Узкий список из одних аватаров со счётчиками | dialogs/ui/dialogs_layout.cpp:302-318; dialogs/dialogs_widget.cpp:4736-4755 | ui/chat_list.rs:332, 457-474, 684-702; app/layout.rs:263-275, 363-366 | есть | – | – | вид |

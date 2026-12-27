@@ -37,6 +37,8 @@ pub enum Dialog {
     Boosts(crate::groups::boosts::Boosts),
     Calls(crate::calls::call_log::Log),
     Color,
+    /// What the middle button and a swipe do with a chat of the list
+    QuickAction,
     /// Channels that can stand in the profile, once they are known
     OwnChannel(Option<Vec<i64>>),
     Speech(crate::media::speech::Speech),
@@ -697,7 +699,7 @@ impl Rustgram {
             }
             Dialog::Link { .. } | Dialog::Code { .. } | Dialog::Folder(_) | Dialog::ToFolder { .. } => {}
             Dialog::Pick { .. } | Dialog::SendText(_) | Dialog::Qr(_) | Dialog::Alert(_) | Dialog::Notice(_) | Dialog::Look { .. } | Dialog::Talks { .. } => {}
-            Dialog::Quick | Dialog::Face { .. } => {}
+            Dialog::Quick | Dialog::QuickAction | Dialog::Face { .. } => {}
             Dialog::Names | Dialog::OfferBirthday { .. } => {}
             Dialog::Login(login) => self.do_login(login, cx),
             Dialog::Crowd(_) | Dialog::Report(_) | Dialog::Proxies(_) => {}
@@ -1182,6 +1184,10 @@ impl Rustgram {
             Dialog::Talks { chat } => ("Сообщения каналу", self.talks_box(*chat, cx), "", "lightButtonFg"),
             Dialog::Login(login) => ("Вход на сайт", self.login_box(login, scale, cx), "Открыть", "lightButtonFg"),
             Dialog::Quick => ("Быстрая реакция", self.quick_box(scale, cx), "", "lightButtonFg"),
+            Dialog::QuickAction => {
+                let title = crate::kit::lang::t("lng_settings_quick_dialog_action_title");
+                (title, self.quick_action_box(scale, cx), "", "lightButtonFg")
+            }
             Dialog::Face { user } => ("Фото контакта", self.face_box(*user, cx), "", "lightButtonFg"),
             Dialog::Rate(rating) => {
                 let color = if rating.stars > 0 { "lightButtonFg" } else { "windowSubTextFg" };

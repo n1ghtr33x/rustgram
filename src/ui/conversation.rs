@@ -365,8 +365,9 @@ impl Rustgram {
                                 .h(px(LINE))
                                 .flex()
                                 .text_color(status_fg)
-                                .child(div().min_w_0().truncate().child(emoji::text(&status)))
-                                .when(busy, |el| el.child(anim::dots(status_fg))),
+                                // SendActionPainter::paint: the drawing stands before the words.
+                                .when(busy, |el| el.child(anim::doing(crate::chats::rows::doing_kind(&status), status_fg)))
+                                .child(div().min_w_0().truncate().child(emoji::text(&status))),
                         ),
                 )
                 .child(top_button("top_bar_search").id("find").on_click(

@@ -89,6 +89,7 @@ impl Rustgram {
         self.rebuild();
         self.load_pins(cx);
         self.typing.show(12, "Лена Соколова");
+        self.chat_rows_demo_busy(cx);
         self.add_demo_room();
         self.add_demo_badges();
         self.linked.insert(101, model::DEMO_COMMENTS);
@@ -119,6 +120,12 @@ impl Rustgram {
             }
             self.refresh();
             self.link = Some((crate::kit::lang::t("lng_connecting"), Instant::now()));
+        }
+        // `--touchpad` takes the wheel for two fingers.
+        self.chat_list.touchpad = std::env::args().any(|arg| arg == "--touchpad");
+        // `--many` adds a thousand chats to the list.
+        if std::env::args().any(|arg| arg == "--many") {
+            self.chats_demo_many();
         }
         // `--loading` shows the list while its first chats are on their way.
         if std::env::args().any(|arg| arg == "--loading") {
