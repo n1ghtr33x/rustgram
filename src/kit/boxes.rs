@@ -16,8 +16,8 @@ use crate::{
     ui::{Rustgram, key_stop, step_focus},
 };
 use gpui::{
-    AnyElement, Context, Div, Entity, Focusable, FontWeight, KeyDownEvent, MouseButton, Stateful, Window, div,
-    prelude::*, px,
+    AnyElement, Context, Div, Entity, Focusable, FontWeight, KeyDownEvent, MouseButton, SharedString, Stateful,
+    Window, div, prelude::*, px,
 };
 use std::time::Instant;
 
@@ -221,7 +221,7 @@ fn stacked(mut open: Vec<Dialog>, new: &Dialog) -> Vec<Dialog> {
 
 /// defaultBoxButton, and attentionBoxButton for what cannot be taken back:
 /// as wide as its text and 30, 34 high, the radius of buttonRadius.
-fn button(id: &'static str, label: &'static str, color: &str) -> Stateful<Div> {
+pub fn button(id: &'static str, label: impl Into<SharedString>, color: &str) -> Stateful<Div> {
     let (over, bg, ripple) = match color {
         "attentionButtonFg" => ("attentionButtonFgOver", "attentionButtonBgOver", "attentionButtonBgRipple"),
         "lightButtonFg" => ("lightButtonFgOver", "lightButtonBgOver", "lightButtonBgRipple"),
@@ -242,7 +242,7 @@ fn button(id: &'static str, label: &'static str, color: &str) -> Stateful<Div> {
         .text_color(c(color))
         .hover(|s| s.bg(c(bg)).text_color(c(over)))
         .child(anim::ripple_of("ripple", anim::Shape::Rounded(4.), ripple))
-        .child(label);
+        .child(label.into());
     key_stop(button, bg)
 }
 

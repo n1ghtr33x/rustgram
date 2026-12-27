@@ -37,6 +37,8 @@ pub const BOX_DURATION: u64 = 200;
 /// slideDuration: one section in the place of another
 #[allow(dead_code)]
 pub const SLIDE_DURATION: u64 = 240;
+/// shakeDuration: a thing that says no
+pub const SHAKE_DURATION: u64 = 300;
 /// radialDuration: the arc of a transfer catches up with its progress
 pub const RADIAL_DURATION: u64 = 350;
 /// radialPeriod: one turn of that arc
@@ -147,6 +149,29 @@ pub fn mix(from: Hsla, to: Hsla, t: f32) -> Hsla {
 /// The part of `ms` that has passed since `start`, eased, from 0 to 1.
 pub fn passed(start: Instant, ms: u64) -> f32 {
     ease(part(start.elapsed(), ms))
+}
+
+/// The part of `ms` that has passed since `start`, from 0 to 1, as it is:
+/// Animations::Simple with the curve left to whoever asks.
+pub fn progress(start: Instant, ms: u64) -> f32 {
+    part(start.elapsed(), ms).min(1.)
+}
+
+/// DefaultShakeCallback of shake_animation.cpp: how far from its place a
+/// thing that shakes stands after the share `t` of shakeDuration. It goes
+/// to shakeShift on one side and on the other, three times, and comes back.
+pub fn shake(t: f32) -> f32 {
+    // kShiftProgress and kSegmentsCount
+    let full = t.clamp(0., 1.) * 6.;
+    let segment = (full as i32).min(5);
+    let part = full - segment as f32;
+    let (from, to) = match segment {
+        0 => (0., 1.),
+        1 | 3 => (1., -1.),
+        2 | 4 => (-1., 1.),
+        _ => (1., 0.),
+    };
+    ((from * (1. - part) + to * part) * 4.).round()
 }
 
 /// How strongly a message is marked `start` after a jump to it.
@@ -979,6 +1004,9 @@ mod tests {
         }
         assert!((ease_out_circ(0.5) - 0.866).abs() < 0.001);
         assert!((ease_out_quint(0.5) - 0.96875).abs() < 0.001);
+        // A thing that shakes: there, back through its place to the other
+        // side, and at rest when the time is over.
+        assert_eq!([0., 1. / 6., 0.25, 2. / 6., 5. / 6., 1.].map(shake), [0., 4., 0., -4., 4., 0.]);
         // A menu starts half as wide and a third as high, and is not seen yet.
         assert_eq!(unfolded(0.), (0.5, 0.3, 0., 0.));
         assert_eq!(unfolded(0.95), (1., 1., 1., ease_out_circ(0.95)));
