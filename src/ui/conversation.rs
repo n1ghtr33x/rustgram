@@ -419,14 +419,14 @@ impl Rustgram {
                         })
                     }))
                 })
-                .children(self.down_button(scale, cx).filter(|_| !self.panel.open))
-                .children(self.thing_buttons(scale, cx).into_iter().filter(|_| !self.panel.open))
+                .children(self.down_button(scale, cx).filter(|_| !self.panel.open && !self.record_covers()))
+                .children(self.thing_buttons(scale, cx).into_iter().filter(|_| !self.panel.open && !self.record_covers()))
                 .children(self.render_inline(scale, cx))
                 .children(self.render_hints(cx))
                 .children(self.found_list(cx).map(|found| {
                     anim::show("found-in", anim::QUICK, found, |el, t| el.opacity(t))
                 }))
-                .children(self.record_preview()),
+                .children(self.record_preview(scale)),
         )
         .child(anim::fold(
             ("reply-in", self.glide.number),

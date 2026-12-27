@@ -81,6 +81,8 @@ pub struct Layout {
     pub lock: Option<String>,
     /// Minutes without a touch before it is asked for
     pub lock_after: Option<u32>,
+    /// The button that lets a recording be played only once was used before
+    pub once_known: bool,
     /// Changes with every move of the window
     moves: u64,
 }
@@ -147,7 +149,7 @@ impl Layout {
     }
 
     /// The settings that are only written down when they are on
-    fn flags(&mut self) -> [(&'static str, &mut bool); 18] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 19] {
         [
             ("wallpaper_tile", &mut self.tile_day),
             ("wallpaper_night_tile_off", &mut self.no_tile_night),
@@ -167,6 +169,7 @@ impl Layout {
             ("load_photos_off", &mut self.no_photos),
             ("load_films_off", &mut self.no_films),
             ("load_voices_off", &mut self.no_voices),
+            ("play_once_known", &mut self.once_known),
         ]
     }
 
@@ -248,6 +251,7 @@ impl Layout {
                 (name @ ("accent_classic" | "accent_day" | "accent_tinted" | "accent_night"), color) => {
                     layout.themes.read_accent(name, color)
                 }
+                (name, value) if crate::media::player_bar::read(name, value) => {}
                 (name, value) => {
                     for (flag, on) in layout.flags() {
                         if flag == name {
@@ -298,9 +302,10 @@ impl Layout {
         let back = |name, back: &Option<crate::kit::backdrop::Paper>| {
             back.as_ref().map(|back| format!("{name} = {}\n", back.text())).unwrap_or_default()
         };
+        let player = crate::media::player_bar::lines();
         let [day, night] = &self.backdrop;
         let back = back("wallpaper_day", day) + &back("wallpaper_night", night);
-        format!("{width}chats_collapsed = {collapsed}\n{window}{quiet}{language}{devices}{size}{theme}{back}{recent}{lock}{after}{flags}")
+        format!("{width}chats_collapsed = {collapsed}\n{window}{quiet}{language}{devices}{size}{theme}{back}{recent}{lock}{after}{player}{flags}")
     }
 
     pub fn save(&self) {

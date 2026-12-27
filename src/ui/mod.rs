@@ -349,9 +349,8 @@ pub struct Rustgram {
     pub viewer: Option<Viewer>,
     pub viewer_focus: FocusHandle,
     pub recordings: Recordings,
-    /// Sound and speed of everything that is played
+    /// Whether what is played has no sound
     pub muted: bool,
-    pub rate: f64,
     pub rows: Rc<Vec<Row>>,
     pub list: ListState,
     /// Downloaded pictures by TDLib file id.
@@ -611,7 +610,6 @@ impl Rustgram {
             viewer_focus: cx.focus_handle(),
             recordings: Recordings::default(),
             muted: false,
-            rate: 1.,
             rows: Rc::default(),
             list,
             files: Files::default(),

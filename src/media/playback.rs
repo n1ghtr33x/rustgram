@@ -149,7 +149,7 @@ impl Rustgram {
         } else {
             player.volume(player_bar::volume());
             player.mute(self.muted);
-            if let Some(speed) = player_bar::speed_of(&player.track, self.rate) {
+            if let Some(speed) = player_bar::speed_of(&player.track) {
                 player.rate(speed);
             }
         }
@@ -630,6 +630,14 @@ fn round_seek(id: i64, playing: &Playing) -> impl IntoElement {
 pub fn ring(progress: f32) -> impl IntoElement {
     // historyVideoMessageProgressOpacity
     arc(0., progress, 3., 3., c("historyFileThumbIconFg").opacity(0.72))
+}
+
+/// How much of a round message has been listened to before it is sent: a
+/// tenth of a circle at the bottom, from the left to the right.
+pub fn preview_ring(progress: f32) -> Div {
+    let color = c("historyFileThumbIconFg");
+    let line = |part: f32, color| arc(0.55 - 0.1 * part, 0.1 * part, 3., 3., color);
+    div().absolute().inset_0().child(line(1., color.opacity(0.2))).child(line(progress, color))
 }
 
 /// How much of a file has come, as a line that goes round inside its button

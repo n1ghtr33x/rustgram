@@ -400,7 +400,7 @@ impl Rustgram {
             // intro_widget.cpp: a step back, from every step.
             self.intro_back(cx);
         } else if self.recordings.current.is_some() {
-            self.cancel_recording(cx);
+            self.record_escape(window, cx);
         } else if self.menu.is_none()
             && self.chat_menu.is_none()
             && !self.chosen.ids.is_empty()

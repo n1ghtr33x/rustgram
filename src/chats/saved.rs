@@ -104,6 +104,9 @@ impl Rustgram {
     }
 
     fn open_saved(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.record_first(window, cx, move |this, window, cx| this.open_saved(id, window, cx)) {
+            return;
+        }
         let demo = self.td.is_none();
         self.forums.open = None;
         let thread = Thread {

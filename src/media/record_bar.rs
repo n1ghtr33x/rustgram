@@ -5,7 +5,8 @@
 //! A click switches between voice and round messages, and holding the button
 //! records. Releasing it sends, releasing it outside the bar cancels, and
 //! moving up closes the lock, which lets go of the button without stopping.
-//! A closed lock lets a voice message wait, to be listened to and to go on.
+//! A closed lock lets the recording wait, to be listened to, to be cut and to
+//! go on.
 
 use crate::{
     kit::anim::{self, Run, UNIVERSAL_DURATION},
@@ -14,22 +15,28 @@ use crate::{
     kit::theme::c,
     media::attach::outgoing,
     media::blobs::{self, blobs},
-    media::playback::{CIRCLE, Playing, ring, seek_area},
+    kit::boxes::Dialog,
+    media::playback::{Playing, preview_ring, ring, seek_area},
     media::player::{Player, Track},
-    media::record::{Kind, LONGEST_CIRCLE, Recorder, Recording},
+    media::player_bar,
+    media::record::{self, Kind, LONGEST_CIRCLE, Recorder, Recording},
     media::record_lock::{self, lock},
+    media::record_trim::{self, strip},
     media::voice,
-    telegram::model::{Card, CardKind, Clip, Media, MediaKind, Message, duration},
+    messages::later::How,
+    telegram::model::{Card, CardKind, ChatKind, Clip, Media, MediaKind, Message, duration},
     ui::Rustgram,
 };
 use gpui::{
-    AnyElement, Bounds, Context, Div, FocusHandle, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Pixels, Point, Stateful, Window, canvas, div, fill, img, point, prelude::*, px, size,
+    AnyElement, App, Bounds, BoxShadow, Context, Div, FocusHandle, Focusable, FontWeight, HighlightStyle, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, PathBuilder, Pixels, Point, RenderImage, Stateful, StyledText, Window, canvas, div, img,
+    point, prelude::*, px,
 };
 use std::{
     cell::Cell,
     f32::consts::TAU,
     rc::Rc,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -45,6 +52,17 @@ const LOCK_SHOW: u64 = 150;
 const SWING: f32 = 0.35;
 /// historyRecordWaveformBgMargins: left, top, right, bottom
 const HEARD: [f32; 4] = [5., 8., 5., 9.];
+/// _side of round_video_recorder.cpp, and kMinScale: how small it comes
+const PREVIEW: f32 = 300.;
+const COMES: f32 = 0.7;
+/// How long the word about «Play once» stays after a click (kTimeout)
+const TOLD: u64 = 3000;
+/// How often the others are told that something is recorded: they forget it
+/// after a little more
+const TELL: Duration = Duration::from_secs(5);
+/// A shorter press is a click: the recording begins after universalDuration
+/// and has to go on for another 120 ms.
+const CLICK: Duration = Duration::from_millis(UNIVERSAL_DURATION + 120);
 
 /// What the button at the right of the field shows (SendButton::Type)
 #[derive(Clone, Copy, PartialEq)]
@@ -76,6 +94,19 @@ fn glide(run: &Cell<Run>, to: f32, ms: u64) -> (f32, bool) {
     shown
 }
 
+/// A text without the pairs of stars around its bold words, and where those are
+fn marked(text: &str) -> (String, Vec<std::ops::Range<usize>>) {
+    let (mut plain, mut strong) = (String::new(), Vec::new());
+    for (i, part) in text.split("**").enumerate() {
+        let from = plain.len();
+        plain.push_str(part);
+        if i % 2 == 1 {
+            strong.push(from..plain.len());
+        }
+    }
+    (plain, strong)
+}
+
 /// The recording in progress and the button that controls it.
 pub struct Recordings {
     /// Whether the button records round messages
@@ -91,6 +122,10 @@ pub struct Recordings {
     turn: Cell<Run>,
     /// Where the bar of the recording was drawn last
     place: Rc<Cell<Bounds<Pixels>>>,
+    /// When the button was pressed last
+    pressed: Option<Instant>,
+    /// The bar had the keys, which go back to the field with it
+    had_keys: Cell<bool>,
 }
 
 impl Default for Recordings {
@@ -103,6 +138,8 @@ impl Default for Recordings {
             face: Cell::new((Face::Voice, Face::Voice)),
             turn: Cell::new(Run::at(1.)),
             place: Rc::default(),
+            pressed: None,
+            had_keys: Cell::new(false),
         }
     }
 }
@@ -110,9 +147,6 @@ impl Default for Recordings {
 pub struct Current {
     recorder: Recorder,
     chat: i64,
-    reply_to: Option<Message>,
-    /// Stopped; the file is being completed
-    done: bool,
     /// When it began, for the red dot
     start: Instant,
     /// How much of the bar is seen (showAnimation)
@@ -135,6 +169,15 @@ pub struct Current {
     /// its own. Whether it has asked for them yet.
     focus: FocusHandle,
     focused: Cell<bool>,
+    /// Without a sound or at another time, as the menu of the button says
+    how: How,
+    /// It can be listened to only once (TTLButton): whether it is so, how far
+    /// the button shows it, and when it was clicked
+    once: bool,
+    once_shown: Cell<Run>,
+    once_told: Option<Instant>,
+    /// When the others were told last that something is recorded
+    told: Instant,
 }
 
 struct Lock {
@@ -209,19 +252,116 @@ impl Lock {
 
 struct Heard {
     recording: Recording,
+    /// How long it is, more exactly than the recording says
+    seconds: f32,
     /// What plays it, while it is listened to
     player: Playing,
+    /// What shows a round message over and over without a sound until then
+    silent: Option<Playing>,
+    /// Small pictures of it, as they are drawn
+    pictures: Vec<Arc<RenderImage>>,
+    /// The part of it that is kept, and the handle that is held: the first
+    /// one or the last
+    trim: (f32, f32),
+    held: Option<bool>,
+    /// Whether the length fits into the button that plays (_controlWidthAnimation)
+    label: Cell<Run>,
+}
+
+impl Heard {
+    fn new(recording: Recording, seconds: f32) -> Self {
+        let (silent, pictures) = match &recording.kind {
+            Kind::Voice { .. } => (None, Vec::new()),
+            Kind::Circle { thumbs, .. } => {
+                let player = Player::start(Track::default(), recording.path.clone());
+                player.mute(true);
+                (Some(player), thumbs.iter().map(record::drawable).collect())
+            }
+        };
+        let silent = silent.map(|player| Rc::new(std::cell::RefCell::new(Some(player))));
+        let label = Cell::new(Run::at(1.));
+        Self { recording, seconds, player: Playing::default(), silent, pictures, trim: (0., 1.), held: None, label }
+    }
+
+    /// The part that is kept, unless that is everything
+    fn cut(&self) -> Option<record::Cut> {
+        (self.trim != (0., 1.)).then_some(self.trim)
+    }
+
+    /// Nothing is heard or shown any more, and the file is let go of.
+    fn stop(&self, cx: &mut App) {
+        for playing in std::iter::once(&self.player).chain(&self.silent) {
+            let player = playing.borrow_mut().take();
+            if let Some(frame) = player.and_then(|mut player| player.shown.take()) {
+                cx.drop_image(frame, None);
+            }
+        }
+    }
+
+    fn close(self, cx: &mut App) {
+        self.stop(cx);
+        self.pictures.into_iter().for_each(|picture| cx.drop_image(picture, None));
+    }
+
+    /// Goes on with what plays, inside the part that is kept.
+    fn follow(&self, cx: &mut App) {
+        let (from, till) = self.trim;
+        let mut over = false;
+        for (playing, silent) in std::iter::once((&self.player, false)).chain(self.silent.iter().map(|p| (p, true))) {
+            let mut playing = playing.borrow_mut();
+            let Some(player) = playing.as_mut() else { continue };
+            if let Some(old) = player.poll() {
+                cx.drop_image(old, None);
+            }
+            let state = &player.state;
+            let (first, last) = (from as f64 * state.duration, till as f64 * state.duration);
+            let past = state.ended || (till < 1. && state.duration > 0. && state.position >= last);
+            match (past, silent) {
+                (true, true) if self.held.is_none() => {
+                    player.again();
+                    player.go_to(first);
+                }
+                (true, false) => over = true,
+                _ if player.seeking.is_none() && self.held.is_none() && state.position < first - 0.2 => {
+                    player.go_to(first)
+                }
+                _ => {}
+            }
+            over |= state.failed && !silent;
+        }
+        if over {
+            let player = self.player.borrow_mut().take();
+            if let Some(frame) = player.and_then(|mut player| player.shown.take()) {
+                cx.drop_image(frame, None);
+            }
+        }
+    }
+}
+
+/// What is done once a recording has been given up for it
+type Then = Rc<dyn Fn(&mut Rustgram, &mut Window, &mut Context<Rustgram>)>;
+
+/// The question whether a recording is given up: showDiscardBox
+#[derive(Clone)]
+pub struct Discard {
+    /// The recording that it is about
+    number: u64,
+    pub words: &'static str,
+    then: Option<Then>,
 }
 
 impl Current {
-    fn new(recorder: Recorder, chat: i64, reply_to: Option<Message>, locked: bool, focus: FocusHandle) -> Self {
+    fn new(recorder: Recorder, chat: i64, locked: bool, focus: FocusHandle) -> Self {
         Self {
             focus,
             focused: Cell::new(false),
             recorder,
             chat,
-            reply_to,
-            done: false,
+            how: How::default(),
+            once: false,
+            once_shown: Cell::new(Run::at(0.)),
+            once_told: None,
+            told: Instant::now(),
             start: Instant::now(),
             seen: Cell::new(Run::at(0.)),
             leaving: None,
@@ -248,7 +388,7 @@ impl Rustgram {
         if self.recordings.current.is_some() || !self.can_write() {
             return;
         }
-        self.recordings.held = Some(at);
+        (self.recordings.held, self.recordings.pressed) = (Some(at), Some(Instant::now()));
         self.recordings.number += 1;
         let number = self.recordings.number;
         cx.spawn(async move |this, cx| {
@@ -286,9 +426,8 @@ impl Rustgram {
         } else {
             Recorder::pretend(circle, outgoing())
         };
-        self.show_recording(chat, circle, cx);
-        let reply_to = self.reply_to.take();
-        self.recordings.current = Some(Current::new(recorder, chat, reply_to, locked, cx.focus_handle()));
+        self.show_recording(chat, Some(circle), cx);
+        self.recordings.current = Some(Current::new(recorder, chat, locked, cx.focus_handle()));
         let number = self.recordings.number;
         cx.spawn(async move |this, cx| {
             let mut last = Instant::now();
@@ -320,60 +459,110 @@ impl Rustgram {
         if current.heard.is_none() && current.recorder.paused()
             && let Some(recording) = current.recorder.heard.clone()
         {
-            (current.heard, current.listens) = (Some(Heard { recording, player: Playing::default() }), true);
+            (current.heard, current.listens) = (Some(Heard::new(recording, current.recorder.seconds)), true);
         }
-        if !current.listens && current.listening() <= 0. {
-            current.heard = None;
+        if !current.listens && current.listening() <= 0. && let Some(heard) = current.heard.take() {
+            heard.close(cx);
         }
         if let Some(heard) = &current.heard {
-            let mut playing = heard.player.borrow_mut();
-            let over = playing.as_mut().is_some_and(|player| {
-                player.poll();
-                player.state.ended || player.state.failed
-            });
-            if over {
-                *playing = None;
-            }
+            heard.follow(cx);
         }
         // The lock is only pulled while the button is held and something is heard.
         if held && current.recorder.seconds > 0. && !glide(&current.lock.shown, 1., LOCK_SHOW).1 {
             current.lock.pass(passed.as_secs_f32() * 60.);
         }
-        if let Some(send) = current.leaving.filter(|_| !current.done)
-            && glide(&current.seen, 0., UNIVERSAL_DURATION).0 <= 0.
-        {
-            if !send {
-                self.cancel_recording(cx);
-                return false;
-            }
-            current.done = true;
-            current.recorder.finish();
+        if current.told.elapsed() > TELL && !current.recorder.paused() && current.leaving.is_none() {
+            current.told = Instant::now();
+            let (chat, circle) = (current.chat, current.recorder.circle);
+            self.show_recording(chat, Some(circle), cx);
         }
         cx.notify();
-        let Some(result) = result else { return true };
-        let Some(mut current) = self.recordings.current.take() else { return false };
-        self.recordings.held = None;
+        // Without a button that is held or was locked nobody decides any more.
+        if let Some(result) = result {
+            self.recordings.held = None;
+            if let Some(current) = self.recordings.current.take() {
+                self.drop_recording(current, cx);
+            }
+            match result {
+                Ok(Some(recording)) => recording.remove(),
+                Ok(None) => {}
+                Err(error) => self.recording_failed(&error, cx),
+            }
+            return false;
+        }
+        let Some(current) = &self.recordings.current else { return false };
+        // recordUpdated: the longest there may be is listened to if the lock
+        // is closed, and otherwise it goes as if the button was released.
+        if current.recorder.full && !current.lock.locked() && current.leaving.is_none() {
+            let inside = current.inside;
+            self.recordings.held = None;
+            self.leave_recording(inside, cx);
+            return true;
+        }
+        match current.leaving {
+            Some(send) if glide(&current.seen, 0., UNIVERSAL_DURATION).0 <= 0. => {
+                if send { self.finish_recording(cx) } else { self.cancel_recording(cx) }
+                false
+            }
+            _ => true,
+        }
+    }
+
+    fn recording_failed(&mut self, error: &anyhow::Error, cx: &mut Context<Self>) {
+        eprintln!("record: {error:#}");
+        let text = match error.to_string().as_str() {
+            "no camera" => t("lng_record_video_problem"),
+            _ => t("lng_record_audio_problem"),
+        };
+        self.notify_user(text.into(), cx);
+    }
+
+    /// The pictures of a recording go, and the others hear that it is over.
+    fn drop_recording(&mut self, mut current: Current, cx: &mut Context<Self>) -> Current {
+        if let Some(heard) = current.heard.take() {
+            heard.close(cx);
+        }
         if let Some(shown) = current.recorder.shown.take() {
             cx.drop_image(shown, None);
         }
-        match result {
-            Ok(Some(recording)) if current.leaving != Some(false) => {
-                self.send_recording(current.chat, recording, current.reply_to, cx);
-            }
-            Ok(Some(recording)) => {
-                let _ = std::fs::remove_file(recording.path);
-            }
-            Ok(None) => self.notify_user(t("lng_record_hold_tip").into(), cx),
-            Err(error) => {
-                eprintln!("record: {error:#}");
-                let text = match error.to_string().as_str() {
-                    "no camera" => t("lng_record_video_problem"),
-                    _ => t("lng_record_audio_problem"),
+        self.show_recording(current.chat, None, cx);
+        cx.notify();
+        current
+    }
+
+    /// The bar has gone, and what was recorded is sent as soon as its file
+    /// is complete, wherever the user is by then.
+    fn finish_recording(&mut self, cx: &mut Context<Self>) {
+        let Some(current) = self.recordings.current.take() else { return };
+        self.recordings.held = None;
+        self.recordings.number += 1;
+        let cut = current.heard.as_ref().and_then(Heard::cut);
+        let Current { mut recorder, chat, how, once, .. } = self.drop_recording(current, cx);
+        recorder.finish(cut);
+        let (reply_to, topic) = (self.reply_to.take(), self.topic(chat));
+        cx.spawn(async move |this, cx| {
+            let result = loop {
+                if let (_, Some(result)) = recorder.poll() {
+                    break result;
+                }
+                cx.background_executor().timer(Duration::from_millis(16)).await;
+            };
+            let _ = this.update(cx, |this, cx| {
+                let recording = match result {
+                    Ok(Some(recording)) => recording,
+                    Ok(None) => return,
+                    Err(error) => return this.recording_failed(&error, cx),
                 };
-                self.notify_user(text.into(), cx);
-            }
-        }
-        false
+                let before = std::mem::replace(&mut this.how, how);
+                if this.td.is_some() {
+                    this.post_recording(chat, recording, topic, reply_to.map(|m| m.id), once, cx);
+                } else {
+                    this.add_demo_recording(chat, recording, reply_to, cx);
+                }
+                this.how = before;
+            });
+        })
+        .detach();
     }
 
     /// Ends the recording at once, without sending anything.
@@ -381,19 +570,15 @@ impl Rustgram {
         self.recordings.held = None;
         self.recordings.number += 1;
         // Dropping the recorder stops it and deletes the file.
-        if let Some(mut current) = self.recordings.current.take() {
-            if let Some(shown) = current.recorder.shown.take() {
-                cx.drop_image(shown, None);
-            }
-            self.reply_to = current.reply_to.take().or(self.reply_to.take());
-            cx.notify();
+        if let Some(current) = self.recordings.current.take() {
+            self.drop_recording(current, cx);
         }
     }
 
     /// stop and hideAnimated: the bar goes away, and then what was recorded
     /// is sent or thrown away.
     fn leave_recording(&mut self, send: bool, cx: &mut Context<Self>) {
-        if let Some(current) = self.recordings.current.as_mut().filter(|c| c.leaving.is_none() && !c.done) {
+        if let Some(current) = self.recordings.current.as_mut().filter(|c| c.leaving.is_none()) {
             current.leaving = Some(send);
             if let Some(heard) = &current.heard {
                 *heard.player.borrow_mut() = None;
@@ -402,50 +587,185 @@ impl Rustgram {
         }
     }
 
+    /// Sends what waits to be listened to in some way, as the menu of its
+    /// button says. False if nothing does.
+    pub fn send_recorded(&mut self, how: How, cx: &mut Context<Self>) -> bool {
+        let Some(current) = self.recordings.current.as_mut().filter(|c| c.listens && c.leaving.is_none()) else {
+            return false;
+        };
+        current.how = how;
+        self.leave_recording(true, cx);
+        true
+    }
+
+    /// preventsClose and showDiscardBox: whatever leads away from something
+    /// that is recorded asks first, and goes on with `then`. False if there
+    /// is nothing to ask about. A button that is still held asks nothing:
+    /// releasing it would send what the question is about.
+    pub fn record_first(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> bool {
+        self.ask_discard(Some(Rc::new(then)), window, cx)
+    }
+
+    fn ask_discard(&mut self, then: Option<Then>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let holds = self.recordings.held.is_some();
+        let Some(current) = self.recordings.current.as_ref().filter(|c| c.leaving.is_none() && !holds) else {
+            return false;
+        };
+        let words = match (current.heard.is_some(), current.recorder.circle) {
+            (false, false) => "lng_record_lock_cancel_sure",
+            (false, true) => "lng_record_lock_cancel_sure_round",
+            (true, false) => "lng_record_listen_cancel_sure",
+            (true, true) => "lng_record_listen_cancel_sure_round",
+        };
+        let number = self.recordings.number;
+        self.ask(Dialog::Discard(Discard { number, words, then }), window, cx);
+        true
+    }
+
+    /// Esc while something is recorded: HistoryWidget::escape
+    pub fn record_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.reply_to.is_some() && self.composer.read(cx).text().is_empty() && self.recordings.held.is_none() {
+            self.reply_to = None;
+            cx.notify();
+        } else if !self.ask_discard(None, window, cx) {
+            self.leave_recording(false, cx);
+        }
+    }
+
+    /// The question was answered: the recording is given up.
+    pub fn discard_recording(&mut self, asked: Discard, window: &mut Window, cx: &mut Context<Self>) {
+        let same = self.recordings.number == asked.number;
+        match asked.then {
+            Some(then) => {
+                if same {
+                    self.cancel_recording(cx);
+                }
+                then(self, window, cx);
+            }
+            None if same => self.leave_recording(false, cx),
+            None => {}
+        }
+    }
+
+    /// Whether the lock of a recording stands above the field, where the
+    /// buttons that scroll the chat are otherwise (isLockPresent).
+    pub fn record_covers(&self) -> bool {
+        self.recordings.current.as_ref().is_some_and(|current| current.leaving.is_none())
+    }
+
     /// The closed lock was clicked: the recording waits and can be listened
     /// to, or goes on.
     fn pause_recording(&mut self, cx: &mut Context<Self>) {
-        let Some(current) = self.recordings.current.as_mut().filter(|c| c.leaving.is_none() && !c.done) else {
+        let Some(current) = self.recordings.current.as_mut().filter(|c| c.leaving.is_none() && !c.recorder.full) else {
             return;
         };
-        if current.heard.is_some() && current.listens {
-            if let Some(heard) = &current.heard {
-                *heard.player.borrow_mut() = None;
-            }
+        let chat = current.chat;
+        if let Some(heard) = &current.heard
+            && current.listens
+        {
+            heard.stop(cx);
             current.listens = false;
-            current.recorder.resume();
-        } else if current.heard.is_none() {
+            current.recorder.resume(heard.cut());
+            (current.told, current.start) = (Instant::now(), Instant::now());
+            let circle = current.recorder.circle;
+            self.show_recording(chat, Some(circle), cx);
+        } else if current.heard.is_none() && !current.recorder.paused() {
             current.recorder.pause();
+            self.show_recording(chat, None, cx);
         }
         cx.notify();
     }
 
     /// Plays what was recorded, or lets it wait.
     fn play_recorded(&mut self, cx: &mut Context<Self>) {
-        let Some(heard) = self.recordings.current.as_ref().and_then(|current| current.heard.as_ref()) else {
-            return;
-        };
+        let waits = self.recordings.current.as_ref().filter(|current| current.listens && current.leaving.is_none());
+        let Some(heard) = waits.and_then(|current| current.heard.as_ref()) else { return };
         let mut playing = heard.player.borrow_mut();
         match playing.as_ref() {
             Some(player) => player.toggle(),
-            None => *playing = Some(Player::start(Track::default(), heard.recording.path.clone())),
+            None => {
+                let player = Player::start(Track::default(), heard.recording.path.clone());
+                player.volume(player_bar::volume());
+                if heard.trim.0 > 0. {
+                    player.go_to((heard.trim.0 * heard.seconds) as f64);
+                }
+                *playing = Some(player);
+            }
         }
         cx.notify();
     }
 
+    /// A handle of what was recorded is taken, dragged to a part of the
+    /// whole or let go.
+    pub fn trim_recorded(&mut self, end: bool, to: Option<f32>, done: bool, cx: &mut Context<Self>) {
+        let room = self.recordings.place.get().size.width.as_f32() - 2. * SEND.0 - HEARD[0] - HEARD[2];
+        let current = self.recordings.current.as_mut().filter(|current| current.listens && current.leaving.is_none());
+        let Some(heard) = current.and_then(|current| current.heard.as_mut()) else { return };
+        // stopPlayingPreviewOnTrim
+        *heard.player.borrow_mut() = None;
+        if let Some(to) = to {
+            let least = record_trim::least(heard.seconds, record::SHORTEST, room - 2. * record_trim::HANDLE);
+            heard.trim = record_trim::drag(heard.trim, end, to, least);
+        }
+        heard.held = (!done).then_some(end);
+        // updateTrimPreviewFrame: a round message shows the picture at the handle
+        if let Some(player) = heard.silent.as_ref().and_then(|silent| silent.borrow_mut().take()) {
+            let at = if end && !done { heard.trim.1 } else { heard.trim.0 };
+            player.go_to(((at * heard.seconds) as f64 - 0.1).max(0.));
+            if let Some(silent) = &heard.silent {
+                *silent.borrow_mut() = Some(player);
+            }
+        }
+        cx.notify();
+    }
+
+    /// TTLButton: whether what is recorded can be listened to only once.
+    fn record_once(&mut self, cx: &mut Context<Self>) {
+        if let Some(current) = &mut self.recordings.current {
+            current.once = !current.once;
+            current.once_told = current.once.then(Instant::now);
+            if !self.layout.once_known {
+                self.layout.once_known = true;
+                self.layout.save();
+            }
+            cx.notify();
+        }
+    }
+
+    /// setTTLFilter: only a person can be sent something for one time. The
+    /// server cannot keep what it cannot read, so secret chats have their own.
+    fn record_may_vanish(&self, chat: i64) -> bool {
+        let person = self.people.get(&chat).is_some_and(|person| !person.bot);
+        let chat = self.chat(chat).filter(|chat| chat.kind == ChatKind::Private && chat.secret.is_none());
+        person && chat.is_some_and(|chat| chat.id != self.me)
+    }
     /// Enter and the space bar while something is recorded, as the filters
-    /// of the keys in history_view_voice_record_bar.cpp take them: Enter
-    /// sends what the closed lock holds, the space bar plays what waits.
-    fn record_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+    /// of the keys in history_view_voice_record_bar.cpp take them: what waits
+    /// is played by the space bar and sent by Enter, and what the closed lock
+    /// holds is sent by the keys that send a message.
+    fn record_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         let Some(current) = &self.recordings.current else { return false };
-        match key {
-            "space" if current.heard.is_some() => self.play_recorded(cx),
-            "enter" if current.lock.locked() => self.leave_recording(true, cx),
+        let keys = event.keystroke.modifiers;
+        let ctrl = keys.control || keys.platform;
+        // InputField::ShouldSubmit
+        let submits = match self.layout.ctrl_enter {
+            true => ctrl,
+            false => ctrl == keys.shift,
+        };
+        match event.keystroke.key.as_str() {
+            "space" if current.listens && !event.is_held => self.play_recorded(cx),
+            "space" => return current.listens,
+            "enter" if event.is_held => {}
+            "enter" if current.listens || (current.lock.locked() && submits) => self.leave_recording(true, cx),
             _ => return false,
         }
         true
     }
-
     /// The mouse moved anywhere in the window.
     pub fn move_record(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
         if self.recordings.held.is_none() {
@@ -453,7 +773,7 @@ impl Rustgram {
         }
         let bar = self.recordings.place.get();
         let Some(current) = &mut self.recordings.current else { return };
-        if current.lock.locked() || current.done || current.leaving.is_some() {
+        if current.lock.locked() || current.leaving.is_some() {
             return;
         }
         // If the release was missed, the recording must not depend on it.
@@ -480,12 +800,13 @@ impl Rustgram {
         if self.recordings.held.take().is_none() {
             return;
         }
+        let held = self.recordings.pressed.take().map_or(Duration::MAX, |pressed| pressed.elapsed());
         match &self.recordings.current {
             Some(current) if current.lock.locked() => {}
-            Some(current) => self.leave_recording(current.inside, cx),
-            None => {
-                // Too short for holding: a click.
-                self.recordings.number += 1;
+            Some(current) if held > CLICK => self.leave_recording(current.inside, cx),
+            // Too short for holding: a click.
+            _ => {
+                self.cancel_recording(cx);
                 self.recordings.circle = !self.recordings.circle;
                 let text = if self.recordings.circle { "lng_record_video_tip" } else { "lng_record_voice_tip" };
                 self.notify_user(t(text).into(), cx);
@@ -493,17 +814,14 @@ impl Rustgram {
         }
     }
 
-    fn send_recording(
+    /// Without an account what was recorded only appears in the window.
+    fn add_demo_recording(
         &mut self,
         chat: i64,
         recording: Recording,
         reply_to: Option<Message>,
         cx: &mut Context<Self>,
     ) {
-        if self.td.is_some() {
-            self.post_recording(chat, recording, reply_to.map(|m| m.id), cx);
-            return;
-        }
         let file = 1000 + self.files.len() as i32;
         let size = std::fs::metadata(&recording.path).map_or(0, |meta| meta.len() as i64);
         Rc::make_mut(&mut self.files).insert(file, recording.path);
@@ -532,7 +850,6 @@ impl Rustgram {
         self.add_demo_message(chat, String::new(), media, card, reply_to);
         cx.notify();
     }
-
     /// The sign of the button at the right of the field. send_button.cpp:
     /// the old one shrinks to a fifth and fades while the new one grows, in
     /// universalDuration.
@@ -584,10 +901,20 @@ impl Rustgram {
     /// is recorded. The bar comes and goes in universalDuration; in between
     /// the composer is not there at all.
     pub fn record_over(&self, field: Div, scale: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let Some(current) = &self.recordings.current else { return field.into_any_element() };
+        // Nothing else has the keys: neither a box nor another field.
+        let composer = self.composer.focus_handle(cx);
+        let free = window.focused(cx).is_none_or(|focus| focus == self.root_focus || focus == composer);
+        let Some(current) = &self.recordings.current else {
+            if self.recordings.had_keys.replace(false) && free && self.dialog.is_none() {
+                window.focus(&composer, cx);
+            }
+            return field.into_any_element();
+        };
         // The dot, the shapes around the button and the lock all move.
         window.request_animation_frame();
-        if !current.focused.replace(true) {
+        // They come back to the bar when a question about it has been closed.
+        if !current.focused.replace(true) || (free && self.dialog.is_none()) {
+            self.recordings.had_keys.set(true);
             window.focus(&current.focus, cx);
         }
         let (seen, _) = glide(&current.seen, if current.leaving.is_some() { 0. } else { 1. }, UNIVERSAL_DURATION);
@@ -598,7 +925,7 @@ impl Rustgram {
 
     fn record_bar(&self, current: &Current, seen: f32, scale: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let recorder = &current.recorder;
-        let goes = current.leaving.is_none() && !current.done;
+        let goes = current.leaving.is_none();
         let locked = current.lock.locked();
         let active = match locked {
             true => 1.,
@@ -610,7 +937,7 @@ impl Rustgram {
         let solid = seen.min(1. - covered);
         let (closed, _) = current.lock.closed();
         let (stop, _) = glide(&current.lock.stop, if locked { 1. } else { 0. }, UNIVERSAL_DURATION);
-        let (lock_shown, _) = glide(&current.lock.shown, if goes { 1. } else { 0. }, LOCK_SHOW);
+        let (lock_shown, _) = glide(&current.lock.shown, if goes && !recorder.full { 1. } else { 0. }, LOCK_SHOW);
         let (flip, _) = glide(&current.flip, if locked { 1. } else { 0. }, 2 * UNIVERSAL_DURATION);
         let place = self.recordings.place.clone();
         let wide = place.get().size.width.as_f32();
@@ -700,7 +1027,7 @@ impl Rustgram {
             .child(
                 div().absolute().inset_0().pl(px(2. * shift)).flex().items_center().justify_center().opacity(show).child(sign),
             )
-            .when(locked && goes && current.heard.is_none(), |el| {
+            .when(locked && goes && !current.listens, |el| {
                 el.child(
                     div()
                         .id("record-send")
@@ -722,8 +1049,7 @@ impl Rustgram {
             .right(px(-record_lock::SIZE.0 + (record_lock::SIZE.0 + record_lock::PLACE.0) * lock_shown))
             .top(px(-record_lock::PLACE.1 - record_lock::SIZE.1))
             .child(lock(look, scale))
-            // Round messages cannot wait, see `Recorder::pause`.
-            .when(stop >= 1. && goes && !recorder.circle, |el| {
+            .when(stop >= 1. && goes && !recorder.full, |el| {
                 el.child(
                     div()
                         .id("record-lock")
@@ -747,7 +1073,7 @@ impl Rustgram {
             .when(seen > 0., |el| el.occlude())
             .track_focus(&current.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if this.record_key(&event.keystroke.key, cx) {
+                if this.record_key(event, cx) {
                     cx.stop_propagation();
                 }
             }))
@@ -756,15 +1082,131 @@ impl Rustgram {
             .child(canvas(move |bounds, _, _| place.set(bounds), |_, _, _, _| {}).absolute().size_full())
             .when(solid > 0., |el| el.child(recording))
             .children(current.heard.as_ref().filter(|_| listen > 0.).map(|heard| {
-                self.record_heard(heard, listen, current.listens, wide, goes, scale, cx)
+                self.record_heard(heard, listen, current.listens, wide, goes, scale, window, cx)
             }))
+            .children(self.record_vanish(current, stop, lock_shown, scale, window, cx))
             .when(lock_shown > 0., |el| el.child(lock))
             .when(show > 0., |el| el.child(button))
     }
 
-    /// ListenWrap: what was recorded, with its shape, a button that plays
-    /// it, one that deletes it and the one that sends it. `shown` is how far
-    /// it has come, or is still there while the recording goes on again.
+    /// TTLButton: above the lock that has become a pause, whether what is
+    /// recorded can be listened to only once. It goes down when the lock goes.
+    fn record_vanish(
+        &self,
+        current: &Current,
+        stop: f32,
+        lock_shown: f32,
+        scale: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        if stop <= 0. || !self.record_may_vanish(current.chat) {
+            return None;
+        }
+        let goes = current.leaving.is_none();
+        let (shown, _) = glide(&current.once_shown, if goes { 1. } else { 0. }, LOCK_SHOW);
+        let (side, inner) = (record_lock::SIZE.0, record_lock::SIZE.0 - 8.);
+        let above = if current.recorder.full { side * lock_shown } else { side };
+        let fg = c("windowFgActive");
+        let sign = match current.once {
+            true => div()
+                .size(px(22.))
+                .rounded_full()
+                .bg(c("historySendIconFg"))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(12.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(fg)
+                .child("1")
+                .into_any_element(),
+            false => icon("chat_audio_once", c("windowSubTextFg"), scale).into_any_element(),
+        };
+        let button = div()
+            .id("record-once")
+            .absolute()
+            .left(px(4.))
+            .top(px(4.))
+            .size(px(inner))
+            .rounded_full()
+            .bg(c("historyToDownBg"))
+            .shadow(crate::kit::shadow::button())
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(anim::ripple_of("ripple", anim::Shape::Circle(18.), "historyToDownBgRipple"))
+            .child(sign)
+            .when(goes, |el| el.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.record_once(cx))));
+        // The word about it: until the first click what it is for, and then
+        // for a while what it has done
+        let told = current.once_told.is_some_and(|at| at.elapsed() < Duration::from_millis(TOLD));
+        let words = match (told, self.layout.once_known, current.recorder.circle) {
+            (true, _, true) => Some("lng_record_once_active_video"),
+            (true, _, false) => Some("lng_record_once_active_tooltip"),
+            (false, false, _) => Some("lng_record_once_first_tooltip"),
+            _ => None,
+        };
+        let words = words.filter(|_| goes && stop >= 1.).map(|words| {
+            let (bg, fg) = (c("importantTooltipBg"), c("importantTooltipFg"));
+            // No wider than the chat beside the button
+            let most = (self.recordings.place.get().size.width.as_f32() - side - 40.).clamp(80., 280.);
+            let (words, strong) = marked(t(words));
+            let (wide, _, _) = crate::ui::measure(&words, most, FontWeight::SEMIBOLD, window);
+            let bold = HighlightStyle { font_weight: Some(FontWeight::SEMIBOLD), ..HighlightStyle::default() };
+            let words = StyledText::new(words).with_highlights(strong.into_iter().map(|range| (range, bold)));
+            let arrow = canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    let mut path = PathBuilder::fill();
+                    path.move_to(bounds.origin);
+                    path.line_to(point(bounds.right(), bounds.center().y));
+                    path.line_to(bounds.bottom_left());
+                    path.close();
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, bg);
+                    }
+                },
+            );
+            div()
+                .absolute()
+                .right(px(side + 2.))
+                .top_0()
+                .h_full()
+                .flex()
+                .items_center()
+                .child(
+                    // defaultImportantTooltip
+                    div()
+                        .flex_none()
+                        .w(px(wide.ceil() + 21.))
+                        .rounded(px(11.))
+                        .bg(bg)
+                        .text_color(fg)
+                        .px(px(10.))
+                        .pt(px(3.))
+                        .pb(px(5.))
+                        .child(words),
+                )
+                .child(arrow.flex_none().w(px(5.)).h(px(10.)))
+        });
+        // It comes in from beyond the right edge as the lock becomes a pause.
+        let come = stop.min(shown);
+        Some(
+            div()
+                .absolute()
+                .right(px(-side + (side + record_lock::PLACE.0) * come))
+                .top(px(-record_lock::PLACE.1 - side - above))
+                .size(px(side))
+                .children(words)
+                .child(button),
+        )
+    }
+
+    /// ListenWrap: what was recorded, with its shape, handles that cut it, a
+    /// button that plays it, one that deletes it and the one that sends it.
+    /// `shown` is how far it has come, or is still there while the recording
+    /// goes on again.
     #[allow(clippy::too_many_arguments)]
     fn record_heard(
         &self,
@@ -774,6 +1216,7 @@ impl Rustgram {
         wide: f32,
         goes: bool,
         scale: f32,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let mix = |from: f32, to: f32, t: f32| from + (to - from) * t;
@@ -784,32 +1227,72 @@ impl Rustgram {
         let tall = SEND.1 - HEARD[1] - HEARD[3];
         let left = HEARD[0] + mix((wide - 10. - tall).max(SEND.0), SEND.0, grown) - narrowed;
         let right = HEARD[2] + mix(10., SEND.0, grown) + narrowed;
+        let room = (wide - left - right - 2. * record_trim::HANDLE).max(0.);
+        let ready = goes && comes && shown >= 1.;
+
         let playing = heard.player.borrow();
         let player = playing.as_ref();
-        let progress = player.map_or(0., Player::progress);
+        let (from, till) = heard.trim;
+        let progress = player.map_or(from, Player::progress).clamp(from, till);
         let paused = player.is_none_or(|player| player.state.paused);
-        let Kind::Voice { shape } = &heard.recording.kind else { return div() };
-        let bars = voice::wide_bars(shape, (wide - left - right - 2. * (7. + 10.)).max(0.));
+        let bars = match &heard.recording.kind {
+            Kind::Voice { shape } => voice::wide_bars(shape, room),
+            Kind::Circle { .. } => Vec::new(),
+        };
+        let look = record_trim::Look {
+            bars,
+            pictures: heard.pictures.clone(),
+            trim: heard.trim,
+            progress,
+            held: heard.held,
+        };
+
+        // historyRecordCenterControl: in the middle of what is kept, with the
+        // length of that or with the place of the handle that is dragged
+        let seconds = match heard.held {
+            Some(false) => from * heard.seconds,
+            Some(true) => till * heard.seconds,
+            None => (till - from) * heard.seconds,
+        };
+        let length = duration(seconds.round() as i32);
+        let length_wide = crate::ui::measure(&length, 4000., FontWeight::NORMAL, window).0.ceil() + 1.;
+        let kept = room * (till - from);
+        let fits = kept >= 18. + 2. * 4. + 2. + length_wide + 2. * 5.;
+        let (label, _) = glide(&heard.label, if fits { 1. } else { 0. }, 150);
+        let label = anim::ease_out_circ(label);
         let fg = c("windowFgActive");
-        let wave = canvas(
-            |_, _, _| {},
-            move |bounds, _, window, _| {
-                let played = (bounds.size.width.as_f32() * progress).round();
-                for (i, bar) in bars.iter().enumerate() {
-                    // historyRecordWaveformBar and msgWaveformSkip, between msgWaveformMin and Max
-                    let (x, height) = (i as f32 * 4., 3. + bar);
-                    let mut part = |from: f32, to: f32, color: gpui::Hsla| {
-                        if to > from {
-                            let at = bounds.origin + point(px(from), px((17. - height) / 2.));
-                            window.paint_quad(fill(Bounds::new(at, size(px(to - from), px(height))), color));
-                        }
-                    };
-                    let edge = played.clamp(x, x + 3.);
-                    part(x, edge, fg);
-                    part(edge, x + 3., fg.opacity(0.7)); // historyRecordWaveformInactiveAlpha
-                }
-            },
-        );
+        let control = div()
+            .id("play-recorded")
+            .flex_none()
+            .h(px(18.))
+            .px(px(4.))
+            .rounded(px(9.))
+            .bg(c("historySendIconFg"))
+            .flex()
+            .items_center()
+            .text_color(fg)
+            .child(
+                div().flex_none().size(px(18.)).flex().items_center().justify_center().child(
+                    icon(if paused { "player_player_play" } else { "player_player_pause" }, fg, scale)
+                        .w(px(24. * 0.6))
+                        .h(px(24. * 0.6)),
+                ),
+            )
+            .when(label > 0., |el| {
+                el.child(
+                    div()
+                        .flex_none()
+                        .w(px((2. + length_wide) * label))
+                        .pl(px(2. * label))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .opacity(label)
+                        .child(length),
+                )
+            })
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .when(ready, |el| el.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.play_recorded(cx))));
+
         let send = div()
             .id("send-recorded")
             .absolute()
@@ -823,8 +1306,13 @@ impl Rustgram {
             .opacity(shown)
             .child(anim::ripple_of("ripple", anim::Shape::Circle(20.), "windowBgOver"))
             .child(icon("chat_input_send", c("historySendIconFg"), scale).w(px(24. * (0.2 + 0.8 * shown))).h(px(24. * (0.2 + 0.8 * shown))))
-            .when(goes && comes, |el| {
-                el.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.leave_recording(true, cx)))
+            .when(ready, |el| {
+                el.cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| this.leave_recording(true, cx)))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, event: &MouseDownEvent, _, cx| this.open_send_menu(event.position, cx)),
+                    )
             });
         div()
             .absolute()
@@ -841,7 +1329,7 @@ impl Rustgram {
                     .h(px(SEND.1))
                     .child(anim::ripple_of("ripple", anim::Shape::Circle(20.), "windowBgOver"))
                     .child(icon("recorded_delete", c("historyComposeIconFg"), scale).absolute().left(px(10.)).top(px(11.)))
-                    .when(goes && comes && shown >= 1., |el| {
+                    .when(ready, |el| {
                         el.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.leave_recording(false, cx)))
                     }),
             )
@@ -852,89 +1340,107 @@ impl Rustgram {
                     .right(px(right))
                     .top(px(HEARD[1]))
                     .h(px(tall))
-                    .rounded(px(7.)) // historyRecordWaveformBgRadius
-                    .bg(c("historySendIconFg").opacity(0.6)) // historyRecordWaveformOutsideAlpha
-                    .overflow_hidden()
+                    .rounded(px(record_trim::ROUND))
+                    .bg(c("historySendIconFg").opacity(record_trim::OUTSIDE))
+                    .when(player.is_some() && heard.held.is_none(), |el| {
+                        let inner = div().absolute().top_0().h_full().left(px(record_trim::HANDLE)).right(px(record_trim::HANDLE));
+                        el.child(inner.child(seek_area(0, &heard.player, false)))
+                    })
+                    // The handles lie over the place where the playing is moved.
+                    .child(strip(look, ready, cx.weak_entity()).absolute().size_full())
                     .child(
-                        // Inside the corners and historyRecordTrimHandleWidth
                         div()
                             .absolute()
-                            .left(px(7. + 10.))
-                            .right(px(7. + 10.))
-                            .top(px((tall - 17.) / 2.))
-                            .h(px(17.))
-                            .child(wave.absolute().size_full())
-                            .when(player.is_some(), |el| el.child(seek_area(0, &heard.player, false))),
-                    )
-                    .child(
-                        div().absolute().inset_0().flex().items_center().justify_center().child(
-                            // The play button and the length: historyRecordCenterControl
-                            div()
-                                .id("play-recorded")
-                                .flex_none()
-                                .h(px(18.))
-                                .px(px(4.))
-                                .rounded(px(9.))
-                                .bg(c("historySendIconFg"))
-                                .flex()
-                                .items_center()
-                                .cursor_pointer()
-                                .text_color(fg)
-                                .child(
-                                    div().size(px(18.)).flex().items_center().justify_center().child(
-                                        icon(if paused { "player_player_play" } else { "player_player_pause" }, fg, scale)
-                                            .w(px(24. * 0.6))
-                                            .h(px(24. * 0.6)),
-                                    ),
-                                )
-                                .child(div().ml(px(2.)).whitespace_nowrap().child(duration(heard.recording.seconds)))
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_click(cx.listener(|this, _, _, cx| this.play_recorded(cx))),
-                        ),
+                            .left(px(record_trim::HANDLE + room * (from + till) / 2. - 100.))
+                            .w(px(200.))
+                            .top_0()
+                            .h_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(control),
                     ),
             )
             .child(send)
     }
 
-    /// What the camera sees, over the chat.
-    pub fn record_preview(&self) -> Option<Div> {
-        let recorder = &self.recordings.current.as_ref().filter(|r| r.recorder.circle)?.recorder;
+    /// The round message over the chat: what the camera sees, and later what
+    /// was recorded, over and over without a sound until it is played
+    /// (round_video_recorder.cpp).
+    pub fn record_preview(&self, scale: f32) -> Option<Div> {
+        let current = self.recordings.current.as_ref().filter(|current| current.recorder.circle)?;
+        let (seen, _) = glide(&current.seen, if current.leaving.is_some() { 0. } else { 1. }, UNIVERSAL_DURATION);
+        let side = PREVIEW * (COMES + (1. - COMES) * seen);
+        let heard = current.heard.as_ref().filter(|_| current.listens);
+        let sounds = heard.is_some_and(|heard| heard.player.borrow().is_some());
+        let picture = |playing: &Playing| {
+            let mut playing = playing.borrow_mut();
+            let player = playing.as_mut()?;
+            player.resize((PREVIEW * scale, PREVIEW * scale));
+            player.shown.clone()
+        };
+        let frame = heard.and_then(|heard| {
+            // Until the sounding one has its first picture, the other stays.
+            picture(&heard.player).or_else(|| heard.silent.as_ref().and_then(picture))
+        });
+        let frame = frame.or_else(|| current.recorder.shown.clone());
+        let progress = heard.and_then(|heard| {
+            let (from, till) = heard.trim;
+            let progress = heard.player.borrow().as_ref().map(Player::progress)?;
+            Some(((progress - from) / (till - from).max(0.001)).clamp(0., 1.))
+        });
         Some(
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(c("layerBg"))
-                .child(
-                    div()
-                        .relative()
-                        .size(px(CIRCLE))
-                        .rounded(px(CIRCLE / 2.))
-                        .bg(c("windowBg"))
-                        .children(
-                            recorder
-                                .shown
-                                .clone()
-                                .map(|frame| img(frame).size_full().rounded(px(CIRCLE / 2.))),
-                        )
-                        .child(
+            div().absolute().inset_0().flex().items_center().justify_center().child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .size(px(side))
+                    .opacity(seen * seen)
+                    .rounded(px(side / 2.))
+                    .bg(c("windowBg"))
+                    // _extent: a shadow of 24 all around
+                    .shadow(vec![BoxShadow {
+                        color: gpui::black().opacity(0.5),
+                        offset: point(px(0.), px(0.)),
+                        blur_radius: px(24.),
+                        spread_radius: px(0.),
+                        inset: false,
+                    }])
+                    .children(frame.map(|frame| img(frame).size_full().rounded(px(side / 2.))))
+                    .when(heard.is_none(), |el| {
+                        let part = (current.recorder.seconds / LONGEST_CIRCLE).min(1.);
+                        el.child(div().absolute().inset_0().child(ring(part)))
+                    })
+                    .children(progress.map(preview_ring))
+                    .when(heard.is_some() && !sounds, |el| {
+                        // historyVideoMessageMuteSize
+                        el.child(
                             div()
                                 .absolute()
-                                .left_0()
-                                .top_0()
-                                .size_full()
-                                .child(ring((recorder.seconds / LONGEST_CIRCLE).min(1.))),
-                        ),
-                ),
+                                .left(px((side - 25.) / 2.))
+                                .top(px(8.))
+                                .size(px(25.))
+                                .rounded_full()
+                                .bg(c("msgDateImgBg"))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icon("volume_mute", c("historyFileThumbIconFg"), scale)),
+                        )
+                    }),
+            ),
         )
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stars_make_words_bold() {
+        assert_eq!(marked("Так **исчезло** оно"), ("Так исчезло оно".into(), vec![7..21]));
+        assert_eq!(marked("Просто"), ("Просто".into(), vec![]));
+    }
 
     #[test]
     fn the_lock_swings_until_the_pointer_takes_it_and_closes_at_the_top() {

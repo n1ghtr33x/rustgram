@@ -62,6 +62,10 @@ impl Rustgram {
     }
 
     pub fn enter_thread(&mut self, thread: Thread, window: &mut Window, cx: &mut Context<Self>) {
+        let again = thread.clone();
+        if self.record_first(window, cx, move |this, window, cx| this.enter_thread(again.clone(), window, cx)) {
+            return;
+        }
         self.switch(Some(thread.chat), Some(thread), cx);
         self.profile = None;
         window.focus(&self.composer.focus_handle(cx), cx);
@@ -70,6 +74,9 @@ impl Rustgram {
 
     /// From the comments to their post, or from a chat to the list.
     pub fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.record_first(window, cx, |this, window, cx| this.go_back(window, cx)) {
+            return;
+        }
         // The draft of the comments is saved while they are still open.
         let comments = self.thread.as_ref().filter(|thread| thread.topic.is_none());
         match comments.map(|thread| (thread.channel, thread.post)) {
@@ -94,6 +101,9 @@ impl Rustgram {
     /// Opens a chat with the messages of all topics.
     pub fn open_whole(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected != Some(id) || self.thread.is_some() {
+            if self.record_first(window, cx, move |this, window, cx| this.open_whole(id, window, cx)) {
+                return;
+            }
             self.switch(Some(id), None, cx);
             if !self.open_at_unread(id, cx) {
                 self.load_history(id, cx);

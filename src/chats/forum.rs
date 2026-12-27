@@ -345,9 +345,13 @@ impl Rustgram {
 
     /// Shows the topics of a group in place of the chats.
     pub fn open_forum(&mut self, chat: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let leaves = crate::app::layout::is_single(window) && self.selected.is_some();
+        if leaves && self.record_first(window, cx, move |this, window, cx| this.open_forum(chat, window, cx)) {
+            return;
+        }
         self.clear_search(cx);
         self.forums.open = Some(chat);
-        if crate::app::layout::is_single(window) && self.selected.is_some() {
+        if leaves {
             self.leave_chat(cx);
         }
         self.load_topics(chat, cx);
@@ -363,12 +367,19 @@ impl Rustgram {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let here = self.thread.as_ref().is_some_and(|t| t.chat == chat && t.topic == Some(id));
+        let again = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            this.open_topic(chat, id, message, window, cx)
+        };
+        if !here && self.record_first(window, cx, again) {
+            return;
+        }
         self.clear_search(cx);
         if self.forums.open != Some(chat) {
             self.forums.open = Some(chat);
             self.load_topics(chat, cx);
         }
-        if self.thread.as_ref().is_some_and(|t| t.chat == chat && t.topic == Some(id)) {
+        if here {
             if message != 0 {
                 self.jump_to(message, cx);
             }

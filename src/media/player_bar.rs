@@ -83,16 +83,15 @@ enum Open {
 }
 
 /// How the player is set, for every account as in Telegram Desktop, and what
-/// is open on its strip. It lasts until the program ends: `layout.txt` has
-/// no lines for it.
+/// is open on its strip. How it is set is kept in `layout.txt`, see `lines`.
 struct Bar {
     repeat: Repeat,
     order: Order,
     /// songVolume
     volume: f32,
-    /// The speed of long songs, and the speeds that the button comes back to
-    /// from the usual one, for voice messages and for songs (lastNonDefault)
-    song_speed: f32,
+    /// The speeds of voice messages and of long songs, and those that the
+    /// button comes back to from the usual one (lastNonDefault)
+    speed: [f32; 2],
     fast: [f32; 2],
     open: Option<Open>,
     /// Whether the pointer is over the button of what is open, and over that itself
@@ -116,7 +115,7 @@ thread_local! {
             repeat: Repeat::None,
             order: Order::Default,
             volume: 1.,
-            song_speed: 1.,
+            speed: [1.; 2],
             fast: [FAST; 2],
             open: None,
             over: [false; 2],
@@ -144,10 +143,72 @@ fn has_speed(track: &Track) -> bool {
     !track.song || track.seconds >= LONG_SONG
 }
 
-/// The speed of a track that has one to choose: `voice` is that of voice messages.
-pub fn speed_of(track: &Track, voice: f64) -> Option<f64> {
-    let song = BAR.with_borrow(|bar| bar.song_speed as f64);
-    has_speed(track).then_some(if track.song { song } else { voice })
+/// The speed of a track that has one to choose.
+pub fn speed_of(track: &Track) -> Option<f64> {
+    has_speed(track).then(|| BAR.with_borrow(|bar| bar.speed[track.song as usize] as f64))
+}
+
+/// The lines of `layout.txt` about the player; what is as usual has none.
+pub fn lines() -> String {
+    BAR.with_borrow(|bar| {
+        let mut lines = String::new();
+        if bar.volume != 1. {
+            lines += &format!("player_volume = {:.2}\n", bar.volume);
+        }
+        for (name, i) in [("voice_speed", 0), ("song_speed", 1)] {
+            if (bar.speed[i], bar.fast[i]) != (1., FAST) {
+                lines += &format!("{name} = {:.1} {:.1}\n", bar.speed[i], bar.fast[i]);
+            }
+        }
+        lines += match bar.repeat {
+            Repeat::None => "",
+            Repeat::One => "player_repeat = one\n",
+            Repeat::All => "player_repeat = all\n",
+        };
+        lines += match bar.order {
+            Order::Default => "",
+            Order::Reverse => "player_order = reverse\n",
+            Order::Shuffle => "player_order = shuffle\n",
+        };
+        lines
+    })
+}
+
+/// Takes over a line of `layout.txt`. False if it is not about the player.
+pub fn read(name: &str, value: &str) -> bool {
+    BAR.with_borrow_mut(|bar| {
+        match name {
+            "player_volume" => {
+                let volume = value.parse().ok().filter(|volume| (0. ..=1.).contains(volume));
+                bar.volume = volume.unwrap_or(bar.volume);
+            }
+            "voice_speed" | "song_speed" => {
+                let speeds = value.split_whitespace().map(|speed| speed.parse().ok());
+                let speeds: Option<Vec<f32>> =
+                    speeds.map(|speed| speed.filter(|speed| (SLOWEST..=FASTEST).contains(speed))).collect();
+                if let Some(&[now, fast]) = speeds.as_deref() {
+                    let i = (name == "song_speed") as usize;
+                    (bar.speed[i], bar.fast[i]) = (now, fast);
+                }
+            }
+            "player_repeat" => {
+                bar.repeat = match value {
+                    "one" => Repeat::One,
+                    "all" => Repeat::All,
+                    _ => Repeat::None,
+                }
+            }
+            "player_order" => {
+                bar.order = match value {
+                    "reverse" => Order::Reverse,
+                    "shuffle" => Order::Shuffle,
+                    _ => Order::Default,
+                }
+            }
+            _ => return false,
+        }
+        true
+    })
 }
 
 /// What Telegram has found for the list of a chat, if it knows this message.
@@ -379,21 +440,17 @@ impl Rustgram {
             if (speed - 1.).abs() > 0.01 {
                 bar.fast[song as usize] = speed;
             }
-            if song {
-                bar.song_speed = speed;
-            }
+            bar.speed[song as usize] = speed;
         });
-        if !song {
-            self.rate = speed as f64;
-        }
         player.rate(speed as f64);
+        self.layout.save();
         cx.notify();
     }
 
     /// The speed of what plays, if it has one to choose.
     fn player_speed(&self) -> Option<f32> {
         let playing = self.playing.borrow();
-        speed_of(&playing.as_ref()?.track, self.rate).map(|speed| speed as f32)
+        speed_of(&playing.as_ref()?.track).map(|speed| speed as f32)
     }
 
     fn player_set_volume(&mut self, volume: f32, cx: &mut Context<Self>) {
@@ -533,11 +590,12 @@ impl Rustgram {
                 .child(anim::ripple("ripple", None))
                 .child(icon(name, color, scale).absolute().left(px(13.)).top(px(8.)))
                 .child(t(key))
-                .on_click(cx.listener(move |_, _, _, cx| {
+                .on_click(cx.listener(move |this, _, _, cx| {
                     BAR.with_borrow_mut(|bar| {
                         bar.order = if chosen { Order::Default } else { order };
                         bar.played.clear();
                     });
+                    this.layout.save();
                     cx.notify();
                 }))
         };
@@ -553,8 +611,13 @@ impl Rustgram {
         let view = cx.weak_entity();
         let value = if self.muted { 0. } else { volume() as f32 };
         let colors = (c("mediaPlayerActiveFg"), c("mediaPlayerInactiveFg"));
-        let slide = slider("player-volume-slider", value, true, colors, move |part, _, _, cx| {
-            let _ = view.update(cx, |this, cx| this.player_set_volume(part, cx));
+        let slide = slider("player-volume-slider", value, true, colors, move |part, done, _, cx| {
+            let _ = view.update(cx, |this, cx| {
+                this.player_set_volume(part, cx);
+                if done {
+                    this.layout.save();
+                }
+            });
         });
         let body = div().w(px(27.)).h(px(100.)).py(px(8.)).child(slide);
         self.player_hung(Open::Volume, right, body, cx)
@@ -731,6 +794,7 @@ impl Rustgram {
                         let now = if this.muted { 0. } else { volume() as f32 };
                         if turned != 0. {
                             this.player_set_volume(now + turned.signum() * 0.1, cx);
+                            this.layout.save();
                         }
                     })),
             )
@@ -748,7 +812,7 @@ impl Rustgram {
                     Repeat::One => ("player_player_repeat_single", active),
                     Repeat::All => ("player_player_repeat", active),
                 };
-                let repeat = button("player-repeat", name, 30., (2., 5.), color).on_click(cx.listener(|_, _, _, cx| {
+                let repeat = button("player-repeat", name, 30., (2., 5.), color).on_click(cx.listener(|this, _, _, cx| {
                     BAR.with_borrow_mut(|bar| {
                         bar.repeat = match bar.repeat {
                             Repeat::None => Repeat::One,
@@ -756,6 +820,7 @@ impl Rustgram {
                             Repeat::All => Repeat::None,
                         }
                     });
+                    this.layout.save();
                     cx.notify();
                 }));
                 el.child(order).child(repeat)
@@ -906,8 +971,26 @@ mod tests {
         assert_eq!((sound(&voice, false), sound(&voice, true)), (Some((6, 9)), None));
         // Long songs and all voice messages have a speed to choose.
         let track = |song, seconds| Track { song, seconds, ..Track::default() };
-        assert_eq!(speed_of(&track(true, 100), 2.), None);
-        assert_eq!(speed_of(&track(true, LONG_SONG), 2.), Some(1.));
-        assert_eq!(speed_of(&track(false, 3), 2.), Some(2.));
+        assert!(read("voice_speed", "2.0 2.0"));
+        assert_eq!(speed_of(&track(true, 100)), None);
+        assert_eq!(speed_of(&track(true, LONG_SONG)), Some(1.));
+        assert_eq!(speed_of(&track(false, 3)), Some(2.));
+    }
+
+    #[test]
+    fn how_the_player_is_set_is_kept() {
+        assert_eq!(lines(), "");
+        let written = "player_volume = 0.35\nvoice_speed = 1.0 1.5\nsong_speed = 2.0 2.0\nplayer_repeat = all\nplayer_order = shuffle\n";
+        let read_all = |text: &str| {
+            text.lines().filter_map(|line| line.split_once(" = ")).for_each(|(name, value)| assert!(read(name, value)))
+        };
+        read_all(written);
+        assert_eq!(lines(), written);
+        // What cannot be is left as it was, and other lines are not its own.
+        read_all("player_volume = 7\nvoice_speed = 9 1.5\nsong_speed = fast");
+        assert_eq!(lines(), written);
+        assert!(!read("text_size", "13"));
+        read_all("player_volume = 1\nvoice_speed = 1.0 1.7\nsong_speed = 1.0 1.7\nplayer_repeat = none\nplayer_order = default");
+        assert_eq!(lines(), "");
     }
 }

@@ -11,6 +11,7 @@ pub mod player_bar;
 pub mod record;
 pub mod record_bar;
 mod record_lock;
+mod record_trim;
 pub mod save;
 pub mod speech;
 pub mod video;

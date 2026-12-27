@@ -198,6 +198,8 @@ pub enum Dialog {
     ResetKeys,
     /// Whether what was changed in a message is thrown away
     CancelEdit,
+    /// Whether what is recorded is thrown away
+    Discard(crate::media::record_bar::Discard),
 }
 
 /// What the window keeps about its boxes beside the open one, which is
@@ -730,6 +732,7 @@ impl Rustgram {
             Dialog::Form(_) => {}
             Dialog::ResetKeys => self.reset_shortcuts(cx),
             Dialog::CancelEdit => self.cancel_edit(cx),
+            Dialog::Discard(asked) => self.discard_recording(asked, window, cx),
         }
     }
 
@@ -1295,6 +1298,11 @@ impl Rustgram {
                 use crate::kit::lang::t;
                 let words = text(t("lng_cancel_edit_post_sure").into());
                 ("Telegram", words, t("lng_cancel_edit_post_yes"), "lightButtonFg")
+            }
+            // showDiscardBox of history_view_voice_record_bar.cpp
+            Dialog::Discard(asked) => {
+                use crate::kit::lang::t;
+                ("Telegram", text(t(asked.words).into()), t("lng_record_lock_discard"), "attentionButtonFg")
             }
         };
         let cancel = if action.is_empty() { "Закрыть" } else { "Отмена" };

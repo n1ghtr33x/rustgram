@@ -621,8 +621,14 @@ impl Rustgram {
                     this.open_profile(chat.id, cx)
                 }
                 _ => {
-                    this.open(chat.id, window, cx);
-                    this.start_param = start.map(|start| (chat.id, start));
+                    let id = chat.id;
+                    let open = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                        this.open(id, window, cx);
+                        this.start_param = start.clone().map(|start| (id, start));
+                    };
+                    if this.selected == Some(id) || !this.record_first(window, cx, open.clone()) {
+                        open(this, window, cx);
+                    }
                 }
             });
         })
@@ -816,8 +822,13 @@ impl Rustgram {
                 for message in info.messages.iter().rev() {
                     this.insert(message, cx);
                 }
-                this.enter_thread(thread, window, cx);
-                this.load_thread(0, cx);
+                let enter = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                    this.enter_thread(thread.clone(), window, cx);
+                    this.load_thread(0, cx);
+                };
+                if !this.record_first(window, cx, enter.clone()) {
+                    enter(this, window, cx);
+                }
             });
         })
         .detach();

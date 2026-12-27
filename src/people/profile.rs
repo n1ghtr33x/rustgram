@@ -1098,6 +1098,13 @@ impl Rustgram {
         } else if self.chat(chat).is_some_and(|chat| chat.forum) {
             self.show_in_topic(chat, message, window, cx);
         } else if self.chat(chat).is_some() {
+            let leaves = self.selected != Some(chat) || self.thread.is_some();
+            let again = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                this.show_message(chat, message, window, cx)
+            };
+            if leaves && self.record_first(window, cx, again) {
+                return;
+            }
             self.open(chat, window, cx);
             self.jump_to(message, cx);
         }
