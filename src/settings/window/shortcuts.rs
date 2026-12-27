@@ -60,8 +60,9 @@ impl Rustgram {
             Pressed::Waiting => return true,
             Pressed::Cancelled => return self.record_shortcut(command, at, None, false, cx),
             Pressed::Cleared => None,
-            // A key that the table cannot write down changes nothing.
-            Pressed::Keys => match place(keystroke, cx) {
+            // A key that the table cannot write down changes nothing, and
+            // neither does one that a text field needs for itself.
+            Pressed::Keys => match place(keystroke, cx).filter(|keys| !crate::app::keys::is_field_key(keys)) {
                 Some(keys) => Some(keys),
                 None => return self.record_shortcut(command, at, None, false, cx),
             },

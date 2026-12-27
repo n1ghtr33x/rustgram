@@ -576,7 +576,7 @@ impl Shortcuts {
         for line in lines.take(LIMIT) {
             // A key can be the sign of equality itself.
             let Some((keys, names)) = line.rsplit_once('=') else { continue };
-            let Some(keys) = spell(keys) else { continue };
+            let Some(keys) = spell(keys).filter(|keys| !is_field_key(keys)) else { continue };
             let commands: Vec<Command> = names.split_whitespace().filter_map(Command::named).collect();
             // Names that nobody knows must not take the keys away from the rest.
             if commands.is_empty() && !names.trim().is_empty() {
@@ -650,6 +650,14 @@ type Row = (String, Option<&'static str>, Box<dyn Action>);
 /// Of two rows with the same keys the later one is asked first, so the keys
 /// of the window come before those of a text field. The window has one row
 /// for a key: the user's own commands of it come before those of `FIXED`.
+/// Whether a text field does something with these keys. No command of the
+/// user gets them: the window is asked before the field, and Ctrl+V would
+/// paste nowhere any more. In Telegram Desktop a field keeps such keys too.
+pub fn is_field_key(keys: &str) -> bool {
+    let table = table(&Shortcuts { now: Vec::new() });
+    table.iter().any(|(known, context, _)| context.is_some() && known == keys)
+}
+
 fn table(shortcuts: &Shortcuts) -> Vec<Row> {
     fn row(keys: &str, context: Option<&'static str>, action: impl Action) -> Row {
         (keys.into(), context, Box::new(action))
@@ -1388,6 +1396,13 @@ mod tests {
                 fields.insert(keys);
             }
         }
+        // The user cannot take a key of the field for a command, neither in
+        // the settings nor in the file.
+        assert!(is_field_key("ctrl-v") && is_field_key("ctrl-z") && !is_field_key("ctrl-l"));
+        let mut own = Shortcuts::default();
+        own.read(&format!("ctrl-v = {}\nctrl-alt-v = {}", Command::Lock.name().unwrap(), Command::Lock.name().unwrap()));
+        assert!(own.commands("ctrl-v").is_empty());
+        assert_eq!(own.commands("ctrl-alt-v"), [Command::Lock]);
         // A key of the window takes the same key away from the field, unless
         // it is one that gives way.
         let usual = Shortcuts::default();
