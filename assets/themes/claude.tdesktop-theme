@@ -11,6 +11,7 @@ windowBgRipple: #454541;
 boxTextFgGood: #8fb573;
 windowBoldFg: #faf9f5;
 windowSubTextFg: #a6a49b;
+windowSubTextFgOver: #b8b6ac;
 windowActiveTextFg: #e08a6d;
 windowBgActive: #c6613f;
 windowFgActive: #ffffff;

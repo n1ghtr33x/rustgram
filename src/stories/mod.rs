@@ -4,3 +4,4 @@ pub mod albums;
 pub mod post;
 pub mod shelf;
 pub mod story;
+pub mod unfold;

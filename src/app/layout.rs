@@ -51,6 +51,8 @@ pub struct Layout {
     pub ctrl_enter: bool,
     /// A double click reacts instead of answering
     pub quick: bool,
+    /// What the middle button and a swipe do with a chat of the list
+    pub quick_action: crate::chats::quick::Quick,
     /// No animations
     pub still: bool,
     /// The cross ends the program, and Windows starts it with an open window
@@ -202,6 +204,7 @@ impl Layout {
                 ("camera", id) if !id.is_empty() => layout.camera = Some(id.into()),
                 ("font", family) if !family.is_empty() => layout.font = Some(family.into()),
                 ("passcode", value) if !value.is_empty() => layout.lock = Some(value.into()),
+                ("quick_dialog_action", name) => layout.quick_action = crate::chats::quick::Quick::parse(name),
                 ("passcode_after", value) => layout.lock_after = value.parse().ok(),
                 // Before there was one for the day and one for the night
                 ("chat_background", value) => {
@@ -281,6 +284,10 @@ impl Layout {
         let (day, night, theme) = (day.name(), night.name(), self.themes.theme().name());
         let theme = format!("theme_day = {day}\ntheme_night = {night}\ntheme = {theme}\n");
         let theme = theme + &self.themes.accent_lines() + &device("font", &self.font);
+        let action = match self.quick_action {
+            crate::chats::quick::Quick::Off => String::new(),
+            quick => format!("quick_dialog_action = {}\n", quick.name()),
+        };
         let mut copy = self.clone();
         let flags: String = copy
             .flags()
@@ -300,7 +307,7 @@ impl Layout {
         };
         let [day, night] = &self.backdrop;
         let back = back("wallpaper_day", day) + &back("wallpaper_night", night);
-        format!("{width}chats_collapsed = {collapsed}\n{window}{quiet}{language}{devices}{size}{theme}{back}{recent}{lock}{after}{flags}")
+        format!("{width}chats_collapsed = {collapsed}\n{window}{quiet}{language}{devices}{size}{theme}{back}{recent}{action}{lock}{after}{flags}")
     }
 
     pub fn save(&self) {
@@ -556,6 +563,11 @@ mod tests {
         let layout = Layout { archive_folded: true, ..Layout::default() };
         assert_eq!(Layout::parse(&layout.text()), layout);
         assert!(Layout::parse("archive_folded = true").archive_folded);
+        for quick_action in crate::chats::quick::Quick::ALL {
+            let layout = Layout { quick_action, ..Layout::default() };
+            assert_eq!(Layout::parse(&layout.text()), layout);
+        }
+        assert_eq!(Layout::parse("quick_dialog_action = dance"), Layout::default());
         // Russian is the language until another one is named.
         assert_eq!(Layout::parse("language = ru"), Layout::default());
         let mut layout = Layout::default();

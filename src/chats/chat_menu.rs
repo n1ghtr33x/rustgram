@@ -301,7 +301,21 @@ impl Rustgram {
         ))
     }
 
+    /// DeleteAndLeaveHandler: what the user is asked before a chat goes from
+    /// the lists for good. Nothing if it cannot be deleted from here.
+    pub fn deletion(&self, id: i64) -> Option<Dialog> {
+        let chat = self.chat(id)?;
+        let private = chat.kind == ChatKind::Private;
+        if !private && chat.joined {
+            return Some(Dialog::Leave { chat: id });
+        }
+        let (revoke, choice) = erasure(private, id == self.me, chat.erase)?;
+        Some(Dialog::Erase { chat: id, remove: true, revoke, choice })
+    }
+
     pub fn archive_chat(&mut self, id: i64, archive: bool, cx: &mut Context<Self>) {
+        // Its row folds up.
+        self.chat_list.moving.send(id);
         let (from, to) = if archive { (ALL, ARCHIVE) } else { (ARCHIVE, ALL) };
         if let Some(client) = self.td.as_ref().map(|td| td.client) {
             let request = functions::add_chat_to_list(id, crate::telegram::td::list_of(to), client);
@@ -315,7 +329,7 @@ impl Rustgram {
         self.notify_user(text.into(), cx);
     }
 
-    fn pin_chat(&mut self, id: i64, pinned: bool, cx: &mut Context<Self>) {
+    pub fn pin_chat(&mut self, id: i64, pinned: bool, cx: &mut Context<Self>) {
         let folder = self.folder;
         if let Some(client) = self.td.as_ref().map(|td| td.client) {
             let list = crate::telegram::td::list_of(folder);

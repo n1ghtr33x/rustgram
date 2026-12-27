@@ -410,7 +410,7 @@ pub struct Rustgram {
     /// Where the menu of the send button is open
     pub send_menu: Option<Point<Pixels>>,
     pub filter_menu: Option<crate::search::filters::FilterMenu>,
-    /// The pinned chat a dragged one is over, and whether it is its lower half
+    /// The pinned topic a dragged one is over, and whether it is its lower half
     pub pin_over: Option<(i64, bool)>,
     /// The message being answered.
     pub reply_to: Option<Message>,

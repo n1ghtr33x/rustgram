@@ -654,7 +654,7 @@ fn sticker_eyes(ms: f32) -> (f32, f32, f32) {
 }
 
 /// A line of `width` with round ends and corners through `points`.
-fn paint_line(points: &[(f32, f32)], width: f32, color: Hsla, window: &mut Window) {
+pub fn paint_line(points: &[(f32, f32)], width: f32, color: Hsla, window: &mut Window) {
     let line = StrokeOptions {
         line_width: width,
         line_cap: LineCap::Round,
@@ -671,7 +671,7 @@ fn paint_line(points: &[(f32, f32)], width: f32, color: Hsla, window: &mut Windo
     }
 }
 
-fn paint_disc(center: (f32, f32), radius: f32, color: Hsla, window: &mut Window) {
+pub fn paint_disc(center: (f32, f32), radius: f32, color: Hsla, window: &mut Window) {
     let corner = point(px(center.0 - radius), px(center.1 - radius));
     let disc = Bounds::new(corner, size(px(radius * 2.), px(radius * 2.)));
     window.paint_quad(fill(disc, color).corner_radii(px(radius)));

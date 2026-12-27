@@ -1,8 +1,10 @@
 //! The list of chats around its rows: the archive in one line and its menu,
 //! the empty list, the way back up, more chats when the end is reached, and
-//! the plate that tells about the connection.
+//! what every frame moves on.
 
 use crate::{
+    app::keys::Keys,
+    chats::{moving::{Drawn, Moving}, quick::Press, swipe::Swipe},
     groups::manage::Sure,
     kit::anim,
     kit::boxes::Dialog,
@@ -10,14 +12,16 @@ use crate::{
     kit::lang::t,
     kit::theme::c,
     telegram::model::{ALL, ARCHIVE, Chat, ChatKind, Promo},
+    stories::unfold::Unfold,
     telegram::td::list_of,
     ui::{LINE, Rustgram, active_button, badge, menu_item, popup},
 };
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Context, Div, Focusable, FontWeight, MouseButton,
-    PathBuilder, Pixels, Point, ScrollHandle, Stateful, Window, canvas, div, point, prelude::*, px,
+    AnyElement, Context, Div, Focusable, FontWeight, MouseButton, Pixels, Point, ScrollHandle, Stateful,
+    Window, div, point, prelude::*, px,
 };
 use std::{
+    cell::RefCell,
     collections::HashSet,
     time::{Duration, Instant},
 };
@@ -33,7 +37,9 @@ const NEAR: f32 = 600.;
 /// kMaxUnreadWithoutConfirmation: more unread messages are not read without a question
 const MANY_UNREAD: i64 = 1000;
 /// dialogsFilterSlideDuration: the chats of one folder come in place of another's
-pub const FILTER_SLIDE: u64 = 200;
+const FILTER_SLIDE: u64 = 200;
+/// dialogsFilterSwipeDuration: the same after a swipe
+const FILTER_SWIPE: u64 = 140;
 
 /// The chats of the folder that was shown before, while those of the next one
 /// slide into their place: startChatsFilterSlide
@@ -43,7 +49,15 @@ pub struct Slide {
     pub scroll: ScrollHandle,
     /// The new folder stands before the old one and comes from the left.
     pub left: bool,
-    pub start: Instant,
+    start: Instant,
+    ms: u64,
+}
+
+impl Slide {
+    /// How much of the way they have gone
+    pub fn progress(&self) -> f32 {
+        anim::progress(self.start, self.ms)
+    }
 }
 
 #[derive(Default)]
@@ -58,8 +72,11 @@ pub struct ListState {
     pub focused: bool,
     /// Where the menu of the archive is open
     pub archive_menu: Option<Point<Pixels>>,
-    /// The stories are shown large, above the chats
+    /// The stories are shown large, above the chats, or are on their way there
     pub stories_open: bool,
+    pub unfold: Unfold,
+    /// The list shows only photos: the last frame knew it.
+    pub narrow: bool,
     /// Folders whose chats have all come, and those that more is asked for
     full: HashSet<i32>,
     asking: HashSet<i32>,
@@ -68,6 +85,22 @@ pub struct ListState {
     pub apps: HashSet<i64>,
     pub paid: HashSet<i64>,
     pub slide: Option<Slide>,
+    /// The folder changes by a swipe.
+    pub by_swipe: bool,
+    /// Where the rows were drawn last, and what moves them
+    pub rows: RefCell<Drawn>,
+    pub moving: Moving,
+    pub swipe: Swipe,
+    /// The middle button on a row: what is seen of it, and the chat that it
+    /// went down on for as long as it is down
+    pub press: Option<Press>,
+    pub pressed: Option<i64>,
+    /// Whose chats these are: another account begins with nothing on its way.
+    account: Option<i32>,
+    /// The plate about the connection: its words, also while it leaves
+    pub plate: Option<(&'static str, bool)>,
+    /// The wheel stands for a touchpad: the scene `--touchpad`
+    pub touchpad: bool,
 }
 
 impl Rustgram {
@@ -135,12 +168,27 @@ impl Rustgram {
         (-scroll.offset().y.as_f32(), scroll.max_offset().y.as_f32())
     }
 
+    /// Nothing of the list is on its way any more.
+    fn chats_rest(&mut self) {
+        let list = &mut self.chat_list;
+        (list.slide, list.press, list.pressed, list.by_swipe) = (None, None, None, false);
+        (list.moving, list.swipe, list.unfold) = Default::default();
+        list.stories_open = false;
+        list.rows.take();
+    }
+
     /// Keeps the list in step with the window. Called with every frame.
     pub fn chats_follow_list(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.chat_list.focused = self.search.focus_handle(cx).is_focused(window);
+        self.chat_list.narrow = !crate::app::layout::is_single(window) && self.layout.collapsed;
         self.forum_rows_preload(cx);
         let folder = self.folder;
+        let account = self.client();
+        if std::mem::replace(&mut self.chat_list.account, account) != account {
+            self.chats_rest();
+        }
         let drawn = self.chat_list.drawn.take();
+        let by_swipe = std::mem::take(&mut self.chat_list.by_swipe);
         // Another folder is shown from its first chat. The topics of a group
         // are not scrolled here, so the way back from them finds the old place.
         let before = std::mem::replace(&mut self.chat_list.folder, folder);
@@ -149,29 +197,44 @@ impl Rustgram {
             // switchToChatsFilter: one folder slides over another by their
             // order, if the chats of the old one were there to be seen.
             let place = |id: i32| self.folders.iter().position(|folder| folder.id == id);
-            // Only where the folders are tabs above the chats: _chatFilters.
-            let tabs = crate::app::layout::is_single(window) && self.folders.len() > 1;
+            // Only where the folders are tabs above the chats, _chatFilters,
+            // or when the fingers have moved them.
+            let tabs = by_swipe || crate::app::layout::is_single(window) && self.folders.len() > 1;
+            let ms = if by_swipe { FILTER_SWIPE } else { FILTER_SLIDE };
             let plain = tabs && drawn && self.search.read(cx).text().trim().is_empty();
             let was = ScrollHandle::new();
             was.set_offset(self.chat_list.scroll.offset());
             self.chat_list.slide = match (place(before), place(folder)) {
                 (Some(old), Some(new)) if plain => {
-                    Some(Slide { from: before, scroll: was, left: new < old, start: Instant::now() })
+                    Some(Slide { from: before, scroll: was, left: new < old, start: Instant::now(), ms })
                 }
                 _ => None,
             };
             self.chat_list.scroll.set_offset(point(px(0.), px(0.)));
         }
-        if let Some(slide) = &self.chat_list.slide {
-            match anim::progress(slide.start, FILTER_SLIDE) < 1. {
-                true => window.request_animation_frame(),
-                false => self.chat_list.slide = None,
+        // A folder that was deleted meanwhile has nothing left to slide away.
+        let there = |slide: &Slide| self.folders.iter().any(|folder| folder.id == slide.from);
+        if self.chat_list.slide.as_ref().is_some_and(|slide| slide.progress() >= 1. || !there(slide)) {
+            self.chat_list.slide = None;
+        }
+        let mut moves = self.chat_list.slide.is_some();
+        if cx.global::<Keys>().reveal {
+            cx.global_mut::<Keys>().reveal = false;
+            if let Some(id) = cx.global::<Keys>().cursor.filter(|_| drawn && !moved) {
+                self.list_reveal(id);
             }
         }
+        moves |= self.list_step(drawn && !moved);
         let (top, most) = self.chats_scrolled();
-        // The large stories leave with the first chat: dialogsRowHeight.
-        if top > 62. {
+        // The large stories leave with the first chat: dialogsRowHeight. On
+        // the way up to them the list is not there yet.
+        if top > 62. && !self.chat_list.moving.gliding() {
             self.chat_list.stories_open = false;
+        }
+        moves |= self.stories_step(window, cx) | self.swipe_step() | self.quick_step();
+        self.plate_step();
+        if moves {
+            window.request_animation_frame();
         }
         // How far the chats can be scrolled is known from the last frame. It
         // says nothing if they were not drawn then, because a chat or the
@@ -234,8 +297,9 @@ impl Rustgram {
             .bg(c("historyToDownBg"))
             .hover(|s| s.bg(c("historyToDownBgOver")))
             .child(icon("history_up_arrow", c("historyToDownFg"), scale))
+            // scrollToDefault
             .on_click(cx.listener(|this, _, _, cx| {
-                this.chat_list.scroll.set_offset(point(px(0.), px(0.)));
+                this.list_glide(0.);
                 cx.notify();
             }));
         // historyToDownDuration, linearly
@@ -282,6 +346,17 @@ impl Rustgram {
     /// The made-up chats are on their way, for the scene `--loading`.
     pub fn chats_demo_loading(&mut self) {
         self.chat_list.asking.insert(self.folder);
+    }
+
+    /// A thousand made-up chats, for the scene `--many`
+    pub fn chats_demo_many(&mut self) {
+        let start = crate::telegram::model::now() - 86400;
+        self.chats.extend((0..1000).map(|number| {
+            let mut chat = Chat::new(20_000 + number, ChatKind::Private, &format!("Собеседник {}", number + 1));
+            chat.status = "был(а) недавно".into();
+            chat.place(ALL, start - number, false);
+            chat
+        }));
     }
 
     /// Rows of grey shapes while the first chats are on their way.
@@ -397,31 +472,4 @@ impl Rustgram {
         // The menu is gone.
         cx.notify();
     }
-}
-
-/// connectingRadial: a part of a circle of 20 that turns round and round.
-pub fn connecting_ring() -> impl IntoElement {
-    let turning = Animation::new(Duration::from_millis(1000)).repeat();
-    div().flex_none().size(px(20.)).with_animation("connecting", turning, |el, turn| {
-        el.child(
-            canvas(
-                |_, _, _| {},
-                move |bounds, _, window: &mut Window, _: &mut App| {
-                    let center = bounds.center();
-                    // Half of the thickness stays inside.
-                    let radius = bounds.size.width / 2. - px(1.);
-                    let mut path = PathBuilder::stroke(px(2.));
-                    for step in 0..=30 {
-                        let angle = (turn + 0.7 * step as f32 / 30.) * std::f32::consts::TAU;
-                        let at = point(center.x + radius * angle.sin(), center.y - radius * angle.cos());
-                        if step == 0 { path.move_to(at) } else { path.line_to(at) }
-                    }
-                    if let Ok(path) = path.build() {
-                        window.paint_path(path, c("menuIconFg"));
-                    }
-                },
-            )
-            .size_full(),
-        )
-    })
 }

@@ -460,6 +460,12 @@ impl Rustgram {
             .child(avatar(chat, &title, photo.as_ref(), size - 8.))
     }
 
+    /// How wide the small photos in the search field are together: left,
+    /// photoLeft, photo and shift
+    pub fn stories_small_width(&self) -> f32 {
+        2. * (4. + 4.) + 21. + self.stories.len().clamp(1, 3) as f32 * 16. - 16.
+    }
+
     /// dialogsStories: up to three small photos at the end of the search field
     /// (kSmallThumbsShown), and how much room they take. New stories have a
     /// ring, the others are pale. A click shows the stories large.
@@ -472,8 +478,7 @@ impl Rustgram {
         if count == 0 {
             return None;
         }
-        // left, photoLeft, photo and shift
-        let width = 2. * (4. + 4.) + 21. + (count - 1) as f32 * 16.;
+        let width = self.stories_small_width();
         let photos = self.stories.iter().take(count).enumerate().map(|(at, stories)| {
             let id = stories.chat;
             let (title, photo) = self
@@ -513,7 +518,7 @@ impl Rustgram {
             .children(photos)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.chat_list.stories_open = true;
-                this.chat_list.scroll.set_offset(gpui::point(px(0.), px(0.)));
+                this.list_glide(0.);
                 cx.notify();
             }));
         Some((strip, width))

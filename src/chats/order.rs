@@ -1,58 +1,8 @@
-//! Dragging pinned chats into another order.
+//! The order of the pinned chats, and how a dragged thing changes it.
 
-use crate::{
-    kit::emoji,
-    telegram::model::ChatKind,
-    kit::theme::c,
-    ui::{Rustgram, avatar},
-};
-use gpui::{
-    Context, Div, DragMoveEvent, FontWeight, Render, Stateful, Window, div, prelude::*, px,
-};
-use std::path::PathBuf;
+use crate::{telegram::model::ChatKind, ui::Rustgram};
+use gpui::Context;
 use tdlib_rs::functions;
-
-/// What follows the mouse: the row of the chat.
-#[derive(Clone)]
-pub struct Drag {
-    id: i64,
-    title: String,
-    photo: Option<PathBuf>,
-    width: f32,
-    narrow: bool,
-}
-
-impl Render for Drag {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .relative()
-            .w(px(self.width))
-            .h(px(62.))
-            .rounded(px(8.))
-            .opacity(0.9)
-            .bg(c("dialogsBgOver"))
-            .shadow_lg()
-            .child(
-                avatar(self.id, &self.title, self.photo.as_ref(), 46.)
-                    .absolute()
-                    .left(px(10.))
-                    .top(px(8.)),
-            )
-            .when(!self.narrow, |el| {
-                el.child(
-                    div()
-                        .absolute()
-                        .left(px(68.))
-                        .right(px(10.))
-                        .top(px(22.))
-                        .truncate()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(c("dialogsNameFg"))
-                        .child(emoji::text(&self.title)),
-                )
-            })
-    }
-}
 
 /// The order after `id` was put before or after `target`.
 pub fn moved(order: &[i64], id: i64, target: i64, after: bool) -> Vec<i64> {
@@ -65,52 +15,8 @@ pub fn moved(order: &[i64], id: i64, target: i64, after: bool) -> Vec<i64> {
 }
 
 impl Rustgram {
-    /// Makes the row of a pinned chat movable.
-    pub fn movable(
-        &self,
-        row: Stateful<Div>,
-        id: i64,
-        width: f32,
-        narrow: bool,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let Some(chat) = self.chat(id) else { return row };
-        let drag =
-            Drag { id, title: chat.title.clone(), photo: chat.photo.clone(), width, narrow };
-        let line = self.pin_over.filter(|(over, _)| *over == id && cx.has_active_drag());
-        let view = cx.weak_entity();
-        row.on_drag(drag, move |drag, _, _, cx| {
-            let _ = view.update(cx, |this, _| this.pin_over = None);
-            cx.new(|_| drag.clone())
-        })
-        .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<Drag>, _, cx| {
-            let at = event.event.position;
-            if !event.bounds.contains(&at) {
-                return;
-            }
-            let over = Some((id, at.y > event.bounds.center().y));
-            if this.pin_over != over {
-                this.pin_over = over;
-                cx.notify();
-            }
-        }))
-        .children(line.map(|(_, after)| {
-            div()
-                .absolute()
-                .left(px(8.))
-                .right(px(8.))
-                .h(px(2.))
-                .rounded_full()
-                .bg(c("windowBgActive"))
-                .map(|el| if after { el.bottom_0() } else { el.top_0() })
-        }))
-    }
-
-    /// The mouse was let go over the list.
-    pub fn drop_pinned(&mut self, drag: &Drag, cx: &mut Context<Self>) {
-        cx.notify();
-        let Some((target, after)) = self.pin_over.take() else { return };
-        let folder = self.folder;
+    /// The pinned chats of a folder from the first one, with their numbers
+    fn pinned_in(&self, folder: i32) -> Vec<(i64, i64)> {
         let mut pinned: Vec<(i64, i64)> = self
             .chats
             .iter()
@@ -120,23 +26,39 @@ impl Rustgram {
             })
             .collect();
         pinned.sort_by_key(|pin| std::cmp::Reverse(*pin));
+        pinned
+    }
+
+    /// The pinned chats of the open folder
+    pub fn pinned_here(&self) -> Vec<i64> {
+        self.pinned_in(self.folder).into_iter().map(|(_, id)| id).collect()
+    }
+
+    /// Puts the pinned chats of a folder into another order. `new` has the
+    /// same chats, or nothing changes: savePinnedOrder.
+    pub fn set_pinned_order(&mut self, folder: i32, new: Vec<i64>, cx: &mut Context<Self>) {
+        let pinned = self.pinned_in(folder);
         let old: Vec<i64> = pinned.iter().map(|(_, id)| *id).collect();
-        let new = moved(&old, drag.id, target, after);
-        if new == old {
+        if new == old || new.len() != old.len() || !new.iter().all(|id| old.contains(id)) {
             return;
         }
+        cx.notify();
         // Telegram answers a little later with orders of its own.
         for ((order, _), id) in pinned.iter().zip(&new) {
             if let Some(chat) = self.chat_mut(*id) {
                 chat.place(folder, *order, true);
             }
         }
-        let Some(client) = self.td.as_ref().map(|td| td.client) else { return };
+        let Some(client) = self.client() else { return };
         let list = crate::telegram::td::list_of(folder);
         cx.spawn(async move |this, cx| {
             let Err(error) = functions::set_pinned_chats(list, new, client).await else { return };
             eprintln!("TDLib: {} {}", error.code, error.message);
             let _ = this.update(cx, |this, cx| {
+                // Another account may be open by now.
+                if this.client() != Some(client) {
+                    return;
+                }
                 for (order, id) in pinned {
                     let still = |chat: &&mut crate::telegram::model::Chat| {
                         chat.lists.get(&folder).is_some_and(|(_, pinned)| *pinned)

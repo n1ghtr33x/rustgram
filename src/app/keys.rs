@@ -764,8 +764,6 @@ pub struct Keys {
     pub cursor: Option<i64>,
     /// Whether the list has yet to scroll to it
     pub reveal: bool,
-    /// Which child of the list it was when the list was drawn last
-    pub cursor_row: Option<usize>,
     pub switcher: crate::app::switcher::Switcher,
     /// Whether the window with all the keys is open
     pub legend: bool,
