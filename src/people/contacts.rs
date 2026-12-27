@@ -147,9 +147,10 @@ impl Rustgram {
                     .id(("contact", id as u64))
                     .flex()
                     .items_center()
-                    .gap(px(12.))
-                    .px(px(24.))
-                    .py(px(6.))
+                    // peerListBoxItem: 56 high, the photo at (16, 7), the name at (74, 9), the status at (74, 30)
+                    .gap(px(16.))
+                    .px(px(16.))
+                    .py(px(7.))
                     .cursor_pointer()
                     .hover(|s| s.bg(c("windowBgOver")))
                     .child(avatar(id, &person.name, self.files.get(&person.photo), 42.).flex_none())
@@ -163,7 +164,7 @@ impl Rustgram {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(emoji::text(&person.name)),
                             )
-                            .child(div().truncate().text_color(color).child(status.to_string())),
+                            .child(div().mt(px(3.)).truncate().text_color(color).child(status.to_string())),
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.close_dialog(window, cx);
