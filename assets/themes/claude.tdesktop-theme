@@ -237,3 +237,6 @@ tooltipBorderFg: #3a3a37;
 // The gallery of wallpapers and the slider that dims one
 overviewCheckBorder: windowBg;
 mediaPlayerInactiveFg: #4a4a46;
+// The line under a bubble
+msgInShadow: #00000000;
+msgOutShadow: #00000000;

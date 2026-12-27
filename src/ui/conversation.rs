@@ -288,6 +288,10 @@ impl Rustgram {
                         .w(px(44.))
                         .h_full()
                         .cursor_pointer()
+                        // topBarMenuToggle: rippleAreaPosition (0, 7), rippleAreaSize 40
+                        .child(div().absolute().left_0().top_0().w(px(40.)).h_full().child(
+                            anim::ripple_of("chat-menu-ripple", anim::Shape::Circle(20.), "windowBgOver"),
+                        ))
                         .child(
                             icon("title_menu_dots", c("menuIconFg"), scale)
                                 .absolute()

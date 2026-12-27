@@ -281,6 +281,7 @@ pub fn message_row(row: &Row, context: &RowContext, window: &mut Window) -> AnyE
                         el.child(
                             photo
                                 .id(("face", message.id as u64))
+                                .ml(px(-2.)) // historyPhotoLeft 14 of msgMargin.left 16
                                 .cursor_pointer()
                                 .on_click(show_sender(message.sender_id, view)),
                         )
@@ -537,7 +538,7 @@ pub fn bubble(
                 .when(!captioned, |el| el.child(plate(time.clone()))),
         );
         if !captioned {
-            return (bubble.children(bar), width, false);
+            return (bubble.children(bar).child(shadow(out, radii, false)), width, false);
         }
     }
     if let Some(card) = &message.card {
@@ -630,9 +631,26 @@ pub fn bubble(
     if last {
         let tail = if out { "bubble_tail_flipped" } else { "bubble_tail" };
         let tail = icon(tail, bg, scale).absolute().bottom_0();
-        bubble = bubble.child(if out { tail.right(px(-6.)) } else { tail.left(px(-6.)) });
+        bubble = bubble.child(if out { tail.right(px(-TAIL)) } else { tail.left(px(-TAIL)) });
     }
-    (bubble, width, true)
+    (bubble.child(shadow(out, radii, last)), width, true)
+}
+
+/// The width of the picture of a tail
+const TAIL: f32 = 6.;
+
+/// msgShadow: the line of two pixels under a bubble. PaintBubbleGeneric lays
+/// it from the rounding of one lower corner to that of the other, and under
+/// the tail. `radii` go clockwise from the top left.
+fn shadow(out: bool, radii: [f32; 4], tailed: bool) -> Div {
+    let tail = |there: bool| if tailed && there { TAIL } else { 0. };
+    div()
+        .absolute()
+        .left(px(radii[3] - tail(!out)))
+        .right(px(radii[2] - tail(out)))
+        .bottom(px(-2.))
+        .h(px(2.))
+        .bg(c(if out { "msgOutShadow" } else { "msgInShadow" }))
 }
 
 #[cfg(test)]
