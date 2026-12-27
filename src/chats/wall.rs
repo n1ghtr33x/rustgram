@@ -301,13 +301,19 @@ impl Rustgram {
         if self.td.is_none() && self.looks.is_empty() {
             self.looks = demo_looks();
         }
-        // The tiles show the patterns.
-        let files: Vec<i32> = self.looks.iter().flat_map(|look| &look.sides).filter_map(|(wall, _)| Some(wall.as_ref()?.file)).collect();
+        // The tiles show the patterns, small.
+        let dark = self.layout.themes.dark as usize;
+        let small = |look: &Look| look.sides[dark].0.as_ref().map(|wall| if wall.thumb != 0 { wall.thumb } else { wall.file });
+        let files: Vec<i32> = self.looks.iter().filter_map(small).collect();
         self.want_files(&files, cx);
         self.ask(Dialog::Look { chat }, window, cx);
     }
 
     fn set_look(&mut self, chat: i64, name: String, cx: &mut Context<Self>) {
+        // Its patterns, before Telegram says that the chat has it
+        let look = self.looks.iter().find(|look| look.name == name);
+        let files: Vec<i32> = look.iter().flat_map(|look| &look.sides).filter_map(|(wall, _)| Some(wall.as_ref()?.file)).collect();
+        self.want_files(&files, cx);
         if let Some(client) = self.client() {
             let theme = (!name.is_empty())
                 .then_some(InputChatTheme::Emoji(types::InputChatThemeEmoji { name }));

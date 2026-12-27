@@ -67,14 +67,17 @@ impl Tried {
             return None;
         }
         let own = self.own.clone().map(|path| Paper { picture: Some(Picture::File(path)), ..Paper::default() });
-        // The slider shows the black itself, so that the picture is made once.
-        let paper = own.or_else(|| self.wall.paper(files, false, false))?;
+        // The small picture stands in until the whole one is downloaded. The
+        // slider shows the black itself, so that the picture is made once.
+        let paper = own.or_else(|| self.wall.paper(files, false, !self.whole(files)))?;
         Some(Paper { blurred: self.blurred && paper.pattern.is_none(), ..paper })
     }
 
     /// Whether everything it needs is on this computer
     fn whole(&self, files: &crate::ui::Files) -> bool {
-        self.own.is_some() || self.wall.file == 0 || self.wall.path(files, false).is_some()
+        // The usual pattern comes with the program.
+        let here = self.wall.file == 0 || self.wall.paper.id == backdrop::USUAL;
+        self.own.is_some() || here || self.wall.path(files, false).is_some()
     }
 
     /// How Telegram is told which wallpaper is meant. Colours are told by their kind alone.
@@ -246,14 +249,14 @@ impl Rustgram {
                 Ok(own) => show(this, own, window, cx),
                 Err(error) => {
                     eprintln!("wallpaper: {error:#}");
-                    this.notify_user("РќРµ СѓРґР°Р»РѕСЃСЊ РѕС‚РєСЂС‹С‚СЊ СЌС‚Рѕ С„РѕС‚Рѕ".into(), cx);
+                    this.notify_user(t("own_wallpaper_unreadable").into(), cx);
                 }
             });
         })
         .detach();
     }
 
-    /// В«CancelВ» of a wallpaper that is tried on, or of the question about one,
+    /// Cancelling a wallpaper that is tried on, or the question about one,
     /// leads back to the gallery. Tells whether it did.
     pub fn wallpapers_back(&mut self) -> bool {
         let folder = self.layout.folder();
@@ -277,7 +280,7 @@ impl Rustgram {
             }
             if let Some(client) = client {
                 // BackgroundBox::removePaper
-                self.attempt("РќРµ СѓРґР°Р»РѕСЃСЊ СѓР±СЂР°С‚СЊ РѕР±РѕРё", cx, functions::remove_installed_background(id, client));
+                self.attempt(t("own_wallpaper_stays"), cx, functions::remove_installed_background(id, client));
             }
             return cx.notify();
         }
@@ -325,7 +328,7 @@ impl Rustgram {
                     None => functions::delete_default_background(dark, client).await,
                 }
             };
-            self.attempt("РќРµ СѓРґР°Р»РѕСЃСЊ РїРѕСЃС‚Р°РІРёС‚СЊ РѕР±РѕРё", cx, request);
+            self.attempt(t("own_wallpaper_failed"), cx, request);
         }
         // A file of Telegram is copied; a picture of the user is there already.
         if let (Some(paper), Some(from)) = (&mut paper, picture) {
@@ -340,10 +343,13 @@ impl Rustgram {
                 Ok(name) => paper.picture = Some(Picture::File(name)),
                 Err(error) => {
                     eprintln!("wallpaper: {error}");
-                    return self.notify_user("РќРµ СѓРґР°Р»РѕСЃСЊ РїРѕСЃС‚Р°РІРёС‚СЊ РѕР±РѕРё".into(), cx);
+                    return self.notify_user(t("own_wallpaper_failed").into(), cx);
                 }
             }
         }
+        // The usual pattern is what the classic theme has by itself.
+        let classic = self.layout.themes.theme() == crate::kit::theme::Theme::Classic;
+        let paper = paper.filter(|paper| !(classic && paper.id == backdrop::USUAL));
         let old = self.layout.backdrop[dark as usize].take();
         let other = self.layout.backdrop[!dark as usize].as_ref().and_then(|paper| paper.kept());
         if let Some(name) = old.as_ref().and_then(|old| old.kept()).filter(|name| Some(*name) != other) {
@@ -368,7 +374,7 @@ impl Rustgram {
         };
         let input = tried.input(Some(&paper));
         let request = functions::set_chat_background(chat, input, Some(wall::kind(&paper)), tried.dim, true, client);
-        self.attempt("РќРµ СѓРґР°Р»РѕСЃСЊ РїРѕСЃС‚Р°РІРёС‚СЊ РѕР±РѕРё", cx, request);
+        self.attempt(t("own_wallpaper_failed"), cx, request);
     }
 
     /// The part of the settings: BackgroundRow and the checkbox under it.
@@ -503,7 +509,7 @@ impl Rustgram {
                 )
                 .child(icon("overview_photo_check", c("overviewCheckFgActive"), scale).absolute().left(px(4.)).top(px(8.)));
             // Telegram's own wallpapers stay in the gallery, and so does the one that is on.
-            let leaves = chat.is_none() && id > 0 && id != backdrop::USUAL && id != now && self.client().is_some();
+            let leaves = chat.is_none() && id > 0 && id != backdrop::USUAL && id != now;
             // stickerPanDeleteIconBg and Fg with their opacities
             let cross = div()
                 .id(("wallpaper-remove", at))

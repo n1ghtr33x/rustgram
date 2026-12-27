@@ -10,3 +10,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_news_hide_failed" = "Не удалось скрыть новость";
 "own_formatting_folded" = "Свёрнутая цитата";
 "own_formatting_code" = "Блок кода...";
+"own_wallpaper_failed" = "Не удалось поставить обои";
+"own_wallpaper_unreadable" = "Не удалось открыть это фото";
+"own_wallpaper_stays" = "Не удалось убрать обои из галереи";

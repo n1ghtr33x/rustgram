@@ -9,7 +9,7 @@ use gpui::{
     App, DevicePixels, Div, Hsla, ObjectFit, RenderImage, SharedString, SvgRenderer, SvgSize,
     Window, canvas, div, img, prelude::*, rgb, size,
 };
-use image::{GrayImage, Luma, Rgb, RgbImage, Rgba, RgbaImage, imageops};
+use image::{GrayImage, Luma, Rgb, Rgb32FImage, RgbImage, Rgba, RgbaImage, imageops};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -24,8 +24,11 @@ use std::{
 pub const USUAL: i64 = 5_933_856_211_186_221_059;
 /// kBackgroundFadeDuration
 const FADE: u64 = 200;
-/// The side of GenerateSmallComplexGradient; the video card stretches it.
+/// The side of GenerateSmallComplexGradient
 const SIDE: u32 = 64;
+/// The side of colours without a picture, which the video card stretches
+/// over any place. GenerateDitheredGradient has 512.
+const PLAIN: u32 = 256;
 /// kMaxSize of a picture, and the width a pattern is drawn with
 const LONGEST: u32 = 2960;
 const PATTERN_WIDTH: i32 = 1440;
@@ -243,13 +246,14 @@ fn stand(turn: u32) -> (i32, f32) {
 }
 
 /// The colours alone as a small picture that is stretched over any place:
-/// GenerateLinearGradient for two colours, GenerateSmallComplexGradient for more.
-fn fill(colors: &[u32], angle: i32, turn: u32) -> RgbImage {
-    let colors: Vec<Color> = colors.iter().map(|value| color(*value)).collect();
+/// GenerateLinearGradient for two colours, GenerateSmallComplexGradient for
+/// more. Its colours are not rounded yet, so that stretching leaves no steps.
+fn fill(colors: &[u32], angle: i32, turn: u32) -> Rgb32FImage {
+    let colors: Vec<[f32; 3]> = colors.iter().map(|value| color(*value).map(f32::from)).collect();
     match colors[..] {
         // DefaultBackgroundColor
-        [] => RgbImage::from_pixel(1, 1, Rgb([213, 223, 233])),
-        [one] => RgbImage::from_pixel(1, 1, Rgb(one)),
+        [] => Rgb32FImage::from_pixel(1, 1, Rgb([213., 223., 233.])),
+        [one] => Rgb32FImage::from_pixel(1, 1, Rgb(one)),
         [first, second] => {
             let (from, to): ((f32, f32), (f32, f32)) = match angle.clamp(0, 315) / 45 {
                 0 => ((0., 0.), (0., 1.)),
@@ -263,13 +267,11 @@ fn fill(colors: &[u32], angle: i32, turn: u32) -> RgbImage {
             };
             let way = (to.0 - from.0, to.1 - from.1);
             let length = way.0 * way.0 + way.1 * way.1;
-            RgbImage::from_fn(SIDE, SIDE, |x, y| {
+            Rgb32FImage::from_fn(SIDE, SIDE, |x, y| {
                 let at = ((x as f32 + 0.5) / SIDE as f32, (y as f32 + 0.5) / SIDE as f32);
                 let part = ((at.0 - from.0) * way.0 + (at.1 - from.1) * way.1) / length;
                 let part = part.clamp(0., 1.);
-                Rgb([0, 1, 2].map(|i| {
-                    (first[i] as f32 + (second[i] as f32 - first[i] as f32) * part).round() as u8
-                }))
+                Rgb([0, 1, 2].map(|i| first[i] + (second[i] - first[i]) * part))
             })
         }
         _ => {
@@ -297,7 +299,7 @@ fn fill(colors: &[u32], angle: i32, turn: u32) -> RgbImage {
                     (was.0 + (now.0 - was.0) * progress, was.1 + (now.1 - was.1) * progress)
                 })
                 .collect();
-            RgbImage::from_fn(SIDE, SIDE, |x, y| {
+            Rgb32FImage::from_fn(SIDE, SIDE, |x, y| {
                 let (dx, dy) = (x as f32 / SIDE as f32 - 0.5, y as f32 / SIDE as f32 - 0.5);
                 let swirl = 0.35 * (dx * dx + dy * dy).sqrt();
                 let (sin, cos) = (swirl * swirl * 0.8 * 8.).sin_cos();
@@ -308,29 +310,38 @@ fn fill(colors: &[u32], angle: i32, turn: u32) -> RgbImage {
                     let near = (0.9 - ((px - cx).powi(2) + (py - cy).powi(2)).sqrt()).max(0.);
                     let weight = near.powi(4);
                     all += weight;
-                    sum = [0, 1, 2].map(|i| sum[i] + weight * color[i] as f32);
+                    sum = [0, 1, 2].map(|i| sum[i] + weight * color[i]);
                 }
-                Rgb(sum.map(|part| (part / all) as u8))
+                Rgb(sum.map(|part| part / all))
             })
         }
     }
 }
 
 /// A colour of the small picture at a place between 0 and 1, as a smooth stretch finds it
-fn stretched(small: &RgbImage, x: f32, y: f32) -> [f32; 3] {
+fn stretched(small: &Rgb32FImage, x: f32, y: f32) -> [f32; 3] {
     let (w, h) = small.dimensions();
     let fx = (x * w as f32 - 0.5).clamp(0., (w - 1) as f32);
     let fy = (y * h as f32 - 0.5).clamp(0., (h - 1) as f32);
     let (x0, y0) = (fx as u32, fy as u32);
     let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
     let (tx, ty) = (fx - x0 as f32, fy - y0 as f32);
-    let at = |x, y| small.get_pixel(x, y).0.map(f32::from);
+    let at = |x, y| small.get_pixel(x, y).0;
     let (a, b, c, d) = (at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1));
     [0, 1, 2].map(|i| {
         let top = a[i] + (b[i] - a[i]) * tx;
         let bottom = c[i] + (d[i] - c[i]) * tx;
         top + (bottom - top) * ty
     })
+}
+
+/// Less than a step of brightness, different at every point. Added before a
+/// colour is rounded it leaves no bands in a gradient, which is what
+/// DitherImage is for; that one moves points about instead.
+fn grain(x: u32, y: u32) -> f32 {
+    let mixed = x.wrapping_mul(0x9e37_79b1) ^ y.wrapping_mul(0x85eb_ca77);
+    let mixed = (mixed ^ (mixed >> 15)).wrapping_mul(0x2c1b_3c6d);
+    ((mixed >> 12) & 0xffff) as f32 / 65536. - 0.5
 }
 
 /// CompositionMode_SoftLight of a black or a white line over a colour from 0
@@ -346,7 +357,7 @@ fn soft(value: f32, strength: f32, white: bool) -> f32 {
 
 /// The colours with the pattern over them. The pattern repeats to both sides
 /// of a column in the middle, and downwards from `top`.
-fn patterned(colors: &RgbImage, mask: &GrayImage, (w, h): (u32, u32), top: i64, paper: &Paper) -> RgbaImage {
+fn patterned(colors: &Rgb32FImage, mask: &GrayImage, (w, h): (u32, u32), top: i64, paper: &Paper) -> RgbaImage {
     let intensity = paper.pattern.unwrap_or(0) as f32 / 100.;
     let white = paper.light_lines();
     let (tw, th) = (mask.width() as i64, mask.height() as i64);
@@ -360,11 +371,11 @@ fn patterned(colors: &RgbImage, mask: &GrayImage, (w, h): (u32, u32), top: i64, 
             let value = value / 255.;
             let seen = if intensity < 0. {
                 // CompositionMode_DestinationIn, and then black over it
-                value * line * -intensity
+                value * line * -intensity * 255.
             } else {
-                soft(value, line * intensity, white)
+                soft(value, line * intensity, white) * 255. + grain(x, y)
             };
-            (seen * 255.).round().clamp(0., 255.) as u8
+            seen.round().clamp(0., 255.) as u8
         });
         Rgba([b, g, r, 255])
     })
@@ -493,9 +504,9 @@ fn blur(photo: RgbImage) -> RgbImage {
 /// twice and the outer one is not shown.
 fn plain(paper: &Paper, turn: u32) -> RgbaImage {
     let colors = fill(&paper.colors, paper.angle, turn);
-    let (w, h) = colors.dimensions();
-    RgbaImage::from_fn(w + 2, h + 2, |x, y| {
-        let [r, g, b] = colors.get_pixel(x.clamp(1, w) - 1, y.clamp(1, h) - 1).0;
+    let at = |point: u32| (point.clamp(1, PLAIN) as f32 - 0.5) / PLAIN as f32;
+    RgbaImage::from_fn(PLAIN + 2, PLAIN + 2, |x, y| {
+        let [r, g, b] = stretched(&colors, at(x), at(y)).map(|value| (value + grain(x, y)).round().clamp(0., 255.) as u8);
         Rgba([b, g, r, 255])
     })
 }
@@ -563,6 +574,9 @@ struct Place {
 
 thread_local! {
     static MADE: RefCell<Vec<Made>> = const { RefCell::new(Vec::new()) };
+    // ponytail: a place is never forgotten, so each small picture of the gallery
+    // stays until the program ends. Forget those that were not drawn for a
+    // while if somebody has hundreds of wallpapers.
     static PLACES: RefCell<HashMap<SharedString, Place>> = RefCell::new(HashMap::new());
     /// The colour of service messages over the wallpaper that is being laid out
     static PLATE: Cell<Option<Hsla>> = const { Cell::new(None) };
@@ -576,7 +590,7 @@ fn made<R>(paper: &Paper, turn: u32, size: (u32, u32), lines: Lines, read: impl 
 fn keep(new: Made) {
     MADE.with_borrow_mut(|made| {
         made.push(new);
-        let bytes = |made: &Made| (made.size.0 as usize * made.size.1 as usize).max(SIDE.pow(2) as usize) * 4;
+        let bytes = |made: &Made| (made.size.0 as usize * made.size.1 as usize).max((PLAIN + 2).pow(2) as usize) * 4;
         while made.len() > 1 && made.iter().map(bytes).sum::<usize>() > KEPT {
             made.remove(0);
         }
@@ -684,15 +698,15 @@ pub fn service_at(place: &str) -> Hsla {
 /// `tint` service messages that are laid out after it take its colour.
 pub fn layer(place: impl Into<SharedString>, chat: i64, paper: Option<&Paper>, turn: u32, tint: bool, lines: Lines) -> Div {
     let place: SharedString = place.into();
-    // Only free gradients turn.
-    let turn = if paper.is_some_and(|paper| paper.colors.len() > 2) { turn } else { 0 };
+    // Only free gradients turn, and after sixteen messages they are where they were.
+    let turn = if paper.is_some_and(|paper| paper.colors.len() > 2) { turn % 16 } else { 0 };
     let (now, was) = PLACES.with_borrow_mut(|places| {
         places.entry(place.clone()).or_default().show(chat, paper, turn)
     });
     let look = |look: &Look| {
         // Colours alone are a small picture with an edge to hide: `plain`.
         let small = look.paper.as_ref().is_some_and(|paper| paper.picture.is_none());
-        let (edge, whole) = if small { (-1. / SIDE as f32, 1. + 2. / SIDE as f32) } else { (0., 1.) };
+        let (edge, whole) = if small { (-1. / PLAIN as f32, 1. + 2. / PLAIN as f32) } else { (0., 1.) };
         let picture = look.image.clone().map(|image| {
             img(image)
                 .absolute()
@@ -782,18 +796,28 @@ mod tests {
         let still = fill(&colors, 0, 0);
         // The first point of the phase 0 is (0.8, 1 - 0.1): red at the right of the bottom.
         let [r, g, b] = still.get_pixel(54, 58).0;
-        assert!(r > 200 && g < 90 && b < 90, "{r} {g} {b}");
+        assert!(r > 200. && g < 90. && b < 90., "{r} {g} {b}");
         // A sent message moves the colours half a step, the next one the other half.
         assert_eq!((stand(0), stand(1), stand(2), stand(3)), ((0, 1.), (315, 0.5), (315, 1.), (270, 0.5)));
         assert_ne!(fill(&colors, 0, 1), still);
         assert_eq!(fill(&colors, 0, 16), still);
         // Two colours run from the top to the bottom, or as the angle says.
         let down = fill(&[0x000000, 0xffffff], 0, 0);
-        assert!(down.get_pixel(0, 0).0[0] < 5 && down.get_pixel(63, 63).0[0] > 250);
+        assert!(down.get_pixel(0, 0).0[0] < 5. && down.get_pixel(63, 63).0[0] > 250.);
         assert_eq!(down.get_pixel(0, 30), down.get_pixel(63, 30));
         let left = fill(&[0x000000, 0xffffff], 90, 0);
-        assert!(left.get_pixel(63, 0).0[0] < 5 && left.get_pixel(0, 63).0[0] > 250);
+        assert!(left.get_pixel(63, 0).0[0] < 5. && left.get_pixel(0, 63).0[0] > 250.);
         assert_eq!(fill(&[0x123456], 0, 0).dimensions(), (1, 1));
+        // On the screen the edge is there twice, and the grain leaves no bands.
+        let night = Paper { colors: vec![0x17212b, 0x0e1621], ..Paper::default() };
+        let seen = plain(&night, 0);
+        assert_eq!(seen.dimensions(), (PLAIN + 2, PLAIN + 2));
+        let row = |y| (1..=PLAIN).map(|x| seen.get_pixel(x, y).0[2]).collect::<Vec<u8>>();
+        // Where a row lies between two steps of brightness, it has both.
+        let mixed = (1..=PLAIN).filter(|y| row(*y).iter().any(|red| *red != row(*y)[0])).count();
+        assert!(mixed > 100, "{mixed}");
+        assert!(row(1).iter().all(|red| (0x16..=0x18).contains(red)) && row(PLAIN).iter().all(|red| (0x0d..=0x0f).contains(red)));
+        assert!((-0.5..0.5).contains(&grain(7, 9)) && grain(7, 9) != grain(8, 9));
     }
 
     #[test]
@@ -802,14 +826,15 @@ mod tests {
         assert!(soft(0.5, 1., false) < 0.5 && soft(0.5, 1., true) > 0.5);
         assert_eq!((soft(0.5, 0., false), soft(0., 1., true), soft(1., 1., false)), (0.5, 0., 1.));
         assert!((soft(0.25, 1., true) - 0.5).abs() < 1e-6);
-        let gray = RgbImage::from_pixel(1, 1, Rgb([128, 128, 128]));
+        let gray = Rgb32FImage::from_pixel(1, 1, Rgb([128.; 3]));
         let lines = GrayImage::from_fn(4, 8, |x, _| Luma([if x == 0 { 255 } else { 0 }]));
         let paper = |pattern| Paper { colors: vec![0x808080], pattern: Some(pattern), ..Paper::default() };
         // Three columns of four around the middle of a place that is ten wide: the lines are at 3 and 7.
         let seen = patterned(&gray, &lines, (10, 8), 0, &paper(50));
-        let column = |x| seen.get_pixel(x, 0).0[0];
-        assert_eq!((column(0), column(4), column(9)), (128, 128, 128));
-        assert!(column(3) < 128 && column(3) == column(7) && column(3) > 80);
+        let column = |x| seen.get_pixel(x, 0).0[0] as i32;
+        // The grain is less than one step.
+        assert!([0, 4, 9].into_iter().all(|x| (column(x) - 128).abs() <= 1));
+        assert!((column(3) - 96).abs() <= 1 && (column(7) - 96).abs() <= 1);
         // Below zero only the lines have the colour, and it is that much weaker.
         let dark = patterned(&gray, &lines, (10, 8), 0, &paper(-50));
         assert_eq!((dark.get_pixel(0, 0).0, dark.get_pixel(3, 0).0), ([0, 0, 0, 255], [64, 64, 64, 255]));
