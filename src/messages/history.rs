@@ -4,7 +4,7 @@
 use crate::{
     kit::anim,
     kit::icons::icon,
-    telegram::model::{Message, Reply},
+    telegram::model::{Media, MediaKind, Message, Reply},
     telegram::td::HISTORY,
     kit::theme::c,
     ui::{Row, Rustgram, Thread},
@@ -243,14 +243,25 @@ impl Place {
 
 /// Gives the older messages that a made-up chat has just got something to
 /// go to: the newest of them answers a part of one far above it, and one in
-/// the middle answers its neighbour.
+/// the middle answers its neighbour; another one has a photo on its way.
 fn dress_older(made: &mut [Message]) {
     let (Some(far), Some(near)) = (made.get(3).cloned(), made.get(19).cloned()) else { return };
     let part = "только на одну его часть";
     made[3].text = format!("{}: длинный текст, а отвечают {part}, и её видно после перехода", far.text);
     made[29].reply = Some(Reply { text: part.into(), ..made[3].as_reply() });
     made[20].reply = Some(near.as_reply());
+    // A photo that never comes shows what stands for it meanwhile.
+    made[12].media = Some(Media {
+        file: NEVER,
+        full: NEVER,
+        thumb: NEVER,
+        preview: Some(crate::messages::thumb::made_up()),
+        ..crate::telegram::model::demo_media(MediaKind::Photo)
+    });
 }
+
+/// A file that no made-up chat has
+const NEVER: i32 = 990_001;
 
 /// Messages before `from`, newest first. `None` when Telegram refuses.
 async fn before(chat: i64, from: i64, client: i32) -> Option<Vec<types::Message>> {

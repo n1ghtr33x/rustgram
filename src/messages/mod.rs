@@ -25,6 +25,7 @@ pub mod rich;
 pub mod seen;
 pub mod taps;
 pub mod tasks;
+pub mod thumb;
 pub mod translate;
 pub mod typing;
 pub mod unread;
