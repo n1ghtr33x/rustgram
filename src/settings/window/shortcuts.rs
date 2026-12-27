@@ -7,7 +7,7 @@
 
 use super::*;
 use crate::{
-    app::keys::{Command, Keys, Shortcuts, groups, place, show},
+    app::keys::{Command, Keys, Shortcuts, groups, place, show, stands_alone},
     kit::boxes::Dialog,
     kit::lang::t,
     kit::theme::c,
@@ -34,12 +34,10 @@ enum Pressed {
 /// is taken only if it may stand alone as well, or a capital letter could
 /// become a combination and be lost to every text field.
 fn pressed(key: &str, strong: bool, shift: bool, is_modifier: bool) -> Pressed {
-    let function = key.len() > 1 && key.starts_with('f') && key[1..].bytes().all(|b| b.is_ascii_digit());
-    let alone = function || matches!(key, "back" | "forward" | "menu");
     match key {
         _ if is_modifier => Pressed::Waiting,
         "backspace" | "delete" if !strong && !shift => Pressed::Cleared,
-        _ if strong || alone => Pressed::Keys,
+        _ if strong || stands_alone(key) => Pressed::Keys,
         _ => Pressed::Cancelled,
     }
 }

@@ -576,7 +576,7 @@ impl Shortcuts {
         for line in lines.take(LIMIT) {
             // A key can be the sign of equality itself.
             let Some((keys, names)) = line.rsplit_once('=') else { continue };
-            let Some(keys) = spell(keys).filter(|keys| !is_field_key(keys)) else { continue };
+            let Some(keys) = spell(keys).filter(|keys| is_own_key(keys)) else { continue };
             let commands: Vec<Command> = names.split_whitespace().filter_map(Command::named).collect();
             // Names that nobody knows must not take the keys away from the rest.
             if commands.is_empty() && !names.trim().is_empty() {
@@ -656,6 +656,21 @@ type Row = (String, Option<&'static str>, Box<dyn Action>);
 pub fn is_field_key(keys: &str) -> bool {
     let table = table(&Shortcuts { now: Vec::new() });
     table.iter().any(|(known, context, _)| context.is_some() && known == keys)
+}
+
+/// AllowWithoutModifiers of settings_shortcuts.cpp: whether a key may be a
+/// combination on its own, because it writes nothing and moves nothing.
+pub fn stands_alone(key: &str) -> bool {
+    let function = key.len() > 1 && key.starts_with('f') && key[1..].bytes().all(|b| b.is_ascii_digit());
+    function || matches!(key, "back" | "forward" | "menu")
+}
+
+/// Whether the file of the user may give these keys to a command: only what
+/// the settings take, or a letter there would be lost to every text field.
+fn is_own_key(keys: &str) -> bool {
+    let (held, key) = parts(keys);
+    let strong = held.split('-').any(|name| name == "ctrl" || name == "alt");
+    (strong || stands_alone(key)) && !is_field_key(keys)
 }
 
 fn table(shortcuts: &Shortcuts) -> Vec<Row> {
@@ -1556,6 +1571,16 @@ mod tests {
         assert_eq!(odd, usual);
         odd.read("Ctrl+= = search next_chat");
         assert_eq!(odd.commands("ctrl-="), [Command::Search, Command::ChatNext]);
+        // A key that writes or moves in a text field stays with the field,
+        // with Shift as without it: the settings take no such key either.
+        odd.read("a = search\nshift-a = search\n- = search\nspace = search\nshift-up = search\ndelete = search");
+        for keys in ["a", "shift-a", "-", "space", "shift-up", "delete"] {
+            assert!(odd.commands(keys).is_empty(), "{keys}");
+        }
+        odd.read("f5 = search\nshift-f6 = search\nalt-a = search\nmenu = search");
+        for keys in ["f5", "shift-f6", "alt-a", "menu"] {
+            assert_eq!(odd.commands(keys), [Command::Search], "{keys}");
+        }
         assert_eq!(usual_text().lines().next(), Some(concat!("# version ", env!("CARGO_PKG_VERSION"))));
     }
 }
