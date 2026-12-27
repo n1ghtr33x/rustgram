@@ -940,15 +940,12 @@ impl Rustgram {
     /// Returns whether a command of the keys was done. The keys of a refused
     /// one go on to the text fields and to the listeners of the window.
     pub fn run(&mut self, commands: &[Command], window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(first) = commands.first() else { return false };
         let keys = cx.global::<Keys>();
         // HandleEvent: while the switcher is open, only its own keys are heard.
-        if keys.switcher.is_open() && !matches!(first, Command::Switch(_)) {
-            return false;
-        }
+        let (switching, again) = (keys.switcher.is_open(), keys.repeated);
+        let heard = |command: &Command| !switching || matches!(command, Command::Switch(_));
         // setAutoRepeat(false): the key is taken, and nothing is done again.
-        let again = keys.repeated;
-        let mut asked = ordered(commands).into_iter();
+        let mut asked = ordered(commands).into_iter().filter(heard);
         asked.any(|command| (again && !command.repeats()) || self.run_one(command, window, cx))
     }
 

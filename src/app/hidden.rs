@@ -10,7 +10,8 @@ use windows::{
         Foundation::{GlobalFree, HANDLE, HWND},
         System::{
             DataExchange::{
-                CloseClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+                CloseClipboard, GetClipboardSequenceNumber, OpenClipboard, RegisterClipboardFormatW,
+                SetClipboardData,
             },
             Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
         },
@@ -38,13 +39,15 @@ pub fn copy(cx: &App, item: ClipboardItem) {
 /// Copies an item and, beside it, what other programs read in formats of
 /// their own, by the names of those formats.
 pub fn copy_with(cx: &App, item: ClipboardItem, beside: Vec<(PCWSTR, Vec<u8>)>) {
+    let before = unsafe { GetClipboardSequenceNumber() };
     copy(cx, item);
     if on() || beside.is_empty() {
         return;
     }
     unsafe {
         // GPUI has emptied the clipboard and closed it: this adds to it.
-        if OpenClipboard(None).is_err() {
+        // What it could not write must not get the formats of another text.
+        if GetClipboardSequenceNumber() == before || OpenClipboard(None).is_err() {
             return;
         }
         for (name, bytes) in beside {
