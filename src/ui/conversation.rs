@@ -384,6 +384,11 @@ impl Rustgram {
             .border_b_1()
             .border_color(c("shadowFg"))
             .child(slide);
+        // What lies over the rows of the chat keeps the drags of the mouse.
+        let (inline, hints) = (self.render_inline(scale, cx), self.render_hints(cx));
+        let (found, preview) = (self.found_list(cx), self.record_preview());
+        let covered =
+            self.panel.open || inline.is_some() || hints.is_some() || found.is_some() || preview.is_some();
         base.child(top)
         .children(self.finder_filters(scale, cx))
         .children(self.tag_row(scale, cx))
@@ -435,7 +440,8 @@ impl Rustgram {
                     })
                     .size_full()
                 })
-                .child(self.chosen_sweeper(cx))
+                .child(self.chosen_sweeper(covered, cx))
+                .children(self.faces_layer(cx))
                 .child(self.dates_layer(cx)),
                 {
                     let (x, y) = self.glide.from;
@@ -459,12 +465,12 @@ impl Rustgram {
                     }))
                 })
                 .children(self.corner_buttons(scale, cx).filter(|_| !self.panel.open))
-                .children(self.render_inline(scale, cx))
-                .children(self.render_hints(cx))
-                .children(self.found_list(cx).map(|found| {
+                .children(inline)
+                .children(hints)
+                .children(found.map(|found| {
                     anim::show("found-in", anim::QUICK, found, |el, t| el.opacity(t))
                 }))
-                .children(self.record_preview()),
+                .children(preview),
         )
         .child(anim::fold(
             ("reply-in", self.glide.number),

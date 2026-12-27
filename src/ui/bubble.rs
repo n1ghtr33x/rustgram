@@ -204,7 +204,7 @@ pub fn service_row(message: &Message, context: &RowContext, window: &mut Window)
 }
 
 pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut Window) -> AnyElement {
-    let Row::Message { message, first, last, read, face, album } = row else {
+    let Row::Message { message, first, last, read, album, .. } = row else {
         return div().into_any_element();
     };
     if message.service.is_some() {
@@ -347,20 +347,8 @@ pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut
         line.justify_end().pr(px(right)).child(content).children(cover).child(check).into_any_element()
     } else {
         line.pl(px(16.))
-            .when(group, |el| {
-                el.child(
-                    div().flex_none().w(px(PHOTO_SKIP)).when(last, |el| {
-                        let photo = avatar(message.sender_id, &message.sender, face.as_ref(), 33.);
-                        el.child(
-                            photo
-                                .id(("face", message.id as u64))
-                                .ml(px(-2.)) // historyPhotoLeft 14 of msgMargin.left 16
-                                .cursor_pointer()
-                                .on_click(show_sender(message.sender_id, view)),
-                        )
-                    }),
-                )
-            })
+            // The photo of the author is drawn over the rows: `messages/faces.rs`.
+            .when(group, |el| el.child(div().flex_none().w(px(PHOTO_SKIP))))
             .child(content)
             .children(cover)
             .child(check)
@@ -462,7 +450,9 @@ pub fn bubble(
     }
 
     let (mut text_width, mut text_height) = ((wide - 22.).max(0.), 0.);
-    let info = time_width + if out { STATE } else { 0. };
+    // historyPinWidth: a pinned message has its pin before the time.
+    let pin = if message.pinned { 24. } else { 0. };
+    let info = time_width + pin + if out { STATE } else { 0. };
     let reacted = !message.reactions.is_empty();
     let mut long = Vec::new();
     if !message.text.is_empty() {
@@ -722,9 +712,27 @@ pub fn bubble(
                 .right(px(9. + if out { STATE } else { 0. }))
                 .bottom(px(3. + lift))
                 .text_color(date_fg)
+                .flex()
+                .whitespace_nowrap()
                 .children(eye(&time, date_fg, scale))
                 .children(crate::messages::effects::mark(message, context))
-                .child(time)
+                .map(|el| {
+                    if pin == 0. {
+                        return el.child(time);
+                    }
+                    // BottomInfo::paint: the views, historyViewsSpace, the
+                    // pin at historyPinTop, which is the top of the line,
+                    // and the time.
+                    let views = time.rsplit_once("  ").filter(|_| time.starts_with(model::EYE));
+                    let (views, clock) = match views {
+                        Some((views, clock)) => (Some(views.to_string()), clock.to_string()),
+                        None => (None, time),
+                    };
+                    let gap = if views.is_some() { 8. } else { 0. };
+                    let slot = div().relative().flex_none().ml(px(gap)).w(px(pin)).h(px(LINE));
+                    let slot = slot.child(icon("history_pin", date_fg, scale).absolute().left_0().top_0());
+                    el.children(views).child(slot).child(clock)
+                })
                 .on_click(choose()),
         )
     });

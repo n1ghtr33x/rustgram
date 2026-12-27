@@ -207,6 +207,11 @@ impl Rustgram {
     /// of them was chosen.
     fn chosen_drag(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         let Some((pressed, began)) = self.chosen.press else { return };
+        // The button went down on the bar that scrolls the chat.
+        if self.list.is_scrollbar_dragging() {
+            self.chosen.press = None;
+            return;
+        }
         let from = self.rows.iter().position(|row| matches!(row, Row::Message { message, .. } if message.id == pressed));
         let touched = from.zip(self.chosen_touched(began)).zip(self.chosen_touched(at));
         let swept = touched.and_then(|((from, ((_, bubble, _), began_inside)), (to, still_inside))| {
@@ -252,18 +257,19 @@ impl Rustgram {
     }
 
     /// Listens to the mouse over the rows of the open chat for drags that
-    /// choose messages. It lies over the rows and under everything else.
-    pub fn chosen_sweeper(&self, cx: &mut Context<Self>) -> Canvas<gpui::Hitbox> {
+    /// choose messages. It lies over the rows and under everything else;
+    /// `covered` tells that a panel or a list lies over the rows, whose
+    /// drags are its own.
+    pub fn chosen_sweeper(&self, covered: bool, cx: &mut Context<Self>) -> Canvas<gpui::Hitbox> {
         let view = cx.weak_entity();
-        let busy = self.panel.open;
         canvas(
             |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
             move |_, hitbox, window, _| {
                 window.on_mouse_event({
                     let view = view.clone();
                     move |event: &MouseDownEvent, phase, window, cx| {
-                        // What covers the chat keeps its clicks to itself.
-                        let here = event.button == MouseButton::Left && hitbox.is_hovered(window) && !busy;
+                        // What covers the window keeps its clicks to itself.
+                        let here = event.button == MouseButton::Left && hitbox.is_hovered(window) && !covered;
                         if phase.capture() && here {
                             let _ = view.update(cx, |this, _| this.chosen_press(event.position));
                         }
