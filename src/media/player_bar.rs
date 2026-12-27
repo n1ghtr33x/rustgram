@@ -153,7 +153,7 @@ pub fn lines() -> String {
     BAR.with_borrow(|bar| {
         let mut lines = String::new();
         if bar.volume != 1. {
-            lines += &format!("player_volume = {:.2}\n", bar.volume);
+            lines += &format!("song_volume = {:.2}\n", bar.volume);
         }
         for (name, i) in [("voice_speed", 0), ("song_speed", 1)] {
             if (bar.speed[i], bar.fast[i]) != (1., FAST) {
@@ -162,13 +162,13 @@ pub fn lines() -> String {
         }
         lines += match bar.repeat {
             Repeat::None => "",
-            Repeat::One => "player_repeat = one\n",
-            Repeat::All => "player_repeat = all\n",
+            Repeat::One => "song_repeat = one\n",
+            Repeat::All => "song_repeat = all\n",
         };
         lines += match bar.order {
             Order::Default => "",
-            Order::Reverse => "player_order = reverse\n",
-            Order::Shuffle => "player_order = shuffle\n",
+            Order::Reverse => "song_order = reverse\n",
+            Order::Shuffle => "song_order = shuffle\n",
         };
         lines
     })
@@ -178,7 +178,7 @@ pub fn lines() -> String {
 pub fn read(name: &str, value: &str) -> bool {
     BAR.with_borrow_mut(|bar| {
         match name {
-            "player_volume" => {
+            "song_volume" => {
                 let volume = value.parse().ok().filter(|volume| (0. ..=1.).contains(volume));
                 bar.volume = volume.unwrap_or(bar.volume);
             }
@@ -191,14 +191,14 @@ pub fn read(name: &str, value: &str) -> bool {
                     (bar.speed[i], bar.fast[i]) = (now, fast);
                 }
             }
-            "player_repeat" => {
+            "song_repeat" => {
                 bar.repeat = match value {
                     "one" => Repeat::One,
                     "all" => Repeat::All,
                     _ => Repeat::None,
                 }
             }
-            "player_order" => {
+            "song_order" => {
                 bar.order = match value {
                     "reverse" => Order::Reverse,
                     "shuffle" => Order::Shuffle,
@@ -980,17 +980,17 @@ mod tests {
     #[test]
     fn how_the_player_is_set_is_kept() {
         assert_eq!(lines(), "");
-        let written = "player_volume = 0.35\nvoice_speed = 1.0 1.5\nsong_speed = 2.0 2.0\nplayer_repeat = all\nplayer_order = shuffle\n";
+        let written = "song_volume = 0.35\nvoice_speed = 1.0 1.5\nsong_speed = 2.0 2.0\nsong_repeat = all\nsong_order = shuffle\n";
         let read_all = |text: &str| {
             text.lines().filter_map(|line| line.split_once(" = ")).for_each(|(name, value)| assert!(read(name, value)))
         };
         read_all(written);
         assert_eq!(lines(), written);
         // What cannot be is left as it was, and other lines are not its own.
-        read_all("player_volume = 7\nvoice_speed = 9 1.5\nsong_speed = fast");
+        read_all("song_volume = 7\nvoice_speed = 9 1.5\nsong_speed = fast");
         assert_eq!(lines(), written);
         assert!(!read("text_size", "13"));
-        read_all("player_volume = 1\nvoice_speed = 1.0 1.7\nsong_speed = 1.0 1.7\nplayer_repeat = none\nplayer_order = default");
+        read_all("song_volume = 1\nvoice_speed = 1.0 1.7\nsong_speed = 1.0 1.7\nsong_repeat = none\nsong_order = default");
         assert_eq!(lines(), "");
     }
 }
