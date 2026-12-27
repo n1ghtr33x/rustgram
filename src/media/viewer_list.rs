@@ -8,7 +8,10 @@ use crate::{
     ui::Rustgram,
 };
 use gpui::Context;
-use std::rc::Rc;
+use std::{
+    rc::Rc,
+    sync::atomic::{AtomicU64, Ordering},
+};
 use tdlib_rs::{
     enums::{Count, FoundChatMessages, SearchMessagesFilter},
     functions,
@@ -18,6 +21,8 @@ use tdlib_rs::{
 const SIDE: i32 = 48;
 /// kIdsPreloadAfter: more are asked for this close to the end of what is known.
 const NEAR: usize = 28;
+/// Every question has its own number, whichever viewer asks.
+static ASKED: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Default)]
 pub(super) struct List {
@@ -28,7 +33,8 @@ pub(super) struct List {
     /// How many older ones are not in the list, and how many there are in all
     before: Option<usize>,
     total: Option<usize>,
-    loading: bool,
+    /// The question that is not answered yet
+    asked: Option<u64>,
     /// Nothing older, nothing newer is left to ask for
     first: bool,
     last: bool,
@@ -42,6 +48,20 @@ impl List {
             _ => (at, len),
         }
     }
+}
+
+/// Whether an answer around `asked` has come to the oldest and to the newest
+/// picture of the chat: on that side fewer came than were asked for, and
+/// nothing is known beyond them. An answer that only repeats what is known
+/// tells nothing about the ends.
+fn reached(asked: i64, came: &[i64], known: &[Shot]) -> (bool, bool) {
+    let older = came.iter().filter(|id| **id < asked);
+    let newer = came.iter().filter(|id| **id > asked);
+    let oldest = older.clone().min().copied().unwrap_or(asked);
+    let newest = newer.clone().max().copied().unwrap_or(asked);
+    let first = older.count() < SIDE as usize && known.iter().all(|shot| shot.message >= oldest);
+    let last = newer.count() < SIDE as usize && known.iter().all(|shot| shot.message <= newest);
+    (first, last)
 }
 
 /// Puts found pictures among the known ones, oldest first and each once.
@@ -63,10 +83,11 @@ impl Rustgram {
         let wanted = list.total.is_none()
             || (at < NEAR && !list.first)
             || (len - 1 - at < NEAR && !list.last);
-        if !list.whole || list.loading || !wanted {
+        if !list.whole || list.asked.is_some() || !wanted {
             return;
         }
-        list.loading = true;
+        let number = ASKED.fetch_add(1, Ordering::Relaxed);
+        list.asked = Some(number);
         let shot = &viewer.shots[at];
         let (chat, message) = (shot.chat, shot.message);
         let filter = match viewer.gifs {
@@ -90,10 +111,12 @@ impl Rustgram {
             // Counted from the newest one, which is the first.
             let place = functions::get_chat_message_position(chat, topic, filter, message, client).await;
             let _ = this.update(cx, |this, cx| {
-                let Some(viewer) = this.viewer.as_mut().filter(|v| v.shot().chat == chat) else {
+                // Another viewer may be open by now, also one of the same chat.
+                let Some(viewer) = this.viewer.as_mut().filter(|v| v.list.asked == Some(number))
+                else {
                     return;
                 };
-                viewer.list.loading = false;
+                viewer.list.asked = None;
                 let found = match found {
                     Ok(FoundChatMessages::FoundChatMessages(found)) => found,
                     Err(error) => {
@@ -129,15 +152,13 @@ impl Rustgram {
         let Some(viewer) = &mut self.viewer else { return };
         let shown = viewer.shot().message;
         let chat = viewer.shot().chat;
-        let ends = |shots: &[Shot]| (shots.first().map(|s| s.message), shots.last().map(|s| s.message));
-        let before = ends(&viewer.shots);
+        let came: Vec<i64> = messages.iter().map(|m| m.id).collect();
         let mut found = kinds(chat, &messages, viewer.gifs);
         found.retain(|shot| !shot.vanishes);
         let all = merged(&viewer.shots, found);
-        // Where nothing new has come, there is nothing more.
-        let after = ends(&all);
-        viewer.list.first |= before.0 == after.0;
-        viewer.list.last |= before.1 == after.1;
+        let (first, last) = reached(message, &came, &all);
+        viewer.list.first |= first;
+        viewer.list.last |= last;
         let known: Vec<Message> = viewer.list.found.iter().cloned().collect();
         let fresh = messages.into_iter().filter(|m| known.iter().all(|old| old.id != m.id));
         let mut kept: Vec<Message> = known.iter().cloned().chain(fresh).collect();
@@ -176,6 +197,22 @@ mod tests {
         let known = [shot(30), shot(40)];
         let all = merged(&known, vec![shot(10), shot(30), shot(35), shot(50)]);
         assert_eq!(all.iter().map(|shot| shot.message).collect::<Vec<_>>(), [10, 30, 35, 40, 50]);
+    }
+
+    #[test]
+    fn an_answer_that_is_known_already_does_not_end_the_list() {
+        // A chat that has loaded 160 pictures; the 101st is shown and asked about.
+        let known: Vec<Shot> = (1..=160).map(|n| shot(n * 10)).collect();
+        let page = |from: i64, to: i64| (from..=to).map(|n| n * 10).collect::<Vec<i64>>();
+        let came = page(101 - SIDE as i64, 101 + SIDE as i64);
+        let all = merged(&known, came.iter().map(|id| shot(*id)).collect());
+        assert_eq!(all.len(), 160);
+        assert_eq!(reached(1010, &came, &all), (false, false));
+        // Fewer than were asked for, and nothing known beyond them: that is an end.
+        assert_eq!(reached(30, &page(1, 3 + SIDE as i64), &known), (true, false));
+        assert_eq!(reached(1600, &page(160 - SIDE as i64, 160), &known), (false, true));
+        // A short answer in the middle of what is known is not.
+        assert_eq!(reached(1010, &page(100, 102), &known), (false, false));
     }
 
     #[test]
