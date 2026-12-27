@@ -55,7 +55,8 @@ pub use message_menu::*;
 pub use pictures::*;
 pub use widgets::*;
 
-pub const FONT: &str = "Open Sans";
+/// The family of the interface, which the user may change
+pub use crate::kit::theme::font::FONT;
 pub const TITLE: f32 = 24.; // windowTitleHeight
 pub const FOLDERS: f32 = 72.; // windowFiltersWidth
 const ROW: f32 = 62.; // dialogsRowHeight

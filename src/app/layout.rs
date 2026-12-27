@@ -41,6 +41,8 @@ pub struct Layout {
     pub no_sound: bool,
     pub no_preview: bool,
     pub themes: Themes,
+    /// The family that everything is written in, if not the usual one
+    pub font: Option<String>,
     /// English words and not Russian ones. Only `main` looks at it, at the launch.
     pub english: bool,
     /// Size of the text in messages
@@ -139,6 +141,7 @@ impl Layout {
     pub fn apply(&self) {
         crate::messages::rich::set_size(self.text_size());
         crate::kit::theme::set(self.themes);
+        crate::kit::theme::font::set(self.font.as_deref());
         crate::kit::input::CTRL_ENTER.store(self.ctrl_enter, Ordering::Relaxed);
         crate::kit::anim::STILL.store(self.still, Ordering::Relaxed);
     }
@@ -197,6 +200,7 @@ impl Layout {
                 ("microphone", id) if !id.is_empty() => layout.microphone = Some(id.into()),
                 ("speaker", id) if !id.is_empty() => layout.speaker = Some(id.into()),
                 ("camera", id) if !id.is_empty() => layout.camera = Some(id.into()),
+                ("font", family) if !family.is_empty() => layout.font = Some(family.into()),
                 ("passcode", value) if !value.is_empty() => layout.lock = Some(value.into()),
                 ("passcode_after", value) => layout.lock_after = value.parse().ok(),
                 // Before there was one for the day and one for the night
@@ -276,7 +280,7 @@ impl Layout {
         let Themes { day, night, .. } = self.themes;
         let (day, night, theme) = (day.name(), night.name(), self.themes.theme().name());
         let theme = format!("theme_day = {day}\ntheme_night = {night}\ntheme = {theme}\n");
-        let theme = theme + &self.themes.accent_lines();
+        let theme = theme + &self.themes.accent_lines() + &device("font", &self.font);
         let mut copy = self.clone();
         let flags: String = copy
             .flags()
@@ -621,5 +625,16 @@ mod tests {
         let wrong = "accent_claude = d97757\naccent_day = blue\naccent_night = 1234567\nsystem_accent = yes";
         assert_eq!(themes(wrong), Themes::default());
         assert_eq!(themes("accent_night = 4E9C57").accents[3], Some(0x4e9c57));
+    }
+
+    #[test]
+    fn the_font_is_remembered() {
+        assert_eq!(Layout::parse("chats_collapsed = false\nfont = ").font, None);
+        for family in ["Segoe UI", crate::kit::theme::font::SYSTEM, "A = B"] {
+            let layout = Layout { font: Some(family.into()), ..Layout::default() };
+            assert!(layout.text().contains(&format!("font = {family}\n")));
+            assert_eq!(Layout::parse(&layout.text()), layout);
+        }
+        assert!(!Layout::default().text().contains("font"));
     }
 }

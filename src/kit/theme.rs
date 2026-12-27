@@ -18,6 +18,7 @@ use std::{
 
 pub mod colorize;
 pub mod editor;
+pub mod font;
 mod readable;
 
 /// `colors.palette` and the palettes inside `day-blue`, `night` and `night-green.tdesktop-theme`

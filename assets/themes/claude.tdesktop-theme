@@ -241,3 +241,4 @@ mediaPlayerInactiveFg: #4a4a46;
 msgOutBgSelected: #d9775766;
 historyLinkInFgSelected: #e8a089;
 sliderBgActive: #c6613f;
+boxSearchBg: #30302e;

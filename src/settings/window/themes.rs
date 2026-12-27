@@ -183,12 +183,13 @@ impl Rustgram {
     }
 
     /// The row under the tiles: whether Windows turns the night mode on and off.
-    pub fn theme_auto_row(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub fn theme_auto_row(&self, scale: f32, cx: &mut Context<Self>) -> Stateful<Div> {
         let value = match self.layout.themes.auto {
             true => t("lng_settings_auto_night_mode_on"),
             false => t("lng_settings_auto_night_mode_off"),
         };
-        row("auto-night", t("lng_settings_auto_night_mode"), value.into()).on_click(cx.listener(
+        let name = t("lng_settings_auto_night_mode");
+        page_row("auto-night", "menu_night_mode", name, value.into(), scale).on_click(cx.listener(
             |this, _, _, cx| {
                 this.theme_change(
                     |themes| {
