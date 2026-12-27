@@ -32,10 +32,14 @@ pub const UNIVERSAL_DURATION: u64 = 120;
 pub const SLIDE_WRAP_DURATION: u64 = 150;
 /// fadeWrapDuration: what only fades in and out
 pub const FADE_WRAP_DURATION: u64 = 200;
+/// boxDuration: a box and the shade under it
+pub const BOX_DURATION: u64 = 200;
 /// slideDuration: one section in the place of another, a scroll to a message
 pub const SLIDE_DURATION: u64 = 240;
 /// itemRevealDuration: a new message makes room for itself
 pub const ITEM_REVEAL_DURATION: u64 = 150;
+/// shakeDuration: a thing that says no
+pub const SHAKE_DURATION: u64 = 300;
 /// radialDuration: the arc of a transfer catches up with its progress
 pub const RADIAL_DURATION: u64 = 350;
 /// radialPeriod: one turn of that arc
@@ -155,10 +159,27 @@ pub fn since(start: Instant) -> f32 {
     start.elapsed().as_secs_f32() * 1000. / slow()
 }
 
-/// The part of `ms` that has passed since `start`, from 0 to 1, for a curve
-/// of Telegram Desktop to shape.
-pub fn share(start: Instant, ms: u64) -> f32 {
+/// The part of `ms` that has passed since `start`, from 0 to 1, as it is:
+/// Animations::Simple with the curve left to whoever asks.
+pub fn progress(start: Instant, ms: u64) -> f32 {
     part(start.elapsed(), ms).min(1.)
+}
+
+/// DefaultShakeCallback of shake_animation.cpp: how far from its place a
+/// thing that shakes stands after the share `t` of shakeDuration. It goes
+/// to shakeShift on one side and on the other, three times, and comes back.
+pub fn shake(t: f32) -> f32 {
+    // kShiftProgress and kSegmentsCount
+    let full = t.clamp(0., 1.) * 6.;
+    let segment = (full as i32).min(5);
+    let part = full - segment as f32;
+    let (from, to) = match segment {
+        0 => (0., 1.),
+        1 | 3 => (1., -1.),
+        2 | 4 => (-1., 1.),
+        _ => (1., 0.),
+    };
+    ((from * (1. - part) + to * part) * 4.).round()
 }
 
 /// Draws something with the look it has while it leaves.
@@ -268,6 +289,10 @@ impl Element for Unfold {
         window: &mut Window,
         cx: &mut App,
     ) -> (bool, bool) {
+        // The whole body takes the mouse from the first frame, also where it is
+        // not seen yet: PopupMenu::mousePressEvent hands a press to the menu
+        // by its full place while it opens, and Menu::handleMousePress
+        // presses the entry there.
         self.body.prepaint(window, cx);
         // PopupMenu::prepareGeometryFor: the corner that the pointer is at.
         let center = bounds.center();
@@ -357,13 +382,18 @@ impl<T: Clone> Ghost<T> {
     /// Takes note of what is there now. When it has just gone, returns it and
     /// how much of it is still seen.
     pub fn step(&mut self, current: Option<&T>, now: Instant) -> Option<(T, f32)> {
+        self.step_for(current, now, QUICK)
+    }
+
+    /// The same for a thing that takes `ms` to leave.
+    pub fn step_for(&mut self, current: Option<&T>, now: Instant, ms: u64) -> Option<(T, f32)> {
         if let Some(current) = current {
             *self = Self { last: Some(current.clone()), since: None };
             return None;
         }
         let last = self.last.as_ref()?;
         let since = *self.since.get_or_insert(now);
-        let gone = part(now.duration_since(since), QUICK);
+        let gone = part(now.duration_since(since), ms);
         if gone >= 1. {
             *self = Self::default();
             return None;
@@ -992,6 +1022,9 @@ mod tests {
         }
         assert!((ease_out_circ(0.5) - 0.866).abs() < 0.001);
         assert!((ease_out_quint(0.5) - 0.96875).abs() < 0.001);
+        // A thing that shakes: there, back through its place to the other
+        // side, and at rest when the time is over.
+        assert_eq!([0., 1. / 6., 0.25, 2. / 6., 5. / 6., 1.].map(shake), [0., 4., 0., -4., 4., 0.]);
         // A menu starts half as wide and a third as high, and is not seen yet.
         assert_eq!(unfolded(0.), (0.5, 0.3, 0., 0.));
         assert_eq!(unfolded(0.95), (1., 1., 1., ease_out_circ(0.95)));

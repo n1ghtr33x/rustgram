@@ -2,15 +2,13 @@
 
 use super::*;
 use crate::{
-    kit::boxes::{Dialog, checkbox},
-    kit::emoji,
+    kit::boxes::{Dialog, checkbox, label},
     kit::lang::t,
     telegram::model::{ALL, ARCHIVE, ChatKind},
     telegram::td::CHANNELS,
     ui::Rustgram,
 };
-use gpui::{
-    Context, Div, Window, div, };
+use gpui::{Context, Div, Window};
 use tdlib_rs::{
     enums::ChatMemberStatus as Status,
     functions,
@@ -113,7 +111,7 @@ impl Rustgram {
 
     pub fn sure_box(&self, sure: &Sure, scale: f32, cx: &mut Context<Self>) -> Div {
         let text = self.sure_words(sure).1;
-        let body = div().child(emoji::text(&text));
+        let body = label(&text);
         match sure {
             // Small groups have no such choice.
             Sure::Ban { chat, erase, .. } if self.td.is_none() || *chat < CHANNELS => {

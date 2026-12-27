@@ -738,7 +738,7 @@ impl Rustgram {
             }
         });
         flight.from = Some(from);
-        let passed = anim::share(flight.start, anim::SLIDE_DURATION);
+        let passed = anim::progress(flight.start, anim::SLIDE_DURATION);
         let moving = passed < 1. && from.abs() >= 1.;
         if moving {
             self.bar.shown.flight.set(Some(flight));

@@ -635,6 +635,7 @@ impl Rustgram {
         if !active {
             return;
         }
+        self.theme_follow_accent(cx);
         if let Some((chat, ids)) = self.unseen.take()
             && self.selected == Some(chat)
         {
@@ -902,7 +903,7 @@ impl Render for Popup {
             .text_color(c("windowFg"))
             .border_1() // notifyBorderWidth
             .border_color(c("windowBgOver"))
-            .font_family("Open Sans")
+            .font_family(crate::ui::FONT)
             .text_size(px(13.))
             .line_height(px(18.))
             .opacity(self.opacity)
