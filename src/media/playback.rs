@@ -1,17 +1,21 @@
 //! Watching videos, listening to voice messages and handling files in the chat.
 
 use crate::{
-    kit::emoji,
     kit::icons::icon,
-    telegram::model::{self, Card, CardKind, Clip, MediaKind, Message},
+    kit::lang::t,
+    kit::radial,
+    telegram::model::{self, Card, CardKind, ChatKind, Clip, MediaKind, Message},
+    media::blobs::{self, blobs},
     media::player::{Player, Track},
+    media::player_bar::{self, Repeat},
     kit::theme::c,
     ui::{PLAY, RowContext, Rustgram, length_plate, play_circle},
     media::voice,
 };
 use gpui::{
-    App, Bounds, Context, Div, FontWeight, Hsla, MouseButton, MouseMoveEvent, ObjectFit,
-    PathBuilder, Pixels, Point, Stateful, canvas, div, fill, img, point, prelude::*, px, size,
+    App, Bounds, Context, Div, FontWeight, HitboxBehavior, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ObjectFit, PathBuilder, Pixels, Point, Stateful, canvas, div, fill, img, point, prelude::*,
+    px, size,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -104,18 +108,28 @@ impl Rustgram {
         // What the viewer has found beyond the loaded part of the chat
         let viewed = self.viewer.iter().flat_map(|viewer| viewer.list.found.iter());
         let found = self.chat(chat).into_iter().flat_map(|chat| &chat.messages).chain(shared);
-        let found = found.chain(viewed).find(|m| m.id == message);
+        let found = found.chain(viewed).find(|m| m.id == message).cloned();
+        // And what the player has found for its list
+        let found = found.or_else(|| player_bar::found_track(chat, message));
         let song = |m: &Message| match m.card.as_ref().map(|card| &card.kind) {
             Some(CardKind::Song { name, .. }) => Some(name.clone()),
             _ => None,
         };
+        let seconds = |m: &Message| match m.card.as_ref().map(|card| &card.kind) {
+            Some(CardKind::Song { seconds, .. } | CardKind::Voice { seconds, .. }) => *seconds,
+            _ => m.media.as_ref().and_then(|media| media.clip).map_or(0, |clip| clip.seconds),
+        };
+        // FormatVoiceName: one's own voice messages are «You», but not the posts of a channel
+        let post = self.chat(chat).is_some_and(|chat| chat.kind == ChatKind::Channel);
+        let sender = |m: &Message| if m.out && !post { t("lng_from_you").into() } else { m.sender.clone() };
         found.map_or(Track { chat, message, ..Track::default() }, |m| Track {
             chat,
             message,
-            title: song(m).unwrap_or_else(|| m.sender.clone()),
+            title: song(&m).unwrap_or_else(|| sender(&m)),
             date: m.date,
-            song: song(m).is_some(),
+            song: song(&m).is_some(),
             film: m.media.as_ref().is_some_and(|media| media.kind == MediaKind::Video),
+            seconds: seconds(&m),
         })
     }
 
@@ -123,19 +137,23 @@ impl Rustgram {
         let Some(path) = self.files.get(&file).cloned() else { return };
         self.stop_playing(cx);
         self.mark_opened(chat, message, cx);
-        let player = Player::start(self.track(chat, message), path);
+        let track = self.track(chat, message);
+        // What is around it, for the list and for the track that comes next
+        self.player_load(&track, cx);
+        let player = Player::start(track, path);
         if player.track.film {
             // Films have their own loudness and speed, set on their panel.
             player.volume(crate::media::viewer_film::volume());
             player.rate(crate::media::viewer_film::speed());
         } else {
+            player.volume(player_bar::volume());
             player.mute(self.muted);
+            if let Some(speed) = player_bar::speed_of(&player.track, self.rate) {
+                player.rate(speed);
+            }
         }
         if let Some((_, seconds)) = self.start_at.take().filter(|(wanted, _)| *wanted == message) {
             player.go_to(seconds);
-        }
-        if !player.track.film && !player.track.song {
-            player.rate(self.rate);
         }
         *self.playing.borrow_mut() = Some(player);
         let number = self.play_number;
@@ -183,8 +201,16 @@ impl Rustgram {
         });
         if state.failed || (state.ended && !kept) {
             let track = self.playing.borrow().as_ref().map(|player| player.track.clone());
+            // RepeatMode::One: the same song once more
+            let again = track.as_ref().is_some_and(|track| track.song) && player_bar::repeat() == Repeat::One;
+            if state.ended && again {
+                if let Some(player) = self.playing.borrow().as_ref() {
+                    player.again();
+                }
+                return true;
+            }
             self.stop_playing(cx);
-            // Voice messages play one after another.
+            // Voice messages play one after another, and so does music.
             if let Some(track) = track.filter(|track| state.ended && !track.film) {
                 self.play_neighbour(&track, 1, cx);
             }
@@ -196,34 +222,10 @@ impl Rustgram {
         true
     }
 
-    /// The voice or round message `step` places further in the same chat.
-    fn neighbour(&self, track: &Track, step: isize) -> Option<(i64, i32)> {
-        let sound = |m: &Message| {
-            let song = m.card.as_ref().filter(|c| matches!(c.kind, CardKind::Song { .. }));
-            if track.song {
-                return song.map(|card| (m.id, card.file));
-            }
-            let circle = m.media.as_ref().filter(|media| media.kind == MediaKind::Circle);
-            let circle = circle.and_then(|media| media.clip).map(|clip| clip.file);
-            let voice = m.card.as_ref().filter(|c| matches!(c.kind, CardKind::Voice { .. }));
-            Some((m.id, circle.or(voice.map(|card| card.file))?))
-        };
-        let loaded = &self.chat(track.chat)?.messages;
-        // Music may also be played from the profile, where it goes the other way round.
-        let listed = self.profile.as_ref().map(|profile| &profile.shared);
-        let here = |m: &Message| m.id == track.message;
-        let all: Vec<_> = match listed.filter(|_| !loaded.iter().any(here)) {
-            Some(shared) => shared.iter().rev().filter_map(sound).collect(),
-            None => loaded.iter().filter_map(sound).collect(),
-        };
-        let at = all.iter().position(|(id, _)| *id == track.message)?;
-        all.get(at.checked_add_signed(step)?).copied()
-    }
-
     /// Plays the neighbour of a track, if it has one; the commands of the
     /// keys for it are «Previous track» and «Next track».
     pub fn play_neighbour(&mut self, track: &Track, step: isize, cx: &mut Context<Self>) {
-        if let Some((message, file)) = self.neighbour(track, step) {
+        if let Some((message, file)) = self.player_step(track, step, true) {
             self.press(track.chat, message, file, Action::Play, cx);
         }
     }
@@ -236,135 +238,11 @@ impl Rustgram {
         cx.notify();
     }
 
-    fn next_rate(&mut self, cx: &mut Context<Self>) {
-        self.rate = if self.rate < 1.2 { 1.5 } else if self.rate < 1.8 { 2. } else { 1. };
-        if let Some(player) = self.playing.borrow().as_ref() {
-            player.rate(self.rate);
-        }
-        cx.notify();
-    }
-
     /// Stops an ordinary video, but not what is only listened to.
     pub fn stop_film(&mut self, cx: &mut Context<Self>) {
         if self.playing.borrow().as_ref().is_some_and(|player| player.track.film) {
             self.stop_playing(cx);
         }
-    }
-
-    /// The strip above the chat while a voice or round message plays.
-    pub fn player_bar(&self, width: f32, scale: f32, cx: &mut Context<Self>) -> Option<Div> {
-        let playing = self.playing.borrow();
-        let player = playing.as_ref().filter(|player| !player.track.film)?;
-        let track = player.track.clone();
-        let button = |id: &'static str, name: &'static str, step: isize| {
-            let there = step == 0 || self.neighbour(&track, step).is_some();
-            let color = if there { c("mediaPlayerActiveFg") } else { c("menuIconFg").opacity(0.5) };
-            let track = track.clone();
-            div()
-                .id(id)
-                .flex_none()
-                .size(px(30.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .when(there, |el| el.cursor_pointer())
-                .child(icon(name, color, scale))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if step != 0 {
-                        this.play_neighbour(&track, step, cx);
-                    } else if let Some(player) = this.playing.borrow().as_ref() {
-                        player.toggle();
-                    }
-                }))
-        };
-        let play = if player.state.paused { "player_player_play" } else { "player_player_pause" };
-        let volume = if self.muted { "player_player_mini_off" } else { "player_player_mini_full" };
-        let rate_fg = if self.rate > 1. { c("mediaPlayerActiveFg") } else { c("menuIconFg") };
-        let rate = if self.rate == 1.5 { "1,5X" } else if self.rate > 1.5 { "2X" } else { "1X" };
-        let (chat, message) = (track.chat, track.message);
-        Some(
-            div()
-                .relative()
-                .flex_none()
-                .h(px(35.)) // mediaPlayerHeight
-                .flex()
-                .items_center()
-                .pl(px(9.)) // mediaPlayerPlayLeft
-                .bg(c("mediaPlayerBg"))
-                .border_b_1()
-                .border_color(c("shadowFg"))
-                .child(button("player-back", "player_player_backward", -1))
-                .child(button("player-play", play, 0))
-                .child(button("player-next", "player_player_forward", 1))
-                .child(
-                    div()
-                        .id("player-name")
-                        .flex_1()
-                        .min_w_0()
-                        .ml(px(8.))
-                        .flex()
-                        .gap(px(4.))
-                        .cursor_pointer()
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(emoji::text(&track.title)),
-                        )
-                        .when(!track.song, |el| {
-                            el.child(div().flex_none().child(model::date_time(track.date)))
-                        })
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.show_message(chat, message, window, cx)
-                        })),
-                )
-                .child(
-                    div()
-                        .id("player-volume")
-                        .flex_none()
-                        .p(px(3.))
-                        .cursor_pointer()
-                        .child(icon(volume, c("mediaPlayerActiveFg"), scale))
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_mute_player(cx))),
-                )
-                .children((!track.song).then(|| {
-                    div()
-                        .id("player-rate")
-                        .flex_none()
-                        .w(px(34.))
-                        .flex()
-                        .justify_center()
-                        .cursor_pointer()
-                        .text_size(px(11.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(rate_fg)
-                        .child(rate)
-                        .on_click(cx.listener(|this, _, _, cx| this.next_rate(cx)))
-                }))
-                .child(
-                    div()
-                        .id("player-close")
-                        .flex_none()
-                        .p(px(6.))
-                        .cursor_pointer()
-                        .child(icon("player_panel_close", c("menuIconFg"), scale))
-                        .on_click(cx.listener(|this, _, _, cx| this.stop_playing(cx))),
-                )
-                .child(
-                    div().absolute().left_0().bottom(px(-3.)).w(px(width)).h(px(7.))
-                        .child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .top(px(2.))
-                                .h(px(2.))
-                                .w(px(width * player.progress()))
-                                .bg(c("mediaPlayerActiveFg")),
-                        )
-                        .child(seek_area(0, &self.playing)),
-                ),
-        )
     }
 
     pub fn stop_playing(&mut self, cx: &mut Context<Self>) {
@@ -379,38 +257,74 @@ impl Rustgram {
     }
 }
 
-/// Covers an element: pressing or dragging on it moves the player there.
-pub fn seek_area(id: i64, playing: &Playing) -> Stateful<Div> {
-    let bounds: Rc<Cell<Bounds<Pixels>>> = Rc::default();
-    let seek = {
-        let (bounds, playing) = (bounds.clone(), playing.clone());
-        move |at: Point<Pixels>| {
-            let bounds = bounds.get();
-            if bounds.size.width > px(0.)
-                && let Some(player) = playing.borrow().as_ref()
-            {
-                player.seek(((at.x - bounds.left()) / bounds.size.width) as f64);
-            }
-        }
-    };
-    let drag = seek.clone();
-    div()
-        .id(("seek", id as u64))
-        .absolute()
-        .inset_0()
-        .cursor_pointer()
-        .child(
-            canvas(move |area, _, _| bounds.set(area), |_, _, _, _| {}).absolute().size_full(),
-        )
-        .on_mouse_down(MouseButton::Left, move |event, _, cx| {
-            cx.stop_propagation();
-            seek(event.position);
-        })
-        .on_mouse_move(move |event: &MouseMoveEvent, _, _| {
-            if event.pressed_button == Some(MouseButton::Left) {
-                drag(event.position);
-            }
-        })
+/// Covers an element: pressing on it or dragging along it shows where the
+/// player would be, and letting go moves it there (startSeeking and
+/// finishSeeking). With `hover` the player is also told where the pointer rests.
+pub fn seek_area(id: i64, playing: &Playing, hover: bool) -> Stateful<Div> {
+    let playing = playing.clone();
+    let area = canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |bounds: Bounds<Pixels>, hitbox, window, _| {
+            // Whether the mouse went down here and is still held
+            let held: Rc<Cell<bool>> = window.with_global_id(("seek-held", id as u64).into(), |id, window| {
+                window.with_element_state(id, |state: Option<Rc<Cell<bool>>>, _| {
+                    let state = state.unwrap_or_default();
+                    (state.clone(), state)
+                })
+            });
+            let part = move |at: Point<Pixels>| ((at.x - bounds.left()) / bounds.size.width.max(px(1.))).clamp(0., 1.);
+            window.on_mouse_event({
+                let (playing, held, hitbox) = (playing.clone(), held.clone(), hitbox.clone());
+                move |event: &MouseDownEvent, phase, window, cx| {
+                    if phase.bubble() && event.button == MouseButton::Left && hitbox.is_hovered(window) {
+                        cx.stop_propagation();
+                        if let Some(player) = playing.borrow_mut().as_mut() {
+                            held.set(true);
+                            player.seeking = Some(part(event.position));
+                        }
+                        window.refresh();
+                    }
+                }
+            });
+            window.on_mouse_event({
+                let (playing, held, hitbox) = (playing.clone(), held.clone(), hitbox.clone());
+                move |event: &MouseMoveEvent, phase, window, _| {
+                    if !phase.capture() {
+                        return;
+                    }
+                    let mut playing = playing.borrow_mut();
+                    let Some(player) = playing.as_mut() else { return };
+                    if held.get() {
+                        // The button may have been released outside the window.
+                        if event.pressed_button == Some(MouseButton::Left) {
+                            player.seeking = Some(part(event.position));
+                        } else if let Some(to) = player.seeking.take() {
+                            held.set(false);
+                            player.seek(to as f64);
+                        }
+                        window.refresh();
+                    } else if hover {
+                        let over = hitbox.is_hovered(window).then(|| part(event.position));
+                        if std::mem::replace(&mut player.hover, over) != over {
+                            window.refresh();
+                        }
+                    }
+                }
+            });
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, _| {
+                if phase.capture() && event.button == MouseButton::Left && held.replace(false) {
+                    if let Some(player) = playing.borrow_mut().as_mut() {
+                        player.seeking = None;
+                        player.seek(part(event.position) as f64);
+                        // The pointer rests where it let go.
+                        player.hover = (hover && hitbox.is_hovered(window)).then(|| part(event.position));
+                    }
+                    window.refresh();
+                }
+            });
+        },
+    );
+    div().id(("seek", id as u64)).absolute().inset_0().cursor_pointer().child(area.absolute().size_full())
 }
 
 fn presser(
@@ -487,7 +401,8 @@ pub fn overlay(
                 // RadialAnimation: msgFileRadialLine inside the circle
                 .children(transfer.map(|(done, total)| {
                     let share = *done as f32 / (*total).max(1) as f32;
-                    crate::kit::radial::radial("radial", share, c("historyFileThumbRadialFg")).absolute().inset(px(3.))
+                    // The middle of the line is msgFileRadialLine inside the circle.
+                    radial::radial("radial", share, c("historyFileThumbRadialFg")).absolute().inset(px(1.5))
                 }))
                 .when(film, |el| el.on_click(presser(context, message, clip.file, action)))
         }))
@@ -537,7 +452,7 @@ pub fn overlay(
                     .h(px(14.))
                     .child(bar(width, c("historyFileThumbIconFg").opacity(0.4)))
                     .child(bar(width * player.progress(), c("historyFileThumbIconFg")))
-                    .child(seek_area(message, &context.playing)),
+                    .child(seek_area(message, &context.playing, false)),
             )
         })
         // A GIF that plays here already is shown on the whole screen, as a film is.
@@ -653,9 +568,13 @@ pub fn card_row(
     let status = match (&card.kind, transfer, player) {
         (_, Some((done, total)), _) => model::transferred(*done, *total),
         (CardKind::Voice { seconds, .. } | CardKind::Song { seconds, .. }, _, Some(player)) => {
-            let now = model::duration(player.state.position as i32);
             let whole = if *seconds > 0 { *seconds } else { player.state.duration as i32 };
-            format!("{now} / {}", model::duration(whole))
+            // The moment under the pointer while it drags or rests on the shape
+            let now = match player.seeking.or(player.hover) {
+                Some(part) => (part * whole as f32).round() as i32,
+                None => player.state.position as i32,
+            };
+            format!("{} / {}", model::duration(now), model::duration(whole))
         }
         (CardKind::Song { seconds: 0, .. }, ..) => model::file_size(card.size),
         (CardKind::Song { seconds, .. }, ..) => {
@@ -675,6 +594,22 @@ pub fn card_row(
         .h(px(CARD))
         .cursor_pointer()
         .on_click(presser(context, message.id, card.file, action))
+        .children(player.and_then(|player| {
+            // paintPlaybackBlobs: the shapes behind the button of a voice
+            // message that is played follow how loud it is where it plays.
+            let CardKind::Voice { shape, .. } = &card.kind else { return None };
+            let at = (player.progress() * shape.len() as f32) as usize;
+            let near = shape.iter().skip(at.saturating_sub(1)).take(3).copied().max().unwrap_or(0);
+            let loudest = shape.iter().copied().max().unwrap_or(0).max(1);
+            let look = blobs::Look {
+                level: 0.45 + 0.55 * (near as f32 / loudest as f32).sqrt(), // kVoiceBlobIdleLevel
+                color: pick("msgFileInBg", "msgFileOutBg"),
+                outer: 1.,
+                main: None,
+                moving: !player.state.paused,
+            };
+            Some(blobs(("voice-blobs", message.id as u64), &blobs::VOICE, look).absolute().left(px(1.)).size(px(PLAY)))
+        }))
         .child(
             div()
                 .absolute()
@@ -685,6 +620,12 @@ pub fn card_row(
                 .flex()
                 .items_center()
                 .justify_center()
+                // RadialAnimation: the middle of the line is msgFileRadialLine inside the circle
+                .children(transfer.map(|(done, total)| {
+                    let share = *done as f32 / (*total).max(1) as f32;
+                    let color = pick("historyFileInRadialFg", "historyFileOutRadialFg");
+                    radial::radial(("card-radial", message.id as u64), share, color).absolute().inset(px(1.5))
+                }))
                 .when_some(cover, |el, path| {
                     let round = px(PLAY / 2.);
                     let picture = img(path).size_full().rounded(round).object_fit(ObjectFit::Cover);
@@ -718,34 +659,39 @@ pub fn card_row(
             line().top(px(4.)).truncate().font_weight(FontWeight::SEMIBOLD).child(name.clone()),
         ),
         CardKind::Call { .. } | CardKind::Place { .. } | CardKind::Contact { .. } => row,
-        CardKind::Voice { shape, .. } => {
+        CardKind::Voice { shape, heard, .. } => {
             let colors = (
                 pick("msgWaveformInActive", "msgWaveformOutActive"),
                 pick("msgWaveformInInactive", "msgWaveformOutInactive"),
             );
-            let progress = player.map_or(0., Player::progress);
+            // What has not been listened to yet is bright all along.
+            let progress = player.map_or(if !out && !heard { 1. } else { 0. }, Player::progress);
+            let hover = player.and_then(|player| player.hover.filter(|_| player.seeking.is_none()));
             row.child(
                 line()
                     .top_0()
                     .h(px(22.))
-                    .child(waveform(shape.clone(), room + 1., progress, colors))
-                    .when(player.is_some(), |el| el.child(seek_area(message.id, &context.playing))),
+                    .child(waveform(shape.clone(), room + 1., progress, hover, colors))
+                    .when(player.is_some(), |el| el.child(seek_area(message.id, &context.playing, true))),
             )
         }
     }
 }
 
 /// PaintWaveform of history_view_document.cpp: the bar that the playing has
-/// reached is in both colours.
+/// reached is in both colours, and what lies between there and the pointer
+/// is a little brighter.
 fn waveform(
     shape: Vec<u8>,
     width: f32,
     progress: f32,
+    hover: Option<f32>,
     (active, inactive): (Hsla, Hsla),
 ) -> impl IntoElement {
     // msgWaveformBar 2, msgWaveformSkip 1, msgWaveformMin 3, msgWaveformMax 17
     let bars = voice::bars(&shape, width);
     let played = (width * progress).round();
+    let hover = hover.map(|part| (width * part).round()).map(|to| (played.min(to), played.max(to)));
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
@@ -760,6 +706,9 @@ fn waveform(
                 let edge = played.clamp(left, left + 2.);
                 part(left, edge, active);
                 part(edge, left + 2., inactive);
+                if let Some((from, to)) = hover {
+                    part(from.max(left), to.min(left + 2.), active.opacity(0.3));
+                }
             }
         },
     )

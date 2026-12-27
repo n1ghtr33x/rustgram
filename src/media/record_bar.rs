@@ -23,8 +23,8 @@ use crate::{
     ui::Rustgram,
 };
 use gpui::{
-    AnyElement, Bounds, Context, Div, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
-    Point, Stateful, Window, canvas, div, fill, img, point, prelude::*, px, size,
+    AnyElement, Bounds, Context, Div, FocusHandle, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, Pixels, Point, Stateful, Window, canvas, div, fill, img, point, prelude::*, px, size,
 };
 use std::{
     cell::Cell,
@@ -131,6 +131,10 @@ pub struct Current {
     listening: Cell<Run>,
     /// The big button turns from the microphone into «Send» (stateChangedAnimation)
     flip: Cell<Run>,
+    /// The bar has the keys while it is there: Enter and the space bar are
+    /// its own. Whether it has asked for them yet.
+    focus: FocusHandle,
+    focused: Cell<bool>,
 }
 
 struct Lock {
@@ -210,8 +214,10 @@ struct Heard {
 }
 
 impl Current {
-    fn new(recorder: Recorder, chat: i64, reply_to: Option<Message>, locked: bool) -> Self {
+    fn new(recorder: Recorder, chat: i64, reply_to: Option<Message>, locked: bool, focus: FocusHandle) -> Self {
         Self {
+            focus,
+            focused: Cell::new(false),
             recorder,
             chat,
             reply_to,
@@ -282,7 +288,7 @@ impl Rustgram {
         };
         self.show_recording(chat, circle, cx);
         let reply_to = self.reply_to.take();
-        self.recordings.current = Some(Current::new(recorder, chat, reply_to, locked));
+        self.recordings.current = Some(Current::new(recorder, chat, reply_to, locked, cx.focus_handle()));
         let number = self.recordings.number;
         cx.spawn(async move |this, cx| {
             let mut last = Instant::now();
@@ -430,7 +436,7 @@ impl Rustgram {
     /// Enter and the space bar while something is recorded, as the filters
     /// of the keys in history_view_voice_record_bar.cpp take them: Enter
     /// sends what the closed lock holds, the space bar plays what waits.
-    pub fn record_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+    fn record_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
         let Some(current) = &self.recordings.current else { return false };
         match key {
             "space" if current.heard.is_some() => self.play_recorded(cx),
@@ -581,6 +587,9 @@ impl Rustgram {
         let Some(current) = &self.recordings.current else { return field.into_any_element() };
         // The dot, the shapes around the button and the lock all move.
         window.request_animation_frame();
+        if !current.focused.replace(true) {
+            window.focus(&current.focus, cx);
+        }
         let (seen, _) = glide(&current.seen, if current.leaving.is_some() { 0. } else { 1. }, UNIVERSAL_DURATION);
         let under = if seen >= 1. { div().flex_none().h(px(SEND.1)) } else { field };
         let bar = self.record_bar(current, seen, scale, window, cx);
@@ -736,6 +745,12 @@ impl Rustgram {
             .bottom_0()
             .h(px(SEND.1))
             .when(seen > 0., |el| el.occlude())
+            .track_focus(&current.focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if this.record_key(&event.keystroke.key, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .bg(c("historyComposeAreaBg").opacity(seen))
             .text_size(px(13.)) // historyRecordFont
             .child(canvas(move |bounds, _, _| place.set(bounds), |_, _, _, _| {}).absolute().size_full())
@@ -849,7 +864,7 @@ impl Rustgram {
                             .top(px((tall - 17.) / 2.))
                             .h(px(17.))
                             .child(wave.absolute().size_full())
-                            .when(player.is_some(), |el| el.child(seek_area(0, &heard.player))),
+                            .when(player.is_some(), |el| el.child(seek_area(0, &heard.player, false))),
                     )
                     .child(
                         div().absolute().inset_0().flex().items_center().justify_center().child(

@@ -7,6 +7,7 @@ pub mod downloads;
 pub mod motion;
 pub mod playback;
 pub mod player;
+pub mod player_bar;
 pub mod record;
 pub mod record_bar;
 mod record_lock;

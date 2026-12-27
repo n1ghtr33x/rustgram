@@ -239,3 +239,5 @@ overviewCheckBorder: windowBg;
 mediaPlayerInactiveFg: #4a4a46;
 // The lock of a recording and its ripple
 historyToDownBgRipple: windowBgRipple;
+// What hangs from the strip of the player
+menuBg: boxBg;
