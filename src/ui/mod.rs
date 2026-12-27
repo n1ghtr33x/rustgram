@@ -422,6 +422,7 @@ pub struct Rustgram {
     pub folder_menu: Option<(i32, Point<Pixels>)>,
     pub dialog: Option<Dialog>,
     pub boxes: crate::kit::boxes::Boxes,
+    pub intro: crate::app::login::Intro,
     pub dialog_focus: FocusHandle,
     /// Has the focus when there is no composer, so that keys still work
     pub root_focus: FocusHandle,
@@ -654,6 +655,7 @@ impl Rustgram {
             folder_menu: None,
             dialog: None,
             boxes: Default::default(),
+            intro: Default::default(),
             dialog_focus: cx.focus_handle(),
             root_focus: cx.focus_handle(),
             editing: None,

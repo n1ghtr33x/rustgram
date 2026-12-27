@@ -16,8 +16,8 @@ use crate::{
     ui::{Rustgram, key_stop, step_focus},
 };
 use gpui::{
-    AnyElement, Context, Div, Entity, Focusable, FontWeight, KeyDownEvent, MouseButton, SharedString, Stateful,
-    Window, div, prelude::*, px,
+    AnyElement, Context, Div, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton,
+    SharedString, Stateful, Window, div, prelude::*, px,
 };
 use std::time::Instant;
 
@@ -200,23 +200,53 @@ pub enum Dialog {
 /// `Rustgram::dialog`: LayerStackWidget.
 #[derive(Default)]
 pub struct Boxes {
-    /// The boxes that the open one lies over, the lowest first. They are not
-    /// drawn: pushLayer hides the layer that another one covers.
-    under: Vec<Dialog>,
+    /// The boxes that the open one lies over, the lowest first, each with
+    /// what had the focus in it. They are not drawn: pushLayer hides the
+    /// layer that another one covers.
+    under: Vec<(Dialog, Option<FocusHandle>)>,
     /// The box that is fading away
     gone: anim::Ghost<Dialog>,
 }
 
-/// Where a new box goes: LayerOption::KeepOther. It lies over the boxes that
-/// are open, and closing it brings the one under it back. A box of a kind
-/// that is in the stack already is the next step of that box: it takes its
-/// place, and what lay over it is closed. Returns the boxes under the new one.
-fn stacked(mut open: Vec<Dialog>, new: &Dialog) -> Vec<Dialog> {
-    let kind = std::mem::discriminant(new);
-    if let Some(at) = open.iter().position(|other| std::mem::discriminant(other) == kind) {
-        open.truncate(at);
+impl Boxes {
+    /// showBox with LayerOption::KeepOther: `new` lies over the open box,
+    /// which keeps `focus` for its return. A box of a kind that is in the
+    /// stack already is the next step of that box: it takes its place, and
+    /// what lay over it is closed.
+    fn put(&mut self, top: &mut Option<Dialog>, new: Dialog, focus: Option<FocusHandle>) {
+        match top.take() {
+            Some(open) => self.under.push((open, focus)),
+            // Without an open box nothing is under it.
+            None => self.under.clear(),
+        }
+        let kind = std::mem::discriminant(&new);
+        if let Some(at) = self.under.iter().position(|(other, _)| std::mem::discriminant(other) == kind) {
+            self.under.truncate(at);
+        }
+        *top = Some(new);
     }
-    open
+
+    /// closeLayer: the open box is closed, and the one under it is open
+    /// again. Returns the closed box and what had the focus in the other.
+    fn close(&mut self, top: &mut Option<Dialog>) -> (Option<Dialog>, Option<FocusHandle>) {
+        let (under, focus) = self.under.pop().unzip();
+        (std::mem::replace(top, under), focus.flatten())
+    }
+
+    /// clearLayers: no box is left.
+    fn clear(&mut self, top: &mut Option<Dialog>) {
+        self.under.clear();
+        *top = None;
+    }
+
+    /// A box that is open, the top one or one that lies under it.
+    fn find<'a, T>(
+        &'a mut self,
+        top: &'a mut Option<Dialog>,
+        pick: impl Fn(&mut Dialog) -> Option<&mut T>,
+    ) -> Option<&'a mut T> {
+        top.iter_mut().chain(self.under.iter_mut().rev().map(|(dialog, _)| dialog)).find_map(pick)
+    }
 }
 
 /// defaultBoxButton, and attentionBoxButton for what cannot be taken back:
@@ -278,16 +308,17 @@ impl Rustgram {
         self.folder_menu = None;
         // Another box has another list for the arrows.
         cx.global_mut::<Keys>().picker = Default::default();
+        // What has the focus in the open box gets it back with the box.
+        let focus = window.focused(cx).filter(|_| self.dialog_focus.contains_focused(window, cx));
         self.box_focus(&dialog, window, cx);
-        let mut open = std::mem::take(&mut self.boxes.under);
-        // Without an open box nothing is under it.
-        match self.dialog.take() {
-            Some(top) => open.push(top),
-            None => open.clear(),
-        }
-        self.boxes.under = stacked(open, &dialog);
-        self.dialog = Some(dialog);
+        self.boxes.put(&mut self.dialog, dialog, focus);
         cx.notify();
+    }
+
+    /// A box that is open, the top one or one that another lies over: what
+    /// comes for a box reaches it there too.
+    pub fn open_box<T>(&mut self, pick: impl Fn(&mut Dialog) -> Option<&mut T>) -> Option<&mut T> {
+        self.boxes.find(&mut self.dialog, pick)
     }
 
     /// The focus goes into a box that is shown: to its first field, or to
@@ -425,31 +456,56 @@ impl Rustgram {
         full
     }
 
+    /// Closes the open box. The box that it lay over is open again.
     pub fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The gallery of wallpapers is behind the one that is tried on.
         if self.wallpapers_back() {
             return cx.notify();
         }
-        cx.global_mut::<Keys>().picker = Default::default();
-        self.cancel_pending();
-        // closeLayer: the box under the closed one is shown again.
-        self.dialog = self.boxes.under.pop();
-        if let Some(under) = &self.dialog {
-            self.box_focus(under, window, cx);
-        } else if self.settings.is_some() {
-            window.focus(&self.root_focus, cx);
-        } else {
-            let field = if self.photos.is_empty() { &self.composer } else { &self.caption };
-            window.focus(&field.focus_handle(cx), cx);
-        }
-        cx.notify();
+        self.close_top(window, cx);
     }
 
-    /// A click beside the box closes all of them:
-    /// LayerStackWidget::backgroundClicked.
-    fn close_boxes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Closes all the boxes, as a click beside the box does and as whatever
+    /// leads elsewhere has to: LayerStackWidget::backgroundClicked.
+    pub fn close_boxes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.wallpapers_back() {
+            return cx.notify();
+        }
         self.boxes.under.clear();
-        self.close_dialog(window, cx);
+        self.close_top(window, cx);
+    }
+
+    /// BoxContent::closeBox for a box that may lie under another one: there
+    /// it goes quietly, and the box over it stays.
+    pub fn close_box(&mut self, is: impl Fn(&Dialog) -> bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dialog.as_ref().is_some_and(&is) {
+            return self.close_dialog(window, cx);
+        }
+        self.boxes.under.retain(|(dialog, _)| !is(dialog));
+    }
+
+    /// The boxes are gone with what they were about: no focus is given back.
+    pub fn drop_boxes(&mut self) {
+        self.boxes.clear(&mut self.dialog);
+    }
+
+    fn close_top(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.global_mut::<Keys>().picker = Default::default();
+        let (closed, focus) = self.boxes.close(&mut self.dialog);
+        // What a mini app waits for ends with its own box, or with the last one.
+        if self.dialog.is_none() || matches!(closed, Some(Dialog::Phone { .. } | Dialog::Pay(_))) {
+            self.cancel_pending();
+        }
+        match (&self.dialog, focus) {
+            (Some(_), Some(focus)) => window.focus(&focus, cx),
+            (Some(under), None) => self.box_focus(under, window, cx),
+            (None, _) if self.settings.is_some() => window.focus(&self.root_focus, cx),
+            (None, _) => {
+                let field = if self.photos.is_empty() { &self.composer } else { &self.caption };
+                window.focus(&field.focus_handle(cx), cx);
+            }
+        }
+        cx.notify();
     }
 
     /// The main button of the open box was pressed.
@@ -553,10 +609,11 @@ impl Rustgram {
             _ => {}
         }
         let Some(dialog) = self.dialog.take() else { return };
-        let pending = self.web_pending.take();
         // An answer ends what the boxes were about, so those under this one
-        // are closed with it. A box that only tells something closes alone.
+        // are closed with it. A box that only tells something closes alone,
+        // and what a mini app waits for under it goes on waiting.
         let tells = matches!(dialog, Dialog::Alert(_) | Dialog::Notice(_) | Dialog::Giveaway(_) | Dialog::Qr(_) | Dialog::Open(_));
+        let pending = if tells { None } else { self.web_pending.take() };
         if !tells {
             self.boxes.under.clear();
         }
@@ -676,6 +733,10 @@ impl Rustgram {
         // under it along.
         if self.dialog.is_none() {
             self.boxes.under.clear();
+        }
+        // The pages for signing in are left behind with what they remembered.
+        if self.login.is_none() {
+            self.intro_forget();
         }
         let last = self.boxes.gone.step_for(self.dialog.as_ref(), now, anim::BOX_DURATION);
         let seen = last.as_ref().map(|(_, seen)| *seen);
@@ -1302,15 +1363,55 @@ impl Rustgram {
 mod tests {
     use super::*;
 
+    /// The kinds of the open boxes, the lowest first.
+    fn kinds(top: &Option<Dialog>, boxes: &Boxes) -> Vec<&'static str> {
+        let open = boxes.under.iter().map(|(dialog, _)| dialog).chain(top);
+        let kind = |dialog: &Dialog| match dialog {
+            Dialog::Notice(_) => "notice",
+            Dialog::Qr(_) => "qr",
+            Dialog::LogOut => "log out",
+            _ => "other",
+        };
+        open.map(kind).collect()
+    }
+
     #[test]
-    fn a_box_lies_over_the_open_ones_and_its_next_step_takes_its_place() {
-        let kinds = |boxes: &[Dialog]| boxes.iter().map(std::mem::discriminant).collect::<Vec<_>>();
-        // A question over a box: the box stays under it.
-        let under = stacked(vec![Dialog::Saved], &Dialog::LogOut);
-        assert_eq!(kinds(&under), kinds(&[Dialog::Saved]));
+    fn a_box_lies_over_the_open_one_and_closing_it_brings_that_back() {
+        let (mut top, mut boxes) = (None, Boxes::default());
+        boxes.put(&mut top, Dialog::Notice("saving".into()), None);
+        boxes.put(&mut top, Dialog::LogOut, None);
+        assert_eq!(kinds(&top, &boxes), ["notice", "log out"]);
+        // What comes for the box that is covered reaches it there.
+        let words = boxes.find(&mut top, |dialog| match dialog {
+            Dialog::Notice(words) => Some(words),
+            _ => None,
+        });
+        *words.unwrap() = "saved".into();
+        assert!(boxes.find(&mut top, |dialog| matches!(dialog, Dialog::Saved).then_some(dialog)).is_none());
+        // Closing the top one returns it, and the box under it is back as it is now.
+        assert!(matches!(boxes.close(&mut top), (Some(Dialog::LogOut), None)));
+        assert!(matches!(&top, Some(Dialog::Notice(words)) if words == "saved") && boxes.under.is_empty());
+        // The last box leaves nothing open.
+        assert!(matches!(boxes.close(&mut top), (Some(Dialog::Notice(_)), None)) && top.is_none());
+    }
+
+    #[test]
+    fn the_next_step_of_a_box_takes_its_place_and_closing_all_leaves_nothing() {
+        let (mut top, mut boxes) = (None, Boxes::default());
+        for dialog in [Dialog::Notice("a".into()), Dialog::Qr("a".into()), Dialog::LogOut] {
+            boxes.put(&mut top, dialog, None);
+        }
         // The next step of a box that is in the stack: it and what lay over it go.
-        let open = vec![Dialog::Saved, Dialog::Qr("a".into()), Dialog::LogOut];
-        assert_eq!(kinds(&stacked(open, &Dialog::Qr("b".into()))), kinds(&[Dialog::Saved]));
-        assert!(stacked(Vec::new(), &Dialog::Saved).is_empty());
+        boxes.put(&mut top, Dialog::Qr("b".into()), None);
+        assert_eq!(kinds(&top, &boxes), ["notice", "qr"]);
+        boxes.put(&mut top, Dialog::Qr("c".into()), None);
+        assert!(matches!(&top, Some(Dialog::Qr(link)) if link == "c") && boxes.under.len() == 1);
+        // Closing all of them brings nothing back.
+        boxes.clear(&mut top);
+        assert!(top.is_none() && boxes.under.is_empty());
+        // A box that was taken away by hand left its stack: a new box does not lie over it.
+        boxes.under.push((Dialog::LogOut, None));
+        boxes.put(&mut top, Dialog::Saved, None);
+        assert_eq!(kinds(&top, &boxes), ["other"]);
     }
 }

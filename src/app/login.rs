@@ -20,9 +20,8 @@ use gpui::{
 };
 use qrcode::{Color, EcLevel, QrCode};
 use std::{
-    cell::RefCell,
     hash::{DefaultHasher, Hash, Hasher},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 #[derive(Clone)]
@@ -71,14 +70,14 @@ const COVER: f32 = 208.;
 /// introSlideDuration and introCoverDuration
 const SLIDE: u64 = 200;
 
-/// What the pages for signing in remember from one frame to the next. A
-/// window shows one of them at a time.
+/// What the pages for signing in remember from one frame to the next. It
+/// is forgotten when the account is signed in.
 #[derive(Default)]
-struct Intro {
+pub struct Intro {
     /// Whether the page with the cover was left for the QR code
     started: bool,
-    /// The step that was drawn last, and when
-    shown: Option<(Login, Instant)>,
+    /// The step that was drawn last. A page that is no step leaves none.
+    shown: Option<Login>,
     /// The step before it while it leaves, since when, and whether the way
     /// leads back
     before: Option<(Login, Instant, bool)>,
@@ -87,23 +86,19 @@ struct Intro {
 }
 
 impl Intro {
-    /// Takes note of the page that is drawn now. Returns the step that
+    /// Takes note of the step that is drawn now. Returns the step that
     /// leaves, how much of its time has passed and whether the way leads
-    /// back: Widget::historyMove.
-    fn follow(&mut self, page: &Login, now: Instant) -> Option<(Login, f32, bool)> {
-        // A page that comes back after a while has nothing before it.
-        let lately = |drawn: &Instant| now.duration_since(*drawn) < Duration::from_millis(300);
-        let last = self.shown.take().filter(|(_, drawn)| lately(drawn)).map(|(last, _)| last);
-        if let Some(last) = last
-            && last.step() != page.step()
+    /// back: Widget::historyMove. However long the step before was shown,
+    /// the new one slides into its place.
+    fn follow(&mut self, step: &Login, now: Instant) -> Option<(Login, f32, bool)> {
+        if let Some(last) = self.shown.replace(step.clone())
+            && last.step() != step.step()
         {
-            // Only steps slide, and only into the place of each other.
-            let steps = last.step().zip(page.step());
-            self.before = steps.map(|(from, to)| (last, now, to < from));
+            let back = step.step() < last.step();
+            self.before = Some((last, now, back));
         }
-        // The pages after the QR code are reached through the cover.
-        self.started |= page.step() > Some(1);
-        self.shown = Some((page.clone(), now));
+        // The steps after the QR code are reached through the cover.
+        self.started |= step.step() > Some(1);
         let (before, since, back) = self.before.clone()?;
         let passed = anim::progress(since, SLIDE);
         if passed >= 1. {
@@ -112,10 +107,11 @@ impl Intro {
         }
         Some((before, passed, back))
     }
-}
 
-thread_local! {
-    static INTRO: RefCell<Intro> = RefCell::default();
+    /// A page that is no step is drawn: the next step only appears.
+    fn leave_steps(&mut self) {
+        (self.shown, self.before) = (None, None);
+    }
 }
 
 /// Step::contentTop: where a step begins in a page of this height.
@@ -491,12 +487,8 @@ impl Rustgram {
                 let forgot = way("forgot", t("lng_signin_recover")).on_click(cx.listener(move |this, _, window, cx| {
                     match email.clone() {
                         Some(email) => this.forgot_password(true, email, window, cx),
-                        // MakeInformBox with lng_signin_no_email_forgot
-                        None => {
-                            let words = "К паролю не привязана почта. Если вы его забыли, сбросить его \
-                                         можно только в официальном приложении.";
-                            this.ask(Dialog::Notice(words.into()), window, cx);
-                        }
+                        // MakeInformBox of PasswordCheckWidget::toRecover
+                        None => this.ask(Dialog::Notice(t("lng_signin_no_email_forgot").into()), window, cx),
                     }
                 }));
                 // introPasswordTop, introPasswordHintTop, the link under the field of a code
@@ -514,22 +506,44 @@ impl Rustgram {
         }
     }
 
-    /// Widget::backRequested: a step back, and from the first one to the
-    /// other account or to the cover.
+    /// Whether the cover is shown in the place of the QR code: the way in
+    /// begins with it, unless another account is behind it.
+    fn intro_covered(&self) -> bool {
+        matches!(self.login, Some(Login::Qr(_))) && !self.intro.started && !self.has_neighbours()
+    }
+
+    /// The account is signed in: nothing of the pages on the way is kept.
+    pub fn intro_forget(&mut self) {
+        self.intro = Intro::default();
+    }
+
+    /// Widget::backRequested, which Esc asks for too: a step back, and from
+    /// the first one to the other account or to the cover. Nothing moves
+    /// while a step slides.
     pub fn intro_back(&mut self, cx: &mut Context<Self>) {
+        if self.intro.before.is_some() {
+            return;
+        }
         match &self.login {
             Some(Login::Qr(_)) if self.has_neighbours() => cx.emit(Ask::Leave),
-            Some(Login::Qr(_)) => INTRO.with_borrow_mut(|intro| intro.started = false),
+            Some(Login::Qr(_)) => self.intro.started = false,
             Some(Login::Entry(_) | Login::Password { .. }) => self.enter_by_qr(cx),
             _ => {}
         }
         cx.notify();
     }
 
-    /// The main button of a step: introNextButton.
-    pub fn intro_next(&mut self, cx: &mut Context<Self>) {
+    /// Step::submit of the step that is shown: its main button, and Enter
+    /// and the space bar while no field has the keys.
+    pub fn intro_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.intro.before.is_some() {
+            return;
+        }
+        let covered = self.intro_covered();
         match &self.login {
-            Some(Login::Qr(_)) => INTRO.with_borrow_mut(|intro| intro.started = true),
+            // StartWidget::submit and QrWidget::submit
+            Some(Login::Qr(_)) if covered => self.intro.started = true,
+            Some(Login::Qr(_)) => self.enter_by_phone(window, cx),
             Some(Login::Entry(_)) => self.submit_entry(cx),
             Some(Login::Password { .. }) if self.client().is_some() => self.submit_password(cx),
             // In the example every password but the code of the example is wrong.
@@ -548,11 +562,11 @@ impl Rustgram {
 
     /// A page of the way in: its step in the middle, the cover of the first
     /// one above, and around them the buttons that stay while steps change.
-    fn intro_page(&self, page: Login, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn intro_page(&mut self, page: Login, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let scale = window.scale_factor();
         let area = window.viewport_size();
         let (width, height) = (area.width.as_f32(), area.height.as_f32() - TITLE);
-        let leaving = INTRO.with_borrow_mut(|intro| intro.follow(&page, Instant::now()));
+        let leaving = self.intro.follow(&page, Instant::now());
         if leaving.is_some() {
             window.request_animation_frame();
         }
@@ -605,14 +619,11 @@ impl Rustgram {
         };
         // introNextButton at introNextTop. A step without it lets it sink by
         // introNextSlide while it fades: Widget::setupNextButton.
-        let words = INTRO.with_borrow_mut(|intro| {
-            intro.next = label.unwrap_or(intro.next);
-            intro.next
-        });
-        let next = active_button("intro-next", words).w(px(300.));
+        self.intro.next = label.unwrap_or(self.intro.next);
+        let next = active_button("intro-next", self.intro.next).w(px(300.));
         let next = match label {
             Some(_) => key_stop(next, "activeButtonBgOver")
-                .on_click(cx.listener(|this, _, _, cx| this.intro_next(cx)))
+                .on_click(cx.listener(|this, _, window, cx| this.intro_next(window, cx)))
                 .into_any_element(),
             None => next.into_any_element(),
         };
@@ -659,7 +670,7 @@ impl Rustgram {
             .children(proxy)
     }
 
-    pub fn render_login(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    pub fn render_login(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         // A new step has a new field, and nothing else could be typed in.
         if self.root_focus.is_focused(window) {
             match &self.login {
@@ -669,16 +680,15 @@ impl Rustgram {
                 _ => {}
             }
         }
-        // The way in begins with the cover, unless another account is behind it.
-        let started = INTRO.with_borrow(|intro| intro.started) || self.has_neighbours();
         let step = match &self.login {
-            Some(Login::Qr(_)) if !started => Some(Login::Start),
+            Some(Login::Qr(_)) if self.intro_covered() => Some(Login::Start),
             Some(login) => login.step().map(|_| login.clone()),
             None => None,
         };
         if let Some(step) = step {
             return self.intro_page(step, window, cx);
         }
+        self.intro.leave_steps();
         let page = div()
             .flex_1()
             .min_h_0()
@@ -749,24 +759,26 @@ mod tests {
     #[test]
     fn steps_slide_into_the_place_of_each_other() {
         let start = Instant::now();
-        let later = |ms| start + Duration::from_millis(ms);
+        let later = |seconds| start + std::time::Duration::from_secs(seconds);
         let mut intro = Intro::default();
-        // The first page has nothing before it, and neither has a page that
-        // is no step.
-        assert!(intro.follow(&Login::Start, start).is_none());
-        assert!(intro.follow(&Login::Connecting, later(16)).is_none());
-        assert!(intro.follow(&Login::Qr("a".into()), later(32)).is_none() && !intro.started);
-        // A step takes the place of a step: forward, and then back.
-        let leaving = intro.follow(&Login::Start, later(48));
-        assert!(matches!(leaving, Some((Login::Qr(_), _, true))));
+        // The first step has nothing before it.
+        assert!(intro.follow(&Login::Start, start).is_none() && !intro.started);
+        // The next one slides into its place, however long the first was
+        // looked at: the answer of Telegram takes its time.
+        let leaving = intro.follow(&Login::Qr("a".into()), later(6));
+        assert!(matches!(leaving, Some((Login::Start, _, false))) && !intro.started);
+        // And back, after the slide is over.
         intro.before = None;
-        let leaving = intro.follow(&Login::Qr("b".into()), later(64));
-        assert!(matches!(leaving, Some((Login::Start, _, false))));
+        let leaving = intro.follow(&Login::Start, later(60));
+        assert!(matches!(leaving, Some((Login::Qr(_), _, true))));
         // A new code is the same step.
         intro.before = None;
-        assert!(intro.follow(&Login::Qr("c".into()), later(80)).is_none());
-        // A page that is drawn again after a while only appears.
-        assert!(intro.follow(&Login::Start, later(5000)).is_none());
+        intro.follow(&Login::Qr("b".into()), later(61));
+        intro.before = None;
+        assert!(intro.follow(&Login::Qr("c".into()), later(62)).is_none());
+        // After a page that is no step, a step only appears.
+        intro.leave_steps();
+        assert!(intro.follow(&Login::Start, later(63)).is_none());
         // introHeight in the middle, not higher than introStepTopMin, and
         // lower by up to introContentTopAdd under the cover of a low window.
         assert_eq!((content_top(744., false), content_top(480., false)), (169., 76.));
