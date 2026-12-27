@@ -8,7 +8,7 @@ use crate::{
     ui::{Menu, Rustgram},
 };
 use crate::telegram::written::Written;
-use gpui::{Context};
+use gpui::{Context, Focusable};
 use tdlib_rs::{
     enums::{
         AvailableReactions, ReactionType, MessageProperties, MessageContent, MessageReplyTo, MessageSender, Messages,
@@ -394,9 +394,14 @@ impl Rustgram {
             };
             let Some(text) = editable(&full.content).filter(|_| rights.can_be_edited) else { return };
             let _ = this.update_in(cx, |this, window, cx| {
-                // The user may have written something or gone away meanwhile.
+                // The user may have written something, chosen a message to
+                // answer or gone away meanwhile: to another chat or thread,
+                // or to another field.
                 let empty = this.composer.read(cx).text().is_empty();
-                if this.selected == Some(chat) && empty && this.editing.is_none() {
+                let here = this.selected == Some(chat)
+                    && this.thread.as_ref().map(|thread| thread.root) == root
+                    && this.composer.focus_handle(cx).is_focused(window);
+                if here && empty && this.editing.is_none() && this.reply_to.is_none() {
                     this.start_edit(message, &Written::read(&text), window, cx);
                 }
             });
