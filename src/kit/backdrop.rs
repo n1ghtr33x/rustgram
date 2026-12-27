@@ -648,7 +648,9 @@ fn read_pattern(bytes: &[u8]) -> Result<Pattern> {
         fits(bytes)?;
         let picture = image::load_from_memory(bytes)?;
         let clear = picture.color().has_alpha();
-        let picture = picture.thumbnail(LONGEST, LONGEST).into_rgba8();
+        // Only what is larger is made smaller: `thumbnail` would enlarge the small ones.
+        let large = picture.width() > LONGEST || picture.height() > LONGEST;
+        let picture = if large { picture.thumbnail(LONGEST, LONGEST) } else { picture }.into_rgba8();
         return Ok(Pattern::Lines(GrayImage::from_fn(picture.width(), picture.height(), |x, y| {
             let [r, g, b, a] = picture.get_pixel(x, y).0;
             Luma([if clear { a } else { 255 - ((r as u16 + g as u16 + b as u16) / 3) as u8 }])
@@ -1257,6 +1259,8 @@ mod tests {
         let mut small = Vec::new();
         RgbImage::new(40, 30).write_to(&mut Cursor::new(&mut small), image::ImageFormat::Png).unwrap();
         assert!(fits(&small).is_ok());
+        // A small picture of a pattern stays as small as it is.
+        assert!(matches!(read_pattern(&small).unwrap(), Pattern::Lines(lines) if lines.dimensions() == (40, 30)));
         // No side is more than forty times the other.
         assert_eq!(middle(GrayImage::new(2, 400)).dimensions(), (2, 80));
         assert_eq!(middle(RgbImage::new(500, 3)).dimensions(), (120, 3));
