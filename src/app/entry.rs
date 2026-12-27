@@ -296,7 +296,7 @@ impl Rustgram {
         let want = entry.want;
         let phone = phone_number(&text);
         let problem = match want {
-            Want::Phone if phone.is_none() => "Введите номер целиком, вместе с кодом страны",
+            Want::Phone if phone.is_none() => t("lng_bad_phone"),
             Want::Email if !text.contains('@') => "Введите адрес почты",
             _ if text.is_empty() => "Введите код",
             _ => "",

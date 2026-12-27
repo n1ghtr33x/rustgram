@@ -188,7 +188,8 @@ fn named(name: &'static str, words: &str) -> (&'static str, u64) {
 fn trouble(text: &str, top: f32, centered: bool, fades: bool) -> AnyElement {
     let words = SharedString::from(text.to_string());
     let label = match centered {
-        true => across(top).child(div().max_w(px(300.)).text_center().child(words)),
+        // Step::updateLabelsPosition: a centred one is as wide as the step.
+        true => across(top).child(div().text_center().child(words)),
         false => div().absolute().left(px(44.)).top(px(top)).w(px(300.)).child(words),
     };
     let label = label.line_height(px(20.)).text_color(c("introDescriptionFg"));
