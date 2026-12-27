@@ -32,6 +32,8 @@ pub const UNIVERSAL_DURATION: u64 = 120;
 pub const SLIDE_WRAP_DURATION: u64 = 150;
 /// fadeWrapDuration: what only fades in and out
 pub const FADE_WRAP_DURATION: u64 = 200;
+/// boxDuration: a box and the shade under it
+pub const BOX_DURATION: u64 = 200;
 /// slideDuration: one section in the place of another
 #[allow(dead_code)]
 pub const SLIDE_DURATION: u64 = 240;
@@ -348,13 +350,18 @@ impl<T: Clone> Ghost<T> {
     /// Takes note of what is there now. When it has just gone, returns it and
     /// how much of it is still seen.
     pub fn step(&mut self, current: Option<&T>, now: Instant) -> Option<(T, f32)> {
+        self.step_for(current, now, QUICK)
+    }
+
+    /// The same for a thing that takes `ms` to leave.
+    pub fn step_for(&mut self, current: Option<&T>, now: Instant, ms: u64) -> Option<(T, f32)> {
         if let Some(current) = current {
             *self = Self { last: Some(current.clone()), since: None };
             return None;
         }
         let last = self.last.as_ref()?;
         let since = *self.since.get_or_insert(now);
-        let gone = part(now.duration_since(since), QUICK);
+        let gone = part(now.duration_since(since), ms);
         if gone >= 1. {
             *self = Self::default();
             return None;

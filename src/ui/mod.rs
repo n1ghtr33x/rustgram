@@ -165,7 +165,6 @@ struct Ghosts {
     settings: anim::Ghost<crate::settings::window::Settings>,
     viewer: anim::Ghost<Viewer>,
     story: anim::Ghost<Watching>,
-    dialog: anim::Ghost<Dialog>,
     panel: anim::Ghost<()>,
 }
 
@@ -422,6 +421,7 @@ pub struct Rustgram {
     pub chat_menu: Option<(i64, Point<Pixels>)>,
     pub folder_menu: Option<(i32, Point<Pixels>)>,
     pub dialog: Option<Dialog>,
+    pub boxes: crate::kit::boxes::Boxes,
     pub dialog_focus: FocusHandle,
     /// Has the focus when there is no composer, so that keys still work
     pub root_focus: FocusHandle,
@@ -653,6 +653,7 @@ impl Rustgram {
             chat_menu: None,
             folder_menu: None,
             dialog: None,
+            boxes: Default::default(),
             dialog_focus: cx.focus_handle(),
             root_focus: cx.focus_handle(),
             editing: None,

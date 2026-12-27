@@ -216,12 +216,7 @@ impl Render for Rustgram {
         let story = draw!(self.story, story, {
             self.render_story(window, cx).map(|story| anim::cover("story-in", story))
         });
-        let dialog = draw!(self.dialog, dialog, self.render_dialog(scale, cx).map(|dialog| {
-            let dialog = dialog.children(anim::shield());
-            anim::show("dialog-in", anim::QUICK, dialog, |el, t| {
-                el.opacity(t).pt(px(30. * (1. - t)))
-            })
-        }));
+        let dialog = self.render_boxes(scale, now, window, cx);
         // toast.cpp: in the middle of the window, where it only fades in and
         // out. It times itself and stays behind unseen.
         let notice = self.notice.as_ref().map(|(text, number)| {

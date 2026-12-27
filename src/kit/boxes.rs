@@ -2,6 +2,7 @@
 
 use crate::{
     app::keys::{Keys, typing},
+    kit::anim,
     messages::batch,
     kit::emoji,
     chats::folders::Page,
@@ -15,9 +16,10 @@ use crate::{
     ui::{Rustgram, key_stop, step_focus},
 };
 use gpui::{
-    Context, Div, Entity, Focusable, FontWeight, KeyDownEvent, MouseButton, Stateful, Window, div,
+    AnyElement, Context, Div, Entity, Focusable, FontWeight, KeyDownEvent, MouseButton, Stateful, Window, div,
     prelude::*, px,
 };
+use std::time::Instant;
 
 #[derive(Clone)]
 pub enum Dialog {
@@ -194,6 +196,14 @@ pub enum Dialog {
     CancelEdit,
 }
 
+/// What the window keeps about its boxes beside the open one, which is
+/// `Rustgram::dialog`: LayerStackWidget.
+#[derive(Default)]
+pub struct Boxes {
+    /// The box that is fading away
+    gone: anim::Ghost<Dialog>,
+}
+
 /// defaultBoxButton, and attentionBoxButton for what cannot be taken back:
 /// as wide as its text and 30, 34 high, the radius of buttonRadius.
 fn button(id: &'static str, label: &'static str, color: &str) -> Stateful<Div> {
@@ -216,7 +226,7 @@ fn button(id: &'static str, label: &'static str, color: &str) -> Stateful<Div> {
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(c(color))
         .hover(|s| s.bg(c(bg)).text_color(c(over)))
-        .child(crate::kit::anim::ripple_of("ripple", crate::kit::anim::Shape::Rounded(4.), ripple))
+        .child(anim::ripple_of("ripple", anim::Shape::Rounded(4.), ripple))
         .child(label);
     key_stop(button, bg)
 }
@@ -230,14 +240,13 @@ fn label(text: &str) -> Div {
 /// 1 lower. A press on the square spreads a ripple in a circle that is 8
 /// wider on every side.
 pub fn checkbox(id: &'static str, label: String, checked: bool, scale: f32) -> Stateful<Div> {
-    use crate::kit::anim::{Shape, ripple_of};
     // rippleBg and rippleBgActive
     let wave = if checked { "lightButtonBgOver" } else { "windowBgOver" };
     let square = div()
         .relative()
         .flex_none()
         .size(px(22.))
-        .child(div().absolute().left(px(-8.)).top(px(-8.)).size(px(38.)).child(ripple_of("ripple", Shape::Circle(19.), wave)))
+        .child(div().absolute().left(px(-8.)).top(px(-8.)).size(px(38.)).child(anim::ripple_of("ripple", anim::Shape::Circle(19.), wave)))
         .child(crate::kit::toggles::check(checked, scale));
     // boxMediumSkip under the text of the box
     let row = div().id(id).mt(px(20.)).rounded(px(4.)).flex().items_start().gap(px(12.)).cursor_pointer();
@@ -611,7 +620,28 @@ impl Rustgram {
         }
     }
 
-    pub fn render_dialog(&self, scale: f32, cx: &mut Context<Self>) -> Option<Div> {
+    /// The open box, or the one that has just been closed and fades away.
+    pub fn render_boxes(
+        &mut self,
+        scale: f32,
+        now: Instant,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let last = self.boxes.gone.step_for(self.dialog.as_ref(), now, anim::BOX_DURATION);
+        let seen = last.as_ref().map(|(_, seen)| *seen);
+        if let Some((last, _)) = last {
+            window.request_animation_frame();
+            self.dialog = Some(last);
+        }
+        let drawn = anim::with_seen(seen, || self.render_dialog(scale, cx));
+        if seen.is_some() {
+            self.dialog = None;
+        }
+        drawn
+    }
+
+    fn render_dialog(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let dialog = self.dialog.as_ref()?;
         let name = |id: i64| match (self.people.get(&id), self.chat(id)) {
             (_, Some(chat)) => chat.title.clone(),
@@ -1137,81 +1167,84 @@ impl Rustgram {
         let cancel = if action.is_empty() { "Закрыть" } else { "Отмена" };
         // boxWideWidth, and nothing around what it shows
         let wallpaper = matches!(dialog, Dialog::Wallpaper(_));
-        Some(
-            div()
-                .track_focus(&self.dialog_focus)
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                    // Paying takes a click on the button. A button that the
-                    // keys have come to is pressed by Enter itself.
-                    let paying = matches!(this.dialog, Some(Dialog::Pay(_)));
-                    let own = this.dialog_focus.is_focused(window);
-                    if event.keystroke.key == "enter" && !paying && own {
-                        cx.stop_propagation();
-                        this.confirm(window, cx);
-                        // Held on, Enter would send what is in the field
-                        // that gets the focus next.
-                        Keys::spend(cx);
-                    }
-                }))
-                .absolute()
-                .inset_0()
-                .occlude()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(c("layerBg"))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, window, cx| this.close_dialog(window, cx)),
-                )
-                .child(
-                    div()
-                        // boxWidth
-                        .w(px(match dialog {
-                            Dialog::Stats(_) => crate::groups::stats::WIDTH,
-                            Dialog::Wallpaper(_) => 364.,
-                            _ => 320.,
-                        }))
-                        .rounded(px(8.)) // boxRadius
-                        .bg(c("boxBg"))
-                        .shadow(crate::kit::shadow::layer())
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        // The gallery is as high as boxMaxListHeight where the window has the room.
-                        .when(wallpaper, |el| el.max_h_full().flex().flex_col())
-                        .child(
-                            div()
-                                .flex_none()
-                                .h(px(48.)) // boxTitleHeight
-                                .pl(px(24.))
-                                .pt(px(13.))
-                                .text_size(px(16.))
-                                .line_height(px(22.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(c("boxTitleFg"))
-                                .child(title),
+        let frame = div()
+            // boxWidth
+            .w(px(match dialog {
+                Dialog::Stats(_) => crate::groups::stats::WIDTH,
+                Dialog::Wallpaper(_) => 364.,
+                _ => 320.,
+            }))
+            .rounded(px(8.)) // boxRadius
+            .bg(c("boxBg"))
+            .shadow(crate::kit::shadow::layer())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            // The gallery is as high as boxMaxListHeight where the window has the room.
+            .when(wallpaper, |el| el.max_h_full().flex().flex_col())
+            .child(
+                div()
+                    .flex_none()
+                    .h(px(48.)) // boxTitleHeight
+                    .pl(px(24.))
+                    .pt(px(13.))
+                    .text_size(px(16.))
+                    .line_height(px(22.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(c("boxTitleFg"))
+                    .child(title),
+            )
+            // boxPadding under a title: nothing above, 8 below
+            .child(if wallpaper { body } else { div().px(px(24.)).pb(px(8.)).child(body) })
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .justify_end()
+                    // buttonPadding of defaultBox: 6 between the buttons, 10 around them
+                    .gap(px(6.))
+                    .p(px(10.))
+                    .child(
+                        button("box-cancel", cancel, "lightButtonFg")
+                            .on_click(cx.listener(|this, _, window, cx| this.close_dialog(window, cx))),
+                    )
+                    .when(!action.is_empty(), |el| {
+                        el.child(
+                            button("box-ok", action, color)
+                                .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
                         )
-                        // boxPadding under a title: nothing above, 8 below
-                        .child(if wallpaper { body } else { div().px(px(24.)).pb(px(8.)).child(body) })
-                        .child(
-                            div()
-                                .flex_none()
-                                .flex()
-                                .justify_end()
-                                // buttonPadding of defaultBox: 6 between the buttons, 10 around them
-                                .gap(px(6.))
-                                .p(px(10.))
-                                .child(button("box-cancel", cancel, "lightButtonFg").on_click(
-                                    cx.listener(|this, _, window, cx| {
-                                        this.close_dialog(window, cx)
-                                    }),
-                                ))
-                                .when(!action.is_empty(), |el| {
-                                    el.child(button("box-ok", action, color).on_click(
-                                        cx.listener(|this, _, window, cx| this.confirm(window, cx)),
-                                    ))
-                                }),
-                        ),
-                ),
-        )
+                    }),
+            );
+        // LayerStackWidget shows a box by its picture, which only becomes
+        // solid in its place, linearly in boxDuration, and goes the same way.
+        let frame = anim::show_as("box-in", anim::BOX_DURATION, anim::linear, frame, |el, t| el.opacity(t));
+        let shade = div()
+            .track_focus(&self.dialog_focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                // Paying takes a click on the button. A button that the
+                // keys have come to is pressed by Enter itself.
+                let paying = matches!(this.dialog, Some(Dialog::Pay(_)));
+                let own = this.dialog_focus.is_focused(window);
+                if event.keystroke.key == "enter" && !paying && own {
+                    cx.stop_propagation();
+                    this.confirm(window, cx);
+                    // Held on, Enter would send what is in the field
+                    // that gets the focus next.
+                    Keys::spend(cx);
+                }
+            }))
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.close_dialog(window, cx)))
+            .child(frame)
+            .children(anim::shield());
+        // BackgroundWidget::checkWasShown: the shade comes along easeOutCirc
+        // and goes linearly, as the box does.
+        let shade = anim::show_as("box-shade", anim::BOX_DURATION, anim::ease_out_circ, shade, |el, t| {
+            el.bg(c("layerBg").opacity(t))
+        });
+        Some(shade.into_any_element())
     }
 }
