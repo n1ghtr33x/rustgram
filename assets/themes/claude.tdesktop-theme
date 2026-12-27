@@ -244,3 +244,11 @@ msgOutShadow: #00000000;
 msgSelectOverlay: #d977574c;
 // The ripple of the round buttons in the corner of a chat
 historyToDownBgRipple: #55544f;
+// Chosen messages
+msgOutBgSelected: #d9775766;
+msgInShadowSelected: #00000000;
+msgOutShadowSelected: #00000000;
+historyLinkInFgSelected: #f0b8a4;
+historyLinkOutFgSelected: #f0b8a4;
+msgInMonoFgSelected: #dfc07a;
+msgOutMonoFgSelected: #dfc07a;

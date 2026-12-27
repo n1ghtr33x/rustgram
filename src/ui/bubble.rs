@@ -14,15 +14,33 @@ use crate::{
     kit::theme::{c, peer_name},
 };
 use gpui::{
-    AnyElement, App, Div, Focusable, FontWeight, Hsla, MouseButton, Stateful, TextRun, WeakEntity, Window, div, px,
+    AnyElement, App, Bounds, Div, Focusable, FontWeight, Hsla, MouseButton, Pixels, Stateful, TextRun, WeakEntity,
+    Window, canvas, div, px,
 };
-use std::ops::Range;
+use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc};
 
 /// What a row is told beside its `RowContext`, which `ui/mod.rs` owns.
 #[derive(Default)]
 pub struct RowMore {
     /// The quoted part of the message that is marked
     pub part: Option<(i64, Range<usize>)>,
+    /// How far the choosing of messages has come in, from 0 to 1
+    pub choosing: f32,
+    /// Where the rows write down the places of their bubbles
+    pub bodies: Rc<RefCell<HashMap<i64, Bounds<Pixels>>>>,
+}
+
+/// The colour of a chosen message on that of its bubble. The palettes of
+/// Telegram Desktop have it solid; one that is not lets the bubble through
+/// and not the wallpaper.
+fn over(under: Hsla, top: Hsla) -> Hsla {
+    crate::kit::anim::mix(under, Hsla { a: 1., ..top }, top.a)
+}
+
+/// msgSelectOverlay over the picture of a chosen message, with its corners.
+fn veil([tl, tr, br, bl]: [f32; 4]) -> Div {
+    let veil = div().absolute().inset_0().bg(c("msgSelectOverlay"));
+    veil.rounded_tl(px(tl)).rounded_tr(px(tr)).rounded_br(px(br)).rounded_bl(px(bl))
 }
 
 /// Element::paintCustomHighlight: msgSelectOverlay over the whole width of
@@ -182,7 +200,6 @@ pub fn service_row(message: &Message, context: &RowContext, window: &mut Window)
                     })
                 }),
         ))
-        .children(crate::messages::batch::cover(message.id, context))
         .into_any_element()
 }
 
@@ -217,10 +234,13 @@ pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut
     let width_of = |text: &str, weight| measure(text, 4000., weight, window).0;
     let wide = interact::keyboard_width(message, &width_of).min(room.clamp(182., BUBBLE_MAX));
     let alone = emoji::isolated(&message.text);
+    let chosen = context.chosen.as_ref().is_some_and(|ids| ids.contains(&message.id));
+    // What has no bubble lies under msgSelectOverlay while it is chosen.
+    let veiled = |body: Div, round: f32| body.when(chosen, |el| el.child(veil([round; 4])));
     let (body, body_width, inside) = match &message.media {
         Some(media) if media.kind == MediaKind::Sticker => {
             let size = fit(media.width, media.height, STICKER_MAX, STICKER_MAX);
-            let body = picture(message.id, media, context, size, [0.; 4]);
+            let body = veiled(picture(message.id, media, context, size, [0.; 4]), SMALL);
             // A click shows the set it is from.
             let (view, id) = (context.view.clone(), message.id);
             let whole = media.label.contains("тикер") && context.chosen.is_none();
@@ -235,7 +255,7 @@ pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut
         }
         Some(media) if media.kind == MediaKind::Circle => {
             let side = CIRCLE.min(room);
-            let body = picture(message.id, media, context, (side, side), [side / 2.; 4]);
+            let body = veiled(picture(message.id, media, context, (side, side), [side / 2.; 4]), side / 2.);
             (unwrapped(message, body, side, sent, room, context, window), side, false)
         }
         None if message.card.is_none() && let Some(emoji) = &alone => {
@@ -246,17 +266,31 @@ pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut
                 1 => crate::messages::taps::tappable(message, body, context),
                 _ => body,
             };
+            let body = veiled(body, SMALL);
             (unwrapped(message, body, body_width, sent, room, context, window), body_width, false)
         }
         _ => bubble(message, album, first, last, sent, room, wide, quoted, context, window),
     };
     let accent = c("windowActiveTextFg");
+    let bodies = more.bodies.clone();
+    let id = message.id;
     let content = div()
+        .relative()
         .flex_none()
         .flex()
         .flex_col()
         .map(|el| if out { el.items_end() } else { el.items_start() })
         .child(body)
+        .child(
+            canvas(
+                move |bounds, _, _| {
+                    bodies.borrow_mut().insert(id, bounds);
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
         .when(!inside && !message.reactions.is_empty(), |el| {
             let laid = interact::lay_chips(&message.reactions, room.min(BUBBLE_MAX), &width_of);
             el.child(
@@ -302,9 +336,15 @@ pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut
                 }
             }
         });
+    // While messages are chosen each has its round check mark at the right.
+    let choosing = more.choosing;
+    let check = crate::messages::batch::check(id, chosen, choosing, context.scale);
     if out {
-        // Outgoing bubbles sit at the right in the normal, narrow chat mode.
-        line.justify_end().pr(px(16.)).child(content).children(cover).into_any_element()
+        // Outgoing bubbles sit at the right in the normal, narrow chat mode,
+        // and make room for the mark: AdditionalSpaceForSelectionCheckbox
+        // finds 16 where msgPadding and msgSelectionOffset need 41.
+        let right = 16. + 25. * choosing;
+        line.justify_end().pr(px(right)).child(content).children(cover).child(check).into_any_element()
     } else {
         line.pl(px(16.))
             .when(group, |el| {
@@ -323,6 +363,7 @@ pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut
             })
             .child(content)
             .children(cover)
+            .child(check)
             .into_any_element()
     }
 }
@@ -373,11 +414,21 @@ pub fn bubble(
         radius(out, !last, tail),
         radius(!out, !last, tail),
     ];
+    let chosen = context.chosen.as_ref().is_some_and(|ids| ids.contains(&message.id));
+    // HistoryInner: a click on the time of a message chooses it.
+    let choose = || {
+        let (view, id) = (view.clone(), message.id);
+        move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+            let _ = view.update(cx, |this, cx| this.choose_message(id, false, cx));
+        }
+    };
     let plate = |time: String| {
         time_plate(time, time_width, sent, c("msgDateImgBg"), c("msgDateImgFg"), scale)
             .right(px(4.)) // msgDateImgDelta
             .bottom(px(4.))
             .children(crate::messages::effects::mark(message, context).map(|el| el.left(px(8.)).top(px(4.))))
+            .id(("stamp-plate", message.id as u64))
+            .on_click(choose())
     };
     let photo = message.media.as_ref().map(|media| {
         let limit = if media.kind == MediaKind::Gif { GIF_MAX } else { MEDIA_MAX };
@@ -389,10 +440,11 @@ pub fn bubble(
         (media, w.max(PHOTO_MIN), h.max(PHOTO_MIN))
     });
     let picture = |id, media: &Media, context: &RowContext, size: (f32, f32), radii| {
-        match album {
+        let shown = match album {
             [] => picture(id, media, context, size, radii),
             album => crate::media::album::mosaic(album, size.0, radii, context),
-        }
+        };
+        shown.when(chosen, |el| el.child(veil(radii)))
     };
     if let Some((media, w, h)) = photo
         && message.text.is_empty()
@@ -471,11 +523,18 @@ pub fn bubble(
         text_width = text_width.max(w.max(200.) - 22.); // historyPhotoBubbleMinWidth
     }
 
-    let (bg, fg, date_fg) = if out {
-        let bg = context.bubble.unwrap_or(c("msgOutBg"));
-        (bg, c("historyTextOutFg"), c("msgOutDateFg"))
-    } else {
-        (c("msgInBg"), c("historyTextInFg"), c("msgInDateFg"))
+    // ChatStyle::messageStyle: a chosen message has its own colours.
+    let (bg, fg, date_fg) = match (out, chosen) {
+        (true, false) => (context.bubble.unwrap_or(c("msgOutBg")), c("historyTextOutFg"), c("msgOutDateFg")),
+        (true, true) => {
+            let bg = over(c("msgOutBg"), c("msgOutBgSelected"));
+            (bg, c("historyTextOutFgSelected"), c("msgOutDateFgSelected"))
+        }
+        (false, false) => (c("msgInBg"), c("historyTextInFg"), c("msgInDateFg")),
+        (false, true) => {
+            let bg = over(c("msgInBg"), c("msgInBgSelected"));
+            (bg, c("historyTextInFgSelected"), c("msgInDateFgSelected"))
+        }
     };
     let mut bubble = div()
         .relative()
@@ -491,7 +550,12 @@ pub fn bubble(
     let headless =
         name.is_none() && message.reply.is_none() && origin.is_none() && via.is_none();
     let width = text_width + 22.;
-    let accent = if out { c("msgOutServiceFg") } else { c("windowActiveTextFg") };
+    let accent = c(match (out, chosen) {
+        (true, false) => "msgOutServiceFg",
+        (true, true) => "msgOutServiceFgSelected",
+        (false, false) => "windowActiveTextFg",
+        (false, true) => "msgInServiceFgSelected",
+    });
     let bar = message.comments.map(|count| {
         interact::comments_bar(message, count, accent, context).mx(px(-11.)).mb(px(-8.))
     });
@@ -505,7 +569,7 @@ pub fn bubble(
                 .h(px(LINE))
                 .truncate()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(peer_name(message.sender_id))
+                .text_color(if chosen { accent } else { peer_name(message.sender_id) })
                 .child(emoji::text(&name)),
         );
     }
@@ -572,7 +636,7 @@ pub fn bubble(
                 .when(!captioned, |el| el.child(plate(time.clone()))),
         );
         if !captioned {
-            return (bubble.children(bar).child(shadow(out, radii, false)), width, false);
+            return (bubble.children(bar).child(shadow(out, chosen, radii, false)), width, false);
         }
     }
     if let Some(card) = &message.card {
@@ -587,8 +651,18 @@ pub fn bubble(
     }
     let look = Look {
         text: fg,
-        link: c(if out { "historyLinkOutFg" } else { "historyLinkInFg" }),
-        mono: c(if out { "msgOutMonoFg" } else { "msgInMonoFg" }),
+        link: c(match (out, chosen) {
+            (true, false) => "historyLinkOutFg",
+            (true, true) => "historyLinkOutFgSelected",
+            (false, false) => "historyLinkInFg",
+            (false, true) => "historyLinkInFgSelected",
+        }),
+        mono: c(match (out, chosen) {
+            (true, false) => "msgOutMonoFg",
+            (true, true) => "msgOutMonoFgSelected",
+            (false, false) => "msgInMonoFg",
+            (false, true) => "msgInMonoFgSelected",
+        }),
         bar: accent,
         selection: c("msgInBgSelected"),
     };
@@ -646,7 +720,8 @@ pub fn bubble(
                 .text_color(date_fg)
                 .children(eye(&time, date_fg, scale))
                 .children(crate::messages::effects::mark(message, context))
-                .child(time),
+                .child(time)
+                .on_click(choose()),
         )
     });
     if let Some(tick) = sent.filter(|_| stamped) {
@@ -658,7 +733,7 @@ pub fn bubble(
                 .bottom(px(3. + lift))
                 .size_0()
                 .child(
-                    tick.draw(c("historyOutIconFg"), scale)
+                    tick.draw(c(if chosen { "historyOutIconFgSelected" } else { "historyOutIconFg" }), scale)
                         .absolute()
                         .left(px(-15.))
                         .top(px(-15.)),
@@ -670,7 +745,7 @@ pub fn bubble(
         let tail = icon(tail, bg, scale).absolute().bottom_0();
         bubble = bubble.child(if out { tail.right(px(-TAIL)) } else { tail.left(px(-TAIL)) });
     }
-    (bubble.child(shadow(out, radii, last)), width, true)
+    (bubble.child(shadow(out, chosen, radii, last)), width, true)
 }
 
 /// The width of the picture of a tail
@@ -679,7 +754,7 @@ const TAIL: f32 = 6.;
 /// msgShadow: the line of two pixels under a bubble. PaintBubbleGeneric lays
 /// it from the rounding of one lower corner to that of the other, and under
 /// the tail. `radii` go clockwise from the top left.
-fn shadow(out: bool, radii: [f32; 4], tailed: bool) -> Div {
+fn shadow(out: bool, chosen: bool, radii: [f32; 4], tailed: bool) -> Div {
     let tail = |there: bool| if tailed && there { TAIL } else { 0. };
     div()
         .absolute()
@@ -687,7 +762,12 @@ fn shadow(out: bool, radii: [f32; 4], tailed: bool) -> Div {
         .right(px(radii[2] - tail(out)))
         .bottom(px(-2.))
         .h(px(2.))
-        .bg(c(if out { "msgOutShadow" } else { "msgInShadow" }))
+        .bg(c(match (out, chosen) {
+            (true, false) => "msgOutShadow",
+            (true, true) => "msgOutShadowSelected",
+            (false, false) => "msgInShadow",
+            (false, true) => "msgInShadowSelected",
+        }))
 }
 
 #[cfg(test)]

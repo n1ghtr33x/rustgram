@@ -150,7 +150,19 @@ impl Rustgram {
         let rows = self.rows.clone();
         // The rows that are drawn write their places down anew.
         self.bar.shown.spots.borrow_mut().clear();
-        let more = Rc::new(RowMore { part: self.bar.shown.part.clone() });
+        self.bar.shown.bodies.borrow_mut().clear();
+        let chosen = self.chosen_drawn();
+        // SelectionModeResult::progress: the marks of the messages come and
+        // go in universalDuration.
+        let shown = &self.bar.shown;
+        let mut run = shown.choosing.get().unwrap_or(anim::Run::at(0.));
+        let (choosing, moving) =
+            run.step(f32::from(chosen.is_some()), anim::UNIVERSAL_DURATION, std::time::Instant::now());
+        shown.choosing.set(Some(run));
+        if moving {
+            window.request_animation_frame();
+        }
+        let more = Rc::new(RowMore { part: shown.part.clone(), choosing, bodies: shown.bodies.clone() });
         let row_cx = Rc::new(RowContext {
             chat: id,
             covered: self.viewer.is_some() || self.story.is_some(),
@@ -174,7 +186,7 @@ impl Rustgram {
             bubble: self.own_bubble(id),
             selecting: self.selecting.clone(),
             marked: self.finder.marked(),
-            chosen: Some(&self.chosen.ids).filter(|ids| !ids.is_empty()).cloned().map(Rc::new),
+            chosen,
         });
         // The chat on its way to a message: its rows are measured to put the
         // list where the way has come to.
@@ -213,25 +225,13 @@ impl Rustgram {
                 .child(anim::ripple_of(name, anim::Shape::Circle(19.), "windowBgOver"))
                 .child(icon(name, c("menuIconFg"), scale).absolute().left(px(4.)).top(px(11.)))
         };
-        let bar = match self.chosen_bar(scale, cx) {
-            Some(bar) => Some(bar),
-            None => self.finder_bar(scale, cx),
-        };
-        let top = match bar {
-            Some(bar) => div()
-                .flex_none()
-                .h(px(TOP_BAR))
-                .bg(c("topBarBg"))
-                .border_b_1()
-                .border_color(c("shadowFg"))
-                .child(anim::show("bar-in", anim::QUICK, bar, |el, t| el.opacity(t))),
+        let picking = !self.chosen.ids.is_empty();
+        let chosen_bar = self.chosen_bar(scale, cx);
+        let usual = match self.finder_bar(scale, cx) {
+            Some(bar) => div().size_full().child(anim::show("bar-in", anim::QUICK, bar, |el, t| el.opacity(t))),
             None => div()
-                .flex_none()
-                .h(px(TOP_BAR))
+                .size_full()
                 .flex()
-                .bg(c("topBarBg"))
-                .border_b_1()
-                .border_color(c("shadowFg"))
                 .when(single || inside, |el| {
                     let unread = self
                         .chats
@@ -363,6 +363,27 @@ impl Rustgram {
                         })),
                 ),
         };
+        // TopBarWidget::toggleSelectedControls: the buttons for the chosen
+        // messages come down from above and the bar leaves below them, in
+        // slideWrapDuration along anim::easeOutCirc.
+        let slide = div().absolute().inset_0();
+        let ms = anim::SLIDE_WRAP_DURATION;
+        let slide = anim::follow(("chosen-bar", id as u64), [f32::from(picking)], ms, slide, move |el, [t]| {
+            // The curve begins where the slide begins.
+            let down = if picking { anim::ease_out_circ(t) } else { 1. - anim::ease_out_circ(1. - t) };
+            let layer = |top: f32| div().absolute().left_0().right_0().top(px(top)).h_full();
+            el.child(layer(TOP_BAR * down).child(usual))
+                .children(chosen_bar.filter(|_| down > 0.).map(|bar| layer(TOP_BAR * (down - 1.)).child(bar)))
+        });
+        let top = div()
+            .flex_none()
+            .h(px(TOP_BAR))
+            .relative()
+            .overflow_hidden()
+            .bg(c("topBarBg"))
+            .border_b_1()
+            .border_color(c("shadowFg"))
+            .child(slide);
         base.child(top)
         .children(self.finder_filters(scale, cx))
         .children(self.tag_row(scale, cx))
@@ -414,6 +435,7 @@ impl Rustgram {
                     })
                     .size_full()
                 })
+                .child(self.chosen_sweeper(cx))
                 .child(self.dates_layer(cx)),
                 {
                     let (x, y) = self.glide.from;

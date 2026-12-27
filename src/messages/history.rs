@@ -44,6 +44,12 @@ pub struct Shown {
     /// The messages whose answers were followed: the button that leads down
     /// goes back to them, the last one first
     returns: Vec<i64>,
+    /// Where the bubbles of the messages that are drawn lie
+    pub bodies: Rc<RefCell<HashMap<i64, Bounds<Pixels>>>>,
+    /// How far the choosing of messages has come in
+    pub choosing: Cell<Option<anim::Run>>,
+    /// How many messages the bar of the chosen ones has counted last
+    pub picked: Cell<usize>,
 }
 
 /// A scroll to a message: HistoryWidget::animatedScrollToY.

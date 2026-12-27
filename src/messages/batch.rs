@@ -1,19 +1,25 @@
 //! Several messages chosen at once, to forward, delete or copy them together.
 
 use crate::{
+    kit::anim,
     kit::boxes::Dialog,
     messages::forward::Parcel,
     kit::icons::icon,
     telegram::model::{self, Message, plural},
     kit::theme::c,
-    ui::{Rustgram, RowContext},
+    ui::{Row, Rustgram, RowContext},
 };
-use gpui::{ClickEvent, Context, FontWeight, Stateful, Window, div, prelude::*, px};
-use std::collections::BTreeSet;
+use gpui::{
+    AnyElement, Bounds, Canvas, ClickEvent, Context, FontWeight, HitboxBehavior, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Stateful, Window, canvas, div, prelude::*, px,
+};
+use std::{collections::BTreeSet, ops::RangeInclusive, rc::Rc};
 use tdlib_rs::{enums::MessageProperties, functions};
 
 /// Telegram forwards no more than this at once.
 const MOST: usize = 100;
+/// QApplication::startDragDistance
+const DRAG: f32 = 10.;
 
 #[derive(Clone, Default)]
 pub struct Chosen {
@@ -21,6 +27,49 @@ pub struct Chosen {
     pub ids: BTreeSet<i64>,
     /// Where a click with Shift begins
     last: i64,
+    /// The message over whose row the left button went down, and where
+    press: Option<(i64, Point<Pixels>)>,
+    /// What a drag over the chat is about to take or, with `false`, to give
+    /// back: the first and the last message
+    swept: Option<(i64, i64, bool)>,
+    /// A drag has just ended, so the click that follows it counts for nothing
+    dragged: bool,
+}
+
+/// A row that a drag over the chat touches: its number, the upper and lower
+/// edge of its bubble, and how high the pointer is there.
+type Touched = (usize, (f32, f32), f32);
+
+/// The rows that a drag over the chat takes: HistoryInner::mouseActionUpdate
+/// while its mouse action is Selecting. `from` is where the button went down
+/// and `to` is where the pointer is. `began_inside` tells whether the button
+/// went down in the bubble, `still_inside` whether the pointer has not left it.
+fn swept_rows(from: Touched, to: Touched, began_inside: bool, still_inside: bool) -> Option<RangeInclusive<usize>> {
+    let ((mut first, bubble, pressed), (mut last, reached, pointer)) = (from, to);
+    let same = first == last;
+    // In its own bubble the pointer selects text, and beside it a drag
+    // begins only after startDragDistance.
+    if same && if began_inside { still_inside } else { (pointer - pressed).abs() < DRAG } {
+        return None;
+    }
+    let down = first < last || same && pressed < pointer;
+    let step = |row: usize, on: bool| if on { row + 1 } else { row - 1 };
+    // A drag that begins under its bubble on the way down, or over it on the
+    // way up, leaves that message out.
+    if !began_inside && if down { pressed >= bubble.1 } else { pressed < bubble.0 } {
+        if same {
+            return None;
+        }
+        first = step(first, down);
+    }
+    // So does one that has not reached the bubble of the last message.
+    if !same && if down { pointer < reached.0 } else { pointer >= reached.1 } {
+        if first == last {
+            return None;
+        }
+        last = step(last, !down);
+    }
+    Some(first.min(last)..=first.max(last))
 }
 
 /// What may be done with one message.
@@ -69,15 +118,29 @@ impl Chosen {
 }
 
 impl Rustgram {
-    pub fn choose_message(&mut self, id: i64, shift: bool, cx: &mut Context<Self>) {
-        let Some(chat) = self.selected.and_then(|id| self.chat(id)) else { return };
+    /// The messages of the open chat that can be chosen, in its order:
+    /// HistoryItem::canBeSelected leaves out what only tells of an event.
+    fn chosen_known(&self) -> Vec<i64> {
+        let Some(chat) = self.selected.and_then(|id| self.chat(id)) else { return Vec::new() };
         let thread = self.thread.as_ref().map(|thread| thread.root);
-        let known: Vec<i64> = chat
-            .messages
+        chat.messages
             .iter()
             .filter(|message| thread.is_none_or(|thread| message.thread == thread))
+            .filter(|message| message.service.is_none())
             .map(|message| message.id)
-            .collect();
+            .collect()
+    }
+
+    pub fn choose_message(&mut self, id: i64, shift: bool, cx: &mut Context<Self>) {
+        // The drag that has just ended has chosen already.
+        if std::mem::take(&mut self.chosen.dragged) {
+            return;
+        }
+        let Some(chat) = self.selected.and_then(|id| self.chat(id)) else { return };
+        let known = self.chosen_known();
+        if !known.contains(&id) {
+            return;
+        }
         let mut chosen = self.chosen.clone();
         chosen.press(id, shift, &known);
         // Pictures shown as one are chosen as one.
@@ -96,6 +159,139 @@ impl Rustgram {
         self.selecting.borrow_mut().clear();
         self.chosen = chosen;
         cx.notify();
+    }
+
+    /// The messages that are drawn as chosen: those that are, with what a
+    /// drag over the chat is about to change.
+    pub fn chosen_drawn(&self) -> Option<Rc<BTreeSet<i64>>> {
+        let mut ids = self.chosen.ids.clone();
+        if let Some((first, last, taking)) = self.chosen.swept {
+            for id in self.chosen_known().into_iter().filter(|id| (first..=last).contains(id)) {
+                if taking {
+                    ids.insert(id);
+                } else {
+                    ids.remove(&id);
+                }
+            }
+        }
+        (!ids.is_empty()).then(|| Rc::new(ids))
+    }
+
+    /// The row that a point of the window is over, or the nearest one that
+    /// is drawn, with the edges of its bubble: a row that has none is one.
+    fn chosen_touched(&self, at: Point<Pixels>) -> Option<(Touched, bool)> {
+        let shown = &self.bar.shown;
+        let spots = shown.spots.borrow();
+        let reaches = |(_, spot): &(&usize, &Bounds<Pixels>)| spot.bottom() > at.y;
+        let (row, spot) = spots.iter().find(reaches).or(spots.iter().next_back())?;
+        let bubble = match self.rows.get(*row) {
+            Some(Row::Message { message, .. }) => shown.bodies.borrow().get(&message.id).copied(),
+            _ => None,
+        };
+        let bubble = bubble.unwrap_or(*spot);
+        let edges = (bubble.top().as_f32(), bubble.bottom().as_f32());
+        Some(((*row, edges, at.y.as_f32()), bubble.contains(&at)))
+    }
+
+    /// The left button went down over the rows of the chat.
+    fn chosen_press(&mut self, at: Point<Pixels>) {
+        self.chosen.dragged = false;
+        self.chosen.press = self.chosen_touched(at).and_then(|((row, ..), _)| match self.rows.get(row) {
+            Some(Row::Message { message, .. }) => Some((message.id, at)),
+            _ => None,
+        });
+    }
+
+    /// The pointer moves with the button down: from one message to another
+    /// it takes the messages on its way, or gives them back when the first
+    /// of them was chosen.
+    fn chosen_drag(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some((pressed, began)) = self.chosen.press else { return };
+        let from = self.rows.iter().position(|row| matches!(row, Row::Message { message, .. } if message.id == pressed));
+        let touched = from.zip(self.chosen_touched(began)).zip(self.chosen_touched(at));
+        let swept = touched.and_then(|((from, ((_, bubble, _), began_inside)), (to, still_inside))| {
+            let from = (from, bubble, began.y.as_f32());
+            let rows = swept_rows(from, to, began_inside, still_inside && to.0 == from.0)?;
+            let ids = self.rows[rows].iter().flat_map(|row| match row {
+                Row::Message { message, album, .. } if message.service.is_none() => {
+                    album.iter().map(|part| part.id).chain([message.id]).collect()
+                }
+                _ => Vec::new(),
+            });
+            let ids: BTreeSet<i64> = ids.collect();
+            let first = if from.0 <= to.0 { ids.first() } else { ids.last() };
+            Some((*ids.first()?, *ids.last()?, !self.chosen.ids.contains(first?)))
+        });
+        if swept == self.chosen.swept {
+            return;
+        }
+        if swept.is_some() {
+            // It is messages that are chosen now, not their text.
+            self.selecting.borrow_mut().clear();
+        }
+        self.chosen.swept = swept;
+        cx.notify();
+    }
+
+    /// The button is up again: what the drag has taken is chosen.
+    fn chosen_release(&mut self, cx: &mut Context<Self>) {
+        self.chosen.press = None;
+        if self.chosen.swept.is_none() {
+            return;
+        }
+        let taken = self.chosen_drawn();
+        self.chosen.swept = None;
+        match taken {
+            Some(ids) if ids.len() > MOST => {
+                self.notify_user(format!("За раз можно выбрать до {MOST} сообщений"), cx);
+            }
+            ids => self.chosen.ids = ids.map(|ids| (*ids).clone()).unwrap_or_default(),
+        }
+        self.chosen.dragged = true;
+        cx.notify();
+    }
+
+    /// Listens to the mouse over the rows of the open chat for drags that
+    /// choose messages. It lies over the rows and under everything else.
+    pub fn chosen_sweeper(&self, cx: &mut Context<Self>) -> Canvas<gpui::Hitbox> {
+        let view = cx.weak_entity();
+        let busy = self.panel.open;
+        canvas(
+            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |_, hitbox, window, _| {
+                window.on_mouse_event({
+                    let view = view.clone();
+                    move |event: &MouseDownEvent, phase, window, cx| {
+                        // What covers the chat keeps its clicks to itself.
+                        let here = event.button == MouseButton::Left && hitbox.is_hovered(window) && !busy;
+                        if phase.capture() && here {
+                            let _ = view.update(cx, |this, _| this.chosen_press(event.position));
+                        }
+                    }
+                });
+                window.on_mouse_event({
+                    let view = view.clone();
+                    move |event: &MouseMoveEvent, phase, _, cx| {
+                        if !phase.bubble() {
+                            return;
+                        }
+                        let held = event.pressed_button == Some(MouseButton::Left);
+                        let _ = view.update(cx, |this, cx| match held {
+                            true => this.chosen_drag(event.position, cx),
+                            // The button came up somewhere else.
+                            false => this.chosen_release(cx),
+                        });
+                    }
+                });
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                    if phase.capture() && event.button == MouseButton::Left {
+                        let _ = view.update(cx, |this, cx| this.chosen_release(cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
     }
 
     /// Those of the chosen messages that still exist.
@@ -181,12 +377,18 @@ impl Rustgram {
         self.copy_text(text, cx);
     }
 
-    /// Takes the place of the top bar while messages are chosen.
+    /// Takes the place of the top bar while messages are chosen, and for the
+    /// moment in which it leaves: it shows the last number then.
     pub fn chosen_bar(&self, scale: f32, cx: &mut Context<Self>) -> Option<gpui::Div> {
-        if self.chosen.ids.is_empty() {
+        let picked = &self.bar.shown.picked;
+        let count = match self.chosen_messages().len() {
+            0 => picked.get(),
+            count => count,
+        };
+        picked.set(count);
+        if count == 0 {
             return None;
         }
-        let count = self.chosen_messages().len();
         let button = |id: &'static str, label: &'static str| {
             div()
                 .id(id)
@@ -247,9 +449,8 @@ impl Rustgram {
 
 /// Lies over a message while the user chooses, so that a click anywhere counts.
 pub fn cover(id: i64, row: &RowContext) -> Option<Stateful<gpui::Div>> {
-    let chosen = row.chosen.as_ref()?.contains(&id);
+    row.chosen.as_ref()?;
     let view = row.view.clone();
-    let color = c("windowBgActive");
     Some(
         div()
             .id(("choose", id as u64))
@@ -257,14 +458,66 @@ pub fn cover(id: i64, row: &RowContext) -> Option<Stateful<gpui::Div>> {
             .inset_0()
             .block_mouse_except_scroll()
             .cursor_pointer()
-            .when(chosen, |el| el.bg(color.opacity(0.22)))
-            .when(!chosen, |el| el.hover(|s| s.bg(color.opacity(0.06))))
             .on_click(move |event: &ClickEvent, _, cx| {
                 cx.stop_propagation();
                 let shift = event.modifiers().shift;
                 let _ = view.update(cx, |this, cx| this.choose_message(id, shift, cx));
             }),
     )
+}
+
+/// msgSelectionCheck: the round check mark at the right of a message while
+/// messages are chosen. `choosing` tells how far the choosing has come in:
+/// Message::draw moves the mark in from the edge and lets it appear with it.
+/// The mark itself is drawn as RoundCheckbox draws its frames, in 160 ms: a
+/// ring that fills towards its middle in the first three quarters of that
+/// time, while the check comes out from the left. It is there, unseen, with
+/// every message, so that the first one that is chosen fills its mark too.
+pub fn check(id: i64, on: bool, choosing: f32, scale: f32) -> AnyElement {
+    // The circle of 20 lies 5 above the bubble, which is 2 above the row;
+    // its outline of 2 goes 1 beyond it.
+    let place = div()
+        .absolute()
+        .right(px(15. * choosing - 3.))
+        .bottom(px(6.))
+        .size(px(22.))
+        .opacity(choosing);
+    let duration = 160;
+    anim::follow(("check", id as u64), [f32::from(on)], duration, place, move |el, [t]| {
+        let disc = |side: f32, hole: f32, color| {
+            let ring = div().absolute().left(px(11. - side / 2.)).top(px(11. - side / 2.)).size(px(side));
+            let ring = ring.rounded_full();
+            match hole > 0. {
+                true => ring.border(px(((side - hole) / 2.).max(0.))).border_color(color),
+                false => ring.bg(color),
+            }
+        };
+        if choosing <= 0. {
+            return el;
+        }
+        let border = c("windowBg");
+        // What every message has: the outline around msgServiceBg.
+        let el = el.child(disc(22., 18., border).bg(crate::kit::backdrop::service_bg()));
+        if t <= 0. {
+            return el;
+        }
+        // bgDuration 0.75 and fgDuration 1
+        let round = (t / 0.75).min(1.);
+        let hole = 20. * (1. - round);
+        let outer = 22. * (round + (1. - round) * 0.9);
+        // ponytail: the hole in the middle hides the check only up to its
+        // own left edge; a mask of the frame would be exact for 30 ms.
+        let seen = if round < 1. { (10. * round).min(20. * t) } else { 20. * t };
+        el.child(disc(outer, hole, border))
+            .children((hole < 18.).then(|| disc(18., hole, c("boxTextFgGood"))))
+            .child(
+                // defaultPeerListCheckIcon stands at (3, 6) of the circle.
+                div().absolute().left(px(4.)).top(px(7.)).h(px(10.)).w(px((seen - 3.).clamp(0., 14.))).overflow_hidden().child(
+                    icon("default_checkbox_check", c("overviewCheckFgActive"), scale),
+                ),
+            )
+    })
+    .into_any_element()
 }
 
 /// How a question names so many messages.
@@ -278,6 +531,27 @@ pub fn messages(count: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drag_takes_the_messages_on_its_way() {
+        // Rows of 60 with bubbles from 6 to 58 of each.
+        let row = |ix: usize, y: f32| (ix, (ix as f32 * 60. + 6., ix as f32 * 60. + 58.), y);
+        // In its own bubble the pointer selects text.
+        assert_eq!(swept_rows(row(2, 130.), row(2, 150.), true, true), None);
+        // Out of the bubble, beside it: the message itself.
+        assert_eq!(swept_rows(row(2, 130.), row(2, 150.), true, false), Some(2..=2));
+        // Down over two more messages, and up over one.
+        assert_eq!(swept_rows(row(2, 130.), row(4, 270.), true, false), Some(2..=4));
+        assert_eq!(swept_rows(row(2, 130.), row(1, 100.), true, false), Some(1..=2));
+        // Beside a bubble a drag needs some way before it begins.
+        assert_eq!(swept_rows(row(2, 130.), row(2, 135.), false, false), None);
+        assert_eq!(swept_rows(row(2, 130.), row(2, 150.), false, false), Some(2..=2));
+        // From under a bubble down, the message above stays out; so does
+        // the last one while the pointer is still over its bubble.
+        assert_eq!(swept_rows(row(2, 179.), row(4, 270.), false, false), Some(3..=4));
+        assert_eq!(swept_rows(row(2, 130.), row(4, 243.), true, false), Some(2..=3));
+        assert_eq!(swept_rows(row(2, 179.), row(3, 183.), false, false), None);
+    }
 
     #[test]
     fn shift_takes_everything_between() {
