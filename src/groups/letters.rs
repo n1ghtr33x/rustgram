@@ -197,7 +197,7 @@ impl Rustgram {
                     )
                 })
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.close_dialog(window, cx);
+                    this.close_boxes(window, cx);
                     this.enter_talk(chat, id, window, cx);
                 }))
         };

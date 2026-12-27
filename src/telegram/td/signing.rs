@@ -89,7 +89,8 @@ impl Rustgram {
             AuthorizationState::LoggingOut => {
                 self.by_phone = false;
                 self.leaving_session = true;
-                (self.settings, self.dialog, self.call) = (None, None, None);
+                (self.settings, self.call) = (None, None);
+                self.drop_boxes();
                 self.login = Some(Login::Connecting);
             }
             AuthorizationState::Closed if self.leaving_session => cx.emit(Ask::Gone),

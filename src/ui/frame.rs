@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::{
-    app::accounts::Ask,
     kit::anim,
     app::keys::{Key, Keys, typed, typing},
     app::login::Login,
@@ -216,12 +215,7 @@ impl Render for Rustgram {
         let story = draw!(self.story, story, {
             self.render_story(window, cx).map(|story| anim::cover("story-in", story))
         });
-        let dialog = draw!(self.dialog, dialog, self.render_dialog(scale, cx).map(|dialog| {
-            let dialog = dialog.children(anim::shield());
-            anim::show("dialog-in", anim::QUICK, dialog, |el, t| {
-                el.opacity(t).pt(px(30. * (1. - t)))
-            })
-        }));
+        let dialog = self.render_boxes(scale, now, window, cx);
         // toast.cpp: in the middle of the window, where it only fades in and
         // out. It times itself and stays behind unseen.
         let notice = self.notice.as_ref().map(|(text, number)| {
@@ -403,12 +397,8 @@ impl Rustgram {
         } else if !self.photos.is_empty() {
             self.cancel_photos(window, cx);
         } else if self.login.is_some() {
-            // intro_widget.cpp: a step back.
-            match &self.login {
-                Some(Login::Entry(_)) => self.enter_by_qr(cx),
-                Some(Login::Qr(_)) if self.has_neighbours() => cx.emit(Ask::Leave),
-                _ => {}
-            }
+            // intro_widget.cpp: a step back, from every step.
+            self.intro_back(cx);
         } else if self.recordings.current.is_some() {
             self.cancel_recording(cx);
         } else if self.menu.is_none()
@@ -541,8 +531,8 @@ impl Rustgram {
             // intro_widget.cpp: Enter and the space bar go on to the next step.
             "enter" | "space" if self.root_focus.is_focused(window) => {
                 match &self.login {
-                    Some(Login::Entry(_)) => self.submit_entry(cx),
-                    Some(Login::Password { .. }) => self.submit_password(cx),
+                    // The main button of the step, of the cover too.
+                    Some(Login::Qr(_) | Login::Entry(_) | Login::Password { .. }) => self.intro_next(window, cx),
                     Some(Login::NeedConfig(_)) => self.connect(cx),
                     _ => return false,
                 }

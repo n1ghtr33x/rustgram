@@ -22,3 +22,8 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_chat_theme_failed" = "Could not change the theme";
 "own_chat_wallpaper_stays" = "Could not remove the wallpaper";
 "own_chat_theme_about" = "The theme is seen by both of you, the wallpaper only by you.";
+"own_intro_about" = "An unofficial Telegram client for Windows.\nIt's fast and secure.";
+"own_intro_code_title" = "Enter the code";
+"own_intro_email_code_title" = "Code from the email";
+"own_intro_code_again" = "Send the code again";
+"own_intro_wait" = "Please wait...";

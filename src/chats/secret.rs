@@ -121,7 +121,7 @@ impl Rustgram {
         ask: Ask,
         cx: &mut Context<Self>,
     ) -> (&'static str, Div, &'static str, &'static str) {
-        let note = |text: String| div().child(crate::kit::emoji::text(&text));
+        let note = |text: String| crate::kit::boxes::label(&text);
         match ask {
             Ask::Start { user } => {
                 let text = format!(
