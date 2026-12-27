@@ -15,10 +15,11 @@ use crate::{
     kit::theme::c,
 };
 use gpui::{
-    ClipboardItem, Context, Div, ExternalPaths, Focusable, Hsla, KeyDownEvent, KeyUpEvent,
-    Keystroke, ModifiersChangedEvent, MouseButton, Render, Window, WindowControlArea, div, px,
+    Animation, AnimationExt, ClipboardItem, Context, Div, ExternalPaths, Focusable, Hsla, KeyDownEvent,
+    KeyUpEvent, Keystroke, ModifiersChangedEvent, MouseButton, Render, Window, WindowControlArea,
+    deferred, div, px,
 };
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 impl Render for Rustgram {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -36,7 +37,9 @@ impl Render for Rustgram {
         if !single {
             let state = u8::from(self.layout.collapsed);
             let moving;
-            (left, moving) = self.column.step(left_end, state, !self.layout.is_dragging(), now);
+            // mainwidget.cpp: universalDuration along easeOutCirc
+            let (ms, curve) = (anim::UNIVERSAL_DURATION, anim::ease_out_circ);
+            (left, moving) = self.column.step_as(left_end, state, !self.layout.is_dragging(), now, ms, curve);
             main += left_end - left;
             if moving {
                 window.request_animation_frame();
@@ -220,20 +223,39 @@ impl Render for Rustgram {
                 el.opacity(t).pt(px(30. * (1. - t)))
             })
         }));
-        let notice = draw!(self.notice, notice, self.notice.as_ref().map(|(text, number)| {
-            let toast = div()
-                .max_w(px(420.))
-                .px(px(16.))
-                .py(px(10.))
-                .rounded(px(8.))
-                .bg(c("toastBg"))
-                .text_color(c("toastFg"))
-                .child(text.clone());
-            let line = div().absolute().left_0().right_0().flex().justify_center().child(toast);
-            anim::show(("notice-in", *number as u64), anim::USUAL, line, |el, t| {
-                el.opacity(t).bottom(px(64. - 16. * (1. - t)))
+        // toast.cpp: in the middle of the window, where it only fades in and
+        // out. It times itself, so what a ghost keeps of it is not drawn.
+        let notice = draw!(self.notice, notice, {
+            self.notice.as_ref().filter(|_| anim::shield().is_none()).map(|(text, number)| {
+                // defaultMultilineToast
+                let toast = div()
+                    .min_w(px(160.))
+                    .max_w(px(360.))
+                    .px(px(19.))
+                    .pt(px(13.))
+                    .pb(px(12.))
+                    .rounded(px(8.))
+                    .bg(c("toastBg"))
+                    .text_color(c("toastFg"))
+                    .child(text.clone());
+                let line = div().absolute().inset_0().top(px(TITLE)).flex().items_center().justify_center();
+                // durationFadeIn, the rest of kDefaultDuration, durationFadeOut
+                let steps = vec![
+                    Animation::new(anim::span(200)),
+                    Animation::new(Duration::from_millis(1300)).with_steps(1),
+                    Animation::new(anim::span(1000)),
+                ];
+                let shown = line.child(toast).with_animations(("notice-in", *number), steps, |el, step, t| {
+                    el.opacity(match step {
+                        0 => t,
+                        1 => 1.,
+                        _ => 1. - t,
+                    })
+                });
+                // Above the menus and the date that floats over the messages
+                deferred(shown).with_priority(3)
             })
-        }));
+        });
         let frame = div()
             .track_focus(&self.root_focus)
             .size_full()
