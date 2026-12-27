@@ -190,8 +190,17 @@ fn demo_looks() -> Vec<Look> {
 
 thread_local! {
     /// The chat that was drawn last, its newest message, how many of its
-    /// messages are the user's and how often its wallpaper has turned
+    /// messages are the user's and how often the wallpaper has turned
     static SENT: Cell<(i64, i64, usize, u32)> = const { Cell::new((0, 0, 0, 0)) };
+}
+
+/// How often the wallpaper has turned, given what was seen of the chat
+/// before: once more for a new message of the user at its end. A message that
+/// has arrived at Telegram only changes its number, and older ones that are
+/// loaded leave the newest as it is. Another chat goes on where this one was,
+/// as the one ChatTheme of Telegram Desktop does.
+fn turned((chat, last, count, turn): (i64, i64, usize, u32), id: i64, newest: i64, sent: bool, own: usize) -> u32 {
+    turn + (chat == id && sent && newest != last && own > count) as u32
 }
 
 impl Rustgram {
@@ -257,15 +266,9 @@ impl Rustgram {
     /// A new message of the user turns a free gradient a step further.
     fn wall_turn(&self, id: i64) -> u32 {
         let messages = self.chat(id).map_or(&[][..], |chat| &chat.messages);
-        let newest = messages.last().map_or(0, |message| message.id);
+        let (newest, sent) = messages.last().map_or((0, false), |message| (message.id, message.out));
         let own = messages.iter().filter(|message| message.out).count();
-        let (chat, last, count, turn) = SENT.get();
-        let turn = match chat == id {
-            // A message that has arrived at Telegram only changes its number.
-            true if newest != last && own > count => turn + 1,
-            true => turn,
-            false => 0,
-        };
+        let turn = turned(SENT.get(), id, newest, sent, own);
         SENT.set((id, newest, own, turn));
         turn
     }
@@ -471,6 +474,19 @@ mod tests {
         let dims = |dark| wall.paper(&files, dark, false).unwrap().dim;
         assert_eq!((dims(true), dims(false)), (30, 0));
         assert_eq!(Wall { ready: [None, None], ..wall }.paper(&files, true, false), None);
+    }
+
+    #[test]
+    fn a_sent_message_turns_the_wallpaper() {
+        let seen = (7, 100, 3, 2);
+        // A new message of the user, and the same once Telegram has given it its number
+        assert_eq!(turned(seen, 7, 101, true, 4), 3);
+        assert_eq!(turned((7, 101, 4, 3), 7, 5000, true, 4), 3);
+        // Somebody else's message, older messages that were loaded, a deleted one, another chat
+        assert_eq!(turned(seen, 7, 101, false, 3), 2);
+        assert_eq!(turned(seen, 7, 100, true, 9), 2);
+        assert_eq!(turned(seen, 7, 99, true, 2), 2);
+        assert_eq!(turned(seen, 8, 101, true, 4), 2);
     }
 
     #[test]

@@ -186,7 +186,7 @@
 | Редактор тем: палитра, поиск ключей, импорт и экспорт | settings/sections/settings_chat.cpp:1182; window/themes/window_theme_editor.cpp:755 | — | нет | Весь редактор и окно создания темы (window/themes/window_theme_editor_box.cpp:716) | L | редкое |
 | Публикация темы: название, ссылка, фон | window/themes/window_theme_editor_box.cpp:840 | — | нет | Сохранение темы в облако и ссылка t.me/addtheme | L | редкое |
 | Ссылки на темы t.me/addtheme | core/local_url_handlers.cpp:1886 | — | нет | Такая ссылка попадает в «пока не поддерживаются» (telegram/deep.rs:100) | M | редкое |
-| Темы отдельных чатов | ui/chat/choose_theme_controller.cpp:245 | chats/wall.rs:301; chats/wall.rs:336 | есть | – | – | вид |
+| Темы отдельных чатов | ui/chat/choose_theme_controller.cpp:245 | chats/wall.rs:304; chats/wall.rs:339 | есть | – | – | вид |
 | Фон чатов из галереи Telegram | settings/sections/settings_chat.cpp:830; boxes/background_box.cpp:162 | settings/window/wallpapers.rs:160; settings/window/wallpapers.rs:468 | есть | – | – | вид |
 | Свой фон из файла | settings/sections/settings_chat.cpp:838; boxes/background_box.cpp:175 | settings/window/wallpapers.rs:223; settings/window/wallpapers.rs:317 | есть | – | – | вид |
 | Предпросмотр фона: размытие, затемнение, образцы сообщений | boxes/background_preview_box.cpp:344; boxes/background_preview_box.cpp:546 | settings/window/wallpapers.rs:561; settings/window/wallpapers.rs:673 | частично | Нет кнопки, которая показывает окно в другом виде, светлом или тёмном (background_preview_box.cpp:502-507), выбора «для меня и собеседника» у обоев чата (740-812; ставятся только для себя) и круга загрузки (913); «Поделиться» относится к ссылкам t.me/bg | S | вид |
