@@ -182,6 +182,11 @@ pub fn find_link(text: &str) -> Option<String> {
 }
 
 fn top_button(id: &'static str, name: &'static str, scale: f32) -> Stateful<Div> {
+    top_button_of(id, name, c("boxTitleCloseFg"), scale)
+}
+
+/// Over a chosen colour of a profile the icon has the colour of the words there.
+fn top_button_of(id: &'static str, name: &'static str, fg: gpui::Hsla, scale: f32) -> Stateful<Div> {
     div()
         .id(id)
         .flex_none()
@@ -191,7 +196,7 @@ fn top_button(id: &'static str, name: &'static str, scale: f32) -> Stateful<Div>
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .child(icon(name, c("boxTitleCloseFg"), scale))
+        .child(icon(name, fg, scale))
 }
 
 impl Rustgram {
@@ -492,14 +497,14 @@ impl Rustgram {
                     )),
             )
             .child(if alone {
-                top_button("profile-back", "info_back", scale)
+                top_button_of("profile-back", "info_back", if tinted { fg } else { c("boxTitleCloseFg") }, scale)
                     .absolute()
                     .left_0()
                     .top_0()
                     .h(px(54.))
                     .on_click(close)
             } else {
-                top_button("profile-close", "info_close", scale)
+                top_button_of("profile-close", "info_close", if tinted { fg } else { c("boxTitleCloseFg") }, scale)
                     .absolute()
                     .right_0()
                     .top_0()

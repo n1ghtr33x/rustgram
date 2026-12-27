@@ -159,6 +159,8 @@ pub enum Dialog {
     /// Windows decides whether it is night, and the user wants another theme
     /// (or, with none, the other time of day): the main button ends that.
     AutoNight(Option<crate::kit::theme::Theme>),
+    /// The wallpapers of Telegram, and one that is tried on before it is taken
+    Wallpaper(crate::settings::window::Wallpapers),
     Terms { id: String, text: String },
     /// Signing out of a site, or of all with zero
     LeaveSite { id: i64, name: String },
@@ -361,6 +363,10 @@ impl Rustgram {
     }
 
     pub fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The gallery of wallpapers is behind the one that is tried on.
+        if self.wallpapers_back() {
+            return cx.notify();
+        }
         self.dialog = None;
         cx.global_mut::<Keys>().picker = Default::default();
         self.cancel_pending();
@@ -467,6 +473,10 @@ impl Rustgram {
                 self.put_code(window, cx);
                 return;
             }
+            Some(Dialog::Wallpaper(_)) => {
+                self.wallpaper_apply(window, cx);
+                return;
+            }
             _ => {}
         }
         let Some(dialog) = self.dialog.take() else { return };
@@ -520,6 +530,7 @@ impl Rustgram {
             }
             Dialog::Stickers(set) => self.keep_set(set, cx),
             Dialog::AutoNight(theme) => self.theme_auto_off(theme, cx),
+            Dialog::Wallpaper(_) => {}
             Dialog::Rate(rating) => self.send_rating(rating, cx),
             Dialog::Album { id, story, field } => {
                 let name = field.read(cx).text().trim().to_string();
@@ -1012,6 +1023,7 @@ impl Rustgram {
                 let words = text(t("lng_settings_auto_night_warning").into());
                 ("Telegram", words, t("lng_settings_auto_night_disable"), "lightButtonFg")
             }
+            Dialog::Wallpaper(papers) => self.wallpapers_box(papers, scale, cx),
             Dialog::Terms { text: words, .. } => {
                 let body = div()
                     .id("terms")
@@ -1097,6 +1109,8 @@ impl Rustgram {
             }
         };
         let cancel = if action.is_empty() { "Закрыть" } else { "Отмена" };
+        // boxWideWidth, and nothing around what it shows
+        let wallpaper = matches!(dialog, Dialog::Wallpaper(_));
         Some(
             div()
                 .track_focus(&self.dialog_focus)
@@ -1127,13 +1141,20 @@ impl Rustgram {
                 .child(
                     div()
                         // boxWidth
-                        .w(px(if matches!(dialog, Dialog::Stats(_)) { crate::groups::stats::WIDTH } else { 320. }))
+                        .w(px(match dialog {
+                            Dialog::Stats(_) => crate::groups::stats::WIDTH,
+                            Dialog::Wallpaper(_) => 364.,
+                            _ => 320.,
+                        }))
                         .rounded(px(8.)) // boxRadius
                         .bg(c("boxBg"))
                         .shadow(crate::kit::shadow::layer())
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        // The gallery is as high as boxMaxListHeight where the window has the room.
+                        .when(wallpaper, |el| el.max_h_full().flex().flex_col())
                         .child(
                             div()
+                                .flex_none()
                                 .h(px(48.)) // boxTitleHeight
                                 .pl(px(24.))
                                 .pt(px(13.))
@@ -1143,9 +1164,10 @@ impl Rustgram {
                                 .text_color(c("boxTitleFg"))
                                 .child(title),
                         )
-                        .child(div().px(px(24.)).pt(px(4.)).child(body))
+                        .child(if wallpaper { body } else { div().px(px(24.)).pt(px(4.)).child(body) })
                         .child(
                             div()
+                                .flex_none()
                                 .flex()
                                 .justify_end()
                                 .gap(px(8.))

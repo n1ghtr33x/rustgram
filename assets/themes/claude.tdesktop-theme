@@ -234,3 +234,6 @@ msgBotKbRippleBg: #faf9f50b;
 tooltipBg: #141413;
 tooltipFg: #c2c0b6;
 tooltipBorderFg: #3a3a37;
+// The gallery of wallpapers and the slider that dims one
+overviewCheckBorder: windowBg;
+mediaPlayerInactiveFg: #4a4a46;

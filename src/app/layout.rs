@@ -68,8 +68,11 @@ pub struct Layout {
     pub noise_stays: bool,
     /// Whoever sees the screen also hears the computer.
     pub share_sound: bool,
-    /// What is behind the messages, if not a plain colour
-    pub backdrop: Option<crate::kit::backdrop::Backdrop>,
+    /// What is behind the messages by day and by night, if not what the theme has
+    pub backdrop: [Option<crate::kit::backdrop::Paper>; 2],
+    /// A picture there is repeated by day, and not repeated by night
+    pub tile_day: bool,
+    pub no_tile_night: bool,
     /// Emoji that were used last, the newest first
     pub recent: Vec<String>,
     /// The passcode as `lock.rs` writes it down
@@ -112,10 +115,20 @@ impl Layout {
     pub fn load() -> Self {
         let text = fs::read_to_string(Self::path()).unwrap_or_default();
         let mut layout = Self { kept: true, ..Self::parse(&text) };
+        // Copies of wallpapers that the settings no longer name. A file that
+        // could not be read names none, and then none is removed.
+        if !text.trim().is_empty() {
+            crate::kit::backdrop::tidy(&layout.folder(), &layout.backdrop);
+        }
         layout.themes.follow_system();
         layout.share_microphone();
         layout.apply();
         layout
+    }
+
+    /// ChatBackground::tile: whether a picture behind the messages is repeated
+    pub fn backdrop_tiled(&self) -> bool {
+        if self.themes.dark { !self.no_tile_night } else { self.tile_day }
     }
 
     pub fn text_size(&self) -> u32 {
@@ -131,8 +144,10 @@ impl Layout {
     }
 
     /// The settings that are only written down when they are on
-    fn flags(&mut self) -> [(&'static str, &mut bool); 15] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 17] {
         [
+            ("wallpaper_tile", &mut self.tile_day),
+            ("wallpaper_night_tile_off", &mut self.no_tile_night),
             ("auto_night", &mut self.themes.auto),
             ("archive_folded", &mut self.archive_folded),
             ("notification_sound_off", &mut self.no_sound),
@@ -183,8 +198,15 @@ impl Layout {
                 ("camera", id) if !id.is_empty() => layout.camera = Some(id.into()),
                 ("passcode", value) if !value.is_empty() => layout.lock = Some(value.into()),
                 ("passcode_after", value) => layout.lock_after = value.parse().ok(),
+                // Before there was one for the day and one for the night
                 ("chat_background", value) => {
-                    layout.backdrop = crate::kit::backdrop::Backdrop::parse(value);
+                    layout.backdrop = [false, true].map(|night| crate::kit::backdrop::Paper::old(value, night));
+                }
+                ("wallpaper_day", value) => {
+                    layout.backdrop[0] = crate::kit::backdrop::Paper::parse(value);
+                }
+                ("wallpaper_night", value) => {
+                    layout.backdrop[1] = crate::kit::backdrop::Paper::parse(value);
                 }
                 ("recent_emoji", value) => {
                     layout.recent = value.split_whitespace().map(String::from).collect();
@@ -263,8 +285,11 @@ impl Layout {
         let lock = self.lock.as_ref().map(|lock| format!("passcode = {lock}\n")).unwrap_or_default();
         let after = self.lock_after.map(|n| format!("passcode_after = {n}\n")).unwrap_or_default();
         let collapsed = self.collapsed;
-        let back = self.backdrop.as_ref();
-        let back = back.map(|back| format!("chat_background = {}\n", back.text())).unwrap_or_default();
+        let back = |name, back: &Option<crate::kit::backdrop::Paper>| {
+            back.as_ref().map(|back| format!("{name} = {}\n", back.text())).unwrap_or_default()
+        };
+        let [day, night] = &self.backdrop;
+        let back = back("wallpaper_day", day) + &back("wallpaper_night", night);
         format!("{width}chats_collapsed = {collapsed}\n{window}{quiet}{language}{devices}{size}{theme}{back}{recent}{lock}{after}{flags}")
     }
 
@@ -526,9 +551,14 @@ mod tests {
         let mut layout = Layout::default();
         layout.flags().into_iter().for_each(|(_, on)| *on = true);
         assert_eq!(Layout::parse(&layout.text()), layout);
-        let backdrop = crate::kit::backdrop::Backdrop::parse("3");
-        let layout = Layout { backdrop, ..Layout::default() };
+        let night = crate::kit::backdrop::Paper::parse("colors:17212b,0e1621 angle:45");
+        let layout = Layout { backdrop: [Some(crate::kit::backdrop::Paper::usual()), night], ..Layout::default() };
         assert_eq!(Layout::parse(&layout.text()), layout);
+        // The one background of older versions was for the day and for the night.
+        let old = Layout::parse("chat_background = background-17.jpg").backdrop;
+        assert!(old[0].is_some() && old[0] == old[1]);
+        let [day, night] = Layout::parse("chat_background = 2").backdrop;
+        assert!(day.is_some() && night.is_some() && day != night);
         assert_eq!(Layout::parse("text_size = 900"), Layout::default());
         assert_eq!(Layout::parse("window = 1 2 3"), Layout::default());
         // Minimized

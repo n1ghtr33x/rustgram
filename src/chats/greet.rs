@@ -153,7 +153,7 @@ impl Rustgram {
                     .px(px(18.))
                     .py(px(14.))
                     .rounded(px(14.))
-                    .bg(c("msgServiceBg"))
+                    .bg(crate::kit::backdrop::service_at("chat"))
                     .text_color(c("msgServiceFg"))
                     .flex()
                     .flex_col()

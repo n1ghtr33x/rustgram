@@ -23,9 +23,11 @@ mod rows;
 mod shortcuts;
 mod storage;
 mod themes;
+mod wallpapers;
 
 pub use account_page::*;
 pub use rows::*;
+pub use wallpapers::Wallpapers;
 
 const WIDTH: f32 = 392.;
 /// Muted for good, as Telegram writes it

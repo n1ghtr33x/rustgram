@@ -227,7 +227,7 @@ impl Rustgram {
     }
 
     pub fn chats_page(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let backdrop = self.backdrop_row(cx);
+        let backdrop = self.backdrop_rows(cx);
         let (tiles, auto_night) = (self.theme_tiles(cx), self.theme_auto_row(cx));
         let layout = &self.layout;
         let size = layout.text_size();
@@ -303,13 +303,15 @@ impl Rustgram {
                 }))
                 .into_any_element()
         };
-        vec![
+        let mut body = vec![
             head(t("lng_settings_themes")).into_any_element(),
             tiles.into_any_element(),
             auto_night.into_any_element(),
             gap().into_any_element(),
-            head("Фон чатов").into_any_element(),
-            backdrop.into_any_element(),
+            head(t("lng_settings_section_background")).into_any_element(),
+        ];
+        body.extend(backdrop);
+        body.extend([
             gap().into_any_element(),
             head("Размер текста сообщений").into_any_element(),
             sizes.into_any_element(),
@@ -332,7 +334,8 @@ impl Rustgram {
                     this.change_layout(|layout| layout.still = !layout.still, cx)
                 }))
                 .into_any_element(),
-        ]
+        ]);
+        body
     }
 
     pub fn set_text_size(&mut self, size: u32, cx: &mut Context<Self>) {

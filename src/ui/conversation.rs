@@ -33,8 +33,9 @@ impl Rustgram {
             .border_l_1()
             .border_color(c("shadowFg"));
         let Some(chat) = self.selected.and_then(|id| self.chat(id)) else {
-            return base.items_center().justify_center().child(
-                service("Выберите, кому хотели бы написать"),
+            // The wallpaper of all chats is behind it, as in a chat.
+            return base.items_center().justify_center().children(self.wall_layer(0, &self.layout)).child(
+                service("Выберите, кому хотели бы написать").bg(crate::kit::backdrop::service_at("chat")),
             );
         };
         let (id, kind, muted) = (chat.id, chat.kind, chat.muted);

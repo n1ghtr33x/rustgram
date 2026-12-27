@@ -140,12 +140,18 @@ impl Rustgram {
             },
             cx,
         );
+        // The night mode alone leaves the wallpapers of the day and of the night as they are.
+        if let Some(theme) = theme {
+            self.wallpaper_of_theme(theme.is_dark(), cx);
+        }
     }
 
-    /// A tile: the theme takes its place in the day or in the night.
+    /// A tile: the theme takes its place in the day or in the night, and with
+    /// it comes its own wallpaper for that time, as ApplyDefaultWithPath does it.
     fn theme_choose(&mut self, theme: Theme, window: &mut Window, cx: &mut Context<Self>) {
         if theme.is_dark() == self.layout.themes.dark || self.theme_may_turn(Some(theme), window, cx) {
             self.theme_change(|themes| themes.choose(theme), cx);
+            self.wallpaper_of_theme(theme.is_dark(), cx);
         }
     }
 
