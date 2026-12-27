@@ -293,7 +293,7 @@ impl Rustgram {
                     })
                     .hover(|s| s.bg(c("botKbDownBg")))
                     .relative()
-                    .child(crate::kit::anim::ripple("ripple", None))
+                    .child(crate::kit::anim::ripple_of("ripple", crate::kit::anim::Shape::Rounded(6.), "botKbDownBg"))
                     .text_color(c("botKbColor"))
                     .child(div().min_w_0().truncate().child(emoji::text(&button.text)))
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -550,7 +550,7 @@ pub fn inline_keyboard(message: &Message, width: f32, context: &RowContext) -> D
                 .active(|s| s.opacity(0.6))
                 .border_1()
                 .border_color(if waiting { c("windowBgActive") } else { gpui::black().opacity(0.) })
-                .child(crate::kit::anim::ripple("ripple", None))
+                .child(crate::kit::anim::ripple_of("ripple", crate::kit::anim::Shape::Rounded(8.), "msgBotKbRippleBg"))
                 .child(
                     div()
                         .min_w_0()
@@ -664,6 +664,7 @@ pub fn chips(
                 None => div().w(px(18.)).child(symbol).into_any_element(),
             })
             .child(short_count(reaction.count))
+            .when(reaction.count >= 1000, |el| crate::kit::tooltip::tip(el, reaction.count.to_string()))
             .relative()
             .children(sparks)
             .on_click(move |_, _, cx| {

@@ -1033,7 +1033,11 @@ impl Rustgram {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(icon(name, c("historyFileInIconFg"), scale)),
+                    .child(icon(name, c("historyFileInIconFg"), scale))
+                    .children(transfer.map(|(done, total)| {
+                        let share = *done as f32 / (*total).max(1) as f32;
+                        crate::kit::radial::radial("radial", share, c("historyFileInRadialFg")).absolute().inset(px(3.))
+                    })),
             )
             .child(
                 line()

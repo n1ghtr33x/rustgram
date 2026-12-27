@@ -12,6 +12,7 @@ use gpui::{
 };
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     f32::consts::{PI, TAU},
     rc::Rc,
     sync::{
@@ -705,6 +706,79 @@ fn reach(from: (f32, f32), angle: f32, half: (f32, f32), corner: f32) -> f32 {
     let along = apart.0 * way.0 + apart.1 * way.1;
     let inside = along * along - (apart.0 * apart.0 + apart.1 * apart.1 - corner * corner);
     -along + inside.max(0.).sqrt()
+}
+
+/// The line under the tabs of one strip: the tab it is under, and where it is
+struct TabLine {
+    tab: u64,
+    left: Run,
+    width: Run,
+    drawn: Instant,
+}
+
+thread_local! {
+    /// By the names of the strips. A window has one strip of a name.
+    static TAB_LINES: RefCell<HashMap<&'static str, TabLine>> = RefCell::new(HashMap::new());
+}
+
+/// The line under the chosen tab of a strip, as discrete_sliders.cpp moves
+/// it: from the tab that was chosen before it slides over and changes its
+/// width in 150 ms. Every tab holds one where its line belongs, and the
+/// chosen tab draws it.
+pub fn tab_line(strip: &'static str, tab: u64, chosen: bool, color: &'static str) -> Canvas<()> {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            if !chosen {
+                return;
+            }
+            let now = Instant::now();
+            let to = (bounds.left().as_f32(), bounds.size.width.as_f32());
+            let (left, width, moving) = TAB_LINES.with_borrow_mut(|lines| {
+                let line = lines.entry(strip).or_insert_with(|| {
+                    TabLine { tab, left: Run::at(to.0), width: Run::at(to.1), drawn: now }
+                });
+                // Only another tab makes it slide. When its own tab has moved
+                // with the strip, or the strip is back after a while, it is
+                // where its tab is.
+                let lately = now.duration_since(line.drawn) < Duration::from_millis(300);
+                if (line.tab == tab || !lately) && (line.left.to, line.width.to) != to {
+                    (line.left, line.width) = (Run::at(to.0), Run::at(to.1));
+                }
+                (line.tab, line.drawn) = (tab, now);
+                let (left, a) = line.left.step(to.0, SLIDE_WRAP_DURATION, now);
+                let (width, b) = line.width.step(to.1, SLIDE_WRAP_DURATION, now);
+                (left, width, a || b)
+            });
+            let line = Bounds::new(point(px(left), bounds.top()), size(px(width), bounds.size.height));
+            // barRadius
+            let round = Corners { top_left: px(2.), top_right: px(2.), ..Default::default() };
+            window.paint_quad(fill(line, c(color)).corner_radii(round));
+            if moving {
+                window.request_animation_frame();
+            }
+        },
+    )
+}
+
+/// skeleton_glare.cpp: a soft light of the colour behind them runs over the
+/// shapes that stand for what is on its way, a second across after a second
+/// of rest. It belongs into a relative element as its last child.
+pub fn glare(id: impl Into<ElementId>, behind: &'static str) -> AnyElement {
+    // anim::Disabled: no light at all.
+    if STILL.load(Ordering::Relaxed) {
+        return div().into_any_element();
+    }
+    // kMaxGlareOpaque
+    let (middle, edge) = (c(behind).opacity(0.5), c(behind).opacity(0.));
+    let half = |from, to| {
+        div().flex_1().h_full().bg(linear_gradient(90., linear_color_stop(from, 0.), linear_color_stop(to, 1.)))
+    };
+    let light = div().absolute().top_0().bottom_0().w_full().flex().child(half(edge, middle)).child(half(middle, edge));
+    // kWait and kSlide
+    let turn = Animation::new(span(2000)).repeat();
+    let light = light.with_animation(id, turn, |el, t| el.left(gpui::relative((t * 2. - 1.).max(0.) * 2. - 1.)));
+    div().absolute().inset_0().overflow_hidden().child(light).into_any_element()
 }
 
 /// A row of a list that makes room for itself.

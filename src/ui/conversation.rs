@@ -147,7 +147,7 @@ impl Rustgram {
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .child(anim::ripple(name, Some(20.)))
+                .child(anim::ripple_of(name, anim::Shape::Circle(20.), "windowBgOver"))
                 .child(icon(name, c("historyComposeIconFg"), scale))
         };
         let top_button = |name| {
@@ -157,7 +157,7 @@ impl Rustgram {
                 .w(px(40.)) // topBarSearch
                 .h_full()
                 .cursor_pointer()
-                .child(anim::ripple(name, Some(19.)))
+                .child(anim::ripple_of(name, anim::Shape::Circle(19.), "windowBgOver"))
                 .child(icon(name, c("menuIconFg"), scale).absolute().left(px(4.)).top(px(11.)))
         };
         let bar = match self.chosen_bar(scale, cx) {
@@ -586,7 +586,7 @@ impl Rustgram {
                             div()
                                 .id("send")
                                 .relative()
-                                .child(anim::ripple("ripple", Some(20.)))
+                                .child(anim::ripple_of("ripple", anim::Shape::Circle(20.), "windowBgOver"))
                                 .flex_none()
                                 .w(px(44.))
                                 .h(px(46.))

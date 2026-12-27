@@ -542,7 +542,7 @@ impl Rustgram {
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .shadow_md()
+                .shadow(crate::kit::shadow::button())
                 .bg(c("historyToDownBg"))
                 .hover(|s| s.bg(c("historyToDownBgOver")))
                 .child(icon("history_down_arrow", c("historyToDownFg"), scale))

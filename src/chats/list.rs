@@ -191,7 +191,7 @@ impl Rustgram {
             .cursor_pointer()
             // The chat below it is not clicked.
             .occlude()
-            .shadow_md()
+            .shadow(crate::kit::shadow::button())
             .bg(c("historyToDownBg"))
             .hover(|s| s.bg(c("historyToDownBgOver")))
             .child(icon("history_up_arrow", c("historyToDownFg"), scale))
@@ -199,16 +199,15 @@ impl Rustgram {
                 this.chat_list.scroll.set_offset(point(px(0.), px(0.)));
                 cx.notify();
             }));
-        button
-            .with_spring("chats-up-in", anim::spring(shown), |el, p| {
-                let p = p.0.clamp(0., 1.);
-                if p < 0.02 {
-                    return el.size(px(0.)).invisible();
-                }
-                // updateScrollUpPosition: it leaves by its height of 62 and
-                // connectingMargin, and does not fade.
-                el.bottom(px(7. - 64. * (1. - p)))
-            })
+        // historyToDownDuration, linearly
+        anim::follow("chats-up-in", [f32::from(shown)], anim::QUICK, button, |el, [p]| {
+            if p < 0.02 {
+                return el.size(px(0.)).invisible();
+            }
+            // updateScrollUpPosition: it leaves by its height of 62 and
+            // connectingMargin, and does not fade.
+            el.bottom(px(7. - 64. * (1. - p)))
+        })
             .into_any_element()
     }
 
@@ -262,7 +261,7 @@ impl Rustgram {
                         .child(bar(38., 140. + (number * 53 % 90) as f32))
                 })
         };
-        Some(div().children((0..8).map(row)))
+        Some(div().relative().children((0..8).map(row)).child(anim::glare("chats-glare", "dialogsBg")))
     }
 
     /// The archive as one line at the top of the chats: PaintCollapsedRow.
@@ -277,7 +276,7 @@ impl Rustgram {
             .items_center()
             .cursor_pointer()
             .hover(|s| s.bg(c("dialogsBgOver")))
-            .child(anim::ripple("ripple", None));
+            .child(anim::ripple_of("ripple", anim::Shape::Rect, "dialogsRippleBg"));
         if narrow {
             let photo = div().size(px(19.)).rounded_full().bg(c("historyPeerArchiveUserpicBg"));
             let sign = icon("menu_archive", c("historyPeerUserpicFg"), scale * 0.6);

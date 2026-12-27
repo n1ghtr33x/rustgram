@@ -296,18 +296,14 @@ impl Rustgram {
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(if active { c("lightButtonFg") } else { c("windowSubTextFg") })
                 .child(
-                    div().relative().h_full().child(label).when(active, |el| {
-                        el.child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .right_0()
-                                .bottom_0()
-                                .h(px(3.))
-                                .rounded_t(px(2.)) // barRadius
-                                .bg(c("lightButtonFg")),
-                        )
-                    }),
+                    div().relative().h_full().child(label).child(
+                        crate::kit::anim::tab_line("panel-tabs", tab as u64, active, "lightButtonFg")
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .bottom_0()
+                            .h(px(3.)),
+                    ),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.panel.tab = tab;
@@ -379,7 +375,7 @@ impl Rustgram {
             .rounded(px(8.)) // emojiPanRadius
             .overflow_hidden()
             .bg(c("emojiPanBg"))
-            .shadow_lg()
+            .shadow(crate::kit::shadow::menu())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()

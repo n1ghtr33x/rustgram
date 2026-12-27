@@ -220,3 +220,11 @@ mainMenuCoverBg: windowBgActive;
 // The menu of a text field
 menuFgDisabled: #75746d;
 menuSeparatorFg: #3a3a37;
+
+// Ripples, tips
+sideBarBgRipple: #3a3a37;
+lightButtonBgRipple: #d977573d;
+msgBotKbRippleBg: #faf9f50b;
+tooltipBg: #141413;
+tooltipFg: #c2c0b6;
+tooltipBorderFg: #3a3a37;

@@ -582,6 +582,7 @@ impl Rustgram {
                     .child("Добавить"),
             )
             .on_click(cx.listener(|this, _, window, cx| this.new_story(window, cx)));
+        let new = crate::kit::tooltip::tip(new, crate::kit::lang::t("lng_story_add_button"));
         Some(
             div()
                 .id("stories")
