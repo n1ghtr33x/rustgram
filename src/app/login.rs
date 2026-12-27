@@ -516,7 +516,7 @@ impl Rustgram {
 
     /// Widget::backRequested: a step back, and from the first one to the
     /// other account or to the cover.
-    fn intro_back(&mut self, cx: &mut Context<Self>) {
+    pub fn intro_back(&mut self, cx: &mut Context<Self>) {
         match &self.login {
             Some(Login::Qr(_)) if self.has_neighbours() => cx.emit(Ask::Leave),
             Some(Login::Qr(_)) => INTRO.with_borrow_mut(|intro| intro.started = false),
@@ -527,7 +527,7 @@ impl Rustgram {
     }
 
     /// The main button of a step: introNextButton.
-    fn intro_next(&mut self, cx: &mut Context<Self>) {
+    pub fn intro_next(&mut self, cx: &mut Context<Self>) {
         match &self.login {
             Some(Login::Qr(_)) => INTRO.with_borrow_mut(|intro| intro.started = true),
             Some(Login::Entry(_)) => self.submit_entry(cx),
