@@ -237,3 +237,5 @@ tooltipBorderFg: #3a3a37;
 // The gallery of wallpapers and the slider that dims one
 overviewCheckBorder: windowBg;
 mediaPlayerInactiveFg: #4a4a46;
+// The lock of a recording and its ripple
+historyToDownBgRipple: windowBgRipple;

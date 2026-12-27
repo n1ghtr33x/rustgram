@@ -123,17 +123,70 @@ pub fn pack(shape: &[u8]) -> Vec<u8> {
     packed
 }
 
-/// Heights from 0 to `max` for `bars` bars, as Telegram Desktop squeezes them:
-/// each bar takes the loudest of its samples.
-pub fn bars(samples: &[u8], bars: usize, max: f32) -> Vec<f32> {
-    let loudest = samples.iter().copied().max().unwrap_or(0) as f32 + 1.;
-    (0..bars)
-        .map(|i| {
-            let (from, to) = (i * samples.len() / bars, (i + 1) * samples.len() / bars);
-            let part = &samples[from..to.max(from + 1).min(samples.len())];
-            part.iter().copied().max().unwrap_or(0) as f32 * max / loudest
-        })
-        .collect()
+/// What stands for a recording whose shape is not known: kWaveformSamplesCount
+const SILENT: [u8; 100] = [0; 100];
+
+/// How much taller than msgWaveformMin each bar of a voice message in a
+/// bubble is, up to 14, when its shape is `width` wide: PaintWaveform of
+/// history_view_document.cpp. A bar and the space after it take 3; each bar
+/// stands for the loudest of the samples that fall on it.
+pub fn bars(samples: &[u8], width: f32) -> Vec<f32> {
+    let samples = if samples.is_empty() { &SILENT[..] } else { samples };
+    let size = samples.len() as i32;
+    let count = ((width / 3.) as i32).min(size);
+    let norm = samples.iter().copied().max().unwrap_or(0) as i32 + 1;
+    let (mut out, mut sum, mut loudest) = (Vec::new(), 0, 0);
+    for &value in samples {
+        let value = value as i32;
+        if sum + count < size {
+            (loudest, sum) = (loudest.max(value), sum + count);
+            continue;
+        }
+        sum = sum + count - size;
+        let near = sum < (count + 1) / 2;
+        if near {
+            loudest = loudest.max(value);
+        }
+        out.push(((loudest * 14 + norm / 2) / norm) as f32);
+        loudest = if near { 0 } else { value };
+    }
+    out
+}
+
+/// The same for what has just been recorded, whose bars take 4 and are as
+/// many as fit, more than there are samples if need be: PaintWaveform of
+/// history_view_voice_record_bar.cpp.
+pub fn wide_bars(samples: &[u8], width: f32) -> Vec<f32> {
+    let samples = if samples.is_empty() { &SILENT[..] } else { samples };
+    let size = samples.len() as i32;
+    let fit = width / 4.;
+    let count = fit as i32;
+    if count == 0 {
+        return Vec::new();
+    }
+    let norm = samples.iter().copied().max().unwrap_or(0) as i32 + 1;
+    let (mut out, mut at, mut next, mut sum, mut loudest) = (Vec::new(), 0f32, 0, 0, 0);
+    for (i, &value) in samples.iter().enumerate() {
+        let value = value as i32;
+        if i as i32 != next {
+            (loudest, sum) = (loudest.max(value), sum + count);
+            continue;
+        }
+        sum += count - size;
+        let near = sum < (count + 1) / 2;
+        if near {
+            loudest = loudest.max(value);
+        }
+        let bar = ((loudest * 14 + norm / 2) / norm) as f32;
+        loudest = if near { 0 } else { value };
+        let last = next;
+        while last == next {
+            at += size as f32 / fit;
+            next = at as i32;
+            out.push(bar);
+        }
+    }
+    out
 }
 
 /// An Ogg file with the given packets, one page each.
@@ -195,9 +248,22 @@ mod tests {
         let shape: Vec<u8> = (0..100u32).map(|i| (i * 7 % 32) as u8).collect();
         assert_eq!(waveform(&pack(&shape))[..100], shape);
         assert_eq!(pack(&shape).len(), 63);
-        assert_eq!(bars(&[0, 3, 1, 0], 2, 4.), [3., 1.]);
-        assert_eq!(bars(&[], 2, 4.), [0., 0.]);
-        assert_eq!(bars(&[1], 3, 4.).len(), 3);
+    }
+
+    #[test]
+    fn bars_take_the_loudest_of_their_samples() {
+        // Two bars of four samples; the loudest is as tall as it gets.
+        assert_eq!(bars(&[0, 31, 1, 0], 6.), [14., 0.]);
+        // No more bars than samples, and as many as fit.
+        assert_eq!(bars(&[31; 100], 900.).len(), 100);
+        assert_eq!(bars(&[31; 100], 90.).len(), 30);
+        // A recording without a shape is a row of the lowest bars.
+        assert_eq!(bars(&[], 30.), [0.; 10]);
+        // What was just recorded fills its width, with the same bar again if need be;
+        // a sample that is not the loudest of its bar counts for the next one.
+        assert_eq!(wide_bars(&[31, 0], 16.), [0., 0., 14., 14.]);
+        assert_eq!(wide_bars(&[31; 100], 80.), [14.; 20]);
+        assert!(wide_bars(&[31; 100], 3.).is_empty());
     }
 
     /// Compares the file named by `RUSTGRAM_SAMPLE` with `RUSTGRAM_WAV`.

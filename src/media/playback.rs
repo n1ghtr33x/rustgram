@@ -728,13 +728,15 @@ pub fn card_row(
                 line()
                     .top_0()
                     .h(px(22.))
-                    .child(waveform(shape.clone(), room, progress, colors))
+                    .child(waveform(shape.clone(), room + 1., progress, colors))
                     .when(player.is_some(), |el| el.child(seek_area(message.id, &context.playing))),
             )
         }
     }
 }
 
+/// PaintWaveform of history_view_document.cpp: the bar that the playing has
+/// reached is in both colours.
 fn waveform(
     shape: Vec<u8>,
     width: f32,
@@ -742,18 +744,22 @@ fn waveform(
     (active, inactive): (Hsla, Hsla),
 ) -> impl IntoElement {
     // msgWaveformBar 2, msgWaveformSkip 1, msgWaveformMin 3, msgWaveformMax 17
-    let count = ((width / 3.) as usize).min(100);
-    let bars = voice::bars(&shape, count, 14.);
-    let step = width / count.max(1) as f32;
+    let bars = voice::bars(&shape, width);
+    let played = (width * progress).round();
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
             for (i, bar) in bars.iter().enumerate() {
-                let left = (i as f32 * step).round();
-                let color = if left < width * progress { active } else { inactive };
-                let at = point(px(left), px(1. + (17. - bar) / 2.));
-                let bar = Bounds::new(bounds.origin + at, size(px(2.), px(3. + bar)));
-                window.paint_quad(fill(bar, color));
+                let left = i as f32 * 3.;
+                let mut part = |from: f32, to: f32, color: Hsla| {
+                    if to > from {
+                        let at = bounds.origin + point(px(from), px(1. + (17. - bar) / 2.));
+                        window.paint_quad(fill(Bounds::new(at, size(px(to - from), px(3. + bar))), color));
+                    }
+                };
+                let edge = played.clamp(left, left + 2.);
+                part(left, edge, active);
+                part(edge, left + 2., inactive);
             }
         },
     )

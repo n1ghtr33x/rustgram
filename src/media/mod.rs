@@ -2,12 +2,14 @@
 
 pub mod album;
 pub mod attach;
+mod blobs;
 pub mod downloads;
 pub mod motion;
 pub mod playback;
 pub mod player;
 pub mod record;
 pub mod record_bar;
+mod record_lock;
 pub mod save;
 pub mod speech;
 pub mod video;

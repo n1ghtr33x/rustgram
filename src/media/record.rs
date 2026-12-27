@@ -34,7 +34,8 @@ const FRAME: usize = RATE as usize / 50;
 pub const SIDE: u32 = 400;
 /// Telegram allows a minute for round messages.
 pub const LONGEST_CIRCLE: f32 = 60.;
-const LONGEST_VOICE: f32 = 3600.;
+/// kAudioVoiceMaxLength: a hundred minutes
+const LONGEST_VOICE: f32 = 6000.;
 /// Shorter recordings are taken for a slip of the finger.
 const SHORTEST: f32 = 0.7;
 
@@ -61,8 +62,21 @@ struct Shared {
     level: f32,
     /// What the camera sees
     frame: Option<Arc<RenderImage>>,
+    /// What has been recorded when it was last told to wait, to be listened to
+    heard: Option<Recording>,
     /// Set once the threads have finished. Nothing inside means it was too short.
     result: Option<Result<Option<Recording>>>,
+}
+
+/// What a recording is told while it goes on
+#[derive(Default)]
+struct Flags {
+    stop: AtomicBool,
+    discard: AtomicBool,
+    /// It waits, to be listened to or to go on
+    paused: AtomicBool,
+    /// The microphone is let go of, to stop or to wait
+    halt: AtomicBool,
 }
 
 pub struct Recorder {
@@ -70,8 +84,9 @@ pub struct Recorder {
     pub seconds: f32,
     pub level: f32,
     pub shown: Option<Arc<RenderImage>>,
-    stop: Arc<AtomicBool>,
-    discard: Arc<AtomicBool>,
+    /// What there is to listen to while it waits
+    pub heard: Option<Recording>,
+    flags: Arc<Flags>,
     shared: Arc<Mutex<Shared>>,
 }
 
@@ -82,26 +97,39 @@ fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
 impl Drop for Recorder {
     fn drop(&mut self) {
         // Without `finish` nobody wants the file.
-        if !self.stop.swap(true, Ordering::Relaxed) {
-            self.discard.store(true, Ordering::Relaxed);
+        if !self.flags.stop.swap(true, Ordering::Relaxed) {
+            self.flags.discard.store(true, Ordering::Relaxed);
         }
+        self.flags.halt.store(true, Ordering::Relaxed);
     }
 }
 
 impl Recorder {
     /// Opens the microphone, and the camera for a round message, and starts.
     pub fn start(circle: bool, dir: PathBuf) -> Self {
-        let (stop, discard): (Arc<AtomicBool>, Arc<AtomicBool>) = Default::default();
+        Self::begin(circle, dir, false)
+    }
+
+    /// A recording that captures nothing, for looking at the interface.
+    pub fn pretend(circle: bool, dir: PathBuf) -> Self {
+        Self::begin(circle, dir, true)
+    }
+
+    fn begin(circle: bool, dir: PathBuf, pretend: bool) -> Self {
+        let flags = Arc::<Flags>::default();
         let shared = Arc::<Mutex<Shared>>::default();
         thread::spawn({
-            let (stop, discard, shared) = (stop.clone(), discard.clone(), shared.clone());
+            let (flags, shared) = (flags.clone(), shared.clone());
             move || {
-                let result = if circle {
-                    record_circle(&dir, &stop, &shared)
-                } else {
-                    record_voice(&dir, &stop, &shared)
+                let result = match (circle, pretend) {
+                    (true, false) => record_circle(&dir, &flags.stop, &shared),
+                    (true, true) => pretend_circle(&dir, &flags.stop, &shared),
+                    (false, false) => Microphone::open().and_then(|microphone| {
+                        record_voice(&dir, &flags, &shared, |halt, heard| microphone.listen(halt, heard))
+                    }),
+                    (false, true) => record_voice(&dir, &flags, &shared, pretend_microphone()),
                 };
-                let discarded = discard.load(Ordering::Relaxed);
+                let discarded = flags.discard.load(Ordering::Relaxed);
                 let mut finished = Vec::new();
                 let result = result.map(|recording| {
                     recording.filter(|r| {
@@ -121,12 +149,34 @@ impl Recorder {
                 lock(&shared).result = Some(result);
             }
         });
-        Self { circle, seconds: 0., level: 0., shown: None, stop, discard, shared }
+        Self { circle, seconds: 0., level: 0., shown: None, heard: None, flags, shared }
     }
 
     /// Stops recording; `poll` returns the result a little later.
     pub fn finish(&self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.flags.stop.store(true, Ordering::Relaxed);
+        self.flags.halt.store(true, Ordering::Relaxed);
+    }
+
+    /// Lets a voice message wait: `heard` has what was recorded a little
+    /// later. Round messages cannot wait.
+    pub fn pause(&self) {
+        if !self.circle {
+            self.flags.paused.store(true, Ordering::Relaxed);
+            self.flags.halt.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Goes on after `pause`, in the same recording.
+    pub fn resume(&mut self) {
+        self.heard = None;
+        lock(&self.shared).heard = None;
+        self.flags.halt.store(false, Ordering::Relaxed);
+        self.flags.paused.store(false, Ordering::Relaxed);
+    }
+
+    pub fn paused(&self) -> bool {
+        self.flags.paused.load(Ordering::Relaxed)
     }
 
     /// Takes over the newest state. Returns the picture it replaced, and the
@@ -136,60 +186,61 @@ impl Recorder {
         let mut shared = lock(&self.shared);
         self.seconds = shared.seconds;
         self.level = shared.level;
+        if let Some(heard) = shared.heard.take() {
+            self.heard = Some(heard);
+        }
         let old = shared.frame.take().and_then(|frame| self.shown.replace(frame));
         (old, shared.result.take())
     }
+}
 
-    /// A recording that captures nothing, for looking at the interface.
-    pub fn pretend(circle: bool, dir: PathBuf) -> Self {
-        let (stop, discard): (Arc<AtomicBool>, Arc<AtomicBool>) = Default::default();
-        let shared = Arc::<Mutex<Shared>>::default();
-        thread::spawn({
-            let (stop, shared) = (stop.clone(), shared.clone());
-            move || {
-                let start = Instant::now();
-                while !stop.load(Ordering::Relaxed) {
-                    let seconds = start.elapsed().as_secs_f32();
-                    {
-                        let mut shared = lock(&shared);
-                        shared.seconds = seconds;
-                        shared.level = (seconds * 5.).sin().abs();
-                        if circle {
-                            shared.frame = Some(preview(&test_picture(seconds)));
-                        }
-                    }
-                    thread::sleep(Duration::from_millis(33));
-                }
-                let seconds = lock(&shared).seconds;
-                let make = || -> Result<Option<Recording>> {
-                    fs::create_dir_all(&dir)?;
-                    let sound = tone(seconds);
-                    if !circle {
-                        let mut voice = VoiceWriter::new()?;
-                        voice.write(&sound)?;
-                        return voice.finish(&dir).map(Some);
-                    }
-                    let path = new_path(&dir, "mp4");
-                    let mut film = FilmWriter::circle(&path)?;
-                    for n in 0..(seconds * 10.) as u32 {
-                        let at = n as f32 / 10.;
-                        film.picture(&test_picture(at), Duration::from_secs_f32(at))?;
-                    }
-                    film.sound(&sound)?;
-                    film.finish()?;
-                    let kind = Kind::Circle { still: None };
-                    Ok(Some(Recording { path, seconds: (seconds.round() as i32).max(1), kind }))
-                };
-                let result = make();
-                lock(&shared).result = Some(result);
-            }
-        });
-        Self { circle, seconds: 0., level: 0., shown: None, stop, discard, shared }
+/// Sound that is made up as fast as a microphone would hear it.
+fn pretend_microphone() -> impl FnMut(&AtomicBool, &mut dyn FnMut(&[i16]) -> Result<()>) -> Result<()> {
+    let mut made = 0;
+    move |halt, heard| {
+        let (start, before) = (Instant::now(), made);
+        while !halt.load(Ordering::Relaxed) {
+            thread::sleep(Duration::from_millis(20));
+            let due = before + (start.elapsed().as_secs_f32() * RATE as f32) as usize;
+            // Quiet enough for the loudness to rise and fall
+            let sound: Vec<i16> = tone(made, due.saturating_sub(made)).iter().map(|s| s / 5).collect();
+            heard(&sound)?;
+            made = due.max(made);
+        }
+        Ok(())
     }
 }
 
-fn tone(seconds: f32) -> Vec<i16> {
-    (0..(seconds * RATE as f32) as usize)
+/// A round message of made-up pictures and sound.
+fn pretend_circle(dir: &Path, stop: &AtomicBool, shared: &Mutex<Shared>) -> Result<Option<Recording>> {
+    let start = Instant::now();
+    while !stop.load(Ordering::Relaxed) {
+        let seconds = start.elapsed().as_secs_f32();
+        {
+            let mut shared = lock(shared);
+            shared.seconds = seconds;
+            shared.level = loudness(&tone((seconds * RATE as f32) as usize, FRAME));
+            shared.frame = Some(preview(&test_picture(seconds)));
+        }
+        thread::sleep(Duration::from_millis(33));
+    }
+    let seconds = lock(shared).seconds;
+    fs::create_dir_all(dir)?;
+    let path = new_path(dir, "mp4");
+    let mut film = FilmWriter::circle(&path)?;
+    for n in 0..(seconds * 10.) as u32 {
+        let at = n as f32 / 10.;
+        film.picture(&test_picture(at), Duration::from_secs_f32(at))?;
+    }
+    film.sound(&tone(0, (seconds * RATE as f32) as usize))?;
+    film.finish()?;
+    let kind = Kind::Circle { still: None };
+    Ok(Some(Recording { path, seconds: (seconds.round() as i32).max(1), kind }))
+}
+
+/// So many samples of a sound that swells and fades, from the sample `from` on.
+fn tone(from: usize, count: usize) -> Vec<i16> {
+    (from..from + count)
         .map(|n| {
             let at = n as f32 / RATE as f32;
             ((at * 440. * std::f32::consts::TAU).sin() * 9000. * (at * 3.).sin().abs()) as i16
@@ -321,15 +372,19 @@ impl Microphone {
     }
 }
 
+/// The loudest sample as the button of the recording wants it: kMaxLevel of
+/// history_view_voice_record_button.cpp is as loud as it gets.
 fn loudness(samples: &[i16]) -> f32 {
     let peak = samples.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
-    // Quiet speech should be visible too.
-    (peak as f32 / 32768.).sqrt()
+    peak.min(1800) as f32 / 1800.
 }
 
 struct VoiceWriter {
     encoder: OpusEncoder,
-    file: OggOpusWriter<Vec<u8>>,
+    head: OpusHead,
+    /// Everything that was encoded: the file is made of it whenever it is
+    /// asked for, to listen to and to send.
+    packets: Vec<Vec<u8>>,
     /// Samples that do not fill a packet yet
     rest: Vec<i16>,
     packet: Vec<u8>,
@@ -342,9 +397,8 @@ impl VoiceWriter {
         let mut encoder = OpusEncoder::new(RATE as i32, 1, Application::Voip)?;
         encoder.bitrate_bps = 32_000;
         let head = OpusHead::for_encoder(&encoder, RATE);
-        let file = OggOpusWriter::new(Vec::new(), head)?;
         let packet = vec![0; MAX_PACKET_BYTES];
-        Ok(Self { encoder, file, rest: Vec::new(), packet, peaks: Vec::new() })
+        Ok(Self { encoder, head, packets: Vec::new(), rest: Vec::new(), packet, peaks: Vec::new() })
     }
 
     fn write(&mut self, samples: &[i16]) -> Result<()> {
@@ -352,7 +406,7 @@ impl VoiceWriter {
         let whole = self.rest.len() / FRAME * FRAME;
         for frame in self.rest[..whole].chunks_exact(FRAME) {
             let size = self.encoder.encode_s16(frame, FRAME, &mut self.packet)?;
-            self.file.write_packet(&self.packet[..size])?;
+            self.packets.push(self.packet[..size].to_vec());
             self.peaks.push(frame.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0));
         }
         self.rest.drain(..whole);
@@ -363,14 +417,19 @@ impl VoiceWriter {
         self.peaks.len() as f32 / 50.
     }
 
-    fn finish(mut self, dir: &Path) -> Result<Recording> {
+    /// Writes what there is so far as a file of its own. More may follow.
+    fn save(&mut self, dir: &Path) -> Result<Recording> {
         if !self.rest.is_empty() {
             self.write(&vec![0; FRAME - self.rest.len()])?;
         }
         ensure!(!self.peaks.is_empty(), "nothing was recorded");
         let seconds = (self.seconds().round() as i32).max(1);
+        let mut file = OggOpusWriter::new(Vec::new(), self.head.clone())?;
+        for packet in &self.packets {
+            file.write_packet(packet)?;
+        }
         let path = new_path(dir, "ogg");
-        fs::write(&path, self.file.finish()?)?;
+        fs::write(&path, file.finish()?)?;
         Ok(Recording { path, seconds, kind: Kind::Voice { shape: shape(&self.peaks) } })
     }
 }
@@ -388,26 +447,66 @@ fn shape(peaks: &[u16]) -> Vec<u8> {
         .collect()
 }
 
+/// Records what `listen` hears until it is told to stop. `listen` goes on
+/// until the flag it is given is set. While the recording waits, what there
+/// is so far lies in a file to be listened to.
 fn record_voice(
     dir: &Path,
-    stop: &AtomicBool,
+    flags: &Flags,
     shared: &Mutex<Shared>,
+    mut listen: impl FnMut(&AtomicBool, &mut dyn FnMut(&[i16]) -> Result<()>) -> Result<()>,
 ) -> Result<Option<Recording>> {
     fs::create_dir_all(dir)?;
-    let microphone = Microphone::open()?;
     let mut voice = VoiceWriter::new()?;
-    microphone.listen(stop, |samples| {
-        voice.write(samples)?;
-        let mut shared = lock(shared);
-        shared.seconds = voice.seconds();
-        shared.level = loudness(samples);
-        if shared.seconds >= LONGEST_VOICE {
-            stop.store(true, Ordering::Relaxed);
+    // The file to listen to, and how much had been recorded when it was written
+    let mut heard: Option<(Recording, usize)> = None;
+    let (mut loudest, mut since) = (0f32, 0);
+    let mut record = |heard: &mut Option<(Recording, usize)>| -> Result<Option<Recording>> {
+        while !flags.stop.load(Ordering::Relaxed) {
+            if flags.paused.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_millis(20));
+                continue;
+            }
+            listen(&flags.halt, &mut |samples| {
+                voice.write(samples)?;
+                let mut shared = lock(shared);
+                shared.seconds = voice.seconds();
+                // kCaptureUpdateDelta: the loudest of every tenth of a second
+                (loudest, since) = (loudest.max(loudness(samples)), since + samples.len());
+                if since >= RATE as usize / 10 {
+                    (shared.level, loudest, since) = (loudest, 0., 0);
+                }
+                if shared.seconds >= LONGEST_VOICE {
+                    flags.stop.store(true, Ordering::Relaxed);
+                    flags.halt.store(true, Ordering::Relaxed);
+                }
+                Ok(())
+            })?;
+            let waits = flags.paused.load(Ordering::Relaxed) && !flags.stop.load(Ordering::Relaxed);
+            if waits && !voice.peaks.is_empty() {
+                if let Some((old, _)) = heard.take() {
+                    let _ = fs::remove_file(old.path);
+                }
+                let made = voice.save(dir)?;
+                lock(shared).heard = Some(made.clone());
+                *heard = Some((made, voice.peaks.len()));
+            }
         }
-        Ok(())
-    })?;
-    // A click without a word leaves nothing to write.
-    if voice.peaks.is_empty() { Ok(None) } else { voice.finish(dir).map(Some) }
+        // A click without a word leaves nothing to write.
+        if voice.peaks.is_empty() {
+            return Ok(None);
+        }
+        // Nothing has come since the file that was listened to.
+        if let Some((made, _)) = heard.take_if(|(_, length)| *length == voice.peaks.len()) {
+            return Ok(Some(made));
+        }
+        voice.save(dir).map(Some)
+    };
+    let result = record(&mut heard);
+    if let Some((old, _)) = heard {
+        let _ = fs::remove_file(old.path);
+    }
+    result
 }
 
 // ---- Round messages ----
@@ -681,10 +780,10 @@ mod tests {
     fn voice_survives_encoding() {
         let dir = dir("record");
         let mut writer = VoiceWriter::new().unwrap();
-        let sound = tone(2.);
+        let sound = tone(0, 2 * RATE as usize);
         // In uneven pieces, as from a device
         sound.chunks(777).for_each(|part| writer.write(part).unwrap());
-        let made = writer.finish(&dir).unwrap();
+        let made = writer.save(&dir).unwrap();
         assert_eq!(made.seconds, 2);
         let Kind::Voice { shape } = &made.kind else { panic!() };
         assert!(shape.len() == 100 && shape.contains(&31) && shape[0] < 10, "{shape:?}");
@@ -715,7 +814,7 @@ mod tests {
             let at = n as f32 / 10.;
             writer.picture(&test_picture(at), Duration::from_secs_f32(at)).unwrap();
         }
-        writer.sound(&tone(2.)).unwrap();
+        writer.sound(&tone(0, 2 * RATE as usize)).unwrap();
         writer.finish().unwrap();
         let info = video::probe(&path).unwrap();
         assert_eq!((info.width, info.height, info.seconds), (SIDE, SIDE, 2));
