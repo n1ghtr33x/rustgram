@@ -94,8 +94,11 @@ pub struct Bar {
     edges: bool,
     /// How far to the right of its list it stands
     outside: f32,
-    moved: Option<Rc<dyn Fn(&(), &mut Window, &mut App)>>,
+    moved: Option<Moved>,
 }
+
+/// What is done after a bar has moved its list
+type Moved = Rc<dyn Fn(&(), &mut Window, &mut App)>;
 
 /// The bar of a `div` that scrolls.
 pub fn bar(scroll: &ScrollHandle) -> Bar {

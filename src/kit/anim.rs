@@ -288,7 +288,7 @@ impl Element for Unfold {
         shadow.iter_mut().for_each(|shadow| shadow.color.a *= alpha);
         window.paint_drop_shadows(frame, Corners::all(round), &shadow);
         window.paint_quad(fill(frame, self.bg.opacity(alpha)).corner_radii(round));
-        let within = |bounds| Some(ContentMask { bounds, ..Default::default() });
+        let within = |bounds| Some(ContentMask { bounds });
         window.with_content_mask(within(frame), |window| self.body.paint(window, cx));
         if t >= 1. {
             return;
@@ -442,12 +442,15 @@ pub fn follow<E: IntoElement + 'static, const N: usize>(
     Follow { id: id.into(), to, ms, element: Some(element), look: Some(Box::new(look)) }
 }
 
+/// What draws an element with its numbers where they are
+type Look<E, const N: usize> = Box<dyn FnOnce(E, [f32; N]) -> E>;
+
 pub struct Follow<E, const N: usize> {
     id: ElementId,
     to: [f32; N],
     ms: u64,
     element: Option<E>,
-    look: Option<Box<dyn FnOnce(E, [f32; N]) -> E>>,
+    look: Option<Look<E, N>>,
 }
 
 impl<E: IntoElement + 'static, const N: usize> Element for Follow<E, N> {
@@ -909,5 +912,46 @@ mod tests {
         assert!(moving && half > 60. && half < 400.);
         assert_eq!(width.step(60., 1, true, later(400)), (60., false));
         assert_eq!(width.step(300., 0, false, later(500)), (300., false));
+    }
+
+    #[test]
+    fn numbers_run_to_their_new_values() {
+        let start = Instant::now();
+        let later = |ms| start + Duration::from_millis(ms);
+        let mut run = Run::at(0.);
+        assert_eq!(run.step(0., 120, start), (0., false));
+        assert_eq!(run.step(1., 120, start), (0., true));
+        let (half, moving) = run.step(1., 120, later(60));
+        assert!(moving && (half - 0.5).abs() < 0.01);
+        // It turns back from where it is, and takes the whole time again.
+        let (from, _) = run.step(0., 120, later(60));
+        let (quarter, _) = run.step(0., 120, later(120));
+        assert!((from - 0.5).abs() < 0.01 && (quarter - 0.25).abs() < 0.01);
+        assert_eq!(run.step(0., 120, later(400)), (0., false));
+    }
+
+    #[test]
+    fn curves_and_shapes_are_those_of_telegram() {
+        let curves: [fn(f32) -> f32; 10] = [
+            linear, ease, ease_out_circ, ease_out_quint, sine_in_out, half_sine, ease_out_back,
+            ease_in_circ, ease_in_cubic, ease_in_quint,
+        ];
+        for curve in curves {
+            assert!(curve(0.).abs() < 1e-5 && (curve(1.) - 1.).abs() < 1e-5);
+        }
+        assert!((ease_out_circ(0.5) - 0.866).abs() < 0.001);
+        assert!((ease_out_quint(0.5) - 0.96875).abs() < 0.001);
+        // A menu starts half as wide and a third as high, and is not seen yet.
+        assert_eq!(unfolded(0.), (0.5, 0.3, 0., 0.));
+        assert_eq!(unfolded(0.95), (1., 1., 1., ease_out_circ(0.95)));
+        // A ripple in a button of 40 by 20 with corners of 10: straight out
+        // to a side, and to the arc of a corner, not to the corner itself.
+        let (half, corner) = ((20., 10.), 10.);
+        assert!((reach((0., 0.), 0., half, corner) - 20.).abs() < 1e-4);
+        assert!((reach((0., 0.), PI / 2., half, corner) - 10.).abs() < 1e-4);
+        assert!((reach((10., 0.), PI / 4., half, corner) - 10.).abs() < 1e-3);
+        let pulled = pull_inside((20., 10.), half, corner);
+        assert!((pulled.0 - 17.07).abs() < 0.01 && (pulled.1 - 7.07).abs() < 0.01);
+        assert_eq!(pull_inside((3., -4.), half, corner), (3., -4.));
     }
 }
