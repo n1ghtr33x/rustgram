@@ -164,8 +164,8 @@ impl Bar {
 struct State {
     /// How far it was scrolled and could be when it was drawn last
     place: (f32, f32),
-    /// When it last had a reason to be seen, and for when it is woken
-    awake: Option<Instant>,
+    sight: Sight,
+    /// For which moment of `sight.awake` the window is woken
     woken: Option<Instant>,
     /// Whether the pointer is over the list
     inside: bool,
@@ -180,6 +180,37 @@ struct State {
     below: Run,
     /// The bar is being dragged: how far below its top it is held
     held: Option<f32>,
+}
+
+/// Whether a bar has a reason to be seen
+struct Sight {
+    /// When it last had one
+    awake: Option<Instant>,
+    /// The pointer was over the bar or held it when it was drawn last
+    busy: bool,
+}
+
+impl Sight {
+    /// Takes note of a frame in which the list has `moved` or the pointer is
+    /// over the bar or holds it (`busy`). Returns whether the bar stays, and
+    /// in how long the window is to be drawn again so that it can go. While
+    /// the pointer keeps the bar nothing wakes the window: the second begins
+    /// when the pointer leaves, as with ElasticScrollBar::leaveEventHook.
+    fn keep(&mut self, moved: bool, busy: bool, hides: bool, now: Instant) -> (bool, Option<Duration>) {
+        let was_busy = std::mem::replace(&mut self.busy, busy);
+        if moved || busy || was_busy {
+            self.awake = Some(now);
+        }
+        let since = self.awake.map(|at| now.duration_since(at));
+        let stays = !hides || since.is_some_and(|since| since < HIDING);
+        let left = || HIDING.saturating_sub(since.unwrap_or_default()) + Duration::from_millis(10);
+        (stays, (hides && stays && !busy).then(left))
+    }
+}
+
+/// Whether the pointer has just come: `inside` now, and it `was` not.
+fn entered(was: &mut bool, inside: bool) -> bool {
+    inside && !std::mem::replace(was, inside)
 }
 
 impl RenderOnce for Bar {
@@ -237,7 +268,7 @@ impl RenderOnce for Bar {
                             Rc::new(RefCell::new(State {
                                 // scroll_area.cpp shows no bar before something moves.
                                 place: if look.elastic { (f32::NAN, f32::NAN) } else { (top, most) },
-                                awake: None,
+                                sight: Sight { awake: None, busy: false },
                                 woken: None,
                                 inside: false,
                                 wake: None,
@@ -310,10 +341,9 @@ impl RenderOnce for Bar {
                         }
                         let over = hitbox.is_hovered(window);
                         // enterEventHook: the pointer has come to the list.
-                        let inside = list.is_hovered(window);
-                        let came = inside && !std::mem::replace(&mut state.borrow_mut().inside, inside);
+                        let came = entered(&mut state.borrow_mut().inside, list.is_hovered(window));
                         if came {
-                            state.borrow_mut().awake = Some(Instant::now());
+                            state.borrow_mut().sight.awake = Some(Instant::now());
                         }
                         if came || before != (over, over && bar.contains(&event.position)) {
                             window.refresh();
@@ -332,12 +362,9 @@ impl RenderOnce for Bar {
                 let held = state.held.is_some();
                 // ElasticScrollBar: it shows itself when the list has moved
                 // and while the pointer is over it or holds it.
-                if state.place != (top, most) || over || held {
-                    (state.place, state.awake) = ((top, most), Some(now));
-                }
+                let moved = std::mem::replace(&mut state.place, (top, most)) != (top, most);
                 state.pointer = (over, over_bar);
-                let since = state.awake.map(|at| now.duration_since(at));
-                let stays = !look.hides || since.is_some_and(|since| since < HIDING);
+                let (stays, wake) = state.sight.keep(moved, over || held, look.hides, now);
                 let (lit_bar, a) = state.over_bar.step(f32::from(over_bar || held), DURATION, now);
                 let (lit, b) = state.over.step(f32::from(over || held), DURATION, now);
                 let (shown, c3) = state.shown.step(f32::from(stays), DURATION, now);
@@ -359,10 +386,9 @@ impl RenderOnce for Bar {
                 }
                 if moving {
                     window.request_animation_frame();
-                } else if look.hides && stays && state.woken != state.awake {
+                } else if let Some(left) = wake.filter(|_| state.woken != state.sight.awake) {
                     // Nothing draws the window when the time to go has come.
-                    let left = HIDING.saturating_sub(since.unwrap_or_default()) + Duration::from_millis(10);
-                    state.woken = state.awake;
+                    state.woken = state.sight.awake;
                     state.wake = Some(window.spawn(cx, async move |cx| {
                         cx.background_executor().timer(left).await;
                         cx.update(|window, _| window.refresh()).ok();
@@ -473,5 +499,36 @@ mod tests {
         assert_eq!(pulled(35., 10., 50., 600.), 300.);
         assert_eq!(pulled(-20., 10., 50., 600.), 0.);
         assert_eq!(pulled(500., 10., 50., 600.), 600.);
+    }
+
+    #[test]
+    fn the_bar_goes_a_second_after_its_last_reason() {
+        let start = Instant::now();
+        let later = |ms| start + Duration::from_millis(ms);
+        let wake = |ms| Some(Duration::from_millis(ms));
+        let mut sight = Sight { awake: None, busy: false };
+        // Nothing has moved yet: it is not seen, and nothing wakes the window.
+        assert_eq!(sight.keep(false, false, true, start), (false, None));
+        assert_eq!(sight.keep(true, false, true, start), (true, wake(1010)));
+        assert_eq!(sight.keep(false, false, true, later(400)), (true, wake(610)));
+        // The pointer rests on the bar: it stays, and no timer draws the window.
+        assert_eq!(sight.keep(false, true, true, later(500)), (true, None));
+        assert_eq!(sight.keep(false, true, true, later(5000)), (true, None));
+        // The pointer leaves: the second begins then.
+        assert_eq!(sight.keep(false, false, true, later(6000)), (true, wake(1010)));
+        assert_eq!(sight.keep(false, false, true, later(6500)), (true, wake(510)));
+        assert_eq!(sight.keep(false, false, true, later(7100)), (false, None));
+        // The bar of a box never goes.
+        assert_eq!(sight.keep(false, false, false, later(9000)), (true, None));
+    }
+
+    #[test]
+    fn the_pointer_comes_to_the_list_every_time() {
+        let mut inside = false;
+        assert!(entered(&mut inside, true));
+        assert!(!entered(&mut inside, true));
+        // It leaves and comes back: that is a coming again.
+        assert!(!entered(&mut inside, false));
+        assert!(!inside && entered(&mut inside, true));
     }
 }
