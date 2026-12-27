@@ -118,7 +118,7 @@
 | Ctrl+O | Прикрепить файл | чат, поле ввода | history/history_widget.cpp:9987-9989; history/view/controls/history_view_compose_controls.cpp:3344-3351; boxes/keys_legend.cpp:388-389 | app/keys.rs:349, 1132 | есть | работает | – | – |
 | Enter (поле недоступно) | Нажать «Запустить» у бота | чат с ботом | history/history_widget.cpp:9975-9978 | — | нет | — | обработка | S |
 | Печатный символ при фокусе на истории | Фокус переходит в поле ввода, символ вводится | чат | history/history_widget.cpp:2887-2897; history/history_inner_widget.cpp:4521-4523 | ui/frame.rs:469 | есть | работает: вводится знак текущей раскладки (проверено) | – | – |
-| Ctrl+C | Копировать выделенный текст или выбранные сообщения | чат | history/history_inner_widget.cpp:4486-4488 | ui/frame.rs:305-325 | есть | работает | – | – |
+| Ctrl+C | Копировать выделенный текст или выбранные сообщения | чат | history/history_inner_widget.cpp:4486-4488 | ui/frame.rs:304-317 | есть | работает | – | – |
 | Ctrl+Shift+C | Копировать вместе с текстом, распознанным на картинках | чат | history/history_inner_widget.cpp:4489-4491; history/view/history_view_copy_selection.cpp:361-370 | — | нет | — | распознавание текста на изображениях | L |
 | Delete, Backspace | Удалить выбранные сообщения (с подтверждением) | чат, есть выбор | history/history_inner_widget.cpp:4498-4503 | app/keys.rs:1198 | есть | работает (не буква) | – | – |
 | Shift+← / →, Shift+Home / End | Расширить выделение текста в сообщении | чат, есть выделение | history/history_inner_widget.cpp:4504-4520; history/view/history_view_keyboard_text_selection.cpp:17-67; boxes/keys_legend.cpp:359-360 | — | нет | — | изменение выделения с клавиатуры | M |
@@ -303,7 +303,7 @@
 | Ctrl+F при открытой статье | Ничего не делает: поиска по странице нет, а поиск чата под статьёй больше не открывается | app/keys.rs:953 | Поиск по странице | iv/markdown/iv_markdown_controller.cpp:1293 | работает |
 | Esc в окне уведомления | Закрывает уведомление | app/notify.rs:913-917 | Закрывает поле ответа | window/notifications_manager_default.cpp:1139 | работает |
 | Колесо в просмотре | Масштаб вокруг курсора | media/viewer.rs:388-410 | Листает медиа; масштаб только с Ctrl | media/view/media_view_overlay_widget.cpp:7984-8003 | — |
-| Shift+клик при выборе сообщений | Выбирает все сообщения между двумя кликами | messages/batch.rs:193-201, 666-686 | Диапазон выбирают протяжкой мыши | history/history_inner_widget.cpp:2719-2721 | — |
+| Shift+клик при выборе сообщений | Выбирает все сообщения между двумя кликами | messages/batch.rs:207-215, 748-768 | Диапазон выбирают протяжкой мыши | history/history_inner_widget.cpp:2719-2721 | — |
 | Тройной клик по тексту сообщения | Выделяет весь текст сообщения | messages/rich.rs:698-700 | Выделяет абзац | history/history_inner_widget.cpp:2309-2313 | — |
 | Двойной клик по границе списка чатов | Сворачивает и разворачивает список | app/layout.rs:411-420 | Только перетаскивание границы | mainwidget.cpp:2662-2667 | — |
 | Запись голоса: увести мышь влево | Отменяет запись | media/record_bar.rs:181-182 | Отмена при отпускании вне поля | ../Resources/langs/lang.strings:5213 | — |
@@ -341,10 +341,10 @@
 | Двойной клик по слову, затем протяжка | Выделить слово, дальше по словам | чат | history/history_inner_widget.cpp:2777-2790 | messages/rich.rs:696-707, 732, 504 | есть | | – |
 | Тройной клик | Выделить абзац | чат | history/history_inner_widget.cpp:2304-2324 | messages/rich.rs:698-700 | частично | выделяется весь текст сообщения, а не абзац | S |
 | Alt+протяжка | Выделять текст по словам поверх ссылок, не открывая их | чат | history/history_inner_widget.cpp:5742; history/view/history_view_selection_modifier.cpp:16-24; boxes/keys_legend.cpp:367-368 | — | нет | учёт Alt при выделении | S |
-| Протяжка от пустого места через несколько сообщений, от текста в другое сообщение или за пузырь | Выбрать сообщения, а если первое уже выбрано — снять выбор | чат | history/history_inner_widget.cpp:2296-2300, 2350-2352, 2719-2721, 5800-5858 | messages/batch.rs:60-97, 299-472 | есть | у края лента прокручивается сама, как `_selectScroll` (history/history_inner_widget.cpp:5866): каждые 15 мс на 1–37px, тем быстрее, чем дальше указатель; messages/batch.rs:136-144, 361-412 | – |
+| Протяжка от пустого места через несколько сообщений, от текста в другое сообщение или за пузырь | Выбрать сообщения, а если первое уже выбрано — снять выбор | чат | history/history_inner_widget.cpp:2296-2300, 2350-2352, 2719-2721, 5800-5858 | messages/batch.rs:60-97, 346-522 | есть | у края лента прокручивается сама, как `_selectScroll` (history/history_inner_widget.cpp:5866): каждые 15 мс на 1–37px, тем быстрее, чем дальше указатель; messages/batch.rs:145-153, 407-458 | – |
 | Клик по времени сообщения | Выбрать это сообщение | чат | history/history_inner_widget.cpp:2705-2717 | ui/bubble.rs:457-471, 789 | частично | время стикера и эмодзи без пузыря не выбирает: его рисует ui/pictures.rs:222 | S |
-| Клик по сообщению в режиме выбора | Добавить или убрать из выбранных | чат | history/history_inner_widget.cpp:2662-2695 | messages/batch.rs:666-686 | есть | | – |
-| Ctrl+клик, Shift+клик по сообщению | В эталоне мышью ничего не выбирают: выбор клавишами только с клавиатуры (Ctrl+Пробел у сообщения в фокусе, Shift+↑/↓) | чат | history/history_inner_widget.cpp:4357, 4466 | Shift+клик в режиме выбора берёт диапазон: messages/batch.rs:193-201, 666-686 | есть | сверх эталона | – |
+| Клик по сообщению в режиме выбора | Добавить или убрать из выбранных | чат | history/history_inner_widget.cpp:2662-2695 | messages/batch.rs:748-768 | есть | | – |
+| Ctrl+клик, Shift+клик по сообщению | В эталоне мышью ничего не выбирают: выбор клавишами только с клавиатуры (Ctrl+Пробел у сообщения в фокусе, Shift+↑/↓) | чат | history/history_inner_widget.cpp:4357, 4466 | Shift+клик в режиме выбора берёт диапазон: messages/batch.rs:207-215, 748-768 | есть | сверх эталона | – |
 | Средняя кнопка: нажать и вести | Автопрокрутка истории; Esc останавливает | чат | history/history_inner_widget.cpp:2245-2250, 4306-4309; ui/widgets/middle_click_autoscroll.cpp:114; boxes/keys_legend.cpp:363-364 | — | нет | автопрокрутка средней кнопкой | M |
 | Правая кнопка | Меню сообщения, ссылки, выделенного текста | чат | history/history_inner_widget.cpp:2853-2865 | ui/bubble.rs:251-258, 135-137; messages/rich.rs:686-690 | есть | | – |
 | Перетаскивание наружу | Вынести выделенный текст, сообщения, фото или файл в другую программу или на чат для пересылки | чат | history/history_inner_widget.cpp:2508-2590 | — | нет | начало перетаскивания из окна (OLE drag) | L |
@@ -356,7 +356,7 @@
 | Ctrl+клик по ссылке | Открыть без подтверждения | чат | core/click_handler_types.cpp:498, 550 | — | нет | учёт Ctrl (messages/interact.rs:90) | S |
 | Средняя кнопка по ссылке | Открыть ссылку, как левой | чат | core/click_handler_types.cpp:750, 779, 820, 835 | — | нет | ссылки слушают только левую кнопку (messages/rich.rs:690-692) | S |
 | Ctrl+клик по «Ответить» в меню | Ответить в другом чате | меню сообщения | history/view/history_view_context_menu.cpp:853-861; history/history_widget.cpp:11140-11148 | — | нет | ответ в другом чате по Ctrl | M |
-| Ctrl+клик по кнопке «вниз» | Сразу к непрочитанным, минуя возврат к ответу | чат | history/view/history_view_corner_buttons.cpp:307-313 | messages/history.rs:824-829, 902-905 | есть | | – |
+| Ctrl+клик по кнопке «вниз» | Сразу к непрочитанным, минуя возврат к ответу | чат | history/view/history_view_corner_buttons.cpp:307-313 | messages/history.rs:826-831, 904-907 | есть | | – |
 | Ctrl+клик по «via @bot» | Профиль бота вместо вставки имени | чат | history/history_item_components.cpp:139-143 | — | нет | учёт Ctrl | S |
 | Ctrl+клик по кнопке «поделиться» у поста | Сразу в «Избранное» | канал | history/view/history_view_message.cpp:6378-6379 | — | нет | учёт Ctrl | S |
 | Ctrl при «Копировать ссылку» | Непубличная ссылка на сообщение | меню сообщения | history/view/history_view_context_menu.cpp:2127 | — | нет | учёт Ctrl | S |
