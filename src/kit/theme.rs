@@ -3,16 +3,23 @@
 //!
 //! A theme overrides `base.palette`; a value is either a hex colour or the name
 //! of another entry, exactly as in Telegram Desktop. `claude.tdesktop-theme` in
-//! turn overrides the tinted night theme.
+//! turn overrides the tinted night theme. A theme of Telegram Desktop can take
+//! another accent colour: `colorize` reads it anew with that.
 
+use colorize::{Colorizer, Rgba, Scheme, hex, rgb};
 use gpui::{Hsla, WindowAppearance, rgba};
 use std::{
     collections::{BTreeMap, HashMap},
     sync::{
         LazyLock, RwLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
 };
+
+mod colorize;
+pub mod editor;
+pub mod font;
+mod readable;
 
 /// `colors.palette` and the palettes inside `day-blue`, `night` and `night-green.tdesktop-theme`
 const BASE: &str = include_str!("../../assets/themes/base.palette");
@@ -67,18 +74,102 @@ impl Theme {
         }
     }
 
-    fn colors(self) -> Colors {
+    /// What is read over the palette
+    fn files(self) -> &'static [&'static str] {
         // Telegram has a picture behind the chats, and `chatBg` is its colour:
         // `background.png` of a theme, and for Classic the mean of the four
         // colours of the usual pattern.
         match self {
-            Self::Classic => colors(&["chatBg: #a9c595;"]),
-            Self::Day => colors(&[DAY, "chatBg: #74b4e0;"]),
-            Self::Tinted => colors(&[TINTED, "chatBg: #0e1621;"]),
-            Self::Night => colors(&[NIGHT, "chatBg: #18191d;"]),
-            Self::Claude => colors(&[TINTED, CLAUDE]),
+            Self::Classic => &["chatBg: #a9c595;"],
+            Self::Day => &[DAY, "chatBg: #74b4e0;"],
+            Self::Tinted => &[TINTED, "chatBg: #0e1621;"],
+            Self::Night => &[NIGHT, "chatBg: #18191d;"],
+            Self::Claude => &[TINTED, CLAUDE],
         }
     }
+
+    fn colors(self) -> Colors {
+        seen(plain(self.files()))
+    }
+
+    /// What its colorizer has to know: EmbeddedThemes and ColorizerFrom. Claude
+    /// is no theme of Telegram Desktop and has the one accent.
+    fn scheme(self) -> Option<Scheme> {
+        let (accent, light, keep) = match self {
+            Self::Classic | Self::Day => (0x40a7e3, (0, 160), &[][..]),
+            Self::Tinted => (0x5288c1, (64, 255), colorize::KEEP_TINTED),
+            Self::Night => (0x3fc1b0, (64, 255), colorize::KEEP_NIGHT),
+            Self::Claude => return None,
+        };
+        Some(Scheme { accent, light, keep })
+    }
+
+    /// How dark and how light an accent of the theme may be
+    pub fn accent_limits(self) -> (i32, i32) {
+        self.scheme().map_or((0, 255), |scheme| scheme.light)
+    }
+
+    /// The accents that are offered under the tiles: the theme's own and
+    /// DefaultAccentColors
+    pub fn accents(self) -> Option<[u32; 9]> {
+        let own = self.scheme()?.accent;
+        let [a, b, c, d, e, f, g, h] = match self {
+            Self::Tinted => [0x58bfe8, 0x466f42, 0xaa6084, 0xa46d3c, 0x917bbd, 0xab5149, 0x697b97, 0x9b834b],
+            Self::Night => [0x60a8e7, 0x4e9c57, 0xca7896, 0xcc925c, 0xa58ed2, 0xd27570, 0x7b8799, 0xcbac67],
+            _ => [0x45bce7, 0x52b440, 0xd46c99, 0xdf8a49, 0x9978c8, 0xc55245, 0x687b98, 0xdea922],
+        };
+        Some([own, a, b, c, d, e, f, g, h])
+    }
+
+    /// The colours with another accent, as ColorizerForTheme, LoadTheme with
+    /// it and EnsureAccentReadable leave them
+    fn accented(self, accent: u32) -> Option<HashMap<String, Rgba>> {
+        let with = Colorizer::new(&self.scheme()?, accent);
+        let theme = plain(self.files());
+        let mut palette = colorize::load(BASE, &self.files().join("\n"), &with);
+        // kMustBeContrast of the style generator
+        for (over, under) in [("dialogsMenuIconFg", "dialogsBg"), ("windowBoldFg", "windowBg")] {
+            palette.insert(over.into(), colorize::apart(palette[over], palette[under]));
+        }
+        readable::bubbles(&mut palette, &theme);
+        // The picture of a theme follows the accent, the pattern of Classic does not.
+        let [r, g, b, a] = theme["chatBg"];
+        let [r, g, b] = if self == Self::Classic { [r, g, b] } else { with.plain([r, g, b]) };
+        palette.insert("chatBg".into(), [r, g, b, a]);
+        Some(palette)
+    }
+}
+
+/// The accent colour of Windows as it was when it was asked for last, and no
+/// colour above white while Windows tells none. Everything is drawn with
+/// this one, so that the palette, the tiles and the circles agree.
+static SYSTEM_ACCENT: LazyLock<AtomicU32> = LazyLock::new(|| AtomicU32::new(read_system_accent()));
+
+/// The accent colour of Windows, as its window manager keeps it
+fn read_system_accent() -> u32 {
+    use windows::{
+        Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW},
+        core::w,
+    };
+    let (mut color, mut size) = (0u32, 4u32);
+    let (key, name) = (w!("Software\\Microsoft\\Windows\\DWM"), w!("AccentColor"));
+    let to = Some((&raw mut color).cast());
+    let read = unsafe { RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, None, to, Some(&mut size)) };
+    // It is kept as opacity, blue, green and red.
+    if read.is_ok() { color.swap_bytes() >> 8 } else { u32::MAX }
+}
+
+/// SystemAccentColor
+pub fn system_accent() -> Option<u32> {
+    Some(SYSTEM_ACCENT.load(Ordering::Relaxed)).filter(|color| *color != u32::MAX)
+}
+
+/// Asks Windows for its accent colour anew, and tells whether it is another
+/// one now: QGuiApplication::paletteChanged. GPUI does not tell of that, so
+/// it is asked whenever the window comes to the front.
+pub fn note_system_accent() -> bool {
+    let now = read_system_accent();
+    SYSTEM_ACCENT.swap(now, Ordering::Relaxed) != now
 }
 
 /// Whether Windows is dark. `main` says it at the start and after every change.
@@ -97,19 +188,30 @@ pub struct Themes {
     pub night: Theme,
     pub dark: bool,
     pub auto: bool,
+    /// The accent colour chosen for each theme of Telegram Desktop, in the
+    /// order of `Theme::ALL`: themesAccentColors
+    pub accents: [Option<u32>; 4],
+    /// The accent colour of Windows goes before them: systemAccentColorEnabled
+    pub system_accent: bool,
 }
 
 impl Default for Themes {
     /// Whoever had the program before it had this choice keeps the look that it had.
     fn default() -> Self {
-        Self { day: Theme::Classic, night: Theme::Claude, dark: true, auto: false }
+        Self { night: Theme::Claude, dark: true, auto: false, ..Self::NEW }
     }
 }
 
 impl Themes {
     /// A new installation looks like Telegram Desktop and follows Windows.
-    pub const NEW: Self =
-        Self { day: Theme::Classic, night: Theme::Tinted, dark: false, auto: true };
+    pub const NEW: Self = Self {
+        day: Theme::Classic,
+        night: Theme::Tinted,
+        dark: false,
+        auto: true,
+        accents: [None; 4],
+        system_accent: false,
+    };
 
     /// The one that is on
     pub fn theme(self) -> Theme {
@@ -128,46 +230,95 @@ impl Themes {
             self.dark = SYSTEM_DARK.load(Ordering::Relaxed);
         }
     }
+
+    /// The accent that a theme has now: that of Windows, or the one chosen
+    /// for it. Nothing leaves the theme as its palette is: ColorizerForTheme.
+    pub fn accent(self, theme: Theme) -> Option<u32> {
+        theme.scheme()?;
+        let system = if self.system_accent { system_accent() } else { None };
+        system.or(self.accents[theme as usize])
+    }
+
+    /// A circle under the tiles: the theme that is on takes this accent, and
+    /// Windows decides it no longer.
+    pub fn choose_accent(&mut self, accent: u32) {
+        let at = self.theme() as usize;
+        if let Some(chosen) = self.accents.get_mut(at) {
+            (*chosen, self.system_accent) = (Some(accent), false);
+        }
+    }
+
+    /// What the tile of a theme shows with the accent of the theme:
+    /// ColorsFromScheme, and the radio button of CloudListCheck::ensureContrast
+    pub fn preview(self, theme: Theme) -> [u32; 4] {
+        let colors = theme.preview();
+        let with = theme.scheme().zip(self.accent(theme)).map(|(scheme, accent)| Colorizer::new(&scheme, accent));
+        let Some(with) = with else { return colors };
+        with.tile(colors.map(rgb)).map(|[r, g, b]| u32::from_be_bytes([0, r, g, b]))
+    }
+
+    /// The lines of `layout.txt` about the accents, and one of them read
+    pub fn accent_lines(self) -> String {
+        let line = |(theme, accent): (Theme, Option<u32>)| Some(format!("accent_{} = {:06x}\n", theme.name(), accent?));
+        Theme::ALL.into_iter().zip(self.accents).filter_map(line).collect()
+    }
+
+    pub fn read_accent(&mut self, name: &str, color: &str) {
+        let at = Theme::ALL.iter().position(|theme| name.strip_prefix("accent_") == Some(theme.name()));
+        // Six hex digits and nothing else: `from_str_radix` would take a sign too.
+        let digits = color.len() == 6 && color.bytes().all(|digit| digit.is_ascii_hexdigit());
+        let color = u32::from_str_radix(color, 16).ok().filter(|_| digits);
+        if let Some(chosen) = at.and_then(|at| self.accents.get_mut(at)) {
+            *chosen = color;
+        }
+    }
+
+    fn colors(self) -> Colors {
+        let theme = self.theme();
+        self.accent(theme).and_then(|accent| theme.accented(accent)).map_or_else(|| theme.colors(), seen)
+    }
 }
 
 /// The colours of the chosen theme
 static COLORS: LazyLock<RwLock<Colors>> =
     LazyLock::new(|| RwLock::new(Themes::default().theme().colors()));
 
-/// Everything that is drawn from now on has the colours of this theme.
-pub fn set(theme: Theme) {
-    *COLORS.write().unwrap() = theme.colors();
+/// Everything that is drawn from now on has the colours of the theme that is
+/// on, with its accent.
+pub fn set(themes: Themes) {
+    *COLORS.write().unwrap() = themes.colors();
+}
+
+/// The colours as GPUI draws them
+fn seen(palette: HashMap<String, Rgba>) -> Colors {
+    palette.into_iter().map(|(name, color)| (name, rgba(u32::from_be_bytes(color)).into())).collect()
 }
 
 /// The palette with a theme on top of it. Each part of a theme overrides the ones before it.
-fn colors(theme: &[&str]) -> Colors {
+fn plain(theme: &[&str]) -> HashMap<String, Rgba> {
     let base = parse(BASE);
     let theme: Raw = theme.iter().flat_map(|part| parse(part)).collect();
     let names = base.keys().chain(theme.keys());
     names.filter_map(|name| Some((name.clone(), resolve(&base, &theme, name, 0)?.0))).collect()
 }
 
-fn parse(source: &str) -> Raw {
-    source
-        .lines()
-        .filter_map(|line| {
-            let line = line.split("//").next()?.trim();
-            let (name, value) = line.strip_suffix(';')?.split_once(':')?;
-            Some((name.trim().to_string(), value.trim().to_string()))
-        })
-        .collect()
+/// The lines `name: value;` of a palette file, in their order
+fn lines(source: &str) -> impl Iterator<Item = (&str, &str)> {
+    source.lines().filter_map(|line| {
+        let line = line.split("//").next()?.trim();
+        let (name, value) = line.strip_suffix(';')?.split_once(':')?;
+        Some((name.trim(), value.trim()))
+    })
 }
 
-fn hex(value: &str) -> Option<Hsla> {
-    let hex = value.strip_prefix('#')?;
-    let number = u32::from_str_radix(hex, 16).ok()?;
-    Some(rgba(if hex.len() == 6 { number << 8 | 0xff } else { number }).into())
+fn parse(source: &str) -> Raw {
+    lines(source).map(|(name, value)| (name.to_string(), value.to_string())).collect()
 }
 
 /// The colour of a name, and whether the theme is what says it. An entry that a
 /// theme leaves out takes the colour after `|` in the palette, but only if the
 /// theme says that one: `palette::compute` of Telegram Desktop.
-fn resolve(base: &Raw, theme: &Raw, name: &str, depth: usize) -> Option<(Hsla, bool)> {
+fn resolve(base: &Raw, theme: &Raw, name: &str, depth: usize) -> Option<(Rgba, bool)> {
     if depth > 32 {
         return None;
     }
@@ -323,9 +474,11 @@ mod tests {
         crate::app::hidden::sources().into_iter().map(|(_, text)| text).collect()
     });
 
-    /// Every string in the sources that names a colour, however it is passed on.
+    /// Every string in the sources that names a colour, however it is passed
+    /// on. What only the tests of a file name is not drawn.
     fn used(colors: &Colors) -> Vec<&'static str> {
-        SOURCES.iter().flat_map(|s| s.split('"')).filter(|s| colors.contains_key(*s)).collect()
+        let drawn = |source: &'static String| source.split("mod tests {").next().unwrap_or_default();
+        SOURCES.iter().map(drawn).flat_map(|s| s.split('"')).filter(|s| colors.contains_key(*s)).collect()
     }
 
     #[test]
@@ -393,52 +546,54 @@ mod tests {
         }
     }
 
+    /// What is read, and what is glanced at
+    const READ: [(&str, &str); 10] = [
+        ("windowFg", "windowBg"),
+        ("windowBoldFg", "windowBg"),
+        ("boxTextFg", "boxBg"),
+        ("boxTitleFg", "boxBg"),
+        ("historyComposeAreaFg", "historyComposeAreaBg"),
+        ("dialogsNameFg", "dialogsBg"),
+        ("historyTextInFg", "msgInBg"),
+        ("historyTextOutFg", "msgOutBg"),
+        ("botKbColor", "botKbBg"),
+        ("toastFg", "toastBg"),
+    ];
+    const GLANCED: [(&str, &str); 24] = [
+        ("windowSubTextFg", "windowBg"),
+        ("windowActiveTextFg", "windowBg"),
+        ("menuIconFg", "windowBg"),
+        ("lightButtonFg", "boxBg"),
+        ("attentionButtonFg", "boxBg"),
+        ("activeButtonFg", "activeButtonBg"),
+        ("placeholderFg", "historyComposeAreaBg"),
+        ("dialogsTextFg", "dialogsBg"),
+        ("dialogsDateFg", "dialogsBg"),
+        ("dialogsNameFgActive", "dialogsBgActive"),
+        ("dialogsTextFgActive", "dialogsBgActive"),
+        ("dialogsUnreadFg", "dialogsUnreadBg"),
+        ("sideBarTextFg", "sideBarBg"),
+        ("sideBarIconFg", "sideBarBg"),
+        ("sideBarTextFgActive", "sideBarBgActive"),
+        ("msgInDateFg", "msgInBg"),
+        ("msgOutDateFg", "msgOutBg"),
+        ("msgOutServiceFg", "msgOutBg"),
+        ("historyLinkInFg", "msgInBg"),
+        ("historyLinkOutFg", "msgOutBg"),
+        ("msgInMonoFg", "msgInBg"),
+        ("msgOutMonoFg", "msgOutBg"),
+        ("historyOutIconFg", "msgOutBg"),
+        ("emojiIconFg", "emojiPanBg"),
+    ];
+
     /// What Telegram Desktop's own themes are held to: what is read has the
     /// contrast of WCAG, and what is glanced at stands out at least. Their
     /// white on blue and grey on white are below 4.5 by design.
     #[test]
     fn telegram_themes_are_readable() {
-        let read = [
-            ("windowFg", "windowBg"),
-            ("windowBoldFg", "windowBg"),
-            ("boxTextFg", "boxBg"),
-            ("boxTitleFg", "boxBg"),
-            ("historyComposeAreaFg", "historyComposeAreaBg"),
-            ("dialogsNameFg", "dialogsBg"),
-            ("historyTextInFg", "msgInBg"),
-            ("historyTextOutFg", "msgOutBg"),
-            ("botKbColor", "botKbBg"),
-            ("toastFg", "toastBg"),
-        ];
-        let glanced = [
-            ("windowSubTextFg", "windowBg"),
-            ("windowActiveTextFg", "windowBg"),
-            ("menuIconFg", "windowBg"),
-            ("lightButtonFg", "boxBg"),
-            ("attentionButtonFg", "boxBg"),
-            ("activeButtonFg", "activeButtonBg"),
-            ("placeholderFg", "historyComposeAreaBg"),
-            ("dialogsTextFg", "dialogsBg"),
-            ("dialogsDateFg", "dialogsBg"),
-            ("dialogsNameFgActive", "dialogsBgActive"),
-            ("dialogsTextFgActive", "dialogsBgActive"),
-            ("dialogsUnreadFg", "dialogsUnreadBg"),
-            ("sideBarTextFg", "sideBarBg"),
-            ("sideBarIconFg", "sideBarBg"),
-            ("sideBarTextFgActive", "sideBarBgActive"),
-            ("msgInDateFg", "msgInBg"),
-            ("msgOutDateFg", "msgOutBg"),
-            ("msgOutServiceFg", "msgOutBg"),
-            ("historyLinkInFg", "msgInBg"),
-            ("historyLinkOutFg", "msgOutBg"),
-            ("msgInMonoFg", "msgInBg"),
-            ("msgOutMonoFg", "msgOutBg"),
-            ("historyOutIconFg", "msgOutBg"),
-            ("emojiIconFg", "emojiPanBg"),
-        ];
         for theme in [Theme::Classic, Theme::Day, Theme::Tinted, Theme::Night] {
             let colors = theme.colors();
-            let pairs = read.iter().map(|pair| (pair, 4.5)).chain(glanced.iter().map(|pair| (pair, 2.)));
+            let pairs = READ.iter().map(|pair| (pair, 4.5)).chain(GLANCED.iter().map(|pair| (pair, 2.)));
             for ((text, back), least) in pairs {
                 let ratio = contrast(&colors, text, back);
                 assert!(ratio >= least, "{text} on {back} in {theme:?}: {ratio}");
@@ -463,6 +618,140 @@ mod tests {
             for name in asked.chain(source.split('"').filter(known)) {
                 for (theme, colors) in &themes {
                     assert!(colors.contains_key(name), "{name} in {theme:?}");
+                }
+            }
+        }
+    }
+
+    /// What Telegram Desktop makes of its themes with other accents. Its own
+    /// code (style_palette_colorizer.cpp, LoadTheme, palette::finalize and
+    /// EnsureBubblesReadable) was run with the QColor of Qt 6.11 for these.
+    #[test]
+    fn a_theme_takes_another_accent() {
+        for (theme, accent, name, wanted) in [
+            (Theme::Classic, 0xd46c99, "windowBgActive", 0xd46c99ff_u32),
+            (Theme::Classic, 0xd46c99, "windowActiveTextFg", 0xbf4b7fff),
+            (Theme::Classic, 0xd46c99, "dialogsBgActive", 0xca6993ff),
+            (Theme::Classic, 0xd46c99, "msgInBgSelected", 0xebccd7ff),
+            (Theme::Classic, 0xd46c99, "sideBarBgActive", 0x281b1fff),
+            // What is not near the old accent stays, and so do the names of people.
+            (Theme::Classic, 0xd46c99, "msgOutBg", 0xeffddeff),
+            (Theme::Classic, 0xd46c99, "historyPeer1NameFg", 0xc03d33ff),
+            (Theme::Tinted, 0xa46d3c, "boxTextFgGood", 0x5598dbff),
+            // A name that the theme leaves out takes what stands after `|` in the palette.
+            (Theme::Classic, 0xd46c99, "dialogsArchiveFg", 0x222222ff),
+            (Theme::Classic, 0x40a7e3, "windowActiveTextFg", 0x168dcdff),
+            // The pattern behind the chats of Classic stays, the picture of another theme does not.
+            (Theme::Classic, 0xd46c99, "chatBg", 0xa9c595ff),
+            (Theme::Day, 0x52b440, "chatBg", 0x6fb165ff),
+            (Theme::Day, 0x52b440, "windowBgActive", 0x54b440ff),
+            (Theme::Day, 0x52b440, "msgOutBg", 0xe3f9dfff),
+            (Theme::Tinted, 0xa46d3c, "windowBg", 0x241a12ff),
+            (Theme::Tinted, 0xa46d3c, "windowBgActive", 0xa46c3cff),
+            (Theme::Tinted, 0xa46d3c, "msgOutBg", 0x653f1fff),
+            (Theme::Tinted, 0xa46d3c, "historyLinkOutFg", 0xffab77ff),
+            (Theme::Tinted, 0xa46d3c, "chatBg", 0x1c140aff),
+            (Theme::Night, 0x60a8e7, "dialogsBgActive", 0x1966b3ff),
+            (Theme::Night, 0x60a8e7, "lightButtonFg", 0x91c7f6ff),
+            (Theme::Night, 0x60a8e7, "windowBg", 0x282e33ff),
+            (Theme::Night, 0x60a8e7, "chatBg", 0x18191dff),
+            // lightnessMax and lightnessMin
+            (Theme::Classic, 0xffffff, "windowBgActive", 0xa0a0a0ff),
+            (Theme::Tinted, 0x000000, "windowBgActive", 0x404040ff),
+            // keepContrast: white on a button that has become light turns dark.
+            (Theme::Tinted, 0xffffff, "activeButtonFg", 0x383838ff),
+            (Theme::Night, 0xffffff, "activeButtonFg", 0x282e33ff),
+            (Theme::Night, 0x60a8e7, "activeButtonFg", 0xffffffff),
+            // EnsureBubblesReadable: the colorizer alone gives bd8213, 3f9924, bdeafc and 383838.
+            (Theme::Tinted, 0xdea922, "msgOutBgSelected", 0x6c4800ff),
+            (Theme::Tinted, 0xdea922, "msgInBgSelected", 0xa06c00ff),
+            (Theme::Tinted, 0x52b440, "msgInBgSelected", 0x2c8806ff),
+            (Theme::Classic, 0x52b440, "historyLinkInFgSelected", 0x2b970bff),
+            (Theme::Day, 0x45bce7, "msgOutBgSelected", 0xbae7f9ff),
+            (Theme::Day, 0x45bce7, "historyFileOutIconFgSelected", 0xbae7f9ff),
+            (Theme::Night, 0x000000, "msgInMonoFg", 0x828282ff),
+        ] {
+            let got = u32::from_be_bytes(theme.accented(accent).unwrap()[name]);
+            assert_eq!(got, wanted, "{name} of {theme:?} with {accent:06x}: {got:08x}");
+        }
+        assert!(Theme::Claude.accented(0xd46c99).is_none());
+        // The tiles: the background, both messages and the radio button
+        for (theme, accent, wanted) in [
+            (Theme::Classic, 0xd46c99, [0x9bd494, 0xeaffdc, 0xffffff, 0xffffff]),
+            (Theme::Day, 0x52b440, [0x83c674, 0xe2ffdc, 0xffffff, 0xffffff]),
+            (Theme::Tinted, 0xa46d3c, [0x52433b, 0xbf7049, 0x776258, 0xbf7049]),
+            (Theme::Night, 0x60a8e7, [0x485761, 0x6b808d, 0x6b808d, 0x98c2e4]),
+            // Its radio button would be lost on the background.
+            (Theme::Night, 0x123456, [0x485761, 0x6b808d, 0x6b808d, 0x0b1015]),
+        ] {
+            let mut themes = Themes::NEW;
+            assert_eq!(themes.preview(theme), theme.preview());
+            themes.accents[theme as usize] = Some(accent);
+            assert_eq!(themes.preview(theme), wanted, "{theme:?} with {accent:06x}");
+        }
+    }
+
+    #[test]
+    fn an_accent_is_chosen_for_the_theme_that_is_on() {
+        let mut themes = Themes { system_accent: true, ..Themes::NEW };
+        themes.choose_accent(0xd46c99);
+        themes.choose(Theme::Night);
+        themes.choose_accent(0x60a8e7);
+        assert_eq!((themes.accents, themes.system_accent), ([Some(0xd46c99), None, None, Some(0x60a8e7)], false));
+        assert_eq!(themes.accent(Theme::Classic), Some(0xd46c99));
+        assert_eq!((themes.accent(Theme::Day), themes.accent(Theme::Claude)), (None, None));
+        // Claude has no other accents.
+        themes.choose(Theme::Claude);
+        themes.choose_accent(0x123456);
+        assert_eq!(themes.accents, [Some(0xd46c99), None, None, Some(0x60a8e7)]);
+        assert_eq!((Theme::Claude.accents(), Theme::Claude.accent_limits()), (None, (0, 255)));
+        assert_eq!(Theme::Tinted.accents().unwrap()[..2], [0x5288c1, 0x58bfe8]);
+        // As `layout.txt` keeps them
+        assert_eq!(themes.accent_lines(), "accent_classic = d46c99\naccent_night = 60a8e7\n");
+        let mut read = Themes::NEW;
+        for (name, color) in [("accent_classic", "d46c99"), ("accent_night", "60a8e7"), ("accent_claude", "123456")] {
+            read.read_accent(name, color);
+        }
+        assert_eq!(read.accents, themes.accents);
+        read.read_accent("accent_night", "1234567");
+        read.read_accent("accent_classic", "pink");
+        assert_eq!(read.accents, [None; 4]);
+        for (wrong, right) in [("fff", None), ("+d46c9", None), ("d46c99 ", None), ("D46C99", Some(0xd46c99))] {
+            read.read_accent("accent_day", wrong);
+            assert_eq!(read.accents[1], right, "{wrong}");
+        }
+    }
+
+    /// With every accent what is read keeps the contrast of WCAG, and in a
+    /// message every part keeps the floor that EnsureBubblesReadable has for
+    /// it, unless the theme itself is below that. With the accents that are
+    /// offered under the tiles the rest stands out as before.
+    #[test]
+    fn every_accent_leaves_the_text_readable() {
+        let selected = [("historyTextInFgSelected", "msgInBgSelected"), ("historyTextOutFgSelected", "msgOutBgSelected")];
+        // The link, the service text, the date, the monospace text; and the
+        // floors of GlobalFloors by day and by night.
+        let roles = [("historyLink{}Fg", 2.5_f32, 3.), ("msg{}ServiceFg", 2.2, 3.), ("msg{}DateFg", 1.7, 3.), ("msg{}MonoFg", 2.4, 3.)];
+        for theme in [Theme::Classic, Theme::Day, Theme::Tinted, Theme::Night] {
+            let plain = theme.colors();
+            let offered = theme.accents().unwrap();
+            for accent in offered.into_iter().chain([0x000000, 0xffffff, 0xff0000, 0x00ff00, 0xffff00, 0x0078d4]) {
+                let colors = seen(theme.accented(accent).unwrap());
+                let told = |text: &str, back: &str, least: f32| {
+                    let ratio = contrast(&colors, text, back);
+                    assert!(ratio >= least, "{text} on {back} in {theme:?} with {accent:06x}: {ratio}");
+                };
+                READ.iter().chain(&selected).for_each(|(text, back)| told(text, back, 4.5));
+                for (way, bubble) in [("In", "msgInBg"), ("Out", "msgOutBg")] {
+                    for (role, day, night) in roles {
+                        let role = role.replace("{}", way);
+                        let floor = if theme.is_dark() { night } else { day };
+                        // The contrast is counted a little differently there.
+                        told(&role, bubble, floor.min(contrast(&plain, &role, bubble)) - 0.02);
+                    }
+                }
+                if offered.contains(&accent) {
+                    GLANCED.iter().for_each(|(text, back)| told(text, back, 1.9));
                 }
             }
         }

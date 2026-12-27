@@ -161,6 +161,10 @@ pub enum Dialog {
     /// Windows decides whether it is night, and the user wants another theme
     /// (or, with none, the other time of day): the main button ends that.
     AutoNight(Option<crate::kit::theme::Theme>),
+    /// An accent colour of the user's own for the theme that is on
+    Accent(crate::kit::theme::editor::Editor),
+    /// The family that everything is written in
+    Font(crate::kit::theme::font::Fonts),
     /// The wallpapers of Telegram, and one that is tried on before it is taken
     Wallpaper(crate::settings::window::Wallpapers),
     Terms { id: String, text: String },
@@ -335,6 +339,8 @@ impl Rustgram {
             | Dialog::Album { field, .. }
             | Dialog::SetName { field, .. } => window.focus(&field.focus_handle(cx), cx),
             Dialog::Code { language, .. } => window.focus(&language.focus_handle(cx), cx),
+            Dialog::Accent(editor) => window.focus(&editor.first().focus_handle(cx), cx),
+            Dialog::Font(fonts) => window.focus(&fonts.find().focus_handle(cx), cx),
             Dialog::Contact { first, .. } => window.focus(&first.focus_handle(cx), cx),
             Dialog::NewStickers(maker) => window.focus(&maker.title.focus_handle(cx), cx),
             Dialog::Story(post) => window.focus(&post.caption.focus_handle(cx), cx),
@@ -386,7 +392,10 @@ impl Rustgram {
     /// next one and never leaves the box: FocusNextPrevChildBlocked. So do
     /// the arrows, unless a field has them for its text.
     pub fn dialog_key(&mut self, key: &str, shift: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.dates_key(key, cx) || self.picker_key(key, window, cx) {
+        if self.dates_key(key, cx) || self.picker_key(key, window, cx) || self.accent_key(key, window, cx) {
+            return true;
+        }
+        if self.font_key(key, cx) {
             return true;
         }
         let writing = typing(window);
@@ -446,6 +455,7 @@ impl Rustgram {
             Some(Dialog::Forward { find, .. } | Dialog::LinkCall(Step::Invite { find, .. })) => find.clone(),
             Some(Dialog::Hand(hand)) => hand.find.clone(),
             Some(Dialog::Except(except)) => except.find.clone(),
+            Some(Dialog::Font(fonts)) => fonts.find().clone(),
             _ => return false,
         };
         let full = !field.read(cx).text().is_empty();
@@ -666,6 +676,8 @@ impl Rustgram {
             }
             Dialog::Stickers(set) => self.keep_set(set, cx),
             Dialog::AutoNight(theme) => self.theme_auto_off(theme, cx),
+            Dialog::Accent(editor) => self.theme_accent_choose(editor.color(), cx),
+            Dialog::Font(fonts) => self.font_save(fonts.family(), cx),
             Dialog::Wallpaper(_) => {}
             Dialog::Rate(rating) => self.send_rating(rating, cx),
             Dialog::Album { id, story, field } => {
@@ -1189,6 +1201,17 @@ impl Rustgram {
                 let words = text(t("lng_settings_auto_night_warning").into());
                 ("Telegram", words, t("lng_settings_auto_night_disable"), "lightButtonFg")
             }
+            // ColorsPalette::selectCustom
+            Dialog::Accent(editor) => {
+                use crate::kit::lang::t;
+                let title = t("lng_settings_theme_accent_title");
+                (title, self.accent_box(editor, scale, cx), t("lng_settings_save"), "lightButtonFg")
+            }
+            // ChooseFontBox
+            Dialog::Font(fonts) => {
+                use crate::kit::lang::t;
+                (t("lng_font_box_title"), self.font_box(fonts, scale, cx), t("lng_settings_save"), "lightButtonFg")
+            }
             Dialog::Wallpaper(papers) => self.wallpapers_box(papers, scale, cx),
             Dialog::Terms { text: words, .. } => {
                 let body = div()
@@ -1282,6 +1305,8 @@ impl Rustgram {
             .w(px(match dialog {
                 Dialog::Stats(_) => crate::groups::stats::WIDTH,
                 Dialog::Wallpaper(_) => 364.,
+                // colorEditWidth
+                Dialog::Accent(_) => 390.,
                 _ => 320.,
             }))
             .rounded(px(8.)) // boxRadius
