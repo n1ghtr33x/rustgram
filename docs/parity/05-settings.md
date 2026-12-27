@@ -173,7 +173,7 @@
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
 | Выбор встроенной темы плитками с превью | settings/sections/settings_chat.cpp:723 | settings/window/themes.rs:37; settings/window/main_page.rs:297 | есть | – | – | вид |
-| Светлые темы Classic и Day | window/themes/window_themes_embedded.cpp:360; window/themes/window_themes_embedded.cpp:371 | kit/theme.rs:74; kit/theme.rs:75 | частично | днём темы чатов и цвета профилей берут тёмные варианты (chats/wall.rs:139, 386; people/tints.rs:26; в эталоне window/section_widget.cpp:201); Day просмотрена только на главном окне, настройках чатов и звонке | S | вид |
+| Светлые темы Classic и Day | window/themes/window_themes_embedded.cpp:360; window/themes/window_themes_embedded.cpp:371 | kit/theme.rs:74; kit/theme.rs:75 | частично | На цветной обложке профиля днём значок «назад» серый на цветном (people/profile.rs:194 берёт boxTitleCloseFg: чужой файл); остальные экраны в Day просмотрены, темы чатов и цвета профилей днём светлые (chats/wall.rs:158; people/tints.rs:24) | S | вид |
 | Тёмные темы Tinted и Night | window/themes/window_themes_embedded.cpp:382; window/themes/window_themes_embedded.cpp:393 | kit/theme.rs:76; kit/theme.rs:77 | есть | – | – | вид |
 | Акцентный цвет темы: готовые и свой | settings/sections/settings_chat.cpp:737; settings/sections/settings_chat.cpp:1968 | — | нет | Кружки цветов, окно своего цвета, пересчёт палитры от акцента (window/themes/window_themes_embedded.cpp:400) | M | вид |
 | Системный акцентный цвет Windows | settings/sections/settings_chat.cpp:746 | — | нет | Чтение цвета Windows и выключатель | S | вид |
@@ -186,11 +186,11 @@
 | Редактор тем: палитра, поиск ключей, импорт и экспорт | settings/sections/settings_chat.cpp:1182; window/themes/window_theme_editor.cpp:755 | — | нет | Весь редактор и окно создания темы (window/themes/window_theme_editor_box.cpp:716) | L | редкое |
 | Публикация темы: название, ссылка, фон | window/themes/window_theme_editor_box.cpp:840 | — | нет | Сохранение темы в облако и ссылка t.me/addtheme | L | редкое |
 | Ссылки на темы t.me/addtheme | core/local_url_handlers.cpp:1886 | — | нет | Такая ссылка попадает в «пока не поддерживаются» (telegram/deep.rs:100) | M | редкое |
-| Темы отдельных чатов | ui/chat/choose_theme_controller.cpp:245 | chats/wall.rs:211; chats/wall.rs:284 | частично | Узор обоев не рисуется (вместо него более тёмные цвета), темы из подарков пропускаются (chats/wall.rs:154) | M | вид |
-| Фон чатов из галереи Telegram | settings/sections/settings_chat.cpp:830; boxes/background_box.cpp:162 | kit/backdrop.rs:17; kit/backdrop.rs:118 | частично | Вместо галереи пять своих тёмных градиентов и «без фона»; нет обоев, узоров и цветов Telegram (getInstalledBackgrounds) | L | вид |
-| Свой фон из файла | settings/sections/settings_chat.cpp:838; boxes/background_box.cpp:175 | kit/backdrop.rs:94 | частично | Фон хранится только на этом компьютере и всегда затемняется на 35 % (kit/backdrop.rs:25) | S | вид |
-| Предпросмотр фона: размытие, затемнение, образцы сообщений | boxes/background_preview_box.cpp:344; boxes/background_preview_box.cpp:546 | — | нет | Окно предпросмотра с галочками и ползунком | M | вид |
-| Замостить фон | settings/sections/settings_chat.cpp:1518 | — | нет | Выключатель и повтор картинки | S | вид |
+| Темы отдельных чатов | ui/chat/choose_theme_controller.cpp:245 | chats/wall.rs:301; chats/wall.rs:336 | есть | – | – | вид |
+| Фон чатов из галереи Telegram | settings/sections/settings_chat.cpp:830; boxes/background_box.cpp:162 | settings/window/wallpapers.rs:160; settings/window/wallpapers.rs:468 | есть | – | – | вид |
+| Свой фон из файла | settings/sections/settings_chat.cpp:838; boxes/background_box.cpp:175 | settings/window/wallpapers.rs:223; settings/window/wallpapers.rs:317 | есть | – | – | вид |
+| Предпросмотр фона: размытие, затемнение, образцы сообщений | boxes/background_preview_box.cpp:344; boxes/background_preview_box.cpp:546 | settings/window/wallpapers.rs:561; settings/window/wallpapers.rs:673 | частично | Нет кнопки, которая показывает окно в другом виде, светлом или тёмном (background_preview_box.cpp:502-507), выбора «для меня и собеседника» у обоев чата (740-812; ставятся только для себя) и круга загрузки (913); «Поделиться» относится к ссылкам t.me/bg | S | вид |
+| Замостить фон | settings/sections/settings_chat.cpp:1518 | settings/window/wallpapers.rs:381; kit/backdrop.rs:386 | есть | – | – | вид |
 | Убрать или сбросить фон | boxes/background_box.cpp:185; boxes/background_box.cpp:305 | kit/backdrop.rs:133 | есть | – | – | вид |
 | Ссылки на обои t.me/bg и «поделиться» | boxes/background_preview_box.cpp:499; boxes/background_preview_box.cpp:1156 | — | нет | searchBackground по ссылке и копирование ссылки | M | редкое |
 

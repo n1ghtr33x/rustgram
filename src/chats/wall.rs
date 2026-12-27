@@ -236,11 +236,13 @@ impl Rustgram {
         }
     }
 
-    /// Downloads what the wallpaper and the theme of a chat are drawn with.
+    /// Downloads what the wallpaper of a chat is drawn with, and the patterns
+    /// of all themes: they are few and small, and when the other side chooses
+    /// one for an open chat, nothing here is told to download it.
     pub fn want_wall(&mut self, id: i64, cx: &mut Context<Self>) {
         let own = self.chat(id).and_then(|chat| chat.wall.as_ref()).map(|wall| wall.file);
-        let themed = self.look_of(id).map(|look| look.sides.clone().map(|(wall, _)| wall.map_or(0, |wall| wall.file)));
-        let files: Vec<i32> = own.into_iter().chain(themed.into_iter().flatten()).collect();
+        let themed = self.looks.iter().flat_map(|look| &look.sides).filter_map(|(wall, _)| Some(wall.as_ref()?.file));
+        let files: Vec<i32> = own.into_iter().chain(themed).collect();
         self.want_files(&files, cx);
     }
 
@@ -310,10 +312,6 @@ impl Rustgram {
     }
 
     fn set_look(&mut self, chat: i64, name: String, cx: &mut Context<Self>) {
-        // Its patterns, before Telegram says that the chat has it
-        let look = self.looks.iter().find(|look| look.name == name);
-        let files: Vec<i32> = look.iter().flat_map(|look| &look.sides).filter_map(|(wall, _)| Some(wall.as_ref()?.file)).collect();
-        self.want_files(&files, cx);
         if let Some(client) = self.client() {
             let theme = (!name.is_empty())
                 .then_some(InputChatTheme::Emoji(types::InputChatThemeEmoji { name }));
