@@ -2,6 +2,7 @@
 //! mouse. Sizes are those of media_view.style.
 
 use crate::{
+    app::keys::{Keys, View},
     kit::anim,
     kit::emoji,
     kit::icons::icon,
@@ -42,6 +43,8 @@ const WAIT: u64 = 1100;
 pub(super) const HIDE: u64 = 600;
 pub(super) const SHOW: u64 = 200;
 pub(super) const FADE: u64 = 150;
+/// kFrameStepThrottleMs
+const STEP: Duration = Duration::from_millis(150);
 /// mediaviewDeltaFromLastAction
 const DELTA: f32 = 5.;
 /// QApplication::startDragDistance
@@ -997,6 +1000,29 @@ impl Rustgram {
         true
     }
 
+    /// The keys of the viewer that the table of `app/keys.rs` has, because
+    /// they have signs or are held with Ctrl or Alt: the rest of
+    /// handleKeyPress. Returns whether the key was meant for the viewer; one
+    /// that was not comes to `viewer_key` next.
+    pub fn viewer_command(&mut self, key: View, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(viewer) = &self.viewer else { return false };
+        let film = viewer.shot().media.kind == MediaKind::Video;
+        let (full, again) = (viewer.full, Keys::repeats(cx));
+        match key {
+            // A key that is held asks once.
+            View::Save | View::Full if again => {}
+            View::Save => self.viewer_save_as(cx),
+            View::Full if film => self.viewer_full(window, cx),
+            View::Frame(forward) if film => self.viewer_frame_step(forward, again, cx),
+            View::Chapter(forward) if film => return self.viewer_chapter(if forward { 1 } else { -1 }, cx),
+            // The whole screen belongs to the film.
+            View::Zoom(_) if full => {}
+            View::Zoom(larger) => self.viewer_zoom(if larger { 1 } else { -1 }, None, window, cx),
+            View::Full | View::Frame(_) | View::Chapter(_) => return false,
+        }
+        true
+    }
+
     fn viewer_key_up(&mut self, event: &KeyUpEvent, cx: &mut Context<Self>) {
         if event.keystroke.key == "space" && self.viewer_let_go(cx) {
             self.viewer_play(cx);
@@ -1023,16 +1049,19 @@ impl Rustgram {
     }
 
     /// Shows the next picture of a film that stands, or the one before; the
-    /// keys for it are `.` and `,`. Nothing calls it until the table of keys
-    /// has them.
-    #[allow(dead_code)]
-    pub fn viewer_frame_step(&mut self, forward: bool, cx: &mut Context<Self>) {
+    /// keys for it are `.` and `,`. A key that is held waits for the picture
+    /// before it asks for the next one.
+    fn viewer_frame_step(&mut self, forward: bool, again: bool, cx: &mut Context<Self>) {
+        let Some(viewer) = &mut self.viewer else { return };
+        if again && viewer.film.stepped.is_some_and(|at| at.elapsed() < STEP) {
+            return;
+        }
         let playing = self.playing.borrow();
         let film = playing.as_ref().filter(|player| player.track.film && player.state.paused);
-        let shown = film.filter(|p| self.viewer.as_ref().is_some_and(|v| v.shows(p.track.chat, p.track.message)));
-        let Some(player) = shown else { return };
+        let Some(player) = film.filter(|p| viewer.shows(p.track.chat, p.track.message)) else { return };
         player.step(forward);
         drop(playing);
+        viewer.film.stepped = Some(Instant::now());
         self.viewer_wake(cx);
     }
 

@@ -76,6 +76,8 @@ pub(super) struct Film {
     pub sliding: bool,
     /// The chapter that was gone to: its name, which way and when
     chapter: Option<(String, isize, Instant)>,
+    /// When a picture of the film that stands was stepped to last
+    pub stepped: Option<Instant>,
 }
 
 /// A moment of a film that its caption names: where it is in the film, from
@@ -429,10 +431,8 @@ impl Rustgram {
 
     /// Goes to the next chapter of the film, or to the one before; the keys
     /// for it are Alt with the arrows. Returns whether the film has chapters:
-    /// without them the keys leaf as the arrows do. Nothing calls it until
-    /// the table of keys has them.
-    #[allow(dead_code)]
-    pub fn viewer_chapter(&mut self, step: isize, cx: &mut Context<Self>) -> bool {
+    /// without them the keys leaf as the arrows do.
+    pub(super) fn viewer_chapter(&mut self, step: isize, cx: &mut Context<Self>) -> bool {
         let Some(viewer) = &self.viewer else { return false };
         let chapters = self.viewer_chapters(viewer);
         let playing = self.playing.borrow();
