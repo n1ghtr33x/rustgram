@@ -194,30 +194,56 @@ pub enum Dialog {
     CancelEdit,
 }
 
-/// defaultBoxButton
+/// defaultBoxButton, and attentionBoxButton for what cannot be taken back:
+/// as wide as its text and 30, 34 high, the radius of buttonRadius.
 fn button(id: &'static str, label: &'static str, color: &str) -> Stateful<Div> {
+    let (over, bg, ripple) = match color {
+        "attentionButtonFg" => ("attentionButtonFgOver", "attentionButtonBgOver", "attentionButtonBgRipple"),
+        "lightButtonFg" => ("lightButtonFgOver", "lightButtonBgOver", "lightButtonBgRipple"),
+        // A button that cannot be pressed yet keeps its colour.
+        _ => (color, "lightButtonBgOver", "lightButtonBgRipple"),
+    };
     let button = div()
         .id(id)
         .relative()
-        .h(px(36.))
-        .px(px(14.))
-        .rounded(px(6.))
+        .h(px(34.))
+        .px(px(15.))
+        .rounded(px(4.))
         .flex()
         .items_center()
         .cursor_pointer()
+        .text_size(px(14.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(c(color))
-        .hover(|s| s.bg(c("lightButtonBgOver")))
-        .child(crate::kit::anim::ripple_of("ripple", crate::kit::anim::Shape::Rounded(6.), "lightButtonBgRipple"))
+        .hover(|s| s.bg(c(bg)).text_color(c(over)))
+        .child(crate::kit::anim::ripple_of("ripple", crate::kit::anim::Shape::Rounded(4.), ripple))
         .child(label);
-    key_stop(button, "lightButtonBgOver")
+    key_stop(button, bg)
 }
 
+/// boxLabel: the text of a box, 14 in lines of 22.
+fn label(text: &str) -> Div {
+    div().text_size(px(14.)).line_height(px(22.)).child(emoji::text(text))
+}
+
+/// defaultBoxCheckbox: the square of 22, and the text of a box 12 from it and
+/// 1 lower. A press on the square spreads a ripple in a circle that is 8
+/// wider on every side.
 pub fn checkbox(id: &'static str, label: String, checked: bool, scale: f32) -> Stateful<Div> {
-    let row = div().id(id).mt(px(16.)).rounded(px(4.)).flex().items_center().gap(px(10.)).cursor_pointer();
+    use crate::kit::anim::{Shape, ripple_of};
+    // rippleBg and rippleBgActive
+    let wave = if checked { "lightButtonBgOver" } else { "windowBgOver" };
+    let square = div()
+        .relative()
+        .flex_none()
+        .size(px(22.))
+        .child(div().absolute().left(px(-8.)).top(px(-8.)).size(px(38.)).child(ripple_of("ripple", Shape::Circle(19.), wave)))
+        .child(crate::kit::toggles::check(checked, scale));
+    // boxMediumSkip under the text of the box
+    let row = div().id(id).mt(px(20.)).rounded(px(4.)).flex().items_start().gap(px(12.)).cursor_pointer();
     key_stop(row, "windowBgOver")
-        .child(crate::kit::toggles::check(checked, scale))
-        .child(div().min_w_0().child(emoji::text(&label)))
+        .child(square)
+        .child(div().min_w_0().pt(px(1.)).text_size(px(14.)).line_height(px(20.)).child(emoji::text(&label)))
 }
 
 impl Rustgram {
@@ -592,7 +618,7 @@ impl Rustgram {
             (Some(person), _) => person.name.clone(),
             _ => String::new(),
         };
-        let text = |text: String| div().child(emoji::text(&text));
+        let text = |text: String| label(&text);
         let field = |input: &Entity<TextInput>| {
             div()
                 .mt(px(10.))
@@ -1164,14 +1190,16 @@ impl Rustgram {
                                 .text_color(c("boxTitleFg"))
                                 .child(title),
                         )
-                        .child(if wallpaper { body } else { div().px(px(24.)).pt(px(4.)).child(body) })
+                        // boxPadding under a title: nothing above, 8 below
+                        .child(if wallpaper { body } else { div().px(px(24.)).pb(px(8.)).child(body) })
                         .child(
                             div()
                                 .flex_none()
                                 .flex()
                                 .justify_end()
-                                .gap(px(8.))
-                                .p(px(12.))
+                                // buttonPadding of defaultBox: 6 between the buttons, 10 around them
+                                .gap(px(6.))
+                                .p(px(10.))
                                 .child(button("box-cancel", cancel, "lightButtonFg").on_click(
                                     cx.listener(|this, _, window, cx| {
                                         this.close_dialog(window, cx)
