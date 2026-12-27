@@ -319,25 +319,33 @@ impl Rustgram {
         self.post(to, vec![content], None, cx);
     }
 
-    /// Tells the others in the chat that a recording is being made.
-    pub fn show_recording(&self, chat: i64, circle: bool, cx: &mut Context<Self>) {
+    /// Tells the others in the chat that a recording is being made, a round
+    /// one or not, or that it is over.
+    pub fn show_recording(&self, chat: i64, circle: Option<bool>, cx: &mut Context<Self>) {
         let Some(td) = &self.td else { return };
-        let action =
-            if circle { ChatAction::RecordingVideoNote } else { ChatAction::RecordingVoiceNote };
+        let action = match circle {
+            Some(true) => ChatAction::RecordingVideoNote,
+            Some(false) => ChatAction::RecordingVoiceNote,
+            None => ChatAction::Cancel,
+        };
         self.request(cx, functions::send_chat_action(chat, None, Some(action), td.client));
     }
 
+    /// Sends a voice or round message, which can be played only `once` if so.
     pub fn post_recording(
         &mut self,
         chat: i64,
         recording: Recording,
+        topic: Option<tdlib_rs::enums::MessageTopic>,
         reply_to: Option<i64>,
+        once: bool,
         cx: &mut Context<Self>,
     ) {
         let local = |path: &std::path::Path| {
             InputFile::Local(types::InputFileLocal { path: path.to_string_lossy().into_owned() })
         };
         let file = local(&recording.path);
+        let self_destruct_type = once.then_some(tdlib_rs::enums::MessageSelfDestructType::Immediately);
         let content = match recording.kind {
             Kind::Voice { shape } => {
                 InputMessageContent::InputMessageVoiceNote(types::InputMessageVoiceNote {
@@ -345,10 +353,10 @@ impl Rustgram {
                     duration: recording.seconds,
                     waveform: BASE64_STANDARD.encode(crate::media::voice::pack(&shape)),
                     caption: None,
-                    self_destruct_type: None,
+                    self_destruct_type,
                 })
             }
-            Kind::Circle { still } => {
+            Kind::Circle { still, .. } => {
                 InputMessageContent::InputMessageVideoNote(types::InputMessageVideoNote {
                     video_note: file,
                     thumbnail: still.map(|still| types::InputThumbnail {
@@ -358,10 +366,10 @@ impl Rustgram {
                     }),
                     duration: recording.seconds,
                     length: SIDE as i32,
-                    self_destruct_type: None,
+                    self_destruct_type,
                 })
             }
         };
-        self.post(chat, vec![content], reply_to, cx);
+        self.post_to(chat, topic, vec![content], reply_to, false, cx);
     }
 }

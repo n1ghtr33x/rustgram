@@ -34,6 +34,8 @@ const MAX_VOICE: u64 = 100 << 20;
 #[derive(Clone, Copy, Debug)]
 enum Command {
     Toggle,
+    /// From the beginning once more
+    Again,
     /// Seconds
     Seek(f64),
     /// The size of the picture on the screen
@@ -80,8 +82,10 @@ pub struct Track {
     pub date: i64,
     /// An ordinary video, as opposed to a voice or round message
     pub film: bool,
-    /// Music, which has its own order and is not sped up
+    /// Music, which has its own order
     pub song: bool,
+    /// How long it is said to be, before the file tells
+    pub seconds: i32,
 }
 
 pub struct Player {
@@ -89,6 +93,11 @@ pub struct Player {
     /// The state and picture as of the last `poll`.
     pub state: State,
     pub shown: Option<Arc<RenderImage>>,
+    /// The part of the whole that the pointer drags the playing to, until it
+    /// lets go (startSeeking and finishSeeking)
+    pub seeking: Option<f32>,
+    /// The part where the pointer rests over the shape of a voice message
+    pub hover: Option<f32>,
     size: (u32, u32),
     turns: u8,
     /// Dropping it stops the thread.
@@ -117,6 +126,8 @@ impl Player {
             track,
             state: State::default(),
             shown: None,
+            seeking: None,
+            hover: None,
             size: (0, 0),
             turns: 0,
             commands,
@@ -176,6 +187,11 @@ impl Player {
         let _ = self.commands.send(Command::Toggle);
     }
 
+    /// Plays from the beginning, whether it has ended or not.
+    pub fn again(&self) {
+        let _ = self.commands.send(Command::Again);
+    }
+
     /// Goes to a part of the whole, from 0 to 1.
     pub fn seek(&self, part: f64) {
         if self.state.duration > 0. {
@@ -198,9 +214,12 @@ impl Player {
         }
     }
 
-    /// The part that has been played, from 0 to 1.
+    /// The part that has been played, from 0 to 1, or the part that it is
+    /// being dragged to.
     pub fn progress(&self) -> f32 {
-        if self.state.duration > 0. {
+        if let Some(part) = self.seeking {
+            part
+        } else if self.state.duration > 0. {
             (self.state.position / self.state.duration).clamp(0., 1.) as f32
         } else {
             0.
@@ -299,6 +318,10 @@ fn play(path: &Path, inbox: &Receiver<Command>, shared: &Mutex<Shared>) -> Resul
                     engine.Play()?
                 }
                 Ok(Command::Toggle) => engine.Pause()?,
+                Ok(Command::Again) => {
+                    engine.SetCurrentTime(0.)?;
+                    engine.Play()?;
+                }
                 Ok(Command::Seek(to)) => goal = Some(to),
                 Ok(Command::Mute(muted)) => engine.SetMuted(muted || silent)?,
                 Ok(Command::Volume(volume)) => engine.SetVolume(volume)?,

@@ -256,6 +256,10 @@ historyLinkInFgSelected: #f0b8a4;
 historyLinkOutFgSelected: #f0b8a4;
 msgInMonoFgSelected: #dfc07a;
 msgOutMonoFgSelected: #dfc07a;
+// The lock of a recording and its ripple
+historyToDownBgRipple: windowBgRipple;
+// What hangs from the strip of the player
+menuBg: boxBg;
 sliderBgActive: #c6613f;
 boxSearchBg: #30302e;
 // The cover of the first page of the way in

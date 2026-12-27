@@ -202,6 +202,12 @@ impl Rustgram {
 
     /// Opens a chat with a text ready to be sent. What was typed there before stays.
     pub fn open_with(&mut self, chat: i64, text: &Written, window: &mut Window, cx: &mut Context<Self>) {
+        let again = text.clone();
+        if self.selected != Some(chat)
+            && self.record_first(window, cx, move |this, window, cx| this.open_with(chat, &again, window, cx))
+        {
+            return;
+        }
         self.open(chat, window, cx);
         let free = self.selected == Some(chat)
             && self.can_write()

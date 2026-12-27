@@ -6,6 +6,7 @@ use crate::{
     kit::emoji,
     kit::icons::icon,
     kit::input::{self},
+    media::record_bar::Face,
     messages::interact::{self},
     app::layout::is_single,
     telegram::model::{
@@ -437,7 +438,7 @@ impl Rustgram {
             .child(slide);
         // What lies over the rows of the chat keeps the drags of the mouse.
         let (inline, hints) = (self.render_inline(scale, cx), self.render_hints(cx));
-        let (found, preview) = (self.found_list(cx), self.record_preview());
+        let (found, preview) = (self.found_list(cx), self.record_preview(scale));
         let covered =
             self.panel.open || inline.is_some() || hints.is_some() || found.is_some() || preview.is_some();
         base.child(top)
@@ -516,7 +517,7 @@ impl Rustgram {
                         })
                     }))
                 })
-                .children(self.corner_buttons(away, scale, cx).filter(|_| !self.panel.open))
+                .children(self.corner_buttons(away, scale, cx).filter(|_| !self.panel.open && !self.record_covers()))
                 .children(inline)
                 .children(hints)
                 .children(found.map(|found| {
@@ -542,9 +543,8 @@ impl Rustgram {
             c("historyReplyBg"),
             self.render_link_bar(scale, cx),
         ))
-        .child(match self.record_bar(scale, cx) {
-            Some(bar) => bar,
-            None => div()
+        .child(self.record_over(
+            div()
                 .flex_none()
                 .flex()
                 .items_end()
@@ -680,7 +680,8 @@ impl Rustgram {
                             .id("emoji-panel")
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(cx))),
                         )
-                        .child(anim::show(if has_text { "send-in" } else { "record-in" }, anim::QUICK, div().relative().flex_none().child(if has_text {
+                        // send_button.cpp: the button is another one at once, its sign takes universalDuration
+                        .child(div().relative().flex_none().child(if has_text {
                             div()
                                 .id("send")
                                 .relative()
@@ -698,12 +699,10 @@ impl Rustgram {
                                         .text_color(c("windowSubTextFg"))
                                         .child(left)
                                         .into_any_element(),
-                                    None => icon(
-                                        if editing { "chat_input_save" } else { "chat_input_send" },
-                                        c("historySendIconFg"),
-                                        scale,
-                                    )
-                                    .into_any_element(),
+                                    None => {
+                                        let face = if editing { Face::Save } else { Face::Send };
+                                        self.field_face(face, scale, window).into_any_element()
+                                    }
                                 })
                                 .on_click(cx.listener(|this, _, _, cx| this.send(cx)))
                                 .on_mouse_down(MouseButton::Right, cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
@@ -711,10 +710,13 @@ impl Rustgram {
                                 }))
                                 .into_any_element()
                         } else {
-                            self.record_button(scale, cx).into_any_element()
-                        }), |el, t| el.opacity(t).top(px(8. * (1. - t)))))
+                            self.record_button(scale, window, cx).into_any_element()
+                        }))
                 }),
-        })
+            scale,
+            window,
+            cx,
+        ))
         .children(self.reply_keyboard(scale, cx).filter(|_| foot.is_none()).map(|keys| {
             anim::show(("keys-in", id as u64), anim::USUAL, keys, |el, t| el.max_h(px(224. * t)))
         }))

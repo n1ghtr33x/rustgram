@@ -218,6 +218,10 @@ impl Rustgram {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let again = all.clone();
+        if self.record_first(window, cx, move |this, window, cx| this.watch_all(again.clone(), who, at, window, cx)) {
+            return;
+        }
         self.stop_playing(cx);
         self.cancel_recording(cx);
         self.menu = None;

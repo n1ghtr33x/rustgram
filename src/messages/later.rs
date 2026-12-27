@@ -114,6 +114,10 @@ impl Rustgram {
     /// Sends what is in the composer, or in the box with photos, in some way.
     pub fn send_as(&mut self, how: How, window: &mut Window, cx: &mut Context<Self>) {
         self.send_menu = None;
+        // What was recorded waits in the place of the field.
+        if self.send_recorded(how, cx) {
+            return;
+        }
         // Pictures and what is edited go without an effect.
         let effect = if self.photos.is_empty() { self.effects.chosen } else { 0 };
         self.how = How { effect, ..how };
@@ -140,8 +144,11 @@ impl Rustgram {
     pub fn render_send_menu(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let at = self.send_menu?;
         let mut items = Vec::new();
-        items.extend(self.effect_items(scale, cx));
-        if self.effects.chosen != 0 {
+        let recorded = self.recordings.current.is_some();
+        if !recorded {
+            items.extend(self.effect_items(scale, cx));
+        }
+        if self.effects.chosen != 0 && !recorded {
             items.push(menu_item("send-effect", "menu_send", "Отправить с эффектом", scale).on_click(
                 cx.listener(|this, _, window, cx| this.send_as(How::default(), window, cx)),
             ));

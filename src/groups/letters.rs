@@ -129,6 +129,9 @@ impl Rustgram {
     }
 
     fn enter_talk(&mut self, chat: i64, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.record_first(window, cx, move |this, window, cx| this.enter_talk(chat, id, window, cx)) {
+            return;
+        }
         let demo = self.td.is_none();
         self.forums.open = None;
         let thread = Thread {
