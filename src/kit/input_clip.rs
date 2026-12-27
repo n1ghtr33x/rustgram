@@ -1,6 +1,6 @@
 //! Formatted text in the clipboard. A copy carries its formatting beside the
-//! plain text, as in Telegram Desktop, and a paste reads what either program
-//! has put there.
+//! plain text, as in Telegram Desktop and in its formats too, and a paste
+//! reads what either program has put there.
 
 use crate::{
     messages::interact::{is_telegram, web_address},
@@ -18,8 +18,13 @@ use windows::{
             Memory::{GlobalLock, GlobalSize, GlobalUnlock},
         },
     },
-    core::w,
+    core::{PCWSTR, w},
 };
+
+/// The formats of Telegram Desktop: the text of a field in UTF-8, and its
+/// tags (`TagsTextMimeType`, `TagsMimeType`).
+const DESKTOP_TEXT: PCWSTR = w!("application/x-td-field-text");
+const DESKTOP_TAGS: PCWSTR = w!("application/x-td-field-tags");
 
 /// Where a piece of formatting is, in UTF-16 units as Telegram Desktop counts,
 /// and its name there.
@@ -150,6 +155,94 @@ fn plain(written: &Written) -> String {
     text
 }
 
+/// The name of a kind where Telegram Desktop reads it from another program.
+fn desktop_name(kind: &Kind) -> Option<String> {
+    let plain = |language: &str| language.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'+');
+    match kind {
+        // Its tag for a person has a key of that person in it, which only
+        // Telegram Desktop knows, and the tag of another account is dropped.
+        Kind::Link(Link::User(_)) => None,
+        // ConvertEntitiesToTextTags takes no other language.
+        Kind::Pre(language) if !plain(language) => Some("```".into()),
+        kind => name(kind),
+    }
+}
+
+/// All the names of a part in one tag: `TagWithAdded` sorts them, and
+/// `JoinTag` lets code stand alone, or in a quote.
+fn joined(mut names: Vec<&str>) -> String {
+    names.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+    names.dedup();
+    let mut tag = String::new();
+    let mut only_quotes = true;
+    for (at, name) in names.into_iter().enumerate() {
+        let separate = name == "`" || name == "```";
+        if at == 0 {
+            tag.push_str(name);
+        } else if !separate || (only_quotes && name == "`") {
+            tag.push('\\');
+            tag.push_str(name);
+        }
+        only_quotes &= name == ">" || name == ">^";
+    }
+    tag
+}
+
+/// The tags as Telegram Desktop keeps them: one after another and none over
+/// another, each with all the formatting of its part
+/// (`ConvertEntitiesToTextTags`).
+fn desktop_tags_of(written: &Written) -> Vec<Tag> {
+    let named = |entity: &Entity| Some((entity.range.clone(), desktop_name(&entity.kind)?));
+    let named: Vec<_> = written.entities.iter().filter_map(named).collect();
+    let mut edges: Vec<usize> = named.iter().flat_map(|(range, _)| [range.start, range.end]).collect();
+    edges.sort_unstable();
+    edges.dedup();
+    let mut tags: Vec<Tag> = Vec::new();
+    for edge in edges.windows(2) {
+        let (from, to) = (edge[0], edge[1]);
+        let over = named.iter().filter(|(range, _)| range.start <= from && to <= range.end);
+        let tag = joined(over.map(|(_, name)| name.as_str()).collect());
+        if tag.is_empty() {
+            continue;
+        }
+        let (start, length) = (units(&written.text[..from]), units(&written.text[from..to]));
+        match tags.last_mut() {
+            Some((before, long, same)) if *before + *long == start && *same == tag => *long += length,
+            _ => tags.push((start, length, tag)),
+        }
+    }
+    tags
+}
+
+/// `SerializeTags`: a `QDataStream` with the number of the tags and, for
+/// each, its start, its length and its name in UTF-16. Nothing when a number
+/// does not fit: what cannot be read whole is not written.
+fn desktop_packed(tags: &[Tag], text: &str) -> Option<Vec<u8>> {
+    let number = |number: usize| i32::try_from(number).ok().map(i32::to_be_bytes);
+    // A start and a length of a tag are no more than this, nor is their sum.
+    number(units(text))?;
+    let mut data = number(tags.len())?.to_vec();
+    for (start, length, name) in tags {
+        let name: Vec<u8> = name.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        data.extend(number(*start)?);
+        data.extend(number(*length)?);
+        data.extend(u32::try_from(name.len()).ok()?.to_be_bytes());
+        data.extend(name);
+    }
+    Some(data)
+}
+
+/// What Telegram Desktop reads of a piece of a field beside the plain text,
+/// by the names of its formats (`MimeDataFromText`): nothing for a text
+/// without formatting.
+pub fn desktop_copy(written: &Written) -> Vec<(PCWSTR, Vec<u8>)> {
+    let tags = desktop_tags_of(written);
+    match desktop_packed(&tags, &written.text).filter(|_| !tags.is_empty()) {
+        Some(packed) => vec![(DESKTOP_TEXT, written.text.clone().into_bytes()), (DESKTOP_TAGS, packed)],
+        None => Vec::new(),
+    }
+}
+
 /// What goes into the clipboard for a piece of a field.
 pub fn item(written: &Written) -> ClipboardItem {
     let tags = tags(written);
@@ -195,8 +288,8 @@ fn desktop_tags(mut data: &[u8]) -> Vec<Tag> {
 /// The text and the tags that Telegram Desktop keeps in formats of its own.
 fn desktop() -> Option<(Vec<u8>, Vec<u8>)> {
     unsafe {
-        let text = RegisterClipboardFormatW(w!("application/x-td-field-text"));
-        let tags = RegisterClipboardFormatW(w!("application/x-td-field-tags"));
+        let text = RegisterClipboardFormatW(DESKTOP_TEXT);
+        let tags = RegisterClipboardFormatW(DESKTOP_TAGS);
         OpenClipboard(None).ok()?;
         let read = |format: u32| {
             let memory = HGLOBAL(GetClipboardData(format).ok()?.0);
@@ -313,6 +406,64 @@ mod tests {
         assert_eq!(formatted(text, &long).entities.len(), 1);
         let endless = [(MOST as u32 * 2).to_be_bytes().to_vec(), packed(0, 1, "**").repeat(MOST * 2)];
         assert_eq!(desktop_tags(&endless.concat()).len(), MOST + 1);
+    }
+
+    #[test]
+    fn telegram_desktop_reads_what_is_copied() {
+        let text = "цитата жирный курсив 😀 ссылка\nкод".to_string();
+        let link = Kind::Link(Link::Hidden("https://example.com/".into()));
+        let entities = vec![
+            entity(&text, "цитата жирный курсив", Kind::Quote(false)),
+            entity(&text, "жирный курсив", Kind::Bold),
+            entity(&text, "курсив", Kind::Italic),
+            entity(&text, "😀", Kind::Custom(7)),
+            entity(&text, "ссылка", link),
+            entity(&text, "код", Kind::Pre("rust".into())),
+        ];
+        let written = Written { text: text.clone(), entities };
+        // One tag after another and none over another, each with all the
+        // names of its part in the order of Telegram Desktop.
+        let expected = [
+            (0, 7, ">"),
+            (7, 7, "**\\>"),
+            (14, 6, "**\\>\\__"),
+            (21, 2, "custom-emoji://7"),
+            (24, 6, "https://example.com/"),
+            (31, 3, "```rust"),
+        ];
+        assert_eq!(desktop_tags_of(&written), expected.map(|(start, length, name)| (start, length, name.to_string())));
+        // What is written is read back as it was.
+        let formats = desktop_copy(&written);
+        assert_eq!(formats.len(), 2);
+        assert_eq!(formats[0].1, text.as_bytes());
+        let back = formatted(String::from_utf8(formats[0].1.clone()).unwrap(), &desktop_tags(&formats[1].1));
+        assert_eq!(back.text, text);
+        for entity in &written.entities {
+            assert!(back.entities.contains(entity), "{entity:?}");
+        }
+        assert_eq!(back.entities.len(), written.entities.len());
+        // `SerializeTags` for one bold letter: the number of tags, the
+        // start, the length, the bytes of the name and the name.
+        let bold = Written { text: "ab".into(), entities: vec![Entity { range: 0..1, kind: Kind::Bold }] };
+        let bytes = [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 4, 0, b'*', 0, b'*'];
+        assert_eq!(desktop_copy(&bold)[1].1, bytes);
+        assert_eq!(desktop_tags(&bytes), [(0, 1, "**".to_string())]);
+        // The tag of a person is not written, nor a language of other signs.
+        let text = "имя код".to_string();
+        let odd = vec![
+            entity(&text, "имя", Kind::Link(Link::User(42))),
+            entity(&text, "код", Kind::Pre("c#".into())),
+        ];
+        assert_eq!(desktop_tags_of(&Written { text, entities: odd }), [(4, 3, "```".to_string())]);
+        // Code stands alone, or in a quote; a block of code only alone.
+        assert_eq!(joined(vec!["`", "**"]), "**");
+        assert_eq!(joined(vec!["`", ">"]), ">\\`");
+        assert_eq!(joined(vec!["```", ">^"]), ">^");
+        assert_eq!(joined(vec!["~~", "**", "||", "**"]), "**\\||\\~~");
+        // Plain text has nothing beside it.
+        assert!(desktop_copy(&"просто".to_string().into()).is_empty());
+        // Tags that are too many to count are not written at all.
+        assert_eq!(desktop_packed(&[(usize::MAX, 1, "**".into())], "ab"), None);
     }
 
     #[test]

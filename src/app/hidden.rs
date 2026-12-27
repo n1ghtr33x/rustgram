@@ -5,12 +5,21 @@
 use gpui::{App, ClipboardItem, Window};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::sync::LazyLock;
-use windows::Win32::{
-    Foundation::HWND,
-    UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GetWindowLongPtrW, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
-        SetWindowLongPtrW, SetWindowPos, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+use windows::{
+    Win32::{
+        Foundation::{GlobalFree, HANDLE, HWND},
+        System::{
+            DataExchange::{
+                CloseClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+            },
+            Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
+        },
+        UI::WindowsAndMessaging::{
+            GWL_EXSTYLE, GetWindowLongPtrW, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
+            SetWindowLongPtrW, SetWindowPos, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        },
     },
+    core::PCWSTR,
 };
 
 pub fn on() -> bool {
@@ -23,6 +32,37 @@ pub fn on() -> bool {
 pub fn copy(cx: &App, item: ClipboardItem) {
     if !on() {
         cx.write_to_clipboard(item);
+    }
+}
+
+/// Copies an item and, beside it, what other programs read in formats of
+/// their own, by the names of those formats.
+pub fn copy_with(cx: &App, item: ClipboardItem, beside: Vec<(PCWSTR, Vec<u8>)>) {
+    copy(cx, item);
+    if on() || beside.is_empty() {
+        return;
+    }
+    unsafe {
+        // GPUI has emptied the clipboard and closed it: this adds to it.
+        if OpenClipboard(None).is_err() {
+            return;
+        }
+        for (name, bytes) in beside {
+            let format = RegisterClipboardFormatW(name);
+            let Ok(memory) = GlobalAlloc(GMEM_MOVEABLE, bytes.len()) else { continue };
+            let start = GlobalLock(memory) as *mut u8;
+            let mut put = false;
+            if format != 0 && !start.is_null() {
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), start, bytes.len());
+                let _ = GlobalUnlock(memory);
+                put = SetClipboardData(format, Some(HANDLE(memory.0))).is_ok();
+            }
+            // What the clipboard has taken is its own from then on.
+            if !put {
+                let _ = GlobalFree(Some(memory));
+            }
+        }
+        let _ = CloseClipboard();
     }
 }
 
@@ -78,7 +118,8 @@ mod tests {
         let sources = super::sources();
         assert!(sources.len() > 100);
         for (name, text) in sources {
-            assert!(name == "hidden.rs" || !text.contains(".write_to_clipboard("), "{name}");
+            let writes = text.contains(".write_to_clipboard(") || text.contains("SetClipboardData");
+            assert!(name == "hidden.rs" || !writes, "{name}");
         }
     }
 }

@@ -752,7 +752,7 @@ impl TextInput {
     pub fn copy_selection(&self, cx: &mut Context<Self>) {
         if self.has_selection() && !self.body.masked {
             let copied = self.body.written().part(&self.body.selected);
-            crate::app::hidden::copy(cx, clip::item(&copied));
+            crate::app::hidden::copy_with(cx, clip::item(&copied), clip::desktop_copy(&copied));
         }
     }
 
