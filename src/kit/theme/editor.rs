@@ -10,7 +10,7 @@ use crate::{
     ui::Rustgram,
 };
 use gpui::{
-    Bounds, Context, Div, Entity, Focusable, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, PathBuilder,
+    Bounds, Context, CursorStyle, Div, Entity, Focusable, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, PathBuilder,
     Pixels, Point, ScrollDelta, ScrollEvent, Window, canvas, div, fill, linear_color_stop, linear_gradient,
     point, prelude::*, px, rgb, size,
 };
@@ -347,7 +347,8 @@ impl Rustgram {
             .size(px(FIELD))
             .overflow_hidden()
             .shadow(shadow())
-            .cursor_pointer()
+            // GPUI has the cursors of Windows only, not the ring of generateCursor.
+            .cursor(CursorStyle::Crosshair)
             .child(div().absolute().size_full().flex().children(hues))
             .child(div().absolute().size_full().bg(veil))
             .child(div().absolute().size_full().bg(fade))

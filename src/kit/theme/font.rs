@@ -123,7 +123,7 @@ impl Fonts {
 }
 
 impl Rustgram {
-    fn fonts(&mut self) -> Option<&mut Fonts> {
+    fn font_choice(&mut self) -> Option<&mut Fonts> {
         match &mut self.dialog {
             Some(Dialog::Font(fonts)) => Some(fonts),
             _ => None,
@@ -138,7 +138,7 @@ impl Rustgram {
         cx.subscribe_in(&find, window, |this, _, event, _, cx| match event {
             // Another search has other rows.
             InputEvent::Changed => {
-                if let Some(fonts) = this.fonts() {
+                if let Some(fonts) = this.font_choice() {
                     fonts.at = None;
                 }
                 cx.notify();
@@ -157,7 +157,7 @@ impl Rustgram {
     /// A row of the box: its family is chosen there, the search ends, and the
     /// list comes to that row.
     fn font_pick(&mut self, family: Option<String>, cx: &mut Context<Self>) {
-        let Some(fonts) = self.fonts() else { return };
+        let Some(fonts) = self.font_choice() else { return };
         let now = fonts.rows.iter().position(|row| *row == family).unwrap_or(0);
         (fonts.family, fonts.at) = (family, None);
         let (find, scroll) = (fonts.find.clone(), fonts.scroll.clone());
@@ -169,10 +169,10 @@ impl Rustgram {
     /// Enter in the search takes the row that the arrows are at, or the first
     /// one that was found.
     fn font_enter(&mut self, cx: &mut Context<Self>) {
-        let Some(fonts) = self.fonts() else { return };
+        let Some(fonts) = self.font_choice() else { return };
         let query = fonts.find.read(cx).text().to_string();
         let shown = found(&fonts.rows, &query);
-        let first = Some(0).filter(|_| !words(&query).is_empty());
+        let first = (!words(&query).is_empty()).then_some(0);
         if let Some(row) = fonts.at.or(first).and_then(|at| shown.get(at)) {
             let family = fonts.rows[*row].clone();
             self.font_pick(family, cx);
@@ -182,10 +182,10 @@ impl Rustgram {
     /// The arrows and the page keys go through the rows while the search
     /// keeps the focus: Selector::selectSkip.
     pub fn font_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
-        let Some(fonts) = self.fonts() else { return false };
+        let Some(fonts) = self.font_choice() else { return false };
         let count = found(&fonts.rows, fonts.find.read(cx).text()).len();
         let Some(at) = stepped(fonts.at, key, count, (LIST / ROW) as usize) else { return false };
-        let Some(fonts) = self.fonts() else { return false };
+        let Some(fonts) = self.font_choice() else { return false };
         fonts.at = at;
         fonts.scroll.scroll_to_item(at.unwrap_or(0), ScrollStrategy::Top);
         cx.notify();
@@ -280,7 +280,7 @@ impl Rustgram {
             .cursor_pointer()
             .child(icon("box_button_close", c("boxTitleCloseFg"), scale))
             .on_click(cx.listener(|this, _, _, cx| {
-                if let Some(find) = this.fonts().map(|fonts| fonts.find.clone()) {
+                if let Some(find) = this.font_choice().map(|fonts| fonts.find.clone()) {
                     find.update(cx, |find, cx| find.set("", cx));
                 }
             }));

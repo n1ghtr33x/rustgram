@@ -16,7 +16,7 @@ use std::{
     },
 };
 
-pub mod colorize;
+mod colorize;
 pub mod editor;
 pub mod font;
 mod readable;
