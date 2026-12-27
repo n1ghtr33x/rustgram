@@ -33,8 +33,6 @@ thread_local! {
     /// The loudness to come back to from silence
     static LOUD: Cell<f32> = const { Cell::new(1.) };
     static SPEED: Cell<f32> = const { Cell::new(1.) };
-    /// The speed that the button goes to from the usual one
-    static FAST: Cell<f32> = const { Cell::new(2.) };
 }
 
 pub fn volume() -> f64 {
@@ -541,9 +539,6 @@ impl Rustgram {
 
     fn viewer_speed(&mut self, speed: f32, cx: &mut Context<Self>) {
         SPEED.set(speed);
-        if speed != 1. {
-            FAST.set(speed);
-        }
         if let Some(player) = self.playing.borrow().as_ref().filter(|player| player.track.film) {
             player.rate(speed as f64);
         }
@@ -647,8 +642,10 @@ impl Rustgram {
         let chapter = chapter.map(|chapter| chapter.label.clone()).unwrap_or_default();
         let seek = slider("seek", progress, Look { rest: c("mediaviewPlaybackInactiveOver"), ..line }, gaps, {
             let playing = self.playing.clone();
+            let (chat, message) = (viewer.shot().chat, viewer.shot().message);
             move |part, done, _, cx| {
-                if let Some(player) = playing.borrow().as_ref() {
+                // Something else may be playing while this film is still coming.
+                if let Some(player) = playing.borrow().as_ref().filter(|p| p.plays(chat, message)) {
                     player.seek(part as f64);
                 }
                 let _ = view.update(cx, |this, cx| this.viewer_slid(done, cx));
@@ -716,10 +713,9 @@ impl Rustgram {
                             .child(text)
                     }))
                     .on_hover(cx.listener(|this, on: &bool, _, cx| this.viewer_speeds_hover(*on, cx)))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        // Between the usual speed and the last other one
-                        this.viewer_speed(if SPEED.get() == 1. { FAST.get() } else { 1. }, cx);
-                    })),
+                    // A click shows the menu as well: in the viewer the button
+                    // never switches the speed itself (SpeedController, showMenu).
+                    .on_click(cx.listener(|this, _, _, cx| this.viewer_speeds_hover(true, cx))),
             )
             .child(
                 // mediaviewFullScreenButton, where the picture-in-picture button would be
