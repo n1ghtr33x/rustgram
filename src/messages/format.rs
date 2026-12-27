@@ -1,27 +1,13 @@
-//! Formatting what is being written: the menu of a text field and the box for links.
+//! Formatting what is being written: the boxes for links and blocks of code.
 
 use crate::{
     kit::boxes::Dialog,
     kit::input::TextInput,
     messages::rich::{Entity as Part, Kind, Link},
-    kit::theme::c,
-    ui::{Rustgram, popup},
+    ui::Rustgram,
     telegram::written::{self, Written},
 };
-use gpui::{
-    AnyElement, Context, Div, Entity, Focusable, Pixels, Point, Stateful, Window, div, prelude::*,
-    px,
-};
-
-/// What the menu offers, with the keys for it.
-const STYLES: [(&str, &str, &str, Kind); 6] = [
-    ("format-bold", "Жирный", "Ctrl+B", Kind::Bold),
-    ("format-italic", "Курсив", "Ctrl+I", Kind::Italic),
-    ("format-underline", "Подчёркнутый", "Ctrl+U", Kind::Underline),
-    ("format-strike", "Зачёркнутый", "Ctrl+Shift+X", Kind::Strike),
-    ("format-code", "Моноширинный", "Ctrl+Shift+M", Kind::Code),
-    ("format-spoiler", "Скрытый", "Ctrl+Shift+P", Kind::Spoiler),
-];
+use gpui::{Context, Entity, Focusable, Window};
 
 /// An address the user may link to.
 fn address(raw: &str) -> Option<String> {
@@ -29,78 +15,7 @@ fn address(raw: &str) -> Option<String> {
         .or_else(|| crate::messages::interact::is_telegram(raw).then(|| raw.trim().to_string()))
 }
 
-fn item(id: &'static str, label: &'static str, keys: &'static str, enabled: bool) -> Stateful<Div> {
-    div()
-        .id(id)
-        .px(px(17.))
-        .py(px(8.))
-        .flex()
-        .justify_between()
-        .gap(px(28.))
-        .map(|el| {
-            if enabled {
-                el.cursor_pointer().hover(|s| s.bg(c("windowBgOver")))
-            } else {
-                el.text_color(c("windowSubTextFg")).opacity(0.6)
-            }
-        })
-        .child(label)
-        .child(div().text_color(c("windowSubTextFg")).child(keys))
-}
-
 impl Rustgram {
-    pub fn open_field_menu(
-        &mut self,
-        field: Entity<TextInput>,
-        at: Point<Pixels>,
-        cx: &mut Context<Self>,
-    ) {
-        self.menu = None;
-        self.chat_menu = None;
-        self.field_menu = Some((field, at));
-        cx.notify();
-    }
-
-    pub fn render_field_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (field, at) = self.field_menu.as_ref()?;
-        let some = field.read(cx).has_selection();
-        let mut items = Vec::new();
-        let mut add = |id, label, keys, enabled: bool, act: Box<dyn Fn(&mut TextInput, &mut Window, &mut Context<TextInput>)>| {
-            let field = field.clone();
-            let entry = item(id, label, keys, enabled);
-            items.push(if enabled {
-                entry.on_click(cx.listener(move |this, _, window, cx| {
-                    this.field_menu = None;
-                    window.focus(&field.focus_handle(cx), cx);
-                    field.update(cx, |field, cx| act(field, window, cx));
-                    cx.notify();
-                }))
-            } else {
-                entry
-            });
-        };
-        add("field-cut", "Вырезать", "Ctrl+X", some, Box::new(|f, window, cx| f.cut(window, cx)));
-        add("field-copy", "Копировать", "Ctrl+C", some, Box::new(|f, _, cx| f.copy_selection(cx)));
-        add("field-paste", "Вставить", "Ctrl+V", true, Box::new(|f, window, cx| f.paste(window, cx)));
-        for (id, label, keys, kind) in STYLES {
-            add(id, label, keys, some, Box::new(move |f, _, cx| f.format(kind.clone(), cx)));
-        }
-        let any = !field.read(cx).text().trim().is_empty();
-        add("format-quote", "Цитата", "Ctrl+Shift+.", any, Box::new(|f, _, cx| f.format(Kind::Quote(false), cx)));
-        add("format-folded", "Свёрнутая цитата", "", any, Box::new(|f, _, cx| f.format(Kind::Quote(true), cx)));
-        add("format-pre", "Блок кода...", "Ctrl+Shift+K", any, Box::new(|f, _, cx| f.ask_code(cx)));
-        add("format-link", "Ссылка...", "Ctrl+K", true, Box::new(|f, _, cx| f.ask_link(cx)));
-        add("format-clear", "Без оформления", "Ctrl+Shift+N", any, Box::new(|f, _, cx| f.clear_format(cx)));
-        Some(popup(
-            *at,
-            items,
-            cx.listener(|this, _, _, cx| {
-                this.field_menu = None;
-                cx.notify();
-            }),
-        ))
-    }
-
     /// The box in which a link is made or changed.
     pub fn ask_link(&mut self, field: Entity<TextInput>, window: &mut Window, cx: &mut Context<Self>) {
         let (part, text, url) = field.read(cx).link_here();

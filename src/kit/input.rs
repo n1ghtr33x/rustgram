@@ -113,9 +113,6 @@ pub enum InputEvent {
     Submitted,
     /// Paste was pressed while the clipboard had pictures or files, not text.
     PastedFiles,
-    /// The field shows its menu by itself now; `ui/mod.rs` still names this.
-    #[allow(dead_code)]
-    Menu(Point<Pixels>),
     /// The user wants to make a link.
     Link,
     /// The user wants to make a block of code.

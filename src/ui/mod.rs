@@ -156,7 +156,6 @@ struct Ghosts {
     commands: anim::Ghost<Point<Pixels>>,
     send: anim::Ghost<Point<Pixels>>,
     member: anim::Ghost<(i64, i64, Point<Pixels>)>,
-    field: anim::Ghost<(Entity<TextInput>, Point<Pixels>)>,
     topic: anim::Ghost<(i64, i32, Point<Pixels>)>,
     chat: anim::Ghost<(i64, Point<Pixels>)>,
     folder: anim::Ghost<(i32, Point<Pixels>)>,
@@ -423,8 +422,6 @@ pub struct Rustgram {
     /// The menu of a whole chat
     pub chat_menu: Option<(i64, Point<Pixels>)>,
     pub folder_menu: Option<(i32, Point<Pixels>)>,
-    /// The menu of a text field
-    pub field_menu: Option<(Entity<TextInput>, Point<Pixels>)>,
     pub dialog: Option<Dialog>,
     pub dialog_focus: FocusHandle,
     /// Has the focus when there is no composer, so that keys still work
@@ -479,11 +476,7 @@ impl Rustgram {
         let find_input = cx.new(|cx| {
             TextInput::new("Поиск в чате", cx)
         });
-        cx.subscribe_in(&find_input, window, |this, _, event, _, cx| match event {
-            InputEvent::Submitted => this.step_found(true, cx),
-            _ => this.find(cx),
-        })
-        .detach();
+        cx.subscribe(&find_input, |this, _, _, cx| this.find(cx)).detach();
         let story_reply = cx.new(|cx| {
             TextInput::new("Ответить...", cx).multiline()
         });
@@ -493,7 +486,6 @@ impl Rustgram {
         })
         .detach();
         cx.subscribe_in(&composer, window, |this, field, event, window, cx| match event {
-            InputEvent::Menu(at) => this.open_field_menu(field.clone(), *at, cx),
             InputEvent::Link => this.ask_link(field.clone(), window, cx),
             InputEvent::Code => this.ask_code(field.clone(), window, cx),
             InputEvent::Submitted => this.send(cx),
@@ -515,7 +507,6 @@ impl Rustgram {
         })
         .detach();
         cx.subscribe_in(&caption, window, |this, field, event, window, cx| match event {
-            InputEvent::Menu(at) => this.open_field_menu(field.clone(), *at, cx),
             InputEvent::Link => this.ask_link(field.clone(), window, cx),
             InputEvent::Code => this.ask_code(field.clone(), window, cx),
             InputEvent::Submitted => this.send_photos(window, cx),
@@ -662,7 +653,6 @@ impl Rustgram {
             chosen: Default::default(),
             chat_menu: None,
             folder_menu: None,
-            field_menu: None,
             dialog: None,
             dialog_focus: cx.focus_handle(),
             root_focus: cx.focus_handle(),

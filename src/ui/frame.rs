@@ -157,7 +157,6 @@ impl Render for Rustgram {
             draw!(self.member_menu, member, self.render_member_menu(scale, cx));
         let send_menu = draw!(self.send_menu, send, self.render_send_menu(scale, cx));
         let commands = draw!(self.commands_open, commands, self.commands_menu(cx));
-        let field_menu = draw!(self.field_menu, field, self.render_field_menu(cx));
         let topic_menu = draw!(self.forums.menu, topic, self.render_topic_menu(scale, cx));
         let chat_menu = draw!(self.chat_menu, chat, self.render_chat_menu(scale, cx));
         let folder_menu = draw!(self.folder_menu, folder, self.render_folder_menu(scale, cx));
@@ -321,7 +320,6 @@ impl Render for Rustgram {
             .child(body)
             .children(menu)
             .children(commands)
-            .children(field_menu)
             .children(topic_menu)
             .children(chat_menu)
             .children(profile_menu)
@@ -360,7 +358,6 @@ impl Rustgram {
         if self.take_hints()
             || self.take_inline()
             || self.close_room_menus()
-            || self.field_menu.take().is_some()
             || self.send_menu.take().is_some()
             || self.filter_menu.take().is_some()
             || self.member_menu.take().is_some()
