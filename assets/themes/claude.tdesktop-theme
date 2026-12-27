@@ -241,3 +241,12 @@ mediaPlayerInactiveFg: #4a4a46;
 historyToDownBgRipple: windowBgRipple;
 // What hangs from the strip of the player
 menuBg: boxBg;
+sliderBgActive: #c6613f;
+boxSearchBg: #30302e;
+// The cover of the first page of the way in
+introCoverTopBg: #a04e33;
+introCoverBottomBg: #c6613f;
+introCoverIconsFg: #d97757;
+introCoverPlaneTrace: #d9775769;
+introCoverPlaneInner: #e8ddd2;
+introCoverPlaneOuter: #cdbfb0;

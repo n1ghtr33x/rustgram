@@ -664,7 +664,7 @@ impl Rustgram {
                 };
                 row(format!("stats-person-{who}"), name, format!("{count} {word}")).on_click(
                     cx.listener(move |this, _, window, cx| {
-                        this.close_dialog(window, cx);
+                        this.close_boxes(window, cx);
                         this.open_profile(who, cx);
                     }),
                 )
@@ -677,7 +677,7 @@ impl Rustgram {
             };
             row(format!("stats-copy-{at}"), name, format!("{} просм.", short_count(seen))).on_click(
                 cx.listener(move |this, _, window, cx| {
-                    this.close_dialog(window, cx);
+                    this.close_boxes(window, cx);
                     match message {
                         0 => this.open_far(chat, window, cx),
                         message => this.show_message(chat, message, window, cx),

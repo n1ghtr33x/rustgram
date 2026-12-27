@@ -465,7 +465,7 @@ impl Rustgram {
             let _ = this.update(cx, |this, cx| {
                 this.export.running = None;
                 if done.is_ok() && matches!(this.dialog, Some(Dialog::Export { .. })) {
-                    this.dialog = None;
+                    this.drop_boxes();
                 }
                 this.notify_user(words, cx);
                 cx.notify();

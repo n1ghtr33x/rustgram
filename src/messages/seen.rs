@@ -135,7 +135,7 @@ impl Rustgram {
                         ),
                 )
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.close_dialog(window, cx);
+                    this.close_boxes(window, cx);
                     this.open_profile(user, cx);
                 }))
         });

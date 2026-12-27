@@ -8,15 +8,16 @@ use crate::kit::{
 };
 use gpui::{Div, ElementId, SharedString, div, prelude::*, px};
 
-/// CheckView: the square of a check box. Its frame and its filling change
-/// colour, and the mark is there at once.
+/// CheckView with defaultCheck: a square of 22 with a line of 2 and corners
+/// of roundRadiusSmall. Its frame and its filling change colour, and its
+/// mark, defaultCheckboxIcon, is there at once.
 pub fn check(on: bool, scale: f32) -> Follow<Div, 1> {
-    let square = div().flex_none().size(px(18.)).rounded(px(4.)).border_2().flex().items_center().justify_center();
+    let square = div().flex_none().relative().size(px(22.)).rounded(px(3.)).border_2();
     anim::follow("check", [f32::from(on)], anim::UNIVERSAL_DURATION, square, move |el, [t]| {
         let fg = anim::mix(c("checkboxFg"), c("windowBgActive"), t);
-        el.border_color(fg)
-            .bg(fg.opacity(t))
-            .when(t > 0., |el| el.child(icon("history_sent", c("historyFileThumbIconFg"), scale)))
+        // The mark lies at (4, 7) of the square, which is (2, 5) inside its frame.
+        let mark = || icon("default_checkbox_check", c("overviewCheckFgActive"), scale).absolute().left(px(2.)).top(px(5.));
+        el.border_color(fg).bg(fg.opacity(t)).when(t > 0., |el| el.child(mark()))
     })
 }
 
