@@ -39,8 +39,8 @@ fn history_row(
     if let Some(start) = row_cx.leaving.get(&message.id) {
         return anim::shrink(shown, width, *start).into_any_element();
     }
-    match row_cx.fresh.get(&message.id).filter(|start| anim::growing(**start)) {
-        Some(start) => anim::grow(shown, width, *start).into_any_element(),
+    match row_cx.fresh.get(&message.id).filter(|start| anim::revealing(**start)) {
+        Some(start) => anim::reveal(shown, width, *start).into_any_element(),
         None => shown,
     }
 }
