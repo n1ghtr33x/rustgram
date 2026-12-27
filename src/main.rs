@@ -88,6 +88,8 @@ fn main() {
                 Cow::Borrowed(include_bytes!("../assets/emoji/emoji-space.ttf").as_slice()),
             ])
             .expect("bundled fonts are valid");
+        // A family in the settings that Windows does not have is not written in.
+        kit::theme::font::learn(cx.text_system().all_font_names());
         app::keys::bind(cx);
         // windowBigDefaultWidth/Height and windowMinWidth/Height
         let bounds = Bounds::centered(None, size(px(1024.), px(768.)), cx);

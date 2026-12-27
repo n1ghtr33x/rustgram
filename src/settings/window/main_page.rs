@@ -57,7 +57,7 @@ impl Rustgram {
             Page::Sites => self.sites_page(settings, cx),
             Page::Password => self.password_page(settings, cx),
             Page::Code => self.code_page(cx),
-            Page::Chats => self.chats_page(cx),
+            Page::Chats => self.chats_page(scale, cx),
             Page::Stickers => self.stickers_page(cx),
             Page::Data => self.data_page(settings, cx),
             Page::Folders => self.folders_page(scale, cx),
@@ -226,9 +226,10 @@ impl Rustgram {
         body
     }
 
-    pub fn chats_page(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub fn chats_page(&self, scale: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let backdrop = self.backdrop_rows(cx);
-        let (tiles, auto_night) = (self.theme_tiles(cx), self.theme_auto_row(cx));
+        let (tiles, accents, auto_night) = (self.theme_tiles(cx), self.theme_accents(cx), self.theme_auto_row(scale, cx));
+        let (system_accent, font) = (self.theme_system_accent_row(scale, cx), self.font_row(scale, cx));
         let layout = &self.layout;
         let size = layout.text_size();
         let step = |id: &'static str, label: &'static str, to: u32| {
@@ -306,10 +307,18 @@ impl Rustgram {
         let mut body = vec![
             head(t("lng_settings_themes")).into_any_element(),
             tiles.into_any_element(),
+        ];
+        body.extend(accents.map(IntoElement::into_any_element));
+        body.extend(system_accent.map(IntoElement::into_any_element));
+        // BuildThemeSettingsSection
+        body.extend([
+            gap().into_any_element(),
+            head(t("lng_settings_theme_settings")).into_any_element(),
             auto_night.into_any_element(),
+            font.into_any_element(),
             gap().into_any_element(),
             head(t("lng_settings_section_background")).into_any_element(),
-        ];
+        ]);
         body.extend(backdrop);
         body.extend([
             gap().into_any_element(),
