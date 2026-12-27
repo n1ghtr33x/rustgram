@@ -227,10 +227,10 @@
 
 | Сочетание | Действие | Контекст | Эталон | Rustgram | Статус | Русская раскладка в Rustgram | Чего не хватает | Объём |
 |---|---|---|---|---|---|---|---|---|
-| Enter | Нажать главную кнопку | окошко-вопрос | ui/boxes/confirm_box.cpp:88-92; boxes/delete_messages_box.cpp:457 | kit/boxes.rs:1269-1281 (в стопке — кнопку верхнего окошка) | есть | работает (не буква) | | – |
-| Enter в поле | Подтвердить ввод | окошки с одним полем | boxes/add_contact_box.cpp:1136; api/api_chat_filters.cpp:726-727 | kit/boxes.rs:328-345 | есть | работает (не буква) | | – |
-| Esc | Закрыть окошко | любое окошко | lib_ui/ui/layers/box_layer_widget.cpp:514-520; окошко может запретить закрытие по Esc: lib_ui/ui/layers/box_content.cpp:423-429; в стопке закрывается верхнее и возвращается прежнее: lib_ui/ui/layers/layer_widget.cpp:609-643 | ui/frame.rs:388-393; kit/boxes.rs:428-447 | есть | работает (не буква) | | – |
-| ↑, ↓, PgUp, PgDn, Enter; Esc очищает запрос | Выбор в списках людей и чатов | выбор получателя, участники, «Переслать» | boxes/peer_list_box.cpp:127-128, 233-245; boxes/peer_lists_box.cpp:252-260; boxes/share_box.cpp:634-641 | kit/boxes.rs:376-409, 413-426; messages/forward.rs | есть | работает (не буква) | – | – |
+| Enter | Нажать главную кнопку | окошко-вопрос | ui/boxes/confirm_box.cpp:88-92; boxes/delete_messages_box.cpp:457 | kit/boxes.rs:1330-1342 (в стопке — кнопку верхнего окошка) | есть | работает (не буква) | | – |
+| Enter в поле | Подтвердить ввод | окошки с одним полем | boxes/add_contact_box.cpp:1136; api/api_chat_filters.cpp:726-727 | kit/boxes.rs:359-376 | есть | работает (не буква) | | – |
+| Esc | Закрыть окошко | любое окошко | lib_ui/ui/layers/box_layer_widget.cpp:514-520; окошко может запретить закрытие по Esc: lib_ui/ui/layers/box_content.cpp:423-429; в стопке закрывается верхнее и возвращается прежнее: lib_ui/ui/layers/layer_widget.cpp:609-643 | ui/frame.rs:387-392; kit/boxes.rs:460-466, 492-510 | есть | работает (не буква) | | – |
+| ↑, ↓, PgUp, PgDn, Enter; Esc очищает запрос | Выбор в списках людей и чатов | выбор получателя, участники, «Переслать» | boxes/peer_list_box.cpp:127-128, 233-245; boxes/peer_lists_box.cpp:252-260; boxes/share_box.cpp:634-641 | kit/boxes.rs:407-440, 444-457; messages/forward.rs | есть | работает (не буква) | – | – |
 | Backspace, Delete, ←, → | Удалить последнюю «фишку» и ходить по выбранным | поле мультивыбора | ui/widgets/multi_select.cpp:910-925 | — | нет | — | поле с фишками выбранных | M |
 | ← → ↑ ↓, PgUp, PgDn, Home, End, Esc | Листать месяцы календаря | календарь | ui/boxes/calendar_box.cpp:1584-1601 | messages/dates.rs:83 | есть | работает (не буква) | – | – |
 | ↑, ↓, PgUp, PgDn, Home, End, Enter, Space | Выбор в списках языка, страны, шрифта | окна выбора | boxes/language_box.cpp:227-235, 386-393; ui/boxes/country_select_box.cpp:135-141, 431-440; ui/boxes/choose_font_box.cpp:352-368 | — | нет | — | клавиши в списках выбора | M |
@@ -271,9 +271,9 @@
 | Сочетание | Действие | Контекст | Эталон | Rustgram | Статус | Русская раскладка в Rustgram | Чего не хватает | Объём |
 |---|---|---|---|---|---|---|---|---|
 | Enter | Проверить код-пароль | экран блокировки | window/window_lock_widgets.cpp:128, 283 | app/lock.rs:139 | есть | работает (не буква) | | – |
-| Enter, Space | Далее | вход | intro/intro_widget.cpp:881-884 | ui/frame.rs:523 | есть | работает (не буква) | – | – |
-| Esc | Шаг назад | вход | intro/intro_widget.cpp:877-880 | ui/frame.rs:385-391 | есть | работает (не буква) | – | – |
-| Цифры, ← → ↑ ↓, Space, Backspace, Delete, Home, End, PgUp, PgDn, Enter, Ctrl+V | Код по ячейкам, вставка кода целиком | ввод кода | intro/intro_code_input.cpp:269-295 | app/entry.rs:107-134, 196-222; app/login.rs:377-407 | есть | работает: цифры и клавиши без букв; буква (латинская, как в эталоне) трясёт клетку | – | – |
+| Enter, Space | Далее: главная кнопка шага, и на обложке, и на QR (там к номеру телефона) | вход | intro/intro_widget.cpp:881-884; intro/intro_start.cpp:29-32; intro/intro_qr.cpp:285-287 | ui/frame.rs:532-541; app/login.rs:536-561 (в поле Enter отправляет само поле, пробел пишется) | есть | работает (не буква) | – | – |
+| Esc | Шаг назад с любого шага; с QR к другому аккаунту или к обложке | вход | intro/intro_widget.cpp:877-880, 888-905 | ui/frame.rs:399-401; app/login.rs:520-534 (с кода, почты и пароля назад ведёт к QR: шаги TDLib назад не идут) | есть | работает (не буква) | – | – |
+| Цифры, ← → ↑ ↓, Space, Backspace, Delete, Home, End, PgUp, PgDn, Enter, Ctrl+V | Код по ячейкам, вставка кода целиком | ввод кода | intro/intro_code_input.cpp:269-295 | app/entry.rs:107-134, 196-222; app/login.rs:373-403 | есть | работает: цифры и клавиши без букв; буква (латинская, как в эталоне) трясёт клетку | – | – |
 
 ### Плеер, статьи, уведомления
 
