@@ -5,9 +5,10 @@
 //! GPUI tells a touchpad from a wheel by the phases of its events: only the
 //! touchpad says when the fingers come down. That they have gone it says only
 //! after the contents have run on, which look like more `Moved`. Contents
-//! that run on never become faster and never stand still, so a swipe counts
-//! as far enough only where one of the two has shown that the fingers were
-//! still down. What is left in doubt does nothing.
+//! that run on never become faster and fade slowly, while fingers brake in a
+//! moment. So a swipe counts as far enough only where it has become faster
+//! beyond that point, or has stopped short there and rests. What is left in
+//! doubt does nothing.
 
 use crate::{
     chats::quick::{Label, Quick},
@@ -35,6 +36,9 @@ const BACK: f32 = 0.35;
 const ARROW: f32 = 150.;
 /// Over how long a time the speed of the fingers is measured
 const PACE: Duration = Duration::from_millis(80);
+/// So quickly fingers come to rest from half of their speed. What runs on
+/// takes much longer.
+const BRAKE: Duration = Duration::from_millis(300);
 /// How often it is looked whether the fingers rest
 const TICK: Duration = Duration::from_millis(90);
 /// So many times without a move, and they do.
@@ -112,15 +116,27 @@ impl Shown {
 struct Pace {
     /// When, how far along the way, and at which ratio of it
     steps: VecDeque<(Instant, f32, f32)>,
-    /// The slowest since it has become faster last
-    slowest: Option<f32>,
+    /// The slowest since it has become faster last, and the shortest step
+    slowest: Option<(f32, f32)>,
+    /// The fastest since then, and when it has been half as fast last
+    fastest: f32,
+    fast: Option<Instant>,
 }
 
 impl Pace {
+    /// Whether the last step came soon enough after a fast one for fingers
+    /// that have stopped.
+    fn braked(&self) -> bool {
+        let last = self.steps.back().map(|(at, ..)| *at);
+        last.zip(self.fast).is_some_and(|(last, fast)| last.duration_since(fast) < BRAKE)
+    }
+
     /// Takes the next step. Returns whether the speed has grown, which only
     /// fingers can do, and the swipe was far enough before it did.
     fn step(&mut self, now: Instant, along: f32, ratio: f32) -> bool {
         self.steps.push_back((now, along, ratio));
+        // A short swipe is over before its speed is known.
+        self.fast.get_or_insert(now);
         while self.steps.get(1).is_some_and(|(at, ..)| now.duration_since(*at) >= PACE) {
             self.steps.pop_front();
         }
@@ -130,10 +146,20 @@ impl Pace {
             return false;
         }
         let speed = ((along - from) / passed.as_secs_f32()).max(0.);
-        let slowest = self.slowest.unwrap_or(speed);
-        // Frames are not even, so a little more says nothing.
-        let faster = speed > slowest * 1.2 + 30.;
-        self.slowest = Some(if faster { speed } else { slowest.min(speed) });
+        let step = ((along - from) / (self.steps.len() - 1) as f32).max(0.);
+        let (slowest, shortest) = self.slowest.unwrap_or((speed, step));
+        // Frames are not even, so a little more says nothing. A step that
+        // is told late seems fast, and one after a lost frame is long; only
+        // fingers do both at once.
+        let faster = speed > slowest * 1.2 + 30. && step > shortest * 1.2 + 0.5;
+        self.slowest = Some(match faster {
+            true => (speed, step),
+            false => (slowest.min(speed), shortest.min(step)),
+        });
+        self.fastest = if faster { speed } else { self.fastest.max(speed) };
+        if speed > 0. && speed >= self.fastest / 2. {
+            self.fast = Some(now);
+        }
         faster && enough(was)
     }
 }
@@ -245,8 +271,8 @@ impl Swipe {
 
     /// The fingers have rested where they are: nothing runs on.
     fn rest(&mut self) {
-        let touches = self.touches();
-        let shown = self.shown.as_mut().filter(|shown| touches && shown.end.is_none());
+        let stopped = self.touches() && self.pace.braked();
+        let shown = self.shown.as_mut().filter(|shown| stopped && shown.end.is_none());
         if let Some(shown) = shown.filter(|shown| !shown.reach.0 && enough(shown.ratio)) {
             shown.reach = (true, Some(Instant::now()));
         }
@@ -415,8 +441,9 @@ impl Rustgram {
         let delta = event.delta.pixel_delta(px(crate::ui::LINE));
         let delta = (delta.x.as_f32(), delta.y.as_f32());
         let mut phase = event.touch_phase;
-        if self.chat_list.touchpad && over {
-            phase = self.swipe_played(window, cx);
+        if self.chat_list.touchpad {
+            // The fingers of the example go where the wheel turns elsewhere.
+            phase = if over { self.swipe_played(window, cx) } else { TouchPhase::Ended };
         }
         // The end is heard wherever the pointer is by then.
         if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
@@ -463,7 +490,7 @@ impl Rustgram {
     /// With `--touchpad` the wheel of the example stands for two fingers: they
     /// come down with its first step and go when it rests.
     fn swipe_played(&mut self, window: &mut Window, cx: &mut Context<Self>) -> TouchPhase {
-        const REST: Duration = Duration::from_millis(400);
+        const REST: Duration = Duration::from_millis(600);
         let now = Instant::now();
         let before = self.chat_list.swipe.played.replace(now);
         cx.spawn_in(window, async move |this, cx| {
@@ -689,6 +716,15 @@ mod tests {
     }
 
     #[test]
+    fn fingers_may_brake_before_they_rest() {
+        let mut steps = drag(-12., 24);
+        steps.extend([(-8., 0.), (-5., 0.), (-3., 0.), (-2., 0.), (-1., 0.), (-0.5, 0.)]);
+        let mut swipe = play(ROW, &steps);
+        hold(&mut swipe);
+        assert_eq!(swipe.finish(true), Some(ROW));
+    }
+
+    #[test]
     fn fingers_that_become_faster_need_no_rest() {
         let mut steps = drag(-6., 60);
         steps.extend([(-14., 0.); 8]);
@@ -705,6 +741,8 @@ mod tests {
             assert!(steps.iter().map(|step| step.0).sum::<f32>() < -250.);
             let mut swipe = play(ROW, &steps);
             assert!(swipe.shown.is_some_and(|shown| shown.ratio > 1. && !shown.reach.0), "{step}");
+            // Not even if its end is told late.
+            hold(&mut swipe);
             assert_eq!(swipe.finish(true), None);
         }
         // Nor does a short one lead back, though that needs only 87.
@@ -729,6 +767,22 @@ mod tests {
             swipe.feed((dx + std::mem::take(&mut lost), 0.), start + FRAME * at as u32, |_| Some(ROW));
         }
         assert_eq!((swipe.shown.unwrap().ratio > 1., swipe.finish(true)), (true, None));
+    }
+
+    #[test]
+    fn steps_that_are_told_late_make_no_fingers() {
+        let mut steps = drag(-30., 7);
+        steps.extend(tail(-30.));
+        for late in [[0, 20, 4, 24], [0, 0, 40, 40], [30, 0, 10, 0]] {
+            let mut swipe = Swipe { down: true, ..Swipe::default() };
+            let start = Instant::now();
+            for (at, step) in steps.iter().enumerate() {
+                let told = FRAME * 2 * at as u32 + Duration::from_millis(late[at / 4 % 4]);
+                swipe.feed(*step, start + told, |_| Some(ROW));
+            }
+            hold(&mut swipe);
+            assert_eq!((swipe.shown.unwrap().ratio > 1., swipe.finish(true)), (true, None), "{late:?}");
+        }
     }
 
     #[test]
@@ -798,6 +852,15 @@ mod tests {
         hold(&mut swipe);
         assert_eq!(swipe.finish(true), None);
     }
+
+    #[test]
+    fn a_few_steps_and_a_rest_lead_back() {
+        // Over before there is a speed to speak of
+        let mut swipe = play(Goal::LeaveArchive, &[(48., 0.); 4]);
+        hold(&mut swipe);
+        assert_eq!(swipe.finish(true), Some(Goal::LeaveArchive));
+    }
+
     #[test]
     fn a_row_goes_slower_beyond_the_end() {
         assert_eq!((travel(0.5, 50.), travel(1., 50.)), (25., 50.));

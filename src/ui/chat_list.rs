@@ -644,7 +644,7 @@ impl Rustgram {
                             // A swipe is not for scrolling, but a wheel that
                             // is tilted or turned with Shift is.
                             .restrict_scroll_to_axis()
-                            .on_scroll_wheel(cx.listener(|this, event: &gpui::ScrollEvent, _, cx| {
+                            .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, _, cx| {
                                 if let gpui::ScrollDelta::Lines(lines) = event.delta
                                     && lines.y == 0.
                                     && !this.chat_list.touchpad
