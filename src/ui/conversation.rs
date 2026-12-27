@@ -20,7 +20,14 @@ use gpui::{
 use std::rc::Rc;
 
 /// One row of the open chat as the list draws it.
-fn history_row(ix: usize, rows: &[Row], row_cx: &RowContext, width: f32, window: &mut Window) -> AnyElement {
+fn history_row(
+    ix: usize,
+    rows: &[Row],
+    row_cx: &RowContext,
+    more: &RowMore,
+    width: f32,
+    window: &mut Window,
+) -> AnyElement {
     let Some(row) = rows.get(ix) else { return div().into_any_element() };
     let message = match row {
         // The dates are drawn over the rows: `messages/floating.rs`.
@@ -28,7 +35,7 @@ fn history_row(ix: usize, rows: &[Row], row_cx: &RowContext, width: f32, window:
         Row::Unread => return crate::messages::unread::line().into_any_element(),
         Row::Message { message, .. } => message,
     };
-    let shown = message_row(row, row_cx, window);
+    let shown = message_row(row, row_cx, more, window);
     if let Some(start) = row_cx.leaving.get(&message.id) {
         return anim::shrink(shown, width, *start).into_any_element();
     }
@@ -143,7 +150,8 @@ impl Rustgram {
         let rows = self.rows.clone();
         // The rows that are drawn write their places down anew.
         self.bar.shown.spots.borrow_mut().clear();
-        let row_cx = RowContext {
+        let more = Rc::new(RowMore { part: self.bar.shown.part.clone() });
+        let row_cx = Rc::new(RowContext {
             chat: id,
             covered: self.viewer.is_some() || self.story.is_some(),
             kind,
@@ -167,7 +175,18 @@ impl Rustgram {
             selecting: self.selecting.clone(),
             marked: self.finder.marked(),
             chosen: Some(&self.chosen.ids).filter(|ids| !ids.is_empty()).cloned().map(Rc::new),
-        };
+        });
+        // The chat on its way to a message: its rows are measured to put the
+        // list where the way has come to.
+        let across = self.list.viewport_bounds().size.width;
+        let room = gpui::size(gpui::AvailableSpace::Definite(across), gpui::AvailableSpace::MinContent);
+        let moving = self.flight_step(&mut |ix| {
+            let mut row = history_row(ix, &rows, &row_cx, &more, width, window);
+            row.layout_as_root(room, window, cx).height.as_f32()
+        });
+        if moving {
+            window.request_animation_frame();
+        }
         let single = is_single(window);
         let editing = self.editing.is_some();
         let has_text = editing || !self.composer.read(cx).text().is_empty();
@@ -391,7 +410,7 @@ impl Rustgram {
                 div().relative().size_full().child({
                     let spots = self.bar.shown.spots.clone();
                     list(self.list.clone(), move |ix, window, _| {
-                        spotted(ix, history_row(ix, &rows, &row_cx, width, window), &spots)
+                        spotted(ix, history_row(ix, &rows, &row_cx, &more, width, window), &spots)
                     })
                     .size_full()
                 })

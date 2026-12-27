@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::{
-    kit::anim,
     kit::emoji,
     kit::icons::icon,
     messages::interact::{self, COMMENTS},
@@ -17,6 +16,39 @@ use crate::{
 use gpui::{
     AnyElement, App, Div, Focusable, FontWeight, Hsla, MouseButton, Stateful, TextRun, WeakEntity, Window, div, px,
 };
+use std::ops::Range;
+
+/// What a row is told beside its `RowContext`, which `ui/mod.rs` owns.
+#[derive(Default)]
+pub struct RowMore {
+    /// The quoted part of the message that is marked
+    pub part: Option<(i64, Range<usize>)>,
+}
+
+/// Element::paintCustomHighlight: msgSelectOverlay over the whole width of
+/// a message that the chat has gone to. `above` and `below` are what its row
+/// leaves free around it. Comes with how far the mark has drawn itself
+/// together on the quoted part.
+fn mark(
+    message: i64,
+    part: bool,
+    (above, below): (f32, f32),
+    context: &RowContext,
+    window: &mut Window,
+) -> Option<(Div, f32)> {
+    let (_, start) = context.flash.filter(|(id, _)| *id == message)?;
+    let (solid, folded) = crate::messages::history::marked(start, part);
+    if solid <= 0. {
+        return None;
+    }
+    window.request_animation_frame();
+    let mut color = c("msgSelectOverlay");
+    color.a *= solid;
+    // The smaller of the two margins is marked on both sides.
+    let around = above.min(below);
+    let band = div().absolute().left_0().right_0().top(px(above - around)).bottom(px(below - around));
+    Some((band.bg(color), folded))
+}
 
 /// Measures `text` as Telegram lays it out: the widest line, the width of the
 /// last line and the number of lines.
@@ -66,7 +98,7 @@ pub fn fit_time(widest: f32, last: f32, lines: usize, info: f32, max: f32) -> (f
 
 /// The quoted original above an answer. A click scrolls to it.
 pub fn quote(reply: &Reply, owner: i64, color: Hsla, bg: Hsla, context: &RowContext) -> Stateful<Div> {
-    let (view, original) = (context.view.clone(), reply.message_id);
+    let (view, original, quoted) = (context.view.clone(), reply.message_id, reply.text.clone());
     let own = owns(&reply.custom, &context.custom, &context.files, &context.motions);
     // historyReplyPadding (11, 2, 6, 2)
     div()
@@ -90,7 +122,7 @@ pub fn quote(reply: &Reply, owner: i64, color: Hsla, bg: Hsla, context: &RowCont
         )
         .child(div().truncate().child(emoji::text_with(&reply.text, own)))
         .on_click(move |_, _, cx| {
-            let _ = view.update(cx, |this, cx| this.jump_to(original, cx));
+            let _ = view.update(cx, |this, cx| this.jump_to_answered(owner, original, quoted.clone(), cx));
         })
 }
 
@@ -116,12 +148,9 @@ pub fn show_sender(
 /// Something that happened, on a plate in the middle.
 pub fn service_row(message: &Message, context: &RowContext, window: &mut Window) -> AnyElement {
     let target = message.service.unwrap_or(0);
-    let marked = context.flash.filter(|(id, _)| *id == message.id);
-    let flash = marked.map(|(_, start)| anim::flash(start)).filter(|left| *left > 0.).map(|left| {
-        window.request_animation_frame();
-        div().absolute().inset_0().bg(c("windowBgActive").opacity(0.22 * left.min(0.6) / 0.6))
-    });
+    let flash = mark(message.id, false, (6., 4.), context, window).map(|(band, _)| band);
     let (menu, view, clicked) = (context.view.clone(), context.view.clone(), message.clone());
+    let from = message.id;
     div()
         .id(("message", message.id as u64))
         .relative()
@@ -147,7 +176,9 @@ pub fn service_row(message: &Message, context: &RowContext, window: &mut Window)
                 .child(emoji::text(&message.text))
                 .when(target != 0 && context.chosen.is_none(), |el| {
                     el.cursor_pointer().on_click(move |_, _, cx| {
-                        let _ = view.update(cx, |this, cx| this.jump_to(target, cx));
+                        let _ = view.update(cx, |this, cx| {
+                            this.jump_to_answered(from, target, String::new(), cx)
+                        });
                     })
                 }),
         ))
@@ -155,7 +186,7 @@ pub fn service_row(message: &Message, context: &RowContext, window: &mut Window)
         .into_any_element()
 }
 
-pub fn message_row(row: &Row, context: &RowContext, window: &mut Window) -> AnyElement {
+pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut Window) -> AnyElement {
     let Row::Message { message, first, last, read, face, album } = row else {
         return div().into_any_element();
     };
@@ -176,6 +207,13 @@ pub fn message_row(row: &Row, context: &RowContext, window: &mut Window) -> AnyE
     // msgMargin 16/56
     let room = width - 16. - 56. - photo_skip;
 
+    // msgMargin.top or msgMarginTopAttached above it, msgMargin.bottom below
+    let margins = (if first { 6. } else { 0. }, 2.);
+    let part = more.part.as_ref().filter(|(id, _)| *id == message.id).map(|(_, part)| part.clone());
+    let flash = mark(message.id, part.is_some(), margins, context, window);
+    // The part shows once the mark begins to draw itself together on it.
+    let quoted = part.filter(|_| flash.as_ref().is_some_and(|(_, folded)| *folded > 0.));
+    let flash = flash.map(|(band, _)| band);
     let width_of = |text: &str, weight| measure(text, 4000., weight, window).0;
     let wide = interact::keyboard_width(message, &width_of).min(room.clamp(182., BUBBLE_MAX));
     let alone = emoji::isolated(&message.text);
@@ -210,7 +248,7 @@ pub fn message_row(row: &Row, context: &RowContext, window: &mut Window) -> AnyE
             };
             (unwrapped(message, body, body_width, sent, room, context, window), body_width, false)
         }
-        _ => bubble(message, album, first, last, sent, room, wide, context, window),
+        _ => bubble(message, album, first, last, sent, room, wide, quoted, context, window),
     };
     let accent = c("windowActiveTextFg");
     let content = div()
@@ -234,19 +272,14 @@ pub fn message_row(row: &Row, context: &RowContext, window: &mut Window) -> AnyE
         });
 
     let cover = crate::messages::batch::cover(message.id, context);
-    let marked = context.flash.filter(|(id, _)| *id == message.id);
-    let flash = marked.map(|(_, start)| anim::flash(start)).filter(|left| *left > 0.).map(|left| {
-        window.request_animation_frame();
-        div().absolute().inset_0().bg(c("windowBgActive").opacity(0.22 * left.min(0.6) / 0.6))
-    });
     let line = div()
         .id(("message", message.id as u64))
         .relative()
         .w_full()
         .flex()
         .items_end()
-        .pt(px(if first { 6. } else { 0. })) // msgMargin.top, msgMarginTopAttached
-        .pb(px(2.))
+        .pt(px(margins.0))
+        .pb(px(margins.1))
         .children(flash)
         .on_mouse_down(MouseButton::Right, {
             let (view, message) = (view.clone(), message.clone());
@@ -313,6 +346,7 @@ pub fn bubble(
     sent: Option<Tick>,
     room: f32,
     wide: f32,
+    quoted: Option<Range<usize>>,
     context: &RowContext,
     window: &Window,
 ) -> (Div, f32, bool) {
@@ -577,7 +611,10 @@ pub fn bubble(
                     .marked
                     .as_ref()
                     .map(|query| crate::search::finder::marks(&message.text, query))
-                    .unwrap_or_default(),
+                    .unwrap_or_default()
+                    .into_iter()
+                    .chain(quoted)
+                    .collect(),
                 &long,
                 look,
                 scale,

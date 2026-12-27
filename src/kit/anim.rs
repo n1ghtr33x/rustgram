@@ -32,15 +32,16 @@ pub const UNIVERSAL_DURATION: u64 = 120;
 pub const SLIDE_WRAP_DURATION: u64 = 150;
 /// fadeWrapDuration: what only fades in and out
 pub const FADE_WRAP_DURATION: u64 = 200;
-/// slideDuration: one section in the place of another
-#[allow(dead_code)]
+/// slideDuration: one section in the place of another, a scroll to a message
 pub const SLIDE_DURATION: u64 = 240;
 /// radialDuration: the arc of a transfer catches up with its progress
 pub const RADIAL_DURATION: u64 = 350;
 /// radialPeriod: one turn of that arc
 pub const RADIAL_PERIOD: u64 = 3000;
-/// How long a message stays marked after a jump to it
-const FLASH: f32 = 1.4;
+/// activeFadeInDuration and activeFadeOutDuration: the mark of a message
+/// that the chat has gone to comes and goes
+pub const ACTIVE_FADE_IN_DURATION: u64 = 500;
+pub const ACTIVE_FADE_OUT_DURATION: u64 = 3000;
 
 thread_local! {
     /// How much is still seen of the thing that is being drawn while it leaves
@@ -93,14 +94,13 @@ pub fn ease_out_quint(t: f32) -> f32 {
     1. + (t.clamp(0., 1.) - 1.).powi(5)
 }
 
-// The other curves of animation_value.cpp. Nothing takes them yet: they are
-// here for the screens that are brought to Telegram Desktop next.
-
-/// anim::sineInOut
-#[allow(dead_code)]
+/// anim::sineInOut: a scroll to a message
 pub fn sine_in_out(t: f32) -> f32 {
     (1. - (PI * t.clamp(0., 1.)).cos()) / 2.
 }
+
+// The other curves of animation_value.cpp. Nothing takes them yet: they are
+// here for the screens that are brought to Telegram Desktop next.
 
 /// anim::halfSine
 #[allow(dead_code)]
@@ -147,9 +147,16 @@ pub fn passed(start: Instant, ms: u64) -> f32 {
     ease(part(start.elapsed(), ms))
 }
 
-/// How strongly a message is marked `start` after a jump to it.
-pub fn flash(start: Instant) -> f32 {
-    (1. - start.elapsed().as_secs_f32() / FLASH).clamp(0., 1.)
+/// The milliseconds of an animation that have passed since `start`:
+/// `RUSTGRAM_SLOW` stretches them.
+pub fn since(start: Instant) -> f32 {
+    start.elapsed().as_secs_f32() * 1000. / slow()
+}
+
+/// The part of `ms` that has passed since `start`, from 0 to 1, for a curve
+/// of Telegram Desktop to shape.
+pub fn share(start: Instant, ms: u64) -> f32 {
+    part(start.elapsed(), ms).min(1.)
 }
 
 /// Draws something with the look it has while it leaves.

@@ -2,13 +2,22 @@
 //! messages in the middle of the history.
 
 use crate::{
+    kit::anim,
     kit::icons::icon,
+    telegram::model::{Message, Reply},
     telegram::td::HISTORY,
     kit::theme::c,
     ui::{Row, Rustgram, Thread},
 };
 use gpui::{AnimationExt, AnyElement, Bounds, Context, ListOffset, Pixels, div, prelude::*, px};
-use std::{cell::RefCell, collections::BTreeMap, ops::Range, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::{BTreeMap, HashMap},
+    ops::Range,
+    rc::Rc,
+    sync::atomic::Ordering,
+    time::Instant,
+};
 use tdlib_rs::{enums::Messages, functions, types};
 
 /// How close to the edge, in rows, the next part is asked for.
@@ -24,6 +33,136 @@ pub type Spots = Rc<RefCell<BTreeMap<usize, Bounds<Pixels>>>>;
 pub struct Shown {
     pub spots: Spots,
     pub dates: crate::messages::floating::Dates,
+    /// The scroll to a message that is on its way
+    flight: Cell<Option<Flight>>,
+    /// What an answer quotes of the message that the chat is going to
+    quote: Option<(i64, String)>,
+    /// The quoted part of the message that is marked
+    pub part: Option<(i64, Range<usize>)>,
+    /// Whether the message that the chat is going to is newer than what is seen
+    newer: bool,
+    /// The messages whose answers were followed: the button that leads down
+    /// goes back to them, the last one first
+    returns: Vec<i64>,
+}
+
+/// A scroll to a message: HistoryWidget::animatedScrollToY.
+#[derive(Clone, Copy)]
+struct Flight {
+    to: i64,
+    /// How far the message was from where it comes to rest when the way
+    /// began, in pixels down the window. The first frame finds it out.
+    from: Option<f32>,
+    /// From which side a message comes that was too far to tell: below is 1
+    side: f32,
+    start: Instant,
+}
+
+/// How far below the upper edge of the list a row comes to rest, and whether
+/// the chat is at its end then. HistoryWidget::itemTopForHighlight: in the
+/// middle when it is lower than the list, as far as the ends of the chat
+/// allow. `height` measures a row and `view` is the height of the list.
+fn rest(to: usize, view: f32, count: usize, height: &mut dyn FnMut(usize) -> f32) -> (f32, bool) {
+    let own = height(to);
+    let middle = ((view - own) / 2.).max(0.);
+    let need = view - middle - own;
+    let (mut below, mut ix) = (0., to + 1);
+    while ix < count && below < need {
+        below += height(ix);
+        ix += 1;
+    }
+    if below < need {
+        return (view - own - below, true);
+    }
+    let (mut above, mut ix) = (0., to);
+    while ix > 0 && above < middle {
+        ix -= 1;
+        above += height(ix);
+    }
+    (middle.min(above), false)
+}
+
+/// How far below the upper edge the row `to` is while the list begins `top.1`
+/// into the row `top.0`, or with its last rows when that is past them.
+/// Nothing when it is farther than two heights of the list.
+fn lead(
+    to: usize,
+    top: (usize, f32),
+    view: f32,
+    count: usize,
+    height: &mut dyn FnMut(usize) -> f32,
+) -> Option<f32> {
+    let mut sum = |rows: Range<usize>, mut sum: f32| {
+        for ix in rows {
+            sum += height(ix);
+            if sum > 2. * view {
+                return None;
+            }
+        }
+        Some(sum)
+    };
+    if top.0 >= count {
+        sum(to..count, 0.).map(|below| view - below)
+    } else if to >= top.0 {
+        sum(top.0..to, -top.1)
+    } else {
+        sum(to..top.0, top.1).map(|above| -above)
+    }
+}
+
+/// Where the list has to begin so that the row `to` begins `lead` pixels
+/// below its upper edge: a row and how far into it.
+fn start_for(to: usize, lead: f32, count: usize, height: &mut dyn FnMut(usize) -> f32) -> (usize, f32) {
+    let (mut ix, mut left) = (to, lead);
+    while ix > 0 && left > 0. {
+        ix -= 1;
+        left -= height(ix);
+    }
+    // The upper edge is this far into the row, or past it.
+    let mut into = (-left).max(0.);
+    while ix + 1 < count && into >= height(ix) {
+        into -= height(ix);
+        ix += 1;
+    }
+    (ix, into)
+}
+
+/// How a message is marked this many milliseconds after the chat has gone to
+/// it: how solid the mark over its row is, and how far the mark has drawn
+/// itself together on the quoted part, when there is one.
+/// ElementHighlighter::AnimationManager.
+fn marked_at(ms: f32, part: bool, still: bool) -> (f32, f32) {
+    let (come, stay) = (anim::ACTIVE_FADE_IN_DURATION as f32, anim::ACTIVE_FADE_OUT_DURATION as f32);
+    if still {
+        // anim::Disabled: it is there and then it is not.
+        let (until, folded) = if part { (come + stay, ms >= come) } else { (stay, false) };
+        return ((ms < until) as u8 as f32, folded as u8 as f32);
+    }
+    if !part {
+        let solid = if ms < come { ms / come } else { 1. - (ms - come) / stay };
+        return (solid.max(0.), 0.);
+    }
+    // It comes, waits, draws itself together in fadeWrapDuration, stays,
+    // and goes as fast as it came.
+    let fold = anim::FADE_WRAP_DURATION as f32;
+    let leaves = come + come + fold + stay;
+    let solid = if ms < come { ms / come } else { 1. - (ms - leaves) / come };
+    (solid.clamp(0., 1.), ((ms - come - come) / fold).clamp(0., 1.))
+}
+
+/// The same for a message that was gone to at `start`.
+pub fn marked(start: Instant, part: bool) -> (f32, f32) {
+    let still = anim::STILL.load(Ordering::Relaxed);
+    let ms = if still { start.elapsed().as_secs_f32() * 1000. } else { anim::since(start) };
+    marked_at(ms, part, still)
+}
+
+/// The part of a text that an answer quotes, unless it is the whole text.
+/// A quote comes in one line.
+fn quoted_part(text: &str, quote: &str) -> Option<Range<usize>> {
+    let line = text.replace('\n', " ");
+    let start = line.find(quote).filter(|_| !quote.is_empty() && quote.len() < line.trim().len())?;
+    Some(start..start + quote.len())
 }
 
 /// What has to be replaced to turn `old` rows into `new` ones: a range of the
@@ -96,6 +235,17 @@ impl Place {
     }
 }
 
+/// Gives the older messages that a made-up chat has just got something to
+/// go to: the newest of them answers a part of one far above it, and one in
+/// the middle answers its neighbour.
+fn dress_older(made: &mut [Message]) {
+    let (Some(far), Some(near)) = (made.get(3).cloned(), made.get(19).cloned()) else { return };
+    let part = "только на одну его часть";
+    made[3].text = format!("{}: длинный текст, а отвечают {part}, и её видно после перехода", far.text);
+    made[29].reply = Some(Reply { text: part.into(), ..made[3].as_reply() });
+    made[20].reply = Some(near.as_reply());
+}
+
 /// Messages before `from`, newest first. `None` when Telegram refuses.
 async fn before(chat: i64, from: i64, client: i32) -> Option<Vec<types::Message>> {
     let mut found: Vec<types::Message> = Vec::new();
@@ -157,6 +307,9 @@ impl Rustgram {
         if visible_end + NEAR >= self.rows.len() {
             self.load_newer(cx);
         }
+        // Whoever scrolls takes the chat off its way to a message.
+        self.bar.shown.flight.set(None);
+        self.check_returns();
         self.dates_scrolled(cx);
         self.read_soon(cx);
     }
@@ -174,6 +327,7 @@ impl Rustgram {
         let (id, from) = (chat.id, chat.start);
         let Some(client) = client else {
             chat.make_up_older();
+            dress_older(&mut chat.messages[..30]);
             self.refresh();
             cx.notify();
             return;
@@ -385,7 +539,34 @@ impl Rustgram {
     /// Scrolls to a message of the open chat, loading that part of the
     /// history when it is not there.
     pub fn jump_to(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.bar.shown.quote = None;
+        self.go_to(id, cx);
+    }
+
+    /// Goes to the message that the message `from` answers and marks what
+    /// the answer quotes of it. The button that leads down comes back to
+    /// `from`: CornerButtons::pushReplyReturn.
+    pub fn jump_to_answered(&mut self, from: i64, id: i64, quote: String, cx: &mut Context<Self>) {
+        let shown = &mut self.bar.shown;
+        shown.quote = Some((id, quote));
+        if shown.returns.last() != Some(&from) {
+            shown.returns.push(from);
+        }
+        self.go_to(id, cx);
+    }
+
+    /// The message of the first row that is drawn.
+    fn first_drawn(&self) -> Option<i64> {
+        let first = *self.bar.shown.spots.borrow().keys().next()?;
+        self.rows.get(first..)?.iter().find_map(|row| match row {
+            Row::Message { message, .. } => Some(message.id),
+            Row::Day(_) | Row::Unread => None,
+        })
+    }
+
+    fn go_to(&mut self, id: i64, cx: &mut Context<Self>) {
         self.bar.pending = false;
+        self.bar.shown.newer = self.first_drawn().is_some_and(|first| id > first);
         if self.reveal(id) {
             self.read_soon(cx);
             cx.notify();
@@ -498,34 +679,115 @@ impl Rustgram {
                 }
                 Row::Day(_) | Row::Unread => false,
             });
-        if let Some(row) = row {
-            if self.list.bounds_for_item(row).is_none() {
-                let up = row < self.list.logical_scroll_top().item_ix;
-                self.glide.start(0., if up { -40. } else { 40. });
-            }
-            let shown = match &self.rows[row] {
-                Row::Message { message, .. } => message.id,
-                Row::Day(_) | Row::Unread => id,
-            };
-            self.flash = Some((shown, std::time::Instant::now()));
-            self.list.scroll_to_reveal_item(row);
+        let Some(Row::Message { message, .. }) = row.map(|row| &self.rows[row]) else { return false };
+        let (to, now) = (message.id, Instant::now());
+        let quote = self.bar.shown.quote.take().filter(|(of, _)| *of == id);
+        let part = quote.and_then(|(_, quote)| quoted_part(&message.text, &quote));
+        let shown = &mut self.bar.shown;
+        shown.part = part.map(|part| (to, part));
+        let side = if shown.newer { 1. } else { -1. };
+        shown.flight.set(Some(Flight { to, from: None, side, start: now }));
+        self.flash = Some((to, now));
+        true
+    }
+
+    /// Moves the chat a step along its way to a message; `height` measures a
+    /// row. The list is put where the way has come to, so that the rows
+    /// scroll by as HistoryWidget::animatedScrollToY lets them: over one
+    /// height of the list at most, in slideDuration, along anim::sineInOut.
+    /// Returns whether the way goes on.
+    pub fn flight_step(&self, height: &mut dyn FnMut(usize) -> f32) -> bool {
+        let Some(mut flight) = self.bar.shown.flight.take() else { return false };
+        let reaches = |row: &Row| matches!(row, Row::Message { message, .. } if message.id == flight.to);
+        let Some(to) = self.rows.iter().position(reaches) else { return false };
+        let view = self.list.viewport_bounds().size.height.as_f32();
+        if view <= 0. {
+            // Nothing has been drawn yet, so there is nowhere to come from.
+            self.list.scroll_to_reveal_item(to);
+            return false;
         }
-        row.is_some()
+        let count = self.rows.len();
+        let mut known = HashMap::new();
+        let mut height = |ix: usize| *known.entry(ix).or_insert_with(|| height(ix));
+        let (rest, at_end) = rest(to, view, count, &mut height);
+        let from = flight.from.unwrap_or_else(|| {
+            let top = self.list.logical_scroll_top();
+            let top = (top.item_ix, top.offset_in_item.as_f32());
+            // The way begins with the frame that shows its first step.
+            flight.start = Instant::now();
+            match lead(to, top, view, count, &mut height) {
+                Some(lead) => (lead - rest).clamp(-view, view),
+                None => flight.side * view,
+            }
+        });
+        flight.from = Some(from);
+        let passed = anim::share(flight.start, anim::SLIDE_DURATION);
+        let moving = passed < 1. && from.abs() >= 1.;
+        if moving {
+            self.bar.shown.flight.set(Some(flight));
+        } else if at_end {
+            // Past its last row the list stays with the newest messages.
+            self.list.scroll_to(ListOffset { item_ix: count, offset_in_item: px(0.) });
+            return false;
+        }
+        let left = if moving { from * (1. - anim::sine_in_out(passed)) } else { 0. };
+        let (item_ix, into) = start_for(to, rest + left, count, &mut height);
+        self.list.scroll_to(ListOffset { item_ix, offset_in_item: px(into) });
+        moving
+    }
+
+    /// CornerButtons::downClick: back to the message whose answer was
+    /// followed last, or with `direct` and without such a message to the
+    /// newest ones.
+    pub fn go_down(&mut self, direct: bool, cx: &mut Context<Self>) {
+        match self.bar.shown.returns.pop().filter(|_| !direct) {
+            Some(back) => self.jump_to(back, cx),
+            None => self.to_end(cx),
+        }
+    }
+
+    /// HistoryWidget::checkReplyReturns: a message to come back to is
+    /// forgotten once the chat has come down to it.
+    fn check_returns(&mut self) {
+        let at_end = self.list.logical_scroll_top().item_ix >= self.rows.len();
+        let view = self.list.viewport_bounds();
+        let newest = self.rows.iter().rev().find_map(|row| match row {
+            Row::Message { message, .. } => Some(message.id),
+            Row::Day(_) | Row::Unread => None,
+        });
+        let middle = view.top() + view.size.height / 2.;
+        while let Some(back) = self.bar.shown.returns.last().copied() {
+            let reaches = |row: &Row| matches!(row, Row::Message { message, .. } if message.id == back);
+            let passed = match self.rows.iter().position(reaches) {
+                Some(row) => {
+                    let spots = self.bar.shown.spots.borrow();
+                    at_end || spots.get(&row).is_some_and(|spot| spot.top() < middle)
+                }
+                None => newest.is_none_or(|newest| back < newest),
+            };
+            if !passed {
+                break;
+            }
+            self.bar.shown.returns.pop();
+        }
     }
 
     /// Goes to the newest messages.
     pub fn to_end(&mut self, cx: &mut Context<Self>) {
-        if self.list.is_scrolled_to_end() == Some(false) {
-            self.glide.start(0., 40.);
-        }
+        self.bar.shown.returns.clear();
         let away = self.selected.filter(|_| self.thread.is_none());
+        let newest = self.rows.iter().rev().find_map(|row| match row {
+            Row::Message { message, .. } => Some(message.id),
+            Row::Day(_) | Row::Unread => None,
+        });
         if let Some(id) = away.filter(|id| self.chat(*id).is_some_and(|c| c.end != i64::MAX)) {
             // The rows stay until the new ones are here.
             self.load_history(id, cx);
         } else if self.thread.as_ref().is_some_and(|thread| thread.end != i64::MAX) {
             self.load_thread(0, cx);
-        } else {
-            self.list.reset(self.rows.len());
+        } else if let Some(to) = newest {
+            let flight = Flight { to, from: None, side: 1., start: Instant::now() };
+            self.bar.shown.flight.set(Some(flight));
             self.read_soon(cx);
         }
         cx.notify();
@@ -560,7 +822,10 @@ impl Rustgram {
                 .hover(|s| s.bg(c("historyToDownBgOver")))
                 .child(icon("history_down_arrow", c("historyToDownFg"), scale))
                 .when(unread > 0, |el| el.child(crate::messages::unread::count_above(unread, muted)))
-                .on_click(cx.listener(|this, _, _, cx| this.to_end(cx)));
+                .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
+                    // With Ctrl it goes past the answers that were followed.
+                    this.go_down(event.modifiers().control, cx)
+                }));
         let there = crate::kit::anim::spring(self.is_away());
         let button = button.with_spring(("to-end-in", chat.id as u64), there, |el, p| {
             let p = p.0.clamp(0., 1.);
@@ -575,7 +840,59 @@ impl Rustgram {
 
 #[cfg(test)]
 mod tests {
-    use super::changed;
+    use super::{changed, lead, marked_at, quoted_part, rest, start_for};
+
+    #[test]
+    fn a_message_comes_to_rest_in_the_middle() {
+        // Rows of 50 in a list of 400.
+        let mut even = |_: usize| 50.;
+        assert_eq!(rest(10, 400., 30, &mut even), (175., false));
+        // The last rows cannot leave the bottom of the list.
+        assert_eq!(rest(29, 400., 30, &mut even), (350., true));
+        assert_eq!(rest(27, 400., 30, &mut even), (250., true));
+        // Only one row is above the second one.
+        assert_eq!(rest(1, 400., 30, &mut even), (50., false));
+        // A row higher than the list begins at its top.
+        let mut tall = |ix: usize| if ix == 5 { 900. } else { 50. };
+        assert_eq!(rest(5, 400., 30, &mut tall), (0., false));
+    }
+
+    #[test]
+    fn the_way_to_a_message_is_measured_in_rows() {
+        let mut even = |_: usize| 50.;
+        // The list begins 20 into the fifth row.
+        assert_eq!(lead(10, (4, 20.), 400., 30, &mut even), Some(280.));
+        assert_eq!(lead(2, (4, 20.), 400., 30, &mut even), Some(-120.));
+        // At its end it shows the last rows.
+        assert_eq!(lead(28, (30, 0.), 400., 30, &mut even), Some(300.));
+        assert_eq!(lead(25, (4, 0.), 400., 30, &mut even), None);
+        assert_eq!(start_for(10, 175., 30, &mut even), (6, 25.));
+        assert_eq!(start_for(10, 0., 30, &mut even), (10, 0.));
+        assert_eq!(start_for(10, -120., 30, &mut even), (12, 20.));
+        assert_eq!(start_for(1, 175., 30, &mut even), (0, 0.));
+    }
+
+    #[test]
+    fn the_mark_of_a_message_comes_and_goes() {
+        assert_eq!(marked_at(250., false, false), (0.5, 0.));
+        assert_eq!(marked_at(2000., false, false), (0.5, 0.));
+        assert_eq!(marked_at(3600., false, false), (0., 0.));
+        // With a quoted part it draws itself together and stays longer.
+        assert_eq!(marked_at(900., true, false), (1., 0.));
+        assert_eq!(marked_at(1100., true, false), (1., 0.5));
+        assert_eq!(marked_at(4450., true, false), (0.5, 1.));
+        // Without animations it is there for three seconds.
+        assert_eq!(marked_at(2999., false, true), (1., 0.));
+        assert_eq!(marked_at(3001., false, true), (0., 0.));
+    }
+
+    #[test]
+    fn a_quote_is_found_in_its_message() {
+        assert_eq!(quoted_part("one two\nthree", "two three"), Some(4..13));
+        assert_eq!(quoted_part("one two", "one two"), None);
+        assert_eq!(quoted_part("one two", "four"), None);
+        assert_eq!(quoted_part("one two", ""), None);
+    }
 
     fn plan(old: &str, new: &str) -> (std::ops::Range<usize>, usize) {
         let (a, b) = (old.as_bytes(), new.as_bytes());
