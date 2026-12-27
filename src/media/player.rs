@@ -45,10 +45,10 @@ enum Command {
     Rate(f64),
     /// Quarter turns of the picture against the clock
     Turn(u8),
-    /// Begins anew at its end
-    Loop,
     /// One picture on, or back
     Step(bool),
+    /// The picture that is shown, as large as the film itself
+    Still,
 }
 
 #[derive(Clone, Default, Debug)]
@@ -66,6 +66,8 @@ struct Shared {
     state: State,
     /// The newest frame that has not been picked up.
     frame: Option<Arc<RenderImage>>,
+    /// A picture in the size of the film that was asked for
+    still: Option<Arc<RenderImage>>,
 }
 
 /// What is being played.
@@ -80,8 +82,6 @@ pub struct Track {
     pub film: bool,
     /// Music, which has its own order and is not sped up
     pub song: bool,
-    /// A GIF, which is silent and begins anew at its end
-    pub looped: bool,
 }
 
 pub struct Player {
@@ -149,8 +149,14 @@ impl Player {
         }
     }
 
-    pub fn repeat(&self) {
-        let _ = self.commands.send(Command::Loop);
+    /// Asks for the picture that is shown, as large as the film itself is;
+    /// `take_still` has it a moment later.
+    pub fn ask_still(&self) {
+        let _ = self.commands.send(Command::Still);
+    }
+
+    pub fn take_still(&self) -> Option<Arc<RenderImage>> {
+        lock(&self.shared).still.take()
     }
 
     /// Goes on by so many seconds, or back.
@@ -297,8 +303,21 @@ fn play(path: &Path, inbox: &Receiver<Command>, shared: &Mutex<Shared>) -> Resul
                 Ok(Command::Mute(muted)) => engine.SetMuted(muted || silent)?,
                 Ok(Command::Volume(volume)) => engine.SetVolume(volume)?,
                 Ok(Command::Turn(quarters)) => (turns, last) = (quarters, None),
-                Ok(Command::Loop) => engine.SetLoop(true)?,
-                Ok(Command::Step(forward)) => engine.cast::<IMFMediaEngineEx>()?.FrameStep(forward)?,
+                // A step that fails leaves the film where it is.
+                Ok(Command::Step(forward)) => {
+                    let _ = engine.cast::<IMFMediaEngineEx>().and_then(|engine| engine.FrameStep(forward));
+                }
+                // So does a picture that cannot be taken.
+                Ok(Command::Still) => {
+                    let (mut w, mut h) = (0u32, 0u32);
+                    let sized = engine.GetNativeVideoSize(Some(&mut w as *mut u32), Some(&mut h as *mut u32));
+                    let still = sized.ok().filter(|_| w > 0 && h > 0).and_then(|_| {
+                        let format = &GUID_WICPixelFormat32bppPBGRA;
+                        let bitmap = imaging.CreateBitmap(w, h, format, WICBitmapCacheOnDemand).ok()?;
+                        RgbaImage::from_raw(w, h, drawn(engine, &bitmap, w, h).ok()?)
+                    });
+                    lock(shared).still = still.map(|picture| motion::opaque_bgra(turned(picture, turns)));
+                }
                 Ok(Command::Rate(rate)) => {
                     // The default rate also applies to what is still being opened.
                     engine.SetDefaultPlaybackRate(rate)?;
@@ -336,14 +355,10 @@ fn play(path: &Path, inbox: &Receiver<Command>, shared: &Mutex<Shared>) -> Resul
                 && let Ok(time) = engine.OnVideoStreamTick()
                 && last != Some(time)
             {
-                let area = RECT { left: 0, top: 0, right: *w as i32, bottom: *h as i32 };
-                engine.TransferVideoFrame(bitmap, None, &area, None)?;
-                let mut pixels = vec![0u8; *w as usize * *h as usize * 4];
-                bitmap.CopyPixels(std::ptr::null(), w * 4, &mut pixels)?;
+                let pixels = drawn(engine, bitmap, *w, *h)?;
                 // A busy engine can hand over an empty picture first.
                 let empty = pixels.chunks_exact(4).all(|pixel| pixel[..3] == [0; 3]);
                 if !empty || awaited.is_none_or(|since| since.elapsed() > EMPTY) {
-                    pixels.iter_mut().skip(3).step_by(4).for_each(|alpha| *alpha = 255);
                     frame = RgbaImage::from_raw(*w, *h, pixels)
                         .map(|picture| motion::opaque_bgra(turned(picture, turns)));
                     last = Some(time);
@@ -364,6 +379,28 @@ fn play(path: &Path, inbox: &Receiver<Command>, shared: &Mutex<Shared>) -> Resul
             }
         }
     }
+}
+
+/// What the engine shows at this moment, drawn on a bitmap of this size,
+/// without the parts that would be seen through.
+///
+/// # Safety
+/// The engine and the bitmap belong to the thread that calls this.
+unsafe fn drawn(
+    engine: &IMFMediaEngine,
+    bitmap: &IWICBitmap,
+    w: u32,
+    h: u32,
+) -> windows::core::Result<Vec<u8>> {
+    let area = RECT { left: 0, top: 0, right: w as i32, bottom: h as i32 };
+    let mut pixels = vec![0u8; w as usize * h as usize * 4];
+    // SAFETY: the bitmap is as large as the area, and the pixels are as many.
+    unsafe {
+        engine.TransferVideoFrame(bitmap, None, &area, None)?;
+        bitmap.CopyPixels(std::ptr::null(), w * 4, &mut pixels)?;
+    }
+    pixels.iter_mut().skip(3).step_by(4).for_each(|alpha| *alpha = 255);
+    Ok(pixels)
 }
 
 /// A picture turned by quarters against the clock.

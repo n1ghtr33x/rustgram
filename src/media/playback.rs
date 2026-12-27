@@ -115,11 +115,7 @@ impl Rustgram {
             title: song(m).unwrap_or_else(|| m.sender.clone()),
             date: m.date,
             song: song(m).is_some(),
-            // A GIF is played here only by the viewer.
-            film: m.media.as_ref().is_some_and(|media| {
-                matches!(media.kind, MediaKind::Video | MediaKind::Gif)
-            }),
-            looped: m.media.as_ref().is_some_and(|media| media.kind == MediaKind::Gif),
+            film: m.media.as_ref().is_some_and(|media| media.kind == MediaKind::Video),
         })
     }
 
@@ -128,10 +124,7 @@ impl Rustgram {
         self.stop_playing(cx);
         self.mark_opened(chat, message, cx);
         let player = Player::start(self.track(chat, message), path);
-        if player.track.looped {
-            player.mute(true);
-            player.repeat();
-        } else if player.track.film {
+        if player.track.film {
             // Films have their own loudness and speed, set on their panel.
             player.volume(crate::media::viewer_film::volume());
             player.rate(crate::media::viewer_film::speed());

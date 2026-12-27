@@ -10,3 +10,9 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_news_hide_failed" = "The announcement could not be hidden";
 "own_formatting_folded" = "Collapsed quote";
 "own_formatting_code" = "Code block...";
+"own_image_copied" = "Image copied";
+"own_image_copy_failed" = "The image could not be copied";
+"own_file_loading" = "The file is still loading";
+"own_file_saved" = "File saved";
+"own_file_save_failed" = "The file could not be saved";
+"own_vanishing_not_saved" = "Disappearing photos and videos cannot be saved";

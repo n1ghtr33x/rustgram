@@ -20,9 +20,11 @@ use crate::{
 use gpui::{
     AnyElement, Context, Div, Focusable, FontWeight, Hsla, KeyDownEvent, KeyUpEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PinchEvent, Pixels, Point,
-    RenderImage, Rgba, ScrollDelta, ScrollEvent, Stateful, Window, div, img, prelude::*, px,
+    RenderImage, Rgba, ScrollDelta, ScrollEvent, Stateful, TouchPhase, Window, div, img,
+    prelude::*, px,
 };
 use std::{
+    cell::{Cell, RefCell},
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
@@ -62,6 +64,20 @@ const DIM: f32 = 0.6;
 const OVER: f32 = 0.2775;
 /// mediaviewSaveMsgShowing, mediaviewSaveMsgShown, mediaviewSaveMsgHiding
 const SAVED: [u64; 3] = [200, 2000, 2500];
+/// kMaxDisplayImageSize, and kReadMaxArea of pictures that came as files
+const LARGEST: f32 = 4096.;
+const MOST_POINTS: u64 = 12_032 * 9_024;
+
+thread_local! {
+    /// Whether the window is kept out of screenshots now
+    static KEPT: Cell<bool> = const { Cell::new(false) };
+    /// Quarter turns against the clock by chat and message. They last until
+    /// the program ends, as in Telegram Desktop.
+    static TURNS: RefCell<HashMap<(i64, i64), u8>> = RefCell::default();
+}
+
+/// The message, the turns and the mirroring that a picture was made for.
+type MadeKey = (i64, u8, (bool, bool));
 
 /// One picture or video among those that can be leafed through.
 #[derive(Clone)]
@@ -157,7 +173,7 @@ struct Press {
 /// A photo as it looks turned or mirrored.
 #[derive(Clone)]
 pub(super) struct Made {
-    key: (i64, u8, (bool, bool)),
+    key: MadeKey,
     image: Arc<RenderImage>,
 }
 
@@ -189,10 +205,10 @@ pub struct Viewer {
     wheel: f32,
     swipe: f32,
     pinch: f32,
-    /// Quarter turns against the clock, by message
-    turns: Rc<HashMap<i64, u8>>,
     flip: (bool, bool),
     pub(super) made: Option<Made>,
+    /// What is being made
+    making: Option<MadeKey>,
     /// A video takes the whole screen
     pub(super) full: bool,
     /// The window was not full screen before.
@@ -224,7 +240,8 @@ impl Viewer {
     }
 
     pub(super) fn turns(&self) -> u8 {
-        self.turns.get(&self.shot().message).copied().unwrap_or(0)
+        let key = (self.shot().chat, self.shot().message);
+        TURNS.with_borrow(|turns| turns.get(&key).copied().unwrap_or(0))
     }
 
     /// The size of the picture as it is turned.
@@ -351,12 +368,16 @@ fn hide_pointer(window: &Window) {
 }
 
 /// Keeps the window out of screenshots and recordings, or lets it into them
-/// again (applyScreenshotProtection).
+/// again (applyScreenshotProtection). It is asked with every picture that is
+/// drawn, so that nothing is seen before it is kept, or after it was let go.
 fn keep_from_capture(window: &Window, on: bool) {
     use windows::Win32::{
         Foundation::HWND,
         UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE},
     };
+    if KEPT.replace(on) == on {
+        return;
+    }
     let Some(handle) = crate::app::hidden::handle(window) else { return };
     let affinity = if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
     // SAFETY: a plain call for the window's own handle.
@@ -373,7 +394,7 @@ fn png(image: &RenderImage) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// Reads a photo and mirrors and turns it.
+/// Reads a photo, mirrors and turns it, and makes it no larger than is shown.
 fn make(path: &Path, turns: u8, flip: (bool, bool)) -> Option<Arc<RenderImage>> {
     let reader = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?;
     let mut picture = reader.decode().ok()?.to_rgba8();
@@ -382,6 +403,12 @@ fn make(path: &Path, turns: u8, flip: (bool, bool)) -> Option<Arc<RenderImage>> 
     }
     if flip.1 {
         image::imageops::flip_vertical_in_place(&mut picture);
+    }
+    let (w, h) = picture.dimensions();
+    let fit = LARGEST / w.max(h) as f32;
+    if fit < 1. {
+        let side = |v: u32| ((v as f32 * fit).round() as u32).max(1);
+        picture = image::imageops::resize(&picture, side(w), side(h), image::imageops::FilterType::Triangle);
     }
     let mut picture = crate::media::player::turned(picture, turns);
     picture.pixels_mut().for_each(|pixel| pixel.0.swap(0, 2));
@@ -429,23 +456,37 @@ impl Rustgram {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let shot = |m: &Message| {
+        let file = |m: &Message| {
             let card = m.card.as_ref().filter(|_| !m.vanishes)?;
             let CardKind::Document { name } = &card.kind else { return None };
             let path = self.files.get(&card.file).filter(|_| pictured(name))?;
+            Some((card.file, name.clone(), path.clone()))
+        };
+        // Whether the clicked file is a picture is told without reading any.
+        let clicked = self.message(chat, message).and_then(file);
+        if clicked.is_none() {
+            return false;
+        }
+        let shot = |m: &Message| {
+            let (file, name, path) = file(m)?;
             // ponytail: the size is read from each such file at every opening;
             // keep it with the card if chats hold hundreds of them.
-            let (width, height) = image::image_dimensions(path).ok()?;
+            let (width, height) = image::image_dimensions(&path).ok()?;
+            if width as u64 * height as u64 > MOST_POINTS {
+                return None;
+            }
+            // Larger ones are shown smaller, as they are made.
+            let fit = (LARGEST / width.max(height) as f32).min(1.);
             let media = Media {
                 kind: MediaKind::Photo,
-                label: name.clone(),
-                file: card.file,
-                full: card.file,
-                thumb: card.file,
+                label: name,
+                file,
+                full: file,
+                thumb: file,
                 motion: None,
                 clip: None,
-                width: width as f32,
-                height: height as f32,
+                width: (width as f32 * fit).round(),
+                height: (height as f32 * fit).round(),
                 preview: None,
                 veiled: false,
             };
@@ -494,9 +535,9 @@ impl Rustgram {
             wheel: 0.,
             swipe: 0.,
             pinch: 0.,
-            turns: Rc::default(),
             flip: (false, false),
             made: None,
+            making: None,
             full: false,
             restore,
             controls: Fade::at(1.),
@@ -526,7 +567,6 @@ impl Rustgram {
         if let Some(made) = viewer.made {
             cx.drop_image(made.image, None);
         }
-        keep_from_capture(window, false);
         self.stop_film(cx);
         window.focus(&self.composer.focus_handle(cx), cx);
         cx.notify();
@@ -570,6 +610,8 @@ impl Rustgram {
             self.stop_film(cx);
         }
         match shot.media.clip {
+            // A GIF plays as it does in the chat, beside whatever sounds.
+            Some(clip) if shot.media.kind == MediaKind::Gif => self.want_files(&[clip.file], cx),
             Some(clip) if self.files.contains_key(&clip.file) => {
                 if !goes_on {
                     self.start_playing(shot.chat, shot.message, clip.file, cx);
@@ -585,7 +627,6 @@ impl Rustgram {
         }
         self.viewer_make(cx);
         self.viewer_ask_rights(cx);
-        self.viewer_shield(cx);
         self.viewer_preload(step, cx);
         self.viewer_strip_moved(cx);
         self.viewer_load(cx);
@@ -611,21 +652,6 @@ impl Rustgram {
             })
             .collect();
         self.want_files(&wanted, cx);
-    }
-
-    /// What may not be saved is not for screenshots either: the window stays
-    /// out of them while it is shown (refreshScreenshotProtection).
-    fn viewer_shield(&mut self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            let _ = this.update_in(cx, |this, window, _| {
-                let Some(viewer) = &this.viewer else { return };
-                let shot = viewer.shot();
-                let known = viewer.rights.is_some_and(|(message, _)| message == shot.message);
-                let kept = shot.vanishes || (shot.message > 0 && known && !viewer.rights().save);
-                keep_from_capture(window, kept);
-            });
-        })
-        .detach();
     }
 
     /// Finds out what may be done with the message that is shown.
@@ -680,7 +706,6 @@ impl Rustgram {
                 if let Some(viewer) = this.viewer.as_mut().filter(|v| v.shows(chat, message)) {
                     viewer.rights = Some((message, rights));
                     viewer.ttl = ttl.map(|ttl| (message, ttl));
-                    this.viewer_shield(cx);
                     cx.notify();
                 }
             });
@@ -825,8 +850,8 @@ impl Rustgram {
     /// Turns the picture by a quarter against the clock (playbackControlsRotate).
     fn viewer_turn(&mut self, cx: &mut Context<Self>) {
         let Some(viewer) = &mut self.viewer else { return };
-        let (message, turns) = (viewer.shot().message, (viewer.turns() + 1) % 4);
-        Rc::make_mut(&mut viewer.turns).insert(message, turns);
+        let (key, turns) = ((viewer.shot().chat, viewer.shot().message), (viewer.turns() + 1) % 4);
+        TURNS.with_borrow_mut(|all| all.insert(key, turns));
         (viewer.place, viewer.glide) = (None, None);
         self.viewer_make(cx);
         cx.notify();
@@ -847,23 +872,42 @@ impl Rustgram {
         cx.notify();
     }
 
-    /// Makes the picture that a turned or mirrored photo is shown as. A film
-    /// is turned by its player; this is for what stands for it until it plays.
-    fn viewer_make(&mut self, cx: &mut Context<Self>) {
-        let Some(viewer) = &mut self.viewer else { return };
-        let shot = viewer.shot().clone();
+    /// What the shown picture is to be made as, and from which file, if it
+    /// cannot be drawn as it lies there: it is turned or mirrored, or it came
+    /// as a file and may be of any size. A film is turned by its player; this
+    /// is for what stands for it until it plays.
+    fn viewer_to_make(&self, viewer: &Viewer) -> Option<(MadeKey, i32)> {
+        let shot = viewer.shot();
         let key = (shot.message, viewer.turns(), viewer.flip);
-        let plain = key.1 == 0 && key.2 == (false, false);
-        let same = viewer.made.as_ref().is_some_and(|made| made.key == key);
-        if plain || same {
-            if plain && let Some(made) = viewer.made.take() {
-                cx.drop_image(made.image, None);
-            }
-            return;
-        }
-        // Of a film it is the picture that stands for it until it plays.
+        let plain = key.1 == 0 && key.2 == (false, false) && !self.shot_is_file(shot);
         let file = if shot.media.clip.is_some() { shot.media.file } else { shot.media.full };
+        (!plain).then_some((key, file))
+    }
+
+    /// Whether that picture is neither made nor being made, though its file is here.
+    fn viewer_lacks_made(&self, viewer: &Viewer) -> bool {
+        self.viewer_to_make(viewer).is_some_and(|(key, file)| {
+            let known = viewer.made.as_ref().is_some_and(|made| made.key == key);
+            !known && viewer.making != Some(key) && self.files.contains_key(&file)
+        })
+    }
+
+    /// Makes the picture that the shown one is drawn as, where it needs one.
+    fn viewer_make(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.viewer.as_ref().map(|viewer| (self.viewer_to_make(viewer), self.viewer_lacks_made(viewer)));
+        let Some(viewer) = &mut self.viewer else { return };
+        let (key, file) = match wanted {
+            Some((Some(wanted), true)) => wanted,
+            Some((None, _)) => {
+                if let Some(made) = viewer.made.take() {
+                    cx.drop_image(made.image, None);
+                }
+                return;
+            }
+            _ => return,
+        };
         let Some(path) = self.files.get(&file).cloned() else { return };
+        viewer.making = Some(key);
         let work = cx.background_executor().spawn(async move { make(&path, key.1, key.2) });
         cx.spawn(async move |this, cx| {
             let Some(image) = work.await else { return };
@@ -946,7 +990,7 @@ impl Rustgram {
             "v" => self.viewer_flip(true, cx),
             "f" => self.viewer_full(window, cx),
             "f11" => crate::app::hidden::toggle_fullscreen(window),
-            "0" => self.viewer_zoom(0, None, window, cx),
+            "0" if event.keystroke.modifiers.control => self.viewer_zoom(0, None, window, cx),
             _ => {}
         }
         cx.notify();
@@ -999,38 +1043,79 @@ impl Rustgram {
         }
     }
 
+    /// The picture of a GIF at this moment. It plays as it does in the chat.
+    /// ponytail: what plays it draws no side longer than 1024, so a larger
+    /// GIF is shown softer; its own player would be needed for more.
+    fn viewer_gif(&self, media: &Media) -> Option<Arc<RenderImage>> {
+        let file = media.motion.filter(|_| media.kind == MediaKind::Gif)?;
+        let fit = (1024. / media.width.max(media.height).max(1.)).min(1.);
+        self.motions.show(file, self.files.get(&file)?, (media.width * fit, media.height * fit))
+    }
+
     /// Puts the photo that is shown, or the frame of the video, into the clipboard.
     pub fn copy_shot(&mut self, cx: &mut Context<Self>) {
         let Some(viewer) = &self.viewer else { return };
-        let shot = viewer.shot();
+        let shot = viewer.shot().clone();
         if shot.vanishes || (shot.message > 0 && !viewer.rights().save) {
             return;
         }
-        let frame =
-            self.playing.borrow().as_ref().filter(|p| p.plays(shot.chat, shot.message)).and_then(|p| p.shown.clone());
         let made = viewer.made.as_ref().map(|made| made.image.clone());
-        match (frame.or(made), self.files.get(&shot.media.full).cloned()) {
-            (Some(image), _) => {
-                let packed = cx.background_executor().spawn(async move { png(&image) });
-                cx.spawn(async move |this, cx| {
-                    let packed = packed.await;
-                    let _ = this.update(cx, |this, cx| {
-                        let text = match packed {
-                            Some(bytes) => {
-                                let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes);
-                                crate::app::hidden::copy(cx, gpui::ClipboardItem::new_image(&image));
-                                "Изображение скопировано"
-                            }
-                            None => "Не удалось скопировать изображение",
-                        };
-                        this.notify_user(text.into(), cx);
+        let playing = self.playing.borrow();
+        let film = playing.as_ref().filter(|p| p.plays(shot.chat, shot.message));
+        if let Some(player) = film.filter(|player| player.shown.is_some()) {
+            // A frame is copied as large as the film is, not as it is shown.
+            player.ask_still();
+            let shown = player.shown.clone();
+            drop(playing);
+            cx.spawn(async move |this, cx| {
+                let mut still = None;
+                for _ in 0..50 {
+                    cx.background_executor().timer(Duration::from_millis(20)).await;
+                    let taken = this.update(cx, |this, _| {
+                        let playing = this.playing.borrow();
+                        let film = playing.as_ref().filter(|p| p.plays(shot.chat, shot.message));
+                        film.and_then(|player| player.take_still())
                     });
-                })
-                .detach();
-            }
-            (None, Some(path)) if shot.media.kind == MediaKind::Photo => self.copy_picture(path, cx),
-            _ => self.notify_user("Файл ещё загружается".into(), cx),
+                    match taken {
+                        Ok(None) => continue,
+                        Ok(taken) => still = taken,
+                        Err(_) => return,
+                    }
+                    break;
+                }
+                if let Some(image) = still.or(shown) {
+                    let _ = this.update(cx, |this, cx| this.copy_image(image, cx));
+                }
+            })
+            .detach();
+            return;
         }
+        drop(playing);
+        match (self.viewer_gif(&shot.media).or(made), self.files.get(&shot.media.full).cloned()) {
+            (Some(image), _) => self.copy_image(image, cx),
+            (None, Some(path)) if shot.media.kind == MediaKind::Photo => self.copy_picture(path, cx),
+            _ => self.notify_user(t("own_file_loading").into(), cx),
+        }
+    }
+
+    /// Puts a picture into the clipboard as PNG.
+    fn copy_image(&mut self, image: Arc<RenderImage>, cx: &mut Context<Self>) {
+        let packed = cx.background_executor().spawn(async move { png(&image) });
+        cx.spawn(async move |this, cx| {
+            let packed = packed.await;
+            let _ = this.update(cx, |this, cx| {
+                let text = match packed {
+                    Some(bytes) => {
+                        let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes);
+                        crate::app::hidden::copy(cx, gpui::ClipboardItem::new_image(&image));
+                        t("own_image_copied")
+                    }
+                    None => t("own_image_copy_failed"),
+                };
+                this.notify_user(text.into(), cx);
+            });
+        })
+        .detach();
     }
 
     /// The file of the picture or video that is shown, if it has come.
@@ -1044,11 +1129,11 @@ impl Rustgram {
     pub(super) fn save_shot(&mut self, cx: &mut Context<Self>) {
         let Some(shot) = self.viewer.as_ref().map(Viewer::shot) else { return };
         if shot.vanishes {
-            return self.notify_user("Исчезающие фото и видео не сохраняются".into(), cx);
+            return self.notify_user(t("own_vanishing_not_saved").into(), cx);
         }
         let film = shot.media.clip.is_some();
         let Some(path) = self.shot_file() else {
-            self.notify_user("Файл ещё загружается".into(), cx);
+            self.notify_user(t("own_file_loading").into(), cx);
             return;
         };
         let Some(folder) = crate::media::save::downloads() else {
@@ -1066,7 +1151,7 @@ impl Rustgram {
                 Ok(path) => this.viewer_saved(path, film, cx),
                 Err(error) => {
                     eprintln!("viewer: {error}");
-                    this.notify_user("Не удалось сохранить файл".into(), cx);
+                    this.notify_user(t("own_file_save_failed").into(), cx);
                 }
             });
         })
@@ -1172,6 +1257,10 @@ impl Rustgram {
             // 120 is one step of a wheel.
             ScrollDelta::Pixels(far) => (far.x.as_f32(), far.y.as_f32() / 120., true),
         };
+        // Every gesture of fingers is counted anew.
+        if event.touch_phase != TouchPhase::Moved {
+            viewer.swipe = 0.;
+        }
         if exact && across.abs() > along.abs() * 120. {
             // A swipe with fingers leafs once it is long enough.
             viewer.wheel = 0.;
@@ -1244,7 +1333,17 @@ impl Rustgram {
     }
 
     pub fn render_viewer(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let viewer = self.viewer.as_ref()?;
+        let Some(viewer) = self.viewer.as_ref() else {
+            keep_from_capture(window, false);
+            return None;
+        };
+        // The file of a picture that is to be made may have come only now.
+        if self.viewer_lacks_made(viewer) {
+            let view = cx.weak_entity();
+            cx.defer(move |cx| {
+                let _ = view.update(cx, |this, cx| this.viewer_make(cx));
+            });
+        }
         // Nothing here changes it, so the pieces can share it.
         let cx = &*cx;
         let scale = window.scale_factor();
@@ -1253,12 +1352,18 @@ impl Rustgram {
         let view = window.viewport_size();
         let (vw, vh) = (view.width.as_f32(), view.height.as_f32());
         let film = media.kind == MediaKind::Video;
+        let rights = viewer.rights();
+        // What may not be saved is not for screenshots either, and nothing is
+        // until it is known what may be done with a message. This also holds
+        // for a picture that is leaving (refreshScreenshotProtection).
+        let known = viewer.rights.is_some_and(|(message, _)| message == shot.message);
+        let free = shot.message <= 0 || (known && rights.save);
+        keep_from_capture(window, shot.vanishes || !free);
         let (left, top, w, h) = self.viewer_rect(window)?;
         let turns = viewer.turns();
-        let changed = turns != 0 || viewer.flip != (false, false);
+        let changed = self.viewer_to_make(viewer).is_some();
         // In a film on the whole screen only its panel is left.
         let seen = if viewer.full { 0. } else { viewer.controls.now() };
-        let rights = viewer.rights();
 
         let mut playing = self.playing.borrow_mut();
         let mut player = playing.as_mut().filter(|p| p.plays(shot.chat, shot.message));
@@ -1271,6 +1376,7 @@ impl Rustgram {
         });
         let state = player.as_ref().map(|player| (player.state.clone(), player.progress()));
         drop(playing);
+        let frame = frame.or_else(|| self.viewer_gif(media));
 
         let made = viewer.made.as_ref().filter(|made| made.key == (shot.message, turns, viewer.flip));
         let own = frame.map(img).or(made.map(|made| img(made.image.clone()))).or_else(|| {
@@ -1654,13 +1760,17 @@ impl Rustgram {
                     corner(Over::More, "title_menu_dots", 1.)
                         .on_click(cx.listener(|this, _, _, cx| this.viewer_drop_down(cx))),
                 )
-                .child(
-                    corner(Over::Turn, "mediaview_rotate", 2.)
-                        .on_click(cx.listener(|this, _, _, cx| this.viewer_turn(cx))),
-                )
-                .when(saves, |el| {
+                // What plays a GIF does not turn it, so it has no such button.
+                .when(media.kind != MediaKind::Gif, |el| {
                     el.child(
-                        corner(Over::Save, "mediaview_download", 3.)
+                        corner(Over::Turn, "mediaview_rotate", 2.)
+                            .on_click(cx.listener(|this, _, _, cx| this.viewer_turn(cx))),
+                    )
+                })
+                .when(saves, |el| {
+                    let place = if media.kind == MediaKind::Gif { 2. } else { 3. };
+                    el.child(
+                        corner(Over::Save, "mediaview_download", place)
                             .on_click(cx.listener(|this, _, _, cx| this.save_shot(cx))),
                     )
                 })
@@ -1767,7 +1877,7 @@ mod tests {
 
     #[test]
     fn saved_files_never_replace_others() {
-        let dir = std::env::temp_dir().join(format!("rustgram-save-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rustgram-free-name-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let name = Path::new("a b.jpg");
         assert_eq!(free_name(&dir, name), dir.join("a b.jpg"));

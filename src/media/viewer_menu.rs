@@ -213,11 +213,12 @@ impl Rustgram {
         let file = shot.media.clip.map_or(shot.media.full, |clip| clip.file);
         let here = self.files.contains_key(&file);
         let coming = self.progress.contains_key(&file) && !here;
-        // Of a film there is a frame to copy while it has a player.
+        // Of a film there is a frame to copy while it has a player; a GIF plays without one.
         let frame = self.playing.borrow().as_ref().is_some_and(|player| {
             player.plays(shot.chat, shot.message) && player.shown.is_some()
         });
-        let seen = if shot.media.clip.is_some() { frame } else { here };
+        let film = shot.media.clip.is_some() && shot.media.kind != MediaKind::Gif;
+        let seen = if film { frame } else { here };
         let rights = viewer.rights();
         acts(
             (shot.message > 0, shot.media.clip.is_some() || self.shot_is_file(shot)),

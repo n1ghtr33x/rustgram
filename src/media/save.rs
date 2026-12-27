@@ -1,6 +1,7 @@
 //! Saving a file of a message where the user wants it, and copying pictures.
 
 use crate::{
+    kit::lang::t,
     telegram::model::{MediaKind, Message},
     ui::Rustgram,
 };
@@ -72,9 +73,9 @@ impl Rustgram {
                 let text = match image {
                     Some(image) => {
                         crate::app::hidden::copy(cx, ClipboardItem::new_image(&image));
-                        "Изображение скопировано"
+                        t("own_image_copied")
                     }
-                    None => "Не удалось скопировать изображение",
+                    None => t("own_image_copy_failed"),
                 };
                 this.notify_user(text.into(), cx);
             });
@@ -98,10 +99,10 @@ impl Rustgram {
                 _ => return,
             };
             let text = match done {
-                Ok(()) => "Файл сохранён",
+                Ok(()) => t("own_file_saved"),
                 Err(error) => {
                     eprintln!("save: {error}");
-                    "Не удалось сохранить файл"
+                    t("own_file_save_failed")
                 }
             };
             let _ = this.update(cx, |this, cx| this.notify_user(text.into(), cx));
