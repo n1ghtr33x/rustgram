@@ -13,6 +13,8 @@ pub struct Translation {
     original: String,
     /// Nothing until Telegram has answered
     pub result: Option<Result<String, String>>,
+    /// TranslateBox, hasCopyRestriction: the message is protected
+    pub kept: bool,
 }
 
 /// Whether the text is worth translating: it is not written in Russian.
@@ -36,7 +38,7 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) {
         let Some(chat) = self.selected else { return };
-        let mut translation = Translation { title: "Перевод", original: text.clone(), result: None };
+        let mut translation = Translation { title: "Перевод", original: text.clone(), result: None, kept: self.is_kept(message) };
         let Some(client) = self.td.as_ref().map(|td| td.client) else {
             translation.result = Some(Ok("Здесь будет перевод от Telegram.".into()));
             self.ask(Dialog::Translation(translation), window, cx);
@@ -91,7 +93,7 @@ impl Rustgram {
         let Some(chat) = self.selected else { return };
         let client = self.client();
         let result = client.is_none().then(|| Ok("Здесь будет пересказ от Telegram.".to_string()));
-        let shown = Translation { title: TITLE, original: text.clone(), result };
+        let shown = Translation { title: TITLE, original: text.clone(), result, kept: self.is_kept(message) };
         self.ask(Dialog::Translation(shown), window, cx);
         let Some(client) = client else { return };
         // The summary is in the language of the message otherwise.

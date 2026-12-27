@@ -151,7 +151,7 @@ impl Rustgram {
                 else {
                     return;
                 };
-                let quote = quoted.then(|| (reply.text.clone(), reply.custom.clone()));
+                let quote = quoted.then(|| (reply.text.clone(), reply.custom.clone(), reply.quote));
                 match found {
                     Some(found) => *reply = found,
                     None => {
@@ -160,7 +160,7 @@ impl Rustgram {
                     }
                 }
                 if let Some(quote) = quote {
-                    (reply.text, reply.custom) = quote;
+                    (reply.text, reply.custom, reply.quote) = quote;
                 }
                 reply.loaded = true;
                 let wanted = reply.custom.clone();
@@ -249,13 +249,17 @@ impl Rustgram {
             let fixed = message.media.as_ref().is_some_and(|media| {
                 matches!(media.kind, MediaKind::Sticker | MediaKind::Circle)
             });
-            let edit = (message.out && !fixed)
+            // As TDLib has it: what only tells of an event is neither
+            // edited, pinned, passed on nor copied.
+            let told = message.service.is_some();
+            let kept = self.is_kept(message.id);
+            let edit = (message.out && !fixed && !told)
                 .then(|| Written::new(message.text.clone(), &message.entities));
             let own = self.can_write();
             let secret = self.chat(chat).is_some_and(|chat| chat.secret.is_some());
             let edit = edit.filter(|_| !secret);
             let mut offered = ["👍", "❤", "🔥", "😁", "😢", "🎉", "👏"].map(String::from).to_vec();
-            if secret {
+            if secret || told {
                 offered.clear();
             }
             let seen = self.demo_seen(&message);
@@ -264,14 +268,18 @@ impl Rustgram {
                 edit,
                 for_self: own,
                 for_all: own,
-                may_pin: own && !secret,
-                may_forward: !secret,
-                may_copy: true,
-                may_save: !secret,
+                may_pin: own && !secret && !told,
+                may_forward: !secret && !told && !kept,
+                may_copy: !told && !kept,
+                may_save: !secret && !told && !kept,
                 may_link: !secret,
                 may_embed: message.views > 0,
                 may_report: !message.out && message.service.is_none(),
                 may_count: message.views > 0 && self.has_stats(chat),
+                may_choose: false,
+                up_to: false,
+                choosing: None,
+                kept: false,
                 favorite: crate::messages::about::demo_favorite(&message),
                 seen,
                 offered,
@@ -324,6 +332,10 @@ impl Rustgram {
                     may_embed: false,
                     may_report: false,
                     may_count: false,
+                    may_choose: false,
+                    up_to: false,
+                    choosing: None,
+                    kept: false,
                     favorite,
                     seen: Default::default(),
                     offered,

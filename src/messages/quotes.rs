@@ -82,6 +82,7 @@ impl Rustgram {
         let mut reply = message.as_reply();
         if let Some(quoted) = self.take_quoted(message.id) {
             reply.text = quoted.part.text.replace('\n', " ");
+            reply.quote = Some(quoted.position);
             reply.custom = crate::telegram::model::marks(&quoted.part.entities);
         }
         reply

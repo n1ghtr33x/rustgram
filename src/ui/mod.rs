@@ -203,6 +203,14 @@ pub struct Menu {
     pub may_embed: bool,
     pub may_report: bool,
     pub may_count: bool,
+    /// Whether the message can be chosen, and with it all up to the nearest
+    /// chosen one. `show_menu` finds it out.
+    pub may_choose: bool,
+    pub up_to: bool,
+    /// While messages are chosen: whether this is one of them
+    pub choosing: Option<bool>,
+    /// Whether the message, or one of those chosen, may not be copied
+    pub kept: bool,
     /// The file of a sticker and whether it is a favourite
     pub favorite: Option<(i32, bool)>,
     /// Who has read it
@@ -518,6 +526,13 @@ impl Rustgram {
         cx.subscribe(&search, |this, _, _, cx| this.find_everywhere(cx)).detach();
         let panel_find = cx.new(|cx| TextInput::new("Поиск", cx));
         cx.subscribe(&panel_find, |this, _, _, cx| this.find_in_panel(cx)).detach();
+        cx.observe_window_activation(window, |this, window, cx| {
+            // The button may come up over another window.
+            if !window.is_window_active() {
+                this.chosen_cancel(cx);
+            }
+        })
+        .detach();
         cx.on_app_quit(|this, cx| this.save_draft_at_exit(cx)).detach();
         cx.on_app_quit(|this, _| this.hang_up_at_exit()).detach();
         cx.on_app_quit(|this, _| this.leave_room_at_exit()).detach();
@@ -721,6 +736,7 @@ impl Rustgram {
     /// Recomputes the rows of the open chat after its messages changed.
     pub fn rebuild(&mut self) {
         self.update_rows();
+        self.bar.shown.dates.moved();
         self.list.reset(self.rows.len());
     }
 

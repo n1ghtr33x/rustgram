@@ -18,6 +18,9 @@ pub struct Reply {
     pub text: String,
     /// Custom emoji in `text`
     pub custom: Vec<Mark>,
+    /// Where `text` begins in the original, in UTF-16 units, when the user
+    /// has chosen it as a quote
+    pub quote: Option<i32>,
     /// False while the original message still has to be requested.
     pub loaded: bool,
 }
@@ -331,6 +334,8 @@ pub struct Message {
     pub album: i64,
     /// The picture disappears after it was looked at, so it is only shown on request.
     pub vanishes: bool,
+    /// Its text may not be copied: `noforwards` of the message or its chat
+    pub kept: bool,
     /// Said in the middle of the chat, without a bubble. The number is that of
     /// the message it is about, or zero.
     pub service: Option<i64>,
@@ -431,6 +436,7 @@ impl Message {
             author: self.sender.clone(),
             text: self.preview(),
             custom: self.marks(),
+            quote: None,
             loaded: true,
         }
     }
@@ -503,6 +509,8 @@ pub struct Chat {
     pub draft: Option<crate::chats::drafts::Draft>,
     /// Whether its messages may be deleted for the user alone, and for everyone
     pub erase: (bool, bool),
+    /// Whether its messages may not be passed on or copied
+    pub protected: bool,
     /// Outgoing messages up to this id have been read.
     pub read_outbox: i64,
     /// Incoming ones up to this id have been read.
@@ -586,6 +594,7 @@ impl Chat {
             marked: false,
             draft: None,
             erase: (true, true),
+            protected: false,
             read_outbox: 0,
             read_inbox: 0,
             mentions: 0,
@@ -1217,6 +1226,7 @@ pub fn demo() -> Vec<Chat> {
         msg(false, 120, "Погодный бот", "Сейчас −3°, лёгкий снег ❄️", 48),
     ];
     demo_bot(&mut bot);
+    bot.messages[1].kept = true;
 
     let mut forum = Chat::new(77, ChatKind::Group, "Rust на кухне");
     forum.status = "1 204 участника".into();
@@ -1240,6 +1250,7 @@ pub fn demo() -> Vec<Chat> {
     let mut own = Chat::new(104, ChatKind::Channel, "Мой блог");
     own.status = "37 подписчиков".into();
     (own.manages, own.power) = (true, crate::groups::manage::Power::ALL);
+    own.protected = true;
     own.messages = vec![msg(false, 104, "Мой блог", "Первая запись в блоге ✍️", 9500)];
 
     group.requests = 3;

@@ -556,6 +556,12 @@ pub fn fill(message: &mut Message, content: &MessageContent) {
     }
 }
 
+/// HistoryItem::forbidsForward. TDLib also does not let a picture be saved
+/// that disappears, but the words under it may be copied.
+pub fn is_kept(message: &types::Message) -> bool {
+    !message.can_be_saved && message.self_destruct_type.is_none()
+}
+
 pub fn convert(m: &types::Message, chats: &[Chat], people: &HashMap<i64, Person>) -> Message {
     {
         let (sender_id, sender) = match &m.sender_id {
@@ -585,6 +591,7 @@ pub fn convert(m: &types::Message, chats: &[Chat], people: &HashMap<i64, Person>
                         author: "Ответ".into(),
                         text: "Загрузка...".into(),
                         custom: Vec::new(),
+                        quote: None,
                         // Messages of other chats come with their content instead.
                         loaded: r.chat_id != m.chat_id,
                     },
@@ -592,6 +599,7 @@ pub fn convert(m: &types::Message, chats: &[Chat], people: &HashMap<i64, Person>
                 );
                 if let Some(quote) = quote {
                     reply.text = quote.replace('\n', " ");
+                    reply.quote = r.quote.as_ref().map(|q| q.position);
                     let quoted = r.quote.as_ref().map(|q| requests::entities(&q.text));
                     reply.custom = crate::telegram::model::marks(&quoted.unwrap_or_default());
                 }
@@ -623,6 +631,7 @@ pub fn convert(m: &types::Message, chats: &[Chat], people: &HashMap<i64, Person>
             thread: requests::thread_of(&m.topic_id),
             album: m.media_album_id,
             effect: m.effect_id,
+            kept: is_kept(m),
             way: match &m.sending_state {
                 None => crate::telegram::model::Way::Sent,
                 Some(tdlib_rs::enums::MessageSendingState::Pending(_)) => crate::telegram::model::Way::Sending,

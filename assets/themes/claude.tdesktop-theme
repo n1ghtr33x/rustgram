@@ -237,6 +237,25 @@ tooltipBorderFg: #3a3a37;
 // The gallery of wallpapers and the slider that dims one
 overviewCheckBorder: windowBg;
 mediaPlayerInactiveFg: #4a4a46;
+// The line under a bubble
+msgInShadow: #00000000;
+msgOutShadow: #00000000;
+// The mark over a message that the chat has gone to
+msgSelectOverlay: #d977574c;
+// The ripple of the round buttons in the corner of a chat
+historyToDownBgRipple: #55544f;
+// Chosen messages
+msgOutBgSelected: #d9775766;
+msgFileInBgSelected: #ffffff;
+msgFileOutBgSelected: #ffffff;
+historyFileInIconFgSelected: #774f41;
+historyFileOutIconFgSelected: #633b2e;
+msgInShadowSelected: #00000000;
+msgOutShadowSelected: #00000000;
+historyLinkInFgSelected: #f0b8a4;
+historyLinkOutFgSelected: #f0b8a4;
+msgInMonoFgSelected: #dfc07a;
+msgOutMonoFgSelected: #dfc07a;
 sliderBgActive: #c6613f;
 boxSearchBg: #30302e;
 // The cover of the first page of the way in

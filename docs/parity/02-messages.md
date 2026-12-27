@@ -6,29 +6,29 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Пузырь с хвостом и скруглениями по положению в группе | ui/chat/message_bubble.cpp:37 | ui/bubble.rs:327, ui/bubble.rs:630 | есть | – | – | вид |
+| Пузырь с хвостом и скруглениями по положению в группе | ui/chat/message_bubble.cpp:37 | ui/bubble.rs:422, ui/bubble.rs:808 | есть | – | – | вид |
 | Склейка подряд идущих сообщений одного автора (до 15 минут, в один день) | history/view/history_view_element.cpp:2414 | telegram/model.rs:615, ui/mod.rs:758 | есть | – | – | вид |
 | Имя отправителя в группах, цвет имени по выбранному цвету профиля, клик открывает профиль | history/view/history_view_message.cpp:2534 | ui/bubble.rs:464 | частично | нет эмодзи-статуса/значка после имени в пузыре | S | вид |
 | Метка справа от имени: «владелец», «админ», свой титул, «канал» у поста в обсуждении | history/view/history_view_message.cpp:1108, :1173 | — | нет | роли участников в пузыре не запрашиваются и не рисуются | M | вид |
-| Аватар отправителя в группах у последнего сообщения группы | history/view/history_view_message.cpp:3463, history/history_inner_widget.cpp:1077 | ui/bubble.rs:277 | частично | аватар не «едет» за прокруткой вдоль длинной группы сообщений, стоит только у последнего | M | вид |
-| Блок ответа в пузыре (автор, текст оригинала), клик — переход | history/view/history_view_reply.cpp:825 | ui/bubble.rs:68, ui/bubble.rs:519, telegram/td/content.rs:570 | частично | нет миниатюры медиа оригинала; ответ на историю не показывается (разбирается только MessageReplyTo::Message); ответ на сообщение из другого чата не ведёт в тот чат; нет знака цитаты и подсветки цитируемого фрагмента после перехода | M | повседневное |
+| Аватар отправителя в группах у последнего сообщения группы | history/view/history_view_message.cpp:3463, history/history_inner_widget.cpp:1077 | messages/faces.rs:34, messages/faces.rs:60 | есть | – | – | вид |
+| Блок ответа в пузыре (автор, текст оригинала), клик — переход | history/view/history_view_reply.cpp:825 | ui/bubble.rs:169, ui/bubble.rs:669, telegram/td/content.rs:570 | частично | нет миниатюры медиа оригинала; ответ на историю не показывается (разбирается только MessageReplyTo::Message); ответ на сообщение из другого чата не ведёт в тот чат; нет знака цитаты | M | повседневное |
 | Строка «Переслано от …», клик по автору | history/view/history_view_message.cpp:2925 | ui/bubble.rs:477, messages/forward.rs:29 | частично | клик всегда открывает профиль, а не исходный пост канала; нет подписи автора поста и подсказки у скрытого отправителя | S | повседневное |
 | «через @бота», клик подставляет бота в поле | history/view/history_view_message.cpp:3087 | ui/bubble.rs:497 | есть | – | – | повседневное |
 | Время и пометка «изменено» | history/view/history_view_bottom_info.cpp:73, :266 | telegram/model.rs:413 | есть | – | – | вид |
 | Статус отправки: часы, одна и две галочки, ошибка | history/view/history_view_bottom_info.cpp:284 | ui/pictures.rs:31, ui/bubble.rs:168 | есть | – | – | вид |
 | Просмотры (глаз) и подпись автора у постов канала | history/view/history_view_bottom_info.cpp:158 | telegram/model.rs:416, ui/pictures.rs:22 | есть | – | – | вид |
-| Значок закрепа и число ответов в строке времени | history/view/history_view_bottom_info.cpp:159, :182 | — | нет | `Message.pinned` есть в модели, но в пузыре не рисуется; счётчик ответов ветки тоже | S | вид |
+| Значок закрепа и число ответов в строке времени | history/view/history_view_bottom_info.cpp:159, :182 | ui/bubble.rs:453, ui/bubble.rs:717 | частично | значок закрепа есть у времени в пузыре, но не у времени поверх фото (его рисует ui/pictures.rs:61); счётчика ответов ветки нет: его нет в модели | S | вид |
 | Кнопка «N комментариев» под постом канала | history/view/history_view_message.cpp:2408 | messages/interact.rs:681, ui/bubble.rs:460 | частично | нет аватарок последних комментаторов и отметки непрочитанных комментариев | S | повседневное |
 | Боковая круглая кнопка у сообщения: поделиться постом, перейти к оригиналу, комментарии у медиа без пузыря | history/view/history_view_message.cpp:6175, :6137, :6159 | — | нет | кнопки справа от пузыря нет совсем (у стикера с комментариями рисуется полоса, ui/bubble.rs:228) | M | повседневное |
 | Реакции под пузырём или внутри него чипами со счётчиком | history/view/reactions/history_view_reactions.cpp:449 | messages/interact.rs:607, ui/bubble.rs:222 | частично | нет аватарок отреагировавших вместо счётчика при малом числе (reactions.cpp:223) | S | вид |
 | Кнопки бота под сообщением (все виды: ссылка, вход, callback, копия, профиль, мини-приложение, игра, оплата, inline) | history/view/history_view_message.cpp:1497, history/history_item_reply_markup.cpp:19 | messages/interact.rs:518, telegram/requests.rs:106 | есть | – | – | повседневное |
-| Подсветка сообщения после перехода к нему | history/view/history_view_element.cpp:1447 | ui/bubble.rs:237, kit/anim.rs:68 | частично | подсвечивается весь ряд, а не цитируемая часть текста | S | вид |
+| Подсветка сообщения после перехода к нему | history/view/history_view_element.cpp:1447 | ui/bubble.rs:53, messages/history.rs:171, messages/history.rs:199 | есть | – | – | вид |
 | Плашка даты между днями, клик открывает календарь | history/view/history_view_element.cpp:851 | ui/conversation.rs:354 | есть | – | – | вид |
-| Плавающая дата вверху при прокрутке | history/history_inner_widget.cpp:1201 | — | нет | дата видна только как строка в ленте | S | вид |
+| Плавающая дата вверху при прокрутке | history/history_inner_widget.cpp:1201 | messages/floating.rs:59, messages/floating.rs:91, messages/floating.rs:193 | есть | – | – | вид |
 | Черта «Непрочитанные сообщения» | history/view/history_view_element.cpp:788 | messages/unread.rs:55 | есть | – | – | вид |
 | Анимация появления нового и исчезновения удалённого сообщения | history/history_widget.cpp:8947 | ui/conversation.rs:386, kit/anim.rs:289 | есть | – | – | вид |
 | Заглушка «сообщение не поддерживается» | history/view/media/history_view_unsupported_notice.cpp:29 | telegram/td/content.rs:497 | есть | – | – | редкое |
-| Запрет копирования и пересылки (защищённый контент): пункты скрыты, пояснение в меню | history/history_inner_widget.cpp:2379, history/view/history_view_context_menu.cpp:3099 | telegram/td/loading.rs:338, ui/message_menu.rs:127 | частично | «Копировать текст» и Ctrl+C работают без проверки `can_be_copied`; строки-пояснения «копирование запрещено» нет | S | редкое |
+| Запрет копирования и пересылки (защищённый контент): пункты скрыты, пояснение в меню | history/history_inner_widget.cpp:2379, history/view/history_view_context_menu.cpp:3099 | telegram/td/loading.rs:351, telegram/td/content.rs:561, ui/message_menu.rs:164, ui/frame.rs:306 | частично | текст защищённого чата или сообщения не копируется ни из меню, ни по Ctrl+C, ни из перевода, выбранные нельзя ни копировать, ни переслать, если защищено хотя бы одно; выбирают в защищённом чате только те, кто может удалять; строки-пояснения «копирование запрещено» нет | S | редкое |
 | Рекламные (sponsored) сообщения в каналах | data/components/sponsored_messages.cpp:54, history/history_inner_widget.cpp:3831 | — | нет | `getChatSponsoredMessages` не вызывается | M | редкое |
 | Блок «Похожие каналы» в ленте после подписки | history/view/media/history_view_similar_channels.cpp:110 | messages/about.rs:358, people/profile.rs:679 | частично | есть только окно-список из профиля, блока в ленте нет | M | редкое |
 | Индикатор «печатает…» в шапке и отправка своего статуса набора | history/view/history_view_send_action.cpp:57 | messages/typing.rs:65, messages/typing.rs:103, ui/conversation.rs:72 | есть | – | – | повседневное |
@@ -48,7 +48,7 @@
 | Таймкоды в тексте (0:45) перематывают видео или аудио | history/view/history_view_text_helper.cpp:23 | telegram/requests.rs:87, messages/interact.rs:121, media/playback.rs:72 | есть | – | – | редкое |
 | Кастомные (Premium) эмодзи в тексте | data/stickers/data_custom_emoji.cpp:458 | telegram/requests.rs:86, ui/pictures.rs:285, messages/rich.rs:805 | есть | – | – | платное |
 | Новые сущности: подстрочный, надстрочный, маркер, дата с меню «копировать дату / напомнить / в календарь» | api/api_text_entities.cpp:277, core/click_handler_types.cpp:934, :963 | — | невозможно | нет в TDLib 1.8.61: в TDLib нет таких сущностей текста: 22 вида TextEntityType (api.tl:5143-5206), этих среди них нет; эталон: messageEntityFormattedDate (api/api_text_entities.cpp:256-281) | – | редкое |
-| Выделение текста мышью, двойной клик — слово, тройной — всё, Ctrl+C | history/history_inner_widget.cpp:2257, :2772 | messages/rich.rs:668, messages/rich.rs:718, ui/frame.rs:322 | частично | выделение не выходит за одно сообщение и не переходит в выбор сообщений протяжкой; нет выделения с клавиатуры (history/view/history_view_keyboard_text_selection.cpp:23); в буфер уходит только простой текст без оформления | M | повседневное |
+| Выделение текста мышью, двойной клик — слово, тройной — всё, Ctrl+C | history/history_inner_widget.cpp:2257, :2772 | messages/rich.rs:668, messages/rich.rs:718, ui/frame.rs:322, messages/batch.rs:208 | частично | выделение текста не выходит за одно сообщение: протяжка в другое сообщение или за пузырь переходит в выбор сообщений, как в эталоне; нет выделения с клавиатуры (history/view/history_view_keyboard_text_selection.cpp:23); в буфер уходит только простой текст без оформления | M | повседневное |
 | Текст с картинок при копировании выбранного (распознавание текста на фото) | history/view/history_view_copy_selection.cpp:95 | — | нет | распознавания текста на изображениях нет | L | редкое |
 | Крупные эмодзи (1–3 штуки) без пузыря | history/view/media/history_view_large_emoji.cpp:56 | ui/pictures.rs:315, ui/bubble.rs:203 | есть | – | – | вид |
 | Одиночный анимированный эмодзи и эффект по нажатию на него у обоих собеседников | history/view/media/history_view_sticker.cpp:148, history/view/history_view_emoji_interactions.cpp:59 | ui/pictures.rs:301, messages/taps.rs:130, messages/taps.rs:228 | есть | – | – | вид |
@@ -92,8 +92,8 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Опрос: голосование, один или несколько вариантов, проценты и полосы | history/view/media/history_view_poll.cpp:3480, :799 | messages/interact.rs:713, messages/interact.rs:233 | есть | – | – | повседневное |
-| Викторина: верный и неверный ответ, пояснение, таймер закрытия, аватарки голосовавших | history/view/media/history_view_poll.cpp:1198, :733, :806, :718 | messages/interact.rs:728 | частично | пояснение к ответу не показывается (в `model::Poll` его нет); нет таймера автозакрытия и аватарок последних голосовавших | M | редкое |
+| Опрос: голосование, один или несколько вариантов, проценты и полосы | history/view/media/history_view_poll.cpp:3480, :799 | messages/interact.rs:715, messages/interact.rs:233 | есть | – | – | повседневное |
+| Викторина: верный и неверный ответ, пояснение, таймер закрытия, аватарки голосовавших | history/view/media/history_view_poll.cpp:1198, :733, :806, :718 | messages/interact.rs:743 | частично | пояснение к ответу не показывается (в `model::Poll` его нет); нет таймера автозакрытия и аватарок последних голосовавших | M | редкое |
 | Отменить голос, остановить опрос | history/view/history_view_context_menu.cpp:2215, :2523 | ui/message_menu.rs:196, messages/polls.rs:316, messages/polls.rs:327 | есть | – | – | редкое |
 | Кто голосовал (по вариантам) | info/polls/info_polls_results_inner_widget.cpp:219 | messages/about.rs:240 | частично | первые 50 человек на вариант без догрузки остальных | S | редкое |
 | Создание опроса и викторины | boxes/create_poll_box.cpp:1315 | messages/polls.rs:142, messages/polls.rs:256, chats/chat_menu.rs:177 | частично | есть вопрос, варианты, анонимность, несколько ответов, викторина с пояснением; нет срока действия, оформления текста, новых опций (lang.strings:7929–7947: добавление вариантов участниками, переголосование, перемешивание, скрытие результатов, ограничения). Невозможная часть (нет в TDLib 1.8.61): добавление вариантов участниками, запрет переголосования, перемешивание, скрытие результатов, только для подписчиков: этих полей нет в inputMessagePoll и pollType* (api.tl:5428, 396, 401); эталон: boxes/create_poll_box.cpp:1315 | M | редкое |
@@ -136,13 +136,13 @@
 | Цитировать выделенное | history/history_inner_widget.cpp:3385 | ui/message_menu.rs:78, messages/quotes.rs:59 | есть | – | – | повседневное |
 | Изменить | history/history_inner_widget.cpp:3103 | ui/message_menu.rs:118 | есть | – | – | повседневное |
 | Закрепить и открепить | history/history_inner_widget.cpp:3139 | ui/message_menu.rs:168 | есть | – | – | повседневное |
-| Копировать текст и «Копировать выделенное» | history/history_inner_widget.cpp:3764, :3482 | ui/message_menu.rs:64, ui/message_menu.rs:127 | есть | – | – | повседневное |
+| Копировать текст и «Копировать выделенное» | history/history_inner_widget.cpp:3764, :3482 | ui/message_menu.rs:101, ui/message_menu.rs:164 | есть | – | – | повседневное |
 | Копировать ссылку, e-mail, хештег, имя под курсором | history/history_inner_widget.cpp:3628 (lang.strings:5674–5680) | ui/message_menu.rs:71, messages/rich.rs:686 | есть | – | – | повседневное |
 | Копировать ссылку на сообщение или пост | history/view/history_view_context_menu.cpp:1656 | messages/about.rs:89, messages/about.rs:212 | есть | – | – | повседневное |
 | Переслать | history/history_inner_widget.cpp:3552 | ui/message_menu.rs:184 | есть | – | – | повседневное |
 | Удалить | history/view/history_view_context_menu.cpp:1125 | ui/message_menu.rs:246 | есть | – | – | повседневное |
-| Выбрать | history/history_inner_widget.cpp:3271 | ui/message_menu.rs:263 | есть | – | – | повседневное |
-| «Выбрать до этого сообщения» | history/history_inner_widget.cpp:3367 | messages/batch.rs:60 | частично | диапазон берётся только Shift-кликом, пункта меню нет | S | редкое |
+| Выбрать | history/history_inner_widget.cpp:3271 | ui/message_menu.rs:301 | есть | – | – | повседневное |
+| «Выбрать до этого сообщения» | history/history_inner_widget.cpp:3367 | messages/batch.rs:124, messages/batch.rs:269, ui/message_menu.rs:310 | есть | – | – | редкое |
 | Пожаловаться | history/history_inner_widget.cpp:3581 | messages/about.rs:181 | есть | – | – | редкое |
 | Заблокировать отправителя из меню сообщения | history/history_inner_widget.cpp:3595 | — | нет | блокировка есть только в профиле (people/profile.rs:800) | S | редкое |
 | Сохранить как… и копировать изображение | history/history_inner_widget.cpp:3159, :3162 | ui/message_menu.rs:151, media/save.rs:41, media/save.rs:63 | есть | – | – | повседневное |
@@ -166,9 +166,9 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Режим выбора: клик по сообщению, диапазон с Shift, альбом целиком, до 100 штук | history/history_inner_widget.cpp:2686, :3343 | messages/batch.rs:72, messages/batch.rs:249, messages/batch.rs:16 | частично | нет выбора протяжкой мыши по ленте и кружков-галочек слева; войти в режим можно только через меню | M | повседневное |
-| Панель вместо шапки: «Переслать N», «Удалить N», отмена | history/view/history_view_top_bar_widget.cpp:123 | messages/batch.rs:185 | есть | – | – | повседневное |
-| Копировать выбранные как текст с авторами и временем | history/history_inner_widget.cpp:3481 | messages/batch.rs:44, messages/batch.rs:178 | есть | – | – | повседневное |
+| Режим выбора: клик по сообщению, протяжка по ленте, клик по времени, альбом целиком, до 100 штук, круглые галочки | history/history_inner_widget.cpp:2686, :2705, :5800, :3343 | messages/batch.rs:60, messages/batch.rs:193, messages/batch.rs:297, messages/batch.rs:372, messages/batch.rs:777 | есть | меню выбранного сообщения — messages/batch.rs:725; диапазон по Shift+клику есть только в Rustgram | – | повседневное |
+| Панель вместо шапки: «Переслать N», «Удалить N», отмена | history/view/history_view_top_bar_widget.cpp:123 | messages/batch.rs:648 | есть | – | – | повседневное |
+| Копировать выбранные как текст с авторами и временем | history/history_inner_widget.cpp:3481 | messages/batch.rs:172, messages/batch.rs:637 | есть | – | – | повседневное |
 | Закрепить или открепить выбранные, отправить выбранные отложенные сейчас | history/history_inner_widget.cpp:3439, history/view/history_view_context_menu.cpp:639 | — | нет | – | S | редкое |
 | Скачать или сохранить выбранные файлы разом | menu/menu_item_download_files.cpp:80 | — | нет | – | M | редкое |
 | Esc снимает выбор | history/history_widget.cpp:11750 | ui/frame.rs:291 | есть | – | – | вид |
@@ -330,13 +330,13 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Кнопка «вниз» со счётчиком непрочитанных | history/view/history_view_corner_buttons.cpp:182 | messages/history.rs:530, messages/unread.rs:314 | есть | – | – | повседневное |
-| Возврат «вниз» к сообщению, с которого перешли по ответу | history/view/history_view_corner_buttons.cpp:308 | messages/history.rs:504 | нет | кнопка всегда ведёт к самому концу, стека переходов нет | S | повседневное |
+| Кнопка «вниз» со счётчиком непрочитанных | history/view/history_view_corner_buttons.cpp:182 | messages/history.rs:882, messages/history.rs:898, messages/unread.rs:227, messages/unread.rs:322 | есть | – | – | повседневное |
+| Возврат «вниз» к сообщению, с которого перешли по ответу | history/view/history_view_corner_buttons.cpp:308 | messages/history.rs:619, messages/history.rs:826, messages/history.rs:835 | есть | – | – | повседневное |
 | Кнопка перехода к непрочитанным упоминаниям | history/view/history_view_corner_buttons.cpp:220 | messages/unread.rs:196, messages/unread.rs:257 | есть | – | – | повседневное |
 | Чат открывается на первом непрочитанном, прочитанным помечается видимое | history/history_widget.cpp:3476 | messages/unread.rs:74, messages/unread.rs:156 | есть | – | – | повседневное |
 | Переход к дню через календарь | window/window_session_controller.cpp:3152 | messages/dates.rs:72, messages/dates.rs:277 | есть | – | – | редкое |
-| Подгрузка истории вверх и вниз, прыжок к сообщению по ссылке или ответу | history/history_widget.cpp:3476 | messages/history.rs:151, messages/history.rs:291, messages/history.rs:374 | есть | – | – | повседневное |
-| Прокрутка ленты клавишами: PageUp, PageDown, стрелки | history/history_widget.cpp:9930 | — | нет | поиск pageup и pagedown в src/ui, src/messages, src/app пуст | S | вид |
+| Подгрузка истории вверх и вниз, прыжок к сообщению по ссылке или ответу | history/history_widget.cpp:3476 | messages/history.rs:387, messages/history.rs:528, messages/history.rs:637, messages/history.rs:779 | есть | – | – | повседневное |
+| Прокрутка ленты клавишами: PageUp, PageDown, стрелки | history/history_widget.cpp:9930 | app/keys.rs:1249 | есть | – | – | вид |
 | «Потянуть» к следующему непрочитанному каналу, автопрокрутка средней кнопкой | history/history_view_pull_to_next_channel.cpp:238, history/history_inner_widget.cpp:160 | — | нет | – | M | редкое |
 
 ## Жалобы

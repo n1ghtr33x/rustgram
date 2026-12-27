@@ -24,7 +24,7 @@ use std::{
 
 /// Menus and boxes
 pub const QUICK: u64 = 150;
-/// Panels, columns and new messages
+/// Panels, columns and messages that leave
 pub const USUAL: u64 = 220;
 /// universalDuration: a check mark, a switch, the width of the chat list
 pub const UNIVERSAL_DURATION: u64 = 120;
@@ -34,17 +34,20 @@ pub const SLIDE_WRAP_DURATION: u64 = 150;
 pub const FADE_WRAP_DURATION: u64 = 200;
 /// boxDuration: a box and the shade under it
 pub const BOX_DURATION: u64 = 200;
-/// slideDuration: one section in the place of another
-#[allow(dead_code)]
+/// slideDuration: one section in the place of another, a scroll to a message
 pub const SLIDE_DURATION: u64 = 240;
+/// itemRevealDuration: a new message makes room for itself
+pub const ITEM_REVEAL_DURATION: u64 = 150;
 /// shakeDuration: a thing that says no
 pub const SHAKE_DURATION: u64 = 300;
 /// radialDuration: the arc of a transfer catches up with its progress
 pub const RADIAL_DURATION: u64 = 350;
 /// radialPeriod: one turn of that arc
 pub const RADIAL_PERIOD: u64 = 3000;
-/// How long a message stays marked after a jump to it
-const FLASH: f32 = 1.4;
+/// activeFadeInDuration and activeFadeOutDuration: the mark of a message
+/// that the chat has gone to comes and goes
+pub const ACTIVE_FADE_IN_DURATION: u64 = 500;
+pub const ACTIVE_FADE_OUT_DURATION: u64 = 3000;
 
 thread_local! {
     /// How much is still seen of the thing that is being drawn while it leaves
@@ -97,14 +100,13 @@ pub fn ease_out_quint(t: f32) -> f32 {
     1. + (t.clamp(0., 1.) - 1.).powi(5)
 }
 
-// The other curves of animation_value.cpp. Nothing takes them yet: they are
-// here for the screens that are brought to Telegram Desktop next.
-
-/// anim::sineInOut
-#[allow(dead_code)]
+/// anim::sineInOut: a scroll to a message
 pub fn sine_in_out(t: f32) -> f32 {
     (1. - (PI * t.clamp(0., 1.)).cos()) / 2.
 }
+
+// The other curves of animation_value.cpp. Nothing takes them yet: they are
+// here for the screens that are brought to Telegram Desktop next.
 
 /// anim::halfSine
 #[allow(dead_code)]
@@ -151,6 +153,12 @@ pub fn passed(start: Instant, ms: u64) -> f32 {
     ease(part(start.elapsed(), ms))
 }
 
+/// The milliseconds of an animation that have passed since `start`:
+/// `RUSTGRAM_SLOW` stretches them.
+pub fn since(start: Instant) -> f32 {
+    start.elapsed().as_secs_f32() * 1000. / slow()
+}
+
 /// The part of `ms` that has passed since `start`, from 0 to 1, as it is:
 /// Animations::Simple with the curve left to whoever asks.
 pub fn progress(start: Instant, ms: u64) -> f32 {
@@ -172,11 +180,6 @@ pub fn shake(t: f32) -> f32 {
         _ => (1., 0.),
     };
     ((from * (1. - part) + to * part) * 4.).round()
-}
-
-/// How strongly a message is marked `start` after a jump to it.
-pub fn flash(start: Instant) -> f32 {
-    (1. - start.elapsed().as_secs_f32() / FLASH).clamp(0., 1.)
 }
 
 /// Draws something with the look it has while it leaves.
@@ -840,11 +843,14 @@ pub struct Grow {
     start: Instant,
     /// It gives its room back instead.
     leaving: bool,
+    /// How long it takes, and along which curve
+    pace: (u64, fn(f32) -> f32),
 }
 
 impl Grow {
     fn amount(&self) -> f32 {
-        let passed = passed(self.start, USUAL);
+        let (ms, curve) = self.pace;
+        let passed = curve(part(self.start.elapsed(), ms));
         if self.leaving { 1. - passed } else { passed }
     }
 }
@@ -854,9 +860,17 @@ pub fn growing(start: Instant) -> bool {
     passed(start, USUAL) < 1.
 }
 
-pub fn grow(child: AnyElement, width: f32, start: Instant) -> Grow {
-    let child = div().w_full().opacity(passed(start, USUAL)).child(child).into_any_element();
-    Grow { child, width, start, leaving: false }
+/// HistoryWidget::startItemRevealAnimations: a new message makes room for
+/// itself in itemRevealDuration along anim::easeOutCirc. It does not fade
+/// in: the list uncovers it from its top.
+pub fn reveal(child: AnyElement, width: f32, start: Instant) -> Grow {
+    let child = div().w_full().child(child).into_any_element();
+    Grow { child, width, start, leaving: false, pace: (ITEM_REVEAL_DURATION, ease_out_circ) }
+}
+
+/// Whether it is still being uncovered
+pub fn revealing(start: Instant) -> bool {
+    part(start.elapsed(), ITEM_REVEAL_DURATION) < 1.
 }
 
 /// The same for a row that goes away. It can no longer be clicked.
@@ -868,7 +882,7 @@ pub fn shrink(child: AnyElement, width: f32, start: Instant) -> Grow {
         .child(child)
         .child(div().absolute().inset_0().occlude())
         .into_any_element();
-    Grow { child, width, start, leaving: true }
+    Grow { child, width, start, leaving: true, pace: (USUAL, ease) }
 }
 
 impl Element for Grow {

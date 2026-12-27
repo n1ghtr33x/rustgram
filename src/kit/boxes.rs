@@ -689,7 +689,7 @@ impl Rustgram {
                 self.rename_set(name, title, cx);
             }
             Dialog::Translation(translation) => {
-                if let Some(Ok(text)) = translation.result {
+                if let Some(Ok(text)) = translation.result.filter(|_| !translation.kept) {
                     self.copy_text(text, cx);
                 }
             }
@@ -714,7 +714,7 @@ impl Rustgram {
             Dialog::Giveaway(_) | Dialog::Status(_) | Dialog::Calls(_) => {}
             Dialog::Color | Dialog::OwnChannel(_) | Dialog::NewStickers(_) => {}
             Dialog::Speech(speech) => {
-                if let Some(Ok(text)) = speech.result {
+                if let Some(Ok(text)) = speech.result.filter(|_| !speech.kept) {
                     self.copy_text(text, cx);
                 }
             }
@@ -1159,7 +1159,7 @@ impl Rustgram {
             }
             Dialog::Calls(log) => ("Звонки", self.calls_box(log, scale, cx), "", "lightButtonFg"),
             Dialog::Speech(speech) => {
-                let ready = matches!(speech.result, Some(Ok(_)));
+                let ready = matches!(speech.result, Some(Ok(_))) && !speech.kept;
                 let action = if ready { "Копировать" } else { "" };
                 ("Расшифровка", self.speech_box(speech), action, "lightButtonFg")
             }
@@ -1246,7 +1246,7 @@ impl Rustgram {
                 ("Жалоба", body, action, "attentionButtonFg")
             }
             Dialog::Translation(translation) => {
-                let ready = matches!(translation.result, Some(Ok(_)));
+                let ready = matches!(translation.result, Some(Ok(_))) && !translation.kept;
                 let action = if ready { "Копировать" } else { "" };
                 (translation.title, self.translation_box(translation), action, "lightButtonFg")
             }

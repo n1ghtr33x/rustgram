@@ -55,6 +55,8 @@ pub struct Power {
     pub promote: bool,
     pub topics: bool,
     pub calls: bool,
+    /// Deleting the messages of others
+    pub erase: bool,
 }
 
 impl Power {
@@ -67,6 +69,7 @@ impl Power {
         promote: true,
         topics: true,
         calls: true,
+        erase: true,
     };
 
     pub fn of(status: &Status) -> Self {
@@ -81,9 +84,10 @@ impl Power {
                     can_promote_members: promote,
                     can_manage_topics: topics,
                     can_manage_video_chats: calls,
+                    can_delete_messages: erase,
                     ..
                 } = admin.rights;
-                Self { owner: false, post, info, invite, ban, promote, topics, calls }
+                Self { owner: false, post, info, invite, ban, promote, topics, calls, erase }
             }
             _ => Self::default(),
         }

@@ -14,10 +14,48 @@ use crate::{
     kit::theme::c,
 };
 use gpui::{
-    Context, Div, FontWeight,
-    KeyDownEvent, MouseButton, Window, div, list, px,
+    AnyElement, App, Context, Div, FontWeight,
+    KeyDownEvent, MouseButton, Window, canvas, div, list, px,
 };
 use std::rc::Rc;
+
+/// One row of the open chat as the list draws it.
+fn history_row(
+    ix: usize,
+    rows: &[Row],
+    row_cx: &RowContext,
+    more: &RowMore,
+    width: f32,
+    window: &mut Window,
+) -> AnyElement {
+    let Some(row) = rows.get(ix) else { return div().into_any_element() };
+    let message = match row {
+        // The dates are drawn over the rows: `messages/floating.rs`.
+        Row::Day(_) => return div().w_full().h(px(crate::messages::floating::ROW)).into_any_element(),
+        Row::Unread => return crate::messages::unread::line().into_any_element(),
+        Row::Message { message, .. } => message,
+    };
+    let shown = message_row(row, row_cx, more, window);
+    if let Some(start) = row_cx.leaving.get(&message.id) {
+        return anim::shrink(shown, width, *start).into_any_element();
+    }
+    match row_cx.fresh.get(&message.id).filter(|start| anim::revealing(**start)) {
+        Some(start) => anim::reveal(shown, width, *start).into_any_element(),
+        None => shown,
+    }
+}
+
+/// Lets a row write down where it is drawn.
+fn spotted(ix: usize, row: AnyElement, spots: &crate::messages::history::Spots) -> AnyElement {
+    let spots = spots.clone();
+    let note = canvas(
+        move |bounds, _, _| {
+            spots.borrow_mut().insert(ix, bounds);
+        },
+        |_, _, _, _| {},
+    );
+    div().relative().w_full().child(row).child(note.absolute().inset_0()).into_any_element()
+}
 
 impl Rustgram {
     pub fn history(&self, width: f32, scale: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -110,7 +148,24 @@ impl Rustgram {
         let has_keyboard = chat.keyboard.is_some();
         let status_fg = if chat.online || busy { c("windowActiveTextFg") } else { c("windowSubTextFg") };
         let rows = self.rows.clone();
-        let row_cx = RowContext {
+        let chosen = self.chosen_drawn();
+        // SelectionModeResult::progress: the marks of the messages come and
+        // go in universalDuration.
+        let shown = &self.bar.shown;
+        let mut run = shown.choosing.get().unwrap_or(anim::Run::at(0.));
+        let (choosing, moving) =
+            run.step(f32::from(chosen.is_some()), anim::UNIVERSAL_DURATION, std::time::Instant::now());
+        shown.choosing.set(Some(run));
+        if moving {
+            window.request_animation_frame();
+        }
+        let more = Rc::new(RowMore {
+            part: shown.part.clone(),
+            places: shown.places.clone(),
+            choosing,
+            bodies: shown.bodies.clone(),
+        });
+        let row_cx = Rc::new(RowContext {
             chat: id,
             covered: self.viewer.is_some() || self.story.is_some(),
             kind,
@@ -133,7 +188,67 @@ impl Rustgram {
             bubble: self.own_bubble(id),
             selecting: self.selecting.clone(),
             marked: self.finder.marked(),
-            chosen: Some(&self.chosen.ids).filter(|ids| !ids.is_empty()).cloned().map(Rc::new),
+            chosen,
+        });
+        // Before the list lays out its rows: they write their places down
+        // anew, and the chat goes on its way to a message. The rows on that
+        // way are measured here and not above, where they would not have the
+        // font of the window yet.
+        let guide = {
+            let (view, rows, row_cx, more) = (cx.weak_entity(), rows.clone(), row_cx.clone(), more.clone());
+            let prepare = move |bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, cx: &mut App| {
+                let across = gpui::AvailableSpace::Definite(bounds.size.width);
+                let room = gpui::size(across, gpui::AvailableSpace::MinContent);
+                let quoted = view.read_with(cx, |this, _| this.flight_to_part()).ok().flatten();
+                let part = quoted.and_then(|ix| {
+                    let mut row = history_row(ix, &rows, &row_cx, &more, width, window);
+                    if row.layout_as_root(room, window, cx).height <= bounds.size.height {
+                        return None;
+                    }
+                    more.places.borrow_mut().clear();
+                    // Only to learn where the lines of the part are: what
+                    // else the row does there is taken back.
+                    let _ = window.transact(|window| {
+                        row.prepaint_at(bounds.origin, window, cx);
+                        Err::<(), ()>(())
+                    });
+                    let places = more.places.borrow();
+                    let line = gpui::px(crate::messages::rich::line_height());
+                    // FindHighlightYRange: with a line to spare on both sides
+                    let (begin, end) = (places.first()?.top() - line, places.last()?.bottom() + line);
+                    Some(((begin - bounds.top()).as_f32(), (end - bounds.top()).as_f32()))
+                });
+                let _ = view.update(cx, |this, cx| {
+                    this.bar.shown.spots.borrow_mut().clear();
+                    this.bar.shown.bodies.borrow_mut().clear();
+                    let moved = this.flight_step(bounds.size.height.as_f32(), part, &mut |ix| {
+                        let mut row = history_row(ix, &rows, &row_cx, &more, width, window);
+                        row.layout_as_root(room, window, cx).height.as_f32()
+                    });
+                    if moved {
+                        if this.bar.shown.flight.get().is_none() {
+                            // What has come into view at the end of the way
+                            this.read_soon(cx);
+                        }
+                        this.dates_scrolled(cx);
+                        window.request_animation_frame();
+                    } else {
+                        this.dates_drawn();
+                    }
+                });
+            };
+            canvas(prepare, |_, _, _, _| {}).absolute().inset_0()
+        };
+        // Only when the rows are laid out is it known how far the end is.
+        let away = self.is_away();
+        let settle = {
+            let view = cx.weak_entity();
+            let look = move |_, window: &mut Window, cx: &mut App| {
+                if view.read_with(cx, |this, _| this.is_away()).is_ok_and(|now| now != away) {
+                    window.request_animation_frame();
+                }
+            };
+            canvas(look, |_, _, _, _| {}).absolute().inset_0()
         };
         let single = is_single(window);
         let editing = self.editing.is_some();
@@ -161,25 +276,13 @@ impl Rustgram {
                 .child(anim::ripple_of(name, anim::Shape::Circle(19.), "windowBgOver"))
                 .child(icon(name, c("menuIconFg"), scale).absolute().left(px(4.)).top(px(11.)))
         };
-        let bar = match self.chosen_bar(scale, cx) {
-            Some(bar) => Some(bar),
-            None => self.finder_bar(scale, cx),
-        };
-        let top = match bar {
-            Some(bar) => div()
-                .flex_none()
-                .h(px(TOP_BAR))
-                .bg(c("topBarBg"))
-                .border_b_1()
-                .border_color(c("shadowFg"))
-                .child(anim::show("bar-in", anim::QUICK, bar, |el, t| el.opacity(t))),
+        let picking = !self.chosen.ids.is_empty();
+        let chosen_bar = self.chosen_bar(scale, cx);
+        let usual = match self.finder_bar(scale, cx) {
+            Some(bar) => div().size_full().child(anim::show("bar-in", anim::QUICK, bar, |el, t| el.opacity(t))),
             None => div()
-                .flex_none()
-                .h(px(TOP_BAR))
+                .size_full()
                 .flex()
-                .bg(c("topBarBg"))
-                .border_b_1()
-                .border_color(c("shadowFg"))
                 .when(single || inside, |el| {
                     let unread = self
                         .chats
@@ -288,6 +391,10 @@ impl Rustgram {
                         .w(px(44.))
                         .h_full()
                         .cursor_pointer()
+                        // topBarMenuToggle: rippleAreaPosition (0, 7), rippleAreaSize 40
+                        .child(div().absolute().left_0().top_0().w(px(40.)).h_full().child(
+                            anim::ripple_of("chat-menu-ripple", anim::Shape::Circle(20.), "windowBgOver"),
+                        ))
                         .child(
                             icon("title_menu_dots", c("menuIconFg"), scale)
                                 .absolute()
@@ -307,6 +414,32 @@ impl Rustgram {
                         })),
                 ),
         };
+        // TopBarWidget::toggleSelectedControls: the buttons for the chosen
+        // messages come down from above and the bar leaves below them, in
+        // slideWrapDuration along anim::easeOutCirc.
+        let slide = div().absolute().inset_0();
+        let ms = anim::SLIDE_WRAP_DURATION;
+        let slide = anim::follow(("chosen-bar", id as u64), [f32::from(picking)], ms, slide, move |el, [t]| {
+            // The curve begins where the slide begins.
+            let down = if picking { anim::ease_out_circ(t) } else { 1. - anim::ease_out_circ(1. - t) };
+            let layer = |top: f32| div().absolute().left_0().right_0().top(px(top)).h_full();
+            el.child(layer(TOP_BAR * down).child(usual))
+                .children(chosen_bar.filter(|_| down > 0.).map(|bar| layer(TOP_BAR * (down - 1.)).child(bar)))
+        });
+        let top = div()
+            .flex_none()
+            .h(px(TOP_BAR))
+            .relative()
+            .overflow_hidden()
+            .bg(c("topBarBg"))
+            .border_b_1()
+            .border_color(c("shadowFg"))
+            .child(slide);
+        // What lies over the rows of the chat keeps the drags of the mouse.
+        let (inline, hints) = (self.render_inline(scale, cx), self.render_hints(cx));
+        let (found, preview) = (self.found_list(cx), self.record_preview());
+        let covered =
+            self.panel.open || inline.is_some() || hints.is_some() || found.is_some() || preview.is_some();
         base.child(top)
         .children(self.finder_filters(scale, cx))
         .children(self.tag_row(scale, cx))
@@ -345,58 +478,23 @@ impl Rustgram {
                         cx.notify();
                     }
                 }))
+                .on_mouse_move(cx.listener(|this, _, _, cx| this.dates_keep(cx)))
                 .overflow_hidden()
                 .children(self.wall_layer(id, &self.layout))
                 .child(anim::show(
                 ("chat-in", self.glide.number),
                 anim::USUAL,
-                div().relative().size_full().child({
-                list(self.list.clone(), move |ix, window, _| match rows.get(ix) {
-                    Some(Row::Day(label)) => div()
-                        .w_full()
-                        .flex()
-                        .justify_center()
-                        .pt(px(10.)) // msgServiceMargin
-                        .pb(px(2.))
-                        .child({
-                            // The label belongs to the message below it.
-                            let date = match rows.get(ix + 1) {
-                                Some(Row::Message { message, .. }) => Some(message.date),
-                                _ => match rows.get(ix + 2) {
-                                    Some(Row::Message { message, .. }) => Some(message.date),
-                                    _ => None,
-                                },
-                            };
-                            let view = row_cx.view.clone();
-                            let label = service(label.clone()).id(("day-label", ix));
-                            label.when_some(date, |el, date| {
-                                el.cursor_pointer().on_click(move |_, window, cx| {
-                                    let _ = view.update(cx, |this, cx| this.ask_day(date, window, cx));
-                                })
-                            })
-                        })
-                        .into_any_element(),
-                    Some(Row::Unread) => crate::messages::unread::line().into_any_element(),
-                    Some(row) => {
-                        let (start, gone) = match row {
-                            Row::Message { message, .. } => {
-                                (row_cx.fresh.get(&message.id), row_cx.leaving.get(&message.id))
-                            }
-                            Row::Day(_) | Row::Unread => (None, None),
-                        };
-                        let shown = message_row(row, &row_cx, window);
-                        if let Some(start) = gone {
-                            return anim::shrink(shown, width, *start).into_any_element();
-                        }
-                        match start.filter(|start| anim::growing(**start)) {
-                            Some(start) => anim::grow(shown, width, *start).into_any_element(),
-                            None => shown,
-                        }
-                    }
-                    None => div().into_any_element(),
+                div().relative().size_full().child(guide).child({
+                    let spots = self.bar.shown.spots.clone();
+                    list(self.list.clone(), move |ix, window, _| {
+                        spotted(ix, history_row(ix, &rows, &row_cx, &more, width, window), &spots)
+                    })
+                    .size_full()
                 })
-                .size_full()
-                }),
+                .child(settle)
+                .child(self.chosen_sweeper(covered, cx))
+                .children(self.faces_layer(cx))
+                .child(self.dates_layer(cx)),
                 {
                     let (x, y) = self.glide.from;
                     move |el, t| el.opacity(t).left(px(x * (1. - t))).top(px(y * (1. - t)))
@@ -418,14 +516,13 @@ impl Rustgram {
                         })
                     }))
                 })
-                .children(self.down_button(scale, cx).filter(|_| !self.panel.open))
-                .children(self.thing_buttons(scale, cx).into_iter().filter(|_| !self.panel.open))
-                .children(self.render_inline(scale, cx))
-                .children(self.render_hints(cx))
-                .children(self.found_list(cx).map(|found| {
+                .children(self.corner_buttons(away, scale, cx).filter(|_| !self.panel.open))
+                .children(inline)
+                .children(hints)
+                .children(found.map(|found| {
                     anim::show("found-in", anim::QUICK, found, |el, t| el.opacity(t))
                 }))
-                .children(self.record_preview()),
+                .children(preview),
         )
         .child(anim::fold(
             ("reply-in", self.glide.number),

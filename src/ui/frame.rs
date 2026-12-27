@@ -308,6 +308,10 @@ impl Render for Rustgram {
                     // copySelectedText: the chosen messages are copied whole.
                     this.copy_chosen(cx);
                 } else if let Some(text) = this.selected_text() {
+                    let (_, message) = this.selecting.borrow().key();
+                    if this.is_kept(message) {
+                        return this.tell_kept(cx);
+                    }
                     crate::app::hidden::copy(cx, ClipboardItem::new_string(text));
                 }
             }))

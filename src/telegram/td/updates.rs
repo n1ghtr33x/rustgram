@@ -277,6 +277,7 @@ impl Rustgram {
                 }
                 self.on_draft(u.chat_id, 0, u.draft_message.as_ref().and_then(Draft::read), cx);
             }
+            Update::ChatHasProtectedContent(u) => self.on_protected(u.chat_id, u.has_protected_content, cx),
             Update::ChatIsMarkedAsUnread(u) => {
                 if let Some(chat) = self.chat_mut(u.chat_id) {
                     chat.marked = u.is_marked_as_unread;
@@ -522,6 +523,7 @@ impl Rustgram {
                 }
                 self.on_topic_deletion(u.chat_id, &u.message_ids, cx);
                 self.depart(u.chat_id, &u.message_ids, cx);
+                self.unchoose_deleted(u.chat_id, &u.message_ids);
                 if let Some(chat) = self.chat_mut(u.chat_id) {
                     chat.messages.retain(|m| !u.message_ids.contains(&m.id));
                 }
@@ -608,6 +610,7 @@ impl Rustgram {
         chat.marked = raw.is_marked_as_unread;
         chat.draft = raw.draft_message.as_ref().and_then(Draft::read);
         chat.erase = (raw.can_be_deleted_only_for_self, raw.can_be_deleted_for_all_users);
+        chat.protected = raw.has_protected_content;
         chat.last = raw.last_message.as_ref().map(|m| convert(m, &self.chats, &self.people));
         if let Some(last) = &chat.last {
             self.want_message_emoji(last, cx);
