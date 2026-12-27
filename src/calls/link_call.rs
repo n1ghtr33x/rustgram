@@ -383,7 +383,7 @@ impl Rustgram {
             Step::Remove { user, .. } => {
                 let name = self.member_name(*user);
                 let note = format!("Удалить {name} из звонка? Вернуться по ссылке не получится.");
-                ("Удаление участника", div().child(emoji::text(&note)), "Удалить", "attentionButtonFg")
+                ("Удаление участника", crate::kit::boxes::label(&note), "Удалить", "attentionButtonFg")
             }
             Step::NewLink { .. } => (
                 "Новая ссылка",

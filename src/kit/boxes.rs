@@ -247,7 +247,7 @@ pub fn button(id: &'static str, label: impl Into<SharedString>, color: &str) -> 
 }
 
 /// boxLabel: the text of a box, 14 in lines of 22.
-fn label(text: &str) -> Div {
+pub fn label(text: &str) -> Div {
     div().text_size(px(14.)).line_height(px(22.)).child(emoji::text(text))
 }
 
