@@ -85,7 +85,7 @@ impl Rustgram {
             .flex_col()
             .overflow_hidden()
             .bg(c("windowBg"))
-            .shadow_lg()
+            .shadow(crate::kit::shadow::layer())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()
@@ -117,19 +117,23 @@ impl Rustgram {
                     ))),
             )
             .child(
-                // A new page starts at its top.
-                div()
-                    .id(SharedString::from(format!("settings-{page:?}")))
-                    // Tab and the arrows stay among the rows of the page; a
-                    // click gives this focus nothing.
-                    .track_focus(&crate::ui::page_focus(cx))
-                    .on_any_mouse_down(|_, window, _| window.prevent_default())
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .children(body),
+                // A new page starts at its top; defaultScrollArea draws its bar.
+                crate::kit::scroll::scrolled(
+                    SharedString::from(format!("settings-scroll-{page:?}")),
+                    div()
+                        .id(SharedString::from(format!("settings-{page:?}")))
+                        // Tab and the arrows stay among the rows of the page; a
+                        // click gives this focus nothing.
+                        .track_focus(&crate::ui::page_focus(cx))
+                        .on_any_mouse_down(|_, window, _| window.prevent_default())
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .children(body),
+                    |bar| bar,
+                ),
             );
         Some(
             div()

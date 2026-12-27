@@ -124,7 +124,7 @@ impl Rustgram {
                     "У вас нет открытых каналов. Подойдёт только свой канал с именем пользователя.",
                 ))
             })
-            .child(div().id("own-channels").max_h(px(320.)).overflow_y_scroll().children(rows))
+            .child(crate::kit::scroll::scrolled("own-channels-scroll", div().id("own-channels").max_h(px(320.)).overflow_y_scroll().children(rows), |bar| bar.solid().edges()))
     }
 
     // Where the user is signed in

@@ -85,6 +85,7 @@ impl Rustgram {
             model::DEMO_EMOJI,
             CustomEmoji { emoji: "🚀".into(), media: Some(model::demo_stickers()[2].media()) },
         );
+        self.add_demo_transfer();
         self.rebuild();
         self.load_pins(cx);
         self.typing.show(12, "Лена Соколова");
@@ -119,7 +120,37 @@ impl Rustgram {
             self.refresh();
             self.link = Some((crate::kit::lang::t("lng_connecting"), Instant::now()));
         }
+        // `--loading` shows the list while its first chats are on their way.
+        if std::env::args().any(|arg| arg == "--loading") {
+            self.chats.clear();
+            self.selected = None;
+            self.chats_demo_loading();
+            self.rebuild();
+        }
         cx.notify();
+    }
+
+    /// A chat with a film that is on its way for ever, so that the arc of a
+    /// transfer is seen: `--demo=9100` opens it.
+    fn add_demo_transfer(&mut self) {
+        const CHAT: i64 = 9100;
+        const FILE: i32 = 9100;
+        let mut chat = model::Chat::new(CHAT, ChatKind::Private, "Загрузка файла");
+        (chat.loaded, chat.complete, chat.start) = (true, true, 0);
+        chat.status = "был(а) недавно".into();
+        chat.place(model::ALL, 1, false);
+        let media = Media { clip: Some(Clip { file: FILE, seconds: 3 }), ..model::demo_media(MediaKind::Video) };
+        chat.messages.push(Message {
+            id: 1,
+            sender_id: CHAT,
+            sender: chat.title.clone(),
+            date: model::now() - 7200,
+            media: Some(media),
+            ..Message::default()
+        });
+        chat.last = chat.messages.last().cloned();
+        self.chats.push(chat);
+        self.progress = Rc::new([(FILE, (3 << 20, 8 << 20))].into());
     }
 
     /// What a message with a file looks like without an account

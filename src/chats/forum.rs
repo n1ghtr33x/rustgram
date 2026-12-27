@@ -801,7 +801,7 @@ impl Rustgram {
                     cx.notify();
                 }),
             );
-        let row = row.child(crate::kit::anim::ripple("ripple", None));
+        let row = row.child(crate::kit::anim::ripple_of("ripple", crate::kit::anim::Shape::Rect, "dialogsRippleBg"));
         if narrow {
             return row
                 .child(picture.left(px(22.)))

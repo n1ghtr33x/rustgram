@@ -535,7 +535,7 @@ impl Rustgram {
             .collect();
         div()
             .child(
-                div().id("links").mx(px(-24.)).max_h(px(230.)).overflow_y_scroll().children(rows),
+                crate::kit::scroll::scrolled("links-scroll", div().id("links").mx(px(-24.)).max_h(px(230.)).overflow_y_scroll().children(rows), |bar| bar.solid().edges()),
             )
             .children(self.revoked_links(chat, cx))
             .children(manage.editing.as_ref().map(|url| {

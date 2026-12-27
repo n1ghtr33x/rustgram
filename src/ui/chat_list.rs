@@ -152,7 +152,7 @@ impl Rustgram {
             .h(px(62.)) // windowFiltersButton.minHeight
             .bg(bg)
             .cursor_pointer()
-            .child(crate::kit::anim::ripple("ripple", None))
+            .child(anim::ripple_of("ripple", anim::Shape::Rect, "sideBarBgRipple"))
             .child(icon(folder.icon, icon_fg, scale).absolute().left(px(18.)).top(px(6.)))
             .child(
                 div()
@@ -206,7 +206,7 @@ impl Rustgram {
             .w_full()
             .h(px(62.))
             .cursor_pointer()
-            .child(crate::kit::anim::ripple("ripple", None))
+            .child(anim::ripple_of("ripple", anim::Shape::Rect, "sideBarBgRipple"))
             .child(
                 icon("folders_folders_edit", c("sideBarIconFg"), scale)
                     .absolute()
@@ -273,7 +273,7 @@ impl Rustgram {
                     .items_center()
                     .gap(px(8.))
                     .cursor_pointer()
-                    .child(crate::kit::anim::ripple("ripple", None))
+                    .child(anim::ripple_of("ripple", anim::Shape::Rect, "sideBarBgRipple"))
                     .child(icon("menu_settings", c("sideBarIconFg"), scale))
                     .child(
                         div()
@@ -312,24 +312,20 @@ impl Rustgram {
                     .whitespace_nowrap()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c(fg))
-                    .child(crate::kit::anim::ripple("ripple", None))
+                    .child(anim::ripple_of("ripple", anim::Shape::Rect, if active { "lightButtonBgOver" } else { "windowBgOver" }))
                     .child(emoji::text(name))
                     .when(unread > 0, |el| {
                         let count = unread.to_string();
                         el.child(badge(count, c(bg), c("dialogsUnreadFg"), 19.).px(px(6.)))
                     })
-                    .when(active, |el| {
-                        el.child(
-                            div()
-                                .absolute()
-                                .left(px(6.))
-                                .right(px(6.))
-                                .bottom_0()
-                                .h(px(3.))
-                                .rounded_t(px(2.))
-                                .bg(c("lightButtonFg")),
-                        )
-                    })
+                    .child(
+                        anim::tab_line("folder-tabs", id as u64, active, "lightButtonFg")
+                            .absolute()
+                            .left(px(6.))
+                            .right(px(6.))
+                            .bottom_0()
+                            .h(px(3.)),
+                    )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.folder = id;
                         this.forums.open = None;
@@ -371,7 +367,7 @@ impl Rustgram {
             .h(px(ROW))
             .cursor_pointer()
             .hover(|s| s.bg(c("dialogsBgOver")))
-            .child(anim::ripple("ripple", None))
+            .child(anim::ripple_of("ripple", anim::Shape::Rect, "dialogsRippleBg"))
             .child(
                 div()
                     .absolute()
@@ -536,8 +532,8 @@ impl Rustgram {
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .hover(|s| s.bg(c("windowBgOver")))
-                                .child(anim::ripple("ripple", Some(20.)))
+                                // dialogsMenuToggle: nothing but its ripple answers the pointer.
+                                .child(anim::ripple_of("ripple", anim::Shape::Circle(20.), "windowBgOver"))
                                 .child(icon("dialogs_dialogs_menu", c("dialogsMenuIconFg"), scale))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.drawer = true;
@@ -691,7 +687,8 @@ impl Rustgram {
                             .when(empty && !searching, |el| match self.chats_skeleton(narrow) {
                                 Some(skeleton) => el.child(skeleton),
                                 None => el.when(!narrow, |el| el.child(self.chats_empty(cx))),
-                            }),
+                            })
+                            .child(crate::kit::scroll::bar(&state.scroll).long()),
                     )
                     .child(self.chats_up_button(narrow, scale, cx))
                     .children(self.connection_plate(narrow)),
@@ -742,7 +739,7 @@ impl Rustgram {
                 el.child(div().pl(px(8.)).pr(px(11.)).text_color(c("windowSubTextFg")).child(words))
             });
         // connectingDuration
-        let shown = anim::show("connecting-in", anim::QUICK, plate, |el, t| {
+        let shown = anim::show_as("connecting-in", anim::QUICK, anim::linear, plate, |el, t| {
             el.bottom(px(5. - 44. * (1. - t)))
         });
         Some(shown.into_any_element())
@@ -904,7 +901,7 @@ impl Rustgram {
         // PaintNarrowCounter: in the corner of the photo, in place of its sign
         let counted = narrow && chat.is_unread();
         let row = row
-            .child(anim::ripple("ripple", None))
+            .child(anim::ripple_of("ripple", anim::Shape::Rect, if active { "dialogsRippleBgActive" } else { "dialogsRippleBg" }))
             .child(photo)
             .children(rows::corner(chat, active, scale).filter(|_| special.is_none() && !counted))
             .when(counted, |el| {

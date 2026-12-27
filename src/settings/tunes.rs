@@ -117,7 +117,7 @@ impl Rustgram {
         div()
             .mx(px(-24.))
             .child(
-                div().id("tunes").max_h(px(300.)).overflow_y_scroll().flex().flex_col().children(rows),
+                crate::kit::scroll::scrolled("tunes-scroll", div().id("tunes").max_h(px(300.)).overflow_y_scroll().flex().flex_col().children(rows), |bar| bar.solid().edges()),
             )
             .child(
                 row("tune-add", "Загрузить свой звук...", String::new())

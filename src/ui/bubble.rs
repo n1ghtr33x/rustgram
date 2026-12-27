@@ -601,7 +601,7 @@ pub fn bubble(
     let stamped = !call || reacted;
     bubble = bubble.when(stamped, |el| {
         el.child(
-            div()
+            crate::kit::tooltip::tip_at_rest(div().id(("stamp", message.id as u64)), crate::kit::tooltip::date_text(message.date))
                 .absolute()
                 .right(px(9. + if out { STATE } else { 0. }))
                 .bottom(px(3. + lift))

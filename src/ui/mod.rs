@@ -166,7 +166,6 @@ struct Ghosts {
     viewer: anim::Ghost<Viewer>,
     story: anim::Ghost<Watching>,
     dialog: anim::Ghost<Dialog>,
-    notice: anim::Ghost<(String, u64)>,
     panel: anim::Ghost<()>,
 }
 
@@ -850,20 +849,11 @@ impl Rustgram {
         }
     }
 
-    /// Shows a message for a few seconds.
+    /// Shows a message for a moment: the toast of `frame.rs` times itself.
     pub fn notify_user(&mut self, text: String, cx: &mut Context<Self>) {
+        // Every message has its own number, so each is shown from its start.
         let number = self.notice.as_ref().map_or(0, |(_, n)| n + 1);
         self.notice = Some((text, number));
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_secs(5)).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.notice.as_ref().is_some_and(|(_, n)| *n == number) {
-                    this.notice = None;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
         cx.notify();
     }
 

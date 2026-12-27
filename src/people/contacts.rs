@@ -180,6 +180,7 @@ impl Rustgram {
                 el.child(div().px(px(24.)).text_color(dim).child("Никого не нашлось"))
             })
             .children(rows);
+        let list = crate::kit::scroll::scrolled("contacts-scroll", list, |bar| bar.solid().edges());
         ("Контакты", div().child(field(&contacts.find)).child(list), "Добавить контакт")
     }
 }

@@ -147,7 +147,7 @@ impl Rustgram {
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .child(anim::ripple(name, Some(20.)))
+                .child(anim::ripple_of(name, anim::Shape::Circle(20.), "windowBgOver"))
                 .child(icon(name, c("historyComposeIconFg"), scale))
         };
         let top_button = |name| {
@@ -157,7 +157,7 @@ impl Rustgram {
                 .w(px(40.)) // topBarSearch
                 .h_full()
                 .cursor_pointer()
-                .child(anim::ripple(name, Some(19.)))
+                .child(anim::ripple_of(name, anim::Shape::Circle(19.), "windowBgOver"))
                 .child(icon(name, c("menuIconFg"), scale).absolute().left(px(4.)).top(px(11.)))
         };
         let bar = match self.chosen_bar(scale, cx) {
@@ -401,6 +401,9 @@ impl Rustgram {
                     move |el, t| el.opacity(t).left(px(x * (1. - t))).top(px(y * (1. - t)))
                 },
                 ))
+                .child(crate::kit::scroll::list_bar(&self.list).history().moved(cx.listener(|this, _, _, cx| {
+                    this.on_scroll(this.list.logical_scroll_top().item_ix, cx)
+                })))
                 .children(self.render_greeting(scale, cx))
                 .when((self.panel.open || self.panel_seen.is_some()) && self.can_write(), |el| {
                     // emojiPanHeightRatio, emojiPanMinHeight, emojiPanMaxHeight
@@ -583,7 +586,7 @@ impl Rustgram {
                             div()
                                 .id("send")
                                 .relative()
-                                .child(anim::ripple("ripple", Some(20.)))
+                                .child(anim::ripple_of("ripple", anim::Shape::Circle(20.), "windowBgOver"))
                                 .flex_none()
                                 .w(px(44.))
                                 .h(px(46.))

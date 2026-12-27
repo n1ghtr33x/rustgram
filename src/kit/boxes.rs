@@ -6,7 +6,6 @@ use crate::{
     kit::emoji,
     chats::folders::Page,
     messages::forward::Parcel,
-    kit::icons::icon,
     kit::input::{InputEvent, TextInput},
     calls::link_call::Step,
     app::login::qr,
@@ -16,7 +15,6 @@ use crate::{
     ui::{Rustgram, key_stop, step_focus},
 };
 use gpui::{
-    AnimationExt,
     Context, Div, Entity, Focusable, FontWeight, KeyDownEvent, MouseButton, Stateful, Window, div,
     prelude::*, px,
 };
@@ -208,38 +206,15 @@ fn button(id: &'static str, label: &'static str, color: &str) -> Stateful<Div> {
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(c(color))
         .hover(|s| s.bg(c("lightButtonBgOver")))
-        .child(crate::kit::anim::ripple("ripple", None))
+        .child(crate::kit::anim::ripple_of("ripple", crate::kit::anim::Shape::Rounded(6.), "lightButtonBgRipple"))
         .child(label);
     key_stop(button, "lightButtonBgOver")
 }
 
 pub fn checkbox(id: &'static str, label: String, checked: bool, scale: f32) -> Stateful<Div> {
-    let (bg, border) = if checked {
-        (c("windowBgActive"), c("windowBgActive"))
-    } else {
-        (c("boxBg"), c("checkboxFg"))
-    };
     let row = div().id(id).mt(px(16.)).rounded(px(4.)).flex().items_center().gap(px(10.)).cursor_pointer();
     key_stop(row, "windowBgOver")
-        .child(
-            div()
-                .flex_none()
-                .size(px(18.))
-                .rounded(px(4.))
-                .border_2()
-                .border_color(border)
-                .bg(bg)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
-                        .child(icon("history_sent", c("historyFileThumbIconFg"), scale))
-                        .with_spring("mark", crate::kit::anim::spring(checked), |el, p| {
-                            el.opacity(p.0.clamp(0., 1.))
-                        }),
-                ),
-        )
+        .child(crate::kit::toggles::check(checked, scale))
         .child(div().min_w_0().child(emoji::text(&label)))
 }
 
@@ -868,15 +843,15 @@ impl Rustgram {
                 ("QR-код", body, "", "lightButtonFg")
             }
             Dialog::Open(url) => {
-                let body = text("Открыть эту ссылку в браузере?".into()).child(
-                    div()
-                        .id("address")
-                        .mt(px(8.))
-                        .max_h(px(160.))
-                        .overflow_y_scroll()
-                        .text_color(c("windowActiveTextFg"))
-                        .child(url.clone()),
-                );
+                let address = div()
+                    .id("address")
+                    .mt(px(8.))
+                    .max_h(px(160.))
+                    .overflow_y_scroll()
+                    .text_color(c("windowActiveTextFg"))
+                    .child(url.clone());
+                let body = text("Открыть эту ссылку в браузере?".into())
+                    .child(crate::kit::scroll::scrolled("address-scroll", address, |bar| bar.solid().edges()));
                 ("Ссылка", body, "Открыть", "lightButtonFg")
             }
             Dialog::Alert(message) => ("Сообщение от бота", text(message.clone()), "", "lightButtonFg"),
@@ -1043,6 +1018,7 @@ impl Rustgram {
                     .max_h(px(360.))
                     .overflow_y_scroll()
                     .child(words.clone());
+                let body = crate::kit::scroll::scrolled("terms-scroll", body, |bar| bar.solid().edges());
                 ("Условия использования", div().child(body), "Принять", "lightButtonFg")
             }
             Dialog::LeaveSite { id: 0, .. } => {
@@ -1154,7 +1130,7 @@ impl Rustgram {
                         .w(px(if matches!(dialog, Dialog::Stats(_)) { crate::groups::stats::WIDTH } else { 320. }))
                         .rounded(px(8.)) // boxRadius
                         .bg(c("boxBg"))
-                        .shadow_lg()
+                        .shadow(crate::kit::shadow::layer())
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(
                             div()

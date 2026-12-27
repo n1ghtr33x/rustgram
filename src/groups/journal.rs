@@ -786,7 +786,7 @@ impl Rustgram {
             })
             .collect();
         div().child(
-            div().id("speakers").mx(px(-24.)).max_h(px(380.)).overflow_y_scroll().children(rows),
+            crate::kit::scroll::scrolled("speakers-scroll", div().id("speakers").mx(px(-24.)).max_h(px(380.)).overflow_y_scroll().children(rows), |bar| bar.solid().edges()),
         )
     }
 

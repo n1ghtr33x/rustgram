@@ -311,7 +311,7 @@ impl Rustgram {
             .p(px(PADDING))
             .rounded(px(8.)) // boxRadius
             .bg(c("boxBg"))
-            .shadow_lg()
+            .shadow(crate::kit::shadow::layer())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(div().w(px(per_row as f32 * CELL.0)).flex().flex_wrap().children(cells));
         let whole = div()

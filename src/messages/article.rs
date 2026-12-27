@@ -619,7 +619,7 @@ impl Rustgram {
             .flex_col()
             .overflow_hidden()
             .bg(c("windowBg"))
-            .shadow_lg()
+            .shadow(crate::kit::shadow::layer())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()
