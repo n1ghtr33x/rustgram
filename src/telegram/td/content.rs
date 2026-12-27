@@ -585,6 +585,7 @@ pub fn convert(m: &types::Message, chats: &[Chat], people: &HashMap<i64, Person>
                         author: "Ответ".into(),
                         text: "Загрузка...".into(),
                         custom: Vec::new(),
+                        quote: None,
                         // Messages of other chats come with their content instead.
                         loaded: r.chat_id != m.chat_id,
                     },
@@ -592,6 +593,7 @@ pub fn convert(m: &types::Message, chats: &[Chat], people: &HashMap<i64, Person>
                 );
                 if let Some(quote) = quote {
                     reply.text = quote.replace('\n', " ");
+                    reply.quote = r.quote.as_ref().map(|q| q.position);
                     let quoted = r.quote.as_ref().map(|q| requests::entities(&q.text));
                     reply.custom = crate::telegram::model::marks(&quoted.unwrap_or_default());
                 }

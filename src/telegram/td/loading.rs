@@ -151,7 +151,7 @@ impl Rustgram {
                 else {
                     return;
                 };
-                let quote = quoted.then(|| (reply.text.clone(), reply.custom.clone()));
+                let quote = quoted.then(|| (reply.text.clone(), reply.custom.clone(), reply.quote));
                 match found {
                     Some(found) => *reply = found,
                     None => {
@@ -160,7 +160,7 @@ impl Rustgram {
                     }
                 }
                 if let Some(quote) = quote {
-                    (reply.text, reply.custom) = quote;
+                    (reply.text, reply.custom, reply.quote) = quote;
                 }
                 reply.loaded = true;
                 let wanted = reply.custom.clone();

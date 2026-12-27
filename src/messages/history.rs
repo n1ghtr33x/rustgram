@@ -28,6 +28,18 @@ const NEAR: usize = 12;
 /// does not tell where its rows are.
 pub type Spots = Rc<RefCell<BTreeMap<usize, Bounds<Pixels>>>>;
 
+/// What an answer quotes of a message: the words in one line and where they
+/// began, in UTF-16 units. They are looked for each time they are needed, for
+/// the message may have been edited since.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Quote {
+    pub text: String,
+    pub at: i32,
+}
+
+/// Where the lines of the quoted part of a message lie in the window
+pub type Places = Rc<RefCell<Vec<Bounds<Pixels>>>>;
+
 /// How the open chat is shown at the moment. Every chat begins with a new one.
 #[derive(Default)]
 pub struct Shown {
@@ -36,10 +48,10 @@ pub struct Shown {
     /// The scroll to a message that is on its way
     flight: Cell<Option<Flight>>,
     /// What an answer quotes of the message that the chat is going to
-    quote: Option<(i64, String)>,
-    /// What is quoted of the message that is marked. The words and not their
-    /// place: the message may be edited while it is marked.
-    pub part: Option<(i64, String)>,
+    quote: Option<(i64, Quote)>,
+    /// What is quoted of the message that is marked, and where it is drawn
+    pub part: Option<(i64, Quote)>,
+    pub places: Places,
     /// Whether the message that the chat is going to is newer than what is seen
     newer: bool,
     /// The messages whose answers were followed: the button that leads down
@@ -68,10 +80,24 @@ struct Flight {
 /// How far below the upper edge of the list a row comes to rest, and whether
 /// the chat is at its end then. HistoryWidget::itemTopForHighlight: in the
 /// middle when it is lower than the list, as far as the ends of the chat
-/// allow. `height` measures a row and `view` is the height of the list.
-fn rest(to: usize, view: f32, count: usize, height: &mut dyn FnMut(usize) -> f32) -> (f32, bool) {
+/// allow, and else with its `part` in sight, the upper and lower edge of what
+/// is marked of it. `height` measures a row and `view` is the height of the
+/// list.
+fn rest(
+    to: usize,
+    view: f32,
+    count: usize,
+    part: Option<(f32, f32)>,
+    height: &mut dyn FnMut(usize) -> f32,
+) -> (f32, bool) {
     let own = height(to);
-    let middle = ((view - own) / 2.).max(0.);
+    let middle = match part {
+        _ if own <= view => (view - own) / 2.,
+        // AdjustScrollForRange: no farther than the end of the part needs,
+        // and never past its beginning.
+        Some((begin, end)) => -(end - view).max(0.).min(begin),
+        None => 0.,
+    };
     let need = view - middle - own;
     let (mut below, mut ix) = (0., to + 1);
     while ix < count && below < need {
@@ -164,12 +190,23 @@ pub fn marked(start: Instant, part: bool) -> (f32, f32) {
     marked_at(ms, part, still)
 }
 
-/// The part of a text that an answer quotes, unless it is the whole text.
-/// A quote comes in one line.
-pub fn quoted_part(text: &str, quote: &str) -> Option<Range<usize>> {
+/// The part of a text that an answer quotes: Element::FindSelectionFromQuote.
+/// Of the places that say the same it is the nearest to where the quote was.
+pub fn quoted_part(text: &str, quote: &Quote) -> Option<Range<usize>> {
+    if quote.text.is_empty() {
+        return None;
+    }
     let line = text.replace('\n', " ");
-    let start = line.find(quote).filter(|_| !quote.is_empty() && quote.len() < line.trim().len())?;
-    Some(start..start + quote.len())
+    let mut units = 0;
+    let reaches = |(_, ch): &(usize, char)| {
+        let here = units >= quote.at;
+        units += ch.len_utf16() as i32;
+        here
+    };
+    let at = line.char_indices().find(reaches).map_or(line.len(), |(at, _)| at);
+    let found = line.match_indices(quote.text.as_str()).map(|(start, _)| start);
+    let start = found.min_by_key(|start| (start.abs_diff(at), *start < at))?;
+    Some(start..start + quote.text.len())
 }
 
 /// What has to be replaced to turn `old` rows into `new` ones: a range of the
@@ -249,7 +286,11 @@ fn dress_older(made: &mut [Message]) {
     let (Some(far), Some(near)) = (made.get(3).cloned(), made.get(19).cloned()) else { return };
     let part = "только на одну его часть";
     made[3].text = format!("{}: длинный текст, а отвечают {part}, и её видно после перехода", far.text);
-    made[29].reply = Some(Reply { text: part.into(), ..made[3].as_reply() });
+    made[29].reply = Some(answer_to_part(&made[3], part));
+    // And one is higher than the window, quoted near its end.
+    let lines = (1..=60).map(|line| format!("Строка {line} длинного сообщения"));
+    made[8].text = lines.collect::<Vec<_>>().join("\n");
+    made[28].reply = Some(answer_to_part(&made[8], "Строка 48 длинного"));
     made[20].reply = Some(near.as_reply());
     // A photo that never comes shows what stands for it meanwhile.
     made[12].media = Some(Media {
@@ -259,6 +300,11 @@ fn dress_older(made: &mut [Message]) {
         preview: Some(crate::messages::thumb::made_up()),
         ..crate::telegram::model::demo_media(MediaKind::Photo)
     });
+}
+
+fn answer_to_part(message: &Message, part: &str) -> Reply {
+    let before = message.text.split(part).next().unwrap_or_default();
+    Reply { text: part.into(), quote: Some(before.encode_utf16().count() as i32), ..message.as_reply() }
 }
 
 /// A file that no made-up chat has
@@ -566,9 +612,9 @@ impl Rustgram {
     /// Goes to the message that the message `from` answers and marks what
     /// the answer quotes of it. The button that leads down comes back to
     /// `from`: CornerButtons::pushReplyReturn.
-    pub fn jump_to_answered(&mut self, from: i64, id: i64, quote: String, cx: &mut Context<Self>) {
+    pub fn jump_to_answered(&mut self, from: i64, id: i64, quote: Option<Quote>, cx: &mut Context<Self>) {
         let shown = &mut self.bar.shown;
-        shown.quote = Some((id, quote));
+        shown.quote = quote.map(|quote| (id, quote));
         if shown.returns.last() != Some(&from) {
             shown.returns.push(from);
         }
@@ -710,14 +756,28 @@ impl Rustgram {
         true
     }
 
+    /// The row that the chat is on its way to and has to show a part of, if
+    /// there is one: `flight_step` wants to know where in the row that is.
+    pub fn flight_to_part(&self) -> Option<usize> {
+        let to = self.bar.shown.flight.get()?.to;
+        self.bar.shown.part.as_ref().filter(|(id, _)| *id == to)?;
+        self.rows.iter().position(|row| matches!(row, Row::Message { message, .. } if message.id == to))
+    }
+
     /// Moves the chat a step along its way to a message; `height` measures a
-    /// row and `view` is the height of the list. The rows have to be measured
+    /// row, `view` is the height of the list, and `part` the upper and lower
+    /// edge of what is marked in the row. The rows have to be measured
     /// where the list draws them, with the font that they have there. The
     /// list is put where the way has come to, so that the rows scroll by as
     /// HistoryWidget::animatedScrollToY lets them: over one height of the
     /// list at most, in slideDuration, along anim::sineInOut.
     /// Returns whether it was on its way.
-    pub fn flight_step(&self, view: f32, height: &mut dyn FnMut(usize) -> f32) -> bool {
+    pub fn flight_step(
+        &self,
+        view: f32,
+        part: Option<(f32, f32)>,
+        height: &mut dyn FnMut(usize) -> f32,
+    ) -> bool {
         let Some(mut flight) = self.bar.shown.flight.take() else { return false };
         let reaches = |row: &Row| matches!(row, Row::Message { message, .. } if message.id == flight.to);
         let Some(to) = self.rows.iter().position(reaches) else { return false };
@@ -729,7 +789,7 @@ impl Rustgram {
         let count = self.rows.len();
         let mut known = HashMap::new();
         let mut height = |ix: usize| *known.entry(ix).or_insert_with(|| height(ix));
-        let (rest, at_end) = rest(to, view, count, &mut height);
+        let (rest, at_end) = rest(to, view, count, part, &mut height);
         let from = flight.from.unwrap_or_else(|| {
             let top = self.list.logical_scroll_top();
             let top = (top.item_ix, top.offset_in_item.as_f32());
@@ -888,21 +948,34 @@ pub fn round_button(id: &'static str, name: &'static str, scale: f32) -> gpui::S
 
 #[cfg(test)]
 mod tests {
-    use super::{changed, lead, marked_at, quoted_part, rest, start_for};
+    use super::{Quote, changed, lead, marked_at, quoted_part, rest, start_for};
+
+    fn quote(text: &str, at: i32) -> Quote {
+        Quote { text: text.into(), at }
+    }
 
     #[test]
     fn a_message_comes_to_rest_in_the_middle() {
         // Rows of 50 in a list of 400.
         let mut even = |_: usize| 50.;
-        assert_eq!(rest(10, 400., 30, &mut even), (175., false));
+        assert_eq!(rest(10, 400., 30, None, &mut even), (175., false));
         // The last rows cannot leave the bottom of the list.
-        assert_eq!(rest(29, 400., 30, &mut even), (350., true));
-        assert_eq!(rest(27, 400., 30, &mut even), (250., true));
+        assert_eq!(rest(29, 400., 30, None, &mut even), (350., true));
+        assert_eq!(rest(27, 400., 30, None, &mut even), (250., true));
         // Only one row is above the second one.
-        assert_eq!(rest(1, 400., 30, &mut even), (50., false));
+        assert_eq!(rest(1, 400., 30, None, &mut even), (50., false));
         // A row higher than the list begins at its top.
         let mut tall = |ix: usize| if ix == 5 { 900. } else { 50. };
-        assert_eq!(rest(5, 400., 30, &mut tall), (0., false));
+        assert_eq!(rest(5, 400., 30, None, &mut tall), (0., false));
+        // What is quoted of it is in sight: already, at the lower edge, and
+        // from its beginning when it is higher than the list itself.
+        assert_eq!(rest(5, 400., 30, Some((100., 160.)), &mut tall), (0., false));
+        assert_eq!(rest(5, 400., 30, Some((600., 660.)), &mut tall), (-260., false));
+        assert_eq!(rest(5, 400., 30, Some((200., 800.)), &mut tall), (-200., false));
+        // At the end of the chat the list goes no farther than its last row.
+        assert_eq!(rest(5, 400., 6, Some((850., 910.)), &mut tall), (-500., true));
+        // A message that has room enough comes to the middle all the same.
+        assert_eq!(rest(10, 400., 30, Some((600., 660.)), &mut tall), (175., false));
     }
 
     #[test]
@@ -936,13 +1009,18 @@ mod tests {
 
     #[test]
     fn a_quote_is_found_in_its_message() {
-        assert_eq!(quoted_part("one two\nthree", "two three"), Some(4..13));
-        assert_eq!(quoted_part("one two", "one two"), None);
-        assert_eq!(quoted_part("one two", "four"), None);
-        assert_eq!(quoted_part("one two", ""), None);
+        assert_eq!(quoted_part("one two\nthree", &quote("two three", 0)), Some(4..13));
+        assert_eq!(quoted_part("one two", &quote("one two", 0)), Some(0..7));
+        // The nearest of several, by UTF-16 units: the emoji has two.
+        assert_eq!(quoted_part("да 🎲 да да", &quote("да", 6)), Some(10..14));
+        assert_eq!(quoted_part("да 🎲 да да", &quote("да", 9)), Some(15..19));
+        assert_eq!(quoted_part("да 🎲 да да", &quote("да", 1)), Some(0..4));
+        assert_eq!(quoted_part("да 🎲 да да", &quote("да", 99)), Some(15..19));
+        assert_eq!(quoted_part("one two", &quote("four", 0)), None);
+        assert_eq!(quoted_part("one two", &quote("", 0)), None);
         // The message is edited while it is marked: the part moves or goes.
-        assert_eq!(quoted_part("ещё one two", "two"), Some(11..14));
-        assert_eq!(quoted_part("да", "two"), None);
+        assert_eq!(quoted_part("ещё one two", &quote("two", 0)), Some(11..14));
+        assert_eq!(quoted_part("да", &quote("two", 0)), None);
     }
 
     fn plan(old: &str, new: &str) -> (std::ops::Range<usize>, usize) {

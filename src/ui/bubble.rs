@@ -4,6 +4,7 @@ use super::*;
 use crate::{
     kit::emoji,
     kit::icons::icon,
+    messages::history::{Places, Quote, quoted_part},
     messages::interact::{self, COMMENTS},
     telegram::model::{
         self, CardKind, ChatKind, Media, MediaKind, Message,
@@ -15,7 +16,7 @@ use crate::{
 };
 use gpui::{
     AnyElement, App, Bounds, Div, Focusable, FontWeight, Hsla, MouseButton, Pixels, Stateful, TextRun, WeakEntity,
-    Window, canvas, div, px,
+    Window, canvas, div, point, px,
 };
 use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc};
 
@@ -23,7 +24,9 @@ use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc};
 #[derive(Default)]
 pub struct RowMore {
     /// What is quoted of the message that is marked
-    pub part: Option<(i64, String)>,
+    pub part: Option<(i64, Quote)>,
+    /// Where it writes down the lines of that part
+    pub places: Places,
     /// How far the choosing of messages has come in, from 0 to 1
     pub choosing: f32,
     /// Where the rows write down the places of their bubbles
@@ -45,15 +48,15 @@ fn veil([tl, tr, br, bl]: [f32; 4]) -> Div {
 
 /// Element::paintCustomHighlight: msgSelectOverlay over the whole width of
 /// a message that the chat has gone to. `above` and `below` are what its row
-/// leaves free around it. Comes with how far the mark has drawn itself
-/// together on the quoted part.
+/// leaves free around it. Comes with how solid the mark is and how far it has
+/// drawn itself together on the quoted part.
 fn mark(
     message: i64,
     part: bool,
     (above, below): (f32, f32),
     context: &RowContext,
     window: &mut Window,
-) -> Option<(Div, f32)> {
+) -> Option<(Div, (f32, f32))> {
     let (_, start) = context.flash.filter(|(id, _)| *id == message)?;
     let (solid, folded) = crate::messages::history::marked(start, part);
     if solid <= 0. {
@@ -65,7 +68,55 @@ fn mark(
     // The smaller of the two margins is marked on both sides.
     let around = above.min(below);
     let band = div().absolute().left_0().right_0().top(px(above - around)).bottom(px(below - around));
-    Some((band.bg(color), folded))
+    Some((band.bg(color), (solid, folded)))
+}
+
+/// The mark of a message on its way from the whole bubble to what is quoted.
+pub struct Fold {
+    part: Range<usize>,
+    places: Places,
+    /// How solid it is, and how far it has drawn itself together
+    solid: f32,
+    folded: f32,
+}
+
+/// Renderer::composeHighlightPath: each line of the quoted part comes from the
+/// edges of the bubble to its place. They lie over each other on the way, and
+/// a path is filled once, so this gives the pieces that cover the same and do
+/// not. `scale` puts them on whole pixels, where they join without a seam.
+fn drawn_together(
+    lines: &[Bounds<Pixels>],
+    bubble: Bounds<Pixels>,
+    folded: f32,
+    scale: f32,
+) -> Vec<Bounds<Pixels>> {
+    let edges = |of: &Bounds<Pixels>| [of.left(), of.top(), of.right(), of.bottom()].map(Pixels::as_f32);
+    let whole = edges(&bubble);
+    let on_way = |line: &Bounds<Pixels>| {
+        let line = edges(line);
+        std::array::from_fn(|i| ((whole[i] + (line[i] - whole[i]) * folded) * scale).round() / scale)
+    };
+    let lines: Vec<[f32; 4]> = lines.iter().map(on_way).collect();
+    let mut levels: Vec<f32> = lines.iter().flat_map(|line| [line[1], line[3]]).collect();
+    levels.sort_by(f32::total_cmp);
+    levels.dedup();
+    let mut found = Vec::new();
+    for level in levels.windows(2) {
+        let across = lines.iter().filter(|line| line[1] <= level[0] && line[3] >= level[1]);
+        let mut across: Vec<(f32, f32)> = across.map(|line| (line[0], line[2])).collect();
+        across.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut joined: Vec<(f32, f32)> = Vec::new();
+        for (left, right) in across {
+            match joined.last_mut() {
+                Some(last) if left <= last.1 => last.1 = last.1.max(right),
+                _ => joined.push((left, right)),
+            }
+        }
+        found.extend(joined.into_iter().map(|(left, right)| {
+            Bounds::from_corners(point(px(left), px(level[0])), point(px(right), px(level[1])))
+        }));
+    }
+    found
 }
 
 /// Measures `text` as Telegram lays it out: the widest line, the width of the
@@ -116,7 +167,8 @@ pub fn fit_time(widest: f32, last: f32, lines: usize, info: f32, max: f32) -> (f
 
 /// The quoted original above an answer. A click scrolls to it.
 pub fn quote(reply: &Reply, owner: i64, color: Hsla, bg: Hsla, context: &RowContext) -> Stateful<Div> {
-    let (view, original, quoted) = (context.view.clone(), reply.message_id, reply.text.clone());
+    let (view, original) = (context.view.clone(), reply.message_id);
+    let quoted = reply.quote.map(|at| Quote { text: reply.text.clone(), at });
     let own = owns(&reply.custom, &context.custom, &context.files, &context.motions);
     // historyReplyPadding (11, 2, 6, 2)
     div()
@@ -195,7 +247,7 @@ pub fn service_row(message: &Message, context: &RowContext, window: &mut Window)
                 .when(target != 0 && context.chosen.is_none(), |el| {
                     el.cursor_pointer().on_click(move |_, _, cx| {
                         let _ = view.update(cx, |this, cx| {
-                            this.jump_to_answered(from, target, String::new(), cx)
+                            this.jump_to_answered(from, target, None, cx)
                         });
                     })
                 }),
@@ -227,11 +279,10 @@ pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut
     // msgMargin.top or msgMarginTopAttached above it, msgMargin.bottom below
     let margins = (if first { 6. } else { 0. }, 2.);
     let part = more.part.as_ref().filter(|(id, _)| *id == message.id);
-    let part = part.and_then(|(_, quote)| crate::messages::history::quoted_part(&message.text, quote));
-    let flash = mark(message.id, part.is_some(), margins, context, window);
-    // The part shows once the mark begins to draw itself together on it.
-    let quoted = part.filter(|_| flash.as_ref().is_some_and(|(_, folded)| *folded > 0.));
-    let flash = flash.map(|(band, _)| band);
+    let part = part.and_then(|(_, quote)| quoted_part(&message.text, quote));
+    let (flash, along) = mark(message.id, part.is_some(), margins, context, window).unzip();
+    let (solid, folded) = along.unwrap_or_default();
+    let fold = part.map(|part| Fold { part, places: more.places.clone(), solid, folded });
     let width_of = |text: &str, weight| measure(text, 4000., weight, window).0;
     let wide = interact::keyboard_width(message, &width_of).min(room.clamp(182., BUBBLE_MAX));
     let alone = emoji::isolated(&message.text);
@@ -270,7 +321,7 @@ pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut
             let body = veiled(body, SMALL);
             (unwrapped(message, body, body_width, sent, room, context, window), body_width, false)
         }
-        _ => bubble(message, album, first, last, sent, room, wide, quoted, context, window),
+        _ => bubble(message, album, first, last, sent, room, wide, fold, context, window),
     };
     let accent = c("windowActiveTextFg");
     let bodies = more.bodies.clone();
@@ -376,7 +427,7 @@ pub fn bubble(
     sent: Option<Tick>,
     room: f32,
     wide: f32,
-    quoted: Option<Range<usize>>,
+    fold: Option<Fold>,
     context: &RowContext,
     window: &Window,
 ) -> (Div, f32, bool) {
@@ -662,6 +713,8 @@ pub fn bubble(
         bar: accent,
         selection: c("msgInBgSelected"),
     };
+    // Message::draw: a quarter of the colour of links, over the text.
+    let link = look.link;
     let framed = |above: bool| {
         let page = message.page.as_ref().filter(|page| page.above == above)?;
         Some(crate::messages::previews::view(message, page, accent, text_width, context))
@@ -681,10 +734,8 @@ pub fn bubble(
                     .marked
                     .as_ref()
                     .map(|query| crate::search::finder::marks(&message.text, query))
-                    .unwrap_or_default()
-                    .into_iter()
-                    .chain(quoted)
-                    .collect(),
+                    .unwrap_or_default(),
+                fold.as_ref().map(|fold| (fold.part.clone(), fold.places.clone())),
                 &long,
                 look,
                 scale,
@@ -764,7 +815,17 @@ pub fn bubble(
             false => bubble.child(tail.left(px(-TAIL))).child(under.left(px(-TAIL))),
         };
     }
-    (bubble, width, true)
+    let fold = fold.filter(|fold| fold.folded > 0.).map(|fold| {
+        let color = Hsla { a: 0.25 * fold.folded * fold.solid, ..link };
+        let paint = move |bubble, _, window: &mut Window, _: &mut App| {
+            let lines = fold.places.borrow();
+            for piece in drawn_together(&lines, bubble, fold.folded, window.scale_factor()) {
+                window.paint_quad(gpui::fill(piece, color));
+            }
+        };
+        canvas(|_, _, _| (), paint).absolute().inset_0()
+    });
+    (bubble.children(fold), width, true)
 }
 
 /// The width of the picture of a tail
@@ -789,6 +850,23 @@ fn shade(out: bool, chosen: bool) -> Hsla {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mark_draws_itself_together_on_its_lines() {
+        let at = |left: f32, top: f32, right: f32, bottom: f32| {
+            Bounds::from_corners(point(px(left), px(top)), point(px(right), px(bottom)))
+        };
+        let bubble = at(0., 0., 200., 100.);
+        let lines = [at(100., 20., 180., 38.), at(10., 38., 60., 56.)];
+        // At the end there are the lines alone, and at the beginning the
+        // bubble, once.
+        assert_eq!(drawn_together(&lines, bubble, 1., 1.), lines);
+        assert_eq!(drawn_together(&lines, bubble, 0., 1.), [bubble]);
+        // On the way the lines cross, and nothing is covered twice.
+        let half = drawn_together(&lines, bubble, 0.5, 1.);
+        assert_eq!(half, [at(50., 10., 190., 19.), at(5., 19., 190., 69.), at(5., 69., 130., 78.)]);
+        assert!(drawn_together(&[], bubble, 0.5, 1.).is_empty());
+    }
 
     #[test]
     fn time_shares_the_last_line_when_it_fits() {

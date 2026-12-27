@@ -1555,6 +1555,7 @@ impl Rustgram {
                 &entities,
                 pictures.collect(),
                 Vec::new(),
+                None,
                 &room.long,
                 look,
                 scale,

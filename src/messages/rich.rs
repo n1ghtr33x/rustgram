@@ -4,7 +4,7 @@
 
 use crate::{
     kit::emoji::{self, Prepared},
-    messages::code,
+    messages::{code, history::Places},
     kit::icons::icon,
     ui::{FONT, Rustgram},
 };
@@ -132,6 +132,22 @@ impl Selecting {
 
     pub fn clear(&mut self) {
         (self.anchor, self.head, self.pressed) = (0, 0, false);
+    }
+
+    /// Whether the left button is held on a text that it selects.
+    pub fn is_held(&self) -> bool {
+        self.pressed && self.moved
+    }
+
+    /// Selects as far as `caret`. Returns whether that is something new.
+    fn reach(&mut self, caret: usize) -> bool {
+        let ends = extend(&self.word, caret);
+        if (self.anchor, self.head) == ends {
+            return false;
+        }
+        (self.anchor, self.head) = ends;
+        self.moved = true;
+        true
     }
 
     /// The selected part of a message.
@@ -487,6 +503,12 @@ fn find(laid: &[Laid], mouse: Point<Pixels>) -> (usize, Option<usize>) {
     block.map_or((0, None), |block| block.at(mouse))
 }
 
+/// HistoryWidget::clampMousePosition: a pointer that has left what is seen of
+/// the chat selects as far as its edge.
+fn within(mouse: Point<Pixels>, view: Bounds<Pixels>) -> Point<Pixels> {
+    point(mouse.x, mouse.y.min(view.bottom() - px(1.)).max(view.top()))
+}
+
 /// The word around an offset.
 fn word(text: &str, at: usize) -> Range<usize> {
     let part = |ch: char| ch.is_alphanumeric() || ch == '_';
@@ -534,6 +556,8 @@ pub fn draw(
     // Custom emoji and what is drawn in their place
     pictures: Vec<(Range<usize>, Arc<RenderImage>)>,
     marks: Vec<Range<usize>>,
+    // The part that an answer quotes; where its lines lie is written down
+    quoted: Option<(Range<usize>, Places)>,
     // The quotes that can be folded, as measured
     long: &[usize],
     look: Look,
@@ -637,7 +661,21 @@ pub fn draw(
         )
     };
     let front = canvas(
-        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        {
+            let (laid, selected) = (laid.clone(), selected.clone());
+            move |bounds, window: &mut Window, _| {
+                if let Some((part, places)) = &quoted {
+                    *places.borrow_mut() = laid.iter().flat_map(|laid| laid.cover(part)).collect();
+                }
+                // While its text is being selected the chat may be scrolled.
+                let mut state = selected.borrow_mut();
+                if state.pressed && state.moved && state.key == key {
+                    let (caret, _) = find(&laid, within(window.mouse_position(), window.content_mask().bounds));
+                    state.reach(caret);
+                }
+                window.insert_hitbox(bounds, HitboxBehavior::Normal)
+            }
+        },
         {
             let (selected, view) = (selected.clone(), view.clone());
             let text: Rc<str> = text.into();
@@ -722,6 +760,7 @@ pub fn draw(
                 window.on_mouse_event({
                     let (hitbox, laid, entities) = (hitbox.clone(), laid.clone(), entities.clone());
                     let selected = selected.clone();
+                    let view = window.content_mask().bounds;
                     move |event: &MouseMoveEvent, phase, window: &mut Window, _: &mut App| {
                         if phase != DispatchPhase::Bubble {
                             return;
@@ -732,11 +771,8 @@ pub fn draw(
                                 state.pressed = false;
                                 return;
                             }
-                            let (caret, _) = find(&laid, event.position);
-                            let (anchor, head) = extend(&state.word, caret);
-                            if (state.anchor, state.head) != (anchor, head) {
-                                (state.anchor, state.head) = (anchor, head);
-                                state.moved = true;
+                            let (caret, _) = find(&laid, within(event.position, view));
+                            if state.reach(caret) {
                                 window.refresh();
                             }
                         } else {

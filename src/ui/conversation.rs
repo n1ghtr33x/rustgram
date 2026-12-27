@@ -159,7 +159,12 @@ impl Rustgram {
         if moving {
             window.request_animation_frame();
         }
-        let more = Rc::new(RowMore { part: shown.part.clone(), choosing, bodies: shown.bodies.clone() });
+        let more = Rc::new(RowMore {
+            part: shown.part.clone(),
+            places: shown.places.clone(),
+            choosing,
+            bodies: shown.bodies.clone(),
+        });
         let row_cx = Rc::new(RowContext {
             chat: id,
             covered: self.viewer.is_some() || self.story.is_some(),
@@ -192,12 +197,31 @@ impl Rustgram {
         let guide = {
             let (view, rows, row_cx, more) = (cx.weak_entity(), rows.clone(), row_cx.clone(), more.clone());
             let prepare = move |bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, cx: &mut App| {
+                let across = gpui::AvailableSpace::Definite(bounds.size.width);
+                let room = gpui::size(across, gpui::AvailableSpace::MinContent);
+                let quoted = view.read_with(cx, |this, _| this.flight_to_part()).ok().flatten();
+                let part = quoted.and_then(|ix| {
+                    let mut row = history_row(ix, &rows, &row_cx, &more, width, window);
+                    if row.layout_as_root(room, window, cx).height <= bounds.size.height {
+                        return None;
+                    }
+                    more.places.borrow_mut().clear();
+                    // Only to learn where the lines of the part are: what
+                    // else the row does there is taken back.
+                    let _ = window.transact(|window| {
+                        row.prepaint_at(bounds.origin, window, cx);
+                        Err::<(), ()>(())
+                    });
+                    let places = more.places.borrow();
+                    let line = gpui::px(crate::messages::rich::line_height());
+                    // FindHighlightYRange: with a line to spare on both sides
+                    let (begin, end) = (places.first()?.top() - line, places.last()?.bottom() + line);
+                    Some(((begin - bounds.top()).as_f32(), (end - bounds.top()).as_f32()))
+                });
                 let _ = view.update(cx, |this, cx| {
                     this.bar.shown.spots.borrow_mut().clear();
                     this.bar.shown.bodies.borrow_mut().clear();
-                    let across = gpui::AvailableSpace::Definite(bounds.size.width);
-                    let room = gpui::size(across, gpui::AvailableSpace::MinContent);
-                    let moved = this.flight_step(bounds.size.height.as_f32(), &mut |ix| {
+                    let moved = this.flight_step(bounds.size.height.as_f32(), part, &mut |ix| {
                         let mut row = history_row(ix, &rows, &row_cx, &more, width, window);
                         row.layout_as_root(room, window, cx).height.as_f32()
                     });

@@ -18,6 +18,9 @@ pub struct Reply {
     pub text: String,
     /// Custom emoji in `text`
     pub custom: Vec<Mark>,
+    /// Where `text` begins in the original, in UTF-16 units, when the user
+    /// has chosen it as a quote
+    pub quote: Option<i32>,
     /// False while the original message still has to be requested.
     pub loaded: bool,
 }
@@ -431,6 +434,7 @@ impl Message {
             author: self.sender.clone(),
             text: self.preview(),
             custom: self.marks(),
+            quote: None,
             loaded: true,
         }
     }
