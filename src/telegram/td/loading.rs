@@ -252,6 +252,7 @@ impl Rustgram {
             // As TDLib has it: what only tells of an event is neither
             // edited, pinned, passed on nor copied.
             let told = message.service.is_some();
+            let kept = self.is_kept(message.id);
             let edit = (message.out && !fixed && !told)
                 .then(|| Written::new(message.text.clone(), &message.entities));
             let own = self.can_write();
@@ -268,9 +269,9 @@ impl Rustgram {
                 for_self: own,
                 for_all: own,
                 may_pin: own && !secret && !told,
-                may_forward: !secret && !told,
-                may_copy: !told,
-                may_save: !secret && !told,
+                may_forward: !secret && !told && !kept,
+                may_copy: !told && !kept,
+                may_save: !secret && !told && !kept,
                 may_link: !secret,
                 may_embed: message.views > 0,
                 may_report: !message.out && message.service.is_none(),

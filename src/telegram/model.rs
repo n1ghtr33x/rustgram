@@ -334,6 +334,8 @@ pub struct Message {
     pub album: i64,
     /// The picture disappears after it was looked at, so it is only shown on request.
     pub vanishes: bool,
+    /// Its text may not be copied: `noforwards` of the message or its chat
+    pub kept: bool,
     /// Said in the middle of the chat, without a bubble. The number is that of
     /// the message it is about, or zero.
     pub service: Option<i64>,
@@ -1224,6 +1226,7 @@ pub fn demo() -> Vec<Chat> {
         msg(false, 120, "Погодный бот", "Сейчас −3°, лёгкий снег ❄️", 48),
     ];
     demo_bot(&mut bot);
+    bot.messages[1].kept = true;
 
     let mut forum = Chat::new(77, ChatKind::Group, "Rust на кухне");
     forum.status = "1 204 участника".into();
@@ -1247,6 +1250,7 @@ pub fn demo() -> Vec<Chat> {
     let mut own = Chat::new(104, ChatKind::Channel, "Мой блог");
     own.status = "37 подписчиков".into();
     (own.manages, own.power) = (true, crate::groups::manage::Power::ALL);
+    own.protected = true;
     own.messages = vec![msg(false, 104, "Мой блог", "Первая запись в блоге ✍️", 9500)];
 
     group.requests = 3;

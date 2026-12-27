@@ -226,6 +226,10 @@ impl Rustgram {
                         row.layout_as_root(room, window, cx).height.as_f32()
                     });
                     if moved {
+                        if this.bar.shown.flight.get().is_none() {
+                            // What has come into view at the end of the way
+                            this.read_soon(cx);
+                        }
                         this.dates_scrolled(cx);
                         window.request_animation_frame();
                     } else {

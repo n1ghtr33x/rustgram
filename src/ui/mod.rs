@@ -209,7 +209,7 @@ pub struct Menu {
     pub up_to: bool,
     /// While messages are chosen: whether this is one of them
     pub choosing: Option<bool>,
-    /// Whether the chat does not let its messages be copied
+    /// Whether the message, or one of those chosen, may not be copied
     pub kept: bool,
     /// The file of a sticker and whether it is a favourite
     pub favorite: Option<(i32, bool)>,

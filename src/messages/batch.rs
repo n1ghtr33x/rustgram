@@ -108,6 +108,15 @@ fn ids_of(row: &Row) -> Vec<i64> {
     }
 }
 
+/// The messages among the rows that can be chosen. Those that are `gone` are
+/// only fading away, and the first rows of a `thread` may be from outside it.
+fn known(rows: &[Row], gone: &[i64], thread: Option<i64>) -> Vec<i64> {
+    let inside = |row: &&Row| {
+        matches!(row, Row::Message { message, .. } if thread.is_none_or(|thread| message.thread == thread))
+    };
+    rows.iter().filter(inside).flat_map(ids_of).filter(|id| !gone.contains(id)).collect()
+}
+
 /// What "Select up to this message" adds: everything from the nearest chosen
 /// message to `item`. Nothing when it is not offered: none is chosen, `item`
 /// is chosen itself, the nearest one is not among the rows, or there would be
@@ -174,6 +183,11 @@ fn transcript(messages: &[Message]) -> String {
     parts.join("\n\n")
 }
 
+/// Whether any of these messages may not be copied.
+fn kept<'a>(protected: bool, mut messages: impl Iterator<Item = &'a Message>) -> bool {
+    protected || messages.any(|message| message.kept)
+}
+
 /// HistoryItem::canBeSelected: not what only tells of an event, and not what
 /// Telegram does not have yet.
 pub fn may_choose(message: &Message) -> bool {
@@ -192,7 +206,7 @@ impl Chosen {
     /// Adds or removes a message; with Shift, adds everything on the way to it.
     fn press(&mut self, id: i64, shift: bool, known: &[i64]) {
         let range = self.last.min(id)..=self.last.max(id);
-        if shift && self.ids.contains(&self.last) {
+        if shift && self.ids.contains(&self.last) && known.contains(&self.last) {
             self.ids.extend(known.iter().filter(|id| range.contains(id)));
         } else if !self.ids.remove(&id) {
             self.ids.insert(id);
@@ -214,20 +228,47 @@ impl Rustgram {
         if let Some(chat) = self.chat_mut(id) {
             chat.protected = protected;
         }
+        if !protected {
+            self.ask_kept(id, cx);
+        }
         if self.selected == Some(id) && !self.may_select() {
             self.chosen_cancel(cx);
             self.chosen = Default::default();
         }
     }
 
+    /// Telegram says of a message in a protected chat that it is protected
+    /// too. Once the chat is not, it has to be asked which of them still are.
+    fn ask_kept(&mut self, chat: i64, cx: &mut Context<Self>) {
+        let Some(client) = self.td.as_ref().map(|td| td.client) else { return };
+        let messages = self.chat(chat).into_iter().flat_map(|chat| &chat.messages);
+        let ids: Vec<i64> = messages.filter(|message| message.kept).map(|message| message.id).collect();
+        cx.spawn(async move |this, cx| {
+            for ids in ids.chunks(MOST) {
+                let found = functions::get_messages(chat, ids.to_vec(), client).await;
+                let Ok(tdlib_rs::enums::Messages::Messages(found)) = found else { continue };
+                let _ = this.update(cx, |this, cx| {
+                    let Some(chat) = this.chat_mut(chat) else { return };
+                    for found in found.messages.iter().flatten() {
+                        if let Some(message) = chat.messages.iter_mut().find(|message| message.id == found.id) {
+                            message.kept = crate::telegram::td::is_kept(found);
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     /// Whether the messages from the nearest chosen one to this are offered.
     pub fn may_choose_up_to(&self, id: i64) -> bool {
-        self.may_select() && up_to(&self.rows, &self.chosen.ids, id).is_some()
+        self.chosen_way(id).is_some()
     }
 
     pub fn choose_up_to(&mut self, id: i64, cx: &mut Context<Self>) {
         // The menu may have been open for long.
-        if let Some(taken) = up_to(&self.rows, &self.chosen.ids, id).filter(|_| self.may_select()) {
+        if let Some(taken) = self.chosen_way(id) {
             self.chosen.ids.extend(taken);
             self.chosen.last = id;
             self.selecting.borrow_mut().clear();
@@ -236,16 +277,21 @@ impl Rustgram {
     }
 
     /// The messages of the open chat that can be chosen, in its order.
+    /// Other parts of it may be known from before a jump: those are not
+    /// among the rows, and nobody chooses what they do not see.
     fn chosen_known(&self) -> Vec<i64> {
-        let chat = self.selected.filter(|_| self.may_select()).and_then(|id| self.chat(id));
-        let Some(chat) = chat else { return Vec::new() };
-        let thread = self.thread.as_ref().map(|thread| thread.root);
-        chat.messages
-            .iter()
-            .filter(|message| thread.is_none_or(|thread| message.thread == thread))
-            .filter(|message| may_choose(message))
-            .map(|message| message.id)
-            .collect()
+        if !self.may_select() {
+            return Vec::new();
+        }
+        let gone: Vec<i64> = self.leaving.iter().map(|(message, _)| message.id).collect();
+        known(&self.rows, &gone, self.thread.as_ref().map(|thread| thread.root))
+    }
+
+    /// What "Select up to this message" adds, if it is offered.
+    fn chosen_way(&self, id: i64) -> Option<Vec<i64>> {
+        let known = self.chosen_known();
+        let way = up_to(&self.rows, &self.chosen.ids, id).filter(|_| known.contains(&id))?;
+        Some(way.into_iter().filter(|id| known.contains(id)).collect())
     }
 
     pub fn choose_message(&mut self, id: i64, shift: bool, cx: &mut Context<Self>) {
@@ -263,7 +309,8 @@ impl Rustgram {
         // Pictures shown as one are chosen as one.
         let whole = |id: i64| crate::media::album::members(&chat.messages, id).into_iter().map(|m| m.id);
         if chosen.ids.contains(&id) {
-            chosen.ids = chosen.ids.iter().flat_map(|id| whole(*id)).collect();
+            let new: Vec<i64> = chosen.ids.difference(&self.chosen.ids).copied().collect();
+            chosen.ids.extend(new.into_iter().flat_map(whole).filter(|id| known.contains(id)));
         } else {
             whole(id).for_each(|part| {
                 chosen.ids.remove(&part);
@@ -312,7 +359,6 @@ impl Rustgram {
 
     /// The left button went down over the rows of the chat.
     fn chosen_press(&mut self, at: Point<Pixels>) {
-        self.chosen.dragged = false;
         let touched = self.chosen_touched(at).filter(|_| self.may_select());
         self.chosen.press = touched.and_then(|((row, bubble, y), inside)| match self.rows.get(row) {
             Some(Row::Message { message, .. }) => Some((message.id, bubble.1 - bubble.0, y - bubble.0, inside)),
@@ -442,6 +488,10 @@ impl Rustgram {
                 window.on_mouse_event({
                     let view = view.clone();
                     move |event: &MouseDownEvent, phase, window, cx| {
+                        if phase.capture() {
+                            // Another click has begun, wherever it is.
+                            let _ = view.update(cx, |this, _| this.chosen.dragged = false);
+                        }
                         // What covers the window keeps its clicks to itself.
                         let here = event.button == MouseButton::Left && hitbox.is_hovered(window) && !covered;
                         if phase.capture() && here {
@@ -480,10 +530,31 @@ impl Rustgram {
         }
     }
 
-    /// HistoryInner::hasCopyRestriction: those who may delete the messages
-    /// of a protected chat choose them, but do not copy them.
-    pub fn may_copy_words(&self) -> bool {
-        self.selected.and_then(|id| self.chat(id)).is_none_or(|chat| !chat.protected)
+    /// HistoryInner::hasCopyRestriction: whether the message or its whole
+    /// chat is protected.
+    pub fn is_kept(&self, id: i64) -> bool {
+        let chat = self.selected.and_then(|id| self.chat(id));
+        chat.is_some_and(|chat| kept(chat.protected, chat.messages.iter().filter(|message| message.id == id)))
+    }
+
+    /// Whether the chosen messages may be copied and passed on: one that is
+    /// protected is enough for none, as in hasCopyRestrictionForSelected and
+    /// in SelectedState::canForwardCount.
+    pub fn may_share_chosen(&self) -> bool {
+        let chat = self.selected.and_then(|id| self.chat(id));
+        let chosen = |message: &&Message| self.chosen.ids.contains(&message.id);
+        chat.is_none_or(|chat| !kept(chat.protected, chat.messages.iter().filter(chosen)))
+    }
+
+    /// HistoryInner::showCopyRestriction
+    pub fn tell_kept(&mut self, cx: &mut Context<Self>) {
+        let kind = self.selected.and_then(|id| self.chat(id)).map(|chat| chat.kind);
+        let words = match kind {
+            Some(model::ChatKind::Channel) => t("lng_error_nocopy_channel"),
+            Some(model::ChatKind::Group) => t("lng_error_nocopy_group"),
+            _ => t("lng_error_nocopy_user"),
+        };
+        self.notify_user(words.into(), cx);
     }
 
     /// Those of the chosen messages that still exist.
@@ -564,6 +635,9 @@ impl Rustgram {
     }
 
     pub fn copy_chosen(&mut self, cx: &mut Context<Self>) {
+        if !self.may_share_chosen() {
+            return self.tell_kept(cx);
+        }
         let text = transcript(&self.chosen_messages());
         self.chosen = Chosen::default();
         self.copy_text(text, cx);
@@ -600,6 +674,12 @@ impl Rustgram {
                 .child(label)
                 .child(count.to_string())
         };
+        // While the bar leaves nothing is chosen, and it keeps what it had.
+        let share = match self.chosen.ids.is_empty() {
+            true => self.bar.shown.shares.get(),
+            false => self.may_share_chosen(),
+        };
+        self.bar.shown.shares.set(share);
         let small = |id: &'static str, name: &'static str| {
             div()
                 .id(id)
@@ -620,13 +700,14 @@ impl Rustgram {
                 .items_center()
                 .gap(px(8.))
                 .px(px(10.))
-                .child(button("forward-chosen", "ПЕРЕСЛАТЬ").on_click(
-                    cx.listener(|this, _, window, cx| this.forward_chosen(window, cx)),
-                ))
+                .children(share.then(|| {
+                    button("forward-chosen", "ПЕРЕСЛАТЬ")
+                        .on_click(cx.listener(|this, _, window, cx| this.forward_chosen(window, cx)))
+                }))
                 .child(button("delete-chosen", "УДАЛИТЬ").on_click(
                     cx.listener(|this, _, window, cx| this.delete_chosen(window, cx)),
                 ))
-                .children(self.may_copy_words().then(|| {
+                .children(share.then(|| {
                     small("copy-chosen", "menu_copy")
                         .on_click(cx.listener(|this, _, _, cx| this.copy_chosen(cx)))
                 }))
@@ -641,7 +722,7 @@ impl Rustgram {
 
 /// The menu of a message that is chosen is about all of them:
 /// HistoryInner::showContextMenu while isUponSelected is 2.
-pub fn chosen_menu(may_copy: bool, scale: f32, cx: &mut Context<Rustgram>) -> Vec<Stateful<gpui::Div>> {
+pub fn chosen_menu(share: bool, scale: f32, cx: &mut Context<Rustgram>) -> Vec<Stateful<gpui::Div>> {
     type Act = fn(&mut Rustgram, &mut Window, &mut Context<Rustgram>);
     let entry = |id: &'static str, name: &'static str, words: &'static str, act: Act, cx: &mut Context<Rustgram>| {
         menu_item(id, name, words, scale).on_click(cx.listener(move |this, _, window, cx| {
@@ -659,7 +740,8 @@ pub fn chosen_menu(may_copy: bool, scale: f32, cx: &mut Context<Rustgram>) -> Ve
     let words = t("lng_context_clear_selection");
     let clear = entry("choose-none", "menu_select", words, |this, _, _| this.chosen = Chosen::default(), cx);
     let delete = delete.text_color(c("attentionButtonFg"));
-    may_copy.then_some(copy).into_iter().chain([forward, delete, clear]).collect()
+    let shared = share.then_some([copy, forward]).into_iter().flatten();
+    shared.chain([delete, clear]).collect()
 }
 
 /// Lies over a message while the user chooses, so that a click anywhere counts.
@@ -802,6 +884,29 @@ mod tests {
         // Only what cannot be chosen is under it.
         assert_eq!(swept(&rows, 2..=2, true, &none), None);
         assert_eq!(swept(&rows, 0..=0, true, &none), None);
+    }
+
+    #[test]
+    fn only_what_is_shown_is_chosen() {
+        let rows = [told(9), row(10), album(&[11, 12]), Row::Unread, row(20)];
+        // 13 to 19 may be known, but the rows do not have them.
+        assert_eq!(known(&rows, &[], None), [10, 11, 12, 20]);
+        assert_eq!(known(&rows, &[10, 12], None), [11, 20]);
+        // The post over its comments is not one of them.
+        assert_eq!(known(&rows, &[], Some(7)), [0i64; 0]);
+        // Shift does not begin at a message that is not among the rows.
+        let mut chosen = Chosen { ids: [5].into(), last: 5, ..Default::default() };
+        chosen.press(20, true, &known(&rows, &[], None));
+        assert_eq!(chosen.ids, [5, 20].into());
+    }
+
+    #[test]
+    fn one_protected_message_is_enough() {
+        let usual = Message::default();
+        let secret = Message { kept: true, ..Message::default() };
+        assert!(!kept(false, [&usual, &usual].into_iter()));
+        assert!(kept(false, [&usual, &secret].into_iter()));
+        assert!(kept(true, [&usual].into_iter()));
     }
 
     #[test]

@@ -17,6 +17,8 @@ const TRIES: usize = 60;
 pub struct Speech {
     key: (i64, i64),
     pub result: Option<Result<String, String>>,
+    /// The message is protected, so what it says is not copied
+    pub kept: bool,
 }
 
 fn heard(content: &MessageContent) -> Option<Result<String, String>> {
@@ -49,9 +51,9 @@ impl Rustgram {
         let key = (chat, message);
         let Some(client) = self.client() else {
             let result = Some(Ok("Здесь будут слова из сообщения.".into()));
-            return self.ask(Dialog::Speech(Speech { key, result }), window, cx);
+            return self.ask(Dialog::Speech(Speech { key, result, kept: self.is_kept(message) }), window, cx);
         };
-        self.ask(Dialog::Speech(Speech { key, result: None }), window, cx);
+        self.ask(Dialog::Speech(Speech { key, result: None, kept: self.is_kept(message) }), window, cx);
         cx.spawn(async move |this, cx| {
             let look = async || match functions::get_message(chat, message, client).await {
                 Ok(enums::Message::Message(found)) => heard(&found.content),

@@ -46,12 +46,14 @@ pub struct Shown {
     pub spots: Spots,
     pub dates: crate::messages::floating::Dates,
     /// The scroll to a message that is on its way
-    flight: Cell<Option<Flight>>,
+    pub flight: Cell<Option<Flight>>,
     /// What an answer quotes of the message that the chat is going to
     quote: Option<(i64, Quote)>,
     /// What is quoted of the message that is marked, and where it is drawn
     pub part: Option<(i64, Quote)>,
     pub places: Places,
+    /// Whether the bar over the chosen messages last let them be passed on
+    pub shares: Cell<bool>,
     /// The drag at the edge of the chat that scrolls it
     pub pull: Option<crate::messages::batch::Pull>,
     /// Whether the message that the chat is going to is newer than what is seen
@@ -69,7 +71,7 @@ pub struct Shown {
 
 /// A scroll to a message: HistoryWidget::animatedScrollToY.
 #[derive(Clone, Copy)]
-struct Flight {
+pub struct Flight {
     to: i64,
     /// How far the message was from where it comes to rest when the way
     /// began, in pixels down the window. The first frame finds it out.
@@ -940,6 +942,8 @@ pub fn round_button(id: &'static str, name: &'static str, scale: f32) -> gpui::S
         .flex()
         .items_center()
         .justify_center()
+        // The message under it is not clicked too.
+        .block_mouse_except_scroll()
         .cursor_pointer()
         .shadow(crate::kit::shadow::button())
         .bg(c("historyToDownBg"))

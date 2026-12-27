@@ -28,8 +28,11 @@ impl Rustgram {
         menu.link = self.selecting.borrow().link(key);
         menu.may_choose = self.may_select() && crate::messages::batch::may_choose(&menu.message);
         menu.up_to = menu.may_choose && self.may_choose_up_to(menu.message.id);
-        menu.kept = !self.may_copy_words();
         menu.choosing = (!self.chosen.ids.is_empty()).then(|| self.chosen.ids.contains(&key.1));
+        menu.kept = match menu.choosing {
+            Some(true) => !self.may_share_chosen(),
+            _ => self.is_kept(key.1),
+        };
         if menu.choosing == Some(false) {
             // HistoryInner::showContextMenu while isUponSelected is -2: an
             // answer, the text and the choosing are left.

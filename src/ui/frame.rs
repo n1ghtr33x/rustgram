@@ -8,7 +8,6 @@ use crate::{
     media::attach::Source,
     kit::icons::icon,
     kit::input::{Copy, Paste},
-    kit::lang::t,
     app::layout::is_single,
     telegram::model::{ALL, ARCHIVE, ChatKind},
     people::profile::{NARROW, WIDE},
@@ -305,21 +304,14 @@ impl Render for Rustgram {
             .on_action(cx.listener(|this, _: &Copy, _, cx| {
                 if this.viewer.is_some() {
                     this.copy_shot(cx);
-                } else if !this.may_copy_words() {
-                    // showCopyRestrictionForSelected
-                    let kind = this.selected.and_then(|id| this.chat(id)).map(|chat| chat.kind);
-                    let words = match kind {
-                        Some(ChatKind::Channel) => t("lng_error_nocopy_channel"),
-                        Some(ChatKind::Group) => t("lng_error_nocopy_group"),
-                        _ => t("lng_error_nocopy_user"),
-                    };
-                    if !this.chosen.ids.is_empty() || this.selected_text().is_some() {
-                        this.notify_user(words.into(), cx);
-                    }
                 } else if !this.chosen.ids.is_empty() {
                     // copySelectedText: the chosen messages are copied whole.
                     this.copy_chosen(cx);
                 } else if let Some(text) = this.selected_text() {
+                    let (_, message) = this.selecting.borrow().key();
+                    if this.is_kept(message) {
+                        return this.tell_kept(cx);
+                    }
                     crate::app::hidden::copy(cx, ClipboardItem::new_string(text));
                 }
             }))
