@@ -63,6 +63,21 @@ impl Rustgram {
         .detach();
     }
 
+    /// Records without the button being held, a voice message or a round
+    /// one: startRecordingAndLock. The button stays what it was made here.
+    pub fn record_and_lock(&mut self, circle: bool, cx: &mut Context<Self>) {
+        if self.recordings.current.is_some() || !self.can_write() {
+            return;
+        }
+        // A press that still waits to become a hold is no hold any more.
+        (self.recordings.held, self.recordings.circle) = (None, circle);
+        self.recordings.number += 1;
+        self.begin_recording(cx);
+        if let Some(current) = &mut self.recordings.current {
+            current.locked = true;
+        }
+    }
+
     fn begin_recording(&mut self, cx: &mut Context<Self>) {
         let Some(chat) = self.selected else { return };
         self.stop_playing(cx);

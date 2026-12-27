@@ -31,7 +31,6 @@ impl Rustgram {
         self.restore_draft(cx);
         self.menu = None;
         self.chat_menu = None;
-        self.field_menu = None;
         self.panel.open = false;
         self.photos.clear();
         (self.as_files, self.veil) = (false, false);

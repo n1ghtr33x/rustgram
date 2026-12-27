@@ -6,40 +6,40 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Открыть фото из чата во весь экран | media/view/media_view_overlay_widget.cpp:4809, :4953 | media/viewer.rs:113, ui/pictures.rs:202 | есть | – | – | повседневное |
-| Листание соседних фото и видео чата (стрелки на экране, клавиши ←/→), счётчик «N из M» | media/view/media_view_overlay_widget.cpp:4208, :7914, :7939 | media/viewer.rs:124, :201, :221, :318, :428 | частично | листаются только уже загруженные сообщения чата, общий список медиа с сервера не подгружается; M в счётчике считает только их | M | повседневное |
-| Колесо мыши листает, Ctrl+колесо меняет масштаб | media/view/media_view_overlay_widget.cpp:7985 | media/viewer.rs:385 | частично | колесо без Ctrl приближает, листания колесом нет | S | вид |
-| Масштаб: Ctrl «+»/«−», к точке под курсором | media/view/media_view_overlay_widget.cpp:3098, :3115, :7947 | media/viewer.rs:385, :225 | частично | нет клавиш Ctrl «+»/«−»; нельзя уменьшить меньше исходного вида; шаги не как в эталоне | S | вид |
-| Перетаскивание увеличенной картинки | media/view/media_view_overlay_widget.cpp:8568 | media/viewer.rs:82, :356 | есть | – | – | вид |
-| Поворот на 90° (кнопка) | media/view/media_view_overlay_widget.cpp:5848, :1803 | – | нет | кнопка и поворот картинки и видео | S | вид |
-| Отражение по горизонтали и вертикали (клавиши H, V) | media/view/media_view_overlay_widget.cpp:7919, :7929 | – | нет | оба отражения | S | редкое |
-| Сохранить в папку загрузок (кнопка) | media/view/media_view_overlay_widget.cpp:3683, :1006 | media/viewer.rs:253, :465 | частично | папка всегда `%USERPROFILE%\Downloads`, настройки пути нет; уведомление без ссылки «показать в папке» | S | повседневное |
-| «Сохранить как…» (Ctrl+S, меню просмотра) | media/view/media_view_overlay_widget.cpp:3496 | ui/message_menu.rs:160, media/save.rs:63 | частично | есть только в меню сообщения в чате, в самом просмотре нет | S | повседневное |
-| Копировать фото (Ctrl+C) | media/view/media_view_overlay_widget.cpp:7900, :4003 | ui/frame.rs:323, media/viewer.rs:241 | есть | – | – | повседневное |
-| Копировать кадр видео | media/view/media_view_overlay_widget.cpp:2420 | – | нет | копирование текущего кадра | S | редкое |
-| Контекстное меню просмотра (правая кнопка, кнопка «⋮») | media/view/media_view_overlay_widget.cpp:2249 | – | нет | само меню; в просмотре есть только «закрыть», «сохранить», стрелки | M | повседневное |
-| «Показать в чате» из просмотра | media/view/media_view_overlay_widget.cpp:3474, :2324 | – | нет | переход к сообщению | S | повседневное |
-| Переслать из просмотра | media/view/media_view_overlay_widget.cpp:3815 | – | нет | пункт и вызов выбора чата | S | повседневное |
-| Удалить из просмотра | media/view/media_view_overlay_widget.cpp:3834 | – | нет | пункт с подтверждением | S | повседневное |
-| «Показать все фото/файлы» (переход в общие медиа) | media/view/media_view_overlay_widget.cpp:3896 | – | нет | пункт меню | S | редкое |
-| «Показать в папке» из просмотра | media/view/media_view_overlay_widget.cpp:3803 | – | нет | пункт меню | S | редкое |
-| Поделиться видео с отметкой времени | media/view/media_view_overlay_widget.cpp:3670 | – | нет | пункт «Поделиться с {время}» | S | редкое |
-| Стикеры, прикреплённые к фото | media/view/media_view_overlay_widget.cpp:4027 | – | нет | пункт и окно наборов | S | редкое |
+| Открыть фото из чата во весь экран | media/view/media_view_overlay_widget.cpp:4809, :4953 | media/viewer.rs:116, ui/pictures.rs:202 | есть | – | – | повседневное |
+| Листание соседних фото и видео чата (стрелки на экране, клавиши ←/→), счётчик «N из M» | media/view/media_view_overlay_widget.cpp:4208, :7914, :7939 | media/viewer.rs:720, :1870; media/viewer_list.rs:57, :78, :144 | есть | – | – | повседневное |
+| Колесо мыши листает, Ctrl+колесо меняет масштаб | media/view/media_view_overlay_widget.cpp:7985 | media/viewer.rs:1279 | есть | – | – | вид |
+| Масштаб: Ctrl «+»/«−», к точке под курсором | media/view/media_view_overlay_widget.cpp:3098, :3115, :7947 | media/viewer.rs:821, :1007; app/keys.rs:359-364; media/viewer_place.rs:21, :33, :113 | есть | – | – | вид |
+| Перетаскивание увеличенной картинки | media/view/media_view_overlay_widget.cpp:8568 | media/viewer.rs:85, :359 | есть | – | – | вид |
+| Поворот на 90° (кнопка) | media/view/media_view_overlay_widget.cpp:5848, :1803 | media/viewer.rs:79, :854, :899; media/player.rs:144 | частично | фото и видео поворачиваются, поворот помнится до выхода из программы; GIF не поворачивается, и кнопки у него нет: его показывает то же, что играет его в чате | S | вид |
+| Отражение по горизонтали и вертикали (клавиши H, V) | media/view/media_view_overlay_widget.cpp:7919, :7929 | media/viewer.rs:864, :992 | есть | – | – | редкое |
+| Сохранить в папку загрузок (кнопка) | media/view/media_view_overlay_widget.cpp:3683, :1006 | media/viewer.rs:1158, :1191, :1542; media/save.rs:22 | частично | настройки пути загрузок нет: папку «Загрузки» называет Windows | S | повседневное |
+| «Сохранить как…» (Ctrl+S, меню просмотра) | media/view/media_view_overlay_widget.cpp:3496 | media/viewer_menu.rs:348; app/keys.rs:358; ui/message_menu.rs:160; media/save.rs:87 | есть | – | – | повседневное |
+| Копировать фото (Ctrl+C) | media/view/media_view_overlay_widget.cpp:7900, :4003 | ui/frame.rs:322; media/viewer.rs:1085 | есть | – | – | повседневное |
+| Копировать кадр видео | media/view/media_view_overlay_widget.cpp:2420 | media/viewer.rs:1085; media/player.rs:154, :311; media/viewer_menu.rs:173 | есть | – | – | редкое |
+| Контекстное меню просмотра (правая кнопка, кнопка «⋮») | media/view/media_view_overlay_widget.cpp:2249 | media/viewer_menu.rs:188, :232, :244, :356; media/viewer.rs:1615 | есть | – | – | повседневное |
+| «Показать в чате» из просмотра | media/view/media_view_overlay_widget.cpp:3474, :2324 | media/viewer_menu.rs:292 | есть | – | – | повседневное |
+| Переслать из просмотра | media/view/media_view_overlay_widget.cpp:3815 | media/viewer_menu.rs:327 | есть | – | – | повседневное |
+| Удалить из просмотра | media/view/media_view_overlay_widget.cpp:3834 | media/viewer_menu.rs:334 | есть | – | – | повседневное |
+| «Показать все фото/файлы» (переход в общие медиа) | media/view/media_view_overlay_widget.cpp:3896 | media/viewer_menu.rs:302 | частично | открывается профиль чата, а не сразу его раздел «Фото» или «Файлы»: `open_section` в people/profile.rs:277 не виден из других папок | S | редкое |
+| «Показать в папке» из просмотра | media/view/media_view_overlay_widget.cpp:3803 | media/viewer_menu.rs:320 | есть | – | – | редкое |
+| Поделиться видео с отметкой времени | media/view/media_view_overlay_widget.cpp:3670 | – | нет | пункт «Поделиться с {время}»: пересылке (messages/forward.rs, `Parcel`) нужна отметка времени; в TDLib она есть (inputMessageForwarded.new_video_start_timestamp) | S | редкое |
+| Стикеры, прикреплённые к фото | media/view/media_view_overlay_widget.cpp:4027 | – | нет | пункт и окно наборов; в `Media` (telegram/model.rs:103) нет признака, что у фото есть стикеры | S | редкое |
 | Создать стикер из открытого фото | media/view/media_view_overlay_widget.cpp:2456, boxes/sticker_creator_box.cpp:912 | – | нет | пункт меню и редактор стикера | M | редкое |
-| Подпись под медиа | media/view/media_view_overlay_widget.cpp:4484, :7701 | media/viewer.rs:471 | частично | простой текст без оформления, ссылок и кастомных эмодзи; длинная подпись обрезается, раскрыть нельзя | M | повседневное |
-| Имя отправителя и дата внизу; клик по ним | media/view/media_view_overlay_widget.cpp:1865, :1881, :4466 | media/viewer.rs:449 | частично | не нажимаются (в эталоне дата ведёт к сообщению, имя в профиль) | S | вид |
-| Полоса миниатюр альбома | media/view/media_view_group_thumbs.cpp:40, media/view/media_view_overlay_widget.cpp:4634 | – | нет | полоса с анимацией и переходом по клику | M | вид |
-| Просмотр фото профиля с листанием | media/view/media_view_overlay_widget.cpp:4284 | people/profile.rs:425, telegram/td/people.rs:191 | частично | нет «Сделать основной», удаления, жалобы; берутся первые 50 | S | повседневное |
-| Фото из превью ссылки и Instant View в просмотре | media/view/media_view_overlay_widget.cpp:4343, :4416 | – (messages/previews.rs:224 открывает ссылку) | нет | открытие картинки превью и листание картинок страницы | S | редкое |
-| Картинка, отправленная файлом, открывается в просмотре | media/view/media_view_overlay_widget.cpp:5058 | – (media/viewer.rs:56 берёт только фото и видео) | нет | документы-картинки в списке просмотра | S | повседневное |
-| GIF во весь экран | media/view/media_view_overlay_widget.cpp:5058 | – (media/viewer.rs:56) | нет | GIF в списке просмотра | S | редкое |
-| Исчезающие фото и видео (с таймером) | media/view/media_view_overlay_widget.cpp:1331, :1408 | media/viewer.rs:127, :163, :195, :255 | частично | нет значка с обратным отсчётом | S | редкое |
-| Индикатор загрузки (кольцо) | media/view/media_view_overlay_widget.cpp:6976 | media/viewer.rs:418 | частично | вместо кольца плашка с цифрами; отменить загрузку отсюда нельзя | S | вид |
-| Автоскрытие элементов управления при бездействии | media/view/media_view_overlay_widget.cpp:990, :3400 | – | нет | таймер и плавное скрытие | S | вид |
-| Отдельное окно просмотра: оконный режим, свернуть, другой монитор | media/view/media_view_overlay_widget.cpp:1051, :1170, :3342 | media/viewer.rs:143 | частично | просмотр рисуется в главном окне и переводит его в полный экран; своего окна и оконного режима нет | M | вид |
-| Предзагрузка соседних медиа | media/view/media_view_overlay_widget.cpp:4252 | – | нет | загрузка следующего и предыдущего заранее | S | вид |
-| Защита от снимков экрана для защищённого контента | media/view/media_view_overlay_widget.cpp:957, :4964 | – | нет | запрет захвата окна | S | редкое |
-| Листание жестом тачпада | media/view/media_view_overlay_widget.cpp:8006 | – | нет | жест с индикатором | S | редкое |
+| Подпись под медиа | media/view/media_view_overlay_widget.cpp:4484, :7701 | media/viewer.rs:1472 | частично | оформление, ссылки и кастомные эмодзи есть; там, где подпись обрезана по четверти высоты окна, нет многоточия. Раскрыть её нельзя и в эталоне: ссылка «ещё» есть только у историй (media/view/media_view_overlay_widget.cpp:2017) | S | повседневное |
+| Имя отправителя и дата внизу; клик по ним | media/view/media_view_overlay_widget.cpp:1865, :1881, :4466 | media/viewer.rs:1814, :1835, :1849 | есть | – | – | вид |
+| Полоса миниатюр альбома | media/view/media_view_group_thumbs.cpp:40, media/view/media_view_overlay_widget.cpp:4634 | media/viewer_thumbs.rs:76, :137, :154 | есть | – | – | вид |
+| Просмотр фото профиля с листанием | media/view/media_view_overlay_widget.cpp:4284 | people/profile.rs:425, telegram/td/people.rs:191 | частично | нет «Сделать основной», удаления, жалобы; берутся первые 50. В `Shot` нет номера фото (telegram/td/people.rs:237), а для удаления нужен вопрос в kit/boxes.rs | S | повседневное |
+| Фото из превью ссылки и Instant View в просмотре | media/view/media_view_overlay_widget.cpp:4343, :4416 | – (messages/previews.rs:224 открывает ссылку) | нет | открытие картинки превью и листание картинок страницы: `view` (media/viewer.rs:515) их примет, звать его надо из messages/previews.rs | S | редкое |
+| Картинка, отправленная файлом, открывается в просмотре | media/view/media_view_overlay_widget.cpp:5058 | media/viewer.rs:455, :71; media/playback.rs:416 | частично | пределы эталона есть (не больше 12032×9024, на экране не длиннее 4096); листаются только скачанные картинки-файлы загруженной части чата; нескачанную открывает второй клик, после загрузки | S | повседневное |
+| GIF во весь экран | media/view/media_view_overlay_widget.cpp:5058 | media/viewer.rs:269, :423, :1078; media/playback.rs:538 | есть | – | – | редкое |
+| Исчезающие фото и видео (с таймером) | media/view/media_view_overlay_widget.cpp:1331, :1408 | media/viewer.rs:159, :661, :1699 | частично | значок с обратным отсчётом и значок «один просмотр» есть; у второго нет подсказки (lng_ttl_photo_tooltip_in) | S | редкое |
+| Индикатор загрузки (кольцо) | media/view/media_view_overlay_widget.cpp:6976 | media/viewer.rs:1678; media/playback.rs:585 | есть | – | – | вид |
+| Автоскрытие элементов управления при бездействии | media/view/media_view_overlay_widget.cpp:990, :3400 | media/viewer.rs:741, :756 | есть | – | – | вид |
+| Отдельное окно просмотра: оконный режим, свернуть, другой монитор | media/view/media_view_overlay_widget.cpp:1051, :1170, :3342 | media/viewer.rs:515 | частично | просмотр рисуется в главном окне и переводит его в полный экран; своего окна и оконного режима нет (окно создаётся в app/, не в media/) | M | вид |
+| Предзагрузка соседних медиа | media/view/media_view_overlay_widget.cpp:4252 | media/viewer.rs:640 | есть | – | – | вид |
+| Защита от снимков экрана для защищённого контента | media/view/media_view_overlay_widget.cpp:957, :4964 | media/viewer.rs:376, :1366, :1390 | есть | – | – | редкое |
+| Листание жестом тачпада | media/view/media_view_overlay_widget.cpp:8006 | media/viewer.rs:1279 | частично | жест листает после 80px; нет кружка-индикатора жеста (Ui::Controls::SetupSwipeBack); на настоящем тачпаде не проверено | S | редкое |
 | Кнопка голосования и список голосов для опроса с медиа | media/view/media_view_overlay_widget.cpp:2097, :2158 | – | невозможно | нет в TDLib 1.8.61: в TDLib нет медиа в вариантах опроса: pollOption и poll без медиа (api.tl:390, 586); эталон: PollAnswerMediaItem (media/view/media_view_overlay_widget.cpp:2073-2090) | – | редкое |
 | Распознавание текста на фото | platform/win/text_recognition_win.h:15 | – | не применимо | на Windows в эталоне выключено (IsAvailable возвращает false) | – | редкое |
 
@@ -47,20 +47,20 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Панель: пуск/пауза, полоса перемотки, текущее и полное время | media/view/media_view_playback_controls.cpp:39, :109, :141, :417 | media/viewer.rs:503, media/playback.rs:367 | есть | – | – | повседневное |
-| Громкость ползунком | media/view/media_view_playback_controls.cpp:43, :252, media/view/media_view_overlay_widget.cpp:6058 | media/viewer.rs:548 | частично | только кнопка «без звука»; нет ползунка и запоминания громкости | S | повседневное |
-| Скорость видео 0,5–2,5× | media/view/media_view_playback_controls.cpp:44, media/player/media_player_dropdown.cpp:179, media/media_common.h:42 | – (media/playback.rs:129: скорость только у голосовых) | нет | кнопка и меню скорости | S | повседневное |
-| Выбор качества видео | media/view/media_view_overlay_widget.cpp:6103, :6153, media/player/media_player_dropdown.cpp:984 | – | нет | чтение alternative_videos и меню | M | редкое |
-| Полноэкранный режим видео: кнопка, двойной клик | media/view/media_view_playback_controls.cpp:47, :116, media/view/media_view_overlay_widget.cpp:8585 | media/viewer.rs:224, :558 | частично | двойной клик не работает; кнопка лишь снимает полноэкранность главного окна | S | вид |
+| Панель: пуск/пауза, полоса перемотки, текущее и полное время | media/view/media_view_playback_controls.cpp:39, :109, :141, :417 | media/viewer_film.rs:570, :177 | есть | – | – | повседневное |
+| Громкость ползунком | media/view/media_view_playback_controls.cpp:43, :252, media/view/media_view_overlay_widget.cpp:6058 | media/viewer_film.rs:529, :631, :678 | частично | ползунок и кнопка есть; громкость помнится до выхода из программы: в app/layout.rs для неё нет строки | S | повседневное |
+| Скорость видео 0,5–2,5× | media/view/media_view_playback_controls.cpp:44, media/player/media_player_dropdown.cpp:179, media/media_common.h:42 | media/viewer_film.rs:540, :696, :758 | частично | кнопка, меню и ползунок есть; скорость помнится до выхода из программы: в app/layout.rs для неё нет строки | S | повседневное |
+| Выбор качества видео | media/view/media_view_overlay_widget.cpp:6103, :6153, media/player/media_player_dropdown.cpp:984 | – | нет | чтение alternative_videos и меню; в `Media` (telegram/model.rs:103) других качеств нет | M | редкое |
+| Полноэкранный режим видео: кнопка, двойной клик | media/view/media_view_playback_controls.cpp:47, :116, media/view/media_view_overlay_widget.cpp:8585 | media/viewer.rs:841, :1214; media/viewer_film.rs:722 | есть | – | – | вид |
 | Видео поверх окон (картинка в картинке) | media/view/media_view_pip.cpp:965, :1238, media/view/media_view_overlay_widget.cpp:6208 | – | нет | отдельное окно поверх всех, перетаскивание и размер, кнопки, возврат в просмотр | L | повседневное |
-| Клавиши видео: K, J/L, ←/→ на 5 с, 0–9 | media/view/media_view_overlay_widget.cpp:7814, :7823, :7877, :7884 | media/viewer.rs:223 | частично | работает только пробел; ←/→ листают, а не перематывают | S | вид |
-| Ускорение 2× при удержании пробела или мыши | media/view/media_view_overlay_widget.cpp:7366 | – | нет | удержание и индикатор | S | редкое |
-| Покадровый шаг клавишами «,» и «.» | media/view/media_view_overlay_widget.cpp:5907 | – | нет | шаг по кадру | S | редкое |
-| Главы (отметки времени) на полосе, Alt+←/→ | media/view/media_view_playback_controls.cpp:294, media/view/media_view_overlay_widget.cpp:4583, :7845 | – | нет | метки на полосе и подпись главы | M | редкое |
+| Клавиши видео: K, J/L, ←/→ на 5 с, 0–9 | media/view/media_view_overlay_widget.cpp:7814, :7823, :7877, :7884 | media/viewer.rs:949, :956, :965, :969 | есть | – | – | вид |
+| Ускорение 2× при удержании пробела или мыши | media/view/media_view_overlay_widget.cpp:7366 | media/viewer_film.rs:300, :328, :347, :367 | есть | – | – | редкое |
+| Покадровый шаг клавишами «,» и «.» | media/view/media_view_overlay_widget.cpp:5907 | media/viewer.rs:1054, :1007; app/keys.rs:365-366; media/player.rs:171 | частично | клавиши есть, удержанная шагает не чаще раза в 150 мс, как в эталоне; назад Media Foundation шагает не на каждое нажатие | S | редкое |
+| Главы (отметки времени) на полосе, Alt+←/→ | media/view/media_view_playback_controls.cpp:294, media/view/media_view_overlay_widget.cpp:4583, :7845 | media/viewer_film.rs:91, :435, :467, :643; app/keys.rs:367-368 | частично | разрывы на полосе, название главы под ней, плашка при переходе и Alt+←/→ есть; название меняется без сдвига; в примере нет видео с главами | S | редкое |
 | Переход по отметке времени из текста сообщения | history/view/media/history_view_media.cpp:75, history/history_item.cpp:5471 | media/playback.rs:72, messages/interact.rs:123 | есть | – | – | редкое |
 | Потоковое воспроизведение (играет во время загрузки) | media/streaming/media_streaming_loader_mtproto.cpp:24, media/streaming/media_streaming_reader.cpp:29, media/streaming/media_streaming_player.cpp:85 | – (telegram/td/files.rs:103: файл качается целиком, потом играет) | нет | чтение частично загруженного файла, перемотка в незагруженное место, полоса загруженного | L | повседневное |
 | Набор форматов видео и звука | media/streaming/media_streaming_file.cpp (свой ffmpeg) | media/player.rs:1, media/video.rs:41 | частично | играет только то, что умеет Media Foundation в Windows; свой декодер не встроен | L | повседневное |
-| Системная панель мультимедиа Windows (SMTC) | media/system_media_controls_manager.cpp:278, media/view/media_view_overlay_widget.cpp:6517 | – | нет | регистрация и кнопки | M | редкое |
+| Системная панель мультимедиа Windows (SMTC) | media/system_media_controls_manager.cpp:278, media/view/media_view_overlay_widget.cpp:6517 | – | нет | регистрация и кнопки; нужны возможности `Media` крейта windows в Cargo.toml | M | редкое |
 | Реклама в видео | media/view/media_view_playback_sponsored.cpp:8 | – | нет | запрос и показ | M | редкое |
 | Настройка аппаратного декодирования | settings/sections/settings_advanced.cpp:956 | – | не применимо | декодирует Media Foundation, выбор делает система | – | редкое |
 
@@ -69,15 +69,15 @@
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
 | GIF играют сами в ленте | history/view/media/history_view_gif.cpp:246, :216 | ui/pictures.rs:135, media/motion.rs:332 | есть | – | – | повседневное |
-| Кружки: играют без звука, клик включает звук, кольцо прогресса | history/view/media/history_view_gif.cpp:617, :898 | media/playback.rs:471, :487, :528, ui/bubble.rs:198 | есть | – | – | повседневное |
+| Кружки: играют без звука, клик включает звук, кольцо прогресса | history/view/media/history_view_gif.cpp:617, :898 | media/playback.rs:473, :489, :530, ui/bubble.rs:198 | есть | – | – | повседневное |
 | Перемотка кружка | history/view/media/history_view_video_message_seek.cpp:20 | – | нет | перемотка по кольцу | S | редкое |
 | Плавающий кружок, когда сообщение ушло с экрана | media/player/media_player_float.cpp:87, mainwidget.cpp:348 | – | нет | плавающее окно в углу с перетаскиванием | M | вид |
 | Голосовые и кружки играют подряд | media/player/media_player_instance.cpp:544, :599 | media/playback.rs:173, :186 | есть | – | – | повседневное |
-| Обычное видео в ленте само играет без звука | data/data_auto_download.cpp:356, history/view/media/history_view_gif.cpp:674 | – (media/playback.rs:452: только кнопка) | нет | автопроигрывание и переключатель; сейчас видео играет в пузыре со звуком по кнопке | M | вид |
-| Голосовое: волна, пуск/пауза, перемотка по волне, точка «не прослушано» | history/view/media/history_view_document.cpp:36, :2231 | media/playback.rs:572, :659, :671, :688, media/voice.rs:100 | есть | – | – | повседневное |
+| Обычное видео в ленте само играет без звука | data/data_auto_download.cpp:356, history/view/media/history_view_gif.cpp:674 | – (media/playback.rs:454: только кнопка) | нет | автопроигрывание и переключатель; сейчас видео играет в пузыре со звуком по кнопке | M | вид |
+| Голосовое: волна, пуск/пауза, перемотка по волне, точка «не прослушано» | history/view/media/history_view_document.cpp:36, :2231 | media/playback.rs:574, :661, :673, :690, media/voice.rs:100 | есть | – | – | повседневное |
 | Расшифровка голосовых и кружков | history/view/history_view_transcribe_button.cpp:77 | media/speech.rs:47, ui/message_menu.rs:102 | частично | через меню и отдельное окошко; нет кнопки у сообщения и текста под ним | S | платное |
 | Одноразовые голосовые и кружки | chat_helpers/ttl_media_layer_widget.cpp:507 | media/playback.rs:123, telegram/td/content.rs:463 | частично | играют как обычные, без отдельного слоя и пояснения | M | редкое |
-| Музыка: карточка с обложкой, длительностью и размером | history/view/media/history_view_document.cpp:546 | media/playback.rs:592, :603, :638 | есть | – | – | повседневное |
+| Музыка: карточка с обложкой, длительностью и размером | history/view/media/history_view_document.cpp:546 | media/playback.rs:594, :605, :640 | есть | – | – | повседневное |
 | Спойлер на фото и видео | history/view/media/history_view_media_spoiler.h:19 | ui/pictures.rs:102, :154 | частично | плашка «Спойлер» вместо анимации частиц; открывается без эффекта | M | вид |
 | Альбом мозаикой | history/view/media/history_view_media_grouped.cpp:72 | media/album.rs:181 | есть | – | – | повседневное |
 | Стикер в ленте: клик открывает набор | history/view/media/history_view_sticker.cpp:507 | ui/bubble.rs:183, people/strangers.rs:277 | есть | – | – | повседневное |
@@ -86,14 +86,14 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Панель над чатом: название, пуск/пауза, закрыть | media/player/media_player_widget.cpp:40, :122, :310 | media/playback.rs:239 | есть | – | – | повседневное |
-| Предыдущий и следующий трек | media/player/media_player_widget.cpp:798, media/player/media_player_instance.cpp:599 | media/playback.rs:186, :280 | частично | соседи ищутся только среди загруженных сообщений чата или открытого профиля, а не по всему списку аудио | M | повседневное |
-| Перемотка по полосе | media/player/media_player_widget.cpp:108, :384 | media/playback.rs:339, :367 | есть | – | – | повседневное |
-| Клик по названию ведёт к сообщению | media/player/media_player_widget.cpp:313 | media/playback.rs:302 | есть | – | – | повседневное |
-| Время трека в панели | media/player/media_player_widget.cpp:712 | – (media/playback.rs:299: у голосовых дата) | нет | текущее и полное время | S | вид |
-| Скорость голосовых: меню и ползунок 0,5–2,5× | media/player/media_player_dropdown.cpp:45, :179, :221 | media/playback.rs:223, :315 | частично | только круг 1× / 1,5× / 2×; нет 0,5× и ползунка; не запоминается | S | повседневное |
-| Скорость музыки | media/player/media_player_widget.cpp:69 | – (media/playback.rs:129, :315) | нет | кнопка скорости для песен | S | редкое |
-| Громкость ползунком | media/player/media_player_volume_controller.cpp:25, media/player/media_player_widget.cpp:199 | media/playback.rs:215, :306 | частично | только кнопка «без звука»; не запоминается | S | повседневное |
+| Панель над чатом: название, пуск/пауза, закрыть | media/player/media_player_widget.cpp:40, :122, :310 | media/playback.rs:241 | есть | – | – | повседневное |
+| Предыдущий и следующий трек | media/player/media_player_widget.cpp:798, media/player/media_player_instance.cpp:599 | media/playback.rs:186, :282 | частично | соседи ищутся только среди загруженных сообщений чата или открытого профиля, а не по всему списку аудио | M | повседневное |
+| Перемотка по полосе | media/player/media_player_widget.cpp:108, :384 | media/playback.rs:341, :369 | есть | – | – | повседневное |
+| Клик по названию ведёт к сообщению | media/player/media_player_widget.cpp:313 | media/playback.rs:304 | есть | – | – | повседневное |
+| Время трека в панели | media/player/media_player_widget.cpp:712 | – (media/playback.rs:301: у голосовых дата) | нет | текущее и полное время | S | вид |
+| Скорость голосовых: меню и ползунок 0,5–2,5× | media/player/media_player_dropdown.cpp:45, :179, :221 | media/playback.rs:225, :317 | частично | только круг 1× / 1,5× / 2×; нет 0,5× и ползунка; не запоминается | S | повседневное |
+| Скорость музыки | media/player/media_player_widget.cpp:69 | – (media/playback.rs:129, :317) | нет | кнопка скорости для песен | S | редкое |
+| Громкость ползунком | media/player/media_player_volume_controller.cpp:25, media/player/media_player_widget.cpp:199 | media/playback.rs:215, :308 | частично | только кнопка «без звука»; не запоминается | S | повседневное |
 | Повтор: один трек, все | media/player/media_player_widget.cpp:145, :616, media/player/media_player_instance.cpp:201 | – | нет | кнопка и логика повтора | S | повседневное |
 | Порядок: обратный, случайный | media/player/media_player_dropdown.cpp:700, media/player/media_player_instance.cpp:209, :666 | – | нет | меню порядка и перемешивание | S | редкое |
 | Плейлист выпадающим списком | media/player/media_player_panel.cpp:41, media/player/media_player_widget.cpp:557 | – | нет | панель со списком треков чата | M | повседневное |
@@ -105,21 +105,21 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Удержание кнопки записывает, отпускание отправляет | history/view/controls/history_view_voice_record_bar.cpp:3120, :3413 | media/record_bar.rs:48, :172, media/record.rs:391 | есть | – | – | повседневное |
-| Клик переключает голосовое и кружок | history/view/controls/history_view_voice_record_button.cpp:65 | media/record_bar.rs:179, :235 | есть | – | – | повседневное |
-| Подсказка «удерживайте кнопку» | history/view/controls/history_view_voice_record_bar.cpp:3379 | media/record_bar.rs:115, :183 | есть | – | – | вид |
-| Отмена записи: отпустить вне поля | history/view/controls/history_view_voice_record_bar.cpp:2444, :2479 | media/record_bar.rs:132, :166 | частично | жест другой: увести мышь влево на 135 точек | S | вид |
-| Замок: запись без удержания | history/view/controls/history_view_voice_record_bar.cpp:2129, :3097 | media/record_bar.rs:163, :259, :272 | частично | нет самой кнопки-замка над полем с анимацией, только жест вверх | S | вид |
+| Удержание кнопки записывает, отпускание отправляет | history/view/controls/history_view_voice_record_bar.cpp:3120, :3413 | media/record_bar.rs:48, :187, media/record.rs:391 | есть | – | – | повседневное |
+| Клик переключает голосовое и кружок | history/view/controls/history_view_voice_record_button.cpp:65 | media/record_bar.rs:194, :250 | есть | – | – | повседневное |
+| Подсказка «удерживайте кнопку» | history/view/controls/history_view_voice_record_bar.cpp:3379 | media/record_bar.rs:130, :198 | есть | – | – | вид |
+| Отмена записи: отпустить вне поля | history/view/controls/history_view_voice_record_bar.cpp:2444, :2479 | media/record_bar.rs:147, :181 | частично | жест другой: увести мышь влево на 135 точек | S | вид |
+| Замок: запись без удержания | history/view/controls/history_view_voice_record_bar.cpp:2129, :3097 | media/record_bar.rs:178, :274, :287 | частично | нет самой кнопки-замка над полем с анимацией, только жест вверх | S | вид |
 | Пауза и продолжение записи | history/view/controls/history_view_voice_record_bar.cpp:3440, :2811 | – | нет | пауза, дозапись в тот же файл | M | повседневное |
 | Прослушать записанное перед отправкой | history/view/controls/history_view_voice_record_bar.cpp:782, :1229 | – | нет | состояние «прослушивание» с волной и кнопкой пуска | M | повседневное |
 | Обрезка записи перед отправкой | history/view/controls/history_view_voice_record_bar.cpp:2917, history/view/controls/history_view_voice_record_cut.cpp:15 | – | нет | ручки обрезки на волне | M | редкое |
 | Одноразовое голосовое или кружок («прослушать один раз») | history/view/controls/history_view_voice_record_bar.cpp:612, :4023 | – (telegram/td/sending.rs:348: self_destruct_type пуст) | нет | кнопка «1» и отправка с самоуничтожением | S | редкое |
-| Подтверждение при отмене закреплённой записи | history/view/controls/history_view_voice_record_bar.cpp:4084 | – (media/record_bar.rs:274: отменяет сразу) | нет | вопрос «отменить запись?» | S | редкое |
-| Таймер, мигающая точка, круг по уровню звука | history/view/controls/history_view_voice_record_bar.cpp:3776, :3799, :3082 | media/record_bar.rs:264, :310 | есть | – | – | вид |
-| Кружок: предпросмотр с камеры, кольцо времени, предел 60 с | ui/controls/round_video_recorder.cpp:246, history/view/controls/history_view_voice_record_bar.cpp:4120 | media/record_bar.rs:334, media/record.rs:600, :36 | есть | – | – | повседневное |
+| Подтверждение при отмене закреплённой записи | history/view/controls/history_view_voice_record_bar.cpp:4084 | – (media/record_bar.rs:289: отменяет сразу) | нет | вопрос «отменить запись?» | S | редкое |
+| Таймер, мигающая точка, круг по уровню звука | history/view/controls/history_view_voice_record_bar.cpp:3776, :3799, :3082 | media/record_bar.rs:279, :325 | есть | – | – | вид |
+| Кружок: предпросмотр с камеры, кольцо времени, предел 60 с | ui/controls/round_video_recorder.cpp:246, history/view/controls/history_view_voice_record_bar.cpp:4120 | media/record_bar.rs:349, media/record.rs:600, :36 | есть | – | – | повседневное |
 | Кружок: просмотр записанного перед отправкой | history/view/controls/history_view_voice_record_bar.cpp:129 | – | нет | предпросмотр со звуком и обрезкой | M | редкое |
 | Отправить запись без звука или по расписанию | history/view/controls/history_view_voice_record_bar.cpp:3828 | – | нет | меню на кнопке отправки записи | S | редкое |
-| Статус «записывает голосовое» для собеседника | history/view/controls/history_view_voice_record_bar.cpp:3859 | media/record_bar.rs:77, telegram/td/sending.rs:323 | есть | – | – | повседневное |
+| Статус «записывает голосовое» для собеседника | history/view/controls/history_view_voice_record_bar.cpp:3859 | media/record_bar.rs:92, telegram/td/sending.rs:323 | есть | – | – | повседневное |
 | Сочетания клавиш для записи | core/shortcuts.cpp:131, :144 | – | нет | команды record_voice и record_round | S | редкое |
 | Текст по мере записи (распознавание на лету) | history/view/controls/history_view_voice_live_text.cpp:236, history/view/controls/history_view_voice_record_bar.cpp:3341 | – | нет | вся функция | L | редкое |
 | Отправить аудиофайл как голосовое | boxes/send_files_box.cpp:1977 | – | нет | галочка в окне отправки и перекодирование | S | редкое |
@@ -257,7 +257,7 @@
 | Поиск эмодзи по слову | chat_helpers/emoji_list_widget.cpp:40, ui/controls/tabbed_search.cpp:35 | stickers/panel_find.rs:176, :202 | есть | – | – | повседневное |
 | Быстрые группы в поле поиска (настроения) | ui/controls/tabbed_search.cpp:35, chat_helpers/gifs_list_widget.cpp:175 | – | нет | ряд значков-групп | S | вид |
 | Кастомные эмодзи в панели: наборы, поиск, добавление | chat_helpers/emoji_list_widget.cpp:540, :2114 | – (stickers/panel.rs:189: только обычные) | нет | наборы, вставка в текст, замок для не-Premium | L | платное |
-| Показ кастомных эмодзи в сообщениях и поле ввода | data/stickers/data_custom_emoji.cpp:458, history/view/media/history_view_custom_emoji.cpp:61 | ui/pictures.rs:241, :267, kit/input.rs:762, kit/emoji.rs:166 | есть | – | – | платное |
+| Показ кастомных эмодзи в сообщениях и поле ввода | data/stickers/data_custom_emoji.cpp:458, history/view/media/history_view_custom_emoji.cpp:61 | ui/pictures.rs:241, :267, kit/input.rs:759, kit/emoji.rs:166 | есть | – | – | платное |
 | Меню эмодзи: копировать, открыть набор | chat_helpers/emoji_list_widget.cpp:2030, :2107, :2113 | – | нет | правая кнопка по эмодзи | S | редкое |
 | Управление панелью с клавиатуры | chat_helpers/emoji_list_widget_keyboard.cpp:41 | – | нет | стрелки и Enter | S | редкое |
 | Наборы картинок эмодзи (Apple, Google и другие) | chat_helpers/emoji_sets_manager.cpp:542, settings/sections/settings_stickers.cpp:618 | – (kit/emoji.rs:30: один набор) | нет | загрузка и смена набора | M | редкое |

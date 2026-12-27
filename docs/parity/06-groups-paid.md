@@ -171,7 +171,7 @@
 | Inline: недавние боты в подсказках | data/components/recent_inline_bots.cpp:1 | bots/inline.rs:325 | есть | – | – | редкое |
 | Кнопка «выбрать чат и спросить бота» | api/api_bot.cpp:466 | bots/inline.rs:389 | частично | для «другого чата» нет окна выбора: показывается «Откройте чат, куда это отправить» (bots/inline.rs:407) | S | редкое |
 | Мини-приложения: запуск из кнопки, меню, ссылки | inline_bots/bot_attach_web_view.cpp:1107 | bots/webapp.rs:223, bots/webapp.rs:530 | частично | нет запуска из профиля бота и из меню вложений | S | повседневное |
-| Мини-приложения: подтверждение первого запуска | inline_bots/bot_attach_web_view.cpp:379 | bots/webapp.rs:223 | частично | доверие помнится до перезапуска (ui/mod.rs:296); нет ссылки на условия (400) | S | повседневное |
+| Мини-приложения: подтверждение первого запуска | inline_bots/bot_attach_web_view.cpp:379 | bots/webapp.rs:223 | частично | доверие помнится до перезапуска (ui/mod.rs:295); нет ссылки на условия (400) | S | повседневное |
 | Web App API: кнопки, тема, закрытие, ссылки, счёт, телефон, данные | ui/chat/attach/attach_bot_webview.cpp:2422 | bots/webapp.rs:395 | частично | отказом или молчанием отвечают: кнопка настроек (2434), viewport (2438), полный экран (2444), окно popup (2496), буфер обмена (2510), цвета шапки и низа (2512), switch inline (2426), история (2500), выбор чата (2520), хранилища (2526) | L | повседневное |
 | Web App: датчики, биометрия, геопозиция, домашний экран, QR | ui/chat/attach/attach_bot_webview.cpp:2462, 3095 | bots/webapp.rs:150 | есть | – | – | редкое |
 | Web App: запрос права писать пользователю | ui/chat/attach/attach_bot_webview.cpp:3130 | bots/webapp.rs:147 | нет | всегда отвечает «cancelled» | S | редкое |
@@ -224,7 +224,7 @@
 | Подарить звёзды | boxes/gift_credits_box.cpp:234, settings/sections/settings_credits.cpp:1082 | — | нет | – | M | платное |
 | Платные медиа: просмотр и покупка | boxes/send_credits_box.cpp:152, history/view/media/history_view_media.cpp:424 | telegram/td/content.rs:253, telegram/events.rs:285 | частично | видна размытая картинка и цена, купить и открыть нельзя | M | платное |
 | Платные медиа: отправка с ценой | menu/menu_send.cpp:865, boxes/send_files_box.cpp:1479 | — | нет | – | M | платное |
-| Платные реакции: отправка, топ, анонимность | payments/payments_reaction_process.cpp:209, payments/ui/payments_reaction_box.cpp:574 | messages/interact.rs:203, messages/interact.rs:626 | частично | значок со счётчиком виден, нажатие отвечает «Платные реакции пока не поддерживаются» | M | платное |
+| Платные реакции: отправка, топ, анонимность | payments/payments_reaction_process.cpp:209, payments/ui/payments_reaction_box.cpp:574 | messages/interact.rs:203, messages/interact.rs:628 | частично | значок со счётчиком виден, нажатие отвечает «Платные реакции пока не поддерживаются» | M | платное |
 | Платные сообщения: цена, подтверждение, отмена платы | history/history_item_helpers.cpp:440, window/window_peer_menu.cpp:2199 | — | нет | – | M | платное |
 | Вывод звёзд и статистика звёзд | settings/sections/settings_credits.cpp:967, 1064 | — | нет | – | M | платное |
 | Баланс TON в настройках | settings/sections/settings_credits.cpp:208, 580 | — | нет | – | M | платное |

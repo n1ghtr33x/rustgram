@@ -84,9 +84,29 @@ pub enum Command {
     Found(bool),
     /// The key that leads back
     Back,
+    /// A key of the viewer of photos and videos. Without the viewer it is
+    /// the key of whatever else has it.
+    Viewer(View),
     /// A key without modifiers that a text field would take. The window is
     /// asked first and gives it to the field if it has no use for it.
     Plain(&'static str),
+}
+
+/// What a key asks the viewer of photos and videos for: handleKeyPress of
+/// media_view_overlay_widget.cpp. The keys without signs and modifiers it
+/// reads itself (`media/viewer.rs`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum View {
+    /// Asks where to keep the file
+    Save,
+    /// One step larger, or smaller
+    Zoom(bool),
+    /// The next picture of a film that stands, or the one before
+    Frame(bool),
+    /// The next chapter of a film, or the one before
+    Chapter(bool),
+    /// A film takes the whole screen, or gives it back
+    Full,
 }
 
 impl Command {
@@ -140,6 +160,7 @@ impl Command {
             | Self::Attach
             | Self::Found(_)
             | Self::Back
+            | Self::Viewer(_)
             | Self::Plain(_) => return None,
         };
         Some(name.into())
@@ -202,13 +223,15 @@ impl Command {
             | Self::Attach
             | Self::Found(_)
             | Self::Back
+            | Self::Viewer(_)
             | Self::Plain(_) => "",
         };
         words.into()
     }
 
     /// AutoRepeatCommands, and the keys that move or write: a key that is
-    /// held does every other command only once.
+    /// held does every other command only once. The viewer says itself which
+    /// of its keys come again.
     fn repeats(self) -> bool {
         matches!(
             self,
@@ -221,15 +244,17 @@ impl Command {
                 | Self::Switch(_)
                 | Self::Reply(_)
                 | Self::Found(_)
+                | Self::Viewer(_)
                 | Self::Plain(_)
         )
     }
 
     /// Which command of a key is asked first: Request::check. What the open
     /// chat does comes before what the list of chats does, and the folders
-    /// before the pinned chats.
+    /// before the pinned chats. The viewer lies over all of them.
     fn rank(self) -> u8 {
         match self {
+            Self::Viewer(_) => 3,
             Self::RecordVoice | Self::RecordRound => 2,
             Self::ShowAllChats | Self::ShowFolder(_) | Self::ShowFolderLast => 1,
             _ => 0,
@@ -319,7 +344,8 @@ fn defaults() -> Vec<(String, Command)> {
 /// The keys that no setting changes, in the place where Telegram Desktop
 /// reads them. The last ones are keys of text fields too. The window with all
 /// the keys is not here: it opens by the sign «?» and not by a key
-/// (`ui/frame.rs`).
+/// (`ui/frame.rs`). The viewer has the plus, the star and the minus of the
+/// numbers too: Windows tells of them as of the signs.
 const FIXED: &[(&str, Command)] = &[
     ("ctrl-tab", Command::Switch(true)),
     ("ctrl-shift-tab", Command::Switch(false)),
@@ -329,6 +355,19 @@ const FIXED: &[(&str, Command)] = &[
     ("f3", Command::Found(true)),
     ("shift-f3", Command::Found(false)),
     ("back", Command::Back),
+    ("ctrl-s", Command::Viewer(View::Save)),
+    ("ctrl-=", Command::Viewer(View::Zoom(true))),
+    ("ctrl-shift-=", Command::Viewer(View::Zoom(true))),
+    ("ctrl-shift-8", Command::Viewer(View::Zoom(true))),
+    ("ctrl-]", Command::Viewer(View::Zoom(true))),
+    ("ctrl--", Command::Viewer(View::Zoom(false))),
+    ("ctrl-shift--", Command::Viewer(View::Zoom(false))),
+    (",", Command::Viewer(View::Frame(false))),
+    (".", Command::Viewer(View::Frame(true))),
+    ("alt-left", Command::Viewer(View::Chapter(false))),
+    ("alt-right", Command::Viewer(View::Chapter(true))),
+    ("ctrl-enter", Command::Viewer(View::Full)),
+    ("alt-enter", Command::Viewer(View::Full)),
     ("up", Command::Plain("up")),
     ("down", Command::Plain("down")),
     ("enter", Command::Plain("enter")),
@@ -609,8 +648,8 @@ type Row = (String, Option<&'static str>, Box<dyn Action>);
 /// Every key combination of the program. The keys are written as the English
 /// layout has them: a sign means the key in that place, whatever the layout.
 /// Of two rows with the same keys the later one is asked first, so the keys
-/// of the window come before those of a text field, and the user's own keys
-/// before all others.
+/// of the window come before those of a text field. The window has one row
+/// for a key: the user's own commands of it come before those of `FIXED`.
 fn table(shortcuts: &Shortcuts) -> Vec<Row> {
     fn row(keys: &str, context: Option<&'static str>, action: impl Action) -> Row {
         (keys.into(), context, Box::new(action))
@@ -651,8 +690,11 @@ fn table(shortcuts: &Shortcuts) -> Vec<Row> {
     ];
     // For the time being: the keys that the field has added itself.
     table.extend(input::keys().into_iter().map(|(keys, action)| (keys.into(), field, action)));
-    table.extend(FIXED.iter().map(|(keys, command)| row(keys, None, Key(vec![*command]))));
-    table.extend(shortcuts.now.iter().map(|(keys, commands)| row(keys, None, Key(commands.clone()))));
+    let mut window = shortcuts.clone();
+    for (keys, command) in FIXED {
+        window.add(keys, *command);
+    }
+    table.extend(window.now.into_iter().map(|(keys, commands)| row(&keys, None, Key(commands))));
     table
 }
 
@@ -898,17 +940,13 @@ impl Rustgram {
     /// Returns whether a command of the keys was done. The keys of a refused
     /// one go on to the text fields and to the listeners of the window.
     pub fn run(&mut self, commands: &[Command], window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(first) = commands.first() else { return false };
         let keys = cx.global::<Keys>();
         // HandleEvent: while the switcher is open, only its own keys are heard.
-        if keys.switcher.is_open() && !matches!(first, Command::Switch(_)) {
-            return false;
-        }
+        let (switching, again) = (keys.switcher.is_open(), keys.repeated);
+        let heard = |command: &Command| !switching || matches!(command, Command::Switch(_));
         // setAutoRepeat(false): the key is taken, and nothing is done again.
-        if keys.repeated && !first.repeats() {
-            return true;
-        }
-        ordered(commands).into_iter().any(|command| self.run_one(command, window, cx))
+        let mut asked = ordered(commands).into_iter().filter(heard);
+        asked.any(|command| (again && !command.repeats()) || self.run_one(command, window, cx))
     }
 
     /// Something lies over the chats and takes their commands: isLayerShown.
@@ -955,11 +993,14 @@ impl Rustgram {
         }
         // Stories and the viewer take every other key themselves.
         if self.viewer.is_some() || self.story.is_some() {
-            let full = command == MediaViewerFullscreen && self.viewer.is_some();
-            if full {
-                crate::app::hidden::toggle_fullscreen(window);
-            }
-            return full;
+            return match command {
+                Viewer(key) if self.story.is_none() => self.viewer_command(key, window, cx),
+                // The same as its keys Ctrl+Enter and Alt+Enter
+                MediaViewerFullscreen if self.story.is_none() => {
+                    self.viewer_command(View::Full, window, cx)
+                }
+                _ => false,
+            };
         }
         match command {
             Plain(key) => return self.window_key(key, false, window, cx),
@@ -1040,12 +1081,12 @@ impl Rustgram {
             // HistoryWidget::setupShortcuts: while the open chat shows the
             // button that records, these keys are its own, and the list of
             // chats does not get them.
-            // ponytail: the keys are taken and nothing is recorded yet. A
-            // recording that needs no holding is begun by `media/record_bar.rs`
-            // alone, which belongs to another task.
             RecordVoice | RecordRound => {
-                let idle = self.editing.is_none() && !self.finder.open;
-                return in_chat && idle && self.can_write() && self.composer.read(cx).text().is_empty();
+                let idle = self.editing.is_none() && !self.finder.open && !self.may_start();
+                if !(in_chat && idle && self.can_write() && self.composer.read(cx).text().is_empty()) {
+                    return false;
+                }
+                self.record_and_lock(command == RecordRound, cx);
             }
             ReadChat => {
                 let Some(id) = cursor else { return false };
@@ -1097,7 +1138,7 @@ impl Rustgram {
             MediaPlay | MediaPause | MediaPlayPause | MediaStop | MediaPrevious | MediaNext => {
                 return false;
             }
-            MediaViewerFullscreen | Plain(_) | Switch(_) | Back => return false,
+            MediaViewerFullscreen | Viewer(_) | Plain(_) | Switch(_) | Back => return false,
         }
         cx.notify();
         true
@@ -1106,15 +1147,13 @@ impl Rustgram {
     /// The media keys: Instance::setupShortcuts.
     fn run_player(&mut self, command: Command, cx: &mut Context<Self>) -> bool {
         let playing = self.playing.clone();
-        let Some(paused) = playing.borrow().as_ref().map(|player| player.state.paused) else {
-            return false;
-        };
+        let now = playing.borrow().as_ref().map(|player| (player.state.paused, player.track.clone()));
+        let Some((paused, track)) = now else { return false };
         match command {
             Command::MediaStop => self.stop_playing(cx),
             Command::MediaPause if paused => {}
-            // ponytail: the neighbour of a track is known to `media/playback.rs`
-            // alone, which belongs to another task.
-            Command::MediaPrevious | Command::MediaNext => return false,
+            Command::MediaPrevious => self.play_neighbour(&track, -1, cx),
+            Command::MediaNext => self.play_neighbour(&track, 1, cx),
             _ => {
                 if let Some(player) = playing.borrow().as_ref() {
                     player.toggle();
@@ -1354,7 +1393,8 @@ mod tests {
         let usual = Shortcuts::default();
         let window = FIXED.iter().map(|(keys, command)| (keys.to_string(), vec![*command]));
         for (keys, commands) in window.chain(usual.now.iter().cloned()) {
-            let gives_way = commands.iter().all(|command| matches!(command, Command::Plain(_)));
+            let gives_way = |command: &Command| matches!(command, Command::Plain(_) | Command::Viewer(_));
+            let gives_way = commands.iter().all(gives_way);
             assert!(gives_way || !fields.contains(&keys), "{keys} is a key of the field");
         }
     }

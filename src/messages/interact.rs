@@ -8,7 +8,7 @@ use crate::{
     telegram::model::{self, Button, ButtonLook, Message, Poll, Press, Reaction, ReactionKind, plural},
     messages::rich::Link,
     kit::theme::c,
-    ui::{RowContext, Rustgram, popup},
+    ui::{RowContext, Rustgram, menu_stop, popup_of},
     bots::webapp::{From, Launch},
 };
 use gpui::{
@@ -332,7 +332,7 @@ impl Rustgram {
             .enumerate()
             .map(|(i, (command, about))| {
                 let command = format!("/{command}");
-                div()
+                let entry = div()
                     .id(("command", i))
                     .px(px(16.))
                     .py(px(7.))
@@ -352,7 +352,9 @@ impl Rustgram {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.commands_open = None;
                         this.send_plain(command.clone(), cx);
-                    }))
+                    }));
+                // The arrows go through the commands, not to the list of them.
+                menu_stop(entry)
             })
             .collect();
         let list = div()
@@ -360,7 +362,7 @@ impl Rustgram {
             .h(px(height))
             .overflow_y_scroll()
             .children(items);
-        Some(popup(
+        Some(popup_of(
             at,
             vec![list],
             cx.listener(|this, _, _, cx| {

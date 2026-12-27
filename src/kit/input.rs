@@ -113,9 +113,6 @@ pub enum InputEvent {
     Submitted,
     /// Paste was pressed while the clipboard had pictures or files, not text.
     PastedFiles,
-    /// The field shows its menu by itself now; `ui/mod.rs` still names this.
-    #[allow(dead_code)]
-    Menu(Point<Pixels>),
     /// The user wants to make a link.
     Link,
     /// The user wants to make a block of code.
@@ -755,7 +752,7 @@ impl TextInput {
     pub fn copy_selection(&self, cx: &mut Context<Self>) {
         if self.has_selection() && !self.body.masked {
             let copied = self.body.written().part(&self.body.selected);
-            crate::app::hidden::copy(cx, clip::item(&copied));
+            crate::app::hidden::copy_with(cx, clip::item(&copied), clip::desktop_copy(&copied));
         }
     }
 

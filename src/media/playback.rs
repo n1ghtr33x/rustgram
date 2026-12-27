@@ -101,8 +101,10 @@ impl Rustgram {
             return Track { chat, message, film: true, ..Track::default() };
         }
         let shared = self.profile.iter().flat_map(|profile| &profile.shared);
+        // What the viewer has found beyond the loaded part of the chat
+        let viewed = self.viewer.iter().flat_map(|viewer| viewer.list.found.iter());
         let found = self.chat(chat).into_iter().flat_map(|chat| &chat.messages).chain(shared);
-        let found = found.into_iter().find(|m| m.id == message);
+        let found = found.chain(viewed).find(|m| m.id == message);
         let song = |m: &Message| match m.card.as_ref().map(|card| &card.kind) {
             Some(CardKind::Song { name, .. }) => Some(name.clone()),
             _ => None,
@@ -122,7 +124,13 @@ impl Rustgram {
         self.stop_playing(cx);
         self.mark_opened(chat, message, cx);
         let player = Player::start(self.track(chat, message), path);
-        player.mute(self.muted);
+        if player.track.film {
+            // Films have their own loudness and speed, set on their panel.
+            player.volume(crate::media::viewer_film::volume());
+            player.rate(crate::media::viewer_film::speed());
+        } else {
+            player.mute(self.muted);
+        }
         if let Some((_, seconds)) = self.start_at.take().filter(|(wanted, _)| *wanted == message) {
             player.go_to(seconds);
         }
@@ -157,6 +165,7 @@ impl Rustgram {
             let state = player.state.clone();
             let moved = frame != picture(player)
                 || before.paused != state.paused
+                || before.ended != state.ended
                 || before.duration != state.duration
                 || (before.position * 30.) as i64 != (state.position * 30.) as i64;
             (moved, old, state)
@@ -167,7 +176,12 @@ impl Rustgram {
         if state.failed {
             self.notify_user("Windows не смог воспроизвести этот файл".into(), cx);
         }
-        if state.failed || state.ended {
+        // A film that the viewer shows stays at its last picture, to be played again.
+        let kept = state.ended && self.playing.borrow().as_ref().is_some_and(|player| {
+            let track = &player.track;
+            track.film && self.viewer.as_ref().is_some_and(|v| v.shows(track.chat, track.message))
+        });
+        if state.failed || (state.ended && !kept) {
             let track = self.playing.borrow().as_ref().map(|player| player.track.clone());
             self.stop_playing(cx);
             // Voice messages play one after another.
@@ -206,7 +220,9 @@ impl Rustgram {
         all.get(at.checked_add_signed(step)?).copied()
     }
 
-    fn play_neighbour(&mut self, track: &Track, step: isize, cx: &mut Context<Self>) {
+    /// Plays the neighbour of a track, if it has one; the commands of the
+    /// keys for it are «Previous track» and «Next track».
+    pub fn play_neighbour(&mut self, track: &Track, step: isize, cx: &mut Context<Self>) {
         if let Some((message, file)) = self.neighbour(track, step) {
             self.press(track.chat, message, file, Action::Play, cx);
         }
@@ -404,9 +420,14 @@ fn presser(
     action: Action,
 ) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) + 'static {
     let (view, chat) = (context.view.clone(), context.chat);
-    move |_, _, cx| {
+    move |_, window, cx| {
         cx.stop_propagation();
-        let _ = view.update(cx, |this, cx| this.press(chat, message, file, action, cx));
+        let _ = view.update(cx, |this, cx| {
+            // A picture that was sent as a file is looked at, not looked for in its folder.
+            if action != Action::Reveal || !this.view_file(chat, message, window, cx) {
+                this.press(chat, message, file, action, cx);
+            }
+        });
     }
 }
 
@@ -514,7 +535,10 @@ pub fn overlay(
                     .child(seek_area(message, &context.playing)),
             )
         })
-        .when(film, |el| el.cursor_pointer().on_click(viewing(context, message)))
+        // A GIF that plays here already is shown on the whole screen, as a film is.
+        .when(film || (kind == MediaKind::Gif && loaded), |el| {
+            el.cursor_pointer().on_click(viewing(context, message))
+        })
         .when(!film && !(kind == MediaKind::Gif && loaded), |el| {
             el.cursor_pointer().on_click(presser(context, message, clip.file, action))
         })
@@ -524,31 +548,52 @@ fn bar(width: f32, color: Hsla) -> Div {
     div().absolute().left_0().top(px(5.)).h(px(4.)).w(px(width)).rounded(px(2.)).bg(color)
 }
 
-/// The played part of a round message, drawn along its edge.
-pub fn ring(progress: f32) -> impl IntoElement {
-    const LINE: f32 = 3.;
+/// A part of a circle from the top on, drawn `inset` inside the edge of its
+/// element; `turn` moves its beginning round.
+fn arc(turn: f32, part: f32, line: f32, inset: f32, color: Hsla) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
             let center = bounds.center();
-            let radius = bounds.size.width / 2. - px(LINE / 2. + 3.);
-            let mut path = PathBuilder::stroke(px(LINE));
-            let steps = (progress * 90.).ceil().max(1.) as usize;
+            let radius = bounds.size.width / 2. - px(line / 2. + inset);
+            let mut path = PathBuilder::stroke(px(line));
+            let steps = (part * 90.).ceil().max(1.) as usize;
             for step in 0..=steps {
-                let angle = progress * step as f32 / steps as f32 * std::f32::consts::TAU;
+                let angle = (turn + part * step as f32 / steps as f32) * std::f32::consts::TAU;
                 let at = point(center.x + radius * angle.sin(), center.y - radius * angle.cos());
                 if step == 0 { path.move_to(at) } else { path.line_to(at) }
             }
-            if progress > 0.
+            if part > 0.
                 && let Ok(path) = path.build()
             {
-                // historyVideoMessageProgressOpacity
-                window.paint_path(path, c("historyFileThumbIconFg").opacity(0.72));
+                window.paint_path(path, color);
             }
         },
     )
     .absolute()
     .size_full()
+}
+
+/// The played part of a round message, drawn along its edge.
+pub fn ring(progress: f32) -> impl IntoElement {
+    // historyVideoMessageProgressOpacity
+    arc(0., progress, 3., 3., c("historyFileThumbIconFg").opacity(0.72))
+}
+
+/// How much of a file has come, as a line that goes round inside its button
+/// once in radialPeriod. The one who draws it asks for the next picture.
+pub fn radial(part: f32) -> impl IntoElement {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let turn = (now.as_millis() % 3000) as f32 / 3000.;
+    // radialLine, inside a margin of its own width
+    arc(turn, part.clamp(0.05, 1.), 3., 1.5, c("radialFg"))
+}
+
+/// The time that is left to a picture that disappears, as a part of a
+/// circle that ends at the top (PaintTtlCountdown).
+pub fn countdown(part: f32) -> impl IntoElement {
+    // ttlMediaBadgeLine, twice its width inside the edge
+    arc(1. - part, part, 2., 3., c("radialFg"))
 }
 
 /// The width a voice message or file wants inside the bubble.

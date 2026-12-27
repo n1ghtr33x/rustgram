@@ -16,7 +16,7 @@
 | Меню «⋮» в шапке: добавить аккаунт, изменить данные, выйти | settings/sections/settings_main.cpp:694 | settings/window/account_page.rs:284; app/accounts.rs:602 | частично | Самого меню нет: выход лежит внизу «Моего аккаунта», добавление аккаунта в главном меню слева | S | повседневное |
 | Поиск по настройкам | settings/settings_search.cpp:144 | — | нет | Поле поиска, индекс всех пунктов с ключевыми словами, недавние запросы, подсказки из FAQ (эталон :559) | L | повседневное |
 | Масштаб интерфейса | settings/sections/settings_main.cpp:1054; settings/settings_scale_preview.cpp | — | нет | Ползунок, «по умолчанию», превью, перезапуск (эталон :1144). В Rustgram меняется только размер текста сообщений 12–20 (settings/window/main_page.rs:298), остальное следует DPI Windows. Границы масштаба в подмодуле lib_ui (не скачан), по памяти 100–300 % | L | вид |
-| Клавиши в настройках | settings/settings_key_navigation.cpp:107 | ui/frame.rs:282 | частично | Работает только Esc (назад); нет стрелок, PageUp/PageDown, Enter и пробела по пунктам | M | вид |
+| Клавиши в настройках | settings/settings_key_navigation.cpp:107 | ui/frame.rs:281 | частично | Работает только Esc (назад); нет стрелок, PageUp/PageDown, Enter и пробела по пунктам | M | вид |
 | Подсказка «ваш номер ещё актуален?» | settings/sections/settings_main.cpp:862 | — | нет | Плашка по suggestedActionCheckPhoneNumber с ответами «да/нет» | S | редкое |
 | Подсказка «помните облачный пароль?» | settings/sections/settings_main.cpp:979 | — | нет | Плашка по suggestedActionCheckPassword и шаг проверки пароля | S | редкое |
 | Раздел Telegram Premium | settings/sections/settings_main.cpp:511; settings/sections/settings_premium.cpp | — | нет | Весь раздел; подробности у агента 6 | L | платное |
@@ -159,7 +159,7 @@
 | Ключи доступа (passkey): список, создание, удаление | settings/sections/settings_passkeys.cpp:97; settings/sections/settings_passkeys.cpp:214 | — | нет | getLoginPasskeys, addLoginPasskey, removeLoginPasskey и WebAuthn Windows (в эталоне platform/win/webauthn_win.cpp) | L | редкое |
 | Код-пароль: включить, сменить, выключить | settings/sections/settings_local_passcode.cpp:458; settings/sections/settings_local_passcode.cpp:1684 | app/lock.rs:350; app/lock.rs:372 | есть | – | – | повседневное |
 | Экран блокировки с вводом кода | window/window_lock_widgets.cpp:124 | app/lock.rs:252; app/lock.rs:168 | есть | – | – | повседневное |
-| Заблокировать сейчас: клавиши и кнопка | settings/sections/settings_local_passcode.cpp:1403; settings/sections/settings_shortcuts.cpp:65 | app/lock.rs:393; app/keys.rs:934; people/profile.rs:1208 | частично | Ctrl+L (и своё сочетание из настроек), пункт в главном меню и в настройках есть; нет значка замка над списком чатов | S | вид |
+| Заблокировать сейчас: клавиши и кнопка | settings/sections/settings_local_passcode.cpp:1403; settings/sections/settings_shortcuts.cpp:65 | app/lock.rs:393; app/keys.rs:972; people/profile.rs:1208 | частично | Ctrl+L (и своё сочетание из настроек), пункт в главном меню и в настройках есть; нет значка замка над списком чатов | S | вид |
 | Автоблокировка при бездействии | settings/sections/settings_local_passcode.cpp:1536; boxes/auto_lock_box.cpp:37 | app/lock.rs:27; app/lock.rs:402 | частично | Пять готовых сроков; нет своего времени в часах и минутах (эталон :1524) | S | редкое |
 | Разблокировка через Windows Hello | settings/sections/settings_local_passcode.cpp:1672 | — | нет | Выключатель и запрос биометрии Windows | M | редкое |
 | Шифрование локальных данных код-паролем | storage/storage_domain.cpp:492 | — | нет | Rustgram прямо не шифрует (app/lock.rs:1); нужен setDatabaseEncryptionKey для каждой базы TDLib | M | редкое |
@@ -206,8 +206,8 @@
 | Адаптивная вёрстка для широких экранов | settings/sections/settings_chat.cpp:846 | — | нет | Выключатель | S | вид |
 | Быстрое действие в списке чатов (свайп и средняя кнопка) | settings/sections/settings_chat.cpp:867; settings/sections/settings_chat.cpp:1703 | — | нет | Выбор действия: без звука, закрепить, прочитать, архив, удалить | M | редкое |
 | Свайп к следующему непрочитанному каналу | settings/sections/settings_chat.cpp:1450 | — | нет | Выключатель и сам жест | S | редкое |
-| Настраиваемые горячие клавиши | settings/sections/settings_chat.cpp:958; settings/sections/settings_shortcuts.cpp:703 | settings/window/shortcuts.rs:180; app/keys.rs:535-570 | есть | – | – | вид |
-| Справка по клавишам (легенда) | boxes/keys_legend.cpp:172; settings/sections/settings_main.cpp:610 | app/legend.rs:217; ui/frame.rs:265; settings/window/shortcuts.rs:186 | есть | – | – | вид |
+| Настраиваемые горячие клавиши | settings/sections/settings_chat.cpp:958; settings/sections/settings_shortcuts.cpp:703 | settings/window/shortcuts.rs:180; app/keys.rs:574-609 | есть | – | – | вид |
+| Справка по клавишам (легенда) | boxes/keys_legend.cpp:172; settings/sections/settings_main.cpp:610 | app/legend.rs:242; ui/frame.rs:264; settings/window/shortcuts.rs:186 | есть | – | – | вид |
 | Режим сотрудника поддержки | settings/sections/settings_chat.cpp:991 | — | не применимо | Показывается только аккаунтам поддержки Telegram | – | редкое |
 
 ## 9. Стикеры и эмодзи
@@ -263,7 +263,7 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Заголовок окна: имя чата, значок, аккаунт, счётчик | settings/sections/settings_advanced.cpp:352; settings/sections/settings_advanced.cpp:393 | — | нет | Заголовок всегда «Rustgram» (main.rs:98), полоса сверху пустая (ui/frame.rs:405) | M | вид |
+| Заголовок окна: имя чата, значок, аккаунт, счётчик | settings/sections/settings_advanced.cpp:352; settings/sections/settings_advanced.cpp:393 | — | нет | Заголовок всегда «Rustgram» (main.rs:98), полоса сверху пустая (ui/frame.rs:402) | M | вид |
 | Системная рамка окна вместо своей | settings/sections/settings_advanced.cpp:412 | — | нет | Выключатель | S | вид |
 | При закрытии окна: в фоне, на панель задач или выход | settings/sections/settings_advanced.cpp:449 | app/tray.rs:477; app/tray.rs:414 | частично | Два варианта (в трей или выход); нет «свернуть на панель задач» (эталон :683) | S | повседневное |
 | Показывать значок в трее и на панели задач | settings/sections/settings_advanced.cpp:518; settings/sections/settings_advanced.cpp:531 | app/tray.rs:346 | частично | Значок в трее есть всегда, обоих выключателей нет | S | редкое |

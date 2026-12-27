@@ -83,8 +83,8 @@ fn group_caps(shortcuts: &Shortcuts, commands: impl IntoIterator<Item = Command>
 
 /// What the window tells. A command without keys has no row.
 /// ponytail: only what works here is listed. Telegram Desktop also tells of
-/// the keys of its media viewer, of a video on the whole screen and of the
-/// page of an article; their rows belong here once those keys are there.
+/// more keys of the list of chats, of the messages and of the page of an
+/// article; their rows belong here once those keys are there.
 fn sections(shortcuts: &Shortcuts) -> Vec<Section> {
     use Command::*;
     let keys = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>();
@@ -132,10 +132,33 @@ fn sections(shortcuts: &Shortcuts) -> Vec<Section> {
             title: t("lng_keys_legend_section_media"),
             rows: vec![
                 row(keys(&[space]), t("lng_keys_legend_media_play")),
+                row(keys(&[space]), t("lng_keys_legend_media_2x_hold")),
                 row(keys(&["←", "→"]), t("lng_keys_legend_media_nav")),
                 row(keys(&["Esc"]), t("lng_keys_legend_media_escape")),
+                row(keys(&["Ctrl", "F"]), t("lng_keys_legend_media_fullscreen")),
+                row(keys(&["J", "L"]), t("lng_keys_legend_media_seek")),
+                row(keys(&["K"]), t("lng_keys_legend_media_pause")),
+                row(keys(&[",", "."]), t("lng_keys_legend_media_frame")),
+                row(keys(&["H", "V"]), t("lng_keys_legend_media_flip")),
+                row(keys(&["Ctrl", t("lng_keys_legend_wheel")]), t("lng_keys_legend_media_zoom")),
+                row(keys(&["Ctrl", "0"]), t("lng_keys_legend_media_zoom_reset")),
+                row(keys(&["Ctrl", "S"]), t("lng_keys_legend_media_save")),
+                row(keys(&[t("lng_photo_editor_keys_middle_click")]), t("lng_keys_legend_media_fit")),
+                row(keys(&[t("lng_photo_editor_keys_double_click")]), t("lng_keys_legend_media_double")),
+                row(keys(&[t("lng_keys_legend_click")]), t("lng_keys_legend_media_speed_scrub")),
+                row(keys(&["Alt", "←"]), t("lng_keys_legend_media_chapter_prev")),
+                row(keys(&["Alt", "→"]), t("lng_keys_legend_media_chapter_next")),
             ],
             stick: false,
+        },
+        Section {
+            title: t("lng_keys_legend_section_fullscreen"),
+            rows: vec![
+                row(keys(&["←", "→"]), t("lng_keys_legend_media_seek")),
+                row(keys(&["0…9"]), t("lng_keys_legend_media_percent")),
+                row(keys(&["Esc"]), t("lng_keys_legend_media_fullscreen_escape")),
+            ],
+            stick: true,
         },
         Section {
             title: t("lng_keys_legend_section_compose"),
@@ -144,7 +167,9 @@ fn sections(shortcuts: &Shortcuts) -> Vec<Section> {
                 row(keys(&["Ctrl", "↑"]), t("lng_keys_legend_reply_prev")),
                 row(keys(&["Ctrl", "↓"]), t("lng_keys_legend_reply_next")),
                 row(keys(&["Ctrl", "O"]), t("lng_keys_legend_attach")),
+                row(keys(&["Ctrl", "Shift", "V"]), t("lng_keys_legend_paste_plain")),
                 row(of(StashMessage), t("lng_shortcuts_stash_message")),
+                row(of(RecordVoice), t("lng_shortcuts_record_voice_message")),
             ],
             stick: false,
         },

@@ -39,8 +39,16 @@ enum Command {
     /// The size of the picture on the screen
     Size(u32, u32),
     Mute(bool),
+    /// From 0 to 1
+    Volume(f64),
     /// How many times faster than usual
     Rate(f64),
+    /// Quarter turns of the picture against the clock
+    Turn(u8),
+    /// One picture on, or back
+    Step(bool),
+    /// The picture that is shown, as large as the film itself
+    Still,
 }
 
 #[derive(Clone, Default, Debug)]
@@ -58,6 +66,8 @@ struct Shared {
     state: State,
     /// The newest frame that has not been picked up.
     frame: Option<Arc<RenderImage>>,
+    /// A picture in the size of the film that was asked for
+    still: Option<Arc<RenderImage>>,
 }
 
 /// What is being played.
@@ -80,6 +90,7 @@ pub struct Player {
     pub state: State,
     pub shown: Option<Arc<RenderImage>>,
     size: (u32, u32),
+    turns: u8,
     /// Dropping it stops the thread.
     commands: Sender<Command>,
     shared: Arc<Mutex<Shared>>,
@@ -107,6 +118,7 @@ impl Player {
             state: State::default(),
             shown: None,
             size: (0, 0),
+            turns: 0,
             commands,
             shared,
         }
@@ -120,8 +132,44 @@ impl Player {
         let _ = self.commands.send(Command::Mute(muted));
     }
 
+    pub fn volume(&self, volume: f64) {
+        let _ = self.commands.send(Command::Volume(volume.clamp(0., 1.)));
+    }
+
     pub fn rate(&self, rate: f64) {
         let _ = self.commands.send(Command::Rate(rate));
+    }
+
+    /// Turns the picture by quarters against the clock.
+    pub fn turn(&mut self, turns: u8) {
+        if std::mem::replace(&mut self.turns, turns % 4) != turns % 4 {
+            let _ = self.commands.send(Command::Turn(turns % 4));
+            // The engine draws the picture as it lies in the file.
+            self.size = (0, 0);
+        }
+    }
+
+    /// Asks for the picture that is shown, as large as the film itself is;
+    /// `take_still` has it a moment later.
+    pub fn ask_still(&self) {
+        let _ = self.commands.send(Command::Still);
+    }
+
+    pub fn take_still(&self) -> Option<Arc<RenderImage>> {
+        lock(&self.shared).still.take()
+    }
+
+    /// Goes on by so many seconds, or back.
+    pub fn skip(&self, seconds: f64) {
+        if self.state.duration > 0. {
+            let to = (self.state.position + seconds).clamp(0., self.state.duration);
+            let _ = self.commands.send(Command::Seek(to));
+        }
+    }
+
+    /// Shows the next picture of a film that stands, or the one before.
+    pub fn step(&self, forward: bool) {
+        let _ = self.commands.send(Command::Step(forward));
     }
 
     pub fn toggle(&self) {
@@ -143,6 +191,7 @@ impl Player {
     /// Tells how large the picture is drawn, in screen pixels.
     pub fn resize(&mut self, (w, h): (f32, f32)) {
         let side = |v: f32| (v.round() as u32).clamp(1, 4096);
+        let (w, h) = if self.turns % 2 == 1 { (h, w) } else { (w, h) };
         let size = (side(w), side(h));
         if std::mem::replace(&mut self.size, size) != size {
             let _ = self.commands.send(Command::Size(size.0, size.1));
@@ -238,16 +287,37 @@ fn play(path: &Path, inbox: &Receiver<Command>, shared: &Mutex<Shared>) -> Resul
         let imaging: IWICImagingFactory =
             CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
         let mut canvas: Option<(IWICBitmap, u32, u32)> = None;
+        let mut turns = 0;
         let mut last = None;
         let mut goal = None;
         // When a picture was first asked for in this size, until there is one
         let mut awaited = Some(Instant::now());
         loop {
             match inbox.recv_timeout(Duration::from_millis(8)) {
-                Ok(Command::Toggle) if engine.IsPaused().as_bool() => engine.Play()?,
+                // At its end it begins anew.
+                Ok(Command::Toggle) if engine.IsPaused().as_bool() || engine.IsEnded().as_bool() => {
+                    engine.Play()?
+                }
                 Ok(Command::Toggle) => engine.Pause()?,
                 Ok(Command::Seek(to)) => goal = Some(to),
                 Ok(Command::Mute(muted)) => engine.SetMuted(muted || silent)?,
+                Ok(Command::Volume(volume)) => engine.SetVolume(volume)?,
+                Ok(Command::Turn(quarters)) => (turns, last) = (quarters, None),
+                // A step that fails leaves the film where it is.
+                Ok(Command::Step(forward)) => {
+                    let _ = engine.cast::<IMFMediaEngineEx>().and_then(|engine| engine.FrameStep(forward));
+                }
+                // So does a picture that cannot be taken.
+                Ok(Command::Still) => {
+                    let (mut w, mut h) = (0u32, 0u32);
+                    let sized = engine.GetNativeVideoSize(Some(&mut w as *mut u32), Some(&mut h as *mut u32));
+                    let still = sized.ok().filter(|_| w > 0 && h > 0).and_then(|_| {
+                        let format = &GUID_WICPixelFormat32bppPBGRA;
+                        let bitmap = imaging.CreateBitmap(w, h, format, WICBitmapCacheOnDemand).ok()?;
+                        RgbaImage::from_raw(w, h, drawn(engine, &bitmap, w, h).ok()?)
+                    });
+                    lock(shared).still = still.map(|picture| motion::opaque_bgra(turned(picture, turns)));
+                }
                 Ok(Command::Rate(rate)) => {
                     // The default rate also applies to what is still being opened.
                     engine.SetDefaultPlaybackRate(rate)?;
@@ -285,15 +355,12 @@ fn play(path: &Path, inbox: &Receiver<Command>, shared: &Mutex<Shared>) -> Resul
                 && let Ok(time) = engine.OnVideoStreamTick()
                 && last != Some(time)
             {
-                let area = RECT { left: 0, top: 0, right: *w as i32, bottom: *h as i32 };
-                engine.TransferVideoFrame(bitmap, None, &area, None)?;
-                let mut pixels = vec![0u8; *w as usize * *h as usize * 4];
-                bitmap.CopyPixels(std::ptr::null(), w * 4, &mut pixels)?;
+                let pixels = drawn(engine, bitmap, *w, *h)?;
                 // A busy engine can hand over an empty picture first.
                 let empty = pixels.chunks_exact(4).all(|pixel| pixel[..3] == [0; 3]);
                 if !empty || awaited.is_none_or(|since| since.elapsed() > EMPTY) {
-                    pixels.iter_mut().skip(3).step_by(4).for_each(|alpha| *alpha = 255);
-                    frame = RgbaImage::from_raw(*w, *h, pixels).map(motion::opaque_bgra);
+                    frame = RgbaImage::from_raw(*w, *h, pixels)
+                        .map(|picture| motion::opaque_bgra(turned(picture, turns)));
                     last = Some(time);
                     awaited = None;
                 }
@@ -311,6 +378,38 @@ fn play(path: &Path, inbox: &Receiver<Command>, shared: &Mutex<Shared>) -> Resul
                 shared.frame = frame;
             }
         }
+    }
+}
+
+/// What the engine shows at this moment, drawn on a bitmap of this size,
+/// without the parts that would be seen through.
+///
+/// # Safety
+/// The engine and the bitmap belong to the thread that calls this.
+unsafe fn drawn(
+    engine: &IMFMediaEngine,
+    bitmap: &IWICBitmap,
+    w: u32,
+    h: u32,
+) -> windows::core::Result<Vec<u8>> {
+    let area = RECT { left: 0, top: 0, right: w as i32, bottom: h as i32 };
+    let mut pixels = vec![0u8; w as usize * h as usize * 4];
+    // SAFETY: the bitmap is as large as the area, and the pixels are as many.
+    unsafe {
+        engine.TransferVideoFrame(bitmap, None, &area, None)?;
+        bitmap.CopyPixels(std::ptr::null(), w * 4, &mut pixels)?;
+    }
+    pixels.iter_mut().skip(3).step_by(4).for_each(|alpha| *alpha = 255);
+    Ok(pixels)
+}
+
+/// A picture turned by quarters against the clock.
+pub fn turned(picture: RgbaImage, turns: u8) -> RgbaImage {
+    match turns % 4 {
+        1 => image::imageops::rotate270(&picture),
+        2 => image::imageops::rotate180(&picture),
+        3 => image::imageops::rotate90(&picture),
+        _ => picture,
     }
 }
 
