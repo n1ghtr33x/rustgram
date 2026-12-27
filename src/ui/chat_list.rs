@@ -5,6 +5,7 @@ use crate::{
     app::keys::Keys,
     app::layout::is_single,
     bots::webapp::{From, Launch},
+    chats::list::{FILTER_SLIDE, Slide},
     chats::rows::{self, Special, Words},
     kit::anim,
     kit::emoji,
@@ -24,12 +25,17 @@ use std::time::{Duration, Instant};
 impl Rustgram {
     /// The chats of the open folder, or everything that is searched for.
     pub fn visible_chats(&self, cx: &Context<Self>) -> Vec<&Chat> {
-        let query = self.search.read(cx).text().trim().to_lowercase();
+        self.chats_in(self.folder, &self.search.read(cx).text().trim().to_lowercase())
+    }
+
+    /// The chats of a folder in their order, or all that have `query` in
+    /// their names.
+    fn chats_in(&self, folder: i32, query: &str) -> Vec<&Chat> {
         let order = |chat: &Chat| {
             if query.is_empty() {
-                chat.lists.get(&self.folder).map(|(order, _)| *order)
+                chat.lists.get(&folder).map(|(order, _)| *order)
             } else {
-                let found = chat.title.to_lowercase().contains(&query);
+                let found = chat.title.to_lowercase().contains(query);
                 chat.lists.values().map(|(order, _)| *order).max().filter(|_| found)
             }
         };
@@ -645,13 +651,8 @@ impl Rustgram {
                         })),
                 )
             })
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        div()
+            .child({
+                let list = div()
                             .id("dialogs")
                             .track_scroll(&state.scroll)
                             // The mouse takes the choice of the arrows away.
@@ -667,11 +668,7 @@ impl Rustgram {
                             .size_full()
                             .overflow_y_scroll()
                             .when(archive, |el| {
-                                let row = match self.layout.archive_folded {
-                                    true => self.archive_line(self.unread_in(ARCHIVE).0, narrow, scale),
-                                    false => self.archive_row(scale),
-                                };
-                                el.child(self.archive_clicks(row, cx))
+                                el.child(self.archive_clicks(self.archive_entry(narrow, scale), cx))
                             })
                             .children(rows)
                             .when(empty && searching && !narrow, |el| {
@@ -688,12 +685,83 @@ impl Rustgram {
                                 Some(skeleton) => el.child(skeleton),
                                 None => el.when(!narrow, |el| el.child(self.chats_empty(cx))),
                             })
-                            .child(crate::kit::scroll::bar(&state.scroll).long()),
-                    )
-                    .child(self.chats_up_button(narrow, scale, cx))
-                    .children(self.connection_plate(narrow)),
-            )
+                            .child(crate::kit::scroll::bar(&state.scroll).long());
+                let area = div().relative().flex_1().min_h_0().overflow_hidden();
+                let area = match &state.slide {
+                    Some(slide) => area.children(self.chats_slide(slide, list, narrow, width, scale, cx)),
+                    None => area.child(list),
+                };
+                area.child(self.chats_up_button(narrow, scale, cx)).children(self.connection_plate(narrow))
+            })
             .children(self.archive_menu(scale, cx))
+    }
+
+    /// The archive at the top of all chats, as a row or as one line.
+    fn archive_entry(&self, narrow: bool, scale: f32) -> Stateful<Div> {
+        match self.layout.archive_folded {
+            true => self.archive_line(self.unread_in(ARCHIVE).0, narrow, scale),
+            false => self.archive_row(scale),
+        }
+    }
+
+    /// startChatsFilterSlide: the chats of the folder that was open and
+    /// those of the new one, `list`, as SlideAnimation moves them without
+    /// fading. The one that stands later slides over the whole width; the
+    /// other moves by slideShift under slideFadeOutBg.
+    fn chats_slide(
+        &self,
+        slide: &Slide,
+        list: Stateful<Div>,
+        narrow: bool,
+        width: f32,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> [AnyElement; 3] {
+        let folder = slide.from;
+        let rows: Vec<_> = self
+            .chats_in(folder, "")
+            .into_iter()
+            .map(|chat| {
+                let pinned = chat.lists.get(&folder).is_some_and(|(_, pinned)| *pinned);
+                self.chat_row(chat, pinned, narrow, width, scale, cx)
+            })
+            .collect();
+        let archived = folder == ALL && self.chats.iter().any(|chat| chat.lists.contains_key(&ARCHIVE));
+        let was = div()
+            .id("dialogs-was")
+            .track_scroll(&slide.scroll)
+            .size_full()
+            .overflow_y_scroll()
+            .children(archived.then(|| self.archive_entry(narrow, scale)))
+            .children(rows);
+        let shown = anim::ease_out_circ(anim::progress(slide.start, FILTER_SLIDE));
+        // From the left it runs backwards, with the two lists in each other's place.
+        let progress = if slide.left { 1. - shown } else { shown };
+        let (under_left, over_left) = (-100. * progress, width * (1. - progress));
+        let pane = || div().absolute().top_0().bottom_0().w(px(width));
+        // Nothing of what leaves answers the mouse.
+        let was = pane().child(was).child(div().absolute().inset_0().occlude());
+        let (under, over) = if slide.left { (pane().child(list), was) } else { (was, pane().child(list)) };
+        let shade = div().absolute().inset_0().bg(c("slideFadeOutBg").opacity(progress));
+        let under = div()
+            .absolute()
+            .left_0()
+            .top_0()
+            .bottom_0()
+            .w(px(over_left))
+            .overflow_hidden()
+            .child(under.left(px(under_left)))
+            .child(shade);
+        // slideShadow before the edge of the upper list, as wide as its picture
+        let shadow = icon("slide_shadow", c("slideFadeOutShadowFg"), scale)
+            .object_fit(gpui::ObjectFit::Fill)
+            .absolute()
+            .top_0()
+            .left(px(over_left - 48.))
+            .h_full()
+            .opacity(progress);
+        let over = over.left(px(over_left)).bg(c("dialogsBg"));
+        [under.into_any_element(), shadow.into_any_element(), over.into_any_element()]
     }
 
     pub fn on_connection(&mut self, state: &tdlib_rs::enums::ConnectionState, cx: &mut Context<Self>) {
@@ -755,7 +823,8 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let narrow = !single && self.layout.collapsed;
-        let key = format!("list-{}-{:?}-{narrow}", self.folder, self.forums.open);
+        // One folder comes in place of another in its own way: `chats_slide`.
+        let key = format!("list-{}-{:?}-{narrow}", self.folder == ARCHIVE, self.forums.open);
         let list = self.dialogs(end, single, scale, cx).relative();
         div()
             .flex_none()
@@ -1065,6 +1134,8 @@ impl Rustgram {
             .when(!pictures.is_empty(), |el| {
                 el.child(div().flex_none().flex().mr(px(3.)).children(std::mem::take(&mut pictures)))
             })
+            // SendActionPainter::paint: the drawing stands before the words.
+            .when(typing, |el| el.child(anim::doing(rows::doing_kind(&said.text), preview_fg)))
             .child(
                 div()
                     .min_w_0()
@@ -1072,7 +1143,6 @@ impl Rustgram {
                     .text_color(preview_fg)
                     .child(rows::covered_text(&said.text, own, said.hidden, preview_fg)),
             )
-            .when(typing, |el| el.child(anim::dots(preview_fg)))
             .when(jump.is_some(), |el| {
                 // forumDialogJumpArrow in forumDialogJumpArrowSkip and the padding
                 let arrow = icon("dialogs_dialogs_topic_arrow", pick("dialogsTextFg"), scale);

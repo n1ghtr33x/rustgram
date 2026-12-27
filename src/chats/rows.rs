@@ -3,6 +3,7 @@
 //! and made-up chats that show all of it. Sizes are those of dialogs.style.
 
 use crate::{
+    kit::anim::{self, Doing},
     kit::emoji,
     kit::icons::icon,
     kit::lang::{t, tn},
@@ -12,17 +13,36 @@ use crate::{
     ui::{LINE, Rustgram},
 };
 use gpui::{
-    AnyElement, App, Div, FontWeight, HighlightStyle, Hsla, ObjectFit, PathBuilder, StyledText,
-    Window, canvas, div, fill, img, linear_color_stop, linear_gradient, point, prelude::*, px,
-    size,
+    AnyElement, App, Context, Div, FontWeight, HighlightStyle, Hsla, ObjectFit, PathBuilder,
+    StyledText, Window, canvas, div, fill, img, linear_color_stop, linear_gradient, point,
+    prelude::*, px, size,
 };
-use std::ops::Range;
+use std::{ops::Range, time::Duration};
+use tdlib_rs::{enums::ChatAction, types::ChatActionUploadingDocument};
 
 /// The chats that Telegram itself writes in: kServiceNotificationsId,
 /// isRepliesChat and isVerifyCodes of data_peer.cpp
 pub const NEWS: i64 = 777000;
 const REPLIES: i64 = 1271266957;
 const CODES: i64 = 489000;
+/// dialogsOnlineBadgeDuration: the sign in the corner of a photo comes and goes
+const BADGE: u64 = 150;
+/// The made-up people who are always doing something
+const BUSY: [i64; 2] = [210, 211];
+
+/// Which drawing of send_action_animations.cpp belongs to the words about
+/// what somebody does: CreateImplementationsMap. The words are those of
+/// `messages/typing.rs`, which does not hand out the action itself.
+pub fn doing_kind(words: &str) -> Doing {
+    let has = |part: &str| words.contains(part);
+    match () {
+        _ if has("кружок") => Doing::Round,
+        _ if has("стикер") => Doing::ChooseSticker,
+        _ if has("записывает") => Doing::Record,
+        _ if has("отправляет") => Doing::Upload,
+        _ => Doing::Typing,
+    }
+}
 
 /// A chat with a name of its own, and mostly a picture
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -151,72 +171,77 @@ fn timer_ring(color: Hsla) -> impl IntoElement {
 
 /// The sign in the corner of a photo that stands at (10, 8) in its row, which
 /// is the group "row": somebody is in the network, a call is on, the channel
-/// is paid for, or messages disappear after a while.
-pub fn corner(chat: &Chat, active: bool, scale: f32) -> Option<Div> {
+/// is paid for, or messages disappear after a while. Row::updateCornerBadgeShown
+/// has the first two in its upper layer and the timer in the lower one, and
+/// one layer comes as the other goes: PaintCornerBadgeFrame.
+pub fn corner(chat: &Chat, active: bool, scale: f32) -> Option<AnyElement> {
     let back = if active { c("dialogsBgActive") } else { c("dialogsBg") };
     let fore = c(if active { "dialogsOnlineBadgeFgActive" } else { "dialogsOnlineBadgeFg" });
-    // The row shows through a stroke around the sign: dialogsOnlineBadgeStroke
-    let place = |side: f32, skip: (f32, f32), stroke: f32| {
-        div()
-            .absolute()
-            .left(px(10. + 46. - skip.0 - side - stroke))
-            .top(px(8. + 46. - skip.1 - side - stroke))
-            .size(px(side + stroke * 2.))
-            .rounded_full()
-            .bg(back)
-            .when(!active, |el| el.group_hover("row", |s| s.bg(c("dialogsBgOver"))))
-            .p(px(stroke))
-    };
-    if chat.kind == ChatKind::Private && chat.online {
-        // dialogsOnlineBadgeSize, dialogsOnlineBadgeSkip
-        let dot = div().size_full().rounded_full().bg(fore);
-        return Some(place(10., (0., 2.), 2.).child(dot));
-    }
+    // The row shows through around the sign.
+    let hole = move |el: Div| el.bg(back).when(!active, |el| el.group_hover("row", |s| s.bg(c("dialogsBgOver"))));
     if chat.subscribed {
         // dialogsSubscriptionBadgeSize, Skip and OutlineTwice
         let star = emoji::isolated("⭐")?.first().copied()?;
-        return Some(place(16., (-4., -4.), 1.5).child(emoji::picture(star, 16., scale)));
+        let place = div().absolute().left(px(10. + 46. + 4. - 16. - 1.5)).top(px(8. + 46. + 4. - 16. - 1.5));
+        let place = hole(place.size(px(16. + 3.)).rounded_full().p(px(1.5)));
+        return Some(place.child(emoji::picture(star, 16., scale)).into_any_element());
     }
-    if chat.calling {
-        // dialogsCallBadgeSize and SpeakingAnimation::PaintIdle: three bars
+    let person = chat.kind == ChatKind::Private;
+    let top = if person { chat.online } else { chat.calling };
+    let timer = (chat.timer > 0).then(|| timer_words(chat.timer));
+    // dialogsOnlineBadgeSize and Skip, or dialogsCallBadgeSize and Skip
+    let (side, skip) = if person { (10., (0., 2.)) } else { (16., (-3., -3.)) };
+    let middle = (10. + 46. - skip.0 - side / 2., 8. + 46. - skip.1 - side / 2.);
+    let shown = [f32::from(top), f32::from(timer.is_some() && !top)];
+    let sign = div().absolute().left_0().top_0();
+    let sign = anim::follow(("corner", chat.id as u64), shown, BADGE, sign, move |el, [top, low]| {
+        let el = el.children(timer.filter(|_| low > 0.).map(|words| timer_badge(words).opacity(low)));
+        if top <= 0. {
+            return el;
+        }
+        // A circle of `side` that grows from its middle, and around it a
+        // transparent pen of dialogsOnlineBadgeStroke: half of the line
+        // takes from the circle, the other half from the photo.
+        let (cut, dot) = ((side + 2.) * top, (side - 2.) * top);
+        // SpeakingAnimation::PaintIdle: three bars in the colour of the row
         let bar = |left: f32| {
-            let bar = div().absolute().left(px(left)).top(px(6.)).w(px(2.)).h(px(4.)).rounded(px(1.));
-            bar.bg(back).when(!active, |el| el.group_hover("row", |s| s.bg(c("dialogsBgOver"))))
+            let bar = div().absolute().left(px(dot / 2. + left)).top(px(dot / 2. - 2.));
+            hole(bar.w(px(2.)).h(px(4.)).rounded(px(1.)).opacity(top))
         };
-        let dot = div().relative().size_full().rounded_full().bg(fore);
-        return Some(place(16., (-3., -3.), 2.).child(dot.children([4., 7., 10.].map(bar))));
-    }
-    if chat.timer > 0 {
-        // dialogsTTLBadgeSize and dialogsTTLBadgeSkip. The dark circle stands
-        // for the blurred and darkened part of the photo.
-        let words = timer_words(chat.timer);
-        let fg = c("premiumButtonFg");
-        return Some(
+        let dot = div().relative().size(px(dot)).rounded_full().bg(fore);
+        let dot = dot.when(!person, |el| el.children([-4., -1., 2.].map(bar)));
+        let cut = div().absolute().left(px(middle.0 - cut / 2.)).top(px(middle.1 - cut / 2.)).size(px(cut));
+        el.child(hole(cut.rounded_full().flex().items_center().justify_center()).child(dot))
+    });
+    Some(sign.into_any_element())
+}
+
+/// dialogsTTLBadgeSize and dialogsTTLBadgeSkip. The dark circle stands for
+/// the blurred and darkened part of the photo.
+fn timer_badge(words: String) -> Div {
+    let fg = c("premiumButtonFg");
+    div()
+        .absolute()
+        .left(px(10. + 46. - 20. + 1.))
+        .top(px(8. + 46. - 20. + 1.))
+        .size(px(20.))
+        .rounded_full()
+        .bg(c("msgDateImgBg"))
+        .child(timer_ring(fg))
+        .child(
             div()
                 .absolute()
-                .left(px(10. + 46. - 20. + 1.))
-                .top(px(8. + 46. - 20. + 1.))
-                .size(px(20.))
-                .rounded_full()
-                .bg(c("msgDateImgBg"))
-                .child(timer_ring(fg))
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        // dialogsScamFont, down to dialogsTTLBadgeMinFont
-                        .text_size(px(if words.chars().count() > 2 { 7. } else { 9. }))
-                        .line_height(px(12.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(fg)
-                        .child(words),
-                ),
-        );
-    }
-    None
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                // dialogsScamFont, down to dialogsTTLBadgeMinFont
+                .text_size(px(if words.chars().count() > 2 { 7. } else { 9. }))
+                .line_height(px(12.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(fg)
+                .child(words),
+        )
 }
 
 /// dialogsUnreadMention and dialogsUnreadReaction: a sign of 18 in the line
@@ -464,6 +489,46 @@ pub fn covered_text(
     div().relative().child(styled).child(over.absolute().size_0()).into_any_element()
 }
 
+impl Rustgram {
+    /// Two of the made-up people are busy for as long as the program runs:
+    /// one records a voice message and the other sends a file. Like Telegram
+    /// they say so again every five seconds. With `--alive` more goes on,
+    /// every four seconds: one of them comes and goes, the other does one
+    /// thing after another, and the connection is lost and found.
+    pub fn chat_rows_demo_busy(&mut self, cx: &mut Context<Self>) {
+        let alive = std::env::args().any(|arg| arg == "--alive");
+        let actions = [
+            ChatAction::UploadingDocument(ChatActionUploadingDocument { progress: 50 }),
+            ChatAction::RecordingVideoNote,
+            ChatAction::ChoosingSticker,
+            ChatAction::Typing,
+            ChatAction::RecordingVoiceNote,
+        ];
+        cx.spawn(async move |this, cx| {
+            for step in 0.. {
+                let done = this.update(cx, |this, cx| {
+                    let [speaks, sends] = BUSY;
+                    this.on_action(speaks, speaks, &ChatAction::RecordingVoiceNote, cx);
+                    this.on_action(sends, sends, &actions[if alive { step % actions.len() } else { 0 }], cx);
+                    if alive {
+                        if let Some(chat) = this.chat_mut(speaks) {
+                            chat.online = step % 2 == 0;
+                        }
+                        let lost = step % 4 >= 2;
+                        this.link = lost.then(|| (t("lng_connecting"), std::time::Instant::now() - Duration::from_secs(2)));
+                    }
+                    cx.notify();
+                });
+                if done.is_err() {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_secs(if alive { 4 } else { 5 })).await;
+            }
+        })
+        .detach();
+    }
+}
+
 /// Made-up chats that show what a row can say. Their messages have numbers of
 /// their own, from 5000 on.
 pub fn demo() -> Vec<Chat> {
@@ -536,7 +601,13 @@ pub fn demo() -> Vec<Chat> {
     let mut liked = chat(209, private, "Вера Орлова", 440, "Договорились 👍");
     (liked.messages[0].out, liked.messages[0].sender_id, liked.hearts) = (true, 1, 1);
 
-    let mut chats = vec![album, film, secret, fading, calling, bot, paid, news, codes, replies, promo, liked];
+    // `chat_rows_demo_busy` keeps these two doing something.
+    let mut speaks = chat(BUSY[0], private, "Денис Орехов", 60, "Сейчас наговорю, так быстрее");
+    (speaks.online, speaks.status) = (true, "в сети".into());
+    let sends = chat(BUSY[1], private, "Катя Лисицына", 70, "Договор пришлю файлом");
+
+    let mut chats =
+        vec![album, film, secret, fading, calling, bot, paid, news, codes, replies, promo, liked, speaks, sends];
     for chat in &mut chats {
         chat.last = chat.messages.last().cloned();
         let order = chat.last.as_ref().map_or(0, |message| message.date);
@@ -596,6 +667,26 @@ mod tests {
         assert_eq!((said.text.as_str(), said.hidden), ("тайна: 12345", vec![0.."тайна".len()]));
         message.text.clear();
         assert_eq!(words(&[&message, &message], true, 3).text, t("lng_in_dlg_album"));
+    }
+
+    #[test]
+    fn every_action_has_its_drawing() {
+        let kinds = [
+            ("печатает", Doing::Typing),
+            ("Лена записывает голосовое", Doing::Record),
+            ("записывает видео", Doing::Record),
+            ("отправляет файл", Doing::Upload),
+            ("отправляет фото", Doing::Upload),
+            ("записывает кружок", Doing::Round),
+            ("отправляет кружок", Doing::Round),
+            ("выбирает стикер", Doing::ChooseSticker),
+            ("выбирает место", Doing::Typing),
+            ("играет", Doing::Typing),
+            ("3 печатают", Doing::Typing),
+        ];
+        for (words, kind) in kinds {
+            assert_eq!(doing_kind(words), kind, "{words}");
+        }
     }
 
     #[test]

@@ -17,7 +17,10 @@ use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Div, Focusable, FontWeight, MouseButton,
     PathBuilder, Pixels, Point, ScrollHandle, Stateful, Window, canvas, div, point, prelude::*, px,
 };
-use std::{collections::HashSet, time::Duration};
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
 use tdlib_rs::{
     enums::{StarSubscriptionType, StarSubscriptions},
     functions,
@@ -29,6 +32,19 @@ const FOLDED: f32 = 37.;
 const NEAR: f32 = 600.;
 /// kMaxUnreadWithoutConfirmation: more unread messages are not read without a question
 const MANY_UNREAD: i64 = 1000;
+/// dialogsFilterSlideDuration: the chats of one folder come in place of another's
+pub const FILTER_SLIDE: u64 = 200;
+
+/// The chats of the folder that was shown before, while those of the next one
+/// slide into their place: startChatsFilterSlide
+pub struct Slide {
+    pub from: i32,
+    /// Where they were scrolled to
+    pub scroll: ScrollHandle,
+    /// The new folder stands before the old one and comes from the left.
+    pub left: bool,
+    pub start: Instant,
+}
 
 #[derive(Default)]
 pub struct ListState {
@@ -51,6 +67,7 @@ pub struct ListState {
     /// both are known before their chats
     pub apps: HashSet<i64>,
     pub paid: HashSet<i64>,
+    pub slide: Option<Slide>,
 }
 
 impl Rustgram {
@@ -123,11 +140,33 @@ impl Rustgram {
         self.chat_list.focused = self.search.focus_handle(cx).is_focused(window);
         self.forum_rows_preload(cx);
         let folder = self.folder;
+        let drawn = self.chat_list.drawn.take();
         // Another folder is shown from its first chat. The topics of a group
         // are not scrolled here, so the way back from them finds the old place.
-        let moved = std::mem::replace(&mut self.chat_list.folder, folder) != folder;
+        let before = std::mem::replace(&mut self.chat_list.folder, folder);
+        let moved = before != folder;
         if moved {
+            // switchToChatsFilter: one folder slides over another by their
+            // order, if the chats of the old one were there to be seen.
+            let place = |id: i32| self.folders.iter().position(|folder| folder.id == id);
+            // Only where the folders are tabs above the chats: _chatFilters.
+            let tabs = crate::app::layout::is_single(window) && self.folders.len() > 1;
+            let plain = tabs && drawn && self.search.read(cx).text().trim().is_empty();
+            let was = ScrollHandle::new();
+            was.set_offset(self.chat_list.scroll.offset());
+            self.chat_list.slide = match (place(before), place(folder)) {
+                (Some(old), Some(new)) if plain => {
+                    Some(Slide { from: before, scroll: was, left: new < old, start: Instant::now() })
+                }
+                _ => None,
+            };
             self.chat_list.scroll.set_offset(point(px(0.), px(0.)));
+        }
+        if let Some(slide) = &self.chat_list.slide {
+            match anim::progress(slide.start, FILTER_SLIDE) < 1. {
+                true => window.request_animation_frame(),
+                false => self.chat_list.slide = None,
+            }
         }
         let (top, most) = self.chats_scrolled();
         // The large stories leave with the first chat: dialogsRowHeight.
@@ -137,7 +176,7 @@ impl Rustgram {
         // How far the chats can be scrolled is known from the last frame. It
         // says nothing if they were not drawn then, because a chat or the
         // topics of a group stood in their place, or if the folder is new.
-        let known = self.chat_list.drawn.take() && !moved;
+        let known = drawn && !moved;
         // A list that is shorter than the window asks too: visibleTopBottomUpdated.
         let near = known && most - top < NEAR;
         // What is found, and what was found lately, stands in the place of the

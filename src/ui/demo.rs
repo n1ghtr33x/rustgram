@@ -89,6 +89,7 @@ impl Rustgram {
         self.rebuild();
         self.load_pins(cx);
         self.typing.show(12, "Лена Соколова");
+        self.chat_rows_demo_busy(cx);
         self.add_demo_room();
         self.add_demo_badges();
         self.linked.insert(101, model::DEMO_COMMENTS);
