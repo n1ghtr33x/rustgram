@@ -107,3 +107,13 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_bot_texts_wrong" = "Not saved: the name is empty or one of the texts is too long";
 "own_bot_without_name" = "The bot has no username";
 "own_name_first" = "Make it the first";
+"own_story_recent_first" = "Recent first";
+"own_story_reacted_first" = "Reactions first";
+"own_story_needs_premium" = "Only Telegram Premium subscribers may post stories.";
+"own_story_too_many" = "There are already too many active stories.";
+"own_story_week_limit" = "You have posted as many stories as a week allows.";
+"own_story_month_limit" = "You have posted as many stories as a month allows.";
+"own_story_again_in" = "Try again in {left}.";
+"own_story_wrong_file" = "This file cannot be made into a story";
+"own_story_editor" = "Edit photo";
+"own_story_hours" = "{count} h";

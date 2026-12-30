@@ -103,3 +103,13 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_bot_texts_wrong" = "Не сохранено: название пустое или один из текстов слишком длинный";
 "own_bot_without_name" = "У бота нет имени пользователя";
 "own_name_first" = "Сделать первой";
+"own_story_recent_first" = "Сначала новые";
+"own_story_reacted_first" = "Сначала с реакцией";
+"own_story_needs_premium" = "Публиковать истории могут только подписчики Telegram Premium.";
+"own_story_too_many" = "Активных историй уже слишком много.";
+"own_story_week_limit" = "Лимит историй на неделю исчерпан.";
+"own_story_month_limit" = "Лимит историй на месяц исчерпан.";
+"own_story_again_in" = "Попробуйте снова через {left}.";
+"own_story_wrong_file" = "Из этого файла не получится сделать историю";
+"own_story_editor" = "Изменить фото";
+"own_story_hours" = "{count} ч";
