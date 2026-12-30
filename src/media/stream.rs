@@ -7,7 +7,7 @@ use anyhow::{Result, anyhow, ensure};
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use futures::executor::block_on;
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU32, AtomicU64, Ordering},
@@ -96,7 +96,7 @@ impl Remote {
             let size = found.size.max(0) as u64;
             ensure!(size > 0, "nobody knows how large file {file} is");
             let ahead = (size / seconds.max(1) as u64 * AHEAD).clamp(8 * PART, 512 * PART);
-            let mut load = Load { client, file, asked: None };
+            let mut load = Load::new(client, file);
             Ok((size, Box::new(move |at, count| block_on(load.part(at, count, ahead, size)))))
         })
     }
@@ -121,7 +121,11 @@ fn failed(error: tdlib_rs::types::Error) -> anyhow::Error {
     anyhow!("{} {}", error.code, error.message)
 }
 
-/// The downloading of a file for a stream. It ends together with the stream.
+/// How many streams read a file of a client, and whether TDLib was asked for it
+static READ: Mutex<BTreeMap<(i32, i32), (usize, bool)>> = Mutex::new(BTreeMap::new());
+
+/// The downloading of a file for a stream. It ends together with the last
+/// stream of this file: a film that begins to sound has another one.
 struct Load {
     client: i32,
     file: i32,
@@ -130,6 +134,26 @@ struct Load {
 }
 
 impl Load {
+    fn new(client: i32, file: i32) -> Self {
+        READ.lock().unwrap_or_else(PoisonError::into_inner).entry((client, file)).or_default().0 += 1;
+        Self { client, file, asked: None }
+    }
+
+    /// One stream less. Returns whether the downloading has to end: nobody else
+    /// reads the file, and one of its streams has asked for it.
+    fn leave(&self) -> bool {
+        let mut read = READ.lock().unwrap_or_else(PoisonError::into_inner);
+        let key = (self.client, self.file);
+        let Some((count, asked)) = read.get_mut(&key) else { return false };
+        *count -= 1;
+        *asked |= self.asked.is_some();
+        let ends = *count == 0 && *asked;
+        if *count == 0 {
+            read.remove(&key);
+        }
+        ends
+    }
+
     async fn part(&mut self, at: u64, count: usize, ahead: u64, size: u64) -> Result<(Option<Vec<u8>>, u64)> {
         let (client, file) = (self.client, self.file);
         let prefix = functions::get_file_downloaded_prefix_size(file, at as i64, client).await;
@@ -160,7 +184,7 @@ fn asks(asked: Option<(u64, u64, Instant)>, at: u64, here: bool, ahead: u64, siz
 impl Drop for Load {
     fn drop(&mut self) {
         // The list of downloads goes on by itself: TDLib keeps the two apart.
-        if self.asked.is_some() {
+        if self.leave() {
             let _ = block_on(functions::cancel_download_file(self.file, false, self.client));
         }
     }
@@ -439,6 +463,20 @@ pub mod tests {
         video,
     };
     use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn the_last_stream_ends_the_download() {
+        // No client has this number.
+        let mut loads = [(); 3].map(|_| Load::new(-7, 1));
+        loads[0].asked = Some((0, 1, Instant::now()));
+        let ends = loads.each_ref().map(Load::leave);
+        // Dropping them would leave once more.
+        loads.into_iter().for_each(std::mem::forget);
+        assert_eq!(ends, [false, false, true]);
+        let quiet = Load::new(-7, 1);
+        assert!(!quiet.leave(), "nothing was asked for");
+        std::mem::forget(quiet);
+    }
 
     /// A film of 20 seconds that is several parts long. Its index is where
     /// Windows puts it, after the pictures, unless it is moved.

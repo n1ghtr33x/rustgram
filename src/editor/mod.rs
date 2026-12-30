@@ -205,6 +205,9 @@ pub struct Editor {
     slots: Rc<RefCell<HashMap<&'static str, Bounds<Pixels>>>>,
     /// The picture that goes into the box is being made.
     saving: bool,
+    /// Pictures that are still read, or on their way: the photo is not done
+    /// without them.
+    coming: usize,
 }
 
 impl Rustgram {
@@ -258,7 +261,10 @@ impl Rustgram {
         if let Some(editor) = self.editor.open.take() {
             self.editor.brushes = editor.read(cx).brushes.clone();
         }
-        window.focus(&self.caption.focus_handle(cx), cx);
+        // A photo may be done after the lock or another account has come.
+        if self.shown && !crate::app::lock::on() {
+            window.focus(&self.caption.focus_handle(cx), cx);
+        }
         cx.notify();
     }
 
@@ -400,6 +406,7 @@ impl Editor {
             menu_ghost: Default::default(),
             slots: Rc::default(),
             saving: false,
+            coming: 0,
         }
     }
 
@@ -472,7 +479,7 @@ impl Editor {
 
     /// Done: from the painting back to the crop, and from there into the box
     fn done(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.saving {
+        if self.saving || self.coming > 0 {
             return;
         }
         if self.paints {
@@ -708,8 +715,8 @@ impl Editor {
             Some("ctrl-]") if chosen => self.scene.shift(true),
             Some("ctrl-[") if chosen => self.scene.shift(false),
             Some("escape") => self.cancel(window, cx),
-            Some("tab") => step_focus(true, &self.focus.clone(), window, cx),
-            Some("shift-tab") => step_focus(false, &self.focus.clone(), window, cx),
+            Some("tab") => _ = step_focus(true, &self.focus.clone(), window, cx),
+            Some("shift-tab") => _ = step_focus(false, &self.focus.clone(), window, cx),
             // A button with the focus is pressed by GPUI itself.
             Some("enter") if self.focus.is_focused(window) && !event.is_held => self.done(window, cx),
             _ => return,
@@ -986,7 +993,7 @@ impl Editor {
     fn done_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         self.edge_button("editor-done", t("lng_box_done"), "mediaviewTextLinkFg")
             // photoEditorButtonDisabledOpacity
-            .when(self.saving, |el| el.opacity(0.35))
+            .when(self.saving || self.coming > 0, |el| el.opacity(0.35))
             .on_click(cx.listener(|this, _, window, cx| this.done(window, cx)))
     }
 

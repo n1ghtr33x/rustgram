@@ -57,6 +57,7 @@ impl Default for Brushes {
     fn default() -> Self {
         let kinds = [0xea2739, 0xfc964d, 0xfcde65, 0, 0].map(|color| Brush { color, ratio: 0.9 });
         let words = Text {
+            typed: String::new(),
             text: String::new(),
             color: 0xffffff,
             size: 1. / 15.,

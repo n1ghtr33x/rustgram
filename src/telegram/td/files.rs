@@ -114,7 +114,7 @@ impl Rustgram {
 
     /// Stops a download, and forgets why the file was wanted.
     pub fn stop_download(&mut self, id: i32, cx: &mut Context<Self>) {
-        download_bar::remove(cx.entity_id(), id);
+        self.bar_drop(id, cx);
         Rc::make_mut(&mut self.progress).remove(&id);
         cx.notify();
         let Some(td) = &mut self.td else { return };
@@ -134,14 +134,19 @@ impl Rustgram {
 
     /// Downloads a file unless TDLib already has it.
     pub fn fetch(&mut self, file: &types::File, cx: &mut Context<Self>) {
-        let id = file.id;
-        if let Some(copy) = crate::media::save::copy_of(file) {
-            self.file_ready(id, &copy.to_string_lossy(), cx);
-        } else if file.local.is_downloading_completed {
-            self.file_ready(id, &file.local.path, cx);
-        } else {
-            self.download(id, cx);
+        if !self.have(file, cx) {
+            self.download(file.id, cx);
         }
+    }
+
+    /// Takes note of a file that is on the disk: the copy that the user has
+    /// asked for comes before the one of TDLib. False when there is none.
+    pub fn have(&mut self, file: &types::File, cx: &mut Context<Self>) -> bool {
+        let copy = crate::media::save::copy_of(file).map(|copy| copy.to_string_lossy().into_owned());
+        let own = || file.local.is_downloading_completed.then(|| file.local.path.clone());
+        let Some(path) = copy.or_else(own) else { return false };
+        self.file_ready(file.id, &path, cx);
+        true
     }
 
     pub fn download(&mut self, id: i32, cx: &mut Context<Self>) {
@@ -157,14 +162,12 @@ impl Rustgram {
         match result {
             // The file may have been completed since the message was sent to us,
             // and then there is no further update about it.
-            Ok(File::File(file)) if file.local.is_downloading_completed => {
-                self.file_ready(id, &file.local.path, cx);
-            }
+            Ok(File::File(file)) if file.local.is_downloading_completed => _ = self.have(&file, cx),
             Ok(_) => {}
             Err(error) => {
                 eprintln!("TDLib: {} {}", error.code, error.message);
                 let asked = download_bar::asked(cx.entity_id(), id);
-                download_bar::remove(cx.entity_id(), id);
+                self.bar_drop(id, cx);
                 let played = self.td.as_mut().and_then(|td| td.to_play.remove(&id)).is_some();
                 if asked || played {
                     self.notify_user("Не удалось скачать файл".into(), cx);

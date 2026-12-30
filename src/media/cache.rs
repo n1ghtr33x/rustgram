@@ -16,10 +16,11 @@ use crate::{
     ui::Rustgram,
 };
 use gpui::{
-    Animation, AnimationExt, AnyElement, Bounds, Context, Div, FontWeight, Hsla, PathBuilder, Pixels, Window, canvas,
+    Animation, AnimationExt, AnyElement, Bounds, Context, EntityId, Div, FontWeight, Hsla, PathBuilder, Pixels, Window, canvas,
     div, point, prelude::*, px,
 };
 use std::{
+    collections::HashMap,
     cell::{Cell, RefCell},
     os::windows::ffi::OsStrExt,
     time::{Duration, Instant},
@@ -101,16 +102,16 @@ struct Cache {
     refused: (usize, usize),
     /// The size of the disk and what is free on it
     disk: (i64, i64),
-    /// When the limits were looked at last
-    trimmed: Option<Instant>,
 }
 
 thread_local! {
     static CACHE: RefCell<Cache> =
-        const { RefCell::new(Cache { sizes: None, chosen: [true; PARTS], asked: Vec::new(), refused: (0, 0), disk: (0, 0), trimmed: None }) };
+        const { RefCell::new(Cache { sizes: None, chosen: [true; PARTS], asked: Vec::new(), refused: (0, 0), disk: (0, 0) }) };
     /// The limits that the user has chosen: megabytes in all, megabytes of
     /// large files, and days, or 0 for ever. Nothing is deleted without them.
     static LIMITS: Cell<Option<[u32; 3]>> = const { Cell::new(None) };
+    /// When they were looked at last. Every account has files of its own.
+    static TRIMMED: RefCell<HashMap<EntityId, Instant>> = RefCell::default();
 }
 
 /// How often the limits are looked at while files come
@@ -487,7 +488,7 @@ impl Rustgram {
     /// been used within the last hour stays: storage_immunity_delay.
     fn trim_cache(&mut self, cx: &mut Context<Self>) {
         let (Some([total, media, days]), Some(client)) = (LIMITS.get(), self.client()) else { return };
-        CACHE.with_borrow_mut(|cache| cache.trimmed = Some(Instant::now()));
+        TRIMMED.with_borrow_mut(|trimmed| trimmed.insert(cx.entity_id(), Instant::now()));
         let days = if days == 0 { i32::MAX } else { days as i32 * 24 * 60 * 60 };
         let small = ((0..LARGE).flat_map(kinds).collect::<Vec<_>>(), total - media);
         cx.spawn(async move |this, cx| {
@@ -511,8 +512,8 @@ impl Rustgram {
 
     /// A file has come: now and then the limits are looked at.
     pub fn cache_grows(&mut self, cx: &mut Context<Self>) {
-        let due = |cache: &Cache| cache.trimmed.is_none_or(|last| last.elapsed() >= TRIM);
-        if LIMITS.get().is_some() && CACHE.with_borrow(due) {
+        let last = TRIMMED.with_borrow(|trimmed| trimmed.get(&cx.entity_id()).copied());
+        if LIMITS.get().is_some() && last.is_none_or(|last| last.elapsed() >= TRIM) {
             self.trim_cache(cx);
         }
     }

@@ -16,8 +16,8 @@ use crate::{
     kit::theme::c,
     ui::{Rustgram, avatar},
 };
-use gpui::{AnyElement, Context, Entity, FontWeight, Window, canvas, div, prelude::*, px};
-use std::{cell::RefCell, collections::HashSet};
+use gpui::{AnyElement, Context, Entity, EntityId, FontWeight, Window, canvas, div, prelude::*, px};
+use std::{cell::RefCell, collections::{HashMap, HashSet}};
 use tdlib_rs::{enums, functions, types};
 
 /// A file in the list of downloads
@@ -67,7 +67,12 @@ struct Found {
 }
 
 thread_local! {
-    static FOUND: RefCell<Found> = RefCell::default();
+    static FOUND: RefCell<HashMap<EntityId, Found>> = RefCell::default();
+}
+
+/// What an account looks for on its page
+fn found<R>(account: EntityId, with: impl FnOnce(&mut Found) -> R) -> R {
+    FOUND.with_borrow_mut(|found| with(found.entry(account).or_default()))
 }
 
 /// What TDLib knows about files
@@ -122,21 +127,19 @@ impl Rustgram {
 
     /// Downloads a file the user clicked, and puts it in the list if it belongs
     /// there. With `downloads_ask` its place is chosen first, unless the file is
-    /// only wanted to `play` it or is known to go `to` some place.
+    /// known to go `to` some place.
     pub fn download_listed(
         &mut self,
         (chat, message): (i64, i64),
         file: i32,
-        play: bool,
         to: Option<Target>,
         cx: &mut Context<Self>,
     ) {
-        let asks = save::asks() && !play && to.is_none();
-        let play = play.then_some((chat, message));
-        let Some(going) = self.going(chat, message, file, cx) else { return self.download_and(file, play, cx) };
+        let asks = save::asks() && to.is_none();
+        let Some(going) = self.going(chat, message, file, cx) else { return self.download(file, cx) };
         let going = Going { to, ..going };
         let (Some(client), Some(folder), true) = (self.client(), save::downloads(), asks) else {
-            return self.begin_download(going, play, cx);
+            return self.begin_download(going, cx);
         };
         cx.spawn(async move |this, cx| {
             // The name comes from somebody else: TDLib makes one of it that is safe.
@@ -150,16 +153,15 @@ impl Rustgram {
             // comes there later is not the one that was meant.
             let there = to.exists();
             let to = Some(Target::File(to, there));
-            let _ = this.update(cx, |this, cx| this.begin_download(Going { to, ..going }, play, cx));
+            let _ = this.update(cx, |this, cx| this.begin_download(Going { to, ..going }, cx));
         })
         .detach();
     }
 
-    fn begin_download(&mut self, going: Going, play: Option<(i64, i64)>, cx: &mut Context<Self>) {
+    fn begin_download(&mut self, going: Going, cx: &mut Context<Self>) {
         let Going { file, chat, message, thumb, .. } = going;
         download_bar::add(cx.entity_id(), going);
         self.want_files(&[thumb], cx);
-        self.play_later(file, play);
         self.download_to_list(file, (chat, message), cx);
         cx.notify();
     }
@@ -187,7 +189,7 @@ impl Rustgram {
             for file in files_of(left.unwrap_or_default().into_iter(), client).await {
                 let _ = this.update(cx, |this, cx| match file.local.is_downloading_completed {
                     true => this.file_ready(file.id, &file.local.path, cx),
-                    false => download_bar::remove(cx.entity_id(), file.id),
+                    false => this.bar_drop(file.id, cx),
                 });
             }
         })
@@ -206,15 +208,14 @@ impl Rustgram {
         cx.subscribe(&field, |this, field, event, cx| {
             if matches!(event, InputEvent::Changed) {
                 let query = field.read(cx).text().trim().to_string();
-                if FOUND.with_borrow_mut(|found| std::mem::replace(&mut found.query, query.clone()) != query) {
+                if found(cx.entity_id(), |found| std::mem::replace(&mut found.query, query.clone()) != query) {
                     this.find_downloads(false, cx);
                 }
             }
         })
         .detach();
-        // The answers for the page that was open before, perhaps in another account, are still old.
-        let asked = FOUND.with_borrow(|found| found.asked);
-        FOUND.set(Found { field: Some(field), asked, ..Found::default() });
+        // The answers for the page that was open before are still old.
+        found(cx.entity_id(), |found| *found = Found { field: Some(field), asked: found.asked, ..Found::default() });
         self.find_downloads(false, cx);
     }
 
@@ -222,14 +223,14 @@ impl Rustgram {
     /// or with `more` those after the ones that are shown.
     fn find_downloads(&mut self, more: bool, cx: &mut Context<Self>) {
         let shown = self.settings.as_ref().and_then(|settings| settings.downloads.as_ref()).map_or(0, Vec::len);
-        let (query, from, asked) = FOUND.with_borrow_mut(|found| {
+        let (query, from, asked) = found(cx.entity_id(), |found| {
             let from = if more { std::mem::take(&mut found.next) } else { String::new() };
             found.asked += 1;
             found.loading = true;
             (found.query.clone(), from, found.asked)
         });
         let Some(client) = self.client() else {
-            FOUND.with_borrow_mut(|found| found.loading = false);
+            found(cx.entity_id(), |found| found.loading = false);
             let of = |chat: &model::Chat| {
                 let id = chat.id;
                 let loaded = move |m: &Message| {
@@ -258,7 +259,7 @@ impl Rustgram {
             let files = files_of(found.iter().map(|one| one.file_id), client).await;
             let _ = this.update(cx, |this, cx| {
                 // Something else has been asked for meanwhile.
-                let fresh = FOUND.with_borrow_mut(|state| {
+                let fresh = self::found(cx.entity_id(), |state| {
                     let fresh = state.asked == asked;
                     if fresh {
                         (state.next, state.loading) = (next, false);
@@ -379,7 +380,7 @@ impl Rustgram {
         let empty = |text| vec![note(text).pt(px(14.)).into_any_element()];
         let Some(list) = &settings.downloads else { return empty("Загружаем...") };
         let (field, query, next) =
-            FOUND.with_borrow(|found| (found.field.clone(), found.query.clone(), !found.next.is_empty() && !found.loading));
+            found(cx.entity_id(), |found| (found.field.clone(), found.query.clone(), !found.next.is_empty() && !found.loading));
         if list.is_empty() && query.is_empty() {
             return empty("Здесь появятся видео, музыка и файлы, которые вы скачаете из чатов.");
         }

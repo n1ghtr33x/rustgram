@@ -256,9 +256,11 @@ impl Rustgram {
         let Some(shared) = self.shared.get(&key) else { return };
         let owner = self.chat(key.0).map(|chat| chat.title.clone());
         let (media, text) = (shared.media.clone(), shared.text.clone());
+        let mut kinds = Vec::new();
         for chat in &mut self.chats {
             for message in chat.messages.iter_mut().chain(chat.last.as_mut()) {
                 if message.story == Some(key) {
+                    kinds.push(chat.kind);
                     (message.media, message.text, message.entities) = (media.clone(), text.text.clone(), text.entities.clone());
                     if let Some(name) = owner.clone() {
                         message.origin = Some(model::Origin { id: key.0, name });
@@ -266,7 +268,10 @@ impl Rustgram {
                 }
             }
         }
-        if let Some(media) = media.filter(|media| media.file != 0 && !self.layout.no_photos) {
+        let alone = |kind| self.comes_alone(kind, crate::media::options::Kind::Photo, 0);
+        if let Some(media) = media.filter(|media| media.file != 0)
+            && kinds.into_iter().any(alone)
+        {
             self.want_files(&[media.file], cx);
         }
     }

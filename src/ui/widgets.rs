@@ -65,9 +65,11 @@ pub fn key_stop(button: Stateful<Div>, over: &'static str) -> Stateful<Div> {
 }
 
 /// Moves the focus to the next stop inside a menu or a box, or to the one
-/// before, round and round: the keys never leave it.
-pub fn step_focus(forward: bool, within: &FocusHandle, window: &mut Window, cx: &mut App) {
+/// before, round and round: the keys never leave it. Says whether it has come
+/// past an end; the window always has other stops between the two.
+pub fn step_focus(forward: bool, within: &FocusHandle, window: &mut Window, cx: &mut App) -> bool {
     let before = window.focused(cx);
+    let mut past = false;
     // ponytail: GPUI knows the stops of the whole window only, so the ones
     // outside are passed by; a window has far fewer of them than this.
     for _ in 0..512 {
@@ -77,13 +79,15 @@ pub fn step_focus(forward: bool, within: &FocusHandle, window: &mut Window, cx: 
             window.focus_prev(cx);
         }
         if within.contains_focused(window, cx) && !within.is_focused(window) {
-            return;
+            return past;
         }
+        past = true;
     }
     // Nothing inside can have the focus.
     if let Some(before) = before {
         window.focus(&before, cx);
     }
+    past
 }
 
 pub fn avatar(id: i64, title: &str, photo: Option<&PathBuf>, size: f32) -> Div {

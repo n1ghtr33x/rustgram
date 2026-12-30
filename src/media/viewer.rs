@@ -1189,7 +1189,7 @@ impl Rustgram {
             if let Some(clip) = shot.media.clip.filter(|_| film) {
                 // It goes to the same folder once all of it is here.
                 let folder = crate::media::save::downloads().map(crate::media::save::Target::Folder);
-                self.download_listed((of.1, of.2), clip.file, false, folder, cx);
+                self.download_listed((of.1, of.2), clip.file, folder, cx);
             }
             self.notify_user(t("own_file_loading").into(), cx);
             return;

@@ -102,13 +102,13 @@ pub fn follow(account: EntityId, listed: Vec<(Going, bool)>) -> Vec<i32> {
     with(account, |bar| bar.going.iter().filter(left).map(|one| one.file).collect())
 }
 
-pub fn remove(account: EntityId, file: i32) {
+/// Takes a file away. Returns when all is over, if that is just now.
+fn remove(account: EntityId, file: i32) -> Option<Instant> {
     with(account, |bar| {
         bar.going.retain(|one| one.file != file);
-        if bar.over.is_none() && bar.going.iter().all(|one| one.done) {
-            bar.over = Some(Instant::now());
-        }
-    });
+        let over = bar.over.is_none() && bar.going.iter().all(|one| one.done);
+        over.then(|| *bar.over.insert(Instant::now()))
+    })
 }
 
 /// How much of what was asked for is here, and how much there is in all
@@ -140,7 +140,21 @@ impl Rustgram {
         });
         let Some((to, over)) = done else { return };
         self.keep_download(file, to, cx);
-        let Some(over) = over else { return };
+        if let Some(over) = over {
+            self.bar_stays(over, cx);
+        }
+    }
+
+    /// Nobody waits for a file any more.
+    pub fn bar_drop(&mut self, file: i32, cx: &mut Context<Self>) {
+        if let Some(over) = remove(cx.entity_id(), file) {
+            self.bar_stays(over, cx);
+        }
+    }
+
+    /// The bar goes a while after all is over.
+    fn bar_stays(&self, over: Instant, cx: &mut Context<Self>) {
+        let account = cx.entity_id();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(STAYS).await;
             let _ = this.update(cx, |_, cx| {

@@ -76,9 +76,12 @@ impl Rustgram {
         }
         // Everything else comes with the messages when their chat is opened next.
         if !gone.is_empty() {
-            self.chats.iter_mut().for_each(|chat| chat.loaded = false);
             // Old messages stay where they are read: the newest would take their place.
-            if let Some(open) = self.selected.filter(|id| self.chat(*id).is_some_and(|chat| chat.end == i64::MAX)) {
+            let open = self.selected;
+            for chat in self.chats.iter_mut().filter(|chat| Some(chat.id) != open || chat.end == i64::MAX) {
+                chat.loaded = false;
+            }
+            if let Some(open) = open.filter(|id| self.chat(*id).is_some_and(|chat| !chat.loaded)) {
                 self.load_history(open, cx);
             }
         }
