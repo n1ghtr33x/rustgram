@@ -1135,8 +1135,7 @@ impl Rustgram {
                     (None, None) => return false,
                 }
             }
-            // There is no window that shows a chat before it is opened.
-            ShowChatPreview => return false,
+            ShowChatPreview => return self.preview_by_key(window, cx),
             ShowAdminLog => {
                 let Some(found) = chat.and_then(|id| self.chat(id)).filter(|_| in_chat) else {
                     return false;
@@ -1193,6 +1192,10 @@ impl Rustgram {
     /// A key without modifiers. Returns whether the window had a use for it:
     /// otherwise it belongs to the text field with the focus, if there is one.
     pub fn window_key(&mut self, key: &str, shift: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // A preview is a menu too, but one that scrolls.
+        if self.preview_key(key, window, cx) {
+            return true;
+        }
         if crate::ui::menu_shown(window, cx) {
             return self.menu_key(key, window, cx);
         }

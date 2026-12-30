@@ -84,8 +84,6 @@ pub struct Choice {
     /// The chats that the open question is about: they stay the same
     /// whatever happens to the list meanwhile.
     asked: Vec<i64>,
-    /// The press that is being let go has chosen rows and is no click.
-    swept: bool,
 }
 
 impl Choice {
@@ -264,12 +262,7 @@ impl Rustgram {
     /// Any button goes down.
     pub fn choice_forget(&mut self) {
         let choice = &mut self.chat_list.choice;
-        (choice.press, choice.sweep, choice.swept) = (None, None, false);
-    }
-
-    /// Whether the click that comes now only ends a drag
-    pub fn choice_swept(&self) -> bool {
-        self.chat_list.choice.swept
+        (choice.press, choice.sweep) = (None, None);
     }
 
     /// Selection::updateDrag: the pointer goes over the rows with the button
@@ -323,7 +316,7 @@ impl Rustgram {
             true => choice.ids.extend(sweep.ids),
             false => choice.ids.retain(|id| !sweep.ids.contains(id)),
         }
-        choice.swept = true;
+        self.chat_list.spent = true;
         cx.notify();
     }
 

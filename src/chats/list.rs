@@ -14,7 +14,7 @@ use crate::{
     telegram::model::{ALL, ARCHIVE, Chat, ChatKind, Promo},
     stories::unfold::Unfold,
     telegram::td::list_of,
-    ui::{LINE, Rustgram, active_button, badge, menu_item, popup},
+    ui::{Hold, LINE, Preview, Rustgram, active_button, badge, menu_item, popup},
 };
 use gpui::{
     AnyElement, Context, Div, Focusable, FontWeight, MouseButton, Pixels, Point, ScrollHandle, Stateful,
@@ -67,6 +67,8 @@ pub enum Menu {
     Chosen,
     /// The folders for the chosen chats
     ChosenFolders,
+    /// A chat that is looked into: `preview` has it
+    Preview,
 }
 
 #[derive(Default)]
@@ -84,6 +86,13 @@ pub struct ListState {
     pub archive_menu: Option<(Menu, Point<Pixels>)>,
     /// The chats that are chosen to do something with all of them
     pub choice: Choice,
+    /// The chat that is looked into without opening it, and the press on a
+    /// photo that leads there
+    pub preview: Option<Preview>,
+    pub hold: Option<Hold>,
+    /// The press that is being let go has done something already and is no
+    /// click any more.
+    pub spent: bool,
     /// The stories are shown large, above the chats, or are on their way there
     pub stories_open: bool,
     pub unfold: Unfold,
@@ -190,7 +199,7 @@ impl Rustgram {
         (list.slide, list.press, list.pressed, list.by_swipe) = (None, None, None, false);
         (list.moving, list.swipe, list.unfold) = Default::default();
         list.stories_open = false;
-        list.archive_menu = None;
+        (list.archive_menu, list.preview, list.hold) = (None, None, None);
         list.choice = Choice::default();
         list.rows.take();
     }
@@ -246,6 +255,7 @@ impl Rustgram {
                 self.list_reveal(id);
             }
         }
+        self.preview_follow(cx);
         moves |= self.choice_follow(moved, cx) | self.list_step(drawn && !moved);
         let (top, most) = self.chats_scrolled();
         // The large stories leave with the first chat: dialogsRowHeight. On
@@ -455,8 +465,10 @@ impl Rustgram {
     /// The menu of the archive: one line or a whole row, and reading it all.
     pub fn archive_menu(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (menu, at) = self.chat_list.archive_menu?;
-        if menu != Menu::Archive {
-            return self.choice_menu(menu == Menu::ChosenFolders, at, self.chat_list.narrow, scale, cx);
+        match menu {
+            Menu::Archive => {}
+            Menu::Preview => return self.preview_popup(at, scale, cx),
+            _ => return self.choice_menu(menu == Menu::ChosenFolders, at, self.chat_list.narrow, scale, cx),
         }
         let folded = self.layout.archive_folded;
         let (name, words) = match folded {

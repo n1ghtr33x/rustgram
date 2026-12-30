@@ -871,7 +871,7 @@ impl Rustgram {
         let row = row
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                 // The press has moved the row to another place.
-                if this.chat_list.moving.was_dragged() || this.choice_swept() {
+                if this.chat_list.moving.was_dragged() || this.chat_list.spent {
                     return;
                 }
                 if plain && (this.choosing() || chooses(event.modifiers())) {
@@ -907,10 +907,18 @@ impl Rustgram {
             )
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, event: &gpui::MouseDownEvent, _, _| {
+                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
                     if this.choosing() {
-                        this.choice_press(id);
-                    } else if pinned && !chooses(event.modifiers) {
+                        return this.choice_press(id);
+                    } else if event.modifiers.alt {
+                        return this.preview_show(id, event.position, cx);
+                    } else if chooses(event.modifiers) {
+                        return;
+                    }
+                    if event.position.x - this.chat_list.scroll.bounds().left() < px(68.) {
+                        this.preview_hold(id, event.position, cx);
+                    }
+                    if pinned {
                         this.pins_press(id, event.position.y);
                     }
                 }),

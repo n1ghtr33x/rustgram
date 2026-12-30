@@ -45,6 +45,7 @@ mod frame;
 mod message_menu;
 mod opening;
 mod pictures;
+mod preview;
 mod widgets;
 
 pub use bubble::*;
@@ -53,6 +54,7 @@ pub use composer::*;
 pub use frame::*;
 pub use message_menu::*;
 pub use pictures::*;
+pub use preview::{Hold, Preview};
 pub use widgets::*;
 
 /// The family of the interface, which the user may change
