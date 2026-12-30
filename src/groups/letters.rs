@@ -4,6 +4,7 @@
 use crate::{
     kit::boxes::Dialog,
     kit::emoji,
+    kit::scroll::scrolled,
     telegram::model::{self, ALL, Chat, ChatKind, Message},
     kit::theme::c,
     ui::{Rustgram, Thread, avatar},
@@ -205,14 +206,9 @@ impl Rustgram {
                     this.enter_talk(chat, id, window, cx);
                 }))
         };
-        div().child(
-            div()
-                .id("talks")
-                .mx(px(-24.))
-                .max_h(px(380.))
-                .overflow_y_scroll()
-                .children(talks.iter().enumerate().map(row)),
-        )
+        let rows = talks.iter().enumerate().map(row);
+        let list = div().id("talks").mx(px(-24.)).max_h(px(380.)).overflow_y_scroll().children(rows);
+        div().child(scrolled("talks-scroll", list, |bar| bar.solid().edges()))
     }
 
     pub fn add_demo_letters(&mut self) {
