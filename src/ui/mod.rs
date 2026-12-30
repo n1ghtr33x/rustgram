@@ -436,6 +436,7 @@ pub struct Rustgram {
     pub panel: Panel,
     /// Photos and videos in the send box; it is open while there are any.
     pub photos: Vec<Attachment>,
+    pub editor: crate::editor::State,
     /// Whether to send them without compression.
     pub as_files: bool,
     /// Whether the pictures are sent covered
@@ -671,6 +672,7 @@ impl Rustgram {
             drafts: Default::default(),
             panel: Panel::new(panel_find),
             photos: Vec::new(),
+            editor: Default::default(),
             as_files: false,
             veil: false,
             caption,

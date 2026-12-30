@@ -31,3 +31,7 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_download_path_usual" = "Папка Rustgram в «Загрузках» системы";
 "own_cache_no_limit" = "Нет";
 "own_cache_clear_sure" = "Удалить с компьютера {size}?\n{kinds}\n\nВ Telegram эти файлы останутся. Сохранённое в папку загрузок не пострадает.";
+"own_editor_failed" = "Не удалось открыть это фото";
+"own_editor_not_saved" = "Не удалось сохранить фото";
+"own_editor_keys_paste" = "Вставить изображение";
+"own_voice_failed" = "Не удалось отправить этот файл как голосовое";
