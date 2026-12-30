@@ -140,8 +140,11 @@ pub struct Layout {
     pub recent_settings: Vec<String>,
     /// The brushes of the photo editor, as `Brushes::line` writes them down
     pub brushes: String,
-    /// The language to translate messages into, if one was chosen
+    /// The language to translate messages into, if one was chosen, those that
+    /// are not translated, if not only the own one, and no such button at all
     pub translate_to: String,
+    pub translate_skip: Vec<String>,
+    pub no_translate: bool,
     /// The passcode as `lock.rs` writes it down
     pub lock: Option<String>,
     /// Minutes without a touch before it is asked for
@@ -287,11 +290,13 @@ impl Layout {
         crate::kit::anim::STILL.store(self.still, Ordering::Relaxed);
         crate::media::power::apply(self.still);
         crate::app::notify::set_place(&self.place);
+        crate::messages::translate::apply(self);
     }
 
     /// The settings that are only written down when they are on
-    fn flags(&mut self) -> [(&'static str, &mut bool); 38] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 39] {
         [
+            ("translate_button_off", &mut self.no_translate),
             ("wallpaper_tile", &mut self.tile_day),
             ("wallpaper_night_tile_off", &mut self.no_tile_night),
             ("auto_night", &mut self.themes.auto),
@@ -392,6 +397,9 @@ impl Layout {
                 }
                 ("brushes", value) => layout.brushes = value.into(),
                 ("translate_to", value) => layout.translate_to = value.into(),
+                ("translate_skip", value) => {
+                    layout.translate_skip = value.split_whitespace().map(String::from).collect();
+                }
                 ("separate_window", value) => layout.rooms.extend(crate::app::rooms::Closed::read(value)),
                 ("mute_periods", value) => {
                     let periods = value.split_whitespace().filter_map(|n| n.parse().ok());
@@ -508,6 +516,7 @@ impl Layout {
             false => format!("{name} = {}\n", words.join(" ")),
         };
         let recent = list("recent_emoji", &self.recent) + &list("recent_settings", &self.recent_settings);
+        let recent = recent + &list("translate_skip", &self.translate_skip);
         let recent = match self.brushes.is_empty() {
             true => recent,
             false => format!("{recent}brushes = {}\n", self.brushes),
@@ -858,7 +867,8 @@ mod tests {
         assert_eq!(Layout::parse(&layout.text()), layout);
         assert!(Layout::parse("archive_folded = true").archive_folded);
         let recent_settings = vec!["proxies".to_string(), "privacy-Phone".to_string()];
-        let layout = Layout { recent_settings, ..Layout::default() };
+        let translate_skip = vec!["ru".to_string(), "uk".into()];
+        let layout = Layout { recent_settings, translate_skip, translate_to: "de".into(), ..Layout::default() };
         assert_eq!(Layout::parse(&layout.text()), layout);
         for quick_action in crate::chats::quick::Quick::ALL {
             let layout = Layout { quick_action, ..Layout::default() };

@@ -91,3 +91,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "lng_manage_messages_ttl_after3" = "1 month";
 "lng_profile_export_channel" = "Export channel history";
 "lng_recent_hide_button" = "Hide";
+"own_translate_to" = "Translate to";
+"lng_settings_network_proxy" = "Network and proxy";
+"lng_translate_settings_subtitle" = "Translate Messages";

@@ -148,6 +148,11 @@ pub fn t(key: &'static str) -> &'static str {
     find(&LANGS, key).unwrap_or_else(|| missing(key))
 }
 
+/// The words for a key that only some languages have
+pub fn maybe(key: &str) -> Option<&'static str> {
+    find(&LANGS, key)
+}
+
 /// The words with values in place of the `{names}`.
 pub fn tf(key: &str, values: &[(&str, &str)]) -> String {
     fill(find(&LANGS, key).unwrap_or_else(|| missing(key)), values)

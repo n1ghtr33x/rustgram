@@ -87,3 +87,4 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_set_own_about" = "Правая кнопка мыши на стикере: обложка набора и удаление.";
 "own_find_emoji" = "Поиск эмодзи";
 "own_found" = "Найдено";
+"own_translate_to" = "Переводить на";

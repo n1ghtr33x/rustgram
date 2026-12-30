@@ -34,7 +34,12 @@ impl Rustgram {
         let scroll = settings.scrolls.get(&page).cloned().unwrap_or_default();
         begin_page(&scroll);
         let body = self.settings_body(page, settings, scale, cx);
-        let field = (page == Page::Search).then(|| self.search_field(settings, scale, cx)).flatten();
+        let field = match page {
+            Page::Search => settings.find.clone(),
+            Page::TranslateTo | Page::TranslateSkip => settings.narrow.clone(),
+            _ => None,
+        };
+        let field = field.map(|field| self.search_field(field, scale, cx));
         let field_height = if field.is_some() { search::FIELD } else { 0. };
         // infoLayerTopBarBack, infoLayerTopBarClose
         let button = |id: &'static str, name: &'static str| {
@@ -221,6 +226,9 @@ impl Rustgram {
             Page::Data => self.data_page(settings, cx),
             Page::Folders => self.folders_page(scale, cx),
             Page::System => self.system_page(settings.autostart, cx),
+            Page::Language => self.language_page(cx),
+            Page::TranslateTo => self.tongues_page(false, cx),
+            Page::TranslateSkip => self.tongues_page(true, cx),
             Page::Shortcuts => self.shortcuts_page(scale, cx),
             Page::Search => self.search_page(scale, cx),
         }
@@ -434,6 +442,8 @@ impl Rustgram {
             .on_click(cx.listener(|this, _, window, cx| this.ask_devices(window, cx)))
             .into_any_element(),
         );
+        let language = crate::messages::tongue::name(crate::messages::translate::home());
+        body.push(link("settings-language", "menu_translate", t("lng_settings_language"), language, Page::Language));
         body.push(gap().into_any_element());
         body.push(note(format!("Rustgram {}", env!("CARGO_PKG_VERSION"))).pt(px(10.)).into_any_element());
         body

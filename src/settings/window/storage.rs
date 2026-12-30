@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::{
-    kit::lang::t,
+    kit::lang::{t, tf},
     media::{
         boxes::About,
         cache, options,
@@ -137,12 +137,23 @@ impl Rustgram {
                 .on_click(cx.listener(|this, _, window, cx| this.open_power_box(window, cx)))
                 .into_any_element(),
             gap().into_any_element(),
-            head("Соединение").into_any_element(),
-            row("proxies", "Прокси", String::new())
+            head(t("lng_settings_network_proxy")).into_any_element(),
+            row("proxies", t("lng_settings_connection_type"), self.connection_type())
                 .on_click(cx.listener(|this, _, window, cx| this.ask_proxies(window, cx)))
                 .into_any_element(),
             div().children(self.media_box(cx)).into_any_element(),
         ]
+    }
+
+    /// The state of the connection, as setupConnectionType has it: TDLib only
+    /// has the transport over TCP.
+    fn connection_type(&self) -> String {
+        match (self.chat_list.proxy, self.link.is_some()) {
+            (true, true) => t("lng_connection_proxy_connecting").into(),
+            (true, false) => tf("lng_connection_proxy", &[("transport", "TCP")]),
+            (false, true) => t("lng_connection_auto_connecting").into(),
+            (false, false) => tf("lng_connection_auto", &[("transport", "TCP")]),
+        }
     }
 
     /// A kind of chats: the row opens its box, and the switch at its end turns

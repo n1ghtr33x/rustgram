@@ -15,6 +15,7 @@ use tdlib_rs::{enums::OptionValue, types};
 mod account_page;
 mod devices;
 mod guests;
+mod language;
 mod links;
 mod main_page;
 mod notifications;
@@ -73,6 +74,10 @@ pub enum Page {
     Folders,
     Stickers,
     System,
+    /// The language, and what is translated
+    Language,
+    TranslateTo,
+    TranslateSkip,
     /// The key combinations
     Shortcuts,
     /// The search over all the others
@@ -106,6 +111,9 @@ impl Page {
             Self::Data => "Данные и память",
             Self::Folders => "Папки с чатами",
             Self::System => "Система",
+            Self::Language => t("lng_settings_language"),
+            Self::TranslateTo => t("own_translate_to"),
+            Self::TranslateSkip => t("lng_translate_settings_choose"),
             Self::Shortcuts => t("lng_settings_shortcuts"),
             Self::Search => t("lng_dlg_filter"),
         }
@@ -113,7 +121,7 @@ impl Page {
 
     /// The page that a row with this name leads to
     fn titled(label: &str) -> Option<Self> {
-        const NAMED: [Page; 21] = [
+        const NAMED: [Page; 24] = [
             Page::Account,
             Page::Notifications,
             Page::Apart,
@@ -134,6 +142,9 @@ impl Page {
             Page::Data,
             Page::Folders,
             Page::System,
+            Page::Language,
+            Page::TranslateTo,
+            Page::TranslateSkip,
             Page::Shortcuts,
         ];
         let rules = PRIVATE[..ROWS].iter().copied().chain([Private::Peer]).map(Self::Rule);
@@ -150,6 +161,7 @@ impl Page {
             }
             Self::Apart | Self::Kind(_) => Some(Self::Notifications),
             Self::Downloads => Some(Self::Data),
+            Self::TranslateTo | Self::TranslateSkip => Some(Self::Language),
             _ => Some(Self::Main),
         }
     }
@@ -225,6 +237,10 @@ pub struct Settings {
     /// questions about Telegram that are found along with the settings
     find: Option<Entity<TextInput>>,
     searched: Option<Page>,
+    /// The field above a list of languages, and those that were chosen when
+    /// the page opened, which stay at the top
+    narrow: Option<Entity<TextInput>>,
+    tongues: Vec<String>,
     faq: Option<Vec<search::Finding>>,
     menu: Option<(Point<Pixels>, Menu)>,
 }
@@ -371,6 +387,14 @@ impl Rustgram {
             Page::Folders => self.load_offers(cx),
             Page::System => self.load_system(cx),
             Page::Search => self.load_settings_search(window, cx),
+            Page::TranslateTo | Page::TranslateSkip => {
+                let chosen = match page {
+                    Page::TranslateSkip => crate::messages::translate::skipped(&self.layout),
+                    _ => vec![crate::messages::translate::target(&self.layout).to_string()],
+                };
+                self.change_settings(|settings| settings.tongues = chosen, cx);
+                self.load_narrow(window, cx);
+            }
             // A link and the search come here past the page with the choices.
             _ if self.settings.as_ref().is_some_and(|settings| settings.rules.len() < PRIVATE.len())
                 && std::iter::successors(page.up(), |page| page.up()).any(|page| page == Page::Privacy) =>

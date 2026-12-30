@@ -45,7 +45,7 @@ enum To {
 
 /// The pages that have rows of their own to be found. The others are lists of
 /// people, chats and files.
-const PAGES: [Page; 19] = [
+const PAGES: [Page; 20] = [
     Page::Main,
     Page::Account,
     Page::Notifications,
@@ -65,6 +65,7 @@ const PAGES: [Page; 19] = [
     Page::Data,
     Page::Folders,
     Page::System,
+    Page::Language,
 ];
 
 /// Other words for the rows, in both languages: the keywords of the entries
@@ -173,6 +174,10 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("cache", "очистить кэш память clear cache storage local"),
     ("power", "анимация энергосбережение battery animations power saving"),
     ("proxies", "прокси vpn proxy socks mtproto connection"),
+    ("settings-language", "перевод локализация language translate localization"),
+    ("translate-show", "перевод кнопка translate button show"),
+    ("translate-to", "язык перевода translate language target"),
+    ("translate-skip", "перевод не переводить do not translate skip languages"),
     ("autostart", "автозапуск launch startup windows autostart"),
     ("start-in-tray", "свёрнуто launch minimized tray"),
     ("close-to-tray", "крестик выход close tray background"),
@@ -436,8 +441,7 @@ impl Rustgram {
         self.change_settings(|settings| settings.searched = Some(settings.page), cx);
     }
 
-    pub fn search_field(&self, settings: &Settings, scale: f32, cx: &mut Context<Self>) -> Option<Div> {
-        let find = settings.find.clone()?;
+    pub fn search_field(&self, find: Entity<TextInput>, scale: f32, cx: &mut Context<Self>) -> Div {
         let full = !find.read(cx).text().is_empty();
         let clear = {
             let find = find.clone();
@@ -455,19 +459,17 @@ impl Rustgram {
                 .child(icon("box_button_close", c("boxTitleCloseFg"), scale))
                 .on_click(cx.listener(move |_, _, _, cx| find.update(cx, |find, cx| find.set("", cx))))
         };
-        Some(
-            div()
-                .relative()
-                .flex_none()
-                .h(px(FIELD))
-                .bg(c("boxSearchBg"))
-                // One line has nothing below, so the keys go to what was found.
-                .capture_action(cx.listener(|_, _: &Down, window, cx| into_rows(window, cx)))
-                .capture_action(cx.listener(|_, _: &PageDown, window, cx| into_rows(window, cx)))
-                .child(icon("box_search", c("menuIconFg"), scale).absolute().left(px(17.)).top(px(15.)))
-                .child(div().absolute().left(px(50.)).right(px(54.)).top(px(14.)).child(find))
-                .when(full, |el| el.child(clear)),
-        )
+        div()
+            .relative()
+            .flex_none()
+            .h(px(FIELD))
+            .bg(c("boxSearchBg"))
+            // One line has nothing below, so the keys go to what was found.
+            .capture_action(cx.listener(|_, _: &Down, window, cx| into_rows(window, cx)))
+            .capture_action(cx.listener(|_, _: &PageDown, window, cx| into_rows(window, cx)))
+            .child(icon("box_search", c("menuIconFg"), scale).absolute().left(px(17.)).top(px(15.)))
+            .child(div().absolute().left(px(50.)).right(px(54.)).top(px(14.)).child(find))
+            .when(full, |el| el.child(clear))
     }
 
     pub fn search_page(&self, scale: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {

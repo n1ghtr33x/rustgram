@@ -103,6 +103,9 @@ const LINKS: &[(&str, Page, &str)] = &[
     ("appearance/stickers-and-emoji", Page::Stickers, ""),
     ("appearance/stickers-and-emoji/emoji/quick-reaction", Page::Chats, "quick-reaction"),
     ("power-saving", Page::Chats, "moving"),
+    ("language", Page::Language, ""),
+    ("language/show-button", Page::Language, "translate-show"),
+    ("language/do-not-translate", Page::Language, "translate-skip"),
 ];
 
 /// The link as it was written, without `tg://settings/`
@@ -114,6 +117,7 @@ fn written(section: &SettingsSection) -> String {
         S::DataAndStorage(section) => ("data", section.subsection.as_str()),
         S::Devices(section) => ("devices", section.subsection.as_str()),
         S::EditProfile(section) => ("edit", section.subsection.as_str()),
+        S::Language(section) => ("language", section.subsection.as_str()),
         S::Notifications(section) => ("notifications", section.subsection.as_str()),
         S::PowerSaving(section) => ("power-saving", section.subsection.as_str()),
         S::PrivacyAndSecurity(section) => ("privacy", section.subsection.as_str()),
