@@ -2,6 +2,7 @@
 //! from every chat.
 
 use crate::{
+    chats::secret::Ask,
     kit::boxes::Dialog,
     kit::emoji,
     kit::icons::icon,
@@ -26,6 +27,27 @@ pub struct Part {
     order: i64,
     pinned: bool,
     last: Option<Message>,
+}
+
+/// The pinned parts trade places, and Telegram's numbers stay the same. Gives
+/// the pinned ones before, unless nothing has changed.
+fn arrange(parts: &mut [Part], id: i64, target: i64, after: bool) -> Option<Vec<i64>> {
+    let old: Vec<i64> = parts.iter().filter(|part| part.pinned).map(|part| part.id).collect();
+    let new = crate::chats::order::moved(&old, id, target, after);
+    (new != old).then(|| {
+        put_in_order(parts, &new);
+        old
+    })
+}
+
+fn put_in_order(parts: &mut [Part], pinned: &[i64]) {
+    let orders: Vec<i64> = parts.iter().filter(|part| part.pinned).map(|part| part.order).collect();
+    for (id, order) in pinned.iter().zip(orders) {
+        if let Some(part) = parts.iter_mut().find(|part| part.id == *id && part.pinned) {
+            part.order = order;
+        }
+    }
+    parts.sort_by_key(|part| std::cmp::Reverse(part.order));
 }
 
 /// Puts a part in its place; an order of zero takes it away.
@@ -91,7 +113,8 @@ impl Rustgram {
         let Some(client) = self.client() else { return };
         cx.spawn(async move |this, cx| {
             // The parts arrive as updates; an error means that all have come.
-            for _ in 0..5 {
+            // ponytail: at most 5000 of them, and all at once
+            for _ in 0..50 {
                 if functions::load_saved_messages_topics(100, client).await.is_err() {
                     break;
                 }
@@ -143,6 +166,43 @@ impl Rustgram {
         cx.notify();
     }
 
+    /// reorderPinnedSavedSublists
+    pub fn arrange_saved(&mut self, id: i64, target: i64, after: bool, cx: &mut Context<Self>) {
+        let Some(old) = arrange(&mut self.saved, id, target, after) else { return };
+        let Some(client) = self.client() else { return };
+        let new = self.saved.iter().filter(|part| part.pinned).map(|part| part.id).collect();
+        cx.spawn(async move |this, cx| {
+            let done = functions::set_pinned_saved_messages_topics(new, client).await;
+            let Err(error) = done else { return };
+            let _ = this.update(cx, |this, cx| {
+                put_in_order(&mut this.saved, &old);
+                this.notify_user(format!("{}: {}", t("own_order_failed"), error.message), cx);
+            });
+        })
+        .detach();
+    }
+
+    pub fn part_named(&self, id: i64) -> String {
+        self.saved.iter().find(|part| part.id == id).map(|part| self.part_name(part.source)).unwrap_or_default()
+    }
+
+    /// Api::deleteSublistHistory
+    pub fn drop_part(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        // The rest of the parts stay in sight.
+        self.ask_saved(window, cx);
+        if let Some(client) = self.client() {
+            let request = functions::delete_saved_messages_topic_history(id, client);
+            return self.attempt(t("own_part_failed"), cx, request);
+        }
+        self.saved.retain(|part| part.id != id);
+        let me = self.me;
+        if let Some(chat) = self.chat_mut(me) {
+            chat.messages.retain(|message| message.thread != id);
+            chat.last = chat.messages.last().cloned();
+        }
+        cx.notify();
+    }
+
     pub fn saved_box(&self, scale: f32, cx: &mut Context<Self>) -> Div {
         let dim = c("windowSubTextFg");
         if self.saved.is_empty() {
@@ -164,20 +224,29 @@ impl Rustgram {
             let photo = photo.filter(|_| matches!(part.source, Source::Chat(_)));
             let last = part.last.as_ref().map(Message::preview).unwrap_or_default();
             let color = c(if part.pinned { "windowActiveTextFg" } else { "windowSubTextFg" });
-            let pin = div()
-                .id(("saved-pin", at))
-                .flex_none()
-                .p(px(4.))
-                .rounded(px(4.))
-                .hover(|s| s.bg(c("windowBgRipple")))
-                .child(icon("dialogs_dialogs_pinned", color, scale))
+            let button = |id: &'static str, name, color| {
+                div()
+                    .id((id, at))
+                    .flex_none()
+                    .p(px(4.))
+                    .rounded(px(4.))
+                    .hover(|s| s.bg(c("windowBgRipple")))
+                    .child(icon(name, color, scale))
+            };
+            let drop = button("saved-drop", "menu_delete", c("menuIconFg")).invisible();
+            let drop = drop.group_hover("saved-part", |s| s.visible()).on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.ask(Dialog::Secret(Ask::Part(id)), window, cx);
+            }));
+            let pin = button("saved-pin", "dialogs_dialogs_pinned", color)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.pin_saved(id, cx);
                 }));
-            rows.push(
-                div()
+            let row = div()
                     .id(("saved", at))
+                    .flex_none()
+                    .group("saved-part")
                     .flex()
                     .items_center()
                     .gap(px(12.))
@@ -192,18 +261,29 @@ impl Rustgram {
                             .min_w_0()
                             .child(
                                 div()
-                                    .truncate()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(emoji::text(&name)),
+                                    .flex()
+                                    .gap(px(8.))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(emoji::text(&name)),
+                                    )
+                                    .children(part.last.as_ref().map(|last| {
+                                        div().flex_none().text_color(dim).child(model::list_date(last.date))
+                                    })),
                             )
                             .child(div().truncate().text_color(dim).child(emoji::text(&last))),
                     )
+                    .child(drop)
                     .child(pin)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.close_boxes(window, cx);
                         this.open_saved(id, window, cx);
-                    })),
-            );
+                    }));
+            rows.push(if part.pinned { self.movable_topic(row, (self.me, id), name, 320., cx) } else { row });
         }
         div().child(
             div()
@@ -211,6 +291,9 @@ impl Rustgram {
                 .mx(px(-24.))
                 .max_h(px(380.))
                 .overflow_y_scroll()
+                .on_drop(cx.listener(|this, drag: &crate::chats::tidy::DragTopic, _, cx| {
+                    this.drop_topic_here(drag, cx)
+                }))
                 .children(rows),
         )
     }
@@ -275,5 +358,12 @@ mod tests {
         assert_eq!(ids(&parts), [1, 2, 3]);
         place(&mut parts, part(2, 0));
         assert_eq!(ids(&parts), [1, 3]);
+        // Only the pinned ones trade places.
+        place(&mut parts, part(4, 20));
+        parts[0].pinned = true;
+        parts[1].pinned = true;
+        assert_eq!(arrange(&mut parts, 4, 1, true), Some(vec![4, 1]));
+        assert_eq!(ids(&parts), [1, 4, 3]);
+        assert_eq!(arrange(&mut parts, 4, 1, true), None);
     }
 }

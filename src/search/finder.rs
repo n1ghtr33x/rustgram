@@ -3,7 +3,7 @@
 
 use crate::{
     kit::emoji,
-    search::filters::Filters,
+    search::{Wanted, filters::Filters, in_chat, paged},
     kit::icons::icon,
     telegram::model::{self, Mark, Message},
     kit::theme::c,
@@ -14,7 +14,7 @@ use gpui::{
     prelude::*, px,
 };
 use std::{ops::Range, time::Duration};
-use tdlib_rs::{enums::FoundChatMessages, functions};
+use tdlib_rs::functions;
 
 /// Found messages that are asked for at once
 const PAGE: i32 = 50;
@@ -41,8 +41,8 @@ pub struct Finder {
     found: Vec<Found>,
     /// How many there are, together with those not loaded yet
     total: i32,
-    /// Where the next page begins, or zero
-    next: i64,
+    /// Where the next page begins; empty when there is none
+    next: String,
     /// The one that is shown in the chat
     at: Option<usize>,
     listed: bool,
@@ -213,7 +213,7 @@ impl Rustgram {
         let Some(chat) = self.selected else { return };
         self.finder.loading = true;
         let (number, query, from) =
-            (self.finder.number, self.finder.query.clone(), self.finder.next);
+            (self.finder.number, self.finder.query.clone(), self.finder.next.clone());
         let saved = self.thread.as_ref().filter(|thread| thread.saved).map(|thread| {
             tdlib_rs::enums::MessageTopic::SavedMessages(tdlib_rs::types::MessageTopicSavedMessages {
                 saved_messages_topic_id: thread.root,
@@ -222,16 +222,13 @@ impl Rustgram {
         let topic = saved.or_else(|| self.topic(chat));
         let (kind, sender) = (self.finder.filters.kind(), self.finder.filters.sender());
         let (tag, part) = (self.finder.tag.clone(), self.tag_part());
+        let secret = self.chat(chat).is_some_and(|chat| chat.secret.is_some());
         cx.spawn(async move |this, cx| {
             let answer = match tag.map(crate::telegram::requests::reaction_type) {
-                None => {
-                    functions::search_chat_messages(
-                        chat, topic, query, sender, from, 0, PAGE, kind, client,
-                    )
-                    .await
-                }
+                None => in_chat(Wanted { chat, secret, topic, query, sender, kind }, from, PAGE, client).await,
                 tag => {
-                    functions::search_saved_messages(part, tag, query, from, 0, PAGE, client).await
+                    let from = from.parse().unwrap_or(0);
+                    functions::search_saved_messages(part, tag, query, from, 0, PAGE, client).await.map(paged)
                 }
             };
             let _ = this.update(cx, |this, cx| {
@@ -240,7 +237,7 @@ impl Rustgram {
                 }
                 this.finder.loading = false;
                 match answer {
-                    Ok(FoundChatMessages::FoundChatMessages(page)) => {
+                    Ok(page) => {
                         let new: Vec<Found> = page
                             .messages
                             .iter()
@@ -251,7 +248,7 @@ impl Rustgram {
                         this.want_marks(&custom, cx);
                         let finder = &mut this.finder;
                         finder.found.extend(new);
-                        finder.next = page.next_from_message_id;
+                        finder.next = page.next_offset;
                         finder.total = page.total_count.max(finder.found.len() as i32);
                         if let Some(at) = then.filter(|at| *at < finder.found.len()) {
                             this.show_found(at, cx);
@@ -286,7 +283,7 @@ impl Rustgram {
         };
         if to < self.finder.found.len() {
             self.show_found(to, cx);
-        } else if self.finder.next != 0 && !self.finder.loading {
+        } else if !self.finder.next.is_empty() && !self.finder.loading {
             self.find_page(Some(to), cx);
         }
     }
@@ -313,7 +310,7 @@ impl Rustgram {
         let count = finder.found.len();
         let older = match finder.at {
             None => count > 0,
-            Some(at) => at + 1 < count || finder.next != 0,
+            Some(at) => at + 1 < count || !finder.next.is_empty(),
         };
         let newer = finder.at.is_some_and(|at| at > 0);
         Some(
@@ -414,7 +411,7 @@ impl Rustgram {
                 .into_any_element()
         });
         let rows: Vec<AnyElement> = rows.collect();
-        let more = finder.next != 0;
+        let more = !finder.next.is_empty();
         Some(
             div()
                 .id("found-list")

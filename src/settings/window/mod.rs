@@ -206,8 +206,6 @@ pub struct Settings {
     pub blocked: privacy::Blocked,
     pub sessions: Option<Vec<types::Session>>,
     pub password: Option<types::PasswordState>,
-    /// What goes to the archive by itself, if Telegram lets one choose
-    archive: Option<types::ArchiveChatListSettings>,
     /// The channel in the user's profile, or zero
     pub channel: Option<i64>,
     /// Whether others see when the user has read their messages
@@ -368,7 +366,6 @@ impl Rustgram {
             Page::Blocked => self.load_blocked(false, cx),
             Page::Downloads => self.load_downloads(cx),
             Page::Privacy => self.load_privacy(cx),
-            Page::Chats => self.load_archive_rules(cx),
             Page::Data => self.load_storage(cx),
             Page::Stickers => self.load_sets(cx),
             Page::Folders => self.load_offers(cx),

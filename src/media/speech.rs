@@ -97,14 +97,15 @@ impl Rustgram {
             Some(Ok(text)) => (text.as_str(), "boxTextFg"),
             Some(Err(error)) => (error.as_str(), "attentionButtonFg"),
         };
-        div().child(
-            div()
-                .id("speech")
-                .max_h(px(360.))
-                .overflow_y_scroll()
-                .text_color(c(color))
-                .child(emoji::text(text)),
-        )
+        let words = div()
+            .id("speech")
+            .mx(px(-24.))
+            .px(px(24.))
+            .max_h(px(360.))
+            .overflow_y_scroll()
+            .text_color(c(color))
+            .child(emoji::text(text));
+        div().child(crate::kit::scroll::scrolled("speech-scroll", words, |bar| bar.solid().edges()))
     }
 }
 

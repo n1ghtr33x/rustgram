@@ -3,6 +3,7 @@
 
 use crate::{
     kit::boxes::Dialog,
+    kit::lang::{t, tf},
     telegram::model::{Chat, ChatKind},
     settings::window::row,
     kit::theme::c,
@@ -55,6 +56,23 @@ pub enum Ask {
     End { chat: i64 },
     Timer { chat: i64 },
     Key { chat: i64 },
+    /// It is about several chats, which are not secret ones. This is only
+    /// their way to a box: `chats/choose.rs`.
+    Several(crate::chats::choose::Several),
+    /// The same for what is about the archive: `chats/archive.rs`
+    Archive(crate::chats::archive::Page),
+    /// About what was found lately: `chats/recent.rs`
+    Forget(crate::chats::recent::Forget),
+    /// And about the notifications of a chat: `chats/mute.rs`
+    Mute(crate::chats::mute::Page),
+    /// The name and the icon of a topic: `chats/topic_box.rs`
+    Topic,
+    /// Everything in a part of «Избранное» goes away: `chats/saved.rs`
+    Part(i64),
+    /// The chats of a shared folder: `chats/shared.rs`
+    Shared(crate::chats::shared::Pick),
+    /// Where the folders stand: `chats/folder_look.rs`
+    FolderLook,
 }
 
 /// The timers that Telegram offers, in seconds
@@ -163,6 +181,32 @@ impl Rustgram {
                 ("Таймер удаления", body, "", "lightButtonFg")
             }
             Ask::Key { chat } => ("Ключ шифрования", self.key_box(chat), "", "lightButtonFg"),
+            Ask::Several(several) => self.choice_box(several),
+            Ask::Mute(page) => {
+                let (body, button) = self.mute_page(page, cx);
+                (crate::kit::lang::t("lng_mute_box_title"), body, button, "lightButtonFg")
+            }
+            Ask::Part(id) => {
+                let words = tf("lng_sure_delete_history", &[("contact", &self.part_named(id))]);
+                (t("lng_profile_delete_conversation"), note(words), t("lng_box_delete"), "attentionButtonFg")
+            }
+            Ask::Shared(pick) => {
+                let (title, body) = self.shared_box(pick, cx);
+                (title, body, "", "lightButtonFg")
+            }
+            Ask::FolderLook => (t("own_folder_look"), self.folder_look_box(cx), "", "lightButtonFg"),
+            Ask::Topic => {
+                let (title, body, button) = self.topic_box(cx);
+                (title, body, button, "lightButtonFg")
+            }
+            Ask::Forget(forget) => {
+                let (body, button) = self.recent_box(forget);
+                ("", body, button, "attentionButtonFg")
+            }
+            Ask::Archive(page) => {
+                let (title, body) = self.archive_box(page, cx);
+                (title, body, "", "lightButtonFg")
+            }
         }
     }
 
@@ -197,7 +241,13 @@ impl Rustgram {
         match ask {
             Ask::Start { user } => self.start_secret(user, window, cx),
             Ask::End { chat } => self.end_secret(chat, cx),
-            Ask::Timer { .. } | Ask::Key { .. } => {}
+            Ask::Timer { .. } | Ask::Key { .. } | Ask::Archive(_) | Ask::FolderLook => {}
+            Ask::Several(several) => self.choice_agreed(several, cx),
+            Ask::Forget(forget) => self.recent_forget(forget, cx),
+            Ask::Mute(page) => self.mute_agreed(page, cx),
+            Ask::Topic => self.topic_save(window, cx),
+            Ask::Part(id) => self.drop_part(id, window, cx),
+            Ask::Shared(pick) => self.shared_agreed(pick, window, cx),
         }
     }
 

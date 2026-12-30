@@ -30,6 +30,14 @@ pub struct Layout {
     pub collapsed: bool,
     /// The archive is one line above the chats
     pub archive_folded: bool,
+    /// It is not in the list at all but in the main menu
+    pub archive_in_menu: bool,
+    /// chatFiltersHorizontal: the folders are tabs above the chats in a wide
+    /// window too. And what their buttons show
+    pub folders_on_top: bool,
+    pub folders_look: crate::chats::folder_look::Look,
+    /// The last spans that notifications were put off for, in seconds
+    pub mute_periods: Vec<i32>,
     dragging: bool,
     /// Made-up chats must not change the settings.
     kept: bool,
@@ -85,6 +93,10 @@ pub struct Layout {
     /// The cross ends the program, and Windows starts it with an open window
     pub no_tray: bool,
     pub start_open: bool,
+    /// WindowTitleContent: what the title of the window does not name
+    pub no_title_chat: bool,
+    pub no_title_account: bool,
+    pub no_title_count: bool,
     /// What is not downloaded before a click
     pub no_photos: bool,
     pub no_films: bool,
@@ -220,13 +232,15 @@ impl Layout {
     }
 
     /// The settings that are only written down when they are on
-    fn flags(&mut self) -> [(&'static str, &mut bool); 30] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 35] {
         [
             ("wallpaper_tile", &mut self.tile_day),
             ("wallpaper_night_tile_off", &mut self.no_tile_night),
             ("auto_night", &mut self.themes.auto),
             ("system_accent", &mut self.themes.system_accent),
             ("archive_folded", &mut self.archive_folded),
+            ("archive_in_menu", &mut self.archive_in_menu),
+            ("filters_on_top", &mut self.folders_on_top),
             ("notification_sound_off", &mut self.no_sound),
             ("notification_text_off", &mut self.no_preview),
             ("notification_name_off", &mut self.no_names),
@@ -248,6 +262,9 @@ impl Layout {
             ("share_sound", &mut self.share_sound),
             ("close_to_tray_off", &mut self.no_tray),
             ("start_in_tray_off", &mut self.start_open),
+            ("caption_chat_off", &mut self.no_title_chat),
+            ("caption_account_off", &mut self.no_title_account),
+            ("caption_unread_off", &mut self.no_title_count),
             ("load_photos_off", &mut self.no_photos),
             ("load_films_off", &mut self.no_films),
             ("load_voices_off", &mut self.no_voices),
@@ -294,6 +311,7 @@ impl Layout {
                 ("font", family) if !family.is_empty() => layout.font = Some(family.into()),
                 ("passcode", value) if !value.is_empty() => layout.lock = Some(value.into()),
                 ("quick_dialog_action", name) => layout.quick_action = crate::chats::quick::Quick::parse(name),
+                ("filters_look", name) => layout.folders_look = crate::chats::folder_look::Look::parse(name),
                 ("passcode_after", value) => layout.lock_after = value.parse().ok(),
                 // Before there was one for the day and one for the night
                 ("chat_background", value) => {
@@ -313,6 +331,10 @@ impl Layout {
                 }
                 ("brushes", value) => layout.brushes = value.into(),
                 ("translate_to", value) => layout.translate_to = value.into(),
+                ("mute_periods", value) => {
+                    let periods = value.split_whitespace().filter_map(|n| n.parse().ok());
+                    layout.mute_periods = periods.filter(|n| *n > 0).take(2).collect();
+                }
                 ("window", value) => {
                     let numbers = value.split_whitespace().map(|n| n.parse::<f32>().ok());
                     let numbers: Option<Vec<f32>> = numbers.collect();
@@ -391,6 +413,10 @@ impl Layout {
             crate::chats::quick::Quick::Off => String::new(),
             quick => format!("quick_dialog_action = {}\n", quick.name()),
         };
+        let look = match self.folders_look {
+            crate::chats::folder_look::Look::Usual => String::new(),
+            look => format!("filters_look = {}\n", look.name()),
+        };
         let mut copy = self.clone();
         let flags: String = copy
             .flags()
@@ -411,6 +437,10 @@ impl Layout {
             true => recent,
             false => format!("{recent}translate_to = {}\n", self.translate_to),
         };
+        let mutes = match &self.mute_periods[..] {
+            [] => String::new(),
+            periods => format!("mute_periods = {}\n", periods.iter().map(i32::to_string).collect::<Vec<_>>().join(" ")),
+        };
         let lock = self.lock.as_ref().map(|lock| format!("passcode = {lock}\n")).unwrap_or_default();
         let after = self.lock_after.map(|n| format!("passcode_after = {n}\n")).unwrap_or_default();
         let collapsed = self.collapsed;
@@ -420,7 +450,7 @@ impl Layout {
         let player = crate::media::player_bar::lines() + &crate::media::options::lines() + &crate::media::save::lines();
         let [day, night] = &self.backdrop;
         let back = back("wallpaper_day", day) + &back("wallpaper_night", night);
-        format!("{width}chats_collapsed = {collapsed}\n{window}{quiet}{language}{devices}{size}{theme}{back}{recent}{action}{lock}{after}{player}{flags}")
+        format!("{width}chats_collapsed = {collapsed}\n{window}{quiet}{language}{devices}{size}{theme}{back}{recent}{mutes}{action}{look}{lock}{after}{player}{flags}")
     }
 
     pub fn save(&self) {
@@ -544,7 +574,8 @@ impl Rustgram {
 
     /// Divides the window for the next frame.
     pub fn columns_step(&self, window: &Window) {
-        ASIDE.set(divided(window.viewport_size().width.as_f32(), self.folders.len() > 1).1);
+        let aside = self.folders.len() > 1 && !self.layout.folders_on_top;
+        ASIDE.set(divided(window.viewport_size().width.as_f32(), aside).1);
     }
 
     /// Widths of the chat list and of everything to the right of it.
@@ -704,6 +735,7 @@ mod tests {
             corner: crate::app::notify::Corner::TopLeft,
             count: 5,
             display: Some("e2ab-9".into()),
+            system: true,
         };
         let layout = Layout { loud: [80, 0, 50, 0], place, ..Layout::default() };
         assert_eq!(Layout::parse(&layout.text()), layout);
@@ -721,6 +753,10 @@ mod tests {
             assert_eq!(Layout::parse(&layout.text()), layout);
         }
         assert_eq!(Layout::parse("quick_dialog_action = dance"), Layout::default());
+        for folders_look in crate::chats::folder_look::Look::ALL {
+            let layout = Layout { folders_look, ..Layout::default() };
+            assert_eq!(Layout::parse(&layout.text()), layout);
+        }
         // Russian is the language until another one is named.
         assert_eq!(Layout::parse("language = ru"), Layout::default());
         let mut layout = Layout::default();

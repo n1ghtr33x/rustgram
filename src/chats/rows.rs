@@ -11,7 +11,7 @@ use crate::{
     kit::theme::c,
     messages::rich::Kind,
     telegram::model::{self, Chat, ChatKind, Mark, MediaKind, Message, Promo},
-    ui::{LINE, Rustgram},
+    ui::{LINE, Rustgram, rounded_avatar},
 };
 use gpui::{
     AnyElement, App, Context, Div, FontWeight, HighlightStyle, Hsla, PathBuilder,
@@ -90,6 +90,15 @@ impl Special {
             Self::Codes => None,
         }
     }
+}
+
+/// The photo of a chat, or what stands for it
+pub fn photo_of(chat: &Chat, me: i64, side: f32, scale: f32) -> Div {
+    Special::of(chat, me).and_then(|special| special.photo(side, scale)).unwrap_or_else(|| {
+        // Groups with topics have rounded squares.
+        let round = if chat.forum { side * 0.3 } else { side / 2. };
+        rounded_avatar(chat.id, &chat.title, chat.photo.as_ref(), side, round)
+    })
 }
 
 /// PaintSavedMessagesInner of empty_userpic.cpp: the outline of a bookmark

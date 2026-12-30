@@ -506,6 +506,8 @@ pub struct Folder {
     pub icon: &'static str,
     /// Of its label on chats; negative without one
     pub color: i32,
+    /// Whether the user has given links to it: hasMyLinks
+    pub links: bool,
 }
 
 /// Telegram Desktop's icon for the name that Telegram gives to it.
@@ -919,7 +921,7 @@ pub fn demo_media(kind: MediaKind) -> Media {
 
 pub fn demo_folders() -> Vec<Folder> {
     [(ALL, "Все чаты", "All"), (1, "Личные", "Private"), (2, "Настолки и игры", "Game"), (3, "Новости", "Channels")]
-        .map(|(id, name, icon)| Folder { id, name: name.into(), icon: folder_icon(icon), color: id + 1 })
+        .map(|(id, name, icon)| Folder { id, name: name.into(), icon: folder_icon(icon), color: id + 1, links: id == 3 })
         .to_vec()
 }
 
@@ -1309,6 +1311,8 @@ pub fn demo() -> Vec<Chat> {
     group.requests = 3;
     let mut secret = Chat::new(crate::telegram::td::SECRETS, ChatKind::Private, "Марина");
     (secret.peer, secret.secret, secret.timer) = (78, Some(crate::chats::secret::demo()), 3600);
+    // Telegram erases it for both or not at all.
+    secret.erase = (false, true);
     secret.status = "был(а) недавно".into();
     secret.messages = vec![
         msg(false, 78, "Марина", "Тут можно спокойно обсудить подарок", 3900),

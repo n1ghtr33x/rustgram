@@ -5,7 +5,8 @@ use crate::{
     app::keys::Keys,
     app::layout::{folders_aside, is_single},
     bots::webapp::{From, Launch},
-    chats::list::Slide,
+    chats::choose::chooses,
+    chats::list::{Menu, Slide},
     chats::moving::{Drawn, stack, within},
     chats::rows::{self, Special, Words},
     kit::anim,
@@ -16,6 +17,7 @@ use crate::{
         self, ALL, ARCHIVE, Chat, ChatKind, Folder, Promo,
     },
     kit::theme::c,
+    search::words,
     stories::unfold::FULL,
 };
 use gpui::{
@@ -40,20 +42,30 @@ fn row_shape(topics: bool, marks: bool) -> (f32, f32, f32) {
 }
 
 impl Rustgram {
-    /// The chats of the open folder, or everything that is searched for.
-    pub fn visible_chats(&self, cx: &Context<Self>) -> Vec<&Chat> {
-        self.chats_in(self.folder, &self.search.read(cx).text().trim().to_lowercase())
+    /// Whether the names of a chat have words that begin like those.
+    pub fn chat_named(&self, chat: &Chat, query: &[String]) -> bool {
+        let username = self.people.get(&chat.peer).map(|person| person.username.as_str());
+        let username = username.or_else(|| self.td.as_ref()?.usernames.get(&chat.id).map(String::as_str));
+        let mut names = format!("{} {}", chat.title, username.unwrap_or_default());
+        if chat.id == self.me {
+            names += " Saved messages ";
+            names += t("lng_saved_messages");
+        }
+        let mut kept = self.chat_list.names.borrow_mut();
+        let index = kept.entry(names).or_insert_with_key(|names| words::index(names));
+        words::fits(index, query)
     }
 
-    /// The chats of a folder in their order, or all that have `query` in
+    /// The chats of a folder in their order, or all that `query` finds by
     /// their names.
-    fn chats_in(&self, folder: i32, query: &str) -> Vec<&Chat> {
+    pub fn chats_in(&self, folder: i32, query: &str) -> Vec<&Chat> {
+        let wanted = words::words(query);
         let order = |chat: &Chat| {
             if query.is_empty() {
                 chat.lists.get(&folder).map(|(order, _)| *order)
             } else {
-                let found = chat.title.to_lowercase().contains(query);
-                chat.lists.values().map(|(order, _)| *order).max().filter(|_| found)
+                let order = chat.lists.values().map(|(order, _)| *order).max()?;
+                (!wanted.is_empty() && self.chat_named(chat, &wanted)).then_some(order)
             }
         };
         let mut chats: Vec<(i64, &Chat)> =
@@ -69,19 +81,13 @@ impl Rustgram {
             return Vec::new();
         }
         let narrow = !is_single(window) && self.layout.collapsed;
-        let searching = !self.search.read(cx).text().trim().is_empty();
+        let searching = self.searching(cx);
         let recent = if searching || narrow { Vec::new() } else { self.recent_chats() };
         if !recent.is_empty() {
             return recent;
         }
-        let mut chats: Vec<i64> = self.visible_chats(cx).iter().map(|chat| chat.id).collect();
-        if searching && (self.global.posts || self.global.filters.active()) {
-            chats.clear();
-        } else if searching {
-            let more = self.more_known(&chats);
-            chats.extend(more);
-        }
-        chats
+        let chats = if searching { self.found_chats(cx) } else { self.chats_in(self.folder, "") };
+        chats.iter().map(|chat| chat.id).collect()
     }
 
     /// A key of the list of chats: processKeyDispatch of the list and
@@ -109,7 +115,7 @@ impl Rustgram {
             ("enter", _) if Keys::repeats(cx) => return true,
             ("enter", at) => {
                 let Some(id) = chats.get(at.unwrap_or(0)).copied() else { return false };
-                let listed = !self.search.read(cx).text().trim().is_empty() || !self.recent_chats().is_empty();
+                let listed = self.searching(cx) || !self.recent_chats().is_empty();
                 if listed {
                     self.add_recent(id, cx);
                 }
@@ -173,40 +179,59 @@ impl Rustgram {
         cx.notify();
     }
 
+    /// windowFiltersButton, and those with the name or the icon alone
+    fn folder_face(&self, picture: &'static str, icon_fg: gpui::Hsla, name: &str, fg: gpui::Hsla, scale: f32) -> Div {
+        let (icons, names) = self.layout.folders_look.parts(false);
+        let height = match (icons, names) {
+            (true, true) => 62., // minHeight
+            (true, false) => 54.,
+            (false, _) => 44.,
+        };
+        div()
+            .relative()
+            .flex_none()
+            .w_full()
+            .h(px(height))
+            .cursor_pointer()
+            .child(anim::ripple_of("ripple", anim::Shape::Rect, "sideBarBgRipple"))
+            .when(icons, |el| {
+                let top = if names { 6. } else { 9. };
+                el.child(icon(picture, icon_fg, scale).absolute().left(px(18.)).top(px(top)))
+            })
+            .when(names, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .top(px(if icons { 40. } else { 15. })) // textTop
+                        .left(px(4.))
+                        .right(px(4.))
+                        .flex()
+                        .justify_center()
+                        .text_size(px(11.))
+                        .line_height(px(15.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(fg)
+                        .child(div().min_w_0().truncate().child(emoji::text(name))),
+                )
+            })
+    }
+
     pub fn folder_button(&self, folder: &Folder, scale: f32, cx: &mut Context<Self>) -> Stateful<Div> {
         let id = folder.id;
         // The archive belongs to the usual list.
-        let active = self.folder == id || (self.folder == ARCHIVE && id == ALL);
+        let lit = self.folder_lit();
+        let active = lit == id || (lit == ARCHIVE && id == ALL);
         let (fg, icon_fg, bg) = if active {
             (c("sideBarTextFgActive"), c("sideBarIconFgActive"), c("sideBarBgActive"))
         } else {
             (c("sideBarTextFg"), c("sideBarIconFg"), c("sideBarBg"))
         };
         let (unread, muted) = self.unread_in(id);
-        div()
+        // badgePosition of windowFiltersButton and of windowFiltersButtonTextOnly
+        let (beside, above) = if self.layout.folders_look.parts(false).0 { (39f32, 5.) } else { (51., -1.) };
+        self.folder_face(folder.icon, icon_fg, &folder.name, fg, scale)
             .id(("folder", id as u64))
-            .relative()
-            .flex_none()
-            .w_full()
-            .h(px(62.)) // windowFiltersButton.minHeight
             .bg(bg)
-            .cursor_pointer()
-            .child(anim::ripple_of("ripple", anim::Shape::Rect, "sideBarBgRipple"))
-            .child(icon(folder.icon, icon_fg, scale).absolute().left(px(18.)).top(px(6.)))
-            .child(
-                div()
-                    .absolute()
-                    .top(px(40.)) // textTop
-                    .left(px(4.))
-                    .right(px(4.))
-                    .flex()
-                    .justify_center()
-                    .text_size(px(11.))
-                    .line_height(px(15.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(fg)
-                    .child(div().min_w_0().truncate().child(emoji::text(&folder.name))),
-            )
             .when(unread > 0, |el| {
                 let text = unread.to_string();
                 let width = (8. + 7. * text.len() as f32).max(17.);
@@ -214,15 +239,19 @@ impl Rustgram {
                 el.child(
                     div()
                         .absolute()
-                        .top(px(5.))
-                        .left(px((39f32).min(FOLDERS - width - 10.) - 2.))
+                        .top(px(above))
+                        .left(px(beside.min(FOLDERS - width - 10.) - 2.))
                         .p(px(2.)) // badgeStroke
                         .rounded(px(10.5))
                         .bg(bg)
                         .child(badge(text, c(badge_bg), c("sideBarBadgeFg"), 17.).w(px(width))),
                 )
             })
-            .on_click(cx.listener(move |this, _, window, cx| this.show_folder(id, window, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if !this.chat_list.spent {
+                    this.show_folder(id, window, cx);
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
@@ -258,37 +287,14 @@ impl Rustgram {
     }
 
     pub fn folders(&self, scale: f32, cx: &mut Context<Self>) -> Div {
+        let folders = self.folders_now().into_iter();
         let buttons: Vec<_> =
-            self.folders.iter().map(|folder| self.folder_button(folder, scale, cx)).collect();
+            folders.map(|folder| self.folder_place(folder.id, false, self.folder_button(folder, scale, cx), cx)).collect();
         // openFiltersSettings
-        let setup = div()
+        let (icon_fg, fg) = (c("sideBarIconFg"), c("sideBarTextFg"));
+        let setup = self
+            .folder_face("folders_folders_edit", icon_fg, t("lng_filters_setup"), fg, scale)
             .id("edit-folders")
-            .relative()
-            .flex_none()
-            .w_full()
-            .h(px(62.))
-            .cursor_pointer()
-            .child(anim::ripple_of("ripple", anim::Shape::Rect, "sideBarBgRipple"))
-            .child(
-                icon("folders_folders_edit", c("sideBarIconFg"), scale)
-                    .absolute()
-                    .left(px(18.))
-                    .top(px(6.)),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .top(px(40.))
-                    .left_0()
-                    .right_0()
-                    .flex()
-                    .justify_center()
-                    .text_size(px(11.))
-                    .line_height(px(15.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(c("sideBarTextFg"))
-                    .child(t("lng_filters_setup")),
-            )
             .on_click(cx.listener(|this, _, window, cx| {
                 this.open_settings(window, cx);
                 this.turn_to(crate::settings::window::Page::Folders, window, cx);
@@ -354,19 +360,21 @@ impl Rustgram {
             )
     }
 
-    /// The folders above the chats in a narrow window: chatsFiltersTabs.
-    pub fn folder_tabs(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// The folders above the chats, in a narrow window or by choice: chatsFiltersTabs.
+    pub fn folder_tabs(&self, scale: f32, cx: &mut Context<Self>) -> Stateful<Div> {
+        let lit = self.folder_lit();
+        let (icons, names) = self.layout.folders_look.parts(true);
         let tabs: Vec<_> = self
-            .folders
-            .iter()
+            .folders_now()
+            .into_iter()
             .map(|folder| {
                 let id = folder.id;
-                let active = self.folder == id || (self.folder == ARCHIVE && id == ALL);
+                let active = lit == id || (lit == ARCHIVE && id == ALL);
                 let (unread, muted) = self.unread_in(id);
                 let fg = if active { "lightButtonFg" } else { "windowSubTextFg" };
                 let bg = if muted { "dialogsUnreadBgMuted" } else { "dialogsUnreadBg" };
                 let name = if id == ALL { "Все" } else { &folder.name };
-                div()
+                let tab = div()
                     .id(("tab", id as u64))
                     .relative()
                     .flex_none()
@@ -380,7 +388,11 @@ impl Rustgram {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c(fg))
                     .child(anim::ripple_of("ripple", anim::Shape::Rect, if active { "lightButtonBgOver" } else { "windowBgOver" }))
-                    .child(emoji::text(name))
+                    .when(icons, |el| {
+                        let picture = icon(folder.icon, c(fg), scale * 2. / 3.);
+                        el.child(picture.flex_none().size(px(24.)))
+                    })
+                    .when(names, |el| el.child(emoji::text(name)))
                     .when(unread > 0, |el| {
                         let count = unread.to_string();
                         el.child(badge(count, c(bg), c("dialogsUnreadFg"), 19.).px(px(6.)))
@@ -394,6 +406,9 @@ impl Rustgram {
                             .h(px(3.)),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.chat_list.spent {
+                            return;
+                        }
                         this.folder = id;
                         this.forums.open = None;
                         cx.notify();
@@ -403,7 +418,8 @@ impl Rustgram {
                         cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
                             this.open_folder_menu(id, event.position, cx)
                         }),
-                    )
+                    );
+                self.folder_place(id, true, tab, cx)
             })
             .collect();
         div()
@@ -481,22 +497,17 @@ impl Rustgram {
 
     pub fn dialogs(&self, width: f32, single: bool, scale: f32, cx: &mut Context<Self>) -> Div {
         let narrow = !single && self.layout.collapsed;
-        let topics = self.forums.open;
+        // The search in a forum takes the place of its topics.
+        let topics = self.forums.open.filter(|_| !self.searching(cx));
         if let Some(list) = topics.and_then(|id| self.render_topics(id, width, narrow, scale, cx)) {
             return list;
         }
         // The next frame may ask for more chats by what this one measures.
         self.chat_list.drawn.set(true);
-        let searching = !self.search.read(cx).text().trim().is_empty();
-        let archived = self.chats.iter().any(|chat| chat.lists.contains_key(&ARCHIVE));
-        let mut chats = self.visible_chats(cx);
-        if searching && (self.global.posts || self.global.filters.active()) {
-            // Only messages have a kind and a time.
-            chats.clear();
-        } else if searching {
-            let shown: Vec<i64> = chats.iter().map(|chat| chat.id).collect();
-            chats.extend(self.more_known(&shown).into_iter().filter_map(|id| self.chat(id)));
-        }
+        let searching = self.searching(cx);
+        let archived = !self.layout.archive_in_menu
+            && self.chats.iter().any(|chat| chat.lists.contains_key(&ARCHIVE));
+        let mut chats = if searching { self.found_chats(cx) } else { self.chats_in(self.folder, "") };
         let recent = if searching || narrow { Vec::new() } else { self.recent_chats() };
         let recently = !recent.is_empty();
         if recently {
@@ -512,10 +523,13 @@ impl Rustgram {
         if recently {
             before.push(self.recent_head(cx).into_any_element());
         }
+        if searching && self.global.channels && self.global.query.is_empty() && !chats.is_empty() {
+            before.push(crate::search::global::header(t("lng_channels_your_title").into()).into_any_element());
+        }
         let after = match searching {
             true => {
                 let shown: Vec<i64> = chats.iter().map(|chat| chat.id).collect();
-                self.global_rows(&shown, cx)
+                self.global_rows(&shown, scale, cx)
             }
             false => Vec::new(),
         };
@@ -523,12 +537,12 @@ impl Rustgram {
         let plain = !searching && !recently;
         let child = before.len() + usize::from(archive);
         let rows = self.chats_rows(chats, self.folder, Some((child, plain)), &state.scroll, narrow, width, scale, cx);
-        let stories = self.stories_shown(narrow, cx);
+        let stories = self.stories_shown(narrow, cx) && !searching;
         let unfolded = state.unfold.shown;
         // The cross is there while the user is in the search: updateCancelSearch.
         let crossed = searching || recently || state.focused;
         // dialogsFilter: another ground and a line around it with the focus
-        let (field_bg, field_line) = match state.focused {
+        let (field_bg, field_line) = match state.focused || self.carry_sought().is_some() {
             true => (c("filterInputActiveBg"), c("windowBgRipple")),
             false => (c("filterInputInactiveBg"), gpui::transparent_black()),
         };
@@ -606,6 +620,7 @@ impl Rustgram {
                         .pl(px(15.))
                         .pr(px((28f32).max(beside + if locks { 30. } else { 0. })))
                         .pt(px(6.))
+                        .child(self.carry_field())
                         .child(self.search.clone())
                         .when(locks, |el| {
                             // The lock stands before the small stories.
@@ -647,15 +662,16 @@ impl Rustgram {
                         )
                     }),
             )
-            .when(searching && !narrow, |el| el.child(self.global_filters(scale, cx)))
-            .when(tabs, |el| el.child(self.folder_tabs(cx)))
+            .when(crossed && !narrow, |el| el.child(self.global_filters(scale, cx)))
+            .when(tabs && !(crossed && !narrow), |el| el.child(self.folder_tabs(scale, cx)))
             .when(unfolded > 0., |el| {
                 el.child(div().flex_none().w_full().h(px(FULL * unfolded)).overflow_hidden().children(large))
             })
+            .children(self.shared_bar(scale, cx).filter(|_| !searching && !narrow))
             .children(self.entrance_plate(narrow, cx))
             .children(self.birthday_plate(narrow, scale, cx))
-            .when(self.folder == ARCHIVE && !searching, |el| {
-                el.child(
+            .when(self.folder == ARCHIVE && !(crossed && !narrow), |el| {
+                el.child(self.archive_right_click(
                     div()
                         .id("leave-archive")
                         .flex_none()
@@ -675,7 +691,8 @@ impl Rustgram {
                             this.forums.open = None;
                             cx.notify();
                         })),
-                )
+                    cx,
+                ))
             })
             .child({
                 let list = div()
@@ -709,16 +726,7 @@ impl Rustgram {
                             .children(before)
                             .child(rows)
                             .children(after)
-                            .when(empty && searching && !narrow, |el| {
-                                el.child(
-                                    div()
-                                        .p(px(20.))
-                                        .flex()
-                                        .justify_center()
-                                        .text_color(c("windowSubTextFg"))
-                                        .child(self.global_state()),
-                                )
-                            })
+                            .when(empty && searching && !narrow, |el| el.child(self.search_empty(scale, cx)))
                             .when(empty && !searching, |el| match self.chats_skeleton(narrow) {
                                 Some(skeleton) => el.child(skeleton),
                                 None => el.when(!narrow, |el| el.child(self.chats_empty(cx))),
@@ -734,8 +742,10 @@ impl Rustgram {
                     .child(self.connection_plate(narrow, scale, cx))
             })
             .children(between)
+            .child(self.choice_bar(narrow, if aside || !narrow { TOP_BAR } else { TOP_BAR + 35. }, scale, cx))
             .child(self.download_bar(narrow, scale, cx))
             .children(self.archive_menu(scale, cx))
+            .children(self.carried(scale))
     }
 
     /// dialogsCancelSearch: the cross at the end of the search field, which
@@ -749,6 +759,7 @@ impl Rustgram {
             .top(px(-2.))
             .size(px(35.))
             .when(shown, |el| {
+                let el = el.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default());
                 el.cursor_pointer().on_click(cx.listener(|this, _, window, cx| {
                     // The first press empties the field, the next one leaves it.
                     if !this.clear_search(cx) {
@@ -837,6 +848,7 @@ impl Rustgram {
             };
             if own {
                 stand = stand.children(self.quick_ripple(id, (width, place.height), scale, cx));
+                stand = stand.child(self.choice_check(id, scale));
             }
             match raised == Some(id) {
                 // The row below it does not feel the mouse.
@@ -871,8 +883,11 @@ impl Rustgram {
         let row = row
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                 // The press has moved the row to another place.
-                if this.chat_list.moving.was_dragged() {
+                if this.chat_list.moving.was_dragged() || this.chat_list.spent {
                     return;
+                }
+                if plain && (this.choosing() || chooses(event.modifiers())) {
+                    return this.choose_chat(id, event.modifiers().shift, window, cx);
                 }
                 // isUserpicPressOnWide: left of nameLeft
                 let photo = event.position().x - this.chat_list.scroll.bounds().left() < px(68.);
@@ -887,9 +902,14 @@ impl Rustgram {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                    if plain && this.choosing() {
+                        this.chat_list.archive_menu = Some((Menu::Chosen, event.position));
+                        return cx.notify();
+                    }
                     this.open_chat_menu(id, event.position, cx)
                 }),
             );
+        let row = self.takes_files(id, row, cx);
         if !plain {
             return row;
         }
@@ -898,14 +918,26 @@ impl Rustgram {
                 MouseButton::Middle,
                 cx.listener(move |this, _, window, cx| this.quick_release(id, window, cx)),
             )
-            .when(pinned, |el| {
-                el.on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, event: &gpui::MouseDownEvent, _, _| {
-                        this.pins_press(id, event.position.y)
-                    }),
-                )
-            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                    if this.choosing() {
+                        this.carry_press(id, event.position);
+                        return this.choice_press(id);
+                    } else if event.modifiers.alt {
+                        return this.preview_show(id, event.position, cx);
+                    } else if chooses(event.modifiers) {
+                        return;
+                    }
+                    if event.position.x - this.chat_list.scroll.bounds().left() < px(68.) {
+                        this.preview_hold(id, event.position, cx);
+                    }
+                    if pinned {
+                        this.pins_press(id, event.position.y);
+                    }
+                    this.carry_press(id, event.position);
+                }),
+            )
     }
 
     /// The archive at the top of all chats, as a row or as one line.
@@ -932,7 +964,9 @@ impl Rustgram {
         let folder = slide.from;
         let chats = self.chats_in(folder, "");
         let rows = self.chats_rows(chats, folder, None, &slide.scroll, narrow, width, scale, cx);
-        let archived = folder == ALL && self.chats.iter().any(|chat| chat.lists.contains_key(&ARCHIVE));
+        let archived = folder == ALL
+            && !self.layout.archive_in_menu
+            && self.chats.iter().any(|chat| chat.lists.contains_key(&ARCHIVE));
         let was = div()
             .id("dialogs-was")
             .track_scroll(&slide.scroll)
@@ -1212,17 +1246,9 @@ impl Rustgram {
         } else {
             row.hover(|s| s.bg(c("dialogsBgOver")))
         };
-        let photo = match (special.and_then(|special| special.photo(46., scale)), ring) {
-            (Some(photo), _) => photo.absolute().left(px(10.)).top(px(8.)),
-            (None, Some(ring)) => ring.absolute().left(px(8.)).top(px(6.)),
-            (None, None) => {
-                // Groups with topics have rounded squares.
-                let round = if chat.forum { 46. * 0.3 } else { 23. };
-                rounded_avatar(id, &chat.title, chat.photo.as_ref(), 46., round)
-                    .absolute()
-                    .left(px(10.))
-                    .top(px(8.))
-            }
+        let photo = match ring.filter(|_| special.is_none_or(|special| special.photo(46., scale).is_none())) {
+            Some(ring) => ring.absolute().left(px(8.)).top(px(6.)),
+            None => rows::photo_of(chat, self.me, 46., scale).absolute().left(px(10.)).top(px(8.)),
         };
         // PaintNarrowCounter: in the corner of the photo, in place of its sign
         let counted = narrow && chat.is_unread();

@@ -37,9 +37,12 @@ sonora = { version = "0.3", default-features = false }
 [dependencies.windows]
 version = "0.62"
 features = [
+    "Data_Xml_Dom",
     "Foundation",
+    "Foundation_Collections",
     "Media",
     "Storage_Streams",
+    "UI_Notifications",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",

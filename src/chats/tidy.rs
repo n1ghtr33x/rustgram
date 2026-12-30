@@ -1,9 +1,11 @@
-//! Putting things in order: pinned topics, revoked links, people written to
+//! Putting things in order: pinned topics and parts of «Избранное», revoked links, people written to
 //! most and recent stickers.
 
 use crate::{
+    chats::{recent::Forget, secret::Ask},
     kit::boxes::Dialog,
     kit::emoji,
+    kit::lang::t,
     messages::later::small,
     groups::manage::Sure,
     kit::theme::c,
@@ -15,11 +17,11 @@ use gpui::{
 };
 use tdlib_rs::{enums, functions};
 
-/// A pinned topic that follows the mouse
+/// A pinned topic that follows the mouse, or a pinned part of «Избранное»
 #[derive(Clone)]
 pub struct DragTopic {
     chat: i64,
-    id: i32,
+    id: i64,
     name: String,
     width: f32,
 }
@@ -47,12 +49,12 @@ impl Rustgram {
     pub fn movable_topic(
         &self,
         row: Stateful<Div>,
-        (chat, id): (i64, i32),
+        (chat, id): (i64, i64),
         name: String,
         width: f32,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let key = id as i64;
+        let key = id;
         let line = self.pin_over.filter(|(over, _)| *over == key && cx.has_active_drag());
         let view = cx.weak_entity();
         row.relative()
@@ -87,7 +89,10 @@ impl Rustgram {
         cx.notify();
         let Some((target, after)) = self.pin_over.take() else { return };
         let chat = drag.chat;
-        let Some((old, new)) = self.forums.arrange(chat, drag.id, target as i32, after) else {
+        if chat == self.me {
+            return self.arrange_saved(drag.id, target, after, cx);
+        }
+        let Some((old, new)) = self.forums.arrange(chat, drag.id as i32, target as i32, after) else {
             return;
         };
         let Some(client) = self.client() else { return };
@@ -211,9 +216,15 @@ impl Rustgram {
                 cx.notify();
             }),
         );
+        let words = t("lng_recent_hide_top");
+        let hide = menu_item("frequent-hide", "menu_cancel", words, scale).text_color(c("attentionButtonFg"));
+        let hide = hide.on_click(cx.listener(|this, _, window, cx| {
+            this.recent.menu = None;
+            this.ask(Dialog::Secret(Ask::Forget(Forget::People)), window, cx);
+        }));
         Some(popup(
             at,
-            vec![item],
+            vec![item, hide],
             cx.listener(|this, _, _, cx| {
                 this.recent.menu = None;
                 cx.notify();

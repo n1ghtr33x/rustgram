@@ -3,7 +3,6 @@
 use super::*;
 use crate::{
     app::notify,
-    kit::boxes::Dialog,
     kit::icons::icon,
     kit::lang::{t, tf, tn},
     kit::theme::c,
@@ -13,7 +12,7 @@ use crate::{
     ui::{Rustgram, avatar},
 };
 use gpui::{
-    AnyElement, Context, Div, FontWeight, Window, div, px,
+    AnyElement, ClickEvent, Context, Div, FontWeight, Window, div, px,
 };
 use tdlib_rs::{
     enums::{
@@ -584,9 +583,10 @@ impl Rustgram {
             let remove = cx.listener(move |this, _, _, cx| this.follow_kind(vec![id], cx));
             person_row(format!("kind-{id}"), face, &chat.title, about)
                 .child(row_link(t("lng_notification_exceptions_remove"), remove))
-                .on_click(cx.listener(move |this, _, window, cx| match muted {
-                    true => this.mute_for(id, 0, cx),
-                    false => this.ask(Dialog::Mute { chat: id, topic: None }, window, cx),
+                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    let at = event.position();
+                    this.open_chat_menu(id, at, cx);
+                    this.mute_open((id, None), at, cx);
                 }))
                 .into_any_element()
         }));

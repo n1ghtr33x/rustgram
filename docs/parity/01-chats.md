@@ -50,23 +50,23 @@
 | Строка «Архив» вверху списка: имена чатов и счётчик | dialogs/ui/dialogs_layout.cpp:343-372 | ui/chat_list.rs:267-329, 516-518 | есть | – | – | повседневное |
 | Открыть архив и вернуться | dialogs/dialogs_widget.cpp:2332 | ui/chat_list.rs:324-328, 484-506 | есть | – | – | повседневное |
 | Свернуть архив в узкую строку и развернуть | window/window_peer_menu.cpp:2125-2134; dialogs/dialogs_inner_widget.cpp:2073-2110; dialogs/ui/dialogs_layout.cpp:1462 | chats/list.rs:268-342; ui/chat_list.rs:563-569; app/layout.rs:30-31, 137 | есть | – | – | повседневное |
-| Убрать архив в главное меню и вернуть в список | window/window_peer_menu.cpp:2135-2152; window/window_main_menu.cpp:487-523 | people/profile.rs:1219-1226 | частично | Пункт «Архив» в меню есть всегда, строку из списка убрать нельзя | S | редкое |
-| Меню архива: прочитать всё, настройки, «как это работает» | window/window_peer_menu.cpp:2154-2181; menu/menu_mark_as_read.cpp:36, 216-227 | chats/list.rs:315-356; groups/manage/sure.rs:87-95, 193-205 | частично | В меню есть «Свернуть / Показать» и «Прочитать все чаты» (с вопросом, когда непрочитанных сообщений больше 1000). Нет пунктов «Перенести в главное меню», «Настройки архива», «Как это работает» | S | редкое |
-| Настройки архива: держать в архиве чаты без звука и чаты из папок, новые от незнакомых | settings/sections/settings_advanced.cpp:1936-1995; settings/sections/settings_privacy_security.cpp:472-497 | settings/window/privacy.rs:286-300, 522 | частично | Есть только «новые чаты от незнакомых в архив»; двух других переключателей нет | S | редкое |
+| Убрать архив в главное меню и вернуть в список | window/window_peer_menu.cpp:2135-2152; window/window_main_menu.cpp:487-523 | chats/archive.rs:50; ui/chat_list.rs:505; people/profile.rs:1274 | есть | – | – | редкое |
+| Меню архива: прочитать всё, настройки, «как это работает» | window/window_peer_menu.cpp:2154-2181; menu/menu_mark_as_read.cpp:36, 216-227 | chats/archive.rs:50, 196, 101; groups/manage/sure.rs:87-95, 193-205 | есть | – | – | редкое |
+| Настройки архива: держать в архиве чаты без звука и чаты из папок, новые от незнакомых | settings/sections/settings_advanced.cpp:1936-1995; settings/sections/settings_privacy_security.cpp:472-497 | chats/archive.rs:133, 158; settings/window/privacy.rs:286-300, 522 | есть | – | – | редкое |
 | Архивировать чат и вернуть, с уведомлением | window/window_peer_menu.cpp:864-896, 4279-4280 | chats/chat_menu.rs:74-83, 299-311 | есть | – | – | повседневное |
 | Пометить прочитанным и непрочитанным | window/window_peer_menu.cpp:743-776 | chats/chat_menu.rs:200-206, 335-359 | есть | – | – | повседневное |
 | Меню чата по правой кнопке | window/window_peer_menu.cpp:1954-1989 | chats/chat_menu.rs:28-297; ui/chat_list.rs:372-377 | есть | – | – | повседневное |
 | Открыть чат в отдельном окне (пункт меню, Ctrl+клик), предложение восстановить окна | window/window_peer_menu.cpp:778-849; dialogs/ui/restore_windows_offer.cpp:40-68 | – | нет | Окно одно; отдельных окон для чата, архива, темы нет | L | повседневное |
-| Выбор нескольких чатов и действия над ними: папки, прочитать, звук, архив, закрепить, очистить, удалить | dialogs/dialogs_selection.cpp:391-789; window/window_peer_menu.cpp:1979-1983 | – | нет | Режима выбора чатов нет | L | повседневное |
+| Выбор нескольких чатов и действия над ними: папки, прочитать, звук, архив, закрепить, очистить, удалить | dialogs/dialogs_selection.cpp:391-789; window/window_peer_menu.cpp:1979-1983 | chats/choose.rs:191, 124, 329, 347, 452, 530 | есть | – | – | повседневное |
 | Быстрое действие свайпом по строке или средней кнопкой (выбирается в настройках) | dialogs/dialogs_quick_action.cpp:239-259; settings/sections/settings_chat.cpp:861-868 | chats/quick.rs:142, 240, 302, 337; chats/swipe.rs; app/layout.rs:287 | частично | Значки неподвижные (в эталоне `swipe_action/*.tgs`); в сообществах нет «Убрать из сообщества» | S | редкое |
-| Предпросмотр чата без открытия (удержание на аватаре, Ctrl+]) | dialogs/dialogs_inner_widget.cpp:2867, 4527-4540; window/window_chat_preview.h:22 | – | нет | Окошка предпросмотра нет | L | редкое |
-| Перетащить файлы, текст или сообщения на чат в списке | dialogs/dialogs_widget.cpp:3837-4023; dialogs/dialogs_inner_widget.cpp:5169 | – | нет | Файлы принимает только окно целиком в открытый чат (ui/frame.rs:328) | M | повседневное |
+| Предпросмотр чата без открытия (удержание на аватаре, Ctrl+]) | dialogs/dialogs_inner_widget.cpp:2867, 4527-4540; window/window_chat_preview.h:22 | ui/preview.rs:78, 88, 230 | есть | – | – | редкое |
+| Перетащить файлы, текст или сообщения на чат в списке | dialogs/dialogs_widget.cpp:3837-4023; dialogs/dialogs_inner_widget.cpp:5169 | chats/carry.rs:297 | частично | Файлы принимает строка чата. Текст перетащить нельзя: окно GPUI берёт только файлы (gpui_platform_windows-0.3.0/src/window.rs:1197). Сообщения из открытого чата не поднимаются мышью | S | повседневное |
 | Узкий список из одних аватаров со счётчиками | dialogs/ui/dialogs_layout.cpp:302-318; dialogs/dialogs_widget.cpp:4736-4755 | ui/chat_list.rs:332, 457-474, 684-702; app/layout.rs:263-275, 363-366 | есть | – | – | вид |
 | Ширина списка меняется перетаскиванием границы | window/window_session_controller.cpp:3072-3097; window/window.style:42-44 | app/layout.rs:14-16, 263-275, 386 | есть | – | – | вид |
 | Подгрузка чатов при прокрутке до конца | dialogs/dialogs_widget.cpp:592-606; dialogs/dialogs_inner_widget.cpp:5304-5316 | chats/list.rs:121-174; telegram/td/loading.rs:223-241 | есть | – | – | повседневное |
 | Заглушка-скелет, пока список грузится | dialogs/dialogs_loading_skeleton.cpp:32 | chats/list.rs:244-266 | частично | Серые заготовки строк показаны, пока идёт loadChats. С dialogs_loading_skeleton.cpp не сверено (переливов нет); в примере без сети не видно | S | вид |
-| Пустой список: текст и кнопки («Новый контакт», «Изменить папку», «Создать тему») | dialogs/dialogs_inner_widget.cpp:5654-5724 | chats/list.rs:215-242 | частично | Текст в блоке 160, «Новое сообщение» в пустом списке и «Настроить папку» в пустой папке есть. Нет движущейся картинки no_chats и кнопки «Создать тему» в пустом форуме | S | вид |
-| Состояние соединения внизу списка | dialogs/dialogs_widget.cpp:1546; window/window_connecting_widget.cpp:460-484 | ui/chat_list.rs:1005, 1021; chats/list.rs:103 | частично | Пока ждут сети, нет счёта секунд «Повтор через N сек...» и ссылки «Повторить»: TDLib не сообщает срок новой попытки | S | повседневное |
+| Пустой список: текст и кнопки («Новый контакт», «Изменить папку», «Создать тему») | dialogs/dialogs_inner_widget.cpp:5654-5724 | chats/list.rs:365; chats/forum.rs:797 | частично | Нет движущейся картинки no_chats | S | вид |
+| Состояние соединения внизу списка | dialogs/dialogs_widget.cpp:1546; window/window_connecting_widget.cpp:460-484 | ui/chat_list.rs:1005, 1021; chats/list.rs:103 | частично | Пока ждут сети, нет счёта секунд «Повтор через N сек...» и ссылки «Повторить»: TDLib не сообщает срок новой попытки (в updateConnectionState только само состояние) | S | повседневное |
 | Кнопка «наверх» в списке | dialogs/dialogs_widget.cpp:1088-1100, 1504-1544 | chats/list.rs:176-213 | есть | – | – | вид |
 | Полоса загрузок внизу списка | dialogs/dialogs_widget.cpp:1442 | – | нет | Есть только окно «Загрузки» из меню (media/downloads.rs:72) | S | редкое |
 | Кнопка-замок рядом с поиском, когда задан код-пароль | dialogs/dialogs_widget.cpp:539-560 | ui/chat_list.rs:456-474 | частично | Кнопка в поле поиска есть. Размеры стиля dialogsLock не сверены, на экране не проверена (в примере нет код-пароля) | S | вид |
@@ -82,9 +82,9 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Уведомления: выключить на срок, на своё время, навсегда, выбрать звук, выключить только звук | menu/menu_mute.cpp:102-367 | chats/chat_menu.rs:109-123; messages/later.rs:412-445 | частично | Сроки только готовые (час, 8 часов, день, неделя, навсегда) и выбор звука; своего срока и «без звука, но с уведомлением» нет | S | повседневное |
+| Уведомления: выключить на срок, на своё время, навсегда, выбрать звук, выключить только звук | menu/menu_mute.cpp:102-367 | chats/mute.rs:167, 248, 122 | есть | – | – | повседневное |
 | «Добавить в папку» с отметками папок | window/window_peer_menu.cpp:711-741; boxes/choose_filter_box.cpp:223-224 | chats/chat_menu.rs:93-98; chats/folders.rs:398-472 | есть | – | – | повседневное |
-| Заблокировать не-контакт прямо из меню списка | window/window_peer_menu.cpp:962-1020, 1972-1976 | people/profile.rs:800-801 | частично | Блокировка есть только в меню профиля | S | редкое |
+| Заблокировать не-контакт прямо из меню списка | window/window_peer_menu.cpp:962-1020, 1972-1976 | chats/choose.rs:368, 421 | есть | – | – | редкое |
 | Очистить историю, с выбором «также удалить для собеседника» | window/window_peer_menu.cpp:898-916 | chats/chat_menu.rs:17-25, 269-277, 362-392; kit/boxes.rs:565-586 | есть | – | – | повседневное |
 | Удалить чат | window/window_peer_menu.cpp:918-932 | chats/chat_menu.rs:278-280 | есть | – | – | повседневное |
 | Покинуть группу или канал | window/window_peer_menu.cpp:934-947 | chats/chat_menu.rs:282-288, 394-415 | есть | – | – | повседневное |
@@ -96,11 +96,11 @@
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
 | Полоса папок слева: значок, название, ширина 72 | window/window_filters_menu.cpp:575-700; window/window.style:237-246 | ui/chat_list.rs:45-196; ui/mod.rs:60 | есть | – | – | вид |
-| Папки вкладками над списком, выбор «слева или сверху» в настройках | settings/sections/settings_folders.cpp:1136-1157; ui/widgets/chat_filters_tabs_strip.cpp:161 | ui/chat_list.rs:199-264, 477 | частично | Вкладки сверху появляются сами только в узком окне; выбрать расположение нельзя | S | вид |
-| Вид кнопок папок: текст, значки, текст со значками | settings/sections/settings_folders.cpp:1179-1197; window/window.style:255-263 | – | нет | Вид один: значок с подписью слева, текст сверху | S | вид |
+| Папки вкладками над списком, выбор «слева или сверху» в настройках | settings/sections/settings_folders.cpp:1136-1157; ui/widgets/chat_filters_tabs_strip.cpp:161 | ui/chat_list.rs:361; chats/folder_look.rs:61 | есть | – | – | вид |
+| Вид кнопок папок: текст, значки, текст со значками | settings/sections/settings_folders.cpp:1179-1197; window/window.style:255-263 | chats/folder_look.rs:40, 61; ui/chat_list.rs:180 | есть | – | – | вид |
 | Счётчик непрочитанных чатов на папке, серый если все без звука | window/window_filters_menu.cpp:670 | ui/chat_list.rs:37-43, 79-93, 225-228 | есть | – | – | повседневное |
 | Меню папки: изменить, прочитать всё, удалить | window/window_filters_menu.cpp:788-843 | chats/folders.rs:154-215 | есть | – | – | повседневное |
-| Порядок папок перетаскиванием в полосе и в настройках | window/window_filters_menu.cpp:484-498, 842-871 | chats/folders.rs:90-98, 170-182, 366-379 | частично | Вместо перетаскивания пункты «Переместить выше/ниже» в меню | S | повседневное |
+| Порядок папок перетаскиванием в полосе и в настройках | window/window_filters_menu.cpp:484-498, 842-871 | chats/carry.rs:237, 268 | частично | В полосе и во вкладках папки перетаскиваются; на странице настроек «Папки» нет | S | повседневное |
 | «Все чаты» можно поставить не первой (Premium) | window/window_filters_menu.cpp:372-390 | – | нет | «Все чаты» двигать нельзя (chats/folders.rs:90-98) | S | платное |
 | Папки сверх лимита без Premium показаны с замком | window/window_filters_menu.cpp:383-430, 647-649 | – | нет | Замков нет | S | платное |
 | Окно лимита папок и чатов в папке с предложением Premium | boxes/choose_filter_box.cpp:302, 370-387 | chats/folders.rs:356-363 | частично | Только общая ошибка «Не удалось сохранить папку» | S | платное |
@@ -109,7 +109,7 @@
 | Типы «в папке»: контакты, не контакты, группы, каналы, боты | boxes/filters/edit_filter_chats_list.cpp:300-307 | chats/folders.rs:47-53, 490-507 | есть | – | – | повседневное |
 | Типы «кроме»: без уведомлений, прочитанные, из архива | boxes/filters/edit_filter_chats_list.cpp:308-310 | chats/folders.rs:54-58 | есть | – | – | повседневное |
 | Выбор отдельных чатов «всегда» и «никогда» с поиском | boxes/filters/edit_filter_chats_list.cpp:499-532 | chats/folders.rs:67-88, 605-657 | есть | – | – | повседневное |
-| Список выбранных чатов прямо в окне папки, с крестиком | boxes/filters/edit_filter_chats_preview.cpp:1 | chats/folders.rs:509-533 | частично | В окне только строка «Выбрано: N чатов», сам список открывается отдельной страницей | S | вид |
+| Список выбранных чатов прямо в окне папки, с крестиком | boxes/filters/edit_filter_chats_preview.cpp:1 | chats/folders.rs:675 | есть | – | – | вид |
 | Значок папки | boxes/filters/edit_filter_box.cpp:369-481 | chats/folders.rs:21-25, 535-561 | есть | – | – | вид |
 | Цвет метки папки | boxes/filters/edit_filter_box.cpp:870-1029 | chats/folders.rs:562-584; chats/labels.rs:16 | есть | – | – | платное |
 | Включить метки папок в списке чатов | settings/sections/settings_folders.cpp:1031-1109 | chats/labels.rs:32-43; settings/window/main_page.rs:367-372 | есть | – | – | платное |
@@ -117,45 +117,45 @@
 | Рекомендованные папки с кнопкой «Добавить» | settings/sections/settings_folders.cpp:190, 873 | chats/folders.rs:218-242; settings/window/main_page.rs:373-408 | есть | – | – | редкое |
 | Удаление папки в настройках кнопкой, «Восстановить» до сохранения | settings/sections/settings_folders.cpp:187, 495-500 | settings/window/main_page.rs:347-352, 364 | частично | Удаление только через правую кнопку, сразу и без «Восстановить» | S | редкое |
 | Удалить папку с подтверждением | window/window_filters_menu.cpp:818-824; settings/sections/settings_folders.cpp:495 | chats/folders.rs:199-205, 381-395; kit/boxes.rs:815-816 | есть | – | – | повседневное |
-| Перетащить чат из списка на папку | boxes/choose_filter_box.cpp:715-755; dialogs/dialogs_inner_widget.cpp:2385-2413 | – | нет | Чат в папку кладётся только через меню | M | редкое |
+| Перетащить чат из списка на папку | boxes/choose_filter_box.cpp:715-755; dialogs/dialogs_inner_widget.cpp:2385-2413 | chats/carry.rs:101, 133, 156 | есть | – | – | редкое |
 | Пометить все чаты папки прочитанными, с подтверждением | menu/menu_mark_as_read.cpp:36, 78-86, 197-235 | chats/folders.rs:185-197; chats/list.rs:344-356; groups/manage/sure.rs:87-95, 193-205 | есть | – | – | повседневное |
-| Ссылка на папку: создать, выбрав чаты, с причинами, почему чат нельзя включить | boxes/filters/edit_filter_links.cpp:81-119, 769-806, 1079 | chats/folder_links.rs:97-145 | частично | В ссылку попадают все подходящие чаты разом; выбрать чаты и увидеть причины нельзя | S | редкое |
-| Ссылка на папку: копировать, QR, поделиться, дать имя, удалить | boxes/filters/edit_filter_links.cpp:599-631 | chats/folder_links.rs:196-207 | частично | Есть копирование и удаление; QR, «поделиться» и имени ссылки нет | S | редкое |
+| Ссылка на папку: создать, выбрав чаты, с причинами, почему чат нельзя включить | boxes/filters/edit_filter_links.cpp:81-119, 769-806, 1079 | chats/shared.rs:191, 49, 219 | есть | – | – | редкое |
+| Ссылка на папку: копировать, QR, поделиться, дать имя, удалить | boxes/filters/edit_filter_links.cpp:599-631 | chats/folder_links.rs:146 | частично | Есть копирование, QR и удаление; «поделиться» и имени ссылки нет | S | редкое |
 | Список ссылок папки, в том числе из окна правки папки | boxes/filters/edit_filter_box.cpp:1065-1086 | chats/folder_links.rs:63-94, 166-218; chats/folders.rs:164-169 | есть | – | – | редкое |
 | Чужая ссылка на папку: что внутри, выбор чатов, добавить | api/api_chat_filters.cpp:217-248, 537-540 | chats/folder_links.rs:221-293; telegram/requests.rs:703-705 | есть | – | – | редкое |
-| Полоса «в общей папке N новых чатов» и их добавление | dialogs/dialogs_widget.cpp:1389-1440; api/api_chat_filters.cpp:218, 237 | – | нет | Новые чаты общей папки не запрашиваются | M | редкое |
-| Удаление общей папки с выбором, из каких чатов выйти | api/api_chat_filters.cpp:220, 248, 537, 594 | chats/folders.rs:381-385 | частично | Папка удаляется, чаты всегда остаются, выбора нет | S | редкое |
+| Полоса «в общей папке N новых чатов» и их добавление | dialogs/dialogs_widget.cpp:1389-1440; api/api_chat_filters.cpp:218, 237 | chats/shared.rs:63, 99, 143 | есть | – | – | редкое |
+| Удаление общей папки с выбором, из каких чатов выйти | api/api_chat_filters.cpp:220, 248, 537, 594 | chats/shared.rs:166; chats/folders.rs:415 | есть | – | – | редкое |
 
 ## Глобальный поиск
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
 | Поле поиска над списком и крестик очистки | dialogs/dialogs_widget.cpp:242, 4034-4045; dialogs/dialogs.style:315-318 | ui/chat_list.rs:421-456; search/global.rs:374-381 | есть | – | – | повседневное |
-| Отбор своих чатов по мере ввода | dialogs/dialogs_inner_widget.cpp:4992-5057 | ui/chat_list.rs:21-35 | частично | Ищется только подстрока в названии; эталон ищет по началам слов, по имени пользователя и в другой раскладке | S | повседневное |
+| Отбор своих чатов по мере ввода | dialogs/dialogs_inner_widget.cpp:4992-5057 | search/words.rs:87, 108, 138; search/tabs.rs:84 | есть | – | – | повседневное |
 | Свои чаты и контакты, найденные сервером | dialogs/dialogs_widget.cpp:3805-3810 | search/global.rs:162-196, 270-273 | есть | – | – | повседневное |
 | «Глобальный поиск»: публичные чаты, люди и боты по имени и @username | dialogs/dialogs_inner_widget.cpp:1750, 2140-2266 | search/global.rs:185, 282-308 | есть | – | – | повседневное |
 | Сообщения из всех чатов | dialogs/dialogs_widget.cpp:3374-3414, 3632-3689 | search/global.rs:199-267, 309-334 | есть | – | – | повседневное |
 | Число найденных сообщений в заголовке | dialogs/dialogs_inner_widget.cpp:1908-1910 | search/global.rs:310-316 | есть | – | – | вид |
-| Новые результаты подгружаются при прокрутке | dialogs/dialogs_widget.cpp:592-598, 3469 | search/global.rs:335-357 | частично | Следующую часть надо просить кнопкой «Показать ещё» | S | повседневное |
+| Новые результаты подгружаются при прокрутке | dialogs/dialogs_widget.cpp:592-598, 3469 | search/global.rs:169 | есть | – | – | повседневное |
 | Переход к найденному сообщению в чате | dialogs/dialogs_inner_widget.cpp:6446-6530 | search/global.rs:326-331; people/profile.rs:1085-1092 | есть | – | – | повседневное |
 | Отбор по виду чатов: все, личные, группы, каналы | dialogs/dialogs_inner_widget.cpp:256-262 | search/filters.rs:78-83, 146-152, 281-286 | есть | – | – | повседневное |
-| Отбор «с архивом» и «без архива» | dialogs/dialogs_inner_widget.cpp:1934, 6549 | – | нет | Такого отбора нет | S | редкое |
-| Вкладки без запроса: Чаты, Каналы, Приложения, Посты | dialogs/ui/dialogs_suggestions.cpp:1811-1814 | search/filters.rs:289-313 | частично | Есть только «В моих чатах» и «Во всех каналах», и только когда запрос уже набран; вкладок «Каналы» и «Приложения» нет | M | повседневное |
-| Вкладки медиа по всем чатам: Фото, Видео, Загрузки, Ссылки, Файлы, Музыка, Голосовые | dialogs/ui/dialogs_suggestions.cpp:1815-1826 | search/filters.rs:72-77, 134-144 | частично | Тот же отбор есть как фильтр «Тип», но только вместе с текстом запроса и списком сообщений, не сеткой; «Загрузок» нет | M | повседневное |
+| Отбор «с архивом» и «без архива» | dialogs/dialogs_inner_widget.cpp:1934, 6549 | search/filters.rs:50, 367 | есть | – | – | редкое |
+| Вкладки без запроса: Чаты, Каналы, Приложения, Посты | dialogs/ui/dialogs_suggestions.cpp:1811-1814 | search/tabs.rs:45, 136 | частично | Есть «Чаты», «Каналы», «Посты» и вкладки медиа; вкладки «Приложения» нет | M | повседневное |
+| Вкладки медиа по всем чатам: Фото, Видео, Загрузки, Ссылки, Файлы, Музыка, Голосовые | dialogs/ui/dialogs_suggestions.cpp:1815-1826 | search/tabs.rs:45, 106 | частично | Вкладки есть и работают без запроса, но фото и видео идут списком сообщений, а не сеткой; «Загрузки» открывают своё окно | S | повседневное |
 | «Недавние» чаты под пустым полем | dialogs/ui/dialogs_suggestions.cpp:1100-1104 | chats/recent.rs:81-131, 187-209; ui/chat_list.rs:347-351, 384-386 | есть | – | – | повседневное |
-| Убрать один недавний чат; «Очистить» с подтверждением | dialogs/ui/dialogs_suggestions.cpp:1067-1070 | chats/recent.rs:124-131 | частично | «Очистить» без подтверждения; убрать один чат нельзя | S | редкое |
-| Лента частых контактов: открыть, убрать, показать все, скрыть ленту | dialogs/ui/top_peers_strip.cpp:89-117; dialogs/ui/dialogs_suggestions.cpp:1918-1921 | chats/recent.rs:134-185; chats/tidy.rs:200-222 | частично | Есть лента и «Убрать из частых»; нет «показать все» и выключения ленты целиком | S | редкое |
-| Вкладка «Каналы»: мои каналы и похожие | dialogs/ui/dialogs_suggestions.cpp:1176, 1420 | – | нет | Вкладки нет | M | редкое |
+| Убрать один недавний чат; «Очистить» с подтверждением | dialogs/ui/dialogs_suggestions.cpp:1067-1070 | chats/recent.rs:139, 147 | есть | – | – | редкое |
+| Лента частых контактов: открыть, убрать, показать все, скрыть ленту | dialogs/ui/top_peers_strip.cpp:89-117; dialogs/ui/dialogs_suggestions.cpp:1918-1921 | chats/recent.rs:178, 155 | есть | – | – | редкое |
+| Вкладка «Каналы»: мои каналы и похожие | dialogs/ui/dialogs_suggestions.cpp:1176, 1420 | search/tabs.rs:84, 239 | есть | – | – | редкое |
 | Вкладка «Приложения»: мои и популярные мини-приложения | dialogs/ui/dialogs_suggestions.cpp:1477, 1619 | – | нет | Вкладки нет | M | редкое |
 | Поиск по постам всех открытых каналов с дневным лимитом | dialogs/dialogs_search_posts.cpp:1; dialogs/ui/posts_search_intro.cpp:142-161 | chats/labels.rs:45-130; search/global.rs:128-142, 212-228 | есть | – | – | редкое |
 | Платный поиск по постам за звёзды, когда бесплатные кончились | dialogs/ui/posts_search_intro.cpp:213-233; dialogs/ui/dialogs_suggestions.cpp:2533 | – | нет | Звёзды не тратятся никогда (search/global.rs:213-214), показано только «следующий через N часов» | S | платное |
-| Поиск по хештегу: вкладки «Этот чат», «Мои сообщения», «Публичные посты» | dialogs/ui/chat_search_in.cpp:63-78; dialogs/dialogs_inner_widget.cpp:214 | search/global.rs:24-27, 206-211; messages/interact.rs:105-109 | частично | Клик по хештегу сразу ищет по всем своим чатам; вкладки «Этот чат» нет, публичные посты через «Во всех каналах» | S | повседневное |
+| Поиск по хештегу: вкладки «Этот чат», «Мои сообщения», «Публичные посты» | dialogs/ui/chat_search_in.cpp:63-78; dialogs/dialogs_inner_widget.cpp:214 | search/tabs.rs:63, 136; search/global.rs:26, 157 | есть | – | – | повседневное |
 | Кештеги ($TON) | dialogs/dialogs_widget.cpp:4054-4058 | search/global.rs:24-27 | есть | – | – | редкое |
-| Подсказки недавних хештегов при вводе «#», с удалением | dialogs/dialogs_inner_widget.cpp:4959-4991; dialogs/dialogs_widget.cpp:3401, 4575-4600 | – | нет | В поле поиска подсказок нет (в поле сообщения есть: messages/hints.rs:183) | S | редкое |
-| Поиск в чате из левого поля: плашка «искать в …», чат можно перетащить в поле | dialogs/ui/chat_search_in.cpp:357; dialogs/dialogs_widget.cpp:493-497, 5150-5168 | search/finder.rs:126-135 | частично | Поиск в чате живёт только в шапке чата; результаты в левой колонке не показываются | M | повседневное |
-| Меню найденного чата и сообщения: архив, звук, папка, перейти, переслать, новое окно | dialogs/dialogs_inner_widget.cpp:4385-4495 | – | нет | У результатов поиска нет правой кнопки | S | редкое |
-| Клавиши: стрелки выбирают результат, Enter открывает, Esc очищает; печать в списке уходит в поиск | dialogs/dialogs_widget.cpp:4968-5000, 5050-5083 | ui/frame.rs:260-318 | частично | Работает только Esc; стрелок, Enter и перехвата набора нет | S | вид |
-| Пустой результат: картинка, «попробуйте во всех чатах», сброс отбора | dialogs/dialogs_inner_widget.cpp:219-236; dialogs/ui/chat_search_empty.cpp:1 | ui/chat_list.rs:520-529; search/global.rs:362-371 | частично | Только строка текста | S | вид |
+| Подсказки недавних хештегов при вводе «#», с удалением | dialogs/dialogs_inner_widget.cpp:4959-4991; dialogs/dialogs_widget.cpp:3401, 4575-4600 | search/global.rs:179, 202 | есть | – | – | редкое |
+| Поиск в чате из левого поля: плашка «искать в …», чат можно перетащить в поле | dialogs/ui/chat_search_in.cpp:357; dialogs/dialogs_widget.cpp:493-497, 5150-5168 | search/tabs.rs:181, 194; chats/carry.rs:150 | есть | – | – | повседневное |
+| Меню найденного чата и сообщения: архив, звук, папка, перейти, переслать, новое окно | dialogs/dialogs_inner_widget.cpp:4385-4495 | search/global.rs:483 | частично | У найденного меню его чата (архив, звук, папка); пунктов «перейти», «переслать» и нового окна нет | S | редкое |
+| Клавиши: стрелки выбирают результат, Enter открывает, Esc очищает; печать в списке уходит в поиск | dialogs/dialogs_widget.cpp:4968-5000, 5050-5083 | ui/chat_list.rs:96; ui/frame.rs:554; search/global.rs:542 | есть | – | – | вид |
+| Пустой результат: картинка, «попробуйте во всех чатах», сброс отбора | dialogs/dialogs_inner_widget.cpp:219-236; dialogs/ui/chat_search_empty.cpp:1 | search/global.rs:493 | частично | Есть картинка, «Искать во всех чатах» и сброс отбора; картинка неподвижная | S | вид |
 | Реклама в результатах поиска | dialogs/dialogs_inner_widget.cpp:1784, 4665-4730 | – | нет | Рекламы нет | S | редкое |
 
 ## Поиск в открытом чате
@@ -164,7 +164,7 @@
 |---|---|---|---|---|---|---|
 | Открыть поиск: Ctrl+F или лупа в шапке | core/shortcuts.cpp:577; history/view/controls/history_view_compose_search.cpp:380 | ui/frame.rs:254-258; ui/conversation.rs:268; search/finder.rs:126-135 | есть | – | – | повседневное |
 | Поиск по тексту и счётчик «N из M» | history/view/controls/history_view_compose_search.cpp:592-610, 832-839 | search/finder.rs:111-121, 156-269 | есть | – | – | повседневное |
-| К следующему и предыдущему: кнопки, Enter, F3, Ctrl+G | history/view/controls/history_view_compose_search.cpp:708-709, 792-803 | search/finder.rs:280-292, 355-361; ui/mod.rs:478 | частично | Есть кнопки и Enter (к более старому); F3, Ctrl+G и шага назад с клавиатуры нет | S | вид |
+| К следующему и предыдущему: кнопки, F3 и Shift+F3 (Ctrl+G в эталоне только на macOS) | history/view/controls/history_view_compose_search.cpp:708-709, 792-803 | app/keys.rs:355, 356; search/finder.rs:280 | есть | – | – | вид |
 | Результаты списком | history/view/controls/history_view_compose_search.cpp:57-90 | search/finder.rs:344-349, 370-457 | есть | – | – | повседневное |
 | Только сообщения выбранного участника | history/view/controls/history_view_compose_search.cpp:639-652, 711; dialogs/dialogs_search_from_controllers.cpp:61 | search/filters.rs:154-161, 338-342, 385-446 | есть | – | – | повседневное |
 | Переход к дате через календарь | history/view/controls/history_view_compose_search.cpp:710, 847 | search/finder.rs:351-353 | есть | – | – | повседневное |
@@ -180,26 +180,26 @@
 | Строка темы: значок, название, автор и текст, дата, счётчик, булавка, замок, «без звука» | dialogs/dialogs.style:745-753; dialogs/ui/dialogs_layout.cpp:1318-1425 | chats/forum.rs:623-776 | есть | – | – | вид |
 | Значок темы: цветной пузырь с буквой, свой эмодзи, особый у «Общее» | data/data_forum_icons.cpp:1; boxes/peers/edit_forum_topic_box.cpp:69-125, 209 | chats/forum.rs:171-226 | есть | – | – | вид |
 | Создать тему: название и цвет | boxes/peers/edit_forum_topic_box.cpp:395-456; data/data_forum.cpp:644 | groups/manage/mod.rs:931-960; groups/manage/pages.rs:217-230; chats/forum.rs:567-581 | есть | – | – | повседневное |
-| Выбрать эмодзи-значок темы при создании и правке | boxes/peers/edit_forum_topic_box.cpp:241-350, 504-517 | – | нет | Тема создаётся без эмодзи (groups/manage/mod.rs:954), при правке значок не трогается (mod.rs:950) | M | повседневное |
-| Новая тема как черновик: «Почти готово, отправьте сообщение» | history/view/history_view_service_message.cpp:1056 | groups/manage/mod.rs:954-957 | частично | Тема создаётся на сервере сразу по кнопке, пустой | S | вид |
+| Выбрать эмодзи-значок темы при создании и правке | boxes/peers/edit_forum_topic_box.cpp:241-350, 504-517 | chats/topic_box.rs:78, 158 | частично | Можно выбрать только значки, которые предлагает Telegram; любой свой эмодзи (Premium) выбрать нельзя | S | повседневное |
+| Новая тема как черновик: «Почти готово, отправьте сообщение» | history/view/history_view_service_message.cpp:1056 | chats/topic_box.rs:158 | частично | Тема создаётся на сервере сразу по кнопке и открывается; до первого сообщения она пустая, плашки «Почти готово» нет | S | вид |
 | Переименовать тему | window/window_peer_menu.cpp:1311-1325; boxes/peers/edit_forum_topic_box.cpp:402 | chats/forum.rs:835-842; groups/manage/mod.rs:948-951 | есть | – | – | повседневное |
 | Закрыть и открыть тему заново | window/window_peer_menu.cpp:540-554; data/data_forum_topic.cpp:475 | chats/forum.rs:827-834, 918-928 | есть | – | – | повседневное |
 | В закрытой теме вместо поля ввода плашка | history/view/history_view_chat_section.cpp:1632 | ui/conversation.rs:79-80; chats/forum.rs:236-239 | есть | – | – | повседневное |
 | Закрепить и открепить тему | window/window_peer_menu.cpp:556-596 | chats/forum.rs:791-798, 894-903 | есть | – | – | повседневное |
 | Порядок закреплённых тем перетаскиванием | dialogs/dialogs_inner_widget.cpp:3165-3187 | chats/tidy.rs:47-105; chats/forum.rs:91-122, 507-508 | есть | – | – | редкое |
-| Уведомления темы: срок, звук | window/window_peer_menu.cpp:599-610; menu/menu_mute.cpp:102-367 | chats/forum.rs:799-813, 931-943; messages/later.rs:412-445 | частично | Только готовые сроки; своего срока и выбора звука для темы нет | S | повседневное |
+| Уведомления темы: срок, звук | window/window_peer_menu.cpp:599-610; menu/menu_mute.cpp:102-367 | chats/mute.rs:167, 248, 122; settings/tunes.rs:23 | есть | – | – | повседневное |
 | Пометить тему прочитанной | window/window_peer_menu.cpp:743-776 | chats/forum.rs:823-825, 945-954 | есть | – | – | повседневное |
 | Скопировать ссылку на тему | window/window_peer_menu.cpp:1283-1309 | chats/forum.rs:826; people/looks.rs:167-185 | есть | – | – | повседневное |
 | Удалить тему с подтверждением | window/window_peer_menu.cpp:1264-1281, 2367-2369 | chats/forum.rs:867-875; groups/manage/sure.rs:42-43, 238-248 | есть | – | – | редкое |
 | «Показать как сообщения» и «Показать как темы» | window/window_peer_menu.cpp:1792-1868 | chats/chat_menu.rs:46-64; ui/opening.rs:95-122 | частично | Выбор не запоминается в аккаунте (нет toggleChatViewAsTopics): при следующем открытии снова список тем | S | повседневное |
 | В общем виде у сообщения видно, из какой оно темы; ответ пишется «в тему …» | history/history_widget.cpp:8336-8337 | – | нет | В виде «как чат» подписи темы у сообщений не найдено | S | повседневное |
 | Темы вкладками над чатом (вид «вкладки» вместо списка), выбор вида в настройках группы | history/view/history_view_subsection_tabs.cpp:527-676; boxes/peers/toggle_topics_box.cpp:61-62, 186-209 | – | нет | Темы включаются всегда списком: has_forum_tabs = false (groups/manage/mod.rs:924) | L | повседневное |
-| Поиск по темам форума | window/window_peer_menu.cpp:1870-1880; dialogs/dialogs_widget.cpp:3415-3468 | – | нет | В списке тем нет поля поиска (chats/forum.rs:522-600) | S | повседневное |
+| Поиск по темам форума | window/window_peer_menu.cpp:1870-1880; dialogs/dialogs_widget.cpp:3415-3468 | chats/forum.rs:515, 521, 537 | есть | – | – | повседневное |
 | Меню форума из шапки списка тем | window/window_peer_menu.cpp:1902-1929 | chats/forum.rs:582-599 | есть | – | – | повседневное |
-| Пустой форум: текст и кнопка «Создать тему» | dialogs/dialogs_inner_widget.cpp:5658, 5667 | chats/forum.rs:514-518, 610-617 | частично | Только надпись «Здесь нет тем»; создать можно кнопкой «+» в шапке | S | вид |
+| Пустой форум: текст и кнопка «Создать тему» | dialogs/dialogs_inner_widget.cpp:5658, 5667 | chats/forum.rs:797 | есть | – | – | вид |
 | Черновики по темам | data/data_forum_topic.cpp:406 (поля темы); dialogs/ui/dialogs_layout.cpp:716-727 | chats/forum.rs:397-398, 431-432, 639-644; chats/drafts.rs:115-132 | есть | – | – | повседневное |
 | Скрыть тему «Общее» от участников и показать снова | data/data_forum_topic.cpp:406, 494-499 (эталон только хранит признак: его никто не читает, пункта меню нет) | chats/forum.rs:498, 505, 852-865, 906-916 | не применимо | В эталоне действия нет; в Rustgram оно есть сверх эталона | – | редкое |
-| Подгрузка тем при прокрутке | dialogs/dialogs_widget.cpp:599-600; data/data_forum.cpp:226 | chats/forum.rs:27-28, 336-378 | частично | Темы грузятся сразу, не больше 10 страниц по 100 | S | редкое |
+| Подгрузка тем при прокрутке | dialogs/dialogs_widget.cpp:599-600; data/data_forum.cpp:226 | chats/forum.rs:482 | есть | – | – | редкое |
 | Профиль темы: сведения и медиа одной темы | window/window_peer_menu.cpp:650-651 | – | нет | Клик по шапке списка тем открывает профиль группы (chats/forum.rs:554) | M | редкое |
 | Темы в личном чате с ботом | history/view/history_view_subsection_tabs.cpp:527; window/window_peer_menu.cpp:1319 | – | нет | Признак форума берётся только у групп; чаты ботов с темами открываются одной лентой | M | редкое |
 
@@ -208,14 +208,14 @@
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
 | «Избранное» из главного меню и по Ctrl+0 | window/window_main_menu.cpp:739-744; core/shortcuts.cpp:615 | people/profile.rs:1178-1184; app/keys.rs:49-50 | есть | – | – | повседневное |
-| Список разделов по чатам-источникам | info/saved/info_saved_sublists_widget.cpp:148-157; dialogs/dialogs_inner_widget.cpp:1192 | chats/saved.rs:40-49, 87-104, 142-212; chats/chat_menu.rs:42-45 | частично | Список открывается окном «Разделы» из меню чата, а не вкладкой в профиле; нет дат, числа разделов, правой кнопки; грузится не больше 500 | S | повседневное |
+| Список разделов по чатам-источникам | info/saved/info_saved_sublists_widget.cpp:148-157; dialogs/dialogs_inner_widget.cpp:1192 | chats/saved.rs:110, 206 | частично | Список открывается окном «Разделы» из меню чата, а не вкладкой в профиле; нет числа разделов; удаление кнопкой при наведении, а не правой кнопкой | S | повседневное |
 | Раздел открывается отдельной лентой | data/data_saved_sublist.cpp:54 | chats/saved.rs:106-125 | есть | – | – | повседневное |
 | Названия «Мои заметки» и «Автор скрыт» | dialogs/ui/dialogs_layout.cpp:946-947 | chats/saved.rs:51-61 | есть | – | – | вид |
 | Внизу раздела кнопка «Открыть чат» или пояснение про скрытого автора | history/view/controls/history_view_bottom_controls.cpp:392, 425 | ui/conversation.rs:83-85, 458-459; chats/saved.rs:70-85 | есть | – | – | повседневное |
 | Закрепить и открепить раздел | window/window_peer_menu.cpp:2184-2187 | chats/saved.rs:127-140, 163-173 | есть | – | – | редкое |
-| Порядок закреплённых разделов перетаскиванием | dialogs/dialogs_inner_widget.cpp:3178-3179 | – | нет | Метод setPinnedSavedMessagesTopics не вызывается; порядок закреплённых поменять нельзя | S | редкое |
+| Порядок закреплённых разделов перетаскиванием | dialogs/dialogs_inner_widget.cpp:3178-3179 | chats/saved.rs:34, 170 | есть | – | – | редкое |
 | Окно лимита закреплённых разделов | data/data_premium_limits.cpp:123-132; boxes/premium_limits_box.cpp:924-925 | chats/saved.rs:132-133 | частично | Только общая ошибка «Не удалось изменить закрепление» | S | платное |
-| Удалить раздел целиком | window/window_peer_menu.cpp:927, 4363-4370; boxes/moderate_messages_box.cpp:1769-1814 | – | нет | Метод deleteSavedMessagesTopicHistory не вызывается | S | редкое |
+| Удалить раздел целиком | window/window_peer_menu.cpp:927, 4363-4370; boxes/moderate_messages_box.cpp:1769-1814 | chats/saved.rs:190 | есть | – | – | редкое |
 | Метки: реакция на своей заметке становится меткой, ряд меток в поиске | dialogs/dialogs_search_tags.cpp:65-66, 86 | chats/tags.rs:26-49, 57-95, 98-178 | есть | – | – | платное |
 | Имя метки | history/view/history_view_context_menu.cpp:1446 | chats/tags.rs:154-160, 180-189; settings/account.rs:503 | есть | – | – | платное |
 | «Отбор по метке» и «Убрать метку» из меню метки на сообщении | history/view/history_view_context_menu.cpp:2790 | – | нет | Отбор включается только из ряда меток в поиске | S | платное |
@@ -269,7 +269,7 @@
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
 | Кнопка-бургер, меню выезжает слева с затемнением | dialogs/dialogs_widget.cpp:1562-1590; window/window.style:120-122 | ui/chat_list.rs:146-159, 404-418; ui/frame.rs:183-196; people/profile.rs:1107-1148 | есть | – | – | вид |
-| Значок непрочитанного других аккаунтов на бургере | dialogs/dialogs_widget.cpp:1581-1588 | ui/chat_list.rs:242-254, 305, 580 | есть | – | S | вид |
+| Значок непрочитанного других аккаунтов на бургере | dialogs/dialogs_widget.cpp:1581-1588 | ui/chat_list.rs:242-254, 305, 580 | есть | – | – | вид |
 | Шапка: аватар и имя | window/window_main_menu.cpp:590, 953-978 | people/profile.rs:1149-1166 | есть | – | – | вид |
 | Эмодзи-статус в шапке: поставить и сменить | window/window_main_menu.cpp:115-116, 631, 899-908 | – | нет | Статус меняется только в настройках аккаунта (settings/window/account_page.rs:252) | S | платное |
 | Аккаунты: список, переключение, «Добавить аккаунт» | window/window_main_menu.cpp:602-630; settings/sections/settings_information.cpp:822-1040 | app/accounts.rs:533-613; people/profile.rs:1174 | частично | Список нельзя свернуть, у аккаунта нет меню по правой кнопке; предел 5 (в эталоне 3, с Premium 6: main/main_domain.h:39-40) | S | повседневное |
@@ -280,7 +280,7 @@
 | «Звонки» | window/window_main_menu.cpp:733-738 | people/profile.rs:1205-1207 | есть | – | – | повседневное |
 | «Кошелёк» | window/window_main_menu.cpp:746-761 | – | невозможно | нет в TDLib 1.8.61: в TDLib нет кошелька (в api.tl слова wallet нет; есть только баланс Toncoin на стороне Telegram, api.tl:10067, 14377); эталон: wallet.getState (wallet/wallet_session.cpp:2459) | – | платное |
 | «Настройки» | window/window_main_menu.cpp:812-817 | people/profile.rs:1237-1243 | есть | – | – | повседневное |
-| Переключатель «Ночной режим» | window/window_main_menu.cpp:819-855 | people/profile.rs:1397-1418 (theme_toggle_night) | есть | – | S | вид |
+| Переключатель «Ночной режим» | window/window_main_menu.cpp:819-855 | people/profile.rs:1397-1418 (theme_toggle_night) | есть | – | – | вид |
 | Низ меню: версия и «О программе» | window/window_main_menu.cpp:386-411 | settings/window/main_page.rs:213 | частично | Версия написана внизу настроек; окна «О программе» нет | S | вид |
 | Кнопка сброса масштаба интерфейса | window/window_main_menu.cpp:274, 980 | – | нет | Кнопки нет | S | редкое |
 
@@ -288,14 +288,14 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Следующий и предыдущий чат: Alt+↓/↑, Ctrl+PgDn/PgUp, Ctrl+Tab/Ctrl+Shift+Tab | core/shortcuts.cpp:581-584, 1015-1042 | app/keys.rs:310-313 | есть | – | S | вид |
-| Первый и последний чат: Ctrl+Alt+Home/End | core/shortcuts.cpp:586-587; dialogs/dialogs_inner_widget.cpp:6954-6959 | app/keys.rs:314-315, 1050 | есть | – | S | вид |
-| Ctrl+1…8: папка по номеру, без папок закреплённый чат по номеру | core/shortcuts.cpp:595-610; dialogs/dialogs_inner_widget.cpp:6980-7037 | app/keys.rs:332, 1053-1056 | есть | – | S | вид |
-| Соседняя папка: Ctrl+Shift+↓/↑ | core/shortcuts.cpp:612-613; dialogs/dialogs_inner_widget.cpp:7039-7047 | app/keys.rs:316-317, 1071-1072 | есть | – | S | вид |
-| Ctrl+9 открывает архив | core/shortcuts.cpp:617; dialogs/dialogs_inner_widget.cpp:6967-6978 | app/keys.rs:319, 1073-1078 | есть | – | S | вид |
-| Ctrl+J открывает контакты | core/shortcuts.cpp:618 | app/keys.rs:320, 1079 | есть | – | S | вид |
-| Ctrl+R помечает выбранный чат прочитанным | core/shortcuts.cpp:621; dialogs/dialogs_inner_widget.cpp:7049-7058 | app/keys.rs:322, 1112-1117 | есть | – | S | вид |
-| Ctrl+\ открывает меню чата | core/shortcuts.cpp:623 | app/keys.rs:323, 1126-1139 | есть | – | S | вид |
+| Следующий и предыдущий чат: Alt+↓/↑, Ctrl+PgDn/PgUp, Ctrl+Tab/Ctrl+Shift+Tab | core/shortcuts.cpp:581-584, 1015-1042 | app/keys.rs:310-313 | есть | – | – | вид |
+| Первый и последний чат: Ctrl+Alt+Home/End | core/shortcuts.cpp:586-587; dialogs/dialogs_inner_widget.cpp:6954-6959 | app/keys.rs:314-315, 1050 | есть | – | – | вид |
+| Ctrl+1…8: папка по номеру, без папок закреплённый чат по номеру | core/shortcuts.cpp:595-610; dialogs/dialogs_inner_widget.cpp:6980-7037 | app/keys.rs:332, 1053-1056 | есть | – | – | вид |
+| Соседняя папка: Ctrl+Shift+↓/↑ | core/shortcuts.cpp:612-613; dialogs/dialogs_inner_widget.cpp:7039-7047 | app/keys.rs:316-317, 1071-1072 | есть | – | – | вид |
+| Ctrl+9 открывает архив | core/shortcuts.cpp:617; dialogs/dialogs_inner_widget.cpp:6967-6978 | app/keys.rs:319, 1073-1078 | есть | – | – | вид |
+| Ctrl+J открывает контакты | core/shortcuts.cpp:618 | app/keys.rs:320, 1079 | есть | – | – | вид |
+| Ctrl+R помечает выбранный чат прочитанным | core/shortcuts.cpp:621; dialogs/dialogs_inner_widget.cpp:7049-7058 | app/keys.rs:322, 1112-1117 | есть | – | – | вид |
+| Ctrl+\ открывает меню чата | core/shortcuts.cpp:623 | app/keys.rs:323, 1126-1139 | есть | – | – | вид |
 | Esc: очистить поиск, выйти из списка тем | dialogs/dialogs_widget.cpp:4969-4983 | ui/frame.rs:260-318 | есть | – | – | вид |
 | Ctrl+L блокирует программу | core/shortcuts.cpp:564 | app/keys.rs:25-32 | есть | – | – | вид |
 

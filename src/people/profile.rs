@@ -569,12 +569,14 @@ impl Rustgram {
                             let muted = chat.muted;
                             let name = if muted { "profile_unmute" } else { "profile_mute" };
                             action("profile-mute", name, "Звук").on_click(cx.listener(
-                                move |this, _, window, cx| {
+                                move |this, event: &ClickEvent, _, cx| {
                                     if muted {
                                         this.set_muted(peer, false, cx);
                                         this.notify_user("Уведомления включены".into(), cx);
                                     } else {
-                                        this.ask(Dialog::Mute { chat: peer, topic: None }, window, cx);
+                                        let at = event.position();
+                                        this.open_chat_menu(peer, at, cx);
+                                        this.mute_open((peer, None), at, cx);
                                     }
                                 },
                             ))
@@ -1270,6 +1272,8 @@ impl Rustgram {
         let me = self.me;
         let person = self.people.get(&me).cloned().unwrap_or_default();
         let photo = self.files.get(&person.photo);
+        let archive = self.layout.archive_in_menu
+            && self.chats.iter().any(|chat| chat.lists.contains_key(&model::ARCHIVE));
         let item = |id: &'static str, name: &'static str, label: &'static str| {
             div()
                 .id(id)
@@ -1380,12 +1384,16 @@ impl Rustgram {
                             .child(item("menu-downloads", "menu_download", "Загрузки").on_click(
                                 cx.listener(|this, _, window, cx| this.open_downloads(window, cx)),
                             ))
-                            .child(item("menu-archive", "menu_archive", "Архив").on_click(
-                                cx.listener(|this, _, window, cx| {
-                                    this.drawer = false;
-                                    this.show_folder(model::ARCHIVE, window, cx);
-                                }),
-                            ))
+                            // setupArchive: while the archive is not in the list
+                            .children(archive.then(|| {
+                                let item = item("menu-archive", "menu_archive", "Архив").on_click(
+                                    cx.listener(|this, _, window, cx| {
+                                        this.drawer = false;
+                                        this.show_folder(model::ARCHIVE, window, cx);
+                                    }),
+                                );
+                                self.archive_right_click(item, cx)
+                            }))
                             .child({
                                 let (name, label) = if self.layout.quiet {
                                     ("menu_mute", "Уведомления выключены")

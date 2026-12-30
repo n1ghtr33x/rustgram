@@ -4,29 +4,32 @@
 
 use crate::{
     app::accounts::Ask,
+    app::system_notes::{self, Act, Words},
     kit::anim::{self, Run},
     kit::emoji, app::hidden,
     kit::icons::icon,
     kit::input::{InputEvent, TextInput},
-    telegram::model::{self, ChatKind, Mark},
+    kit::lang::{t, tf, tn},
+    telegram::model::{self, CardKind, ChatKind, Mark, MediaKind, ReactionKind},
     kit::theme::c,
     ui::{Rustgram, avatar},
 };
+use futures::{StreamExt as _, channel::mpsc};
 use gpui::{
     AnyElement, AnyWindowHandle, App, Bounds, Context, Entity, Focusable, FontWeight,
     KeyDownEvent, PlatformDisplay, Render, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowKind, WindowOptions, div, point, prelude::*, px, size,
+    WindowKind, WindowOptions, div, linear_color_stop, linear_gradient, point, prelude::*, px, size,
 };
 use std::{
     cell::RefCell,
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     path::PathBuf,
     rc::Rc,
     sync::atomic::Ordering,
     time::{Duration, Instant},
 };
 use tdlib_rs::{
-    enums::{NotificationType, OptionValue},
+    enums::{NotificationType, OptionValue, ReactionNotificationSource},
     functions, types,
 };
 use windows::{
@@ -106,11 +109,13 @@ pub struct Place {
     pub count: usize,
     /// What Windows calls the screen, if it is not the main one
     pub display: Option<String>,
+    /// Windows shows them instead.
+    pub system: bool,
 }
 
 impl Default for Place {
     fn default() -> Self {
-        Self { corner: Corner::default(), count: 3, display: None }
+        Self { corner: Corner::default(), count: 3, display: None, system: false }
     }
 }
 
@@ -124,6 +129,7 @@ impl Place {
             }
             "notification_count" => self.count = value.parse().unwrap_or(self.count).clamp(1, MOST),
             "notification_display" => self.display = Some(value.to_string()).filter(|id| !id.is_empty()),
+            "notification_system" => self.system = value == "true",
             _ => return false,
         }
         true
@@ -142,6 +148,9 @@ impl Place {
         }
         if let Some(display) = &self.display {
             text += &format!("notification_display = {display}\n");
+        }
+        if self.system {
+            text += "notification_system = true\n";
         }
         text
     }
@@ -196,11 +205,28 @@ struct Note {
     text: String,
     custom: Vec<Mark>,
     photo: Option<PathBuf>,
-    /// It is not said who has written, so nobody can be answered either.
-    nameless: bool,
+    /// It is not said what has been written, or nothing has, so it cannot be
+    /// answered or marked as read here: hideMarkAsRead
+    hides: bool,
+    /// The last notification of Telegram that is in this one
+    newest: i32,
+    pack: Option<Pack>,
+}
+
+/// Messages that come together and are one notification: System::showNext
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Pack {
+    Album(i64),
+    /// Who has passed them on, when, and how many there are
+    Forwards { from: i64, date: i64, count: i64 },
 }
 
 impl Note {
+    /// hideReplyButton: what is written in a channel would be a post of it.
+    fn answers(&self) -> bool {
+        !self.hides && self.kind != ChatKind::Channel
+    }
+
     /// Says only that there is something: hideNameAndPhoto
     fn covered(self) -> Self {
         Self {
@@ -211,9 +237,70 @@ impl Note {
             text: "Новое сообщение".into(),
             custom: Vec::new(),
             photo: None,
-            nameless: true,
+            hides: true,
             ..self
         }
+    }
+
+    /// This one and a later message as one, if they belong together
+    fn with(&self, new: &Self) -> Option<Self> {
+        let both = match (self.pack?, new.pack?) {
+            (Pack::Album(album), Pack::Album(other)) if album == other => Pack::Album(album),
+            (Pack::Forwards { from, date, count }, Pack::Forwards { from: other, date: then, count: more })
+                if from == other && (then - date).abs() < 2 =>
+            {
+                Pack::Forwards { from, date: then, count: count + more }
+            }
+            _ => return None,
+        };
+        let mut note = Self { message: new.message, newest: new.newest, pack: Some(both), ..self.clone() };
+        match both {
+            _ if (self.chat, self.topic) != (new.chat, new.topic) => return None,
+            _ if self.hides => {}
+            Pack::Forwards { count, .. } => (note.text, note.custom) = (tn("lng_forward_messages", count, &[]), Vec::new()),
+            // The first words that somebody has written under the album
+            Pack::Album(_) if self.text == t("lng_in_dlg_album") => {
+                (note.text, note.custom) = (new.text.clone(), new.custom.clone())
+            }
+            Pack::Album(_) => {}
+        }
+        Some(note)
+    }
+}
+
+/// SpoilerLoginCode: hides the first number of at least so many digits, which
+/// may have dashes between them, for whoever looks over the shoulder.
+fn without_code(text: &str, least: usize) -> String {
+    let signs: Vec<char> = text.chars().collect();
+    let word = |c: char| c.is_alphanumeric() || ['_', '-', '#'].contains(&c);
+    let code = (0..signs.len()).filter(|at| *at == 0 || !word(signs[at - 1])).find_map(|from| {
+        let run = signs[from..].iter().take(8).take_while(|c| c.is_ascii_digit() || **c == '-').count();
+        let run = signs[from..from + run].iter().rposition(|c| *c != '-')? + 1;
+        (signs[from] != '-' && run >= least).then_some(from..from + run)
+    });
+    let Some(code) = code else { return text.into() };
+    signs.iter().enumerate().map(|(at, c)| if code.contains(&at) { model::COVER } else { *c }).collect()
+}
+
+/// Manager::ComposeReactionNotification: what somebody has reacted to
+fn reacted_to(message: &model::Message, reaction: &str) -> String {
+    let of = |key, more: &[(&str, &str)]| tf(key, &[&[("reaction", reaction)][..], more].concat());
+    if let Some(poll) = &message.poll {
+        return of(if poll.quiz.is_some() { "lng_reaction_quiz" } else { "lng_reaction_poll" }, &[("title", &poll.question)]);
+    }
+    if let Some(media) = &message.media {
+        return match media.kind {
+            MediaKind::Photo => of("lng_reaction_photo", &[]),
+            MediaKind::Sticker => of("lng_reaction_sticker", &[("emoji", &media.label)]),
+            MediaKind::Video => of("lng_reaction_video", &[]),
+            MediaKind::Gif => of("lng_reaction_gif", &[]),
+            MediaKind::Circle => of("lng_reaction_video_message", &[]),
+        };
+    }
+    match message.card.as_ref().map(|card| &card.kind) {
+        Some(CardKind::Voice { .. }) => of("lng_reaction_voice_message", &[]),
+        Some(CardKind::Document { .. } | CardKind::Song { .. }) => of("lng_reaction_document", &[]),
+        _ => of("lng_reaction_text", &[("text", &message.covered())]),
     }
 }
 
@@ -271,6 +358,8 @@ struct Stack {
     /// Those that were closed and have not faded away yet
     leaving: Vec<Shown>,
     queue: VecDeque<(Key, Note, WeakEntity<Rustgram>)>,
+    /// Those that Windows shows
+    given: Vec<(Key, Note)>,
     ticking: bool,
     /// Whether one is looked at or answered
     held: bool,
@@ -279,10 +368,23 @@ struct Stack {
 #[derive(Clone, Default)]
 pub struct Toasts(Rc<RefCell<Stack>>);
 
+/// What Windows knows a notification by
+fn tag((account, id): Key) -> String {
+    format!("{account}-{id}")
+}
+
+/// The number of the sample in the settings
+const SAMPLE: i32 = -1;
+
 pub struct Toaster {
     /// Older messages came while the program was closed
     launched: i64,
     pub all: Toasts,
+    /// The messages with a notification about a reaction, when it came and its number
+    /// or zero when the reaction has been seen
+    reacted: HashMap<(i64, i64), (Instant, i32)>,
+    /// The number that the last of them has. The first is the sample of the settings.
+    reaction: i32,
     /// The window whose button on the taskbar flashes
     window: Option<isize>,
 }
@@ -470,6 +572,13 @@ fn sound(play: Option<u32>) -> bool {
 
 impl Toasts {
     fn add(&self, id: Key, note: Note, main: WeakEntity<Rustgram>, cx: &mut App) {
+        // Checks must not show anything on the screen.
+        if PLACE.with_borrow(|place| place.system) && !hidden::on() {
+            return self.give(id, note, main, cx);
+        }
+        if self.join(id.0, &note, cx) {
+            return;
+        }
         let mut stack = self.0.borrow_mut();
         stack.queue.push_back((id, note, main));
         if stack.queue.len() > QUEUE {
@@ -477,6 +586,76 @@ impl Toasts {
         }
         drop(stack);
         self.fill(cx);
+    }
+
+    /// Lets Windows show it, together with what belongs to it.
+    fn give(&self, id: Key, note: Note, main: WeakEntity<Rustgram>, cx: &mut App) {
+        let mut stack = self.0.borrow_mut();
+        let mut of_chat = stack.given.iter().filter(|(old, _)| old.0 == id.0);
+        let joined = of_chat.find_map(|(old, before)| Some((*old, before.with(&note)?)));
+        let silent = joined.is_some();
+        let (id, note) = joined.unwrap_or((id, note));
+        stack.given.retain(|(old, _)| *old != id);
+        let (sender, mut acts) = mpsc::unbounded();
+        let title = match &note.account {
+            Some(account) => format!("{} ➜ {account}", note.title),
+            None => note.title.clone(),
+        };
+        let words = Words {
+            title: &title,
+            author: note.author.as_deref(),
+            text: &note.text,
+            photo: note.photo.as_deref(),
+            reads: !note.hides,
+            answers: note.answers(),
+        };
+        system_notes::show(&words, tag(id), silent, sender);
+        stack.given.push((id, note));
+        let all = self.clone();
+        // This ends with the notification, which has the other end.
+        cx.spawn(async move |cx| {
+            while let Some(act) = acts.next().await {
+                cx.update(|cx| all.heard(id, act, &main, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// What the user has done with one of Windows
+    fn heard(&self, id: Key, act: Act, main: &WeakEntity<Rustgram>, cx: &mut App) {
+        let found = self.0.borrow().given.iter().find(|(given, _)| *given == id).cloned();
+        let Some((_, note)) = found else { return };
+        let may = !note.hides && !crate::app::lock::on();
+        let _ = match act {
+            Act::Read if may => main.update(cx, |main, cx| main.read_toast(id, &note, cx)),
+            Act::Answer(text) if may => main.update(cx, |main, cx| main.answer_toast(id, note, text, cx)),
+            Act::Close => Ok(()),
+            _ => main.update(cx, |_, cx| cx.emit(Ask::Open { chat: note.chat, message: note.message })),
+        };
+        self.close(id, cx);
+    }
+
+    /// Puts a message to those that it came with, if they are here.
+    fn join(&self, account: u32, note: &Note, cx: &mut App) -> bool {
+        let found = {
+            let stack = &mut *self.0.borrow_mut();
+            for (_, old, _) in stack.queue.iter_mut().filter(|(id, ..)| id.0 == account) {
+                if let Some(both) = old.with(note) {
+                    *old = both;
+                    return true;
+                }
+            }
+            stack.shown.iter().filter(|shown| shown.id.0 == account).find_map(|shown| {
+                let both = shown.view.read(cx).note.as_ref()?.with(note)?;
+                Some((shown.view.clone(), both))
+            })
+        };
+        let Some((view, both)) = found else { return false };
+        view.update(cx, |view, cx| {
+            view.note = Some(both);
+            cx.notify();
+        });
+        true
     }
 
     /// Shows what waits in the queue while there is room.
@@ -753,6 +932,7 @@ impl Toasts {
     pub fn clear(&self, cx: &mut App) {
         let stack = &mut *self.0.borrow_mut();
         stack.queue.clear();
+        stack.given.drain(..).for_each(|(id, _)| system_notes::hide(tag(id)));
         for shown in stack.shown.drain(..).chain(stack.leaving.drain(..)).chain(stack.hide_all.take()) {
             remove(shown.window, cx);
         }
@@ -763,6 +943,7 @@ impl Toasts {
             let all: Vec<Shown> = {
                 let stack = &mut *self.0.borrow_mut();
                 stack.queue.clear();
+                stack.given.drain(..).for_each(|(id, _)| system_notes::hide(tag(id)));
                 stack.shown.drain(..).chain(stack.hide_all.take()).collect()
             };
             self.leave(all, cx);
@@ -770,6 +951,10 @@ impl Toasts {
         }
         let found = {
             let mut stack = self.0.borrow_mut();
+            if let Some(at) = stack.given.iter().position(|(given, _)| *given == id) {
+                stack.given.remove(at);
+                system_notes::hide(tag(id));
+            }
             let at = stack.shown.iter().position(|shown| shown.id == id);
             at.map(|at| stack.shown.remove(at))
         };
@@ -783,11 +968,14 @@ impl Toasts {
     fn drop_if(&self, account: u32, over: impl Fn(i32, i64, i64) -> bool, cx: &mut App) {
         let old: Vec<Key> = {
             let mut stack = self.0.borrow_mut();
-            stack.queue.retain(|((owner, id), note, _)| {
-                *owner != account || !over(*id, note.chat, note.topic)
+            stack.queue.retain(|((owner, _), note, _)| {
+                *owner != account || !over(note.newest, note.chat, note.topic)
             });
             let mine = stack.shown.iter().filter(|shown| shown.id.0 == account);
-            mine.filter(|s| over(s.id.1, s.chat, s.topic)).map(|shown| shown.id).collect()
+            let newest = |shown: &Shown| shown.view.read(cx).note.as_ref().map_or(shown.id.1, |note| note.newest);
+            let given = stack.given.iter().filter(|((owner, _), _)| *owner == account);
+            let given = given.filter(|(_, note)| over(note.newest, note.chat, note.topic)).map(|(id, _)| *id);
+            mine.filter(|s| over(newest(s), s.chat, s.topic)).map(|shown| shown.id).chain(given).collect()
         };
         for id in old {
             self.close(id, cx);
@@ -815,7 +1003,13 @@ impl Toaster {
             this.set_active(this.shown && window.is_window_active(), cx);
         })
         .detach();
-        Self { launched: model::now(), all: Toasts::default(), window: hidden::handle(window) }
+        Self {
+            launched: model::now(),
+            all: Toasts::default(),
+            reacted: HashMap::new(),
+            reaction: SAMPLE,
+            window: hidden::handle(window),
+        }
     }
 
     /// Lets the button of the taskbar flash while another window is in front,
@@ -859,12 +1053,7 @@ impl Rustgram {
         let chat = update.chat_id;
         // Read here or on another device, or deleted
         self.toaster.all.gone(self.number, chat, &update.removed_notification_ids, cx);
-        let layout = &self.layout;
-        if layout.quiet
-            || layout.one_account && !self.shown
-            || busy()
-            || layout.focus_assist && focus_assist()
-        {
+        if self.toasts_off() {
             return;
         }
         let mut loud = false;
@@ -881,34 +1070,9 @@ impl Rustgram {
             if self.sees(chat, message.thread) {
                 continue;
             }
-            let title = match self.forums.topic(chat, message.thread as i32) {
-                Some(topic) => format!("{} ({})", topic.name, self.chat_name(chat)),
-                None => self.chat_name(chat),
-            };
-            let found = self.chat(chat);
-            let kind = found.map_or(ChatKind::Private, |chat| chat.kind);
             let show = new.show_preview && !self.layout.no_preview;
-            let group = kind == ChatKind::Group && show;
-            let note = Note {
-                chat,
-                topic: message.thread,
-                message: message.id,
-                kind,
-                title,
-                account: self.receiver(),
-                author: Some(message.sender.clone())
-                    .filter(|name| group && !name.is_empty() && message.service.is_none()),
-                text: if show {
-                    message.covered()
-                } else {
-                    "Новое сообщение".into()
-                },
-                custom: if show { message.marks() } else { Vec::new() },
-                photo: found.and_then(|chat| chat.photo.clone()),
-                nameless: false,
-            };
             loud |= !added.is_silent && update.notification_sound_id != 0;
-            let note = self.cover_note(note);
+            let note = self.cover_note(self.note_about(chat, &message, show));
             self.want_marks(&note.custom, cx);
             self.toast(added.id, note, cx);
         }
@@ -921,10 +1085,151 @@ impl Rustgram {
         }
     }
 
+    /// Whether nothing may come up now
+    fn toasts_off(&self) -> bool {
+        let layout = &self.layout;
+        layout.quiet
+            || layout.one_account && !self.shown
+            || busy()
+            || layout.focus_assist && focus_assist()
+    }
+
+    /// What is said about a message. Without `show` it is not said what is in it.
+    fn note_about(&self, chat: i64, message: &model::Message, show: bool) -> Note {
+        let title = match self.forums.topic(chat, message.thread as i32) {
+            Some(topic) => format!("{} ({})", topic.name, self.chat_name(chat)),
+            None => self.chat_name(chat),
+        };
+        let found = self.chat(chat);
+        let kind = found.map_or(ChatKind::Private, |chat| chat.kind);
+        let group = kind == ChatKind::Group && show;
+        let (mut text, mut custom) = (t("lng_notification_preview").to_string(), Vec::new());
+        if show {
+            (text, custom) = (message.covered(), message.marks());
+            if message.album != 0 && message.text.is_empty() {
+                text = t("lng_in_dlg_album").into();
+            }
+            // isNotificationsUser and isVerifyCodes
+            let least = [(777_000, 5), (333_000, 5), (489_000, 4)].into_iter().find(|(from, _)| *from == chat);
+            let covered = least.map(|(_, least)| without_code(&text, least)).filter(|covered| *covered != text);
+            if let Some(covered) = covered {
+                (text, custom) = (covered, Vec::new());
+            }
+        }
+        let forwards = Pack::Forwards { from: message.sender_id, date: message.date, count: 1 };
+        let album = (message.album != 0).then_some(Pack::Album(message.album));
+        Note {
+            chat,
+            topic: message.thread,
+            message: message.id,
+            kind,
+            title,
+            account: self.receiver(),
+            author: Some(message.sender.clone())
+                .filter(|name| group && !name.is_empty() && message.service.is_none()),
+            text,
+            custom,
+            photo: found.and_then(|chat| chat.photo.clone()),
+            hides: !show,
+            newest: 0,
+            pack: message.origin.as_ref().map(|_| forwards).or(album),
+        }
+    }
+
+    /// Somebody has reacted to a message of the user, or the user has seen it.
+    /// Telegram has no notification for that, only the reactions themselves.
+    pub fn on_unread_reactions(&mut self, update: types::UpdateMessageUnreadReactions, cx: &mut Context<Self>) {
+        let place = (update.chat_id, update.message_id);
+        let Some(last) = update.unread_reactions.into_iter().next_back() else {
+            if let Some((_, id)) = self.toaster.reacted.get_mut(&place) {
+                let id = (self.number, std::mem::take(id));
+                self.toaster.all.close(id, cx);
+            }
+            return;
+        };
+        let Some(alerts) = self.reaction_alerts.clone().filter(|_| !self.toasts_off()) else { return };
+        let from = crate::calls::group_call::sender(&last.sender_id);
+        // Data::ReactionsNotifySettings, and isMuted of who has reacted
+        let wanted = match alerts.message_reaction_source {
+            ReactionNotificationSource::None => false,
+            ReactionNotificationSource::Contacts => self.people.get(&from).is_some_and(|person| person.contact),
+            ReactionNotificationSource::All => true,
+        };
+        if !wanted || self.chat(from).is_some_and(|chat| chat.muted) {
+            return;
+        }
+        // kReactionNotificationEach: one in an hour for a message
+        self.toaster.reacted.retain(|_, (since, _)| since.elapsed() < Duration::from_secs(60 * 60));
+        if self.toaster.reacted.contains_key(&place) {
+            return;
+        }
+        self.expect_reaction(place);
+        let reaction = crate::telegram::requests::reaction_kind(&last.r#type);
+        if let Some(message) = self.message(place.0, place.1).cloned() {
+            return self.toast_reaction(&message, place.0, from, reaction, alerts.show_preview, cx);
+        }
+        let Some(client) = self.client() else { return };
+        cx.spawn(async move |this, cx| {
+            let Ok(tdlib_rs::enums::Message::Message(raw)) = functions::get_message(place.0, place.1, client).await
+            else {
+                let _ = this.update(cx, |this, _| this.toaster.reacted.remove(&place));
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                let message = crate::telegram::td::convert(&raw, &this.chats, &this.people);
+                this.toast_reaction(&message, place.0, from, reaction, alerts.show_preview, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// It can be seen on another device before its message has come here.
+    fn expect_reaction(&mut self, place: (i64, i64)) {
+        self.toaster.reaction -= 1;
+        self.toaster.reacted.insert(place, (Instant::now(), self.toaster.reaction));
+    }
+
+    fn toast_reaction(
+        &mut self,
+        message: &model::Message,
+        chat: i64,
+        from: i64,
+        reaction: ReactionKind,
+        show: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let place = (chat, message.id);
+        let Some((_, id)) = self.toaster.reacted.get(&place).copied().filter(|(_, id)| *id != 0) else { return };
+        if self.sees(chat, message.thread) {
+            self.toaster.reacted.remove(&place);
+            return;
+        }
+        // PlaceholderReactionText stands where the custom emoji is drawn.
+        let (sign, custom) = match reaction {
+            ReactionKind::Emoji(emoji) => (emoji, None),
+            ReactionKind::Custom(id) => ("❤".to_string(), Some(id)),
+            ReactionKind::Paid => ("⭐".to_string(), None),
+        };
+        // NativeManager::doShowNotification: Windows is not told of it at all.
+        if self.layout.place.system && (self.layout.no_names || crate::app::lock::on()) {
+            return;
+        }
+        let note = self.note_about(chat, message, true);
+        let text = match show && !self.layout.no_preview {
+            true => reacted_to(message, &sign),
+            false => tf("lng_reaction_notext", &[("reaction", &sign)]),
+        };
+        let mark = custom.and_then(|id| Some((text.find(&sign)?, id)));
+        let author = Some(self.chat_name(from)).filter(|name| from != chat && show && !name.is_empty());
+        let custom = mark.map(|(at, id)| (at..at + sign.len(), id)).into_iter().collect();
+        let note = self.cover_note(Note { author, text, custom, hides: true, pack: None, ..note });
+        self.want_marks(&note.custom, cx);
+        self.toast(id, note, cx);
+    }
+
     /// The windows go where the user wants them now, and one more shows how
     /// they look there.
     pub fn show_sample_toast(&mut self, cx: &mut Context<Self>) {
-        const SAMPLE: i32 = -1;
         let all = self.toaster.all.clone();
         all.close((self.number, SAMPLE), cx);
         all.arrange(true, cx);
@@ -939,9 +1244,11 @@ impl Rustgram {
             text: String::new(),
             custom: Vec::new(),
             photo: None,
-            nameless: true,
+            hides: true,
+            newest: SAMPLE,
+            pack: None,
         };
-        let text = crate::kit::lang::t("lng_notification_sample").into();
+        let text = t("lng_notification_sample").into();
         self.toast(SAMPLE, Note { text, ..note.covered() }, cx);
     }
 
@@ -950,31 +1257,33 @@ impl Rustgram {
         self.has_neighbours().then(|| self.brief_name())
     }
 
-    /// The made-up chats have something to say, for `--notify`.
-    pub fn show_demo_toasts(&mut self, cx: &mut Context<Self>) {
-        let notes: Vec<Note> = self
-            .chats
-            .iter()
-            .filter_map(|chat| {
-                let message = chat.messages.iter().rev().find(|message| !message.out)?;
-                Some(Note {
-                    chat: chat.id,
-                    topic: message.thread,
-                    message: message.id,
-                    kind: chat.kind,
-                    title: chat.title.clone(),
-                    account: self.receiver(),
-                    author: (chat.kind == ChatKind::Group).then(|| message.sender.clone()),
-                    text: message.covered(),
-                    custom: message.marks(),
-                    photo: chat.photo.clone(),
-                    nameless: false,
-                })
-            })
-            .take(5)
-            .collect();
-        for (id, note) in notes.into_iter().enumerate() {
-            self.toast(id as i32 + 1, self.cover_note(note), cx);
+    /// The made-up chats have something to say, for `--notify`. With `more` it
+    /// is what comes less often: a login code, messages passed on together,
+    /// an album and a reaction.
+    pub fn show_demo_toasts(&mut self, more: bool, cx: &mut Context<Self>) {
+        let last = |chat: &model::Chat| Some((chat.id, chat.messages.iter().rev().find(|message| !message.out)?.clone()));
+        let mut messages: Vec<(i64, model::Message)> = self.chats.iter().filter_map(last).take(5).collect();
+        if more {
+            let (chat, message) = messages.swap_remove(0);
+            let code = "Код для входа: 73921. Не давайте код никому.".to_string();
+            messages = vec![(777_000, model::Message { text: code, media: None, card: None, ..message.clone() })];
+            for id in 1..=3 {
+                let origin = Some(model::Origin { id: 0, name: "Новости".into() });
+                messages.push((chat, model::Message { id, origin, ..message.clone() }));
+            }
+            for id in 4..=6 {
+                let text = if id == 5 { "Фото с выходных".to_string() } else { String::new() };
+                messages.push((12, model::Message { id, text, album: 7, ..message.clone() }));
+            }
+        }
+        let own = self.chat(3).filter(|_| more).and_then(|chat| chat.messages.iter().rev().find(|m| m.out)).cloned();
+        if let Some(own) = own {
+            self.expect_reaction((3, own.id));
+            self.toast_reaction(&own, 3, 3, ReactionKind::Emoji("🔥".into()), true, cx);
+        }
+        for (at, (chat, message)) in messages.into_iter().enumerate() {
+            let note = Note { newest: at as i32 + 1, ..self.note_about(chat, &message, true) };
+            self.toast(at as i32 + 1, self.cover_note(note), cx);
         }
     }
 
@@ -984,23 +1293,41 @@ impl Rustgram {
     }
 
     fn toast(&mut self, id: i32, note: Note, cx: &mut Context<Self>) {
-        let main = cx.weak_entity();
+        let (main, note) = (cx.weak_entity(), Note { newest: id, ..note });
         self.toaster.all.add((self.number, id), note, main, cx);
     }
 
     /// An answer written in a notification.
     fn answer_toast(&mut self, id: Key, note: Note, text: String, cx: &mut Context<Self>) {
-        let (chat, message) = (note.chat, note.message);
-        if let Some(client) = self.td.as_ref().map(|td| td.client) {
-            let reply_to = (note.kind == ChatKind::Group).then_some(message);
+        // The passcode may have come after Enter.
+        if crate::app::lock::on() || !note.answers() {
+            return;
+        }
+        let chat = note.chat;
+        if self.td.is_some() {
+            let reply_to = (note.kind == ChatKind::Group).then_some(note.message);
             self.answer_in(chat, note.topic, text.into(), reply_to, cx);
-            // Who answers has read it, though the main window is not in front.
-            let forum = self.chat(chat).is_some_and(|chat| chat.forum);
-            let source = forum.then_some(tdlib_rs::enums::MessageSource::ForumTopicHistory);
-            let request = functions::view_messages(chat, vec![message], source, true, client);
-            self.request(cx, request);
         } else {
             self.add_demo_message(chat, text, None, None, None);
+        }
+        // Who answers has read it.
+        self.read_toast(id, &note, cx);
+    }
+
+    /// kMarkAsReadId, readInboxTill: the message is read, though the main
+    /// window is not in front.
+    fn read_toast(&mut self, id: Key, note: &Note, cx: &mut Context<Self>) {
+        if crate::app::lock::on() {
+            return;
+        }
+        let forum = self.chat(note.chat).is_some_and(|chat| chat.forum);
+        if let Some(client) = self.client() {
+            let source = forum.then_some(tdlib_rs::enums::MessageSource::ForumTopicHistory);
+            let request = functions::view_messages(note.chat, vec![note.message], source, true, client);
+            self.request(cx, request);
+        } else if let Some(chat) = self.chat_mut(note.chat) {
+            chat.unread = 0;
+            self.rebuild();
         }
         self.toaster.all.close(id, cx);
         cx.notify();
@@ -1119,10 +1446,7 @@ impl Popup {
             ChatKind::Channel => Some("dialogs_dialogs_channel"),
         };
         let view = cx.entity();
-        let may_reply = note.kind != ChatKind::Channel
-            && self.reply.is_none()
-            && !note.nameless
-            && !crate::app::lock::on();
+        let may_reply = self.reply.is_none() && note.answers() && !crate::app::lock::on();
         div()
             .id("note")
             .relative()
@@ -1190,6 +1514,34 @@ impl Popup {
                             .child(emoji::text_with(&note.text, own)),
                     ),
             )
+            // prepareActionsCache: the words fade out before the button.
+            .when(may_reply, |el| {
+                let bg = c("notificationBg");
+                let fade = linear_gradient(90., linear_color_stop(bg.opacity(0.), 0.), linear_color_stop(bg, 1.));
+                let reply = div()
+                    .id("reply")
+                    .h(px(34.)) // defaultBoxButton
+                    .px(px(15.))
+                    .rounded(px(6.))
+                    .flex()
+                    .items_center()
+                    .text_size(px(14.))
+                    .text_color(c("lightButtonFg"))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .hover(|s| s.bg(c("lightButtonBgOver")))
+                    .child(t("lng_notification_reply").to_uppercase())
+                    .when(self.hovered, |el| {
+                        el.on_click(move |_, window, cx| {
+                            cx.stop_propagation();
+                            Self::start_reply(&view, window, cx);
+                        })
+                    });
+                let solid = div().h_full().pr(px(8.)).pb(px(8.)).flex().items_end().bg(bg).child(reply);
+                let actions = div().absolute().right_0().top(px(24.)).bottom_0().flex();
+                let actions = actions.child(div().w(px(40.)).h_full().bg(fade)).child(solid); // notifyFadeRight
+                let shown = [self.hovered as u8 as f32];
+                el.child(anim::follow("actions", shown, ACTIONS, actions, |el, [t]| el.opacity(t)))
+            })
             .child(
                 div()
                     .id("close")
@@ -1206,31 +1558,6 @@ impl Popup {
                         close(cx);
                     }),
             )
-            .when(may_reply, |el| {
-                let reply = div()
-                    .id("reply")
-                    .absolute()
-                    .right(px(8.))
-                    .bottom(px(8.))
-                    .h(px(28.))
-                    .px(px(10.))
-                    .rounded(px(6.))
-                    .flex()
-                    .items_center()
-                    .bg(c("notificationBg"))
-                    .text_color(c("lightButtonFg"))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .hover(|s| s.bg(c("lightButtonBgOver")))
-                    .child("ОТВЕТИТЬ")
-                    .when(self.hovered, |el| {
-                        el.on_click(move |_, window, cx| {
-                            cx.stop_propagation();
-                            Self::start_reply(&view, window, cx);
-                        })
-                    });
-                let shown = [self.hovered as u8 as f32];
-                el.child(anim::follow("actions", shown, ACTIONS, reply, |el, [t]| el.opacity(t)))
-            })
             .into_any_element()
     }
 }
@@ -1324,6 +1651,52 @@ mod tests {
         let tops: Vec<f32> = feet.map(|foot| top(Corner::TopLeft, foot, 80.)).collect();
         assert_eq!(tops, [30. + DELTA_Y + 80. + DELTA_Y, 30. + DELTA_Y]);
         assert_eq!(top(Corner::BottomLeft, 1000., 80.), 920.);
+    }
+
+    #[test]
+    fn messages_that_come_together_are_one() {
+        let one = |id: i64, text: &str, pack| Note {
+            chat: 1,
+            topic: 0,
+            message: id,
+            kind: ChatKind::Private,
+            title: "Паша".into(),
+            account: None,
+            author: None,
+            text: text.into(),
+            custom: Vec::new(),
+            photo: None,
+            hides: false,
+            newest: id as i32,
+            pack,
+        };
+        let photo = |id, text| one(id, text, Some(Pack::Album(7)));
+        let empty = t("lng_in_dlg_album");
+        let album = photo(1, empty).with(&photo(2, "У моря")).unwrap().with(&photo(3, empty)).unwrap();
+        assert_eq!((album.text.as_str(), album.message, album.newest), ("У моря", 3, 3));
+        assert!(album.with(&one(4, "", Some(Pack::Album(8)))).is_none());
+        assert!(album.with(&one(4, "", None)).is_none());
+
+        let passed = |id, date| one(id, "что-то", Some(Pack::Forwards { from: 5, date, count: 1 }));
+        let two = passed(1, 100).with(&passed(2, 101)).unwrap();
+        assert_eq!(two.text, tn("lng_forward_messages", 2, &[]));
+        // Two seconds later it is another thing, and so is another chat.
+        assert!(two.with(&passed(3, 103)).is_none());
+        assert!(two.with(&Note { chat: 2, ..passed(3, 101) }).is_none());
+        let hidden = Note { hides: true, text: "Новое сообщение".into(), ..passed(1, 100) };
+        assert_eq!(hidden.with(&passed(2, 100)).unwrap().text, "Новое сообщение");
+    }
+
+    #[test]
+    fn a_login_code_is_not_shown() {
+        let hides = |text: &str| without_code(text, 5).replace(model::COVER, "*");
+        assert_eq!(hides("Код: 73921. Никому"), "Код: *****. Никому");
+        assert_eq!(hides("73-921 is your code"), "****** is your code");
+        assert_eq!(hides("Вход в 12:40, 2026-12"), "Вход в 12:40, *******");
+        for whole in ["Код 1234", "a73921", "#73921", "", "12--"] {
+            assert_eq!(hides(whole), whole);
+        }
+        assert_eq!(without_code("1234", 4), model::COVER.to_string().repeat(4));
     }
 
     #[test]

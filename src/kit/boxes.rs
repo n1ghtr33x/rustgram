@@ -95,8 +95,6 @@ pub enum Dialog {
     Sure(crate::groups::manage::Sure),
     Secret(crate::chats::secret::Ask),
     StopPoll { chat: i64, message: i64 },
-    /// For how long a chat or topic stays quiet
-    Mute { chat: i64, topic: Option<i32> },
     /// Choosing the chat to send a contact to
     Pick { user: i64 },
     /// A text from a link, and the chat for it is to be chosen
@@ -110,7 +108,8 @@ pub enum Dialog {
     /// Whether to send the user's phone number
     Phone { bot: i64 },
     Folder(crate::chats::folders::Editing),
-    DeleteFolder { id: i32 },
+    /// A folder, and the chats that can be left with it
+    DeleteFolder { id: i32, left: crate::chats::shared::Picked },
     /// A story that is about to be published
     Story(crate::stories::post::Post),
     DeleteStory { id: i32 },
@@ -175,6 +174,8 @@ pub enum Dialog {
     LeaveSite { id: i64, name: String },
     /// Whether to connect through the proxy of a link
     UseProxy(tdlib_rs::types::Proxy),
+    /// Whether to take the language of a link, English or Russian
+    Language { english: bool },
     /// The set of a sticker
     Stickers(crate::people::strangers::Set),
     /// The microphone and the speakers
@@ -532,7 +533,7 @@ impl Rustgram {
             Some(Dialog::LinkCall(Step::Invite { to, .. })) if to.is_empty() => return,
             // It has to stay open when a chat refuses the messages.
             Some(Dialog::Forward { .. }) => return self.passing_submit(Default::default(), window, cx),
-            Some(Dialog::Later { .. } | Dialog::Mute { .. }) => return,
+            Some(Dialog::Later { .. }) => return,
             Some(Dialog::Seen { .. } | Dialog::Came { .. } | Dialog::Dates { .. } | Dialog::Sender { .. }) => return,
             Some(Dialog::Secret(Ask::Timer { .. } | Ask::Key { .. })) => return,
             Some(Dialog::When(_)) => {
@@ -663,7 +664,7 @@ impl Rustgram {
             Dialog::Hand(hand) => self.hand_over(hand, cx),
             Dialog::Pin { chat, message, more } => self.pin(chat, message, more, cx),
             Dialog::Unpin { chat, message } => self.unpin(chat, message, cx),
-            Dialog::DeleteFolder { id } => self.delete_folder(id, cx),
+            Dialog::DeleteFolder { id, left } => self.folder_drop_agreed(id, left, window, cx),
             Dialog::Story(post) => self.publish_story(post, cx),
             Dialog::DeleteStory { id } => self.delete_story(id, cx),
             Dialog::Caption { id, field, old, .. } => {
@@ -702,6 +703,7 @@ impl Rustgram {
             Dialog::Login(login) => self.do_login(login, cx),
             Dialog::Crowd(_) | Dialog::Report(_) | Dialog::Proxies(_) => {}
             Dialog::UseProxy(proxy) => self.use_proxy(proxy, cx),
+            Dialog::Language { english } => self.change_layout(|layout| layout.english = english, cx),
             Dialog::Contacts(_) | Dialog::Idle(_) | Dialog::Audience { .. } => {}
             Dialog::Saved | Dialog::Tune(_) => {}
             Dialog::Journal(_) | Dialog::Speaker { .. } => {}
@@ -710,7 +712,7 @@ impl Rustgram {
             Dialog::FolderInvite(invite) => self.accept_folder(invite, cx),
             Dialog::LeaveSite { id, .. } => self.leave_site(id, cx),
             Dialog::Terms { id, .. } => self.accept_terms(id, cx),
-            Dialog::Devices | Dialog::ShowScreen | Dialog::Later { .. } | Dialog::Mute { .. } => {}
+            Dialog::Devices | Dialog::ShowScreen | Dialog::Later { .. } => {}
             Dialog::When(_) | Dialog::Poll(_) | Dialog::Manage(_) | Dialog::Forward { .. } | Dialog::Topic { .. } => {}
             Dialog::Seen { .. } | Dialog::Came { .. } | Dialog::Export { .. } | Dialog::Boosts(_) => {}
             Dialog::Giveaway(_) | Dialog::Status(_) | Dialog::Calls(_) => {}
@@ -1037,9 +1039,6 @@ impl Rustgram {
                 "Остановить",
                 "attentionButtonFg",
             ),
-            Dialog::Mute { chat, topic } => {
-                ("Уведомления", self.mute_box(*chat, *topic, cx), "", "lightButtonFg")
-            }
             Dialog::Share { user, to } => (
                 "Отправка контакта",
                 text(format!(
@@ -1089,10 +1088,15 @@ impl Rustgram {
                 };
                 (head, body, action, "lightButtonFg")
             }
-            Dialog::DeleteFolder { id } => {
-                let name = self.folders.iter().find(|folder| folder.id == *id);
-                let name = name.map(|folder| folder.name.clone()).unwrap_or_default();
-                let note = format!("Удалить папку «{name}»? Чаты из неё останутся.");
+            Dialog::DeleteFolder { id, .. } => {
+                let folder = self.folders.iter().find(|folder| folder.id == *id);
+                let note = match folder.is_some_and(|folder| folder.links) {
+                    true => crate::kit::lang::t("lng_filters_delete_sure").to_string(),
+                    false => {
+                        let name = folder.map(|folder| folder.name.as_str()).unwrap_or_default();
+                        format!("Удалить папку «{name}»? Чаты из неё останутся.")
+                    }
+                };
                 ("", text(note), "Удалить", "attentionButtonFg")
             }
             Dialog::Story(post) => {
@@ -1265,6 +1269,11 @@ impl Rustgram {
                     proxy.server, proxy.port
                 );
                 ("Прокси", text(note), "Подключиться", "lightButtonFg")
+            }
+            Dialog::Language { english } => {
+                use crate::kit::lang::{t, tf};
+                let note = tf("own_language_switch", &[("lang_name", if *english { "English" } else { "Русский" })]);
+                (t("lng_language_switch_title"), text(note), t("lng_language_switch_apply"), "lightButtonFg")
             }
             Dialog::Report(report) => {
                 let (body, action) = self.report_box(report, cx);

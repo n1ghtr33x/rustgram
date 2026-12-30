@@ -122,9 +122,11 @@ fn sections(shortcuts: &Shortcuts) -> Vec<Section> {
                 row(group_caps(shortcuts, folders), t("lng_keys_legend_folder_numbers")),
                 row(of(ShowArchive), t("lng_shortcuts_archive")),
                 row(of(ChatSelf), t("lng_shortcuts_chat_self")),
+                row(keys(&["Shift", space]), t("lng_dialogs_select")),
                 row(of(ShowChatMenu), t("lng_shortcuts_show_chat_menu")),
                 row(of(ReadChat), t("lng_shortcuts_read_chat")),
                 row(keys(&["Ctrl", "Tab"]), t("lng_keys_legend_chat_switcher")),
+                row(keys(&["Alt", t("lng_keys_legend_click")]), t("lng_keys_legend_quick_preview")),
             ],
             stick: false,
         },
@@ -348,14 +350,16 @@ impl Rustgram {
                     )
                     .child(close),
             )
-            .child(
+            .child(crate::kit::scroll::scrolled(
+                "legend-scroll",
                 div()
                     .id("legend")
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
                     .child(div().px(px(PADDING)).pb(px(PADDING)).flex().gap(px(GAP)).children(columns)),
-            );
+                |bar| bar.solid().edges(),
+            ));
         let whole = div()
             .absolute()
             .inset_0()

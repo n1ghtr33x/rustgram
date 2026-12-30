@@ -971,8 +971,14 @@ impl Rustgram {
     }
 
     /// Something lies over the chats and takes their commands: isLayerShown.
+    /// Whether the panel of a call lies over the window.
+    pub fn call_covers(&self) -> bool {
+        self.call.as_ref().is_some_and(|call| !call.small) || self.group.as_ref().is_some_and(|group| !group.small)
+    }
+
     pub fn keys_covered(&self, cx: &App) -> bool {
         self.dialog.is_some()
+            || self.call_covers()
             || self.settings.is_some()
             || !self.photos.is_empty()
             || !self.articles.is_empty()
@@ -1135,8 +1141,7 @@ impl Rustgram {
                     (None, None) => return false,
                 }
             }
-            // There is no window that shows a chat before it is opened.
-            ShowChatPreview => return false,
+            ShowChatPreview => return self.preview_by_key(window, cx),
             ShowAdminLog => {
                 let Some(found) = chat.and_then(|id| self.chat(id)).filter(|_| in_chat) else {
                     return false;
@@ -1193,8 +1198,17 @@ impl Rustgram {
     /// A key without modifiers. Returns whether the window had a use for it:
     /// otherwise it belongs to the text field with the focus, if there is one.
     pub fn window_key(&mut self, key: &str, shift: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // A preview is a menu too, but one that scrolls.
+        if self.preview_key(key, window, cx) {
+            return true;
+        }
         if crate::ui::menu_shown(window, cx) {
             return self.menu_key(key, window, cx);
+        }
+        // The space bar chooses chats, and with Shift it begins to.
+        let list = !self.keys_covered(cx) && self.root_focus.is_focused(window);
+        if key == "space" && list && self.choice_key(shift, window, cx) {
+            return true;
         }
         // With Shift it is another key: `Key_Up && !commonModifiers` of
         // history_widget.cpp. Tab goes back with it, and a page is a page.
@@ -1203,6 +1217,10 @@ impl Rustgram {
         }
         if self.dialog.is_some() {
             return self.dialog_key(key, shift, window, cx);
+        }
+        // Over everything lies the panel of a group call.
+        if key == "space" && self.room_talk(window, cx) {
+            return true;
         }
         if self.settings.is_some() || self.login.is_some() {
             return self.page_key(key, shift, window, cx);
@@ -1230,6 +1248,8 @@ impl Rustgram {
             _ if search || (root && self.selected.is_none()) => {
                 return self.list_key(key, search, window, cx);
             }
+            // While chats are chosen the arrows go through their list.
+            _ if root && self.choosing() => return self.list_key(key, search, window, cx),
             // The fields of the chat have no use for a page up or down.
             _ if root || (page && (composer || finder)) => return self.chat_key(key, cx),
             _ => return false,

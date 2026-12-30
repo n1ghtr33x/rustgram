@@ -305,6 +305,13 @@ impl Rustgram {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The passcode has closed the pages, and one that was on its way stays away.
+        if crate::app::lock::on() {
+            if let (true, Some(client)) = (id != 0, self.client_id()) {
+                self.request(cx, functions::close_web_app(id, client));
+            }
+            return;
+        }
         let near = hidden::handle(window);
         let folder = data_folder(self.td.is_none(), self.number);
         let colors = (rgb("windowBg"), rgb("windowFg"));
@@ -324,7 +331,14 @@ impl Rustgram {
                 }
             };
             let web = Web { window: opened, launch, id, confirm: false };
-            if this.update(cx, |this, _| *this.slot(kind) = Some(web)).is_err() {
+            let kept = this.update(cx, |this, cx| {
+                *this.slot(kind) = Some(web);
+                // It takes a while to open, and the passcode may have come.
+                if crate::app::lock::on() {
+                    this.close_web(kind, cx);
+                }
+            });
+            if kept.is_err() {
                 return;
             }
             while let Some(event) = events.next().await {

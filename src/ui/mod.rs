@@ -45,6 +45,7 @@ mod frame;
 mod message_menu;
 mod opening;
 mod pictures;
+mod preview;
 mod widgets;
 
 pub use bubble::*;
@@ -53,6 +54,7 @@ pub use composer::*;
 pub use frame::*;
 pub use message_menu::*;
 pub use pictures::*;
+pub use preview::{Hold, Preview};
 pub use widgets::*;
 
 /// The family of the interface, which the user may change
@@ -309,6 +311,9 @@ pub struct Rustgram {
     pub story_reply: Entity<TextInput>,
     /// Search inside the open chat
     pub finder: Finder,
+    pub tg_links: crate::app::protocol::Links,
+    /// The chat and message of the sound that waits for the end of a call
+    pub held_by_call: Option<(i64, i64)>,
     pub toaster: crate::app::notify::Toaster,
     /// Whether the window is in front
     pub active: bool,
@@ -595,6 +600,8 @@ impl Rustgram {
             story_number: 0,
             story_reply,
             finder: Finder::default(),
+            tg_links: Default::default(),
+            held_by_call: None,
             toaster: crate::app::notify::Toaster::new(window, cx),
             active: window.is_window_active(),
             unseen: None,
