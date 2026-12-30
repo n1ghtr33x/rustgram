@@ -3,12 +3,14 @@
 
 use crate::kit::theme::c;
 use gpui::{
-    Canvas, Hsla, PathBuilder, Pixels, Point, canvas, linear_color_stop, linear_gradient, point, prelude::*, px,
+    Background, Canvas, Hsla, PathBuilder, Pixels, Point, canvas, linear_color_stop, linear_gradient, point, prelude::*, px,
 };
-use std::ops::Range;
+use std::{ops::Range, sync::LazyLock, time::Instant};
 
 /// kOutlineSegmentsMax
 const MOST: usize = 50;
+/// What turns goes on from here.
+static START: LazyLock<Instant> = LazyLock::new(Instant::now);
 /// A whole turn, in the parts of a degree that Qt counts with
 const FULL: f32 = 360. * 16.;
 
@@ -97,6 +99,56 @@ fn around(path: &mut PathBuilder, center: Point<Pixels>, (line, radius): (f32, f
     }
 }
 
+/// The gradient goes over the whole ring, not over the part that is drawn. So
+/// a speck in two corners makes the path as large.
+fn corners(path: &mut PathBuilder, center: Point<Pixels>, (line, radius): (f32, f32)) {
+    let edge = px(radius + line / 2.);
+    for side in [-edge, edge] {
+        let corner = point(center.x + side, center.y + side);
+        path.move_to(corner);
+        path.line_to(point(corner.x + px(0.01), corner.y));
+        path.line_to(point(corner.x, corner.y + px(0.01)));
+        path.close();
+    }
+}
+
+/// UnreadStoryOutlineGradient: from the top right corner to the bottom left
+/// one, where the gradient of GPUI is already over
+fn fresh_colors((line, radius): (f32, f32)) -> Background {
+    let over = std::f32::consts::FRAC_1_SQRT_2 * radius / (radius + line / 2.);
+    let stops = [("groupCallLive1", 0.5 - over), ("groupCallMuted1", 0.5 + over)];
+    let [from, to] = stops.map(|(name, at)| linear_color_stop(c(name), at));
+    linear_gradient(225., from, to)
+}
+
+/// The ring of somebody whose story is uploaded: a part of it that goes round,
+/// or a red one if that has failed
+pub fn sending(size: (f32, f32), sent: Result<f32, ()>) -> Canvas<()> {
+    /// kUploadRotationDuration and kUploadArcMin
+    const TURN: f32 = 3.;
+    const LEAST: f32 = 4.;
+    let paint = move |bounds: gpui::Bounds<Pixels>, _, window: &mut gpui::Window, _: &mut gpui::App| {
+        let center = bounds.center();
+        let mut path = PathBuilder::fill();
+        corners(&mut path, center, size);
+        match sent {
+            Err(()) => around(&mut path, center, size, size.1),
+            Ok(part) => {
+                let sweep = (360. * part).clamp(LEAST, 359.9);
+                let spin = START.elapsed().as_secs_f32() / TURN % 1.;
+                stroke(&mut path, center, size, (90. - spin * 360. - sweep, sweep));
+                window.request_animation_frame();
+            }
+        }
+        let Ok(path) = path.build() else { return };
+        match sent {
+            Err(()) => window.paint_path(path, c("attentionButtonFg")),
+            Ok(_) => window.paint_path(path, fresh_colors(size)),
+        }
+    };
+    canvas(|_, _, _| (), paint).absolute().inset_0()
+}
+
 /// Draws the ring in the middle of the element.
 pub fn ring(ring: Ring) -> Canvas<()> {
     let paint = move |bounds: gpui::Bounds<Pixels>, _, window: &mut gpui::Window, _: &mut gpui::App| {
@@ -111,16 +163,7 @@ pub fn ring(ring: Ring) -> Canvas<()> {
                 continue;
             }
             let mut path = PathBuilder::fill();
-            // The gradient goes over the whole ring, not over the part that
-            // is drawn. So a speck in two corners makes the path as large.
-            let edge = px(size.1 + size.0 / 2.);
-            for side in [-edge, edge] {
-                let corner = point(center.x + side, center.y + side);
-                path.move_to(corner);
-                path.line_to(point(corner.x + px(0.01), corner.y));
-                path.line_to(point(corner.x, corner.y + px(0.01)));
-                path.close();
-            }
+            corners(&mut path, center, size);
             match ring.corners {
                 Some(corners) => around(&mut path, center, size, corners),
                 None if count == 1 => around(&mut path, center, size, size.1),
@@ -132,14 +175,7 @@ pub fn ring(ring: Ring) -> Canvas<()> {
             let color = if fresh { ring.plain } else { Some(ring.seen_fg) };
             match color {
                 Some(color) => window.paint_path(path, color),
-                // UnreadStoryOutlineGradient: from the top right corner to the
-                // bottom left one, where the gradient of GPUI is already over.
-                None => {
-                    let over = std::f32::consts::FRAC_1_SQRT_2 * size.1 / (size.1 + size.0 / 2.);
-                    let stops = [("groupCallLive1", 0.5 - over), ("groupCallMuted1", 0.5 + over)];
-                    let [from, to] = stops.map(|(name, at)| linear_color_stop(c(name), at));
-                    window.paint_path(path, linear_gradient(225., from, to));
-                }
+                None => window.paint_path(path, fresh_colors(size)),
             }
         }
     };

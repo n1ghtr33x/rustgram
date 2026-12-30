@@ -2,22 +2,22 @@
 //! Sizes are dialogsStoriesFull's and those of media_view.style.
 
 use crate::{
-    kit::boxes::Dialog,
     kit::emoji,
     kit::icons::icon,
-    kit::input::TextInput,
     kit::lang::t,
-    messages::{interact::story_time, rich::Kind},
+    messages::rich::Kind,
     stories::{
-        beside::{self, FIELD_TOP, Near, Over, RADIUS},
-        ring::{Ring, ring},
+        beside::{self, Near, Over, RADIUS},
+        menu::Which,
+        ring::{Ring, ring, sending},
+        viewers::Viewers,
     },
-    telegram::{model::{self, Media, MediaKind}, written::Written},
+    telegram::{model::{self, Media, MediaKind, ReactionKind}, written::Written},
     kit::theme::c,
     ui::{Rustgram, avatar, menu_shown, rounded_avatar},
 };
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, Focusable, FontWeight, KeyDownEvent, MouseButton, ObjectFit,
+    AnyElement, ClickEvent, Context, Div, Focusable, KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit,
     Stateful, Window, div, img, prelude::*, px,
 };
 use std::{
@@ -93,7 +93,7 @@ pub struct Watching {
     story: Option<Story>,
     /// How long the current photo has been shown
     spent: Duration,
-    paused: bool,
+    pub paused: bool,
     /// The film has begun; when it is gone, it is over.
     began: bool,
     restore: bool,
@@ -101,14 +101,58 @@ pub struct Watching {
     beneath: Beneath,
     /// There is a box over the story.
     boxed: bool,
+    /// What is open over the story
+    pub layer: Layer,
+    /// The strip of reactions sends them as messages.
+    pub as_message: bool,
+    /// The reactions that a story may be given
+    pub kinds: Rc<Vec<ReactionKind>>,
+    /// Which reaction on the story has been given, and when: the last number
+    /// is the button below it.
+    pub burst: Option<(usize, Instant)>,
+    pub viewers: Option<Viewers>,
+    /// An answer was sent, and the focus has to leave the field.
+    pub leave: bool,
+    press: Press,
 }
+
+/// What is open over a story; there is only one thing at a time.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Layer {
+    #[default]
+    None,
+    /// Emoji, stickers and GIFs
+    Panel,
+    /// Reactions, all of them if `wide`
+    Strip { wide: bool },
+    Volume,
+    Viewers,
+}
+
+/// The last press on the story
+#[derive(Clone, Copy)]
+struct Press {
+    since: Instant,
+    /// The button is still down, and the story stands.
+    down: bool,
+    /// It has closed something and does nothing else.
+    spent: bool,
+}
+
+/// A press that is longer only stops the story.
+const HOLD: Duration = Duration::from_millis(250);
 
 /// The chat, the profile and what is looked for
 type Beneath = (Option<i64>, Option<i64>, String);
 
 /// Stories are played like messages, under numbers that no message has.
-fn message(id: i32) -> i64 {
+pub fn message(id: i32) -> i64 {
     -(1 << 40) - id as i64
+}
+
+/// The story that has such a number
+pub fn number(message: i64) -> Option<i32> {
+    i32::try_from(-(1 << 40) - message).ok().filter(|id| *id > 0)
 }
 
 impl Watching {
@@ -130,6 +174,13 @@ impl Watching {
             restore: false,
             beneath: Default::default(),
             boxed: false,
+            layer: Layer::None,
+            as_message: false,
+            kinds: Rc::default(),
+            burst: None,
+            viewers: None,
+            leave: false,
+            press: Press { since: Instant::now(), down: false, spent: false },
         }
     }
 
@@ -138,8 +189,20 @@ impl Watching {
         (stories.chat, stories.ids[self.at])
     }
 
-    pub fn caption(&self) -> Option<String> {
-        self.story.as_ref().map(|story| story.caption.text.clone())
+    pub fn story(&self) -> Option<&Story> {
+        self.story.as_ref()
+    }
+
+    /// That story, if it is the one shown
+    pub fn shown_mut(&mut self, key: (i64, i32)) -> Option<&mut Story> {
+        if self.now() == key { self.story.as_mut() } else { None }
+    }
+
+    /// Remembers whether the user likes the story, until more is known of it.
+    pub fn liked(&mut self, liked: bool) {
+        if let Some(story) = &mut self.story {
+            story.liked = liked;
+        }
     }
 
     /// The caption with its formatting. As in Telegram Desktop quotes are
@@ -162,6 +225,14 @@ impl Watching {
             && let Some(story) = &mut self.story
         {
             story.kept = Some(keep);
+        }
+    }
+
+    pub fn shown_to(&mut self, id: i32, who: tdlib_rs::enums::StoryPrivacySettings) {
+        if self.now().1 == id
+            && let Some(story) = &mut self.story
+        {
+            story.audience = Some(who);
         }
     }
 
@@ -191,7 +262,7 @@ pub fn demo_story(chat: i64, id: i32, me: i64) -> Story {
         caption: crate::stories::caption::demo(id),
         liked: false,
         can_reply: true,
-        audience: own.then(|| crate::stories::post::audience(crate::stories::post::Who::Contacts, None)),
+        audience: own.then(|| crate::stories::post::Audience::default().settings()),
         kept: own.then_some(id % 2 == 0),
         edit: own.then_some(true),
     }
@@ -292,11 +363,12 @@ impl Rustgram {
 
     /// Whether someone has stories, and then whether there are new ones.
     pub fn story_state(&self, chat: i64) -> Option<bool> {
-        self.stories.iter().find(|s| s.chat == chat).map(Stories::unread)
+        self.stories_of(chat).map(Stories::unread)
     }
 
     pub fn watch(&mut self, chat: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let all = self.stories.clone();
+        let hidden = self.story_hidden(chat);
+        let all = if hidden { self.tales.hidden.clone() } else { self.stories.clone() };
         let Some(who) = all.iter().position(|s| s.chat == chat) else { return };
         let at = all[who].start();
         self.watch_all(all, who, at, window, cx);
@@ -351,6 +423,10 @@ impl Rustgram {
         self.leave_story(chat, id, cx);
         self.stop_playing(cx);
         self.story_reply.update(cx, |input, cx| input.set("", cx));
+        // They were for the author, not for the chat under the story.
+        if !self.photos.is_empty() {
+            self.cancel_photos(window, cx);
+        }
         if story.restore && window.is_fullscreen() {
             crate::app::hidden::toggle_fullscreen(window);
         }
@@ -370,6 +446,7 @@ impl Rustgram {
         (watching.story, watching.full) = (None, false);
         watching.spent = Duration::ZERO;
         (watching.paused, watching.began) = (false, false);
+        (watching.layer, watching.viewers, watching.burst) = (Layer::None, None, None);
         let (chat, id) = watching.now();
         self.stop_playing(cx);
         self.story_reply.update(cx, |input, cx| input.set("", cx));
@@ -391,7 +468,7 @@ impl Rustgram {
         let (media, caption) = (story.media.clone(), story.caption.clone());
         watching.story = Some(story);
         // Watched from now on.
-        if let Some(stories) = self.stories.iter_mut().find(|s| s.chat == chat) {
+        if let Some(stories) = self.stories.iter_mut().chain(&mut self.tales.hidden).find(|s| s.chat == chat) {
             stories.read = stories.read.max(id);
         }
         if let Some(media) = media {
@@ -436,25 +513,34 @@ impl Rustgram {
         let calls = self.call.as_ref().is_some_and(|call| !call.small)
             || self.group.as_ref().is_some_and(|group| !group.small)
             || self.invited.is_some();
-        away || calls || self.dialog.is_some() || menu_shown(window, cx)
+        away || calls || self.dialog.is_some() || !self.photos.is_empty() || menu_shown(window, cx)
     }
 
     /// Moves the time on. False when nothing is watched any more.
     fn tick_story(&mut self, passed: Duration, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let writing = self.story_reply.read(cx).focus_handle(cx).is_focused(window);
+        if self.story.as_mut().is_some_and(|watching| std::mem::take(&mut watching.leave)) {
+            window.focus(&self.viewer_focus, cx);
+        }
+        self.story_viewers_step(cx);
+        let writing = self.story_writing(window, cx);
+        if writing {
+            // They stand over the story while nothing is written.
+            self.story_kinds(cx);
+        }
         // A link in the caption has opened something under the story.
         let beneath = self.story_beneath(cx);
         if self.story.as_ref().is_some_and(|watching| watching.beneath != beneath) {
             self.close_story(window, cx);
         }
-        let (waits, boxed) = (self.story_waits(window, cx), self.dialog.is_some());
+        let (waits, boxed) = (self.story_waits(window, cx), self.dialog.is_some() || !self.photos.is_empty());
         let Some(watching) = &mut self.story else { return false };
         if std::mem::replace(&mut watching.boxed, boxed) && !boxed {
             // The box has given the focus to the field of the chat below.
             window.focus(&self.viewer_focus, cx);
         }
         let Some(story) = &watching.story else { return true };
-        let still = watching.paused || watching.full || writing || waits;
+        let open = !matches!(watching.layer, Layer::None | Layer::Volume);
+        let still = watching.paused || watching.full || watching.press.down || open || writing || waits;
         let (chat, id) = watching.now();
         let over = match &story.media {
             Some(media) if media.clip.is_some() => {
@@ -491,12 +577,23 @@ impl Rustgram {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        // A box or a menu over the story has the keys.
-        if self.story.is_none() || self.dialog.is_some() || menu_shown(window, cx) {
+        // What lies over the story has the keys: a box, a menu, a call that asks.
+        let covered = self.dialog.is_some() || self.invited.is_some() || !self.photos.is_empty();
+        if self.story.is_none() || covered || menu_shown(window, cx) {
             return false;
         }
-        let writing = self.story_reply.read(cx).focus_handle(cx).is_focused(window);
+        let writing = self.story_writing(window, cx);
+        let open = self.story.as_ref().is_some_and(|watching| watching.layer != Layer::None);
+        // The fields of what is open over the story
+        let elsewhere = !writing && open && !self.viewer_focus.is_focused(window);
         match event.keystroke.key.as_str() {
+            "escape" if open => {
+                self.story_open(Layer::None, cx);
+                if elsewhere {
+                    window.focus(&self.viewer_focus, cx);
+                }
+            }
+            _ if elsewhere => return false,
             "escape" if writing => window.focus(&self.viewer_focus, cx),
             "escape" if self.story.as_ref().is_some_and(|watching| watching.full) => self.story_unfold(false, cx),
             "escape" => self.close_story(window, cx),
@@ -513,44 +610,47 @@ impl Rustgram {
 
     /// What is typed while a story is watched goes to the field for an answer.
     fn story_type(&mut self, keystroke: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) {
-        let story = self.story.as_ref().and_then(|watching| watching.story.as_ref());
-        let own = self.story.as_ref().is_some_and(|watching| watching.now().0 == self.me);
-        let field = story.is_some_and(|story| story.can_reply) && !own;
+        let field = self.story_answers();
         if let Some(text) = crate::app::keys::typed(keystroke).filter(|_| field) {
             window.focus(&self.story_reply.focus_handle(cx), cx);
             self.story_reply.update(cx, |input, cx| input.insert(text, window, cx));
         }
     }
 
-    fn pause_story(&mut self, cx: &mut Context<Self>) {
+    pub fn pause_story(&mut self, cx: &mut Context<Self>) {
         if let Some(watching) = &mut self.story {
             watching.paused = !watching.paused;
             cx.notify();
         }
     }
 
-    fn like_story(&mut self, cx: &mut Context<Self>) {
+    /// The button goes down over the story or beside it.
+    fn story_press(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let writing = self.story_writing(window, cx);
+        let menu = menu_shown(window, cx);
         let Some(watching) = &mut self.story else { return };
-        let (chat, id) = watching.now();
-        let Some(story) = &mut watching.story else { return };
-        story.liked = !story.liked;
-        let liked = story.liked;
-        self.send_story_like(chat, id, liked, cx);
-        cx.notify();
+        let spent = menu || writing || !matches!(watching.layer, Layer::None | Layer::Volume);
+        watching.press = Press { since: Instant::now(), down: false, spent };
     }
 
-    pub fn answer_story(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((chat, id)) = self.story.as_ref().map(Watching::now) else { return };
-        let text = self.story_reply.update(cx, |input, cx| input.take(cx)).trim().to_string();
-        window.focus(&self.viewer_focus, cx);
-        if text.is_empty() {
-            return;
+    /// Whether a click is one: not the end of a long press, nor of one that
+    /// has closed something
+    pub fn story_tapped(&self) -> bool {
+        self.story.as_ref().is_some_and(|watching| !watching.press.spent && watching.press.since.elapsed() < HOLD)
+    }
+
+    /// The button goes down on the story, or up again: it stands meanwhile.
+    pub fn story_hold(&mut self, down: bool, cx: &mut Context<Self>) {
+        if let Some(watching) = self.story.as_mut().filter(|watching| watching.press.down != down) {
+            watching.press.down = down;
+            cx.notify();
         }
-        if self.td.is_some() {
-            self.send_story_answer(chat, id, text, cx);
-        } else {
-            self.add_demo_message(chat, text, None, None, None);
-            self.notify_user("Ответ отправлен".into(), cx);
+    }
+
+    /// A click on the story: on its left third it leads back.
+    pub fn story_tap(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.story_tapped() {
+            self.leaf_story(if back { -1 } else { 1 }, window, cx);
         }
     }
 
@@ -563,7 +663,7 @@ impl Rustgram {
         // Groups with topics have rounded squares.
         let corners = known.is_some_and(|chat| chat.forum).then_some(46. * 0.3);
         let active = self.selected == Some(chat);
-        let stories = self.stories.iter().find(|stories| stories.chat == chat);
+        let stories = self.stories_of(chat);
         let line = ring(Ring {
             count: stories.map_or(0, |stories| stories.ids.len()),
             new: stories.map_or(0, Stories::news),
@@ -618,13 +718,17 @@ impl Rustgram {
             .justify_center()
             // The small ones are pale once they were seen.
             .child(avatar(chat, &title, picture.as_ref(), photo).opacity(if unread { 1. } else { mix(0.6, 1.) }))
-            .child(round)
+            // The small ones are closed and stay so.
+            .child(match self.tales.sent(chat, &self.progress).filter(|_| ratio > 0.) {
+                Some(sent) => sending((line, photo / 2. + 1.5 * line), sent),
+                None => round,
+            })
     }
 
     /// How wide the small photos in the search field are together: left,
     /// photoLeft, photo and shift
     pub fn stories_small_width(&self) -> f32 {
-        2. * (4. + 4.) + 21. + self.stories.len().clamp(1, 3) as f32 * 16. - 16.
+        2. * (4. + 4.) + 21. + self.story_row().len().clamp(1, 3) as f32 * 16. - 16.
     }
 
     /// dialogsStories: up to three small photos at the end of the search field
@@ -635,13 +739,13 @@ impl Rustgram {
         back: gpui::Hsla,
         cx: &mut Context<Self>,
     ) -> Option<(Stateful<Div>, f32)> {
-        let count = self.stories.len().min(3);
+        let count = self.story_row().len().min(3);
         if count == 0 {
             return None;
         }
         let width = self.stories_small_width();
         // The ground shows between the photo, its ring and the next photo.
-        let photos = self.stories.iter().take(count).enumerate().map(|(at, stories)| {
+        let photos = self.story_row().iter().take(count).enumerate().map(|(at, stories)| {
             self.story_photo(stories, 21., 0., back).absolute().left(px(8. + at as f32 * 16. - 4.5)).top(px(4. - 4.5))
         });
         // The first one lies on top.
@@ -666,10 +770,11 @@ impl Rustgram {
 
     /// The strip above the chats.
     pub fn story_strip(&self, scale: f32, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        if self.stories.is_empty() {
+        let row = self.story_row();
+        if row.is_empty() {
             return None;
         }
-        let items = self.stories.iter().map(|stories| {
+        let items = row.iter().map(|stories| {
             let id = stories.chat;
             let title = self.chat(id).map(|chat| chat.title.clone()).unwrap_or_default();
             let title = if id == self.me { t("lng_stories_my_name").to_string() } else { title };
@@ -696,8 +801,16 @@ impl Rustgram {
                         .child(emoji::text(&name)),
                 )
                 .on_click(cx.listener(move |this, _, window, cx| this.watch(id, window, cx)))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        this.story_menu_open(Which::Author(id), event.position, cx)
+                    }),
+                )
         });
         let items: Vec<_> = items.collect();
+        // Somebody without stories has no cell of their own yet.
+        let uploader = self.story_uploader();
         let new = div()
             .id("new-story")
             .flex_none()
@@ -716,7 +829,12 @@ impl Rustgram {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(icon("menu_add", c("windowActiveTextFg"), scale)),
+                    .relative()
+                    .child(icon("menu_add", c("windowActiveTextFg"), scale))
+                    .children(uploader.and_then(|which| {
+                        let Which::Author(chat) = which else { return None };
+                        Some(sending((2., 24.), self.tales.sent(chat, &self.progress)?))
+                    })),
             )
             .child(
                 div()
@@ -726,22 +844,31 @@ impl Rustgram {
                     .text_color(c("dialogsTextFg"))
                     .child("Добавить"),
             )
-            .on_click(cx.listener(|this, _, window, cx| this.new_story(window, cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.new_story(window, cx)))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    if let Some(which) = uploader {
+                        this.story_menu_open(which, event.position, cx)
+                    }
+                }),
+            );
         let new = crate::kit::tooltip::tip(new, t("lng_story_add_button"));
         Some(
             div()
                 .id("stories")
                 .flex_none()
-                .h(px(77.))
+                .h(px(crate::stories::unfold::FULL + self.chat_list.unfold.over))
                 .px(px(4.))
                 .flex()
                 .overflow_x_scroll()
-                .child(new)
+                // In the archive nothing is published.
+                .when(self.folder != model::ARCHIVE, |el| el.child(new))
                 .children(items),
         )
     }
 
-    pub fn render_story(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub fn render_story(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let watching = self.story.as_ref()?;
         let scale = window.scale_factor();
         let view = window.viewport_size();
@@ -749,13 +876,6 @@ impl Rustgram {
         let place = beside::place(vw, vh);
         let beside::Place { left, top, w, h, outside } = place;
         let (chat, id) = watching.now();
-        let stories = &watching.all[watching.who];
-        let mine = self.people.get(&chat).filter(|_| chat == self.me);
-        let title = mine.map_or_else(|| self.chat_name(chat), |me| me.name.clone());
-        let photo = match mine {
-            Some(me) => self.files.get(&me.photo).cloned(),
-            None => self.chat(chat).and_then(|chat| chat.photo.clone()),
-        };
         let story = watching.story.as_ref();
         let media = story.and_then(|story| story.media.as_ref());
 
@@ -786,43 +906,13 @@ impl Rustgram {
             None => Some("Загрузка...".into()),
             _ => transfer.map(|(done, total)| model::transferred(*done, *total)),
         };
-
-        // storiesSliderMargin, storiesSliderSkip and storiesSliderWidth
-        // A long album is shown in parts, or the bars would vanish.
-        let first = watching.at / 60 * 60;
-        let count = stories.ids.len().min(first + 60) - first;
-        let bars = div().absolute().left(px(8.)).right(px(8.)).top(px(if outside { 47. } else { 7. })).flex().gap(px(if count > 40 { 1. } else { 4. })).children(
-            (first..first + count).map(|i| {
-                let part = match i.cmp(&watching.at) {
-                    std::cmp::Ordering::Less => 1.,
-                    std::cmp::Ordering::Equal => progress.clamp(0., 1.),
-                    std::cmp::Ordering::Greater => 0.,
-                };
-                let color = c("mediaviewControlFg");
-                div().flex_1().h(px(2.)).rounded(px(1.)).bg(color.opacity(0.35)).child(
-                    div().h_full().w(gpui::relative(part)).rounded(px(1.)).bg(color),
-                )
-            }),
-        );
-        let control = |id: &'static str, name: &'static str| {
-            div()
-                .id(id)
-                .size(px(48.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .opacity(0.8)
-                .hover(|s| s.opacity(1.))
-                .child(icon(name, c("mediaviewControlFg"), scale))
-        };
         // storiesHeaderMargin and the photo of the header
         let head = if outside { 0. } else { 59. };
         let zone = |id: &'static str| div().id(id).absolute().top(px(head)).bottom(px(0.));
-        let writing = self.story_reply.read(cx).focus_handle(cx).is_focused(window);
+        let writing = self.story_writing(window, cx);
         let [shades, words] = self.story_words(watching, (w, h, head), writing, window, cx);
-        let paused = watching.paused;
         let page = div()
+            .id("story-page")
             .absolute()
             .left(px(left))
             .top(px(top))
@@ -831,6 +921,9 @@ impl Rustgram {
             .rounded(px(RADIUS))
             .overflow_hidden()
             .bg(c("mediaviewVideoBg"))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.story_hold(true, cx)))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.story_hold(false, cx)))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.story_hold(false, cx)))
             .children(
                 media
                     .and_then(|media| media.preview.clone())
@@ -852,128 +945,19 @@ impl Rustgram {
                 zone("story-back")
                     .left_0()
                     .w(px(w / 3.))
-                    .on_click(cx.listener(|this, _, window, cx| this.leaf_story(-1, window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.story_tap(true, window, cx))),
             )
             .child(
                 zone("story-on")
                     .right_0()
                     .w(px(w * 2. / 3.))
-                    .on_click(cx.listener(|this, _, window, cx| this.leaf_story(1, window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.story_tap(false, window, cx))),
             )
+            .children(self.story_areas(place, scale, cx))
             .child(words);
-        let header = div()
-            .absolute()
-            .left(px(left))
-            .top(px(if outside { top - 59. } else { top }))
-            .w(px(w))
-            .h(px(59.))
-            .child(bars)
-            .child(
-                // storiesHeaderMargin and the positions in it
-                div()
-                    .id("story-owner")
-                    .absolute()
-                    .left(px(12.))
-                    .top(px(if outside { 2. } else { 17. }))
-                    .right(px(130.))
-                    .flex()
-                    .gap(px(10.))
-                    .cursor_pointer()
-                    .child(avatar(chat, &title, photo.as_ref(), 36.))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(emoji::text(&title)),
-                            )
-                            .child(
-                                div()
-                                    .opacity(0.7)
-                                    .children(story.map(|story| story_time(story.date))),
-                            ),
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.close_story(window, cx);
-                        this.open_peer(chat, window, cx);
-                    })),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .right(px(4.))
-                    .top(px(if outside { 0. } else { 12. }))
-                    .flex()
-                    .child(
-                        control(
-                            "story-pause",
-                            if paused { "player_player_play" } else { "player_player_pause" },
-                        )
-                        .w(px(40.))
-                        .on_click(cx.listener(|this, _, _, cx| this.pause_story(cx))),
-                    )
-                    .when(chat == self.me, |el| {
-                        el.child(control("story-viewers", "history_views").w(px(40.)).on_click(
-                            cx.listener(move |this, _, window, cx| {
-                                this.close_story(window, cx);
-                                this.ask_viewers(id, window, cx);
-                            }),
-                        ))
-                        .children(story.and_then(|story| story.audience.clone()).map(|now| {
-                            control("story-audience", "menu_lock").w(px(40.)).on_click(cx.listener(
-                                move |this, _, window, cx| {
-                                    this.close_story(window, cx);
-                                    this.ask(Dialog::Audience { id, now: now.clone() }, window, cx);
-                                },
-                            ))
-                        }))
-                        .child(control("story-delete", "menu_delete").w(px(40.)).on_click(
-                            cx.listener(move |this, _, window, cx| {
-                                this.close_story(window, cx);
-                                this.ask(Dialog::DeleteStory { id }, window, cx);
-                            }),
-                        ))
-                    })
-                    .when(chat != self.me && story.is_some(), |el| {
-                        el.child(control("story-report", "menu_report").w(px(40.)).on_click(
-                            cx.listener(move |this, _, window, cx| {
-                                this.close_story(window, cx);
-                                this.report(chat, vec![], id, String::new(), String::new(), window, cx);
-                            }),
-                        ))
-                    })
-                    .when(media.is_some_and(|media| media.clip.is_some()), |el| {
-                        let name = if self.muted {
-                            "player_player_volume_off"
-                        } else {
-                            "player_player_volume_on"
-                        };
-                        el.child(
-                            control("story-sound", name)
-                                .w(px(40.))
-                                .on_click(cx.listener(|this, _, _, cx| this.toggle_mute_player(cx))),
-                        )
-                    }),
-            );
-        let liked = story.is_some_and(|story| story.liked);
+        let header = self.story_head(&place, progress, scale, cx);
         let own = chat == self.me;
-        let field = |input: gpui::Entity<TextInput>| {
-            div()
-                .flex_1()
-                .min_w_0()
-                .min_h(px(42.))
-                .rounded(px(21.)) // storiesComposeRadius
-                .bg(c("groupCallMembersBg"))
-                .text_color(c("groupCallMembersFg"))
-                .px(px(18.))
-                .py(px(12.))
-                .child(div().max_h(px(90.)).overflow_hidden().child(input))
-        };
-        let can_reply = story.is_some_and(|story| story.can_reply) && !own;
-        // Below the story: storiesFieldMargin, and no narrower than storiesControlsMinWidth
-        let (bar_w, bar_top) = (w.max(280.), top + h + FIELD_TOP);
+        let below = if own { self.story_seen(&place, scale, cx) } else { self.story_bar(&place, window, scale, cx) };
         Some(
             div()
                 .id("story-view")
@@ -983,14 +967,16 @@ impl Rustgram {
                 .inset_0()
                 .bg(gpui::black().opacity(0.94))
                 .text_color(c("mediaviewControlFg"))
+                .capture_any_mouse_down(cx.listener(|this, _, window, cx| this.story_press(window, cx)))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, window, cx| {
-                        // A click beside the field ends writing.
+                        // A click beside the field ends writing, and closes what is open.
                         let focus = this.story_reply.read(cx).focus_handle(cx);
                         if focus.is_focused(window) && !focus.contains_focused(window, cx) {
                             window.focus(&this.viewer_focus, cx);
                         }
+                        this.story_open(Layer::None, cx);
                     }),
                 )
                 .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
@@ -1001,54 +987,24 @@ impl Rustgram {
                 }))
                 .children([false, true].map(|right| self.story_side(right, &place, window, cx)).into_iter().flatten())
                 .child(page)
-                .child(header)
+                .children(header)
                 .children([false, true].map(|right| self.story_arrow(right, &place, vh, scale, cx)).into_iter().flatten())
-                .children(story.filter(|_| own).map(|story| {
-                    self.own_story_bar(id, story.kept, story.edit, cx)
-                        .absolute()
-                        .left_0()
-                        .right_0()
-                        .top(px(bar_top))
-                        .id("story-own")
-                        .on_click(|_, _, cx| cx.stop_propagation())
-                }))
-                .when(!own && story.is_some(), |el| {
-                    el.child(
-                        div()
-                            .absolute()
-                            .left(px((vw - bar_w) / 2.))
-                            .w(px(bar_w))
-                            .top(px(bar_top))
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .when(can_reply, |el| el.child(field(self.story_reply.clone())))
-                            .when(!can_reply, |el| el.child(div().flex_1()))
-                            .child(
-                                div()
-                                    .id("story-like")
-                                    .flex_none()
-                                    .size(px(42.))
-                                    .rounded(px(21.))
-                                    .bg(c("groupCallMembersBg"))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .child(if liked {
-                                        icon("chat_input_liked", c("attentionButtonFg"), scale)
-                                    } else {
-                                        icon("chat_input_like", c("groupCallMemberInactiveIcon"), scale)
-                                    })
-                                    .on_click(cx.listener(|this, _, _, cx| this.like_story(cx))),
-                            ),
-                    )
-                })
+                .children(self.story_corner(scale, window, cx))
+                .children(below)
                 .child(
-                    control("close-story", "player_panel_close")
+                    div()
+                        .id("close-story")
                         .absolute()
                         .top_0()
                         .right_0()
+                        .size(px(48.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .opacity(0.8)
+                        .hover(|s| s.opacity(1.))
+                        .child(icon("player_panel_close", c("mediaviewControlFg"), scale))
                         .on_click(cx.listener(|this, _, window, cx| this.close_story(window, cx))),
                 )
                 .into_any_element(),

@@ -5,7 +5,7 @@
 use crate::{
     people::profile::Person,
     kit::{anim, emoji, icons::icon, lang::t, theme::c},
-    stories::story::{Watching, demo_story},
+    stories::{about::About, story::{Watching, demo_story}},
     telegram::{model::Media, requests::story_media},
     ui::{Rustgram, avatar, measure},
 };
@@ -51,6 +51,7 @@ pub enum Over {
 #[derive(Clone)]
 pub struct Near {
     pub media: Option<Media>,
+    pub about: About,
     /// How many bytes of its film are loaded before it is shown
     pub head: i64,
 }
@@ -167,7 +168,7 @@ impl Rustgram {
             }
             let Some(client) = self.td.as_ref().map(|td| td.client) else {
                 let story = demo_story(key.0, key.1, self.me);
-                self.story_found(number, key, film, Near { media: story.media, head: 0 }, cx);
+                self.story_found(number, key, film, Near { media: story.media, about: About::demo(key.0, key.1, self.me), head: 0 }, cx);
                 continue;
             };
             cx.spawn(async move |this, cx| {
@@ -183,7 +184,7 @@ impl Rustgram {
                     }
                     _ => HEAD,
                 };
-                let near = Near { media: story_media(&story.content), head };
+                let near = Near { media: story_media(&story.content), about: About::new(&story), head };
                 let _ = this.update(cx, |this, cx| this.story_found(number, key, film, near, cx));
             })
             .detach();
@@ -242,6 +243,9 @@ impl Rustgram {
         let view = window.viewport_size();
         let place = place(view.width.as_f32(), view.height.as_f32());
         let x = at.x.as_f32();
+        if !self.story_tapped() {
+            return;
+        }
         if x < place.left - ARROW || x > place.left + place.w + ARROW {
             self.close_story(window, cx);
         }
@@ -376,7 +380,7 @@ mod tests {
     fn answers_to_an_earlier_watching_are_dropped() {
         let all = vec![Stories { chat: 3, order: 1, read: 0, ids: vec![1, 2] }];
         let mut watching = Watching::new(7, all, 0, 0);
-        let near = || Near { media: None, head: HEAD };
+        let near = || Near { media: None, about: About::default(), head: HEAD };
         assert!(!watching.found(6, (3, 1), near()));
         assert!(watching.near.is_empty());
         assert!(watching.found(7, (3, 2), near()));

@@ -2,10 +2,10 @@
 //! thrown out of the sticker panel.
 
 use crate::{
-    kit::boxes::Dialog,
+    kit::{icons::icon, input::TextInput, lang::t},
     telegram::model::{self, Media, MediaKind, StickerItem},
     people::profile::{Profile, Section},
-    stories::story::Stories,
+    stories::{post::Task, story::Stories},
     kit::theme::c,
     ui::{Rustgram, menu_item, popup},
 };
@@ -104,6 +104,10 @@ impl Rustgram {
                 .filter(|id| old || self.albums.holds(*id))
                 .map(|id| Kept { id, media: Some(model::demo_media(media(id))) })
                 .collect();
+            if !old && album == 0 {
+                let pinned = &self.tales.pinned;
+                profile.stories.sort_by_key(|kept| pinned.iter().position(|id| *id == kept.id).unwrap_or(usize::MAX));
+            }
             return true;
         };
         profile.loading = true;
@@ -118,13 +122,16 @@ impl Rustgram {
                     return;
                 }
                 profile.loading = false;
-                let found = match found {
+                let found: types::Stories = match found {
                     Ok(found) => found,
                     Err(error) => {
                         eprintln!("TDLib: {} {}", error.code, error.message);
                         return;
                     }
                 };
+                if !old && album == 0 && peer == this.me {
+                    this.tales.pinned = found.pinned_story_ids.clone();
+                }
                 let next = next_page(&found) as i64;
                 let stories: Vec<Kept> = found
                     .stories
@@ -163,7 +170,7 @@ impl Rustgram {
     }
 
     /// Shows a story in the profile for good, or stops that.
-    fn keep_story(&mut self, id: i32, keep: bool, cx: &mut Context<Self>) {
+    pub fn keep_story(&mut self, id: i32, keep: bool, cx: &mut Context<Self>) {
         let me = self.me;
         let client = self.client();
         cx.spawn(async move |this, cx| {
@@ -196,65 +203,52 @@ impl Rustgram {
         .detach();
     }
 
-    fn ask_caption(&mut self, id: i32, plain: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let old = self.story.as_ref().and_then(|watching| watching.caption()).unwrap_or_default();
-        let field = self.box_field("Подпись", &old, window, cx);
-        self.close_story(window, cx);
-        self.ask(Dialog::Caption { id, field, old, plain }, window, cx);
-    }
-
-    pub fn save_caption(&mut self, id: i32, text: String, cx: &mut Context<Self>) {
+    /// Puts a story to the top of the profile, before those that are there, or
+    /// takes it from there: togglePinnedInTop
+    pub fn story_pin(&mut self, id: i32, pin: bool, cx: &mut Context<Self>) {
+        self.albums.menu = None;
+        let mut pinned = self.tales.pinned.clone();
+        pinned.retain(|known| *known != id);
+        if pin {
+            pinned.insert(0, id);
+        }
         let (me, client) = (self.me, self.client());
         cx.spawn(async move |this, cx| {
-            let text = types::FormattedText { text, entities: Vec::new() };
             let done = match client {
-                Some(client) => functions::edit_story(me, id, None, None, Some(text), client).await,
+                Some(client) => functions::set_chat_pinned_stories(me, pinned.clone(), client).await,
                 None => Ok(()),
             };
-            let text = match done {
-                Ok(()) => "Подпись изменена".to_string(),
-                Err(error) => {
-                    eprintln!("TDLib: {} {}", error.code, error.message);
-                    format!("Не удалось изменить подпись: {}", error.message)
-                }
-            };
-            let _ = this.update(cx, |this, cx| this.notify_user(text, cx));
+            let _ = this.update(cx, |this, cx| {
+                let said = match done {
+                    Ok(()) => {
+                        this.tales.pinned = pinned;
+                        // They have other places now.
+                        if let Some(profile) = this.profile.as_mut().filter(|profile| profile.peer == me) {
+                            (profile.next, profile.loading) = (0, false);
+                            profile.stories.clear();
+                        }
+                        this.load_album(cx);
+                        t(if pin { "lng_mediaview_pin_story_done" } else { "lng_mediaview_unpin_story_done" }).to_string()
+                    }
+                    Err(error) => error.message,
+                };
+                this.notify_user(said, cx);
+            });
         })
         .detach();
+        cx.notify();
     }
 
-    /// What the user may do with a story of their own, below it
-    pub fn own_story_bar(&self, id: i32, kept: Option<bool>, edit: Option<bool>, cx: &mut Context<Self>) -> Div {
-        let button = |id: &'static str, label: &'static str| {
-            div()
-                .id(id)
-                .h(px(42.))
-                .px(px(16.))
-                .rounded(px(21.))
-                .bg(c("historyComposeAreaBg"))
-                .flex()
-                .items_center()
-                .cursor_pointer()
-                .whitespace_nowrap()
-                .child(label)
-        };
-        div()
-            .flex()
-            .justify_center()
-            .gap(px(8.))
-            .children(edit.map(|plain| {
-                button("story-caption", "Изменить подпись").on_click(cx.listener(
-                    move |this, _, window, cx| this.ask_caption(id, plain, window, cx),
-                ))
-            }))
-            .children(kept.map(|kept| {
-                let label = if kept { "Убрать из профиля" } else { "Показать в профиле" };
-                button("story-keep", label)
-                    .on_click(cx.listener(move |this, _, _, cx| this.keep_story(id, !kept, cx)))
-            }))
+    /// Asks for other words, or another picture, for a published story.
+    pub fn ask_caption(&mut self, id: i32, window: &mut Window, cx: &mut Context<Self>) {
+        let old = self.story.as_ref().and_then(|watching| Some(watching.story()?.caption.clone())).unwrap_or_default();
+        let field = cx.new(|cx| TextInput::new(t("lng_story_caption_ph"), cx).multiline().rich());
+        field.update(cx, |field, cx| field.put(&old, cx));
+        self.story_ask(field, Task::Edit { id, old, ready: None }, window, cx);
     }
 
     pub fn render_album(&self, profile: &Profile, width: f32, cx: &mut Context<Self>) -> Div {
+        let top = profile.peer == self.me && profile.section == Some(Section::Stories) && self.albums.open == 0;
         let side = ((width - 7. - 4.) / 3.).floor();
         let peer = profile.peer;
         div().px(px(3.)).flex().flex_wrap().gap(px(2.)).children(
@@ -278,6 +272,10 @@ impl Rustgram {
                     .children(
                         media.and_then(|m| self.files.get(&m.file).cloned()).map(|p| layer(img(p))),
                     )
+                    .when(top && self.tales.pinned.contains(&story), |el| {
+                        let pin = icon("menu_pin", c("msgDateImgFg"), 1.);
+                        el.child(div().absolute().right(px(2.)).top(px(2.)).child(pin))
+                    })
                     .children(seconds.map(|seconds| {
                         div()
                             .absolute()
