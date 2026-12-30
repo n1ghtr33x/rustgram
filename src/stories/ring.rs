@@ -105,7 +105,9 @@ pub fn ring(ring: Ring) -> Canvas<()> {
         let new = ring.new.min(count);
         for (size, shown) in [(ring.fresh, 0..new), (ring.seen, new..count)] {
             let fresh = shown.start == 0 && new > 0;
-            if size.0 <= 0. || shown.is_empty() {
+            // Around a forum there is one line, without parts.
+            let hidden = !fresh && new > 0 && ring.corners.is_some();
+            if size.0 <= 0. || shown.is_empty() || hidden {
                 continue;
             }
             let mut path = PathBuilder::fill();
