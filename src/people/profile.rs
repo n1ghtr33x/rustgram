@@ -551,7 +551,10 @@ impl Rustgram {
                         .flex()
                         .gap(px(10.))
                         .child(action("profile-chat", "profile_message", "Чат").on_click(cx.listener(
-                            move |this, _, window, cx| this.open_peer(peer, window, cx),
+                            move |this, _, window, cx| {
+                                this.section_forward();
+                                this.open_peer(peer, window, cx)
+                            },
                         )))
                         .children(chat.filter(|_| user != self.me).map(|chat| {
                             let muted = chat.muted;
@@ -633,6 +636,7 @@ impl Rustgram {
                 .child(div().mt(px(3.)).text_color(c("windowSubTextFg")).child(label))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     if label == PERSONAL {
+                        this.section_forward();
                         return this.open_far(personal, window, cx);
                     }
                     crate::app::hidden::copy(cx, ClipboardItem::new_string(copied.clone()));
@@ -965,7 +969,12 @@ impl Rustgram {
             )
             .child(line().top(px(28.)).text_color(c(status_fg)).child(status))
             .on_click(cx.listener(move |this, _, window, cx| {
-                if chat { this.open_peer(id, window, cx) } else { this.open_profile(id, cx) }
+                if chat {
+                    this.section_forward();
+                    this.open_peer(id, window, cx)
+                } else {
+                    this.open_profile(id, cx)
+                }
             }))
     }
 
@@ -1065,6 +1074,7 @@ impl Rustgram {
             }))
             .on_click(cx.listener(move |this, _, window, cx| {
                 if gif {
+                    this.section_forward();
                     this.show_message(chat, id, window, cx);
                     return;
                 }
@@ -1360,11 +1370,9 @@ impl Rustgram {
                                 cx.listener(|this, _, window, cx| this.open_downloads(window, cx)),
                             ))
                             .child(item("menu-archive", "menu_archive", "Архив").on_click(
-                                cx.listener(|this, _, _, cx| {
+                                cx.listener(|this, _, window, cx| {
                                     this.drawer = false;
-                                    this.folder = model::ARCHIVE;
-                                    this.forums.open = None;
-                                    cx.notify();
+                                    this.show_folder(model::ARCHIVE, window, cx);
                                 }),
                             ))
                             .child({

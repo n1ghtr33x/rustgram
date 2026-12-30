@@ -156,6 +156,20 @@ impl Rustgram {
         (unread().count(), unread().all(|chat| chat.muted))
     }
 
+    /// setActiveChatsFilter: in one column the list comes back in place of
+    /// the chat or the profile.
+    pub fn show_folder(&mut self, id: i32, window: &mut Window, cx: &mut Context<Self>) {
+        let leaves = is_single(window) && (self.selected.is_some() || self.profile.is_some());
+        if leaves && self.record_first(window, cx, move |this, window, cx| this.show_folder(id, window, cx)) {
+            return;
+        }
+        (self.folder, self.forums.open) = (id, None);
+        if leaves {
+            self.leave_chat(cx);
+        }
+        cx.notify();
+    }
+
     pub fn folder_button(&self, folder: &Folder, scale: f32, cx: &mut Context<Self>) -> Stateful<Div> {
         let id = folder.id;
         // The archive belongs to the usual list.
@@ -205,11 +219,7 @@ impl Rustgram {
                         .child(badge(text, c(badge_bg), c("sideBarBadgeFg"), 17.).w(px(width))),
                 )
             })
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.folder = id;
-                this.forums.open = None;
-                cx.notify();
-            }))
+            .on_click(cx.listener(move |this, _, window, cx| this.show_folder(id, window, cx)))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
@@ -218,24 +228,26 @@ impl Rustgram {
             )
     }
 
+    /// How many chats are unread, and whether nothing in them is more than
+    /// muted: unreadWithMentionsBadgeMuted. The archive is muted as a whole.
+    pub fn unread_sign(&self) -> (usize, bool) {
+        let unread = || self.chats.iter().filter(|chat| chat.is_unread() && !chat.lists.is_empty());
+        let muted = |chat: &Chat| (chat.muted || chat.lists.contains_key(&ARCHIVE)) && chat.mentions == 0;
+        (unread().count(), unread().all(muted))
+    }
+
     /// The icon of the main menu, with a dot while something is unread in
     /// another account: setupMainMenuIcon. `dots` are its colours, the second
     /// one for chats that are all muted.
     fn menu_sign(&self, fg: &str, dots: [&str; 2], scale: f32, cx: &App) -> Div {
         let peers = self.peers.borrow();
         let others = peers.iter().filter(|(number, _)| *number != self.number);
-        let unread: Vec<bool> = others
-            .filter_map(|(_, view)| view.upgrade())
-            .flat_map(|view| {
-                let chats = view.read(cx).chats.iter();
-                let unread = chats.filter(|chat| chat.is_unread() && chat.lists.contains_key(&ALL));
-                unread.map(|chat| chat.muted).collect::<Vec<_>>()
-            })
-            .collect();
-        if unread.is_empty() {
+        let signs = others.filter_map(|(_, view)| Some(view.upgrade()?.read(cx).unread_sign()));
+        let signs: Vec<_> = signs.filter(|(count, _)| *count > 0).collect();
+        if signs.is_empty() {
             return div().child(icon("dialogs_dialogs_menu", c(fg), scale));
         }
-        let dot = c(dots[usize::from(unread.iter().all(|muted| *muted))]);
+        let dot = c(dots[usize::from(signs.iter().all(|(_, muted)| *muted))]);
         div()
             .relative()
             .child(icon("dialogs_dialogs_menu_unread", c(fg), scale))
@@ -545,6 +557,9 @@ impl Rustgram {
                     .pr(px(right))
                     .pt(px(9.)) // the field of 35 in the middle
                     .flex()
+                    // In the narrow list the button of the menu stands in the
+                    // middle, and the one that unfolds the list is under it.
+                    .when(!aside && narrow, |el| el.h(px(TOP_BAR + 35.)).flex_col().items_center())
                     .when(!aside, |el| {
                         // dialogsMenuToggle at dialogsFilterPadding
                         el.child(
@@ -554,7 +569,7 @@ impl Rustgram {
                                 .flex_none()
                                 .size(px(40.))
                                 .mt(px(-2.))
-                                .mr(px(7.))
+                                .when(!narrow, |el| el.mr(px(7.)))
                                 .rounded_full()
                                 .flex()
                                 .items_center()
