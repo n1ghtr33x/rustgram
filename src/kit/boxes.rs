@@ -1083,16 +1083,6 @@ impl Rustgram {
             Dialog::Sure(sure) => {
                 let (title, _, action) = self.sure_words(sure);
                 use crate::groups::manage::Sure;
-                // The others are plain questions there, MakeConfirmBox and
-                // DeleteMessagesBox: they have no title.
-                let titled = matches!(
-                    sure,
-                    Sure::DropChat { .. }
-                        | Sure::DropTopic { .. }
-                        | Sure::DropSticker { .. }
-                        | Sure::Everybody { .. }
-                );
-                let title = if titled { title } else { "" };
                 // These are asked about with the usual button.
                 use crate::stickers::ask::{Ask, Change};
                 let usual = matches!(

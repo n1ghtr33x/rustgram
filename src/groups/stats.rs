@@ -702,7 +702,7 @@ impl Rustgram {
                     let icon = Glyph(name, "windowSubTextFg", 1.);
                     div().flex().items_center().gap(px(3.)).child(icon).child(short_count(count))
                 };
-                let time = if post.date > 0 { model::date_time(post.date) } else { String::new() };
+                let time = if post.date > 0 { crate::media::viewer::when(post.date) } else { String::new() };
                 let line = || div().flex().gap(px(8.)).justify_between();
                 div()
                     .id(("stats-post", i))

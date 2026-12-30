@@ -132,3 +132,8 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_bot_without_name" = "The bot has no username";
 "own_name_first" = "Make it the first";
 "own_prepared_told_by_bot" = "This is what the bot tells about it. The message itself may be different: it cannot be shown beforehand.";
+"own_manage_delete_failed" = "Could not delete";
+"own_manage_unpin_failed" = "Could not unpin";
+"own_telegram_premium_is_needed" = "Telegram Premium is needed";
+"own_nobody_has_written_to" = "Nobody has written to the channel yet";
+"own_with_levels_come_stories" = "With levels come stories, wallpapers and colors for this chat.";

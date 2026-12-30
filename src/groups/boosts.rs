@@ -1,6 +1,13 @@
 //! Boosts of a channel or group, and what companies tell about themselves.
 
-use crate::{kit::boxes::Dialog, messages::later::small, telegram::model::plural, kit::theme::c, ui::Rustgram};
+use crate::{
+    kit::boxes::Dialog,
+    kit::emoji,
+    kit::lang::{t, tf, tn},
+    kit::theme::c,
+    messages::later::small,
+    ui::Rustgram,
+};
 use gpui::{Context, Div, FontWeight, Window, div, prelude::*, px, relative};
 use tdlib_rs::{
     enums::{ChatBoostLink, ChatBoostSlots, ChatBoostStatus},
@@ -46,7 +53,12 @@ fn time(minutes: i32) -> String {
 /// `Пн-Пт 09:00-18:00`, one line for days that are the same. Minutes count from Monday.
 pub fn hours(intervals: &[types::BusinessOpeningHoursInterval]) -> String {
     const DAY: i32 = 1440;
-    const NAMES: [&str; 7] = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
+    let name = |day: usize| {
+        t([
+            "lng_weekday1", "lng_weekday2", "lng_weekday3", "lng_weekday4", "lng_weekday5", "lng_weekday6",
+            "lng_weekday7",
+        ][day])
+    };
     let mut days = vec![Vec::new(); 7];
     for interval in intervals {
         let (mut start, end) = (interval.start_minute.max(0), interval.end_minute);
@@ -62,10 +74,10 @@ pub fn hours(intervals: &[types::BusinessOpeningHoursInterval]) -> String {
     }
     let words = |day: &Vec<(i32, i32)>| -> String {
         if day.is_empty() {
-            return "закрыто".into();
+            return t("lng_info_hours_closed").into();
         }
         if day.iter().any(|(_, long)| *long >= DAY) {
-            return "круглосуточно".into();
+            return t("lng_info_hours_open_full").into();
         }
         let parts = day.iter().map(|(start, long)| format!("{}-{}", time(*start), time(start + long)));
         parts.collect::<Vec<_>>().join(", ")
@@ -75,8 +87,8 @@ pub fn hours(intervals: &[types::BusinessOpeningHoursInterval]) -> String {
     for day in 0..7 {
         if day == 6 || days[day + 1] != days[from] {
             let name = match day - from {
-                0 => NAMES[day].to_string(),
-                _ => format!("{}-{}", NAMES[from], NAMES[day]),
+                0 => name(day).to_string(),
+                _ => format!("{}-{}", name(from), name(day)),
             };
             lines.push(format!("{name}: {}", words(&days[from])));
             from = day + 1;
@@ -89,12 +101,12 @@ pub fn hours(intervals: &[types::BusinessOpeningHoursInterval]) -> String {
 pub fn company(info: &types::BusinessInfo) -> Vec<(String, &'static str)> {
     let mut lines = Vec::new();
     if let Some(place) = info.location.as_ref().filter(|place| !place.address.is_empty()) {
-        lines.push((place.address.clone(), "Адрес"));
+        lines.push((place.address.clone(), t("lng_info_location_label")));
     }
     let open = info.local_opening_hours.as_ref().or(info.opening_hours.as_ref());
     if let Some(open) = open.filter(|open| !open.opening_hours.is_empty()) {
-        let label = if info.next_close_in > 0 { "Часы работы, сейчас открыто" } else { "Часы работы, сейчас закрыто" };
-        lines.push((hours(&open.opening_hours), label));
+        let now = if info.next_close_in > 0 { "lng_info_work_open" } else { "lng_info_work_closed" };
+        lines.push((format!("{}\n{}", t(now), hours(&open.opening_hours)), t("lng_info_hours_label")));
     }
     lines
 }
@@ -175,12 +187,13 @@ impl Rustgram {
                 }
                 match done {
                     Ok(_) => {
-                        this.notify_user("Голос отдан".into(), cx);
+                        let words = tf("lng_boost_channel_you_title", &[("channel", &this.chat_name(chat))]);
+                        this.notify_user(words, cx);
                         this.load_boosts(chat, client, cx);
                     }
                     Err(error) => {
                         eprintln!("TDLib: {} {}", error.code, error.message);
-                        this.notify_user("Не удалось отдать голос".into(), cx);
+                        this.notify_user(tf("own_did_not_work", &[("reason", &error.message)]), cx);
                     }
                 }
             });
@@ -191,26 +204,27 @@ impl Rustgram {
     pub fn boosts_box(&self, boosts: &Boosts, cx: &mut Context<Self>) -> (Div, &'static str) {
         let quiet = |text: String| div().text_color(c("windowSubTextFg")).child(text);
         if let Some(error) = &boosts.failed {
-            return (quiet(format!("Не удалось узнать: {error}")), "");
+            return (quiet(tf("own_did_not_work", &[("reason", error)])), "");
         }
-        let Some(status) = &boosts.status else { return (quiet("Загружаем...".into()), "") };
-        let count = |n: i32| format!("{n} {}", plural(n, ["голос", "голоса", "голосов"]));
+        let Some(status) = &boosts.status else { return (quiet(t("lng_contacts_loading").into()), "") };
+        let count = |n: i32| tn("lng_boosts_list_title", n as i64, &[]);
         let left = status.next_level_boost_count - status.boost_count;
         let next = if left > 0 {
-            format!("Ещё {} до уровня {}", count(left), status.level + 1)
+            format!("{}: {left}", t("lng_boosts_next_level"))
         } else {
-            "Это самый высокий уровень".into()
+            t("lng_boost_channel_title_max").into()
         };
         let link = boosts.link.clone();
         let own = boosts.free.is_empty();
-        let words = "С уровнем открываются истории, обои и цвета для этого чата.";
+        let channel = self.is_channel(boosts.chat);
+        let words = t("own_with_levels_come_stories").to_string();
         let body = div()
             .child(
                 div()
                     .flex()
                     .justify_between()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(format!("Уровень {}", status.level))
+                    .child(tn("lng_boost_level", status.level as i64, &[]))
                     .child(count(status.boost_count)),
             )
             .child(
@@ -223,22 +237,23 @@ impl Rustgram {
                 ),
             )
             .child(quiet(next).mt(px(10.)))
-            .child(quiet(words.into()).mt(px(10.)))
+            .child(quiet(words).mt(px(10.)))
             .when(own, |el| {
-                let words = "Отдать голос могут люди с Telegram Premium, у которых есть свободные голоса.";
-                el.child(quiet(words.into()).mt(px(10.)))
+                let words = if channel { "lng_boost_channel_ask" } else { "lng_boost_group_ask" };
+                el.child(div().mt(px(10.)).text_color(c("windowSubTextFg")).child(emoji::rich(t(words))))
             })
             .when(!link.is_empty(), |el| {
                 el.child(
-                    small("boost-link", "Скопировать ссылку для голосов", "windowActiveTextFg")
+                    small("boost-link", t("lng_boost_channel_ask_button"), "windowActiveTextFg")
                         .mt(px(14.))
                         .on_click(cx.listener(move |this, _, _, cx| this.copy_text(link.clone(), cx))),
                 )
             });
         let action = match (own, boosts.busy) {
             (true, _) => "",
-            (_, true) => "Подождите...",
-            _ => "Отдать голос",
+            (_, true) => t("own_intro_wait"),
+            _ if channel => t("lng_boost_channel_button"),
+            _ => t("lng_boost_group_button"),
         };
         (body, action)
     }

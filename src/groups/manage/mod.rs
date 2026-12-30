@@ -275,13 +275,13 @@ pub enum Sure {
     /// Unpinning all messages of a chat
     UnpinAll { chat: i64 },
     /// Deleting a sticker set of the user
-    DropSet { name: String, title: String },
+    DropSet { name: String },
     DropSticker { file: i32 },
     /// Forgetting the recent emoji, archiving or removing sets
     Stickers(crate::stickers::ask::Ask),
     UnpinTopic { chat: i64, id: i32 },
     /// Deleting a story album, not its stories
-    DropAlbum { id: i32, name: String },
+    DropAlbum { id: i32 },
     /// Emptying the list of calls
     DropCalls { revoke: bool },
     /// Marking every chat of a folder as read
