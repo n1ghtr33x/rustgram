@@ -4,7 +4,7 @@ use crate::{
     kit::anim,
     kit::emoji,
     kit::icons::icon,
-    kit::input::TextInput,
+    kit::input::{TextInput, replaces::name_of},
     kit::lang::t,
     telegram::model::{Media, StickerItem},
     media::motion::Motions,
@@ -19,6 +19,7 @@ use crate::{
     },
     stories::shelf::Thing,
     kit::theme::c,
+    kit::tooltip::tip_where,
     ui::{BESIDE, Files, Rustgram},
 };
 use gpui::{
@@ -412,8 +413,8 @@ fn emoji_row(ix: usize, row: Option<&EmojiRow>, look: &EmojiLook, view: &WeakEnt
             // What was used stays as it was.
             let index = if recent { index } else { skinned(index) };
             let [view, pressed, asked] = [(); 3].map(|_| view.clone());
-            div()
-                .id(("emoji", ix * EMOJI_COLUMNS + column))
+            let cell = div().id(("emoji", ix * EMOJI_COLUMNS + column));
+            tip_where(cell, move |_, _, _, _| Some(name_of(emoji::symbol(emoji::plain(index)))?.into()))
                 .relative()
                 .w(px(look.wide / EMOJI_COLUMNS as f32))
                 .h(px(EMOJI_HEIGHT))

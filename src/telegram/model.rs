@@ -79,7 +79,8 @@ pub struct Card {
 pub enum CardKind {
     /// `shape` holds loudness from 0 to 31.
     Voice { seconds: i32, shape: Vec<u8>, heard: bool },
-    Document { name: String },
+    /// `thumb` is the small picture that came with it.
+    Document { name: String, thumb: Option<Box<Media>> },
     /// A call that is over; `lost` when nobody answered
     Call {
         title: String,
@@ -107,7 +108,7 @@ impl Card {
     pub fn label(&self) -> &str {
         match &self.kind {
             CardKind::Voice { .. } => "Голосовое сообщение",
-            CardKind::Document { name } | CardKind::Song { name, .. } => name,
+            CardKind::Document { name, .. } | CardKind::Song { name, .. } => name,
             CardKind::Call { title, .. } | CardKind::Place { title, .. } => title,
             CardKind::Contact { .. } => "Контакт",
         }
@@ -345,9 +346,12 @@ pub struct Message {
     pub text: String,
     /// Unix time.
     pub date: i64,
-    pub edited: bool,
+    /// When it was changed last, zero if it was not
+    pub edited: i64,
     pub pinned: bool,
     pub origin: Option<Origin>,
+    /// When a forwarded one was written first, and when the one it was taken from was
+    pub written: Option<(i64, i64)>,
     pub reply: Option<Reply>,
     /// `text` is the caption when there is a picture or card.
     pub media: Option<Media>,
@@ -481,7 +485,7 @@ impl Message {
     /// The time in the corner.
     pub fn stamp(&self) -> String {
         let time = clock(self.date);
-        let time = if self.edited { format!("изменено {time}") } else { time };
+        let time = if self.edited != 0 { format!("изменено {time}") } else { time };
         let time = match self.signature.as_str() {
             "" => time,
             name => format!("{}, {time}", name.chars().take(24).collect::<String>()),
@@ -632,8 +636,9 @@ pub struct Chat {
     /// A bot, and whether it has an app of its own to open
     pub bot: bool,
     pub main_app: bool,
-    /// Whether somebody is in its call now
+    /// Whether somebody is in its call now, and whether somebody speaks there
     pub calling: bool,
+    pub speaking: bool,
     /// Whether the user pays stars to be in the channel
     pub subscribed: bool,
     /// Why Telegram has put it above the other chats
@@ -696,6 +701,7 @@ impl Chat {
             bot: false,
             main_app: false,
             calling: false,
+            speaking: false,
             subscribed: false,
             promo: None,
         }
@@ -1149,7 +1155,7 @@ pub fn demo() -> Vec<Chat> {
     media.messages[2].media = Some(demo_media(MediaKind::Circle));
     media.messages[3].media = Some(demo_media(MediaKind::Gif));
     let name = "Очень длинное имя файла, которое не влезет.jpg".to_string();
-    media.messages[4].card = Some(Card { file: 9, size: 21959, kind: CardKind::Document { name } });
+    media.messages[4].card = Some(Card { file: 9, size: 21959, kind: CardKind::Document { name, thumb: None } });
 
     let song = |name: &str, cover| {
         let kind = CardKind::Song { name: name.into(), seconds: 7, cover };
@@ -1529,7 +1535,7 @@ mod tests {
         assert!(!with(MediaKind::Sticker).may_swap());
         assert!(!with(MediaKind::Circle).may_swap());
         assert!(!Message { vanishes: true, ..with(MediaKind::Photo) }.may_swap());
-        let card = Card { file: 1, size: 1, kind: CardKind::Document { name: "a.txt".into() } };
+        let card = Card { file: 1, size: 1, kind: CardKind::Document { name: "a.txt".into(), thumb: None } };
         assert!(Message { card: Some(card), ..Message::default() }.may_swap());
         assert!(!Message::default().may_swap());
     }

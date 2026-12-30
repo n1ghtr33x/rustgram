@@ -9,7 +9,7 @@ mod history;
 #[path = "input_menu.rs"]
 mod menu;
 #[path = "input_replaces.rs"]
-mod replaces;
+pub mod replaces;
 #[path = "input_words.rs"]
 mod words;
 

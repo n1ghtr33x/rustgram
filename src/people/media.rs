@@ -38,6 +38,9 @@ const PAGE: i32 = 60;
 const AHEAD: f32 = 600.;
 /// linksPhotoSize, and the room around it
 const THUMB: f32 = 46.;
+/// fileThumbSize and songThumbSize of overviewFileLayout
+const FILE: f32 = 70.;
+const SONG: f32 = 36.;
 
 /// How the section that is open is looked through
 #[derive(Default)]
@@ -179,8 +182,10 @@ impl Rustgram {
                 }),
                 None => Vec::new(),
             };
+            // `--loading-media`: a section whose first page is on its way for ever
+            let waits = std::env::args().any(|arg| arg == "--loading-media");
             if let Some(profile) = &mut self.profile {
-                profile.shared = shared;
+                (profile.shared, profile.loading) = (if waits { Vec::new() } else { shared }, waits);
             }
         }
         self.load_media(cx);
@@ -540,9 +545,12 @@ impl Rustgram {
                         }),
                     ),
                     false if section == Section::Links => {
-                        div().px(px(17.)).children(part.iter().map(|m| self.link_row(m, cx)))
+                        div().px(px(14.)).children(part.iter().map(|m| self.link_row(m, cx)))
                     }
-                    false => div().children(part.iter().map(|m| self.shared_row(peer, m, section, scale, cx))),
+                    false if section == Section::Files => {
+                        div().px(px(14.)).children(part.iter().map(|m| self.file_row(peer, m, scale, cx)))
+                    }
+                    false => div().children(part.iter().map(|m| self.sound_row(peer, m, section, scale, cx))),
                 };
                 div().pt(px(6.)).children(head).child(part)
             }))
@@ -561,7 +569,11 @@ impl Rustgram {
             return base.child(again).into_any_element();
         }
         let base = base
-            .when(profile.loading, |el| el.child(note(t("lng_contacts_loading"))))
+            // The first of them are not here yet, or the next ones.
+            .when(profile.loading, |el| match empty && !album {
+                true => el.child(skeleton(section, width, 480.)),
+                false => el.child(note(t("lng_contacts_loading"))),
+            })
             .when(!profile.loading && empty, |el| el.child(note(section.nothing(!profile.media.query.is_empty()))))
             .when(!profile.loading && more, |el| {
                 el.child(self.when_near(cx, move |this, cx| match section {
@@ -758,104 +770,233 @@ impl Rustgram {
         self.media_marked(row, id, (THUMB - 15., 8. + THUMB - 15.), cx)
     }
 
-    fn shared_row(
-        &self,
-        chat: i64,
-        message: &Message,
-        section: Section,
-        scale: f32,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    /// How much of a file that is on its way is here, or that it has just come
+    fn on_way(&self, file: i32) -> Option<f32> {
+        self.progress.get(&file).map(|(done, total)| *done as f32 / (*total).max(1) as f32)
+    }
+
+    /// Document::paint of overview_layout.cpp for a file: a square with what its
+    /// name ends with, and beside it the name, the size and the date
+    fn file_row(&self, chat: i64, message: &Message, scale: f32, cx: &mut Context<Self>) -> Stateful<Div> {
         let id = message.id;
-        let file = message
-            .card
-            .as_ref()
-            .map(|card| card.file)
-            .or(message.media.as_ref().and_then(|media| media.clip).map(|clip| clip.file))
-            .unwrap_or(0);
-        let playing = self.playing.borrow();
-        let player = playing.as_ref().filter(|player| player.plays(chat, id));
-        let paused = player.is_none_or(|player| player.state.paused);
-        let loaded = self.files.contains_key(&file);
-        let transfer = self.progress.get(&file).filter(|_| !loaded);
-        let date = model::date_time(message.date);
-        let (name, title, detail) = match section {
-            Section::Voices => {
-                let seconds = match (&message.card, &message.media) {
-                    (Some(card), _) => match card.kind {
-                        CardKind::Voice { seconds, .. } => seconds,
-                        _ => 0,
-                    },
-                    (_, Some(media)) => media.clip.map_or(0, |clip| clip.seconds),
-                    _ => 0,
-                };
-                let name = if paused { "history_file_play" } else { "history_file_pause" };
-                (name, message.sender.clone(), format!("{} · {date}", model::duration(seconds)))
-            }
-            Section::Music | Section::Tunes => {
-                let (title, seconds) = match message.card.as_ref().map(|card| &card.kind) {
-                    Some(CardKind::Song { name, seconds, .. }) => (name.clone(), *seconds),
-                    _ => (String::new(), 0),
-                };
-                let name = if paused { "history_file_play" } else { "history_file_pause" };
-                let length = model::duration(seconds);
-                // A song in a profile has no date.
-                let about = if message.date == 0 { length } else { format!("{length} · {date}") };
-                (name, title, about)
-            }
-            _ => {
-                let (title, size) = match &message.card {
-                    Some(card) => match &card.kind {
-                        CardKind::Document { name } => (name.clone(), card.size),
-                        _ => (String::new(), card.size),
-                    },
-                    None => (String::new(), 0),
-                };
-                let name =
-                    if loaded { "history_file_document" } else { "history_file_download" };
-                (name, title, format!("{} · {date}", model::file_size(size)))
-            }
+        let Some(card) = &message.card else { return div().id(("shared", id as u64)) };
+        let small = match &card.kind {
+            CardKind::Document { thumb, .. } => thumb.as_ref(),
+            _ => None,
         };
-        let name = if transfer.is_some() { "history_file_cancel" } else { name };
-        let detail = transfer.map_or(detail, |(done, total)| model::transferred(*done, *total));
-        let line = || div().absolute().left(px(74.)).right(px(12.)).h(px(18.)).truncate();
-        let row = div()
-            .id(("shared", id as u64))
-            .relative()
-            .h(px(60.))
-            .cursor_pointer()
-            .hover(|s| s.bg(c("windowBgOver")))
-            .child(
-                div()
-                    .absolute()
-                    .left(px(18.))
-                    .top(px(8.))
-                    .size(px(44.))
-                    .rounded(px(22.))
-                    .bg(c("msgFileInBg"))
+        let (file, name) = (card.file, card.label().to_string());
+        let loaded = self.files.contains_key(&file);
+        let coming = self.on_way(file);
+        let transfer = self.progress.get(&file).filter(|_| !loaded);
+        let size = transfer.map_or_else(|| model::file_size(card.size), |(done, total)| model::transferred(*done, *total));
+        let (tint, ending) = generic_of(&name);
+        let button = (coming.is_some() || !loaded).then(|| {
+            let sign = if loaded || transfer.is_some() { "history_file_cancel" } else { "history_file_download" };
+            div()
+                .absolute()
+                .left(px((FILE - SONG) / 2.))
+                .top(px((FILE - SONG) / 2.))
+                .size(px(SONG))
+                .rounded_full()
+                .bg(match small {
+                    Some(_) => c("msgDateImgBg"),
+                    None => c(["msgFile1BgDark", "msgFile2BgDark", "msgFile3BgDark", "msgFile4BgDark"][tint]),
+                })
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon(sign, c("historyFileThumbIconFg"), scale))
+                .children(coming.map(|share| ring("file-ring", share, "historyFileThumbRadialFg", 1.5)))
+        });
+        let thumb = div()
+            .absolute()
+            .left_0()
+            .top(px(4.)) // linksBorder and filePadding
+            .size(px(FILE))
+            .rounded(px(4.))
+            .bg(c(["msgFile1Bg", "msgFile2Bg", "msgFile3Bg", "msgFile4Bg"][tint]))
+            .children(small.map(|small| {
+                let soft = small.preview.as_ref().map(crate::messages::thumb::soft);
+                let whole = |image: gpui::Img| image.absolute().inset_0().size_full().object_fit(ObjectFit::Cover).rounded(px(4.));
+                let own = self.files.get(&small.file).map(|path| whole(img(path.clone())));
+                div().absolute().inset_0().children(soft.map(|soft| whole(img(soft)))).children(own)
+            }))
+            .when(button.is_none() && small.is_none(), |el| {
+                el.px(px(5.)) // overviewFileExtPadding
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(icon(name, c("historyFileInIconFg"), scale))
-                    .children(transfer.map(|(done, total)| {
-                        let share = *done as f32 / (*total).max(1) as f32;
-                        crate::kit::radial::radial("radial", share, c("historyFileInRadialFg")).absolute().inset(px(3.))
-                    })),
-            )
-            .child(
-                line()
-                    .top(px(12.))
+                    .text_size(px(18.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(c("windowBoldFg"))
+                    .text_color(c("windowFgActive"))
+                    .child(div().truncate().child(ending))
+            })
+            .children(button);
+        let line = |top: f32| div().absolute().left_0().right_0().top(px(top)).truncate();
+        let row = div()
+            .id(("shared", id as u64))
+            .relative()
+            .h(px(4. + FILE + 3.))
+            .cursor_pointer()
+            .child(thumb)
+            .child(
+                div()
+                    .absolute()
+                    .left(px(FILE + 16.))
+                    .right_0()
+                    .top_0()
+                    .bottom_0()
+                    .border_t_1()
+                    .border_color(c("shadowFg"))
+                    .text_color(c("mediaInFg"))
+                    .child(line(7.).font_weight(FontWeight::SEMIBOLD).text_color(c("historyFileNameInFg")).child(emoji::text(&name)))
+                    .child(line(24.).child(size))
+                    .child(line(49.).child(
+                        div().id("when").flex().child(div().id("date").hover(|el| el.underline()).child(model::date_time(message.date)))
+                            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                                cx.stop_propagation();
+                                if !this.media_click(id, event, cx) {
+                                    this.section_forward();
+                                    this.show_message(chat, id, window, cx);
+                                }
+                            })),
+                    )),
+            )
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                if !this.media_click(id, event, cx) {
+                    this.press(chat, id, file, Action::Reveal, cx)
+                }
+            }));
+        self.media_marked(row, id, (FILE - 5. - 20., 4. + FILE - 5. - 20.), cx)
+    }
+
+    /// Document::paint for a song and Voice::paint: a round button, a name and
+    /// a line about it
+    fn sound_row(&self, chat: i64, message: &Message, section: Section, scale: f32, cx: &mut Context<Self>) -> Stateful<Div> {
+        let id = message.id;
+        let file = message.card.as_ref().map(|card| card.file);
+        let file = file.or(message.media.as_ref().and_then(|media| media.clip).map(|clip| clip.file)).unwrap_or(0);
+        let loaded = self.files.contains_key(&file);
+        let transfer = self.progress.get(&file).filter(|_| !loaded);
+        let coming = self.on_way(file);
+        let playing = self.playing.borrow();
+        let player = playing.as_ref().filter(|player| player.plays(chat, id));
+        let goes = player.is_some_and(|player| !player.state.paused);
+        let voice = section == Section::Voices;
+        let (title, seconds, cover, heard) = match message.card.as_ref().map(|card| &card.kind) {
+            Some(CardKind::Song { name, seconds, cover }) => (name.clone(), *seconds, *cover, true),
+            Some(CardKind::Voice { seconds, heard, .. }) => (message.sender.clone(), *seconds, None, *heard),
+            _ => {
+                let media = message.media.as_ref();
+                let seconds = media.and_then(|media| media.clip).map_or(0, |clip| clip.seconds);
+                (message.sender.clone(), seconds, media.map(|media| media.thumb), true)
+            }
+        };
+        let size = message.card.as_ref().map_or(0, |card| card.size);
+        let about = match (transfer, player) {
+            (Some((done, total)), _) => model::transferred(*done, *total),
+            (_, Some(player)) => {
+                let whole = if seconds > 0 { seconds } else { player.state.duration as i32 };
+                format!("{} / {}", model::duration(player.state.position as i32), model::duration(whole))
+            }
+            _ if voice => {
+                let date = model::date_time(message.date);
+                tf("lng_date_and_duration", &[("date", &date), ("duration", &model::duration(seconds))])
+            }
+            _ if loaded || size == 0 => model::duration(seconds),
+            _ => format!("{}, {}", model::duration(seconds), model::file_size(size)),
+        };
+        // A song that is not here has a small button of its own for coming.
+        let corner = !voice && !loaded && section != Section::Tunes;
+        let picture = cover.and_then(|cover| self.files.get(&cover)).cloned();
+        let name = match (transfer.is_some() && !corner, goes) {
+            (true, _) => "player_playlist_cancel",
+            (_, true) => "player_playlist_pause",
+            _ => "player_playlist_play",
+        };
+        let chosen = self.profile.as_ref().is_some_and(|profile| !profile.media.chosen.is_empty());
+        let row = div()
+            .id(("shared", id as u64))
+            .relative()
+            .h(px(7. + SONG + 6. + if voice { 1. } else { 0. }))
+            .cursor_pointer()
+            .child(
+                div()
+                    .absolute()
+                    .left(px(17.)) // songPadding
+                    .top(px(7.))
+                    .size(px(SONG))
+                    .rounded_full()
+                    .bg(c("msgFileInBg"))
+                    .hover(|el| el.bg(c("msgFileInBgOver")))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .children(picture.map(|path| {
+                        let picture = img(path).size_full().rounded_full().object_fit(ObjectFit::Cover);
+                        // songCoverOverlayFg: the button is seen on any picture.
+                        let shade = div().absolute().inset_0().rounded_full().bg(c("msgDateImgBg"));
+                        div().absolute().inset_0().child(picture).child(shade)
+                    }))
+                    .child(div().relative().child(icon(name, c("historyFileInIconFg"), scale)))
+                    .children(coming.filter(|_| !corner).map(|share| ring("sound-ring", share, "historyFileInRadialFg", 1.5))),
+            )
+            .when(corner && !chosen, |el| {
+                let sign = if transfer.is_some() { "history_audio_cancel" } else { "history_audio_download" };
+                el.child(
+                    div()
+                        .id("song-save")
+                        .absolute()
+                        .left(px(17. + SONG + 5. - 21.)) // overviewCheckSkip and overviewSmallCheck
+                        .top(px(7. + SONG + 5. - 21.))
+                        .size(px(21.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(c("windowBg"))
+                        .bg(c("msgFileInBg"))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon(sign, c("historyFileInIconFg"), scale))
+                        .children(coming.map(|share| ring("song-ring", share, "historyFileInIconFg", 0.)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.press(chat, id, file, Action::Load, cx)
+                        })),
+                )
+            })
+            .child(
+                div()
+                    .absolute()
+                    .left(px(17. + SONG + 10.))
+                    .right(px(17.))
+                    .top(px(7.))
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(c("historyFileNameInFg"))
                     .child(emoji::text(&title)),
             )
-            .child(line().top(px(31.)).text_color(c("windowSubTextFg")).child(detail))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(17. + SONG + 10.))
+                    .right(px(17.))
+                    .top(px(25.))
+                    .flex()
+                    .items_center()
+                    .gap(px(5.)) // mediaUnreadSkip
+                    .text_color(c("mediaInFg"))
+                    .child(div().flex_none().child(about))
+                    .when(!heard, |el| el.child(div().flex_none().size(px(7.)).rounded_full().bg(c("msgFileInBg"))))
+                    .when(voice && !message.text.is_empty(), |el| {
+                        let words = message.text.split_whitespace().collect::<Vec<_>>().join(" ");
+                        el.child(div().truncate().text_color(c("historyFileNameInFg")).child(emoji::text(&words)))
+                    }),
+            )
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                if this.media_click(id, event, cx) {
-                    return;
+                if !this.media_click(id, event, cx) {
+                    this.press(chat, id, file, Action::Play, cx)
                 }
-                let play = matches!(section, Section::Voices | Section::Music | Section::Tunes);
-                this.press(chat, id, file, if play { Action::Play } else { Action::Reveal }, cx)
             }))
             .when(section == Section::Tunes && chat == self.me, |el| {
                 el.child(
@@ -863,7 +1004,7 @@ impl Rustgram {
                         .id(("tune-gone", id as u64))
                         .absolute()
                         .right(px(8.))
-                        .top(px(12.))
+                        .top(px(7.))
                         .size(px(36.))
                         .rounded(px(18.))
                         .bg(c("windowBg"))
@@ -877,13 +1018,82 @@ impl Rustgram {
                         })),
                 )
             });
-        self.media_marked(row, id, (45., 35.), cx)
+        self.media_marked(row, id, (17. + SONG + 5. - 20., 7. + SONG + 5. - 20.), cx)
     }
+}
+
+/// The ring of a transfer inside a round button
+fn ring(id: &'static str, share: f32, color: &'static str, inset: f32) -> impl IntoElement {
+    crate::kit::radial::radial(id, share, c(color)).absolute().inset(px(inset))
+}
+
+/// DocumentGenericPreview::Create: which of the four colours a file has by its
+/// name, and what the name ends with
+fn generic_of(name: &str) -> (usize, String) {
+    let low = name.to_lowercase();
+    let ending = low.rsplit_once('.').map(|(_, ending)| ending).filter(|ending| !ending.is_empty());
+    let tint = match ending {
+        Some("doc" | "docx" | "txt" | "psd") => 0,
+        Some("xls" | "xlsx" | "csv") => 1,
+        Some("pdf" | "ppt" | "pptx" | "key") => 2,
+        Some("zip" | "rar" | "ai" | "mp3" | "mov" | "avi") => 3,
+        // As QChar, the first half of a pair
+        _ => ending.unwrap_or(&low).encode_utf16().next().unwrap_or(b'0'.into()) as usize % 4,
+    };
+    (tint, ending.unwrap_or(&low).to_string())
+}
+
+/// CreateTabSkeleton: grey shapes in the place of what is on its way
+fn skeleton(section: Section, width: f32, high: f32) -> Div {
+    let shade = c("windowBgOver");
+    let shape = move |left: f32, top: f32, wide: f32, high: f32| {
+        div().absolute().left(px(left)).top(px(top)).w(px(wide)).h(px(high)).bg(shade)
+    };
+    let mut shapes = Vec::new();
+    if matches!(section, Section::Photos | Section::Videos | Section::Gifs) {
+        let columns = (width / 110.).floor().max(1.); // infoMediaMinGridSize
+        let side = (width - (columns - 1.)) / columns;
+        for row in 0..(high / (side + 1.)).ceil() as usize {
+            for column in 0..columns as usize {
+                shapes.push(shape(column as f32 * (side + 1.), row as f32 * (side + 1.), side, side));
+            }
+        }
+    } else {
+        // infoMediaSkeletonRowHeight and the others
+        let (row, thumb, lines) = match section {
+            Section::Files => (64., 46., 3),
+            Section::Links => (56., 32., 3),
+            _ => (56., 42., 2),
+        };
+        let left = 12. + thumb + 12.;
+        let block = lines as f32 * 10. + (lines - 1) as f32 * 5.;
+        for at in 0..(high / row).ceil() as usize {
+            let top = at as f32 * row;
+            let picture = shape(12., top + (row - thumb) / 2., thumb, thumb);
+            shapes.push(if lines == 2 { picture.rounded_full() } else { picture.rounded(px(4.)) });
+            for line in 0..lines {
+                let wide = (width - left - 12.).max(0.) * (3 - line) as f32 / 5.;
+                shapes.push(shape(left, top + (row - block) / 2. + line as f32 * 15., wide, 10.).rounded(px(5.)));
+            }
+        }
+    }
+    let glare = crate::kit::anim::glare("section-glare", "windowBg");
+    div().relative().flex_none().w_full().h(px(high)).overflow_hidden().children(shapes).child(glare)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_has_a_colour_by_its_name() {
+        assert_eq!(generic_of("Отчёт.DOCX"), (0, "docx".into()));
+        assert_eq!(generic_of("a.b.csv"), (1, "csv".into()));
+        assert_eq!(generic_of("слайды.key"), (2, "key".into()));
+        assert_eq!(generic_of("x.zip"), (3, "zip".into()));
+        // Others go by the first letter of the ending, or of the name.
+        assert_eq!([generic_of("x.exe").0, generic_of("Makefile").0, generic_of("a.").0, generic_of("").0], [1, 1, 1, 0]);
+    }
 
     #[test]
     fn messages_are_put_under_their_months() {

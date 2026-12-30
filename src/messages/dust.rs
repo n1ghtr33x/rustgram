@@ -5,9 +5,10 @@
 use crate::{
     app::hidden,
     kit::{anim, boxes::Dialog, grab},
-    ui::Rustgram,
+    kit::theme::c,
+    ui::{Rustgram, chosen_bg},
 };
-use gpui::{Bounds, Canvas, Context, Pixels, RenderImage, Window, canvas, point, prelude::*, px, size};
+use gpui::{Bounds, Canvas, Context, Hsla, Pixels, RenderImage, Rgba, Window, canvas, point, prelude::*, px, size};
 use image::{Frame, RgbaImage};
 use std::{
     collections::HashMap,
@@ -169,6 +170,28 @@ fn draw(dusts: &[Dust], room: Bounds<i32>, scale: f32) -> Option<(RgbaImage, gpu
     Some((picture, point(left_edge, top)))
 }
 
+/// Thanos: a chosen message falls as if it was not chosen, but the screen has
+/// it with the colours of the selection. `pairs` are the colours of its bubble,
+/// chosen and not, and `veil` what lies over a picture; both as the screen has
+/// them.
+/// ponytail: the letters keep the colour of the selection at their edges.
+fn unmarked(look: &mut RgbaImage, pairs: &[([f32; 3], [f32; 3])], veil: Option<([f32; 3], f32)>) {
+    for pixel in look.pixels_mut() {
+        let [b, g, r, _] = pixel.0.map(f32::from);
+        let near = |of: &[f32; 3]| [b, g, r].iter().zip(of).all(|(one, other)| (one - other).abs() < 3.);
+        let plain = match (pairs.iter().find(|(chosen, _)| near(chosen)), veil) {
+            (Some((_, plain)), _) => *plain,
+            (None, Some((over, share))) if share < 1. => {
+                std::array::from_fn(|i| ([b, g, r][i] - over[i] * share) / (1. - share))
+            }
+            _ => continue,
+        };
+        for (to, from) in pixel.0.iter_mut().zip(plain) {
+            *to = from.round().clamp(0., 255.) as u8;
+        }
+    }
+}
+
 impl Rustgram {
     /// Notes what may be deleted next. How it looks is found out when the
     /// window is drawn again: until then it shows no menu and no box over it.
@@ -195,7 +218,23 @@ impl Rustgram {
         let mut places = places.filter(|(_, place)| place.size.height > px(0.)).peekable();
         let Some(all) = places.peek().and_then(|_| grab::grab(hidden::handle(window)?)) else { return };
         let scale = window.scale_factor();
-        shown.dusts.borrow_mut().taken = places.filter_map(|(id, place)| Some((id, grab::cut(&all, grab::whole(place, scale))?))).collect();
+        let screen = |color: Hsla| {
+            let color = Rgba::from(color);
+            [color.b, color.g, color.r].map(|part| part * 255.)
+        };
+        let pairs = [("msgInBg", "msgInBgSelected"), ("msgOutBg", "msgOutBgSelected")]
+            .map(|(plain, chosen)| (screen(chosen_bg(c(plain), c(chosen))), screen(c(plain))));
+        let veil = c("msgSelectOverlay");
+        let taken = places.filter_map(|(id, place)| {
+            let mut look = grab::cut(&all, grab::whole(place, scale))?;
+            if self.chosen.ids.contains(&id) {
+                let messages = self.selected.and_then(|chat| self.chat(chat)).map_or(&[][..], |chat| &chat.messages);
+                let pictured = messages.iter().any(|message| message.id == id && message.media.is_some());
+                unmarked(&mut look, &pairs, pictured.then(|| (screen(veil), veil.a)));
+            }
+            Some((id, look))
+        });
+        shown.dusts.borrow_mut().taken = taken.collect();
     }
 
     /// Another chat or another account comes, or the lock: nothing is left
@@ -292,6 +331,19 @@ impl Rustgram {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chosen_message_falls_without_the_selection() {
+        let (chosen, plain) = ([200., 150., 100.], [255., 255., 255.]);
+        let mut look = RgbaImage::from_pixel(2, 1, image::Rgba([200, 151, 100, 255]));
+        look.put_pixel(1, 0, image::Rgba([10, 20, 30, 255]));
+        unmarked(&mut look, &[(chosen, plain)], None);
+        assert_eq!((look.get_pixel(0, 0).0, look.get_pixel(1, 0).0), ([255; 4], [10, 20, 30, 255]));
+        // 40 under a half of 200 is 120.
+        let mut look = RgbaImage::from_pixel(1, 1, image::Rgba([120, 120, 120, 255]));
+        unmarked(&mut look, &[], Some(([200.; 3], 0.5)));
+        assert_eq!(look.get_pixel(0, 0).0, [40, 40, 40, 255]);
+    }
 
     #[test]
     fn a_message_falls_from_the_left_and_is_gone_in_the_end() {

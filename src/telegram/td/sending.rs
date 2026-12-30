@@ -248,7 +248,7 @@ impl Rustgram {
                 {
                     message.text = text.text;
                     message.entities = text.entities;
-                    message.edited = true;
+                    message.edited = crate::telegram::model::now();
                 }
                 chat.last = chat.messages.last().cloned();
             }

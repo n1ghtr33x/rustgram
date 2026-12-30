@@ -114,7 +114,7 @@ fn read(answer: &Answer) -> Found {
         Answer::Document(m) => {
             let title = or(&m.title, &m.document.file_name);
             let file = &m.document.document;
-            let kind = CardKind::Document { name: m.document.file_name.clone() };
+            let kind = CardKind::Document { name: m.document.file_name.clone(), thumb: None };
             let play = Some(sound(&title, Card { file: file.id, size: file.size.max(file.expected_size), kind }));
             Found { play, ..row(&m.id, &title, &m.description, small(&m.document.thumbnail)) }
         }
@@ -332,7 +332,7 @@ impl Rustgram {
                 let card = |file, kind| Card { file, size: 3_400_000, kind };
                 let song = CardKind::Song { name: "Дорога домой".into(), seconds: 187, cover: None };
                 let note = CardKind::Voice { seconds: 12, shape: Vec::new(), heard: true };
-                let paper = CardKind::Document { name: "Ноты.pdf".into() };
+                let paper = CardKind::Document { name: "Ноты.pdf".into(), thumb: None };
                 let film = crate::telegram::model::demo_media(MediaKind::Video);
                 let film = Message { id: -73, sender: "Клип".into(), media: Some(film), ..Message::default() };
                 vec![

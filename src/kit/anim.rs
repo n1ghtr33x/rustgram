@@ -708,6 +708,38 @@ fn frame_ms() -> f32 {
     START.get_or_init(Instant::now).elapsed().as_secs_f32() * 1000. / slow()
 }
 
+/// kSpeakingFadeDuration
+pub const SPEAKING: u64 = 400;
+
+/// SpeakingAnimation::PaintFrame: half of the height of the bar in the middle
+/// and of those beside it, of somebody who speaks as much as `started` says.
+pub fn speaking_bars(started: f32) -> [f32; 2] {
+    speaking_at(frame_ms(), started)
+}
+
+fn speaking_at(ms: f32, started: f32) -> [f32; 2] {
+    // kSpeakingDuration has eight stages, in turns up and down.
+    let at = ms.rem_euclid(3200.) / 400.;
+    let (stage, share) = (at as usize, at.fract());
+    let part = if stage % 2 == 0 { share } else { 1. - share };
+    let middle = [4., 4., 2., 2., 4., 4., 4., 4.][stage] * part;
+    let side = [2., 4., 4., 2., 2., 4., 4., 2.][stage] * (1. - part);
+    [middle, side].map(|more| started * (1. + more) + (1. - started) * 2.)
+}
+
+/// Draws the window again and again while the place of it is seen.
+pub fn awake() -> Canvas<()> {
+    canvas(
+        |_, _, _| {},
+        |bounds, _, window, _| {
+            let seen = window.content_mask().bounds.intersects(&bounds);
+            if seen && !STILL.load(Ordering::Relaxed) {
+                window.request_animation_frame();
+            }
+        },
+    )
+}
+
 /// TypingAnimation: the radius of the dot `dot` at `ms` of
 /// historySendActionTypingDuration. Each grows and shrinks in two of
 /// TypingHalfPeriod, TypingDeltaTime after the one before it.
@@ -1523,6 +1555,16 @@ mod tests {
         assert_eq!(line.step(2, (70., 60.), later(410)), ((70., 60.), false));
         // The strip is back after a while with another tab: no slide.
         assert_eq!(line.step(3, (200., 30.), later(2000)).0, (200., 30.));
+    }
+
+    #[test]
+    fn the_bars_of_somebody_who_speaks() {
+        assert_eq!(speaking_at(0., 0.), [2., 2.]);
+        assert_eq!(speaking_at(0., 1.), [1., 3.]);
+        assert_eq!(speaking_at(400., 1.), [5., 1.]);
+        assert_eq!(speaking_at(800., 1.), [1., 5.]);
+        assert_eq!(speaking_at(1200., 1.), [3., 1.]);
+        assert_eq!(speaking_at(3200., 1.), [1., 3.]);
     }
 
     #[test]

@@ -5,6 +5,7 @@ use crate::{
     kit::boxes::Dialog,
     kit::emoji,
     kit::icons::icon,
+    kit::lang::tf,
     telegram::model::{self, Button, ButtonLook, Message, Poll, Press, Reaction, ReactionKind, plural},
     messages::reactions::{self, Face},
     messages::rich::Link,
@@ -318,8 +319,7 @@ impl Rustgram {
                 let (top, bottom) = (y == 0, y == last);
                 let (left, right) = (x == 0, x + 1 == row.len());
                 let round = |outer: bool| px(if outer { LARGE } else { SMALL });
-                div()
-                    .id(("key", y * 100 + x))
+                button_tip(div().id(("key", y * 100 + x)), button, pad, FONT)
                     .flex_1()
                     .min_w_0()
                     .h(px(high))
@@ -506,6 +506,23 @@ pub fn below(message: &Message) -> f32 {
     message.buttons.len() as f32 * (BUTTON + BUTTON_SKIP) + chips
 }
 
+/// ReplyMarkupClickHandler::tooltip: the words that have no room in a button,
+/// and the address that it opens. `pad` is what its sides take.
+fn button_tip(element: Stateful<Div>, button: &Button, pad: f32, font: f32) -> Stateful<Div> {
+    let (text, press) = (button.text.clone(), button.press.clone());
+    crate::kit::tooltip::tip_where(element, move |bounds, _, window, _| {
+        let url = match &press {
+            Press::Copy(text) => return Some(tf("lng_bot_copy_text_tooltip", &[("text", text)]).into()),
+            Press::Url(url) | Press::Login { url, .. } => url,
+            _ => "",
+        };
+        let room = bounds.size.width.as_f32() - 2. * pad;
+        let cut = measure(&text, 4000., FontWeight::SEMIBOLD, window).0 * font / 13. > room + 1.;
+        let parts: Vec<&str> = [if cut { &text } else { "" }, url].into_iter().filter(|part| !part.is_empty()).collect();
+        (!parts.is_empty()).then(|| parts.join("\n\n").into())
+    })
+}
+
 pub fn inline_keyboard(message: &Message, width: f32, context: &RowContext) -> Div {
     let (chat, id, scale) = (context.chat, message.id, context.scale);
     let rows = message.buttons.iter().enumerate().map(|(y, row)| {
@@ -519,8 +536,8 @@ pub fn inline_keyboard(message: &Message, width: f32, context: &RowContext) -> D
                 Press::App(_) => Some("inline_button_web"),
                 _ => None,
             };
-            div()
-                .id(("inline", (id as u64).wrapping_mul(1000) + (y * 10 + x) as u64))
+            let place = div().id(("inline", (id as u64).wrapping_mul(1000) + (y * 10 + x) as u64));
+            button_tip(place, button, 11., 13.)
                 .relative()
                 .flex_1()
                 .min_w_0()

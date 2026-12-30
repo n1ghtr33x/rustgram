@@ -5,7 +5,7 @@
 use crate::{
     kit::{anim, emoji::{self, Prepared}, particles},
     messages::{code, history::Places},
-    kit::icons::icon,
+    kit::{icons::icon, tooltip::tip_where},
     ui::{FONT, Rustgram},
 };
 use gpui::{
@@ -669,6 +669,27 @@ pub fn draw(
         parts.push(part.when(i > 0, |el| el.mt(px(QUOTE_SKIP))).into_any_element());
     }
     let laid = Rc::new(laid);
+    // ClickHandler::tooltip: the address behind other words, and the name of
+    // somebody who is called by another one.
+    let told = entities.iter().any(|entity| matches!(entity.kind, Kind::Link(Link::Hidden(_) | Link::User(_)))).then(|| {
+        let (laid, entities, view, text) = (laid.clone(), entities.to_vec(), view.clone(), text.to_string());
+        let place = div().id(("link-tip", own.1)).absolute().inset_0();
+        tip_where(place, move |_, mouse, _, cx| {
+            let at = find(&laid, mouse).1?;
+            if hidden && entities.iter().any(|entity| entity.kind == Kind::Spoiler && entity.range.contains(&at)) {
+                return None;
+            }
+            let entity = entities.iter().find(|entity| matches!(entity.kind, Kind::Link(_)) && entity.range.contains(&at))?;
+            match &entity.kind {
+                Kind::Link(Link::Hidden(url)) => Some(url.clone().into()),
+                Kind::Link(Link::User(id)) => {
+                    let name = view.upgrade()?.read(cx).people.get(id)?.name.clone();
+                    (name != text[entity.range.clone()]).then(|| name.into())
+                }
+                _ => None,
+            }
+        })
+    });
     let behind = {
         let (laid, selected) = (laid.clone(), selected.clone());
         canvas(
@@ -875,6 +896,7 @@ pub fn draw(
         .children(parts)
         .children(mist)
         .child(front.absolute().inset_0())
+        .children(told)
 }
 
 fn paint_emoji(

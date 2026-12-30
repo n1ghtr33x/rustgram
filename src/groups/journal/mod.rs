@@ -430,7 +430,7 @@ impl Rustgram {
                 fetched(self, &original.content);
                 let mut message = convert(&original, &self.chats, &self.people);
                 // The answers, reactions and views were left where it was.
-                (message.out, message.edited, message.pinned, message.sums) = (false, false, false, false);
+                (message.out, message.edited, message.pinned, message.sums) = (false, 0, false, false);
                 (message.comments, message.repliers, message.replies, message.views) = (None, Vec::new(), 0, 0);
                 (message.reactions, message.given) = (Vec::new(), Vec::new());
                 (message.thread, message.album, message.effect) = (0, 0, 0);

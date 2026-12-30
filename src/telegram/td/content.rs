@@ -404,10 +404,6 @@ pub fn is_light(file: &types::File) -> bool {
 
 /// A voice message or file, and what to download at once.
 pub fn content_card(content: &MessageContent) -> Option<(Card, Option<&types::File>)> {
-    let document = |name: String, file: &types::File| {
-        let name = if name.is_empty() { "Файл".into() } else { name };
-        Card { file: file.id, size: total_size(file), kind: CardKind::Document { name } }
-    };
     match content {
         MessageContent::MessageVoiceNote(m) => {
             let note = &m.voice_note;
@@ -428,7 +424,25 @@ pub fn content_card(content: &MessageContent) -> Option<(Card, Option<&types::Fi
             Some((Card { file: file.id, size: total_size(file), kind }, None))
         }
         MessageContent::MessageDocument(m) => {
-            Some((document(m.document.file_name.clone(), &m.document.document), None))
+            let (paper, file) = (&m.document, &m.document.document);
+            let name = if paper.file_name.is_empty() { "Файл".into() } else { paper.file_name.clone() };
+            let small = paper.thumbnail.as_ref().and_then(|small| Some((small, still_file(small)?)));
+            let thumb = small.map(|(small, still)| {
+                Box::new(Media {
+                    kind: MediaKind::Photo,
+                    label: String::new(),
+                    file: still.id,
+                    full: 0,
+                    thumb: still.id,
+                    motion: None,
+                    clip: None,
+                    width: small.width as f32,
+                    height: small.height as f32,
+                    preview: blurred(&paper.minithumbnail),
+                    veiled: false,
+                })
+            });
+            Some((Card { file: file.id, size: total_size(file), kind: CardKind::Document { name, thumb } }, small.map(|(_, still)| still)))
         }
         MessageContent::MessageAudio(m) => Some(song(&m.audio)),
         _ => None,
@@ -656,7 +670,7 @@ pub fn convert(m: &types::Message, chats: &[Chat], people: &HashMap<i64, Person>
             sender_id,
             sender: sender.unwrap_or_default(),
             date: m.date as i64,
-            edited: m.edit_date != 0,
+            edited: m.edit_date as i64,
             pinned: m.is_pinned,
             origin: m.forward_info.as_ref().map(|info| {
                 crate::messages::forward::origin(info, |id| {
@@ -667,6 +681,7 @@ pub fn convert(m: &types::Message, chats: &[Chat], people: &HashMap<i64, Person>
                         .or_else(|| chat().map(|chat| chat.title.clone()))
                 })
             }),
+            written: m.forward_info.as_ref().map(|info| (info.date as i64, info.source.as_ref().map_or(0, |s| s.date as i64))),
             reply,
             buttons: requests::buttons(&m.reply_markup),
             reactions: requests::reactions(&m.interaction_info),

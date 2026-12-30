@@ -341,7 +341,6 @@ impl Rustgram {
                 origin: origin.filter(|_| !copy),
                 text,
                 entities,
-                edited: false,
                 pinned: false,
                 reply: None,
                 reactions: Vec::new(),

@@ -204,7 +204,8 @@ pub fn corner(chat: &Chat, active: bool, scale: f32) -> Option<AnyElement> {
     let middle = (10. + 46. - skip.0 - side / 2., 8. + 46. - skip.1 - side / 2.);
     let shown = [f32::from(top), f32::from(timer.is_some() && !top)];
     let sign = div().absolute().left_0().top_0();
-    let sign = anim::follow(("corner", chat.id as u64), shown, BADGE, sign, move |el, [top, low]| {
+    let (id, speaking) = (chat.id as u64, f32::from(chat.speaking));
+    let sign = anim::follow(("corner", id), shown, BADGE, sign, move |el, [top, low]| {
         let el = el.children(timer.filter(|_| low > 0.).map(|words| timer_badge(words).opacity(low)));
         if top <= 0. {
             return el;
@@ -213,13 +214,19 @@ pub fn corner(chat: &Chat, active: bool, scale: f32) -> Option<AnyElement> {
         // transparent pen of dialogsOnlineBadgeStroke: half of the line
         // takes from the circle, the other half from the photo.
         let (cut, dot) = ((side + 2.) * top, (side - 2.) * top);
-        // SpeakingAnimation::PaintIdle: three bars in the colour of the row
-        let bar = |left: f32| {
-            let bar = div().absolute().left(px(dot / 2. + left)).top(px(dot / 2. - 2.));
-            hole(bar.w(px(2.)).h(px(4.)).rounded(px(1.)).opacity(top))
-        };
+        // SpeakingAnimation: three bars in the colour of the row, which move
+        // while somebody speaks
+        let bars = anim::follow(("speaking", id), [speaking], anim::SPEAKING, div(), move |el, [started]| {
+            let [middle, beside] = anim::speaking_bars(started);
+            let bar = |(left, half): (f32, f32)| {
+                let bar = div().absolute().left(px(dot / 2. + left)).top(px(dot / 2. - half));
+                hole(bar.w(px(2.)).h(px(half * 2.)).rounded(px(1.)).opacity(top))
+            };
+            el.children([(-4., beside), (-1., middle), (2., beside)].map(bar))
+                .when(started > 0., |el| el.child(anim::awake().absolute().size(px(dot))))
+        });
         let dot = div().relative().size(px(dot)).rounded_full().bg(fore);
-        let dot = dot.when(!person, |el| el.children([-4., -1., 2.].map(bar)));
+        let dot = dot.when(!person, |el| el.child(bars));
         let cut = div().absolute().left(px(middle.0 - cut / 2.)).top(px(middle.1 - cut / 2.)).size(px(cut));
         el.child(hole(cut.rounded_full().flex().items_center().justify_center()).child(dot))
     });
@@ -587,7 +594,7 @@ pub fn demo() -> Vec<Chat> {
     fading.timer = 7 * 86400;
 
     let mut calling = chat(205, ChatKind::Group, "Киноклуб", 370, "Заходите, начинаем");
-    (calling.calling, calling.status) = (true, "8 участников".into());
+    (calling.calling, calling.speaking, calling.status) = (true, true, "8 участников".into());
     calling.messages[0].sender_id = 21;
     calling.messages[0].sender = "Кирилл".into();
 

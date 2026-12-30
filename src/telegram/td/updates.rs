@@ -481,7 +481,7 @@ impl Rustgram {
                     .chat_mut(u.chat_id)
                     .and_then(|chat| chat.messages.iter_mut().find(|m| m.id == u.message_id));
                 if let Some(message) = message {
-                    message.edited = u.edit_date != 0;
+                    message.edited = u.edit_date as i64;
                     message.buttons = requests::buttons(&u.reply_markup);
                 }
                 if is_open(self, u.chat_id) {
@@ -725,5 +725,8 @@ impl Rustgram {
         self.on_chat_look(raw.id, theme.as_ref(), cx);
         self.on_wall(raw.id, wall.as_ref(), cx);
         self.want_photo(raw.id, raw.photo, cx);
+        if raw.video_chat.has_participants {
+            self.want_room(raw.id, cx);
+        }
     }
 }

@@ -50,6 +50,14 @@ static NAMES: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
     names.lines().filter_map(|line| line.split_once('\t')).collect()
 });
 
+/// The first name of an emoji with its colons, which the panel shows under the
+/// pointer (EmojiListWidget::tooltipText).
+pub fn name_of(emoji: &str) -> Option<String> {
+    let bare = |text: &str| text.replace('\u{FE0F}', "");
+    let names = include_str!("../../assets/emoji/names.txt").lines().filter_map(|line| line.split_once('\t'));
+    names.into_iter().find(|(_, own)| bare(own) == bare(emoji)).map(|(name, _)| format!(":{name}:"))
+}
+
 /// What the text becomes when `typed` follows `before`: how many bytes at
 /// the end of `before` go away, and what stands there instead of them and
 /// of the typed sign. Nothing if the user has turned it off.
@@ -73,6 +81,13 @@ pub fn find(before: &str, typed: char) -> Option<(usize, &'static str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_emoji_has_its_first_name() {
+        assert_eq!(name_of("#\u{20E3}"), Some(":hash:".into()));
+        assert_eq!(name_of("\u{1F949}"), Some(":third_place:".into()));
+        assert_eq!(name_of("нет"), None);
+    }
 
     #[test]
     fn signs_are_replaced_as_they_are_typed() {
