@@ -4,7 +4,7 @@
 
 use crate::{
     app::hidden,
-    kit::{anim, boxes::Dialog},
+    kit::{anim, boxes::Dialog, grab},
     ui::Rustgram,
 };
 use gpui::{Bounds, Canvas, Context, Pixels, RenderImage, Window, canvas, point, prelude::*, px, size};
@@ -13,15 +13,6 @@ use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, atomic::Ordering},
     time::Instant,
-};
-use windows::Win32::{
-    Foundation::{HWND, RECT},
-    Graphics::Gdi::{
-        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC,
-        DeleteObject, GdiFlush, SelectObject,
-    },
-    Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow},
-    UI::WindowsAndMessaging::GetClientRect,
 };
 
 /// kMaxPhaseDuration, kPhaseSpeed and kTimeStepMultiplier
@@ -171,47 +162,6 @@ fn draw(dusts: &[Dust], room: Bounds<i32>, scale: f32) -> Option<(RgbaImage, gpu
     Some((picture, point(left_edge, top)))
 }
 
-/// The window as it is on the screen now, in the order of colours that the
-/// screen has. Only for the time when the window is drawn: Windows asks the
-/// window to draw itself for this, and GPUI, busy at any other time, would
-/// lose what waits for the next frame.
-fn grab(handle: isize) -> Option<RgbaImage> {
-    let hwnd = HWND(handle as *mut _);
-    let mut rect = RECT::default();
-    // SAFETY: the bitmap has four bytes for each pixel and is read before it
-    // is deleted; Windows has finished drawing after `GdiFlush`.
-    unsafe {
-        GetClientRect(hwnd, &mut rect).ok()?;
-        let (wide, high) = (rect.right.max(0) as usize, rect.bottom.max(0) as usize);
-        if wide == 0 || high == 0 {
-            return None;
-        }
-        let header = BITMAPINFOHEADER {
-            biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: wide as i32,
-            biHeight: -(high as i32),
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB.0,
-            ..Default::default()
-        };
-        let info = BITMAPINFO { bmiHeader: header, ..Default::default() };
-        let mut bits = std::ptr::null_mut();
-        let bitmap = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
-        let dc = CreateCompatibleDC(None);
-        let old = SelectObject(dc, bitmap.into());
-        // PW_CLIENTONLY and PW_RENDERFULLCONTENT
-        let done = PrintWindow(hwnd, dc, PRINT_WINDOW_FLAGS(3)).as_bool();
-        let _ = GdiFlush();
-        let bytes = std::slice::from_raw_parts(bits.cast::<[u8; 4]>(), wide * high);
-        let look = done.then(|| RgbaImage::from_raw(wide as u32, high as u32, bytes.as_flattened().to_vec())).flatten();
-        SelectObject(dc, old);
-        let _ = DeleteObject(bitmap.into());
-        let _ = DeleteDC(dc);
-        look
-    }
-}
-
 /// A part of a picture, as far as it is there.
 fn cut(all: &RgbaImage, place: Bounds<i32>) -> Option<RgbaImage> {
     let (left, top) = (place.left().max(0) as u32, place.top().max(0) as u32);
@@ -243,7 +193,9 @@ impl Rustgram {
         }
     }
 
-    /// Pictures messages while the window still shows its last frame.
+    /// Pictures messages while the window still shows its last frame. Only
+    /// for the time when it is drawn: Windows asks it to draw itself for this,
+    /// and GPUI, busy at any other time, would lose what waits for that frame.
     fn dust_take(&self, ids: &[i64], window: &Window) {
         if anim::STILL.load(Ordering::Relaxed) {
             return;
@@ -252,7 +204,7 @@ impl Rustgram {
         let (bodies, view) = (shown.bodies.borrow(), self.list.viewport_bounds());
         let places = ids.iter().filter_map(|id| Some((*id, bodies.get(id)?.intersect(&view))));
         let mut places = places.filter(|(_, place)| place.size.height > px(0.)).peekable();
-        let Some(all) = places.peek().and_then(|_| grab(hidden::handle(window)?)) else { return };
+        let Some(all) = places.peek().and_then(|_| grab::grab(hidden::handle(window)?)) else { return };
         let scale = window.scale_factor();
         shown.dusts.borrow_mut().taken = places.filter_map(|(id, place)| Some((id, cut(&all, whole(place, scale))?))).collect();
     }
