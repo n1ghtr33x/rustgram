@@ -174,6 +174,7 @@ impl Rustgram {
             Update::DefaultReactionType(u) => {
                 self.quick = Some(requests::reaction_kind(&u.reaction_type));
             }
+            Update::ActiveEmojiReactions(u) => self.reactions.active = u.emojis,
             Update::AnimatedEmojiMessageClicked(u) => {
                 self.show_tap(u.chat_id, u.message_id, Some(u.sticker.sticker), cx)
             }

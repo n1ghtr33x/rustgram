@@ -226,6 +226,7 @@ impl Rustgram {
             Page::Data => self.data_page(settings, cx),
             Page::Folders => self.folders_page(scale, cx),
             Page::System => self.system_page(settings.autostart, cx),
+            Page::Quick => self.quick_page(scale, cx),
             Page::Language => self.language_page(cx),
             Page::TranslateTo => self.tongues_page(false, cx),
             Page::TranslateSkip => self.tongues_page(true, cx),
@@ -578,9 +579,9 @@ impl Rustgram {
             head("Двойной клик по сообщению").into_any_element(),
             double("double-reply", "Ответить", false),
             double("double-react", "Поставить реакцию", true),
-            row("quick-reaction", "Быстрая реакция", String::new())
+            row("quick-reaction", t("lng_settings_chat_reactions_title"), String::new())
                 .child(quick)
-                .on_click(cx.listener(|this, _, window, cx| this.ask(Dialog::Quick, window, cx)))
+                .on_click(cx.listener(|this, _, window, cx| this.turn_to(Page::Quick, window, cx)))
                 .into_any_element(),
             toggle("adaptive-wide", t("lng_settings_adaptive_wide"), !layout.no_wide)
                 .on_click(cx.listener(|this, _, _, cx| {

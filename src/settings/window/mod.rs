@@ -20,6 +20,7 @@ mod links;
 mod main_page;
 mod notifications;
 mod privacy;
+mod quick;
 mod rows;
 mod rules;
 mod search;
@@ -33,6 +34,7 @@ mod wheel;
 pub use account_page::*;
 pub use devices::{DEVICE_NAME, Glyph};
 use notifications::KINDS;
+pub use quick::Reactions;
 pub use rows::*;
 pub use rules::*;
 pub use timer::after;
@@ -78,6 +80,8 @@ pub enum Page {
     Language,
     TranslateTo,
     TranslateSkip,
+    /// The reaction of a double click
+    Quick,
     /// The key combinations
     Shortcuts,
     /// The search over all the others
@@ -111,6 +115,7 @@ impl Page {
             Self::Data => "Данные и память",
             Self::Folders => "Папки с чатами",
             Self::System => "Система",
+            Self::Quick => t("lng_settings_chat_reactions_title"),
             Self::Language => t("lng_settings_language"),
             Self::TranslateTo => t("own_translate_to"),
             Self::TranslateSkip => t("lng_translate_settings_choose"),
@@ -121,7 +126,7 @@ impl Page {
 
     /// The page that a row with this name leads to
     fn titled(label: &str) -> Option<Self> {
-        const NAMED: [Page; 24] = [
+        const NAMED: [Page; 25] = [
             Page::Account,
             Page::Notifications,
             Page::Apart,
@@ -142,6 +147,7 @@ impl Page {
             Page::Data,
             Page::Folders,
             Page::System,
+            Page::Quick,
             Page::Language,
             Page::TranslateTo,
             Page::TranslateSkip,
@@ -162,6 +168,7 @@ impl Page {
             Self::Apart | Self::Kind(_) => Some(Self::Notifications),
             Self::Downloads => Some(Self::Data),
             Self::TranslateTo | Self::TranslateSkip => Some(Self::Language),
+            Self::Quick => Some(Self::Chats),
             _ => Some(Self::Main),
         }
     }
@@ -387,6 +394,7 @@ impl Rustgram {
             Page::Folders => self.load_offers(cx),
             Page::System => self.load_system(cx),
             Page::Search => self.load_settings_search(window, cx),
+            Page::Quick => self.load_quick(cx),
             Page::TranslateTo | Page::TranslateSkip => {
                 let chosen = match page {
                     Page::TranslateSkip => crate::messages::translate::skipped(&self.layout),

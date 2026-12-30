@@ -146,8 +146,7 @@ pub enum Dialog {
     Talks { chat: i64 },
     Rate(crate::messages::taps::Rating),
     Login(crate::messages::quick::Login),
-    /// The reaction of a double click
-    Quick,
+
     /// The picture of a contact
     Face { user: i64 },
     /// The usernames of the user
@@ -744,7 +743,7 @@ impl Rustgram {
             }
             Dialog::Link { .. } | Dialog::Code { .. } | Dialog::Folder(_) | Dialog::ToFolder { .. } => {}
             Dialog::Pick { .. } | Dialog::SendText(_) | Dialog::Qr(_) | Dialog::Alert(_) | Dialog::Notice(_) | Dialog::Look { .. } | Dialog::Talks { .. } => {}
-            Dialog::Quick | Dialog::QuickAction | Dialog::Face { .. } => {}
+            Dialog::QuickAction | Dialog::Face { .. } => {}
             Dialog::Names | Dialog::OfferBirthday { .. } => {}
             Dialog::Login(login) => self.do_login(login, cx),
             Dialog::Crowd(_) | Dialog::Report(_) | Dialog::Proxies(_) => {}
@@ -1255,7 +1254,7 @@ impl Rustgram {
             Dialog::Idle(idle) => (idle.title(), self.idle_box(*idle, cx), "", "lightButtonFg"),
             Dialog::Talks { chat } => ("Сообщения каналу", self.talks_box(*chat, cx), "", "lightButtonFg"),
             Dialog::Login(login) => ("Вход на сайт", self.login_box(login, scale, cx), "Открыть", "lightButtonFg"),
-            Dialog::Quick => ("Быстрая реакция", self.quick_box(scale, cx), "", "lightButtonFg"),
+
             Dialog::QuickAction => {
                 let title = crate::kit::lang::t("lng_settings_quick_dialog_action_title");
                 (title, self.quick_action_box(scale, cx), "", "lightButtonFg")

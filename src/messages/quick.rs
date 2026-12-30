@@ -3,7 +3,7 @@
 
 use crate::{
     kit::boxes::{Dialog, checkbox},
-    kit::emoji,
+
     telegram::model::ReactionKind,
     messages::rich::Link,
     settings::window::row,
@@ -16,12 +16,13 @@ use tdlib_rs::{
     functions,
 };
 
-const CHOICES: [&str; 16] = [
+/// The reactions there are until Telegram has told of all of them
+pub const CHOICES: [&str; 16] = [
     "❤️", "👍", "👎", "🔥", "🥰", "👏", "😁", "🤔", "🤯", "😱", "🤬", "😢", "🎉", "🤩", "🙏", "👌",
 ];
 
 /// Telegram writes the heart without the sign that makes it colored.
-fn plain(emoji: &str) -> String {
+pub fn plain(emoji: &str) -> String {
     emoji.replace('\u{fe0f}', "")
 }
 
@@ -50,33 +51,6 @@ impl Rustgram {
         self.react(chat, message, kind, cx);
     }
 
-    pub fn quick_box(&self, scale: f32, cx: &mut Context<Self>) -> Div {
-        let now = self.quick_reaction();
-        let cells = CHOICES.iter().filter_map(|symbol| {
-            let kind = ReactionKind::Emoji(plain(symbol));
-            let index = *emoji::isolated(symbol)?.first()?;
-            let on = kind == now;
-            Some(
-                div()
-                    .id(*symbol)
-                    .size(px(34.))
-                    .rounded(px(8.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .when(on, |el| el.bg(c("windowBgActive")))
-                    .when(!on, |el| el.hover(|s| s.bg(c("windowBgOver"))))
-                    .child(emoji::picture(index, 24., scale))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.close_dialog(window, cx);
-                        this.choose_quick(kind.clone(), cx);
-                    })),
-            )
-        });
-        let cells: Vec<_> = cells.collect();
-        div().flex().flex_wrap().children(cells)
-    }
 
     pub fn choose_quick(&mut self, kind: ReactionKind, cx: &mut Context<Self>) {
         self.quick = Some(kind.clone());
@@ -225,7 +199,7 @@ mod tests {
 
     #[test]
     fn every_quick_reaction_has_a_picture() {
-        assert!(CHOICES.iter().all(|symbol| emoji::isolated(symbol).is_some()));
+        assert!(CHOICES.iter().all(|symbol| crate::kit::emoji::isolated(symbol).is_some()));
         assert_eq!(plain("❤️"), "❤");
     }
 }
