@@ -380,6 +380,11 @@ impl Rustgram {
     /// it takes the messages on its way, or gives them back when the first
     /// of them was chosen. Over or under the chat it scrolls it.
     fn chosen_drag(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        // The button went down on the wave of a voice message or on the ring of
+        // a round one, which takes the drag for itself.
+        if self.playing.borrow().as_ref().is_some_and(|player| player.seeking.is_some()) {
+            self.chosen.press = None;
+        }
         let Some((pressed, height, began, began_inside)) = self.chosen.press else { return };
         let from = self.rows.iter().position(|row| matches!(row, Row::Message { message, .. } if message.id == pressed));
         // The button went down on the bar that scrolls the chat, or the
