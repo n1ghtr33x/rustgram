@@ -31,3 +31,5 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_forget_done" = "The information is deleted";
 "own_public_photo_gone" = "The public photo is removed";
 "own_public_photo_set" = "This photo is for those who cannot see your profile photos";
+"own_screen" = "Screen {number} ({size})";
+"own_with_sound" = "sound: {name}";

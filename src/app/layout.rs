@@ -41,6 +41,22 @@ pub struct Layout {
     /// Notifications without a sound, and without the text
     pub no_sound: bool,
     pub no_preview: bool,
+    /// And without who has written
+    pub no_names: bool,
+    /// The button of the taskbar does not flash.
+    pub no_flash: bool,
+    /// Only the account in front notifies.
+    pub one_account: bool,
+    /// «Do not disturb» of Windows holds for notifications here too.
+    pub focus_assist: bool,
+    /// The number of what is unread has chats without notifications as well,
+    /// and messages instead of chats.
+    pub count_muted: bool,
+    pub count_messages: bool,
+    /// How loud notifications are, in percent: all of them, then those of
+    /// private chats, groups and channels. Zero stands for the usual.
+    pub loud: [u32; 4],
+    pub place: crate::app::notify::Place,
     pub themes: Themes,
     /// The family that everything is written in, if not the usual one
     pub font: Option<String>,
@@ -166,6 +182,12 @@ impl Layout {
         if self.themes.dark { !self.no_tile_night } else { self.tile_day }
     }
 
+    /// How loud a kind of chats notifies, in percent
+    pub fn volume(&self, kind: Option<crate::telegram::model::ChatKind>) -> u32 {
+        let own = kind.map(|kind| self.loud[kind as usize + 1]);
+        [own.unwrap_or(0), self.loud[0]].into_iter().find(|n| *n > 0).unwrap_or(100)
+    }
+
     pub fn text_size(&self) -> u32 {
         self.text.unwrap_or(13)
     }
@@ -177,10 +199,11 @@ impl Layout {
         crate::kit::theme::font::set(self.font.as_deref());
         crate::kit::input::CTRL_ENTER.store(self.ctrl_enter, Ordering::Relaxed);
         crate::kit::anim::STILL.store(self.still, Ordering::Relaxed);
+        crate::app::notify::set_place(&self.place);
     }
 
     /// The settings that are only written down when they are on
-    fn flags(&mut self) -> [(&'static str, &mut bool); 19] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 25] {
         [
             ("wallpaper_tile", &mut self.tile_day),
             ("wallpaper_night_tile_off", &mut self.no_tile_night),
@@ -189,6 +212,12 @@ impl Layout {
             ("archive_folded", &mut self.archive_folded),
             ("notification_sound_off", &mut self.no_sound),
             ("notification_text_off", &mut self.no_preview),
+            ("notification_name_off", &mut self.no_names),
+            ("notification_flash_off", &mut self.no_flash),
+            ("notification_one_account", &mut self.one_account),
+            ("notification_focus_assist", &mut self.focus_assist),
+            ("unread_with_muted", &mut self.count_muted),
+            ("unread_messages", &mut self.count_messages),
             ("send_with_ctrl_enter", &mut self.ctrl_enter),
             ("double_click_reacts", &mut self.quick),
             ("animations_off", &mut self.still),
@@ -230,6 +259,11 @@ impl Layout {
                 }
                 ("chats_collapsed", value) => layout.collapsed = value == "true",
                 ("notifications", value) => layout.quiet = value == "off",
+                ("notification_volume", value) => {
+                    let numbers = value.split_whitespace().map(|n| n.parse::<u32>().unwrap_or(0).min(100));
+                    layout.loud.iter_mut().zip(numbers).for_each(|(to, from)| *to = from);
+                }
+                (name, value) if layout.place.read(name, value) => {}
                 ("language", value) => layout.english = value == "en",
                 ("microphone", id) if !id.is_empty() => layout.microphone = Some(id.into()),
                 ("speaker", id) if !id.is_empty() => layout.speaker = Some(id.into()),
@@ -308,6 +342,11 @@ impl Layout {
             })
             .unwrap_or_default();
         let quiet = if self.quiet { "notifications = off\n" } else { "" };
+        let loud = match self.loud {
+            [0, 0, 0, 0] => String::new(),
+            [all, chats, groups, channels] => format!("notification_volume = {all} {chats} {groups} {channels}\n"),
+        };
+        let quiet = quiet.to_string() + &loud + &self.place.text();
         let language = if self.english { "language = en\n" } else { "" };
         let device = |name, id: &Option<String>| {
             id.as_ref().map(|id| format!("{name} = {id}\n")).unwrap_or_default()
@@ -624,6 +663,16 @@ mod tests {
         assert_eq!(Layout::parse(&layout.text()), layout);
         let layout = Layout { english: true, ..Layout::default() };
         assert_eq!(Layout::parse(&layout.text()), layout);
+        let place = crate::app::notify::Place {
+            corner: crate::app::notify::Corner::TopLeft,
+            count: 5,
+            display: Some("e2ab-9".into()),
+        };
+        let layout = Layout { loud: [80, 0, 50, 0], place, ..Layout::default() };
+        assert_eq!(Layout::parse(&layout.text()), layout);
+        use crate::telegram::model::ChatKind;
+        let volumes = [None, Some(ChatKind::Private), Some(ChatKind::Group)].map(|kind| layout.volume(kind));
+        assert_eq!((volumes, Layout::default().volume(None)), ([80, 80, 50], 100));
         let layout = Layout { archive_folded: true, ..Layout::default() };
         assert_eq!(Layout::parse(&layout.text()), layout);
         assert!(Layout::parse("archive_folded = true").archive_folded);

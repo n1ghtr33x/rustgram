@@ -102,6 +102,7 @@ msgInReplyBarColor: #d97757;
 historyReplyCancelFg: #a6a49b;
 historyScrollBarBg: #dedcd133;
 msgServiceBg: #141413cc;
+msgServiceBgSelected: #d9775766;
 msgServiceFg: #faf9f5;
 msgDateImgBg: #141413a6;
 msgDateImgFg: #ffffff;
@@ -277,6 +278,7 @@ historyToDownBgRipple: windowBgRipple;
 // What hangs from the strip of the player
 menuBg: boxBg;
 sliderBgActive: #c6613f;
+sliderBgInactive: #4a4a46;
 boxSearchBg: #30302e;
 // The cover of the first page of the way in
 introCoverTopBg: #a04e33;

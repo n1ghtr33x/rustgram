@@ -45,10 +45,13 @@ enum To {
 
 /// The pages that have rows of their own to be found. The others are lists of
 /// people, chats and files.
-const PAGES: [Page; 15] = [
+const PAGES: [Page; 18] = [
     Page::Main,
     Page::Account,
     Page::Notifications,
+    Page::Kind(0),
+    Page::Kind(1),
+    Page::Kind(2),
     Page::Privacy,
     Page::Messages,
     Page::Timer,
@@ -90,9 +93,20 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("scope-private", "люди private chats notifications"),
     ("scope-groups", "groups notifications"),
     ("scope-channels", "channels notifications"),
-    ("tune-private", "мелодия sound tone private"),
-    ("tune-groups", "мелодия sound tone groups"),
-    ("tune-channels", "мелодия sound tone channels"),
+    ("notify-accounts", "аккаунты accounts all active"),
+    ("notify-flash", "мигание значок flash bounce taskbar blink"),
+    ("notify-name", "отправитель sender name preview"),
+    ("notify-focus", "не беспокоить do not disturb focus assist quiet"),
+    ("event-joined", "contacts joined signup"),
+    ("event-pinned", "pinned messages"),
+    ("unread-muted", "значок badge counter unread muted"),
+    ("unread-messages", "значок badge counter unread messages count"),
+    ("react-sender", "reactions sender name"),
+    ("kind-on", "показывать enable show notifications mute"),
+    ("kind-sound", "беззвучно sound audio mute"),
+    ("kind-tone", "мелодия звук sound tone ringtone"),
+    ("kind-add", "exceptions add exclude"),
+    ("kind-clear", "exceptions clear delete"),
     ("react-messages", "reactions messages likes лайки"),
     ("react-stories", "reactions stories likes лайки"),
     ("notify-apart", "exceptions chats"),
@@ -161,7 +175,13 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("close-to-tray", "крестик выход close tray background"),
 ];
 
+/// The row without the number of the page that follows its name
+fn row_id(id: &str) -> &str {
+    id.split('@').next().unwrap_or(id)
+}
+
 fn keywords(id: &str) -> &'static str {
+    let id = row_id(id);
     KEYWORDS.iter().find(|(name, _)| *name == id).map_or("", |(_, words)| words)
 }
 
@@ -281,6 +301,11 @@ impl Rustgram {
             let rows = told(|| drop(self.settings_body(page, settings, scale, cx)));
             // Only the row above a page leads to it, not every one of that name.
             let below = |label: &str| Page::titled(label).filter(|to| to.up() == Some(page));
+            // Three pages have the same rows.
+            let named = |id: SharedString| match page {
+                Page::Kind(kind) => format!("{id}@{kind}").into(),
+                _ => id,
+            };
             all.extend(rows.into_iter().map(|row| match below(&row.label) {
                 Some(to) => Finding {
                     id: row.id,
@@ -291,7 +316,7 @@ impl Rustgram {
                     to: To::Page(to),
                 },
                 None => Finding {
-                    id: row.id,
+                    id: named(row.id),
                     label: row.label,
                     icon: row.icon,
                     place: match row.head {
@@ -394,7 +419,7 @@ impl Rustgram {
             To::Page(page) => self.turn_to(page, window, cx),
             To::Row(page) => {
                 self.turn_to(page, window, cx);
-                light(entry.id.clone());
+                light(row_id(&entry.id).to_string());
             }
             To::Answer => {
                 self.close_settings(window, cx);
@@ -484,7 +509,7 @@ impl Rustgram {
                     let link = match entry.to {
                         To::Answer => Some(entry.id.to_string()),
                         To::Page(page) => links::address(page, ""),
-                        To::Row(page) => links::address(page, &entry.id),
+                        To::Row(page) => links::address(page, row_id(&entry.id)),
                     };
                     if link.is_some() || recent {
                         let menu = Menu::Found { link, recent: recent.then(|| entry.id.clone()) };
@@ -509,7 +534,8 @@ mod tests {
             entry("settings-privacy", "Конфиденциальность", Page::Main, To::Page(Page::Privacy)),
             entry("settings-notifications", "Уведомления и звуки", Page::Main, To::Page(Page::Notifications)),
             entry("notify-sound", "Звук", Page::Notifications, To::Row(Page::Notifications)),
-            entry("tune-groups", "Звук групп", Page::Notifications, To::Row(Page::Notifications)),
+            entry("kind-sound@0", "Звук", Page::Kind(0), To::Row(Page::Kind(0))),
+            entry("kind-sound@1", "Звук", Page::Kind(1), To::Row(Page::Kind(1))),
             entry("privacy-code", "Код-пароль", Page::Privacy, To::Page(Page::Code)),
             entry("proxies", "Прокси", Page::Data, To::Row(Page::Data)),
         ]
@@ -524,8 +550,8 @@ mod tests {
         // The words are taken from their beginning only.
         assert!(ids("рокси").is_empty() && ids("  -").is_empty());
         // Both words, then the name before the keywords
-        assert_eq!(ids("звук групп")[0], "tune-groups");
-        assert_eq!(ids("sound groups")[0], "tune-groups");
+        assert_eq!(ids("звук групп")[0], "kind-sound@1");
+        assert_eq!(ids("audio"), ["kind-sound@0", "kind-sound@1"]);
         assert_eq!(ids("passcode"), ["settings-privacy", "privacy-code"]);
         assert_eq!(ids("код"), ["privacy-code"]);
         // «Ё» is written as it is spoken, or not.

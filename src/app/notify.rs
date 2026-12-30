@@ -14,7 +14,7 @@ use crate::{
 };
 use gpui::{
     AnyElement, AnyWindowHandle, App, Bounds, Context, Entity, Focusable, FontWeight,
-    KeyDownEvent, Render, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds,
+    KeyDownEvent, PlatformDisplay, Render, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds,
     WindowKind, WindowOptions, div, point, prelude::*, px, size,
 };
 use std::{
@@ -32,7 +32,7 @@ use tdlib_rs::{
 use windows::{
     Win32::{
         Foundation::{HWND, POINT, RECT},
-        Graphics::Gdi::ClientToScreen,
+        Graphics::Gdi::{ClientToScreen, GetMonitorInfoW, HMONITOR, MONITORINFO},
         Media::Multimedia::mciSendStringW,
         System::SystemInformation::GetTickCount,
         UI::{
@@ -43,7 +43,8 @@ use windows::{
                 SHQueryUserNotificationState,
             },
             WindowsAndMessaging::{
-                GetClientRect, GetWindowRect, HWND_TOPMOST, SWP_NOACTIVATE, SetWindowPos,
+                FLASHW_TRAY, FLASHWINFO, FlashWindowEx, GetClientRect, GetForegroundWindow, GetWindowRect,
+                HWND_TOPMOST, SWP_NOACTIVATE, SetWindowPos,
             },
         },
     },
@@ -63,13 +64,123 @@ const SLOW: u64 = 4000;
 const FAST: u64 = 150;
 /// notifyActionsDuration
 const ACTIONS: u64 = 200;
-/// How many are shown at once
-const COUNT: usize = 3;
+/// How many can be shown at once: kMaxNotificationsCount
+pub const MOST: usize = 5;
 const QUEUE: usize = 50;
 /// The account and the number that Telegram gave there
 pub type Key = (u32, i32);
 /// The window that hides all of them; accounts are counted from one.
 pub const ALL: Key = (0, 0);
+
+/// Where on the screen they come up: ScreenCorner
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Corner {
+    TopLeft,
+    TopRight,
+    #[default]
+    BottomRight,
+    BottomLeft,
+}
+
+impl Corner {
+    pub const ALL: [(Self, &str); 4] = [
+        (Self::TopLeft, "top-left"),
+        (Self::TopRight, "top-right"),
+        (Self::BottomRight, "bottom-right"),
+        (Self::BottomLeft, "bottom-left"),
+    ];
+
+    pub fn is_left(self) -> bool {
+        matches!(self, Self::TopLeft | Self::BottomLeft)
+    }
+
+    pub fn is_top(self) -> bool {
+        matches!(self, Self::TopLeft | Self::TopRight)
+    }
+}
+
+/// Where notifications come up, and how many at once
+#[derive(Clone, Debug, PartialEq)]
+pub struct Place {
+    pub corner: Corner,
+    pub count: usize,
+    /// What Windows calls the screen, if it is not the main one
+    pub display: Option<String>,
+}
+
+impl Default for Place {
+    fn default() -> Self {
+        Self { corner: Corner::default(), count: 3, display: None }
+    }
+}
+
+impl Place {
+    /// Reads a line of the settings, if it is about this.
+    pub fn read(&mut self, name: &str, value: &str) -> bool {
+        match name {
+            "notification_corner" => {
+                let found = Corner::ALL.into_iter().find(|(_, name)| *name == value);
+                self.corner = found.map_or(self.corner, |(corner, _)| corner);
+            }
+            "notification_count" => self.count = value.parse().unwrap_or(self.count).clamp(1, MOST),
+            "notification_display" => self.display = Some(value.to_string()).filter(|id| !id.is_empty()),
+            _ => return false,
+        }
+        true
+    }
+
+    /// The lines that differ from the usual
+    pub fn text(&self) -> String {
+        let usual = Self::default();
+        let mut text = String::new();
+        if self.corner != usual.corner {
+            let (_, name) = Corner::ALL[self.corner as usize];
+            text += &format!("notification_corner = {name}\n");
+        }
+        if self.count != usual.count {
+            text += &format!("notification_count = {}\n", self.count);
+        }
+        if let Some(display) = &self.display {
+            text += &format!("notification_display = {display}\n");
+        }
+        text
+    }
+}
+
+thread_local! {
+    static PLACE: RefCell<Place> = RefCell::default();
+}
+
+/// The windows of all accounts come up where the user has chosen.
+pub fn set_place(place: &Place) {
+    PLACE.with_borrow_mut(|now| now.clone_from(place));
+}
+
+fn corner() -> Corner {
+    PLACE.with_borrow(|place| place.corner)
+}
+
+/// The screens: what Windows calls them, and how many pixels they have
+pub fn screens(cx: &App) -> Vec<(String, (i32, i32))> {
+    let screen = |display: std::rc::Rc<dyn PlatformDisplay>| {
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        // SAFETY: the structure knows its size, and a stale handle is an error.
+        let known = unsafe { GetMonitorInfoW(HMONITOR(u64::from(display.id()) as _), &mut info) };
+        let area = info.rcMonitor;
+        let size = (area.right - area.left, area.bottom - area.top);
+        Some((display.uuid().ok()?.to_string(), known.as_bool().then_some(size)?))
+    };
+    cx.displays().into_iter().filter_map(screen).collect()
+}
+
+/// The screen for notifications: the main one if the chosen one is not there
+fn screen(cx: &App) -> Option<Rc<dyn PlatformDisplay>> {
+    let wanted = PLACE.with_borrow(|place| place.display.clone());
+    let same = |display: &Rc<dyn PlatformDisplay>| {
+        wanted.as_ref().is_some_and(|wanted| display.uuid().is_ok_and(|id| id.to_string() == *wanted))
+    };
+    cx.displays().into_iter().find(same).or_else(|| cx.primary_display())
+}
 
 #[derive(Clone)]
 struct Note {
@@ -85,6 +196,25 @@ struct Note {
     text: String,
     custom: Vec<Mark>,
     photo: Option<PathBuf>,
+    /// It is not said who has written, so nobody can be answered either.
+    nameless: bool,
+}
+
+impl Note {
+    /// Says only that there is something: hideNameAndPhoto
+    fn covered(self) -> Self {
+        Self {
+            kind: ChatKind::Private,
+            title: "Rustgram".into(),
+            account: None,
+            author: None,
+            text: "Новое сообщение".into(),
+            custom: Vec::new(),
+            photo: None,
+            nameless: true,
+            ..self
+        }
+    }
 }
 
 /// What one of the windows shows.
@@ -153,6 +283,8 @@ pub struct Toaster {
     /// Older messages came while the program was closed
     launched: i64,
     pub all: Toasts,
+    /// The window whose button on the taskbar flashes
+    window: Option<isize>,
 }
 
 /// Where the windows go, the newest in the corner: tops for the given heights.
@@ -194,14 +326,27 @@ fn still() -> bool {
     anim::STILL.load(Ordering::Relaxed)
 }
 
-/// The part of the screen without the taskbar.
+/// Where the windows begin from the left, and the edge that they come from.
+/// At the top everything is counted from there downwards, see `top`.
 fn area(cx: &App) -> Option<(f32, f32)> {
-    if hidden::on() {
-        // Windows knows no places beyond -32768, whatever the scale.
-        return Some((-20000., -20000.));
-    }
-    let area = cx.primary_display()?.visible_bounds();
-    Some((area.right().as_f32(), area.bottom().as_f32()))
+    let corner = corner();
+    // Windows knows no places beyond -32768, whatever the scale.
+    let (left, top, right, bottom) = match hidden::on() {
+        true => (-20000., -20000., -20000., -20000.),
+        false => {
+            let area = screen(cx)?.visible_bounds();
+            let [left, top] = [area.left(), area.top()].map(|n| n.as_f32());
+            (left, top, area.right().as_f32(), area.bottom().as_f32())
+        }
+    };
+    let x = if corner.is_left() { left + DELTA_X } else { right - DELTA_X - WIDTH };
+    Some((x, if corner.is_top() { -top } else { bottom }))
+}
+
+/// The upper edge of a window `height` high that has its foot there. In the
+/// upper corners the screen is turned upside down for all the counting.
+fn top(corner: Corner, foot: f32, height: f32) -> f32 {
+    if corner.is_top() { -foot } else { foot - height }
 }
 
 fn put(handle: isize, x: f32, y: f32, height: f32) {
@@ -237,6 +382,30 @@ fn put(handle: isize, x: f32, y: f32, height: f32) {
     }
 }
 
+/// Whether «Do not disturb» of Windows is on. Windows keeps this for itself: 0
+/// is off, 1 lets a few programs through and 2 only alarms. The reference
+/// asks IQuietHoursSettings, which is not documented either.
+fn focus_assist() -> bool {
+    #[link(name = "ntdll", kind = "raw-dylib")]
+    unsafe extern "system" {
+        fn NtQueryWnfStateData(
+            name: *const u64,
+            kind: *const std::ffi::c_void,
+            scope: *const std::ffi::c_void,
+            stamp: *mut u32,
+            data: *mut u32,
+            size: *mut u32,
+        ) -> i32;
+    }
+    /// WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED
+    const PROFILE: u64 = 0x0D83_063E_A3BF_1C75;
+    let (mut stamp, mut profile, mut size) = (0, 0, size_of::<u32>() as u32);
+    let none = std::ptr::null();
+    // SAFETY: the buffer is as large as it is said to be.
+    let status = unsafe { NtQueryWnfStateData(&PROFILE, none, none, &mut stamp, &mut profile, &mut size) };
+    status >= 0 && size == 4 && profile != 0
+}
+
 /// Games, films and presentations are not disturbed.
 fn busy() -> bool {
     // SAFETY: no arguments.
@@ -259,23 +428,29 @@ fn mci(command: &str) -> bool {
     unsafe { mciSendStringW(&HSTRING::from(command), None, None) == 0 }
 }
 
-/// Plays a sound of the user, or the one of Telegram when there is none or it fails.
-pub fn play(path: Option<std::path::PathBuf>) {
+/// Plays a sound of the user, or the one of Telegram when there is none or it
+/// fails, so many percent loud.
+pub fn play(path: Option<std::path::PathBuf>, volume: u32) {
     let own = path.filter(|path| {
         mci(&format!("open \"{}\" type mpegvideo alias rustgram", path.display()))
     });
     let done = own.is_some_and(|_| {
+        loud(volume);
         let done = mci("play rustgram wait");
         mci("close rustgram");
         done
     });
     if !done {
-        sound(true);
+        sound(Some(volume));
     }
 }
 
+fn loud(volume: u32) {
+    mci(&format!("setaudio rustgram volume to {}", volume.min(100) * 10));
+}
+
 /// Opens the sound of Telegram, and plays it to the end if asked to.
-fn sound(play: bool) -> bool {
+fn sound(play: Option<u32>) -> bool {
     let path = std::env::temp_dir().join("rustgram-incoming.mp3");
     let bytes = include_bytes!("../../assets/sounds/msg_incoming.mp3");
     if std::fs::metadata(&path).is_ok_and(|file| file.len() == bytes.len() as u64)
@@ -283,7 +458,10 @@ fn sound(play: bool) -> bool {
     {
         // Threads do not share the names of open sounds.
         if mci(&format!("open \"{}\" type mpegvideo alias rustgram", path.display())) {
-            let done = !play || mci("play rustgram wait");
+            let done = play.is_none_or(|volume| {
+                loud(volume);
+                mci("play rustgram wait")
+            });
             return mci("close rustgram") && done;
         }
     }
@@ -306,7 +484,7 @@ impl Toasts {
         loop {
             let next = {
                 let mut stack = self.0.borrow_mut();
-                if stack.shown.len() < COUNT { stack.queue.pop_front() } else { None }
+                if stack.shown.len() < PLACE.with_borrow(|place| place.count) { stack.queue.pop_front() } else { None }
             };
             let Some((id, note, main)) = next else { break };
             let shown = self.open(id, Some(note), main, cx);
@@ -342,11 +520,11 @@ impl Toasts {
             }
             Popup { id, all, note, main, hovered: false, opacity: 0., reply: None, gone: false }
         });
-        let (right, bottom) = area(cx).unwrap_or((WIDTH, HEIGHT));
+        let (left, bottom) = area(cx).unwrap_or((0., HEIGHT));
         // A new one comes from the edge of the screen, the button from the oldest.
         let oldest = self.0.borrow().shown.first().map(|shown| shown.at);
         let foot = oldest.filter(|_| id == ALL).unwrap_or(bottom);
-        let origin = point(px(right - DELTA_X - WIDTH), px(foot - height));
+        let origin = point(px(left), px(top(corner(), foot, height)));
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                 origin,
@@ -359,7 +537,7 @@ impl Toasts {
             is_movable: false,
             is_resizable: false,
             is_minimizable: false,
-            display_id: cx.primary_display().map(|display| display.id()),
+            display_id: screen(cx).map(|display| display.id()),
             window_background: WindowBackgroundAppearance::Transparent,
             ..Default::default()
         };
@@ -466,15 +644,16 @@ impl Toasts {
 
     /// The windows that have moved since they were asked last.
     fn places(&self, cx: &App) -> Vec<(isize, f32, f32, f32)> {
-        let Some((right, _)) = area(cx) else { return Vec::new() };
+        let Some((left, _)) = area(cx) else { return Vec::new() };
+        let corner = corner();
         let stack = &mut *self.0.borrow_mut();
         let all = stack.hide_all.iter_mut().chain(&mut stack.shown);
         all.filter_map(|shown| {
             let handle = shown.handle?;
             let height = shown.view.read(cx).height();
-            let place = (shown.at.round() - height, height);
+            let place = (top(corner, shown.at.round(), height), height);
             (shown.placed.replace(place) != Some(place))
-                .then_some((handle, right - DELTA_X - WIDTH, place.0, place.1))
+                .then_some((handle, left, place.0, place.1))
         })
         .collect()
     }
@@ -636,7 +815,27 @@ impl Toaster {
             this.set_active(this.shown && window.is_window_active(), cx);
         })
         .detach();
-        Self { launched: model::now(), all: Toasts::default() }
+        Self { launched: model::now(), all: Toasts::default(), window: hidden::handle(window) }
+    }
+
+    /// Lets the button of the taskbar flash while another window is in front,
+    /// as often as Qt does it. Checks have no button there.
+    fn flash(&self) {
+        let Some(handle) = self.window.filter(|_| !hidden::on()) else { return };
+        let hwnd = HWND(handle as *mut _);
+        let info = FLASHWINFO {
+            cbSize: size_of::<FLASHWINFO>() as u32,
+            hwnd,
+            dwFlags: FLASHW_TRAY,
+            uCount: 10,
+            dwTimeout: 0,
+        };
+        // SAFETY: the structure knows its size, and a stale handle does nothing.
+        unsafe {
+            if GetForegroundWindow() != hwnd {
+                let _ = FlashWindowEx(&info);
+            }
+        }
     }
 }
 
@@ -660,7 +859,12 @@ impl Rustgram {
         let chat = update.chat_id;
         // Read here or on another device, or deleted
         self.toaster.all.gone(self.number, chat, &update.removed_notification_ids, cx);
-        if self.layout.quiet || busy() {
+        let layout = &self.layout;
+        if layout.quiet
+            || layout.one_account && !self.shown
+            || busy()
+            || layout.focus_assist && focus_assist()
+        {
             return;
         }
         let mut loud = false;
@@ -701,28 +905,44 @@ impl Rustgram {
                 },
                 custom: if show { message.marks() } else { Vec::new() },
                 photo: found.and_then(|chat| chat.photo.clone()),
+                nameless: false,
             };
             loud |= !added.is_silent && update.notification_sound_id != 0;
-            // Behind the passcode not even the name of the chat is told.
-            let note = match crate::app::lock::on() {
-                true => Note {
-                    kind: ChatKind::Private,
-                    title: "Rustgram".into(),
-                    account: None,
-                    author: None,
-                    text: "Новое сообщение".into(),
-                    custom: Vec::new(),
-                    photo: None,
-                    ..note
-                },
-                false => note,
-            };
+            let note = self.cover_note(note);
             self.want_marks(&note.custom, cx);
             self.toast(added.id, note, cx);
         }
-        if loud && !self.layout.no_sound {
-            self.play_tune(update.notification_sound_id, cx);
+        if loud && !self.layout.no_flash {
+            self.toaster.flash();
         }
+        if loud && !self.layout.no_sound {
+            let volume = self.layout.volume(self.chat(chat).map(|chat| chat.kind));
+            self.play_tune(update.notification_sound_id, volume, cx);
+        }
+    }
+
+    /// The windows go where the user wants them now, and one more shows how
+    /// they look there.
+    pub fn show_sample_toast(&mut self, cx: &mut Context<Self>) {
+        const SAMPLE: i32 = -1;
+        let all = self.toaster.all.clone();
+        all.close((self.number, SAMPLE), cx);
+        all.arrange(true, cx);
+        let note = Note {
+            chat: self.me,
+            topic: 0,
+            message: 0,
+            kind: ChatKind::Private,
+            title: String::new(),
+            account: None,
+            author: None,
+            text: String::new(),
+            custom: Vec::new(),
+            photo: None,
+            nameless: true,
+        };
+        let text = crate::kit::lang::t("lng_notification_sample").into();
+        self.toast(SAMPLE, Note { text, ..note.covered() }, cx);
     }
 
     /// With several accounts it is said which one a message came to.
@@ -748,13 +968,19 @@ impl Rustgram {
                     text: message.covered(),
                     custom: message.marks(),
                     photo: chat.photo.clone(),
+                    nameless: false,
                 })
             })
             .take(5)
             .collect();
         for (id, note) in notes.into_iter().enumerate() {
-            self.toast(id as i32 + 1, note, cx);
+            self.toast(id as i32 + 1, self.cover_note(note), cx);
         }
+    }
+
+    /// Behind the passcode not even the name of the chat is told.
+    fn cover_note(&self, note: Note) -> Note {
+        if self.layout.no_names || crate::app::lock::on() { note.covered() } else { note }
     }
 
     fn toast(&mut self, id: i32, note: Note, cx: &mut Context<Self>) {
@@ -893,8 +1119,10 @@ impl Popup {
             ChatKind::Channel => Some("dialogs_dialogs_channel"),
         };
         let view = cx.entity();
-        let may_reply =
-            note.kind != ChatKind::Channel && self.reply.is_none() && !crate::app::lock::on();
+        let may_reply = note.kind != ChatKind::Channel
+            && self.reply.is_none()
+            && !note.nameless
+            && !crate::app::lock::on();
         div()
             .id("note")
             .relative()
@@ -1091,6 +1319,11 @@ mod tests {
         assert_eq!(stack(1000., &[80.]), [913.]);
         assert_eq!(stack(1000., &[36., 80., 117.]), [746., 789., 876.]);
         assert!(stack(1000., &[]).is_empty());
+        // At the top of a screen that begins at 30 they go down from there.
+        let feet = stack(-30., &[36., 80.]).into_iter().zip([36., 80.]).map(|(top, height)| top + height);
+        let tops: Vec<f32> = feet.map(|foot| top(Corner::TopLeft, foot, 80.)).collect();
+        assert_eq!(tops, [30. + DELTA_Y + 80. + DELTA_Y, 30. + DELTA_Y]);
+        assert_eq!(top(Corner::BottomLeft, 1000., 80.), 920.);
     }
 
     #[test]
@@ -1130,6 +1363,6 @@ mod tests {
     #[test]
     #[ignore = "needs a sound card"]
     fn windows_knows_the_sound() {
-        assert!(sound(false));
+        assert!(sound(None));
     }
 }

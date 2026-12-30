@@ -9,9 +9,10 @@ use crate::{
     kit::input::{InputEvent, TextInput},
     telegram::model::{self, ChatKind},
     media::record::FilmWriter,
-    kit::lang::{t, tf},
+    kit::lang::{t, tf, tn},
     settings::window::{
-        Access, Exceptions, PERIODS, Private, Settings, Wheel, Who, after, danger, gap, head, note, period, row, wheels,
+        Access, Exceptions, PERIODS, Page, Private, Settings, Wheel, Who, after, danger, gap, head, note, period, row,
+        row_link, wheels,
     },
     kit::theme::c,
     ui::{Rustgram, avatar},
@@ -96,6 +97,10 @@ pub enum Step {
     Timer { seconds: i32 },
     /// After how long they do
     Period { wheel: Wheel },
+    /// A kind of chats is turned on or off, though some do not follow it.
+    Scope { kind: ChatKind, count: i64 },
+    /// All chats of a kind notify as usual again.
+    ClearAlerts { kind: ChatKind },
     /// What bots were told for a purchase is deleted. `sure` once it was
     /// asked about for the second time.
     Forget { shipping: bool, payment: bool, sure: bool },
@@ -131,6 +136,8 @@ pub enum Purpose {
     Friends,
     /// Their messages delete themselves as in new chats.
     Timer,
+    /// They do not notify as others of their kind do.
+    Alerts(ChatKind),
 }
 
 /// The box where people and groups are chosen
@@ -507,7 +514,9 @@ async fn send(step: Step, texts: Vec<String>, me: i64, client: i32) -> Result<Ou
         }
         // It is sent by the window itself.
         Step::Place { .. } | Step::Code { .. } | Step::DropCode => Outcome::Done(""),
-        Step::Timer { .. } | Step::Period { .. } => Outcome::Done(""),
+        Step::Timer { .. } | Step::Period { .. } | Step::Scope { .. } | Step::ClearAlerts { .. } => {
+            Outcome::Done("")
+        }
     })
 }
 
@@ -554,6 +563,8 @@ fn pretend(
         | Step::Code { .. }
         | Step::Timer { .. }
         | Step::Period { .. }
+        | Step::Scope { .. }
+        | Step::ClearAlerts { .. }
         | Step::DropCode => {
             Outcome::Done("Новый пароль сохранён")
         }
@@ -611,6 +622,11 @@ pub fn form_words(form: &Form) -> (&'static str, &'static str, &'static str) {
         Step::DropPublic => (t("lng_edit_privacy_profile_photo_public_remove"), "Удалить", "attentionButtonFg"),
         Step::Timer { .. } => (t("lng_settings_ttl_title"), t("lng_sure_enable"), "lightButtonFg"),
         Step::Period { .. } => (t("lng_manage_messages_ttl_title"), t("lng_settings_save"), "lightButtonFg"),
+        Step::Scope { .. } => (t("lng_notification_exceptions_title"), t("lng_box_ok"), "lightButtonFg"),
+        Step::ClearAlerts { .. } => {
+            let button = t("lng_notification_exceptions_clear_button");
+            (t("lng_notification_exceptions_clear"), button, "attentionButtonFg")
+        }
         Step::Forget { .. } => {
             (t("lng_clear_payment_info_title"), t("lng_clear_payment_info_clear"), "attentionButtonFg")
         }
@@ -702,6 +718,7 @@ impl Rustgram {
         match &step {
             Step::Picture { .. } | Step::DropPicture | Step::DropPublic => {}
             Step::Timer { .. } | Step::Period { .. } | Step::Forget { .. } => {}
+            Step::Scope { .. } | Step::ClearAlerts { .. } => {}
             Step::Phone => field("Новый номер, например +7...", false),
             Step::PhoneCode { .. } | Step::EmailCode { .. } | Step::Recover { .. } => {
                 field("Код", false)
@@ -832,6 +849,14 @@ impl Rustgram {
             Step::Period { wheel } => {
                 self.close_dialog(window, cx);
                 return self.ask_timer(PERIODS[wheel.index()], window, cx);
+            }
+            Step::Scope { kind, .. } => {
+                self.close_dialog(window, cx);
+                return self.toggle_scope(*kind, cx);
+            }
+            Step::ClearAlerts { kind } => {
+                self.close_dialog(window, cx);
+                return self.clear_alerts(*kind, cx);
             }
             _ => {}
         }
@@ -1075,6 +1100,15 @@ impl Rustgram {
             Step::DropCode | Step::Period { .. } => String::new(),
             Step::DropPublic => t("lng_edit_privacy_profile_photo_public_about").into(),
             Step::Timer { seconds } => tf("lng_settings_ttl_after_sure", &[("after_duration", &after(*seconds))]),
+            Step::Scope { kind, count } => {
+                let key = match kind {
+                    ChatKind::Private => "lng_notification_about_private_chats",
+                    ChatKind::Group => "lng_notification_about_groups",
+                    ChatKind::Channel => "lng_notification_about_channels",
+                };
+                tn(key, *count, &[]).replace("**", "")
+            }
+            Step::ClearAlerts { .. } => t("lng_notification_exceptions_clear_sure").into(),
             Step::Forget { sure: false, .. } => t("lng_clear_payment_info_sure").into(),
             Step::Forget { .. } => t("lng_clear_payment_info_confirm").into(),
             Step::Press { chat, .. } => format!(
@@ -1101,6 +1135,16 @@ impl Rustgram {
         let period = match &form.step {
             Step::Period { wheel } => {
                 Some(wheels(vec![self.wheel(0, 1., wheel, |i| period(PERIODS[i]), cx)]))
+            }
+            _ => None,
+        };
+        let view = match form.step {
+            Step::Scope { kind, .. } => {
+                let open = cx.listener(move |this, _, window, cx| {
+                    this.close_dialog(window, cx);
+                    this.turn_to(Page::Kind(kind as u8), window, cx)
+                });
+                Some(row_link(t("lng_notification_exceptions_view"), open).mt(px(16.)))
             }
             _ => None,
         };
@@ -1137,6 +1181,7 @@ impl Rustgram {
             .children(picture)
             .when(!words.is_empty(), |el| el.child(quiet(words)))
             .children(period)
+            .children(view)
             .children(forget)
             .children(form.fields.iter().map(|field| {
                 div()
@@ -1522,6 +1567,7 @@ impl Rustgram {
         match purpose {
             Purpose::Friends => self.save_friends(chosen.people, cx),
             Purpose::Timer => self.time_chats([chosen.people, chosen.groups].concat(), cx),
+            Purpose::Alerts(kind) => self.add_alerts(kind, [chosen.people, chosen.groups].concat(), cx),
             Purpose::Rule(private, allow) => {
                 let rules = self.settings.as_ref().and_then(|settings| settings.rules.get(&private));
                 if let Some(access) = rules {
@@ -1540,12 +1586,11 @@ impl Rustgram {
         let mut chats: Vec<&model::Chat> = self
             .chats
             .iter()
-            .filter(|chat| match chat.kind {
-                ChatKind::Private => {
-                    chat.peer != self.me && self.people.get(&chat.peer).is_none_or(|p| !p.bot)
-                }
-                ChatKind::Group => true,
-                ChatKind::Channel => false,
+            .filter(|chat| match (except.purpose, chat.kind) {
+                (Purpose::Alerts(kind), other) => kind == other,
+                (_, ChatKind::Private) => self.people.get(&chat.peer).is_none_or(|p| !p.bot),
+                (_, ChatKind::Group) => true,
+                (_, ChatKind::Channel) => false,
             })
             .collect();
         let place = |chat: &model::Chat| {
@@ -1554,13 +1599,13 @@ impl Rustgram {
         chats.retain(|chat| place(chat).is_some());
         chats.sort_by_key(|chat| std::cmp::Reverse(place(chat)));
         ids.extend(chats.iter().map(|chat| match chat.kind {
-            ChatKind::Group => (chat.id, true),
-            _ => (chat.peer, false),
+            ChatKind::Private => (chat.peer, false),
+            _ => (chat.id, true),
         }));
         let mut contacts: Vec<_> = self.people.iter().filter(|(_, person)| person.contact).collect();
         contacts.sort_by(|a, b| a.1.name.cmp(&b.1.name));
-        // A timer needs a chat that is there.
-        if except.purpose != Purpose::Timer {
+        // The others are about chats that are there.
+        if matches!(except.purpose, Purpose::Rule(..) | Purpose::Friends) {
             ids.extend(contacts.iter().map(|(id, _)| (**id, false)));
         }
         let mut seen = std::collections::HashSet::new();
@@ -1592,6 +1637,10 @@ impl Rustgram {
                             Some(tf("lng_settings_ttl_select_chats_status", &[("after_duration", &after(time))]))
                         }
                     },
+                    Purpose::Alerts(_) => {
+                        let muted = self.chat(id).is_some_and(|chat| chat.muted);
+                        Some(t(if muted { "lng_notification_exceptions_muted" } else { "lng_notification_exceptions_unmuted" }).into())
+                    }
                     _ => group.then(|| "все участники".into()),
                 };
                 div()
@@ -1823,7 +1872,8 @@ impl Except {
     pub fn title(&self) -> &'static str {
         match self.purpose {
             Purpose::Friends => "Близкие друзья",
-            Purpose::Timer => t("lng_settings_ttl_select_chats_title"),
+            Purpose::Timer => t("lng_settings_ttl_title"),
+            Purpose::Alerts(_) => t("lng_notification_exceptions_add"),
             Purpose::Rule(Private::Unpaid, _) => Private::Unpaid.label(),
             Purpose::Rule(_, true) => t("lng_edit_privacy_calls_always_title"),
             Purpose::Rule(_, false) => t("lng_edit_privacy_calls_never_title"),

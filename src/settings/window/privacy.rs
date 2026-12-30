@@ -798,7 +798,6 @@ impl Rustgram {
     /// What a message looks like when others pass it on, and what a click on
     /// the name does: ForwardsPrivacyController::setupAboveWidget
     fn forward_sample(&self, who: Who, scale: f32) -> Div {
-        let paper = backdrop::common(&self.layout);
         let hint = t(match who {
             Who::All => "lng_edit_privacy_forwards_sample_everyone",
             Who::Contacts => "lng_edit_privacy_forwards_sample_contacts",
@@ -829,25 +828,30 @@ impl Rustgram {
             .text_color(c("importantTooltipFg"))
             .text_size(px(12.))
             .child(hint);
+        self.over_paper("forward-sample", 130.).child(
+            div()
+                .relative()
+                .size_full()
+                .pl(px(24.))
+                .flex()
+                .flex_col()
+                .items_start()
+                .justify_center()
+                .gap(px(8.))
+                .child(tip)
+                .child(bubble),
+        )
+    }
+
+    /// The common background of the chats, for something to be shown on it
+    pub fn over_paper(&self, id: &'static str, height: f32) -> Div {
+        let paper = backdrop::common(&self.layout);
         div()
             .relative()
             .flex_none()
-            .h(px(130.))
+            .h(px(height))
             .overflow_hidden()
-            .child(backdrop::layer("forward-sample", 0, paper.as_ref(), 0, false, Lines::Tall(480)))
-            .child(
-                div()
-                    .relative()
-                    .size_full()
-                    .pl(px(24.))
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .justify_center()
-                    .gap(px(8.))
-                    .child(tip)
-                    .child(bubble),
-            )
+            .child(backdrop::layer(id, 0, paper.as_ref(), 0, false, Lines::Tall(480)))
     }
 
     pub fn blocked_page(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {

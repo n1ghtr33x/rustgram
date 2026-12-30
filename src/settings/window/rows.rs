@@ -205,6 +205,102 @@ pub fn toggle(id: &'static str, label: &'static str, on: bool) -> Stateful<Div> 
     plain_row(id).child(div().min_w_0().child(label)).child(switch(format!("{id}-switch"), on))
 }
 
+/// A row that leads to a page and has a switch of its own: SetupSplitToggle
+pub fn split_row(
+    id: &'static str,
+    label: &'static str,
+    about: String,
+    on: bool,
+    turn: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    tell(&id.into(), &label.into());
+    let turned = div().id("turn").absolute().right_0().top_0().bottom_0().w(px(80.)).flex().items_center();
+    plain_row(id)
+        .min_h(px(56.))
+        .pr(px(86.))
+        .child(div().min_w_0().child(label).child(
+            div().truncate().text_color(c("windowSubTextFg")).text_size(px(12.)).child(about),
+        ))
+        .child(
+            turned
+                .child(div().w(px(1.)).h(px(24.)).mr(px(18.)).bg(c("windowBgRipple")))
+                .child(switch(format!("{id}-switch"), on))
+                .on_click(move |event, window, cx| {
+                    cx.stop_propagation();
+                    turn(event, window, cx)
+                }),
+        )
+}
+
+/// Someone in a list, with a line of words below the name
+pub fn person_row(
+    id: impl Into<SharedString>,
+    face: impl IntoElement,
+    name: &str,
+    about: impl Into<SharedString>,
+) -> Stateful<Div> {
+    let about = about.into();
+    plain_row(id).min_h(px(56.)).py(px(4.)).justify_start().child(face).child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(crate::kit::emoji::text(name)))
+            .when(!about.is_empty(), |el| {
+                el.child(div().truncate().text_color(c("windowSubTextFg")).child(about))
+            }),
+    )
+}
+
+/// Words at the end of a row that are pressed apart from it
+pub fn row_link(
+    label: &'static str,
+    press: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id("link")
+        .flex_none()
+        .cursor_pointer()
+        .text_color(c("windowActiveTextFg"))
+        .hover(|s| s.underline())
+        .child(label)
+        .on_click(move |event, window, cx| {
+            cx.stop_propagation();
+            press(event, window, cx)
+        })
+}
+
+/// A checkbox over a wallpaper: MakeChatServiceCheckbox
+pub fn pill(id: &'static str, label: &'static str, on: bool, scale: f32) -> Stateful<Div> {
+    tell(&id.into(), &label.into());
+    let fg = c("msgServiceFg");
+    let mark = div()
+        .size(px(18.))
+        .rounded_full()
+        .border_2()
+        .border_color(fg)
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(on, |el| el.child(icon("default_checkbox_check", fg, scale)));
+    let pill = div()
+        .id(id)
+        .relative()
+        .overflow_hidden()
+        .h(px(32.))
+        .px(px(12.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .rounded(px(16.))
+        .bg(c("msgServiceBg"))
+        .text_color(fg)
+        .cursor_pointer();
+    crate::ui::key_stop(pill, "msgServiceBgSelected")
+        .child(mark)
+        .child(label)
+        .child(watch(&id.into()).absolute().inset_0())
+}
+
 pub fn toggle_named(id: String, label: String, on: bool) -> Stateful<Div> {
     let switch = switch(format!("{id}-switch"), on);
     plain_row(id).child(div().min_w_0().truncate().child(crate::kit::emoji::text(&label))).child(switch)

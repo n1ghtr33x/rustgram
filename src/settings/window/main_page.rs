@@ -202,7 +202,8 @@ impl Rustgram {
         match page {
             Page::Main => self.main_page(scale, cx),
             Page::Account => self.account_page(settings, cx),
-            Page::Notifications => self.notifications_page(settings, cx),
+            Page::Notifications => self.notifications_page(settings, scale, cx),
+            Page::Kind(kind) => self.kind_page(settings, KINDS[kind as usize], cx),
             Page::Apart => self.apart_page(settings, cx),
             Page::Downloads => self.downloads_page(settings, scale, cx),
             Page::Privacy => self.privacy_page(settings, cx),

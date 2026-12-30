@@ -3,7 +3,7 @@
 use crate::{
     kit::input::TextInput,
     kit::lang::t,
-    telegram::model::plural,
+    telegram::model::{ChatKind, plural},
     ui::Rustgram,
 };
 use gpui::{
@@ -29,6 +29,7 @@ mod wallpapers;
 mod wheel;
 
 pub use account_page::*;
+use notifications::KINDS;
 pub use rows::*;
 pub use rules::*;
 pub use timer::after;
@@ -50,6 +51,8 @@ pub enum Page {
     Notifications,
     /// Chats with notifications of their own
     Apart,
+    /// Notifications of one of `KINDS`
+    Kind(u8),
     Privacy,
     Rule(Private),
     /// Who may write to the user, and for how much
@@ -80,7 +83,12 @@ impl Page {
             Self::Main => "Настройки",
             Self::Account => "Мой аккаунт",
             Self::Notifications => "Уведомления и звуки",
-            Self::Apart => "Исключения",
+            Self::Apart => t("lng_notification_exceptions_title"),
+            Self::Kind(kind) => t(match KINDS[kind as usize] {
+                ChatKind::Private => "lng_notification_private_chats",
+                ChatKind::Group => "lng_notification_groups",
+                ChatKind::Channel => "lng_notification_channels",
+            }),
             Self::Downloads => "Загрузки",
             Self::Privacy => "Конфиденциальность",
             Self::Rule(private) => private.label(),
@@ -103,10 +111,13 @@ impl Page {
 
     /// The page that a row with this name leads to
     fn titled(label: &str) -> Option<Self> {
-        const NAMED: [Page; 18] = [
+        const NAMED: [Page; 21] = [
             Page::Account,
             Page::Notifications,
             Page::Apart,
+            Page::Kind(0),
+            Page::Kind(1),
+            Page::Kind(2),
             Page::Downloads,
             Page::Privacy,
             Page::Messages,
@@ -135,7 +146,7 @@ impl Page {
             Self::Rule(_) | Self::Messages | Self::Timer | Self::Blocked | Self::Sessions | Self::Sites | Self::Password | Self::Code => {
                 Some(Self::Privacy)
             }
-            Self::Apart => Some(Self::Notifications),
+            Self::Apart | Self::Kind(_) => Some(Self::Notifications),
             Self::Downloads => Some(Self::Data),
             _ => Some(Self::Main),
         }
@@ -343,7 +354,7 @@ impl Rustgram {
         window.focus(&self.root_focus, cx);
         match page {
             Page::Account => self.load_account(window, cx),
-            Page::Notifications => {
+            Page::Notifications | Page::Kind(_) => {
                 self.load_scopes(cx);
                 self.load_apart(cx);
             }
