@@ -15,7 +15,7 @@ use crate::{
         CustomEmoji,
         self, ALL, Chat, ChatKind, Folder, Message, attached,
     },
-    media::motion::{self, Motions},
+    media::motion::Motions,
     stickers::panel::Panel,
     media::playback::Playing,
     people::profile::{NARROW, Person, Profile},
@@ -684,7 +684,6 @@ impl Rustgram {
     fn animate(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
-                let start = Instant::now();
                 let Ok(jobs) = this.update(cx, |this, cx| {
                     let (jobs, old) = this.motions.plan();
                     for image in old {
@@ -699,19 +698,25 @@ impl Rustgram {
                     let work = jobs.into_iter().map(|job| executor.spawn(async move { job.run() }));
                     let done = futures::future::join_all(work).await;
                     let shown = this.update(cx, |this, cx| {
+                        let mut new = false;
                         for done in done {
-                            if let Some(old) = this.motions.finish(done) {
+                            let (moved, old) = this.motions.finish(done);
+                            new |= moved;
+                            if let Some(old) = old {
                                 cx.drop_image(old, None);
                             }
                         }
-                        cx.notify();
+                        if new {
+                            cx.notify();
+                        }
                     });
                     if shown.is_err() {
                         break;
                     }
                 }
-                let rest = motion::STEP.saturating_sub(start.elapsed());
-                cx.background_executor().timer(rest.max(Duration::from_millis(5))).await;
+                let Ok(rest) = this.read_with(cx, |this, _| this.motions.rest()) else { break };
+                // A little later, so that the time of the frame has surely come
+                cx.background_executor().timer(rest + Duration::from_millis(1)).await;
             }
         })
         .detach();

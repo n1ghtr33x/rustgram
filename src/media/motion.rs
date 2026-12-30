@@ -18,12 +18,15 @@ use std::{
     path::{Path, PathBuf},
     ptr::NonNull,
     rc::Rc,
-    sync::Arc,
+    sync::{Arc, LazyLock},
     time::{Duration, Instant},
 };
 
-/// Time between frames; stickers have 30 or 60 of them per second.
-pub const STEP: Duration = Duration::from_millis(33);
+/// Time between the frames of films, and how soon what has come into sight
+/// is noticed
+const STEP: Duration = Duration::from_millis(33);
+/// The least time between frames; stickers have 30 or 60 of them per second.
+const FAST: Duration = Duration::from_nanos(1_000_000_000 / 60);
 /// A sticker that has not been drawn for this long is off the screen.
 const HIDDEN: Duration = Duration::from_millis(500);
 /// And after this long its decoder is thrown away.
@@ -465,6 +468,16 @@ impl Decoder {
         }
     }
 
+    /// The time between two frames of the file
+    fn step(&self) -> Duration {
+        let step = match self {
+            Self::Tgs(tgs) => Duration::from_secs_f64(1. / tgs.rate.max(1.)),
+            Self::Webm(webm) => Duration::from_millis(webm.length) / webm.packets.len() as u32,
+            Self::Film(_) => STEP,
+        };
+        step.max(FAST)
+    }
+
     /// Whether there is nothing to play after the first frame.
     fn is_still(&self) -> bool {
         match self {
@@ -473,6 +486,14 @@ impl Decoder {
             Self::Film(film) => film.still,
         }
     }
+}
+
+/// The last moment up to `now` at which files with this time between their
+/// frames go on, all of them together, so that the window is drawn once.
+fn beat(now: Instant, step: Duration) -> Instant {
+    static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+    let start = *START;
+    start + step * (now.saturating_duration_since(start).as_nanos() / step.as_nanos()) as u32
 }
 
 /// The file id and the width in screen pixels.
@@ -487,6 +508,9 @@ struct Player {
     finished: bool,
     born: Instant,
     seen: Instant,
+    /// The time between its frames, and when the last one was due
+    step: Duration,
+    due: Option<Instant>,
     /// How long it lasts, once it has been opened
     length: Option<Duration>,
     shown: Option<Arc<RenderImage>>,
@@ -541,6 +565,8 @@ impl Motions {
             finished: false,
             born: now,
             seen: now,
+            step: STEP,
+            due: None,
             length: None,
             shown: None,
         });
@@ -568,6 +594,15 @@ impl Motions {
         }
     }
 
+    /// How long it is until the next frame of what is on the screen.
+    pub fn rest(&self) -> Duration {
+        let now = Instant::now();
+        let seen = |player: &&Player| !player.finished && now.duration_since(player.seen) < HIDDEN;
+        let players = self.0.borrow();
+        let next = players.values().filter(seen).map(|player| beat(now, player.step) + player.step - now);
+        next.fold(STEP, Duration::min)
+    }
+
     /// Frames to make now, and pictures that will not be needed again.
     pub fn plan(&self) -> (Vec<Job>, Vec<Arc<RenderImage>>) {
         let now = Instant::now();
@@ -583,32 +618,42 @@ impl Motions {
         let jobs = players
             .iter_mut()
             .filter(|(_, player)| !player.finished && now.duration_since(player.seen) < HIDDEN)
-            .map(|(key, player)| Job {
-                key: *key,
-                path: player.path.clone(),
-                size: player.size,
-                decoder: player.decoder.take(),
-                at: now.duration_since(player.born),
+            .filter_map(|(key, player)| {
+                let due = beat(now, player.step);
+                if player.due.replace(due) == Some(due) {
+                    return None;
+                }
+                Some(Job {
+                    key: *key,
+                    path: player.path.clone(),
+                    size: player.size,
+                    decoder: player.decoder.take(),
+                    at: due.saturating_duration_since(player.born),
+                })
             })
             .collect();
         (jobs, old)
     }
 
-    /// Takes a finished frame and returns the picture it replaces.
-    pub fn finish(&self, done: Done) -> Option<Arc<RenderImage>> {
+    /// Takes a finished frame. Returns whether there is something new to be
+    /// drawn, and the picture that it replaces.
+    pub fn finish(&self, done: Done) -> (bool, Option<Arc<RenderImage>>) {
         let mut players = self.0.borrow_mut();
-        let player = players.get_mut(&done.key)?;
+        let Some(player) = players.get_mut(&done.key) else { return (false, None) };
         match done.result {
             Ok((decoder, frame)) => {
                 player.finished = decoder.is_still();
                 player.length = decoder.length();
+                player.step = decoder.step();
                 player.decoder = Some(decoder);
-                frame.and_then(|frame| player.shown.replace(frame))
+                // What is played once goes when its time is over.
+                let over = player.length.is_some_and(|length| player.born.elapsed() >= length);
+                (frame.is_some() || over, frame.and_then(|frame| player.shown.replace(frame)))
             }
             Err(error) => {
                 eprintln!("moving picture: {error:#}");
                 player.finished = true;
-                None
+                (true, None)
             }
         }
     }
@@ -653,6 +698,24 @@ mod tests {
         assert_eq!(last.get_pixel(10, 32).0, [0, 0, 255, 255]);
         let again = tgs.frame(Duration::from_millis(1005), (64, 64)).unwrap().unwrap();
         assert_eq!(again, first);
+    }
+
+    #[test]
+    fn frames_come_as_often_as_the_file_says() {
+        let step = |fr| Decoder::Tgs(Tgs::open(&gzip(&SQUARE.replace("\"fr\":30", fr))).unwrap()).step();
+        assert_eq!(step("\"fr\":30").as_millis(), 33);
+        assert_eq!(step("\"fr\":60").as_millis(), 16);
+        assert_eq!(step("\"fr\":240"), FAST);
+        // All of one rate go on together, once in a step.
+        let now = beat(Instant::now(), STEP) + STEP;
+        assert_eq!(beat(now + STEP / 2, STEP), now);
+        assert_eq!(beat(now + STEP, STEP), now + STEP);
+        let motions = Motions::default();
+        motions.show(1, Path::new("none"), (8., 8.));
+        assert_eq!(motions.plan().0.len(), 1);
+        assert!(motions.rest() <= STEP);
+        std::thread::sleep(motions.rest() + Duration::from_millis(1));
+        assert_eq!(motions.plan().0.len(), 1);
     }
 
     #[test]
