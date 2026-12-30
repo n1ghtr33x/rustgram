@@ -38,10 +38,12 @@ pub const STEP: u32 = 5;
 /// cConfigScale: percents for all the windows, or zero for those of Windows
 static CHOSEN: AtomicU32 = AtomicU32::new(0);
 
+/// How large a window is that the screen has cut off, and how large it would be in our dots
+type Cut = ([i32; 2], [f32; 2]);
+
 thread_local! {
-    /// The windows that the screen has cut off, by their handles: how large
-    /// they are, and how large they would be in our dots
-    static CUT: RefCell<HashMap<isize, ([i32; 2], [f32; 2])>> = RefCell::default();
+    /// Such windows by their handles
+    static CUT: RefCell<HashMap<isize, Cut>> = RefCell::default();
 }
 
 /// What makes no sense is the scale of Windows: the settings may be edited by hand.

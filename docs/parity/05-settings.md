@@ -15,7 +15,7 @@
 | QR-код своего профиля из шапки настроек | settings/sections/settings_main.cpp:228 | settings/window/main_page.rs:386 | есть | – | – | редкое |
 | Меню «⋮» в шапке: добавить аккаунт, изменить данные, выйти | settings/sections/settings_main.cpp:694 | settings/window/main_page.rs:231 | есть | – | – | повседневное |
 | Поиск по настройкам | settings/settings_search.cpp:144 | settings/window/search.rs:300; settings/window/search.rs:469 | есть | – | – | повседневное |
-| Масштаб интерфейса | settings/sections/settings_main.cpp:1054; settings/settings_scale_preview.cpp | settings/window/scale.rs:26; kit/scale.rs:138; kit/scale.rs:60 | есть | – | – | вид |
+| Масштаб интерфейса | settings/sections/settings_main.cpp:1054; settings/settings_scale_preview.cpp | settings/window/scale.rs:26; kit/scale.rs:140; kit/scale.rs:62 | есть | – | – | вид |
 | Клавиши в настройках | settings/settings_key_navigation.cpp:107 | settings/window/rows.rs:170; ui/frame.rs:583 | есть | – | – | вид |
 | Подсказка «ваш номер ещё актуален?» | settings/sections/settings_main.cpp:862 | — | нет | Плашка по suggestedActionCheckPhoneNumber с ответами «да/нет» | S | редкое |
 | Подсказка «помните облачный пароль?» | settings/sections/settings_main.cpp:979 | — | нет | Плашка по suggestedActionCheckPassword и шаг проверки пароля | S | редкое |
