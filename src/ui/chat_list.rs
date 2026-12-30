@@ -257,8 +257,9 @@ impl Rustgram {
     pub fn folders(&self, scale: f32, cx: &mut Context<Self>) -> Div {
         let buttons: Vec<_> =
             self.folders.iter().map(|folder| self.folder_button(folder, scale, cx)).collect();
-        let new = div()
-            .id("new-folder")
+        // openFiltersSettings
+        let setup = div()
+            .id("edit-folders")
             .relative()
             .flex_none()
             .w_full()
@@ -283,9 +284,12 @@ impl Rustgram {
                     .line_height(px(15.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c("sideBarTextFg"))
-                    .child("Создать"),
+                    .child(t("lng_filters_setup")),
             )
-            .on_click(cx.listener(|this, _, window, cx| this.new_folder(None, window, cx)));
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.open_settings(window, cx);
+                this.turn_to(crate::settings::window::Page::Folders, window, cx);
+            }));
         div()
             .flex_none()
             .w(px(FOLDERS))
@@ -308,7 +312,8 @@ impl Rustgram {
                         cx.notify();
                     })),
             )
-            .child(
+            .child(crate::kit::scroll::scrolled(
+                "folders-scroll",
                 div()
                     .id("folders")
                     .flex_1()
@@ -317,8 +322,9 @@ impl Rustgram {
                     .flex_col()
                     .overflow_y_scroll()
                     .children(buttons)
-                    .child(new),
-            )
+                    .child(setup),
+                |bar| bar,
+            ))
             .child(
                 div()
                     .id("open-settings")
@@ -722,7 +728,7 @@ impl Rustgram {
                 };
                 area.child(self.list_gestures(cx))
                     .child(self.chats_up_button(narrow, scale, cx))
-                    .child(self.connection_plate(narrow))
+                    .child(self.connection_plate(narrow, scale, cx))
             })
             .children(between)
             .children(self.archive_menu(scale, cx))
@@ -968,6 +974,9 @@ impl Rustgram {
             State::Updating => Some(t("own_connection_updating")),
             State::Ready => None,
         };
+        if matches!(state, State::Ready | State::ConnectingToProxy) {
+            self.note_proxy(cx);
+        }
         let since = self.link.map_or_else(Instant::now, |(_, since)| since);
         self.link = words.map(|words| (words, since));
         if self.link.is_some() {
@@ -991,11 +1000,33 @@ impl Rustgram {
         };
     }
 
-    /// The plate in the lower left corner while there is no connection:
-    /// window_connecting_widget.cpp. The narrow list has room for its ring.
-    fn connection_plate(&self, narrow: bool) -> AnyElement {
-        let (words, shown) = self.chat_list.plate.unwrap_or_default();
+    /// Finds out whether a proxy is used: the state of the connection tells
+    /// only of the way to one.
+    fn note_proxy(&mut self, cx: &mut Context<Self>) {
+        let Some(client) = self.client() else { return };
+        cx.spawn(async move |this, cx| {
+            let found = tdlib_rs::functions::get_proxies(client).await;
+            let Ok(tdlib_rs::enums::AddedProxies::AddedProxies(found)) = found else { return };
+            let _ = this.update(cx, |this, cx| {
+                this.chat_list.proxy = found.proxies.iter().any(|added| added.is_enabled);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The plate in the lower left corner while there is no connection, and
+    /// always with a proxy: window_connecting_widget.cpp. That it connects is
+    /// said only under the mouse. The narrow list has room for its ring.
+    fn connection_plate(&self, narrow: bool, scale: f32, cx: &mut Context<Self>) -> AnyElement {
+        let (words, connecting) = self.chat_list.plate.unwrap_or_default();
+        let proxy = self.chat_list.proxy;
+        let said = connecting && !narrow && (self.chat_list.plate_over || words == t("own_connection_waiting"));
+        // connectingProxyOn and connectingProxyOff
+        let (sign, color) = if proxy { ("proxy_on", "windowBgActive") } else { ("proxy_off", "menuIconFg") };
+        let sign = icon(sign, c(color), scale);
         let plate = div()
+            .id("connection")
             .absolute()
             .left(px(5.)) // connectingMargin and the shadow of connecting_left
             .bottom(px(5.))
@@ -1003,23 +1034,36 @@ impl Rustgram {
             .px(px(7.))
             .rounded(px(17.))
             .bg(c("windowBg"))
-            .shadow_md()
+            .shadow(crate::kit::shadow::menu())
+            .cursor_pointer()
             // The chat below it is not clicked.
             .occlude()
+            .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                this.chat_list.plate_over = *over;
+                cx.notify();
+            }))
+            .on_click(cx.listener(|this, _, window, cx| this.ask_proxies(window, cx)))
             .flex()
             .items_center();
         // connectingDuration, linearly
-        anim::follow("connecting-in", [f32::from(shown)], anim::QUICK, plate, move |el, [t]| {
+        let look = [f32::from(connecting || proxy), f32::from(said)];
+        anim::follow("connecting-in", look, anim::QUICK, plate, move |el, [t, wide]| {
             if t <= 0. {
                 return el.size(px(0.)).invisible();
             }
-            // connectingRadial
+            // connectingRadial, and the sign of the proxy in the same place
+            // until the words part them
+            let slot = |width: f32| div().flex_none().h(px(20.)).w(px(width)).overflow_hidden();
             el.bottom(px(5. - 44. * (1. - t)))
-                .child(anim::infinite_radial("connecting", 20., 2., c("menuIconFg")))
-                .when(!narrow, |el| {
-                    // connectingTextPadding
-                    el.child(div().pl(px(8.)).pr(px(11.)).text_color(c("windowSubTextFg")).child(words))
+                .when(connecting, |el| el.child(anim::infinite_radial("connecting", 20., 2., c("menuIconFg"))))
+                .when(wide > 0., |el| {
+                    // connectingTextPadding.
+                    // ponytail: the words open to 200 at most, so shorter ones
+                    // are there a little before the time is over.
+                    let words = div().px(px(8.)).whitespace_nowrap().text_color(c("windowSubTextFg")).child(words);
+                    el.child(div().max_w(px(200. * wide)).overflow_hidden().child(words))
                 })
+                .child(slot(if connecting { 20. * wide } else { 20. }).child(sign))
         })
         .into_any_element()
     }

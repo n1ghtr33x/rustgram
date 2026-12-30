@@ -508,6 +508,7 @@ impl Rustgram {
                             chat.online = step % 2 == 0;
                         }
                         let lost = step % 4 >= 2;
+                        this.chat_list.proxy = step % 8 >= 4;
                         this.link = lost.then(|| (t("lng_connecting"), std::time::Instant::now() - Duration::from_secs(2)));
                     }
                     cx.notify();
