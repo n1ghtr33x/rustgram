@@ -101,12 +101,13 @@ struct Account {
 }
 
 /// How an account looks in the list.
+#[derive(Clone, PartialEq)]
 pub struct Brief {
-    number: u32,
+    pub number: u32,
     id: i64,
     name: String,
     photo: Option<PathBuf>,
-    unread: u32,
+    pub unread: u32,
     calls: bool,
 }
 
@@ -161,6 +162,11 @@ impl Shell {
             let view = weak.read_with(cx, |shell, _| shell.view());
             view.map_or(true, |view| view.update(cx, |this, cx| this.on_cross(window, cx)))
         });
+        cx.on_app_quit(|shell, cx| {
+            shell.rooms_quit(cx);
+            async {}
+        })
+        .detach();
         // The passcode closes the other windows at once, drawn or not.
         cx.observe_in(&cx.entity(), window, |shell, _, window, cx| shell.rooms_lock(window, cx)).detach();
         shell
@@ -207,7 +213,8 @@ impl Shell {
         .detach();
         // The settings of this computer are the same for all of them.
         let mut unread = (0, false);
-        cx.observe(&view, move |shell, view, cx| {
+        cx.observe_in(&view, window, move |shell, view, window, cx| {
+            shell.call_window(&view, window, cx);
             // The button of the main menu tells of the other accounts.
             let now = view.read(cx).unread_sign();
             if std::mem::replace(&mut unread, now) != now && shell.shown != number {
@@ -216,6 +223,8 @@ impl Shell {
             if shell.shown == number {
                 shell.rooms_follow(cx);
             }
+            shell.rooms_tell(cx);
+            shell.rooms_back(window, cx);
             if shell.shown != number || shell.accounts.len() < 2 {
                 return;
             }
@@ -282,6 +291,8 @@ impl Shell {
             Ask::CloseOthers => self.rooms_close(|_| true, cx),
             Ask::Add => self.add(window, cx),
             Ask::Leave => self.leave(at, window, cx),
+            // A call has a window of its own, whatever account it is for.
+            Ask::Call if self.accounts[at].view.read(cx).call.is_some() => {}
             Ask::Call => drop(self.may_show(number, window, cx)),
         }
     }
@@ -514,7 +525,7 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         match self.lock_page(window, cx) {
             Some(page) => page,
-            None => div().size_full().child(self.view()),
+            None => div().size_full().relative().child(self.view()).children(self.rooms_offer(window.scale_factor(), cx)),
         }
     }
 }
@@ -583,6 +594,8 @@ impl Rustgram {
     pub fn account_rows(&self, scale: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut briefs: Vec<Brief> =
             self.other_accounts().iter().map(|view| view.read(cx).brief()).collect();
+        // A window beside the main one has been told of them.
+        briefs.extend(self.windows.briefs.iter().filter(|brief| brief.number != self.number).cloned());
         let room = briefs.len() + 1 < MOST;
         if !briefs.is_empty() {
             briefs.push(self.brief());

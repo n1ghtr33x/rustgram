@@ -6,6 +6,7 @@ use crate::{
     app::{hidden, layout::Layout, tray},
     kit::{anim, icons::icon, theme::c},
     media::{
+        player::State,
         viewer::{Fade, Shot, is_kept, keep_from_capture, turns_of},
         viewer_film,
     },
@@ -13,12 +14,12 @@ use crate::{
     ui::Rustgram,
 };
 use gpui::{
-    AnyWindowHandle, Bounds, BoxShadow, Context, CursorStyle, Div, FontWeight, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, Point, Render, WeakEntity, Window,
+    AnyWindowHandle, Bounds, BoxShadow, Context, CursorStyle, Div, Entity, FontWeight, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, Point, Render, RenderImage, WeakEntity, Window,
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, canvas, div, img, point,
     prelude::*, px, relative, size,
 };
-use std::time::Instant;
+use std::{path::PathBuf, sync::Arc, time::Instant};
 use windows::Win32::{
     Foundation::{HWND, POINT, RECT},
     Graphics::Gdi::{
@@ -268,6 +269,10 @@ pub struct Pip {
     shot: Shot,
     turns: u8,
     protect: bool,
+    /// What the player has made, and the state and the part that is played
+    film: Option<Arc<RenderImage>>,
+    state: Option<(State, f32)>,
+    still: Option<PathBuf>,
     handle: Option<isize>,
     /// Where the picture is on the screen
     rect: Rect,
@@ -295,6 +300,26 @@ pub struct Small {
 impl Pip {
     fn ratio(&self) -> (f32, f32) {
         ratio(&self.shot, self.turns)
+    }
+
+    /// The window that the film comes from has told of something. It is not
+    /// looked at while this one is drawn: GPUI would take this window for the
+    /// one that the timers of the other are for.
+    fn hear(&mut self, view: &Entity<Rustgram>, cx: &mut Context<Self>) {
+        let view = view.read(cx);
+        let (shot, [.., w, h]) = (&self.shot, self.rect);
+        self.still = view.files.get(&shot.media.thumb).cloned();
+        let mut playing = view.playing.borrow_mut();
+        let player = playing.as_mut().filter(|player| player.plays(shot.chat, shot.message));
+        let Some(player) = player else { return };
+        player.turn(self.turns);
+        // No sharper than the film itself
+        let part = (shot.media.width.max(shot.media.height).max(1.) / w.max(h)).min(1.);
+        player.resize((w * part, h * part));
+        self.film = player.shown.clone();
+        self.state = Some((player.state.clone(), player.progress()));
+        drop(playing);
+        cx.notify();
     }
 
     /// The window goes where the picture is.
@@ -519,23 +544,9 @@ impl Render for Pip {
         }
         let scale = window.scale_factor();
         let (_, (w, h)) = self.in_film(Point::default(), window);
-        let (shot, turns) = (&self.shot, self.turns);
-        let view = self.view.upgrade();
-        let (frame, state) = view
-            .as_ref()
-            .and_then(|view| {
-                let mut playing = view.read(cx).playing.borrow_mut();
-                let player = playing.as_mut().filter(|player| player.plays(shot.chat, shot.message))?;
-                player.turn(turns);
-                // No sharper than the film itself.
-                let least = (shot.media.width.max(shot.media.height).max(1.) / (w.max(h) * scale)).min(1.);
-                player.resize((w * scale * least, h * scale * least));
-                Some((player.shown.clone(), Some((player.state.clone(), player.progress()))))
-            })
-            .unwrap_or_default();
-        let still = view.and_then(|view| view.read(cx).files.get(&shot.media.thumb).cloned());
+        let (state, still) = (self.state.clone(), self.still.clone().filter(|_| self.turns == 0));
         let layer = |image: gpui::Img| image.absolute().inset_0().size_full().object_fit(ObjectFit::Fill);
-        let film = frame.map(img).or(still.filter(|_| turns == 0).map(img)).map(layer);
+        let film = self.film.clone().map(img).or(still.map(img)).map(layer);
         let [left, top, right, bottom] = shadow(self.attached);
         // No round corner at an edge of the screen: roundRadiusLarge
         let round = |x: i8, y: i8| px(if self.attached.0 == x || self.attached.1 == y { 0. } else { 6. });
@@ -565,7 +576,7 @@ impl Render for Pip {
         let picture = match state.filter(|_| seen > 0.) {
             Some((state, progress)) => {
                 let progress = self.seek.unwrap_or(progress);
-                let seconds = shot.media.clip.map_or(0, |clip| clip.seconds) as f64;
+                let seconds = self.shot.media.clip.map_or(0, |clip| clip.seconds) as f64;
                 let total = if state.duration > 0. { state.duration } else { seconds };
                 let shown = (state.paused || state.ended, progress, total);
                 picture.child(self.controls(shown, (w, h), scale).opacity(seen))
@@ -745,11 +756,14 @@ impl Rustgram {
             ..Default::default()
         };
         let view = cx.entity();
-        let pip = Pip {
+        let mut pip = Pip {
             view: view.downgrade(),
             shot: shot.clone(),
             turns,
             protect,
+            film: None,
+            state: None,
+            still: None,
             handle: None,
             rect,
             attached,
@@ -764,7 +778,8 @@ impl Rustgram {
         };
         let opening = cx.open_window(options, move |window, cx| {
             cx.new(|cx| {
-                cx.observe(&view, |_, _, cx| cx.notify()).detach();
+                pip.hear(&view, cx);
+                cx.observe(&view, |pip: &mut Pip, view, cx| pip.hear(&view, cx)).detach();
                 cx.observe_release_in(&view, window, |_, _, window, _| window.remove_window()).detach();
                 pip
             })

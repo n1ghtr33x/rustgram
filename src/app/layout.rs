@@ -40,6 +40,11 @@ pub struct Layout {
     pub folders_look: crate::chats::folder_look::Look,
     /// The last spans that notifications were put off for, in seconds
     pub mute_periods: Vec<i32>,
+    /// The windows beside the main one, whether they open again at the start,
+    /// and whether the user was asked about that
+    pub rooms: Vec<crate::app::rooms::Closed>,
+    pub rooms_come: bool,
+    pub rooms_asked: bool,
     dragging: bool,
     /// Made-up chats must not change the settings.
     kept: bool,
@@ -50,6 +55,8 @@ pub struct Layout {
     maximized: bool,
     /// The same of the small window with a film, in points of the screen
     pub pip: Option<[f32; 4]>,
+    /// The same of the window of a call
+    pub call: Option<[f32; 4]>,
     /// No notifications
     pub quiet: bool,
     /// Notifications without a sound, and without the text
@@ -203,6 +210,7 @@ impl Layout {
             window: self.window,
             maximized: self.maximized,
             moves: self.moves,
+            rooms: self.rooms.clone(),
             ..other.clone()
         };
         let changed = new != *self;
@@ -279,7 +287,7 @@ impl Layout {
     }
 
     /// The settings that are only written down when they are on
-    fn flags(&mut self) -> [(&'static str, &mut bool); 35] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 37] {
         [
             ("wallpaper_tile", &mut self.tile_day),
             ("wallpaper_night_tile_off", &mut self.no_tile_night),
@@ -316,6 +324,8 @@ impl Layout {
             ("load_films_off", &mut self.no_films),
             ("load_voices_off", &mut self.no_voices),
             ("play_once_known", &mut self.once_known),
+            ("windows_restore", &mut self.rooms_come),
+            ("windows_restore_asked", &mut self.rooms_asked),
         ]
     }
 
@@ -378,6 +388,7 @@ impl Layout {
                 }
                 ("brushes", value) => layout.brushes = value.into(),
                 ("translate_to", value) => layout.translate_to = value.into(),
+                ("separate_window", value) => layout.rooms.extend(crate::app::rooms::Closed::read(value)),
                 ("mute_periods", value) => {
                     let periods = value.split_whitespace().filter_map(|n| n.parse().ok());
                     layout.mute_periods = periods.filter(|n| *n > 0).take(2).collect();
@@ -390,10 +401,11 @@ impl Layout {
                         .filter(usable);
                 }
                 ("window_maximized", value) => layout.maximized = value == "true",
-                ("pip", value) => {
+                (what @ ("pip" | "call_window"), value) => {
                     let numbers: Vec<f32> = value.split_whitespace().filter_map(|n| n.parse().ok()).collect();
                     let place = <[f32; 4]>::try_from(numbers).ok();
-                    layout.pip = place.filter(|place| place.iter().all(|n| n.is_finite()) && place[2] > 0. && place[3] > 0.);
+                    let place = place.filter(|at| at.iter().all(|n| n.is_finite()) && at[2] > 0. && at[3] > 0.);
+                    if what == "pip" { layout.pip = place } else { layout.call = place }
                 }
                 ("text_size", value) => {
                     let size = value.parse().ok();
@@ -442,8 +454,12 @@ impl Layout {
                 format!("window = {x} {y} {w} {h}\nwindow_maximized = {}\n", self.maximized)
             })
             .unwrap_or_default();
-        let pip = self.pip.map(|[x, y, w, h]| format!("pip = {x} {y} {w} {h}\n")).unwrap_or_default();
-        let window = window + &pip;
+        let place = |name, at: Option<[f32; 4]>| {
+            at.map(|[x, y, w, h]| format!("{name} = {x} {y} {w} {h}\n")).unwrap_or_default()
+        };
+        let window = window + &place("pip", self.pip) + &place("call_window", self.call);
+        let rooms: String = self.rooms.iter().map(|room| format!("separate_window = {}\n", room.text())).collect();
+        let window = window + &rooms;
         let quiet = if self.quiet { "notifications = off\n" } else { "" };
         let loud = match self.loud {
             [0, 0, 0, 0] => String::new(),

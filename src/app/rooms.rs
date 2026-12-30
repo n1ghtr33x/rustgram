@@ -6,32 +6,39 @@
 
 use crate::{
     app::{
-        accounts::{Ask, Shell},
+        accounts::{Ask, Brief, Peers, Shell},
         hidden,
         layout::Layout,
         tray,
     },
-    kit::{lang::t, theme::c},
+    kit::{
+        anim,
+        icons::icon,
+        lang::t,
+        theme::{c, font::FONT},
+    },
     telegram::{
         model::{ALL, ARCHIVE},
         requests,
     },
-    ui::{Rustgram, Thread, menu_item},
+    ui::{Rustgram, TITLE, Thread},
 };
 use gpui::{
-    App, AppContext, AsyncApp, Context, Div, Entity, Render, SharedString, Stateful, TitlebarOptions, WeakEntity,
-    Window, WindowHandle, WindowOptions, div, prelude::*, px, size,
+    AnyElement, App, AppContext, AsyncApp, BoxShadow, ClickEvent, Context, Entity, FontWeight, MouseButton, Render,
+    Task, TitlebarOptions, WeakEntity, Window, WindowHandle, WindowOptions, div, prelude::*,
+    px, size,
 };
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 use tdlib_rs::{
     enums::{AuthorizationState, MessageContent, NotificationType, Update},
-    types,
+    functions, types,
 };
 
 /// ChildSkip: every next window stands this much further to the right and down.
 const SKIP: (f32, f32) = (10. + 46. + 10., 24.);
-/// kMaxClosedWindows
+/// kMaxClosedWindows and kMaxSavedWindows
 const CLOSED: usize = 16;
+const SAVED: usize = 64;
 
 /// What a window is for: SeparateType
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -50,6 +57,40 @@ impl Kind {
     /// SeparateId::hasChatsList
     fn has_list(self) -> bool {
         matches!(self, Self::Account | Self::Archive | Self::Forum(_))
+    }
+
+    /// How it is written down
+    fn text(self) -> String {
+        match self {
+            Self::Account => "account".into(),
+            Self::Archive => "archive".into(),
+            Self::Forum(id) => format!("forum {id}"),
+            Self::Chat(id) => format!("chat {id}"),
+            Self::Topic(chat, id) => format!("topic {chat} {id}"),
+            Self::Saved(id) => format!("saved {id}"),
+        }
+    }
+
+    fn read<'a>(mut words: impl Iterator<Item = &'a str>) -> Option<Self> {
+        let name = words.next()?;
+        let mut id = || words.next()?.parse::<i64>().ok();
+        Some(match name {
+            "account" => Self::Account,
+            "archive" => Self::Archive,
+            "forum" => Self::Forum(id()?),
+            "chat" => Self::Chat(id()?),
+            "topic" => Self::Topic(id()?, id()?.try_into().ok()?),
+            "saved" => Self::Saved(id()?),
+            _ => return None,
+        })
+    }
+
+    /// The chat that has to be there before its window can open
+    fn chat(self) -> Option<i64> {
+        match self {
+            Self::Forum(id) | Self::Chat(id) | Self::Topic(id, _) => Some(id),
+            _ => None,
+        }
     }
 
     /// The window that a chat, or what is open in it, would have. Comments have none.
@@ -81,6 +122,12 @@ pub struct State {
     /// Whether it shows that already
     shown: bool,
     pub all: All,
+    /// The accounts, whose own `Rustgram`s are drawn in the main window, and
+    /// how they look. `peers` of a window beside it are empty: a view that is
+    /// looked at while a window is drawn belongs to that one for GPUI, and what
+    /// its timers do would be done there.
+    mains: Peers,
+    pub briefs: Vec<Brief>,
     /// Something is opened in another window instead of this one, and the
     /// message to go to there
     passed: Option<i64>,
@@ -90,6 +137,14 @@ pub struct State {
     /// go there at once
     pub pip: Option<crate::media::pip::Small>,
     pub small: bool,
+    /// The window of the call, while it opens too, and whether it was there
+    /// that something was asked for
+    pub call: Option<Option<WindowHandle<crate::calls::window::CallWindow>>>,
+    pub asks: bool,
+    /// The last message that was shown there, and not in the main window
+    pub told: Option<u64>,
+    /// Where the window of that video chat stood
+    pub stood: Option<(i32, [f32; 4])>,
 }
 
 impl State {
@@ -119,6 +174,37 @@ pub struct Closed {
     place: [f32; 4],
 }
 
+impl Closed {
+    pub fn text(&self) -> String {
+        let [x, y, w, h] = self.place;
+        format!("{} {x} {y} {w} {h} {}", self.number, self.kind.text())
+    }
+
+    pub fn read(text: &str) -> Option<Self> {
+        let mut words = text.split_whitespace();
+        let number = words.next()?.parse().ok()?;
+        let mut place = [0.; 4];
+        for n in &mut place {
+            *n = words.next()?.parse().ok().filter(|n: &f32| n.is_finite())?;
+        }
+        let kind = Kind::read(words)?;
+        (place[2] > 0. && place[3] > 0.).then_some(Self { number, kind, place })
+    }
+}
+
+/// What is done about the windows of the last time
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Back {
+    /// The account is not there yet.
+    #[default]
+    Unknown,
+    /// The user is asked.
+    Asks,
+    /// Each opens as soon as its account is there.
+    Comes,
+    Over,
+}
+
 /// What the main window remembers about the others
 #[derive(Default)]
 pub struct Rooms {
@@ -127,6 +213,11 @@ pub struct Rooms {
     closed: Vec<Closed>,
     /// Those that wait until the passcode is typed
     behind: Vec<Closed>,
+    /// Those of the last time that have not been opened again
+    waiting: Vec<Closed>,
+    back: Back,
+    /// They are about to be written down.
+    noting: Option<Task<()>>,
     /// Where the window stood that the last ones were opened from, and how many
     from: ([f32; 2], u8),
 }
@@ -149,9 +240,10 @@ impl Room {
             let mut this = Rustgram::new(window, cx);
             {
                 let main = main.read(cx);
-                (this.number, this.peers) = (main.number, main.peers.clone());
+                this.number = main.number;
                 this.toaster.all = main.toaster.all.clone();
-                this.windows = State { kind: Some(kind), all: main.windows.all.clone(), first, ..State::default() };
+                let (all, mains) = (main.windows.all.clone(), main.peers.clone());
+                this.windows = State { kind: Some(kind), all, mains, first, ..State::default() };
             }
             this.layout = layout;
             // `new` has read the file, which the made-up chats know nothing of.
@@ -161,8 +253,10 @@ impl Room {
             this
         });
         cx.observe_window_bounds(window, |room, window, cx| {
-            room.view.update(cx, |this, _| {
-                this.note_window(window);
+            room.view.update(cx, |this, cx| {
+                if this.note_window(window) {
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -193,7 +287,7 @@ impl Room {
 
 impl Render for Room {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = self.view.read(cx).room_title(cx);
+        let title = self.view.read(cx).room_title();
         if title != self.title {
             window.set_window_title(&title);
             self.title = title;
@@ -210,13 +304,6 @@ pub fn hide_away<V: 'static>(window: WindowHandle<V>, (w, h): (f32, f32), cx: &m
     {
         hidden::place(handle, (w * scale) as i32, (h * scale) as i32);
     }
-}
-
-/// «Open in new window» in a menu, with the line below it: addNewWindow
-pub fn room_item(id: &'static str, scale: f32) -> Stateful<Div> {
-    let line = div().absolute().left_0().right_0().bottom(px(-6.)).h(px(1.)).bg(c("menuSeparatorFg"));
-    let words = t("lng_context_new_window");
-    menu_item(id, "menu_new_window", words, scale).mb(px(11.)).child(line)
 }
 
 impl Shell {
@@ -289,7 +376,8 @@ impl Shell {
         })
         .detach();
         cx.observe(&view, |shell, view, cx| shell.room_changed(&view, cx)).detach();
-        cx.observe_release(&view, move |shell, this, _| {
+        cx.observe_release(&view, move |shell, this, cx| {
+            shell.rooms_note(cx);
             shell.rooms.all.borrow_mut().retain(|open| (open.number, open.kind) != (number, kind));
             // Behind the passcode it waits elsewhere.
             if let Some(place) = this.layout.spot().filter(|_| shell.lock.is_none()) {
@@ -301,6 +389,256 @@ impl Shell {
         .detach();
         let settings = view.read(cx).layout.clone();
         self.rooms.all.borrow_mut().push(Open { number, kind, view: view.downgrade(), window: room, settings });
+        self.rooms_tell(cx);
+        self.rooms_note(cx);
+    }
+
+    /// Those that are open, and those that will be again
+    fn rooms_there(&self, cx: &App) -> Vec<Closed> {
+        let spot = |open: &Open| {
+            let place = open.view.upgrade()?.read(cx).layout.spot()?;
+            Some(Closed { number: open.number, kind: open.kind, place })
+        };
+        let open: Vec<_> = self.rooms.all.borrow().iter().filter_map(spot).collect();
+        let more = self.rooms.behind.iter().chain(&self.rooms.waiting);
+        let mut there = open;
+        for closed in more {
+            if !there.iter().any(|open| (open.number, open.kind) == (closed.number, closed.kind)) {
+                there.push(closed.clone());
+            }
+        }
+        there.truncate(SAVED);
+        there
+    }
+
+    /// scheduleSave: a second after something has changed
+    fn rooms_note(&mut self, cx: &mut Context<Self>) {
+        if self.rooms.noting.is_some() {
+            return;
+        }
+        self.rooms.noting = Some(cx.spawn(async move |shell, cx| {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            let _ = shell.update(cx, |shell, cx| {
+                shell.rooms.noting = None;
+                shell.rooms_write(cx);
+            });
+        }));
+    }
+
+    fn rooms_write(&mut self, cx: &mut Context<Self>) {
+        // Those of the last time have not even been read.
+        if self.rooms.back == Back::Unknown {
+            return;
+        }
+        let rooms = self.rooms_there(cx);
+        self.view().update(cx, |this, _| {
+            if this.layout.rooms != rooms {
+                this.layout.rooms = rooms;
+                this.layout.save();
+            }
+        });
+    }
+
+    /// writeNow: what was offered and not wanted is not offered again.
+    pub fn rooms_quit(&mut self, cx: &mut Context<Self>) {
+        if self.rooms.back == Back::Asks {
+            self.rooms.waiting.clear();
+        }
+        self.rooms_write(cx);
+    }
+
+    /// maybeBeginRestore: opens the windows of the last time or asks whether
+    /// to. Called when something has changed.
+    pub fn rooms_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.rooms.back == Back::Over || self.lock.is_some() || !tray::is_visible(window) {
+            return;
+        }
+        let before = self.rooms.back;
+        let ready = |view: &Rustgram| view.login.is_none() && view.me != 0;
+        let main = self.view();
+        let main = main.read(cx);
+        if self.rooms.back == Back::Unknown {
+            if !ready(main) {
+                return;
+            }
+            self.rooms.waiting = main.layout.rooms.clone();
+            self.rooms.back = match (main.layout.rooms_asked, main.layout.rooms_come) {
+                (true, true) => Back::Comes,
+                (false, _) => Back::Asks,
+                _ => Back::Over,
+            };
+        }
+        // A chat was chosen instead.
+        let chosen = main.selected.is_some_and(|id| main.chat(id).is_some());
+        if self.rooms.back == Back::Over || self.rooms.back == Back::Asks && chosen {
+            self.rooms.waiting.clear();
+        }
+        let known: Vec<u32> = self.views().filter(|view| ready(view.read(cx))).map(|view| view.read(cx).number).collect();
+        let there: Vec<u32> = self.views().map(|view| view.read(cx).number).collect();
+        self.rooms.waiting.retain(|closed| there.contains(&closed.number));
+        if self.rooms.back == Back::Comes {
+            for closed in self.rooms.waiting.extract_if(.., |closed| known.contains(&closed.number)).collect::<Vec<_>>() {
+                self.room_back(closed, window, cx);
+            }
+        }
+        if self.rooms.waiting.is_empty() {
+            self.rooms.back = Back::Over;
+        }
+        if self.rooms.back != before {
+            cx.notify();
+        }
+    }
+
+    /// startStep: TDLib is asked for the chat of a window first.
+    fn room_back(&mut self, closed: Closed, window: &mut Window, cx: &mut Context<Self>) {
+        let Closed { number, kind, place } = closed;
+        // It has moved into the main window.
+        if kind == Kind::Account && number == self.view().read(cx).number {
+            return;
+        }
+        let Some(view) = self.views().find(|view| view.read(cx).number == number) else { return };
+        let there = kind.chat().is_none_or(|id| view.read(cx).chat(id).is_some());
+        let ask = view.read(cx).client().zip(kind.chat()).filter(|_| !there);
+        cx.spawn_in(window, async move |shell, cx| {
+            let there = match ask {
+                Some((client, id)) => functions::get_chat(id, client).await.is_ok(),
+                None => there,
+            };
+            let _ = shell.update_in(cx, |shell, window, cx| match there {
+                true => shell.room_open(number, (kind, 0), Some(place), window, cx),
+                false => {
+                    let words = t("lng_restore_windows_unavailable");
+                    shell.view().update(cx, |this, cx| this.notify_user(words.into(), cx));
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// What was chosen in the offer: whether they open, and whether that is so
+    /// from now on
+    fn rooms_choose(&mut self, open: bool, always: Option<bool>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(always) = always {
+            self.view().update(cx, |this, cx| {
+                (this.layout.rooms_asked, this.layout.rooms_come) = (true, always);
+                this.layout.save();
+                let words = if always { "lng_restore_windows_enabled_toast" } else { "lng_restore_windows_disabled_toast" };
+                this.notify_user(t(words).into(), cx);
+            });
+        }
+        if open {
+            self.rooms.back = Back::Comes;
+            self.rooms_back(window, cx);
+        } else {
+            self.rooms.back = Back::Over;
+            self.rooms.waiting.clear();
+        }
+        self.rooms_note(cx);
+        cx.notify();
+    }
+
+    /// RestoreWindowsOffer: the card in the corner of the main window
+    pub fn rooms_offer(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // What lies over the chats lies over it too.
+        if self.rooms.back != Back::Asks || self.view().read(cx).keys_covered(cx) {
+            return None;
+        }
+        // dialogsUnconfirmedAuthButton
+        let button = |id: &'static str, words: &'static str, [fg, over, bg, ripple]: [&'static str; 4]| {
+            div()
+                .id(id)
+                .relative()
+                .h(px(26.))
+                .px(px(8.))
+                .rounded(px(10.))
+                .flex()
+                .items_center()
+                .cursor_pointer()
+                .text_size(px(11.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(c(fg))
+                .hover(|s| s.bg(c(bg)).text_color(c(over)))
+                .child(anim::ripple_of("ripple", anim::Shape::Rounded(10.), ripple))
+                .child(t(words))
+        };
+        let light = ["lightButtonFg", "lightButtonFgOver", "lightButtonBgOver", "lightButtonBgRipple"];
+        let red = ["attentionButtonFg", "attentionButtonFgOver", "attentionButtonBgOver", "attentionButtonBgRipple"];
+        let choose = |open, always| cx.listener(move |this: &mut Self, _: &ClickEvent, window, cx| this.rooms_choose(open, always, window, cx));
+        let close = div()
+            .id("rooms-close")
+            .relative()
+            .group("rooms-close")
+            .w(px(28.))
+            .h(px(29.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .child(anim::ripple_of("ripple", anim::Shape::Circle(14.), "windowBgOver"))
+            .child(icon("dialogs_cancel_search", c("dialogsMenuIconFg"), scale))
+            .on_click(choose(false, None));
+        // PaintPillOutline
+        let bg = c("dialogsBg");
+        let edge = if bg.l >= 0.5 { gpui::black().opacity(20. / 255.) } else { gpui::white().opacity(20. / 255.) };
+        let shadow = BoxShadow::new(px(0.), px(1.), c("windowShadowFg").opacity(0.09)).blur_radius(px(1.5));
+        let card = div()
+            .absolute()
+            .top(px(TITLE + 10.)) // restoreWindowsOfferPosition
+            .right(px(10.))
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .px(px(18. - 8.)) // the sides of the buttons stand out
+            .pt(px(6.))
+            .pb(px(8.))
+            .rounded(px(22.)) // PillRadius
+            .border_1()
+            .border_color(edge)
+            .bg(bg)
+            .shadow(vec![shadow])
+            .font_family(FONT)
+            .text_color(c("windowFg"))
+            .flex()
+            .flex_col()
+            .gap(px(2.)) // restoreWindowsOfferSkip
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(6.))
+                    .pl(px(8.))
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(t("lng_restore_windows_question"))
+                    .child(close),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .gap(px(6.)) // restoreWindowsOfferButtonSkip
+                    .child(button("rooms-always", "lng_restore_windows_always", light).on_click(choose(true, Some(true))))
+                    .child(button("rooms-once", "lng_restore_windows_restore", light).on_click(choose(true, None)))
+                    .child(button("rooms-never", "lng_restore_windows_never", red).on_click(choose(false, Some(false)))),
+            );
+        Some(anim::show("rooms-offer", anim::USUAL, card, |el, t| el.opacity(t)).into_any_element())
+    }
+
+    /// The other windows are told what they show of the accounts.
+    pub fn rooms_tell(&mut self, cx: &mut Context<Self>) {
+        if self.rooms.all.borrow().is_empty() {
+            return;
+        }
+        let briefs: Vec<_> = self.views().map(|view| view.read(cx).brief()).collect();
+        let views: Vec<_> = self.rooms.all.borrow().iter().filter_map(|open| open.view.upgrade()).collect();
+        for view in views {
+            if view.read(cx).windows.briefs != briefs {
+                view.update(cx, |this, cx| {
+                    this.windows.briefs = briefs.clone();
+                    cx.notify();
+                });
+            }
+        }
     }
 
     fn room_of(&self, number: u32, kind: Kind) -> Option<WindowHandle<Room>> {
@@ -365,11 +703,6 @@ impl Shell {
         .is_ok()
     }
 
-    /// Whether something is so in one of the other windows
-    pub fn rooms_any(&self, so: impl Fn(&Rustgram) -> bool, cx: &App) -> bool {
-        self.rooms.all.borrow().iter().filter_map(|open| open.view.upgrade()).any(|view| so(view.read(cx)))
-    }
-
     pub fn rooms_close(&mut self, which: impl Fn(&Open) -> bool, cx: &mut Context<Self>) {
         let gone: Vec<_> = self.rooms.all.borrow().iter().filter(|open| which(open)).map(|open| open.window).collect();
         for room in gone {
@@ -381,6 +714,13 @@ impl Shell {
     /// have no windows any more. The window of the account itself stays.
     pub fn rooms_leave(&mut self, number: u32, over: bool, cx: &mut Context<Self>) {
         self.rooms_close(|open| open.number == number && (over || open.kind != Kind::Account), cx);
+        if over {
+            // Its number may be given to another account at the next start.
+            let Rooms { closed, behind, waiting, .. } = &mut self.rooms;
+            for list in [closed, behind, waiting] {
+                list.retain(|closed| closed.number != number);
+            }
+        }
     }
 
     /// reopenLastClosedWindow
@@ -404,13 +744,11 @@ impl Shell {
             for Closed { number, kind, place } in std::mem::take(&mut self.rooms.behind) {
                 self.room_open(number, (kind, 0), Some(place), window, cx);
             }
+            self.rooms_back(window, cx);
         } else if !self.rooms.all.borrow().is_empty() {
-            let spot = |open: &Open| {
-                let place = open.view.upgrade()?.read(cx).layout.spot()?;
-                Some(Closed { number: open.number, kind: open.kind, place })
-            };
-            let open: Vec<_> = self.rooms.all.borrow().iter().filter_map(spot).collect();
-            self.rooms.behind.extend(open);
+            let waiting = std::mem::take(&mut self.rooms.waiting);
+            self.rooms.behind = self.rooms_there(cx);
+            self.rooms.waiting = waiting;
             self.rooms_close(|_| true, cx);
         }
     }
@@ -418,6 +756,7 @@ impl Shell {
     /// The settings were changed in such a window: they are those of the main
     /// one, which writes them down and tells the rest.
     fn room_changed(&mut self, view: &Entity<Rustgram>, cx: &mut Context<Self>) {
+        self.rooms_note(cx);
         let layout = {
             let mut all = self.rooms.all.borrow_mut();
             let Some(open) = all.iter_mut().find(|open| open.view == *view) else { return };
@@ -478,11 +817,6 @@ impl Rustgram {
         cx.notify();
     }
 
-    /// Whether the list of the window is this one, so that it has no way back
-    pub fn room_lists(&self, kind: Kind) -> bool {
-        self.windows.kind == Some(kind)
-    }
-
     /// The window of a chat, or of its topics
     pub fn room_ask_chat(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         let forum = self.chat(id).is_some_and(|chat| chat.forum);
@@ -533,12 +867,6 @@ impl Rustgram {
             });
         });
         true
-    }
-
-    /// Whether the message to go to is in a chat that opens elsewhere
-    pub fn room_jumps(&mut self, message: i64) -> bool {
-        let passed = self.windows.passed.as_mut();
-        passed.map(|passed| *passed = message).is_some()
     }
 
     /// Shows what the window is for: showByInitialId
@@ -621,11 +949,6 @@ impl Rustgram {
         self.switch(None, None, cx);
     }
 
-    /// Under which name the wallpaper of this window is made: each has its own size
-    pub fn room_wall(&self) -> SharedString {
-        self.windows.kind.map_or("chat".into(), |kind| format!("chat-{}-{kind:?}", self.number).into())
-    }
-
     /// Whether another window with this account shows a chat
     pub fn room_shares(&self, id: i64, cx: &Context<Self>) -> bool {
         self.room_others(cx).iter().any(|view| {
@@ -637,25 +960,10 @@ impl Rustgram {
     /// All the other windows
     fn room_others(&self, cx: &Context<Self>) -> Vec<Entity<Self>> {
         let rooms: Vec<_> = self.windows.all.borrow().iter().map(|open| open.view.clone()).collect();
-        let mains = self.peers.borrow().iter().map(|(_, view)| view.clone()).collect::<Vec<_>>();
+        let mains = if self.windows.kind.is_some() { &self.windows.mains } else { &self.peers };
+        let mains = mains.borrow().iter().map(|(_, view)| view.clone()).collect::<Vec<_>>();
         let own = cx.entity_id();
         rooms.into_iter().chain(mains).filter(|view| view.entity_id() != own).filter_map(|view| view.upgrade()).collect()
-    }
-
-    /// Calls belong to the main window of the account. Returns whether this is
-    /// another one, so that the main one does it.
-    pub fn room_to_main(&self, act: impl FnOnce(&mut Self, &mut Context<Self>), cx: &mut Context<Self>) -> bool {
-        if self.windows.kind.is_none() {
-            return false;
-        }
-        let main = self.peers.borrow().iter().find(|(number, _)| *number == self.number).map(|(_, view)| view.clone());
-        if let Some(main) = main {
-            let _ = main.update(cx, |main, cx| {
-                act(main, cx);
-                cx.emit(Ask::Call);
-            });
-        }
-        true
     }
 
     /// Only one window plays: what is heard in the others stops.
@@ -718,7 +1026,7 @@ impl Rustgram {
     }
 
     /// MainWindow::updateTitle
-    fn room_title(&self, cx: &App) -> String {
+    fn room_title(&self) -> String {
         let layout = &self.layout;
         let chat = self.selected.filter(|_| !layout.no_title_chat).and_then(|id| self.chat(id));
         let topic = self.thread.as_ref().and_then(|thread| self.forums.topic(thread.chat, thread.topic?));
@@ -727,11 +1035,10 @@ impl Rustgram {
             None if chat.id == self.me => (t("lng_saved_messages").into(), chat.unread),
             None => (chat.title.clone(), chat.unread),
         });
-        let user = self.has_neighbours() && !layout.no_title_account;
-        let user = if user { self.brief_name() } else { String::new() };
-        let peers = self.peers.borrow();
-        let all = || peers.iter().filter_map(|(_, view)| view.upgrade()).map(|view| view.read(cx).unread_chats()).sum();
-        title(name, &user, if layout.no_title_count { 0 } else { all() })
+        let briefs = &self.windows.briefs;
+        let user = if briefs.len() > 1 && !layout.no_title_account { self.brief_name() } else { String::new() };
+        let all = briefs.iter().map(|brief| brief.unread).sum();
+        title(name, &user, if layout.no_title_count { 0 } else { all })
     }
 }
 
@@ -751,6 +1058,18 @@ fn title(chat: Option<(String, i32)>, user: &str, unread: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_is_read_as_it_was_written() {
+        let kinds = [Kind::Account, Kind::Archive, Kind::Forum(-7), Kind::Chat(5), Kind::Topic(-7, 3), Kind::Saved(9)];
+        for kind in kinds {
+            let closed = Closed { number: 2, kind, place: [-10., 20.5, 600., 450.] };
+            assert_eq!(Closed::read(&closed.text()), Some(closed));
+        }
+        for wrong in ["", "1 2 3 4 5", "1 2 3 0 5 chat 5", "1 2 3 4 5 chat", "1 2 3 4 5 window 5", "1 NaN 3 4 5 account"] {
+            assert_eq!(Closed::read(wrong), None, "{wrong}");
+        }
+    }
 
     #[test]
     fn a_window_is_named_after_its_chat() {
