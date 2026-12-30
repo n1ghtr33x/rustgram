@@ -60,6 +60,8 @@ pub enum Ask {
     Several(crate::chats::choose::Several),
     /// The same for what is about the archive: `chats/archive.rs`
     Archive(crate::chats::archive::Page),
+    /// About what was found lately: `chats/recent.rs`
+    Forget(crate::chats::recent::Forget),
     /// And about the notifications of a chat: `chats/mute.rs`
     Mute(crate::chats::mute::Page),
 }
@@ -175,6 +177,10 @@ impl Rustgram {
                 let (body, button) = self.mute_page(page, cx);
                 (crate::kit::lang::t("lng_mute_box_title"), body, button, "lightButtonFg")
             }
+            Ask::Forget(forget) => {
+                let (body, button) = self.recent_box(forget);
+                ("", body, button, "attentionButtonFg")
+            }
             Ask::Archive(page) => {
                 let (title, body) = self.archive_box(page, cx);
                 (title, body, "", "lightButtonFg")
@@ -215,6 +221,7 @@ impl Rustgram {
             Ask::End { chat } => self.end_secret(chat, cx),
             Ask::Timer { .. } | Ask::Key { .. } | Ask::Archive(_) => {}
             Ask::Several(several) => self.choice_agreed(several, cx),
+            Ask::Forget(forget) => self.recent_forget(forget, cx),
             Ask::Mute(page) => self.mute_agreed(page, cx),
         }
     }

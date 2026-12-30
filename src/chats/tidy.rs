@@ -2,8 +2,10 @@
 //! most and recent stickers.
 
 use crate::{
+    chats::{recent::Forget, secret::Ask},
     kit::boxes::Dialog,
     kit::emoji,
+    kit::lang::t,
     messages::later::small,
     groups::manage::Sure,
     kit::theme::c,
@@ -211,9 +213,15 @@ impl Rustgram {
                 cx.notify();
             }),
         );
+        let words = t("lng_recent_hide_top");
+        let hide = menu_item("frequent-hide", "menu_cancel", words, scale).text_color(c("attentionButtonFg"));
+        let hide = hide.on_click(cx.listener(|this, _, window, cx| {
+            this.recent.menu = None;
+            this.ask(Dialog::Secret(Ask::Forget(Forget::People)), window, cx);
+        }));
         Some(popup(
             at,
-            vec![item],
+            vec![item, hide],
             cx.listener(|this, _, _, cx| {
                 this.recent.menu = None;
                 cx.notify();

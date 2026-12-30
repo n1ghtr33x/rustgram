@@ -17,6 +17,7 @@ use crate::{
         self, ALL, ARCHIVE, Chat, ChatKind, Folder, Promo,
     },
     kit::theme::c,
+    search::words,
     stories::unfold::FULL,
 };
 use gpui::{
@@ -41,20 +42,30 @@ fn row_shape(topics: bool, marks: bool) -> (f32, f32, f32) {
 }
 
 impl Rustgram {
-    /// The chats of the open folder, or everything that is searched for.
-    pub fn visible_chats(&self, cx: &Context<Self>) -> Vec<&Chat> {
-        self.chats_in(self.folder, &self.search.read(cx).text().trim().to_lowercase())
+    /// Whether the names of a chat have words that begin like those.
+    pub fn chat_named(&self, chat: &Chat, query: &[String]) -> bool {
+        let username = self.people.get(&chat.peer).map(|person| person.username.as_str());
+        let username = username.or_else(|| self.td.as_ref()?.usernames.get(&chat.id).map(String::as_str));
+        let mut names = format!("{} {}", chat.title, username.unwrap_or_default());
+        if chat.id == self.me {
+            names += " Saved messages ";
+            names += t("lng_saved_messages");
+        }
+        let mut kept = self.chat_list.names.borrow_mut();
+        let index = kept.entry(names).or_insert_with_key(|names| words::index(names));
+        words::fits(index, query)
     }
 
-    /// The chats of a folder in their order, or all that have `query` in
+    /// The chats of a folder in their order, or all that `query` finds by
     /// their names.
     pub fn chats_in(&self, folder: i32, query: &str) -> Vec<&Chat> {
+        let wanted = words::words(query);
         let order = |chat: &Chat| {
             if query.is_empty() {
                 chat.lists.get(&folder).map(|(order, _)| *order)
             } else {
-                let found = chat.title.to_lowercase().contains(query);
-                chat.lists.values().map(|(order, _)| *order).max().filter(|_| found)
+                let order = chat.lists.values().map(|(order, _)| *order).max()?;
+                (!wanted.is_empty() && self.chat_named(chat, &wanted)).then_some(order)
             }
         };
         let mut chats: Vec<(i64, &Chat)> =
@@ -70,19 +81,13 @@ impl Rustgram {
             return Vec::new();
         }
         let narrow = !is_single(window) && self.layout.collapsed;
-        let searching = !self.search.read(cx).text().trim().is_empty();
+        let searching = self.searching(cx);
         let recent = if searching || narrow { Vec::new() } else { self.recent_chats() };
         if !recent.is_empty() {
             return recent;
         }
-        let mut chats: Vec<i64> = self.visible_chats(cx).iter().map(|chat| chat.id).collect();
-        if searching && (self.global.posts || self.global.filters.active()) {
-            chats.clear();
-        } else if searching {
-            let more = self.more_known(&chats);
-            chats.extend(more);
-        }
-        chats
+        let chats = if searching { self.found_chats(cx) } else { self.chats_in(self.folder, "") };
+        chats.iter().map(|chat| chat.id).collect()
     }
 
     /// A key of the list of chats: processKeyDispatch of the list and
@@ -110,7 +115,7 @@ impl Rustgram {
             ("enter", _) if Keys::repeats(cx) => return true,
             ("enter", at) => {
                 let Some(id) = chats.get(at.unwrap_or(0)).copied() else { return false };
-                let listed = !self.search.read(cx).text().trim().is_empty() || !self.recent_chats().is_empty();
+                let listed = self.searching(cx) || !self.recent_chats().is_empty();
                 if listed {
                     self.add_recent(id, cx);
                 }
@@ -496,17 +501,10 @@ impl Rustgram {
         }
         // The next frame may ask for more chats by what this one measures.
         self.chat_list.drawn.set(true);
-        let searching = !self.search.read(cx).text().trim().is_empty();
+        let searching = self.searching(cx);
         let archived = !self.layout.archive_in_menu
             && self.chats.iter().any(|chat| chat.lists.contains_key(&ARCHIVE));
-        let mut chats = self.visible_chats(cx);
-        if searching && (self.global.posts || self.global.filters.active()) {
-            // Only messages have a kind and a time.
-            chats.clear();
-        } else if searching {
-            let shown: Vec<i64> = chats.iter().map(|chat| chat.id).collect();
-            chats.extend(self.more_known(&shown).into_iter().filter_map(|id| self.chat(id)));
-        }
+        let mut chats = if searching { self.found_chats(cx) } else { self.chats_in(self.folder, "") };
         let recent = if searching || narrow { Vec::new() } else { self.recent_chats() };
         let recently = !recent.is_empty();
         if recently {
@@ -522,10 +520,13 @@ impl Rustgram {
         if recently {
             before.push(self.recent_head(cx).into_any_element());
         }
+        if searching && self.global.channels && self.global.query.is_empty() && !chats.is_empty() {
+            before.push(crate::search::global::header(t("lng_channels_your_title").into()).into_any_element());
+        }
         let after = match searching {
             true => {
                 let shown: Vec<i64> = chats.iter().map(|chat| chat.id).collect();
-                self.global_rows(&shown, cx)
+                self.global_rows(&shown, scale, cx)
             }
             false => Vec::new(),
         };
@@ -538,7 +539,7 @@ impl Rustgram {
         // The cross is there while the user is in the search: updateCancelSearch.
         let crossed = searching || recently || state.focused;
         // dialogsFilter: another ground and a line around it with the focus
-        let (field_bg, field_line) = match state.focused {
+        let (field_bg, field_line) = match state.focused || self.carry_sought().is_some() {
             true => (c("filterInputActiveBg"), c("windowBgRipple")),
             false => (c("filterInputInactiveBg"), gpui::transparent_black()),
         };
@@ -616,6 +617,7 @@ impl Rustgram {
                         .pl(px(15.))
                         .pr(px((28f32).max(beside + if locks { 30. } else { 0. })))
                         .pt(px(6.))
+                        .child(self.carry_field())
                         .child(self.search.clone())
                         .when(locks, |el| {
                             // The lock stands before the small stories.
@@ -657,8 +659,8 @@ impl Rustgram {
                         )
                     }),
             )
-            .when(searching && !narrow, |el| el.child(self.global_filters(scale, cx)))
-            .when(tabs, |el| el.child(self.folder_tabs(cx)))
+            .when(crossed && !narrow, |el| el.child(self.global_filters(scale, cx)))
+            .when(tabs && !(crossed && !narrow), |el| el.child(self.folder_tabs(cx)))
             .when(unfolded > 0., |el| {
                 el.child(div().flex_none().w_full().h(px(FULL * unfolded)).overflow_hidden().children(large))
             })
@@ -720,16 +722,7 @@ impl Rustgram {
                             .children(before)
                             .child(rows)
                             .children(after)
-                            .when(empty && searching && !narrow, |el| {
-                                el.child(
-                                    div()
-                                        .p(px(20.))
-                                        .flex()
-                                        .justify_center()
-                                        .text_color(c("windowSubTextFg"))
-                                        .child(self.global_state()),
-                                )
-                            })
+                            .when(empty && searching && !narrow, |el| el.child(self.search_empty(scale, cx)))
                             .when(empty && !searching, |el| match self.chats_skeleton(narrow) {
                                 Some(skeleton) => el.child(skeleton),
                                 None => el.when(!narrow, |el| el.child(self.chats_empty(cx))),
@@ -762,6 +755,7 @@ impl Rustgram {
             .top(px(-2.))
             .size(px(35.))
             .when(shown, |el| {
+                let el = el.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default());
                 el.cursor_pointer().on_click(cx.listener(|this, _, window, cx| {
                     // The first press empties the field, the next one leaves it.
                     if !this.clear_search(cx) {

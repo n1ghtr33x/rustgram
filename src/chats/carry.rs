@@ -12,7 +12,7 @@ use crate::{
     ui::{Rustgram, badge},
 };
 use gpui::{
-    AnyElement, Bounds, Canvas, Context, Div, DragMoveEvent, ExternalPaths, Pixels, Point, Stateful, Task, anchored,
+    AnyElement, Bounds, Canvas, Context, Div, DragMoveEvent, ExternalPaths, Pixels, Point, Stateful, Task, Window, anchored,
     canvas, deferred, div, point, prelude::*, px,
 };
 use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
@@ -21,6 +21,9 @@ use tdlib_rs::functions;
 /// kStartDragToFilterThresholdX, and kStartDragToFilterThresholdY for a pinned
 /// chat, which changes places with the others before
 const START: (f32, f32) = (30., 75.);
+/// The search field among the spots of the folders: a chat that is dropped
+/// there is searched in.
+const FIELD: i32 = i32::MIN;
 /// startDragDistance: so far a folder is pulled before it moves
 const LIFT: f32 = 10.;
 /// ChoosePeerByDragTimeout: files rest so long over a chat before it opens
@@ -95,13 +98,13 @@ impl Rustgram {
     }
 
     /// The pointer moves, and `held` tells whether the button is still down.
-    pub fn carry_move(&mut self, at: Point<Pixels>, held: bool, cx: &mut Context<Self>) {
+    pub fn carry_move(&mut self, at: Point<Pixels>, held: bool, window: &mut Window, cx: &mut Context<Self>) {
         let carry = &self.chat_list.carry;
         if carry.press.is_none() && carry.chats.is_none() && carry.folder.is_none() {
             return;
         }
         if !held {
-            return self.carry_release(cx);
+            return self.carry_release(window, cx);
         }
         self.folder_lift(at, cx);
         if let Some((_, mouse)) = &mut self.chat_list.carry.chats {
@@ -112,7 +115,7 @@ impl Rustgram {
         let choosing = self.choosing();
         let pinned = self.chat(id).and_then(|chat| chat.lists.get(&self.folder)).is_some_and(|(_, pinned)| *pinned);
         let busy = self.chat_list.moving.dragging() || self.chat_list.choice.sweeps();
-        if busy || !leaves(at - from, pinned, choosing) || self.folders.len() < 2 {
+        if busy || !leaves(at - from, pinned, choosing) {
             return;
         }
         let mut ids: Vec<i64> = self.choice_chats().iter().map(|chat| chat.id).filter(|other| *other != id).collect();
@@ -143,13 +146,23 @@ impl Rustgram {
         self.carry_target().map_or(self.folder, |(folder, _)| folder)
     }
 
-    pub fn carry_release(&mut self, cx: &mut Context<Self>) {
+    /// The chat that is held over the search field
+    pub fn carry_sought(&self) -> Option<i64> {
+        let (ids, at) = self.chat_list.carry.chats.as_ref()?;
+        let over = self.chat_list.carry.spots.borrow().get(&FIELD).is_some_and(|spot| spot.contains(at));
+        ids.first().copied().filter(|_| over && ids.len() == 1)
+    }
+
+    pub fn carry_release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.folder_drop(cx);
-        let target = self.carry_target();
+        let (target, sought) = (self.carry_target(), self.carry_sought());
         let carry = &mut self.chat_list.carry;
         carry.press = None;
         let Some((ids, _)) = carry.chats.take() else { return };
-        if let Some((folder, add)) = target {
+        if let Some(chat) = sought {
+            self.choice_clear(cx);
+            self.search_in_chat(chat, window, cx);
+        } else if let Some((folder, add)) = target {
             self.choice_clear(cx);
             self.put_in_folder(ids, folder, add, cx);
         }
@@ -181,17 +194,26 @@ impl Rustgram {
         arranged(&ids, &group).into_iter().filter_map(find).collect()
     }
 
-    /// The button of a folder at the place where it is on its way, with its
-    /// spot noted for what is carried there
-    pub fn folder_place(&self, id: i32, across: bool, button: Stateful<Div>, cx: &mut Context<Self>) -> AnyElement {
+    /// Notes where the search field is.
+    pub fn carry_field(&self) -> Canvas<()> {
+        self.carry_spot(FIELD)
+    }
+
+    fn carry_spot(&self, id: i32) -> Canvas<()> {
         let spots = self.chat_list.carry.spots.clone();
-        let note: Canvas<()> = canvas(
+        let note = canvas(
             move |spot, _, _| {
                 spots.borrow_mut().insert(id, spot);
             },
             |_, _, _, _| {},
         );
-        let button = button.child(note.absolute().inset_0()).on_mouse_down(
+        note.absolute().inset_0()
+    }
+
+    /// The button of a folder at the place where it is on its way, with its
+    /// spot noted for what is carried there
+    pub fn folder_place(&self, id: i32, across: bool, button: Stateful<Div>, cx: &mut Context<Self>) -> AnyElement {
+        let button = button.child(self.carry_spot(id)).on_mouse_down(
             gpui::MouseButton::Left,
             cx.listener(move |this, event: &gpui::MouseDownEvent, _, _| this.folder_press(id, across, event.position)),
         );

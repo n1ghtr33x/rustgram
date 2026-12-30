@@ -183,7 +183,7 @@ impl Rustgram {
 
     /// Whether the menu of a chat offers to choose it: it is in the list.
     pub fn may_choose_here(&self, id: i64, cx: &Context<Self>) -> bool {
-        let plain = self.forums.open.is_none() && self.search.read(cx).text().is_empty() && self.recent_chats().is_empty();
+        let plain = self.forums.open.is_none() && !self.searching(cx) && self.recent_chats().is_empty();
         plain && self.chat(id).is_some_and(|chat| may_choose(chat) && chat.lists.contains_key(&self.folder))
     }
 
@@ -497,7 +497,8 @@ impl Rustgram {
             });
         anim::follow("choice-in", [f32::from(choosing)], anim::SLIDE_WRAP_DURATION, bar, move |el, [t]| {
             match t <= 0. {
-                true => el.invisible(),
+                // It is still in the way of the mouse unless it has no size.
+                true => el.size(px(0.)).invisible(),
                 false => el.top(px(-height * (1. - anim::ease_out_circ(t)))),
             }
         })

@@ -336,8 +336,7 @@ impl Rustgram {
             return right.then_some(Goal::LeaveForum);
         }
         // Telegram Desktop goes from tab to tab there and never leaves it.
-        let searching = !self.search.read(cx).text().trim().is_empty();
-        if searching || self.chat_list.focused || !self.recent_chats().is_empty() {
+        if self.searching(cx) || self.chat_list.focused || !self.recent_chats().is_empty() {
             return None;
         }
         if !right
@@ -624,7 +623,7 @@ impl Rustgram {
                                 let held = event.pressed_button == Some(MouseButton::Left);
                                 this.pins_move(event.position.y, held, cx);
                                 this.choice_drag(event.position.y, held, cx);
-                                this.carry_move(event.position, held, cx);
+                                this.carry_move(event.position, held, window, cx);
                                 // The photo has to be under the pointer all the time.
                                 let left = this.chat_list.scroll.bounds().left();
                                 let photo = event.position.x - left < px(68.);
@@ -651,13 +650,13 @@ impl Rustgram {
                         }
                     }
                 });
-                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
                     if list && phase.capture() {
                         let _ = view.update(cx, |this, cx| match event.button {
                             MouseButton::Left => {
                                 this.pins_release(cx);
                                 this.choice_release(cx);
-                                this.carry_release(cx);
+                                this.carry_release(window, cx);
                                 this.chat_list.hold = None;
                             }
                             MouseButton::Middle => this.quick_fade(cx),

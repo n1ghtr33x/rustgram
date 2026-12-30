@@ -87,6 +87,9 @@ pub struct ListState {
     /// of the chosen chats
     pub archive_menu: Option<(Menu, Point<Pixels>)>,
     pub quiet: super::mute::Quiet,
+    /// The words that names are found by, as they are looked at with every
+    /// frame of a search
+    pub names: std::cell::RefCell<std::collections::HashMap<String, Vec<String>>>,
     /// What is set about the archive
     pub archive: archive::Kept,
     /// The chats that are chosen to do something with all of them
@@ -285,7 +288,9 @@ impl Rustgram {
         let near = known && most - top < NEAR;
         // What is found, and what was found lately, stands in the place of the
         // chats and is scrolled like them: its end is not theirs.
-        if near && self.search.read(cx).text().trim().is_empty() && self.recent_chats().is_empty() {
+        if near && self.searching(cx) {
+            self.find_more(cx);
+        } else if near && self.recent_chats().is_empty() {
             self.chats_load_more(folder, cx);
         }
     }

@@ -2,7 +2,10 @@
 //! wait between messages in groups with slow mode.
 
 use crate::{
+    chats::secret::Ask,
+    kit::boxes::Dialog,
     kit::emoji,
+    kit::lang::t,
     groups::manage::Page,
     telegram::model::ChatKind,
     telegram::td::CHANNELS,
@@ -26,10 +29,19 @@ pub struct Recent {
     pub top: Vec<i64>,
     /// The person whose menu is open, and where
     pub menu: Option<(i64, gpui::Point<gpui::Pixels>)>,
+    /// Whether all of those people are shown, and not only one line of them
+    all: bool,
     /// Whether the search field is being used
     open: bool,
     /// When the user left it
     left: Option<Instant>,
+}
+
+/// What is forgotten after a question
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Forget {
+    Chats,
+    People,
 }
 
 impl Recent {
@@ -123,6 +135,36 @@ impl Rustgram {
         .detach();
     }
 
+    /// lng_recent_remove
+    pub fn drop_recent(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.recent.chats.retain(|other| *other != id);
+        cx.notify();
+        if let Some(client) = self.client() {
+            self.attempt(t("own_settings_failed"), cx, functions::remove_recently_found_chat(id, client));
+        }
+    }
+
+    pub fn recent_box(&self, forget: Forget) -> (Div, &'static str) {
+        let (words, button) = match forget {
+            Forget::Chats => ("lng_recent_clear_sure", "lng_recent_clear"),
+            Forget::People => ("lng_recent_hide_sure", "lng_recent_hide_button"),
+        };
+        (crate::kit::boxes::label(t(words)), t(button))
+    }
+
+    pub fn recent_forget(&mut self, forget: Forget, cx: &mut Context<Self>) {
+        if forget == Forget::Chats {
+            return self.clear_recent(cx);
+        }
+        self.recent.top.clear();
+        cx.notify();
+        if let Some(client) = self.client() {
+            let on = enums::OptionValue::Boolean(types::OptionValueBoolean { value: true });
+            let request = functions::set_option("disable_top_chats".into(), Some(on), client);
+            self.attempt(t("own_settings_failed"), cx, request);
+        }
+    }
+
     fn clear_recent(&mut self, cx: &mut Context<Self>) {
         self.recent.chats.clear();
         cx.notify();
@@ -135,6 +177,9 @@ impl Rustgram {
     /// Faces of the people one writes to most, above what was found lately
     pub fn frequent(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let top: Vec<_> = self.recent.top.iter().filter_map(|id| self.chat(*id)).collect();
+        // The faces that do not fit in one line can be shown under it.
+        let more = top.len() as f32 * 66. + 8. > self.chat_list.scroll.bounds().size.width.as_f32();
+        let all = self.recent.all && more;
         if !self.recent.open || top.is_empty() {
             return None;
         }
@@ -181,8 +226,30 @@ impl Rustgram {
             .py(px(7.))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(c("windowSubTextFg"))
-            .child("Частые контакты");
-        let faces = div().id("frequent").flex().overflow_x_scroll().px(px(4.)).children(faces);
+            .flex()
+            .justify_between()
+            .child(t("lng_recent_frequent"))
+            .when(more, |el| {
+                let words = t(if all { "lng_recent_frequent_collapse" } else { "lng_recent_frequent_all" });
+                el.child(
+                    div()
+                        .id("frequent-all")
+                        .cursor_pointer()
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(c("windowActiveTextFg"))
+                        .child(words)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.recent.all = !this.recent.all;
+                            cx.notify();
+                        })),
+                )
+            });
+        let faces = div()
+            .id("frequent")
+            .flex()
+            .map(|el| if all { el.flex_wrap() } else { el.overflow_x_scroll() })
+            .px(px(4.))
+            .children(faces);
         Some(div().flex_none().child(head).child(faces).into_any_element())
     }
 
@@ -206,7 +273,9 @@ impl Rustgram {
                     .cursor_pointer()
                     .text_color(c("windowActiveTextFg"))
                     .child("Очистить")
-                    .on_click(cx.listener(|this, _, _, cx| this.clear_recent(cx))),
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.ask(Dialog::Secret(Ask::Forget(Forget::Chats)), window, cx)
+                    })),
             )
     }
 
