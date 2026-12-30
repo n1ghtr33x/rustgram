@@ -232,7 +232,7 @@ impl Editor {
             let _ = this.update(cx, |this, cx| {
                 if Rc::ptr_eq(&this.coming, &ticket) {
                     drop(ticket);
-                    let _ = this.owner.update(cx, |app, cx| app.notify_user("Не удалось скачать файл".into(), cx));
+                    let _ = this.owner.update(cx, |app, cx| app.notify_user(t("own_could_not_download_the").into(), cx));
                     cx.notify();
                 }
             });

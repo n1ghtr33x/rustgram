@@ -1,5 +1,6 @@
 //! Asks Telegram for what a profile shows, page by page where there is much.
 
+use crate::kit::lang::t;
 use crate::{
     groups::manage::{is_member, users},
     media::viewer::Shot,
@@ -63,7 +64,7 @@ pub fn birthday_line(date: &types::Birthdate, today: (i64, u32, u32)) -> (String
         Some(years) => tn("lng_info_birthday_years", years, &[("date", &words)]),
         None => words,
     };
-    (words, BIRTHDAY)
+    (words, t(BIRTHDAY))
 }
 
 fn today() -> (i64, u32, u32) {
@@ -104,7 +105,7 @@ impl Page {
         let found = functions::get_text_entities(text.clone(), client).await;
         let entities = found.map_or(Vec::new(), |TextEntities::TextEntities(found)| found.entities);
         self.about = requests::entities(&types::FormattedText { text: text.clone(), entities });
-        self.lines.push((text, "Описание"));
+        self.lines.push((text, t("own_description")));
     }
 }
 
@@ -159,7 +160,7 @@ async fn person(user: i64, client: i32) -> Page {
         }
         if let Some(bio) = info.bio.filter(|bio| !bio.text.is_empty()) {
             page.about = requests::entities(&bio);
-            page.lines.push((bio.text, "О себе"));
+            page.lines.push((bio.text, t("lng_bio_placeholder")));
         }
         if let Some(date) = info.birthdate {
             page.lines.push(birthday_line(&date, today()));
@@ -180,7 +181,7 @@ async fn person(user: i64, client: i32) -> Page {
             page.lines.extend(crate::groups::boosts::company(info));
         }
         if let Some(note) = info.note.filter(|note| !note.text.is_empty()) {
-            page.lines.push((note.text, crate::settings::account::NOTE));
+            page.lines.push((note.text, t(crate::settings::account::NOTE)));
         }
         page.common = info.group_in_common_count;
         if page.common > 0
@@ -216,7 +217,7 @@ async fn group(id: i64, client: i32) -> Page {
             page.names = names(found.usernames);
         }
         if let Some(name) = page.names.first() {
-            page.lines.push((format!("https://t.me/{name}"), "Ссылка"));
+            page.lines.push((format!("https://t.me/{name}"), t("lng_create_group_link")));
         }
         if let Ok(SupergroupFullInfo::SupergroupFullInfo(info)) =
             functions::get_supergroup_full_info(group, client).await
@@ -254,7 +255,7 @@ async fn topic_page(chat: i64, topic: i32, client: i32) -> Page {
 
 fn topic_line(name: Option<&String>, group: i64, topic: i32) -> (String, &'static str) {
     match name {
-        Some(name) => (format!("https://t.me/{name}/{topic}"), "Ссылка"),
+        Some(name) => (format!("https://t.me/{name}/{topic}"), t("lng_create_group_link")),
         None => (format!("https://t.me/c/{group}/{topic}"), crate::kit::lang::t("lng_info_link_topic_label")),
     }
 }
@@ -553,14 +554,14 @@ impl Rustgram {
         if !person {
             let link = "https://t.me/rust_every_day".to_string();
             if user == 101 {
-                about("Новости языка. Чат: https://t.me/+rust_talks, архив: https://example.com/rust #rust", "Описание");
+                about("Новости языка. Чат: https://t.me/+rust_talks, архив: https://example.com/rust #rust", t("own_description"));
                 profile.names = vec!["rust_every_day".into(), "rust_news".into()];
-                profile.lines.insert(0, (link, "Ссылка"));
+                profile.lines.insert(0, (link, t("lng_create_group_link")));
             }
         } else if bot {
-            about("Погода в любом городе. Помощь: @example", "Описание");
+            about("Погода в любом городе. Помощь: @example", t("own_description"));
         } else if user == 3 {
-            about("Горы, фото и кофе ☕ Мой сайт: https://example.com/anna, канал @rust_every_day, #горы", "О себе");
+            about("Горы, фото и кофе ☕ Мой сайт: https://example.com/anna, канал @rust_every_day, #горы", t("lng_bio_placeholder"));
             let date = types::Birthdate { day: 14, month: 7, year: 1997 };
             profile.lines.push(birthday_line(&date, today()));
             profile.names = vec!["example".into(), "anna_vetrova".into(), "vetrova".into()];
@@ -587,7 +588,7 @@ pub fn post_line(post: &Message) -> String {
 
 /// Whether a line can be opened by others too: a name or an address of t.me
 pub fn shared_link(value: &str, what: &str) -> Option<String> {
-    match value.strip_prefix('@').filter(|_| what == NAMES) {
+    match value.strip_prefix('@').filter(|_| what == t(NAMES)) {
         Some(name) => Some(format!("https://t.me/{name}")),
         None => value.starts_with("https://t.me/").then(|| value.to_string()),
     }
@@ -615,7 +616,7 @@ mod tests {
 
     #[test]
     fn only_public_addresses_are_shared() {
-        assert_eq!(shared_link("@name", NAMES).as_deref(), Some("https://t.me/name"));
+        assert_eq!(shared_link("@name", t(NAMES)).as_deref(), Some("https://t.me/name"));
         assert_eq!(shared_link("https://t.me/name", "Ссылка").as_deref(), Some("https://t.me/name"));
         assert_eq!(shared_link("@name и другие", "О себе"), None);
         assert_eq!(shared_link("79000000000", "Телефон"), None);

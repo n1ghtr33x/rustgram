@@ -1,5 +1,6 @@
 //! Files: asking for them, their progress and what to do once they have come.
 
+use crate::kit::lang::t;
 use crate::{media::download_bar, ui::Rustgram};
 use gpui::{Context};
 use std::rc::Rc;
@@ -115,7 +116,7 @@ impl Rustgram {
                 self.bar_drop(id, cx);
                 let played = self.td.as_mut().and_then(|td| td.to_play.remove(&id)).is_some();
                 if asked || played {
-                    self.notify_user("Не удалось скачать файл".into(), cx);
+                    self.notify_user(t("own_could_not_download_the").into(), cx);
                 }
             }
         }

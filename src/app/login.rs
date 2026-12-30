@@ -3,18 +3,19 @@
 
 use crate::{
     app::accounts::Ask,
-    app::entry::{Code, Entry, Want},
+    app::entry::{Code, Entry, Robot, Want},
     app::keys::typed,
+    app::phone::Phone,
     kit::anim,
     kit::boxes::{Dialog, button},
     kit::icons::icon,
-    kit::input::{Paste, TextInput},
+    kit::input::{self, Paste, TextInput},
     kit::lang::{t, tf},
     kit::theme::c,
     ui::{Rustgram, TITLE, active_button, key_stop},
 };
 use gpui::{
-    AnimationExt, AnyElement, App, Bounds, Context, Div, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent,
+    AnimationExt, AnyElement, Bounds, Context, Div, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent,
     SharedString, Stateful, Window, canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px,
     size,
 };
@@ -203,21 +204,14 @@ fn trouble(text: &str, top: f32, centered: bool, fades: bool) -> AnyElement {
 /// introCountry and introPassword: a field of 300 by 61 whose text of 16
 /// stands 27 from the top, over a line that is 1 thick, 2 with the focus,
 /// and of activeLineFgError after a wrong answer: InputField::showError.
-fn field(input: &Entity<TextInput>, wrong: bool, window: &Window, cx: &App) -> Div {
-    let focused = input.focus_handle(cx).is_focused(window);
-    let (line, thick) = match (wrong, focused) {
-        (true, _) => ("activeLineFgError", 2.),
-        (false, true) => ("activeLineFg", 2.),
-        (false, false) => ("inputBorderFg", 1.),
-    };
-    let text = div().absolute().left(px(3.)).right(px(3.)).top(px(27.)).text_size(px(16.)).line_height(px(22.));
-    div()
-        .absolute()
-        .left(px(40.))
-        .w(px(300.))
-        .h(px(61.))
-        .child(text.child(input.clone()))
-        .child(div().absolute().left_0().right_0().bottom_0().h(px(thick)).bg(c(line)))
+fn field(input: &Entity<TextInput>, wrong: bool) -> Div {
+    field_at(input, 3., wrong)
+}
+
+/// The same with other margins at the sides of the text
+fn field_at(input: &Entity<TextInput>, side: f32, wrong: bool) -> Div {
+    let input = crate::kit::field::field(input).intro(side).wrong(wrong);
+    div().absolute().left(px(40.)).w(px(300.)).h(px(61.)).child(input)
 }
 
 pub fn qr(link: &str, scale: f32) -> Div {
@@ -230,7 +224,7 @@ pub fn qr(link: &str, scale: f32) -> Div {
 // one while that fades in; it is the same picture but for its token.
 fn qr_code(link: &str, scale: f32, fade: bool) -> Div {
     let Ok(code) = QrCode::with_error_correction_level(link, EcLevel::Q) else {
-        return error("Не удалось нарисовать QR-код".into());
+        return error(t("own_could_not_draw_the").into());
     };
     let modules = code.width();
     let dark: Vec<bool> = code.to_colors().into_iter().map(|m| m == Color::Dark).collect();
@@ -403,6 +397,52 @@ impl Rustgram {
             .children(cells)
     }
 
+    /// PhoneWidget: the country over its code and the number.
+    fn intro_phone(&self, entry: &Entry, phone: &Phone, window: &Window, cx: &mut Context<Self>) -> Div {
+        let scale = window.scale_factor();
+        let wrong = entry.error.is_some();
+        let known = phone.code.read(cx).text().len() > 1;
+        let name = match &phone.country {
+            Some(country) => country.name.clone(),
+            None => t(if known { "lng_bad_country_code" } else { "lng_country_code" }).into(),
+        };
+        // introCountry with introCountryIcon at introCountryIconPosition
+        let country = div()
+            .id("country")
+            .absolute()
+            .left(px(40.))
+            .top(px(96.))
+            .w(px(300.))
+            .h(px(61.))
+            .cursor_pointer()
+            .text_size(px(16.))
+            .line_height(px(22.))
+            .child(div().absolute().left(px(3.)).right(px(30.)).top(px(27.)).truncate().child(name))
+            .child(icon("intro_country_dropdown", c("menuIconFg"), scale).absolute().right(px(8.)).top(px(37.)))
+            .child(div().absolute().left_0().right_0().bottom_0().h(px(1.)).bg(c("inputBorderFg")));
+        let country = key_stop(country, "windowBgOver")
+            .on_click(cx.listener(|this, _, window, cx| this.ask_country(window, cx)));
+        // The dashes stand behind the digits, which take their place unseen.
+        let typed = entry.field.read(cx).text().to_string();
+        let rest = div()
+            .absolute()
+            .left(px(12.))
+            .top(px(27.))
+            .text_size(px(16.))
+            .line_height(px(22.))
+            .flex()
+            .child(div().opacity(0.).child(SharedString::from(typed)))
+            .child(div().text_color(c("placeholderFg")).child(phone.rest.replace(' ', "\u{a0}")));
+        let to_code = phone.code.clone();
+        // introPhoneTop, and introCountryCode and introPhone side by side
+        let number = field_at(&entry.field, 12., wrong).left(px(115.)).w(px(225.)).top(px(163.));
+        let number = number.child(rest).on_action(cx.listener(move |_, _: &input::Backspace, window, cx| {
+            // frontBackspaceEvent: out of an empty number into the code
+            window.focus(&to_code.focus_handle(cx), cx);
+        }));
+        div().child(country).child(field(&phone.code, wrong).w(px(64.)).top(px(163.))).child(number)
+    }
+
     /// What a step shows in its 380 by 384, which slide as one. A step that
     /// is not `live` is leaving: nothing in it appears anew.
     fn intro_step(&self, page: &Login, live: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -454,17 +494,23 @@ impl Rustgram {
                 let coded = matches!(entry.want, Want::Code | Want::EmailCode);
                 let wrong = entry.error.is_some();
                 // introStepFieldTop; under a code the link and then the error
-                let input = match &entry.code {
-                    Some((code, focus)) => self.intro_cells(code, focus, live, window, cx).into_any_element(),
-                    None => field(&entry.field, wrong, window, cx).top(px(96.)).into_any_element(),
+                let input = match (&entry.code, &entry.phone) {
+                    (Some((code, focus)), _) => self.intro_cells(code, focus, live, window, cx).into_any_element(),
+                    (_, Some(phone)) => self.intro_phone(entry, phone, window, cx).into_any_element(),
+                    _ => field(&entry.field, wrong).top(px(96.)).into_any_element(),
                 };
                 let below = if entry.code.is_some() { 114. + 50. } else { 96. + 61. };
-                let again = coded.then(|| {
-                    let link = way("entry-again", t("own_intro_code_again"))
-                        .on_click(cx.listener(|this, _, _, cx| this.entry_again(cx)));
-                    // introLinkTop
-                    div().absolute().left(px(44.)).top(px(below + 24.)).child(link)
+                // introLinkTop
+                let line = || div().absolute().left(px(44.)).top(px(below + 24.));
+                let again = coded.then(|| match (entry.robot.words(Instant::now()), entry.robot) {
+                    (Some(words), _) => Some(line().text_color(c("introDescriptionFg")).child(words)),
+                    (_, Robot::Silent(false)) => None,
+                    _ => Some(line().child(
+                        way("entry-again", t("own_intro_code_again"))
+                            .on_click(cx.listener(|this, _, _, cx| this.entry_again(cx))),
+                    )),
                 });
+                let again = again.flatten();
                 // introErrorBelowLinkTop and introErrorTop; the error of the phone is centred
                 let problem = entry.error.as_deref().map(|text| match entry.want {
                     Want::Phone => trouble(text, 235., true, live),
@@ -477,7 +523,7 @@ impl Rustgram {
                         way("by-qr", t("lng_phone_to_qr")).on_click(cx.listener(|this, _, _, cx| this.enter_by_qr(cx))),
                     )
                 });
-                step.children(heading(entry.want.title(), entry.words.clone()))
+                step.children(heading(entry.want.title(), (entry.words)()))
                     .child(input)
                     .children(again)
                     .children(problem)
@@ -498,7 +544,7 @@ impl Rustgram {
                     div().absolute().left(px(44.)).top(px(151.)).w(px(300.)).text_color(c("windowFg")).child(words)
                 });
                 step.children(heading(t("lng_signin_title"), t("lng_signin_desc").into()))
-                    .child(field(input, wrong.is_some(), window, cx).top(px(74.)))
+                    .child(field(input, wrong.is_some()).top(px(74.)))
                     .children(hint)
                     .child(div().absolute().left(px(44.)).top(px(96. + 61. + 24.)).child(forgot))
                     .children(wrong.as_deref().map(|text| trouble(text, 220., false, live)))
@@ -632,8 +678,8 @@ impl Rustgram {
         let next = anim::follow("intro-next", [f32::from(u8::from(label.is_some()))], anim::SLIDE_DURATION, next, move |el, [shown]| {
             el.top(px(next_top + 266. + 200. * (1. - shown))).opacity(shown)
         });
-        // introBackButton and, in the place of the settings, the proxy: they
-        // stand under the cover while it is there.
+        // introBackButton and introSettingsButton: they stand under the cover
+        // while it is there.
         let controls = COVER * cover_shown;
         let back = (!covered(&page)).then(|| {
             div()
@@ -650,11 +696,11 @@ impl Rustgram {
                 .child(icon("box_button_back", c("menuIconFg"), scale))
                 .on_click(cx.listener(|this, _, _, cx| this.intro_back(cx)))
         });
-        let proxy = (!covered(&page)).then(|| {
+        let settings = (!covered(&page)).then(|| {
             // introSettingsSkip
             div().absolute().right(px(10.)).top(px(controls + 10.)).child(
-                button("login-proxy", t("lng_proxy_settings").to_uppercase(), "lightButtonFg")
-                    .on_click(cx.listener(|this, _, window, cx| this.ask_proxies(window, cx))),
+                button("login-settings", t("lng_menu_settings").to_uppercase(), "lightButtonFg")
+                    .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
             )
         });
         div()
@@ -668,10 +714,17 @@ impl Rustgram {
             .children(steps)
             .child(next)
             .children(back.map(|back| key_stop(back, "windowBgOver")))
-            .children(proxy)
+            .children(settings)
     }
 
     pub fn render_login(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        // The country was chosen, or its code is whole.
+        if let Some(Login::Entry(Entry { phone: Some(phone), field, .. })) = &mut self.login
+            && self.dialog.is_none()
+            && std::mem::take(&mut phone.on)
+        {
+            window.focus(&field.focus_handle(cx), cx);
+        }
         // A new step has a new field, and nothing else could be typed in.
         if self.root_focus.is_focused(window) {
             match &self.login {
@@ -703,17 +756,16 @@ impl Rustgram {
         let page = match self.login.as_ref() {
             Some(Login::Connecting) => page.child(note(t("lng_connecting"))),
             Some(Login::Failed(message)) => {
-                page.child(title("Не удалось войти")).child(error(message.clone()))
+                page.child(title(t("lng_url_auth_phone_toast_bad_title"))).child(error(message.clone()))
             }
             Some(Login::NeedConfig(problem)) => page
-                .child(title("Нужен ключ приложения"))
+                .child(title(t("own_an_application_key_is")))
                 .child(note(
-                    "Получите api_id и api_hash на my.telegram.org, скопируйте файл \
-                     config.example.toml под именем config.toml и впишите их туда.",
+                    t("own_get_api_id_and"),
                 ))
                 .children(problem.clone().map(error))
                 .child(
-                    active_button("retry", "Готово, подключиться")
+                    active_button("retry", t("own_done_connect"))
                         .on_click(cx.listener(|this, _, _, cx| this.connect(cx))),
                 )
                 .child(
@@ -721,7 +773,7 @@ impl Rustgram {
                         .id("demo")
                         .cursor_pointer()
                         .text_color(c("windowActiveTextFg"))
-                        .child("Посмотреть на примере")
+                        .child(t("own_look_at_an_example"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.show_demo(None, window, cx)
                         })),
@@ -736,7 +788,7 @@ impl Rustgram {
                     .id("login-proxy")
                     .cursor_pointer()
                     .text_color(c("windowActiveTextFg"))
-                    .child("Прокси")
+                    .child(t("own_proxy"))
                     .on_click(cx.listener(|this, _, window, cx| this.ask_proxies(window, cx))),
             )
         });
@@ -746,7 +798,7 @@ impl Rustgram {
                     .id("leave")
                     .cursor_pointer()
                     .text_color(c("windowActiveTextFg"))
-                    .child("Назад к другому аккаунту")
+                    .child(t("own_back_to_the_other"))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(Ask::Leave))),
             )
         })

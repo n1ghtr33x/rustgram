@@ -20,12 +20,18 @@ impl Rustgram {
     pub fn insert_emoji(&mut self, emoji: &str, window: &mut Window, cx: &mut Context<Self>) {
         crate::stickers::panel_find::remember(&mut self.layout.recent, emoji);
         self.layout.save();
+        if self.story.is_some() {
+            return self.story_emoji_put(emoji, window, cx);
+        }
         // Several can be chosen from what has been found.
         window.focus(&self.composer.focus_handle(cx), cx);
         self.composer.update(cx, |input, cx| input.insert(emoji, window, cx));
     }
 
     pub fn send_sticker(&mut self, sticker: &StickerItem, cx: &mut Context<Self>) {
+        if self.story.is_some() {
+            return self.story_sticker(sticker, cx);
+        }
         let Some(id) = self.selected.filter(|_| self.can_write()) else { return };
         if sticker.effect != 0 && !self.may_have_status() {
             return self.notify_user(t("lng_premium_summary_about_premium_stickers").into(), cx);
@@ -58,6 +64,9 @@ impl Rustgram {
         self.caption.update(cx, |input, cx| input.take(cx));
         window.focus(&self.composer.focus_handle(cx), cx);
         cx.notify();
+        if self.story.is_some() {
+            return self.story_files(photos, (as_files, veil), caption, cx);
+        }
         let Some(id) = self.selected.filter(|_| !photos.is_empty()) else { return };
         if let Some(message) = self.editing.clone().filter(Message::may_swap) {
             self.cancel_edit(cx);
@@ -143,7 +152,7 @@ impl Rustgram {
             let text = self.composer.read(cx).written().trim();
             // Only a caption may be empty.
             if text.text.is_empty() && message.media.is_none() && message.card.is_none() {
-                self.notify_user("Сообщение не может быть пустым".into(), cx);
+                self.notify_user(t("own_a_message_cant_be").into(), cx);
                 return;
             }
             self.cancel_edit(cx);
@@ -196,8 +205,8 @@ pub fn reply_bar(
 ) -> Div {
     let name = if editing { "chat_input_edit" } else { "chat_input_reply_settings" };
     let title = match editing {
-        true if message.may_swap() => "Редактирование · скрепка заменит файл",
-        true => "Редактирование",
+        true if message.may_swap() => t("own_editing_the_paperclip_replaces"),
+        true => t("lng_edit_message"),
         false => &message.sender,
     };
     let words = veiled_text(&message.covered(), own);

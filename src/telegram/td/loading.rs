@@ -1,5 +1,6 @@
 //! Loading chats, messages and what is around them.
 
+use crate::kit::lang::t;
 use super::*;
 use crate::{
     media::options::Kind,
@@ -114,7 +115,7 @@ impl Rustgram {
             Err(at) => chat.messages.insert(at, converted),
         }
         let kind = chat.kind;
-        self.fetch_content_in(kind, &message.content, cx);
+        self.fetch_content_in((message.chat_id, kind), &message.content, cx);
         if let MessageSender::User(user) = &message.sender_id
             && !message.is_outgoing
             && let Some(photo) = self.people.get(&user.user_id).map(|person| person.photo)
@@ -161,7 +162,7 @@ impl Rustgram {
                 match found {
                     Some(found) => *reply = found,
                     None => {
-                        reply.text = "Удалённое сообщение".into();
+                        reply.text = t("lng_deleted_message").into();
                         reply.custom.clear();
                     }
                 }
@@ -178,7 +179,7 @@ impl Rustgram {
         .detach();
     }
 
-    pub fn fetch_content_in(&mut self, chat: ChatKind, content: &MessageContent, cx: &mut Context<Self>) {
+    pub fn fetch_content_in(&mut self, chat: (i64, ChatKind), content: &MessageContent, cx: &mut Context<Self>) {
         self.want_map(content, cx);
         if let MessageContent::MessageStory(m) = content {
             self.want_shared_story(m.story_poster_chat_id, m.story_id, cx);

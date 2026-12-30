@@ -330,10 +330,6 @@ pub async fn lift(chat: i64, client: i32) -> Result<i64, types::Error> {
     Ok(raised.id)
 }
 
-fn line(input: &Entity<TextInput>) -> Div {
-    div().pb(px(6.)).border_b_2().border_color(c("activeLineFg")).child(input.clone())
-}
-
 /// Asks Telegram for everything about a group or channel, and for its public
 /// name.
 async fn read_known(chat: i64, me: i64, owner: bool, client: i32) -> (Known, Option<String>) {

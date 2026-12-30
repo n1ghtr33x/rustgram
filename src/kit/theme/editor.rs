@@ -103,6 +103,8 @@ fn corrected(at: usize, text: &str) -> String {
 
 #[derive(Clone)]
 pub struct Editor {
+    /// The name of a colour of the palette, or nothing for the accent
+    pub name: Option<String>,
     /// The colour that the box opened with: the lower sample
     was: [u8; 3],
     made: Made,
@@ -139,7 +141,15 @@ impl Rustgram {
     }
 
     /// The button after the circles: the box opens with the accent that is on.
-    pub fn accent_ask(&mut self, color: u32, limits: (i32, i32), window: &mut Window, cx: &mut Context<Self>) {
+    /// The editor of the palette opens it too, with the name of a colour.
+    pub fn accent_ask(
+        &mut self,
+        color: u32,
+        limits: (i32, i32),
+        name: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let [_, r, g, b] = color.to_be_bytes();
         let made = Made::of([r, g, b], limits);
         let texts = made.texts();
@@ -154,7 +164,7 @@ impl Rustgram {
             .detach();
             input
         });
-        let editor = Editor { was: [r, g, b], made, limits, inputs, held: None };
+        let editor = Editor { name, was: [r, g, b], made, limits, inputs, held: None };
         editor.first().update(cx, |input, cx| input.select_all(cx));
         self.ask(Dialog::Accent(editor), window, cx);
     }
@@ -199,7 +209,7 @@ impl Rustgram {
     /// fieldSubmitted: Enter goes to the next input, and saves in the last one.
     fn accent_enter(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editor) = self.accent_editor() else { return };
-        let (color, next) = (editor.color(), editor.inputs.get(at + 1).cloned());
+        let (made, next) = (editor.clone(), editor.inputs.get(at + 1).cloned());
         match next {
             Some(next) => {
                 window.focus(&next.focus_handle(cx), cx);
@@ -207,8 +217,16 @@ impl Rustgram {
             }
             None => {
                 self.close_dialog(window, cx);
-                self.theme_accent_choose(color, cx);
+                self.accent_save(&made, cx);
             }
+        }
+    }
+
+    /// «Save»: the colour goes to where the box was opened for.
+    pub fn accent_save(&mut self, editor: &Editor, cx: &mut Context<Self>) {
+        match &editor.name {
+            Some(name) => self.palette_change(name, editor.color(), cx),
+            None => self.theme_accent_choose(editor.color(), cx),
         }
     }
 

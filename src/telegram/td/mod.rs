@@ -1,6 +1,7 @@
 //! The bridge to TDLib: starts it, turns its updates into `model` types and
 //! sends requests.
 
+use crate::kit::lang::{say, t};
 use crate::{
     app::login::Login,
     telegram::model::ALL,
@@ -161,7 +162,7 @@ impl Config {
         match fs::read_to_string(root().join("config.toml")) {
             Ok(text) => Self::parse(&text),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(format!("Не удалось прочитать config.toml: {e}")),
+            Err(e) => Err(say("own_could_not_read_config", &[("e", &e)])),
         }
     }
 
@@ -177,9 +178,9 @@ impl Config {
         if id.is_empty() || id == "0" || api_hash.is_empty() {
             return Ok(None);
         }
-        let api_id = id.parse().map_err(|_| "В config.toml api_id должен быть числом".to_string())?;
+        let api_id = id.parse().map_err(|_| t("own_in_config_toml_api").to_string())?;
         if api_hash.len() != 32 || !api_hash.chars().all(|ch| ch.is_ascii_hexdigit()) {
-            return Err("В config.toml api_hash должен состоять из 32 символов 0-9 и a-f".into());
+            return Err(t("own_in_config_toml_api_hash").into());
         }
         Ok(Some(Self { api_id, api_hash }))
     }
@@ -273,6 +274,7 @@ impl Rustgram {
         (self.me, self.folders) = (main.me, main.folders.clone());
         (self.chats, self.people) = (main.chats.clone(), main.people.clone());
         (self.stories, self.badges) = (main.stories.clone(), main.badges.clone());
+        (self.tales.hidden, self.tales.stealth) = (main.tales.hidden.clone(), main.tales.stealth);
         if let (Some(td), Some(main)) = (&mut self.td, &main.td) {
             (td.groups, td.usernames) = (main.groups.clone(), main.usernames.clone());
             (td.notify, td.usual) = (main.notify.clone(), main.usual);
@@ -311,7 +313,7 @@ impl Rustgram {
         match &mut self.login {
             Some(Login::Password { error: shown, .. }) => {
                 *shown = Some(if error.message == "PASSWORD_HASH_INVALID" {
-                    "Неверный пароль".into()
+                    t("lng_signin_bad_password").into()
                 } else {
                     error.message
                 });

@@ -1,6 +1,7 @@
 //! Groups with topics: the list of topics in place of the chats, and the topics
 //! themselves, which are shown like comments.
 
+use crate::kit::lang::say;
 use crate::{
     app::rooms::{Kind as Room, room_item},
     chats::drafts::Draft,
@@ -384,7 +385,7 @@ impl Rustgram {
         let shown = topics.filter(|topic| !topic.hidden || manages);
         let shown = shown.filter(|topic| topic.name.to_lowercase().contains(&query)).map(|topic| topic.id as i64);
         let nothing = match self.forums.loading.contains(&chat) {
-            true => "Загрузка...",
+            true => t("lng_community_chat_loading"),
             false => crate::kit::lang::t("lng_topics_not_found"),
         };
         self.picker_of(shown.collect(), nothing, cx, pick, |id, row| {
@@ -552,7 +553,7 @@ impl Rustgram {
                             this.load_topics(chat, cx);
                         }
                     }
-                    Err(error) => this.notify_user(format!("Не удалось загрузить темы: {}", error.message), cx),
+                    Err(error) => this.notify_user(say("own_could_not_load_the_topics", &[("message", &error.message)]), cx),
                 }
                 cx.notify();
             });
@@ -735,7 +736,7 @@ impl Rustgram {
             .collect();
         let note = match (rows.is_empty(), self.forums.loading.contains(&forum)) {
             (false, _) => None,
-            (true, true) => Some("Загрузка..."),
+            (true, true) => Some(t("lng_community_chat_loading")),
             (true, false) => Some(t("lng_forum_no_topics")),
         };
         // _emptyTopicsButton
@@ -885,8 +886,8 @@ impl Rustgram {
             .filter(|draft| !draft.text.text.is_empty() && !active);
         let service = pick("dialogsTextFgService");
         let (author, author_fg) = match (&draft, last) {
-            (Some(_), _) => ("Черновик:".to_string(), c("dialogsDraftFg")),
-            (None, Some(m)) if m.out => ("Вы:".into(), service),
+            (Some(_), _) => (t("own_draft").to_string(), c("dialogsDraftFg")),
+            (None, Some(m)) if m.out => (t("own_you_2").into(), service),
             (None, Some(m)) if !m.sender.is_empty() => {
                 let name = m.sender.split_whitespace().next().unwrap_or(&m.sender);
                 (format!("{name}:"), service)
@@ -1038,20 +1039,21 @@ impl Rustgram {
         };
         if chat.manages {
             let (name, label) = if topic.pinned {
-                ("menu_unpin", "Открепить")
+                ("menu_unpin", t("lng_context_unpin_from_top"))
             } else {
-                ("menu_pin", "Закрепить")
+                ("menu_pin", t("lng_context_pin_msg"))
             };
             add("topic-pin", name, label, Self::pin_topic);
         }
         if topic.muted.unwrap_or(chat.muted) {
-            add("topic-mute", "menu_unmute", "Включить уведомления", |this, chat, id, cx| {
+            add("topic-mute", "menu_unmute", t("lng_context_unmute"), |this, chat, id, cx| {
                 this.mute_topic(chat, id, 0, cx)
             });
         } else {
             let look = if self.mute_silent((forum, Some(id))) { "menu_silent" } else { "menu_mute" };
+            let words = t("own_mute_notifications");
             items.push(
-                menu_item("topic-mute", look, "Отключить уведомления...", scale)
+                menu_item("topic-mute", look, words, scale)
                     .on_click(cx.listener(move |this, _, _, cx| this.mute_open((forum, Some(id)), at, cx))),
             );
         }
@@ -1065,14 +1067,14 @@ impl Rustgram {
             )));
         };
         if topic.unread > 0 {
-            add("topic-read", "menu_read", "Пометить как прочитанное", Self::read_topic);
+            add("topic-read", "menu_read", t("lng_context_mark_read"), Self::read_topic);
         }
-        add("topic-link", "menu_link", "Скопировать ссылку", Self::copy_topic_link);
+        add("topic-link", "menu_link", t("own_copy_the_link"), Self::copy_topic_link);
         if chat.manages || topic.own {
             let (name, label) = if topic.closed {
-                ("menu_unarchive", "Открыть тему заново")
+                ("menu_unarchive", t("own_reopen_the_topic"))
             } else {
-                ("menu_block", "Закрыть тему")
+                ("menu_block", t("lng_forum_topic_close"))
             };
             add("topic-close", name, label, Self::close_topic);
         }
@@ -1091,7 +1093,8 @@ impl Rustgram {
             )));
         }
         if chat.manages {
-            items.push(menu_item("topic-unpin", "menu_unpin", "Открепить все сообщения", scale).on_click(
+            let words = t("own_unpin_all_messages");
+            items.push(menu_item("topic-unpin", "menu_unpin", words, scale).on_click(
                 cx.listener(move |this, _, window, cx| {
                     this.forums.menu = None;
                     let sure = crate::groups::manage::Sure::UnpinTopic { chat: forum, id };
@@ -1101,9 +1104,9 @@ impl Rustgram {
         }
         if chat.manages && id == GENERAL {
             let (name, label) = if topic.hidden {
-                ("menu_unarchive", "Показать тему всем")
+                ("menu_unarchive", t("own_show_the_topic_to"))
             } else {
-                ("menu_archive", "Скрыть тему")
+                ("menu_archive", t("own_hide_the_topic"))
             };
             items.push(menu_item("topic-hide", name, label, scale).on_click(cx.listener(
                 move |this, _, _, cx| {
@@ -1115,7 +1118,8 @@ impl Rustgram {
         }
         // The general topic is always there.
         if chat.manages && id != GENERAL {
-            items.push(menu_item("topic-drop", "menu_delete", "Удалить тему", scale).on_click(
+            let words = t("own_delete_the_topic");
+            items.push(menu_item("topic-drop", "menu_delete", words, scale).on_click(
                 cx.listener(move |this, _, window, cx| {
                     this.forums.menu = None;
                     let sure = crate::groups::manage::Sure::DropTopic { chat: forum, id };
@@ -1147,7 +1151,7 @@ impl Rustgram {
         topic.pinned = !topic.pinned;
         if let Some(client) = self.td.as_ref().map(|td| td.client) {
             let request = functions::toggle_forum_topic_is_pinned(chat, id, topic.pinned, client);
-            self.attempt("Не удалось изменить тему", cx, request);
+            self.attempt(t("own_chat_theme_failed"), cx, request);
         } else {
             self.forums.place(chat, topic);
         }
@@ -1160,7 +1164,7 @@ impl Rustgram {
         let hidden = !topic.hidden;
         if let Some(client) = client {
             let request = functions::toggle_general_forum_topic_is_hidden(chat, hidden, client);
-            self.attempt("Не удалось изменить тему", cx, request);
+            self.attempt(t("own_chat_theme_failed"), cx, request);
         } else {
             topic.hidden = hidden;
         }
@@ -1172,7 +1176,7 @@ impl Rustgram {
         let closed = !topic.closed;
         if let Some(client) = client {
             let request = functions::toggle_forum_topic_is_closed(chat, id, closed, client);
-            self.attempt("Не удалось изменить тему", cx, request);
+            self.attempt(t("own_chat_theme_failed"), cx, request);
         } else {
             topic.closed = closed;
         }
@@ -1189,7 +1193,7 @@ impl Rustgram {
         if let Some(client) = client {
             let request =
                 functions::set_forum_topic_notification_settings(chat, id, settings, client);
-            self.attempt("Не удалось изменить уведомления", cx, request);
+            self.attempt(t("own_could_not_change_the_notifications"), cx, request);
         }
     }
 

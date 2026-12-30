@@ -920,7 +920,7 @@ impl Rustgram {
             Kind::Circle { .. } => {
                 let media = Media {
                     kind: MediaKind::Circle,
-                    label: "Видеосообщение".into(),
+                    label: t("lng_in_dlg_video_message").into(),
                     file: 0,
                     full: 0,
                     thumb: 0,

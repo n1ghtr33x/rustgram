@@ -173,7 +173,7 @@
 | Полоса хода загрузок под списком чатов | ui/controls/download_bar.cpp:35, dialogs/dialogs_widget.cpp:678 | media/download_bar.rs:90, :132, :160 | есть | – | – | вид |
 | Папка загрузок: по умолчанию, временная, своя | boxes/download_path_box.cpp:33, settings/sections/settings_advanced.cpp:156 | media/save.rs:158, :252; media/boxes.rs:341; settings/window/storage.rs:116 | есть | – | – | повседневное |
 | «Спрашивать путь для каждого файла» | settings/sections/settings_advanced.cpp:193 | media/save.rs:258; media/downloads.rs:126; settings/window/storage.rs:122 | есть | – | – | редкое |
-| Автозагрузка отдельно для личных чатов, групп и каналов | settings/sections/settings_advanced.cpp:285, boxes/auto_download_box.cpp:229 | media/options.rs:49, :85; media/boxes.rs:290; settings/window/storage.rs:147 | частично | нет «Исключений»: в эталоне отдельному чату можно всегда или никогда не загружать (lng_media_auto_exceptions, boxes/auto_download_box.cpp:270) | M | повседневное |
+| Автозагрузка отдельно для личных чатов, групп и каналов | settings/sections/settings_advanced.cpp:285, boxes/auto_download_box.cpp:229 | media/options.rs:67; media/boxes.rs:291 | есть | – | – | повседневное |
 | Предел размера для автозагрузки файлов, видео, музыки | boxes/auto_download_box.cpp:153, :234, :250 | media/options.rs:63, :91; media/boxes.rs:290 | есть | – | – | редкое |
 | Переключатели автовоспроизведения GIF и видео | boxes/auto_download_box.cpp:242, data/data_auto_download.cpp:356 | media/autoplay.rs:77, :84, :192; ui/pictures.rs:157; media/boxes.rs:290 | есть | – | – | вид |
 | Управление кэшем: размер по видам, пределы размера и срока | settings/sections/settings_local_storage.cpp:148, :181 | media/cache.rs:446, :488, :521, :607; settings/window/storage.rs:130 | есть | пока пользователь не сдвинул предел, его нет и ничего само не удаляется; в эталоне пределы действуют сразу | – | редкое |
@@ -183,65 +183,65 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Лента историй над списком чатов | dialogs/ui/dialogs_stories_list.cpp:96, :420 | stories/story.rs:472, 528; stories/unfold.rs:131 | частично | протяжка тачпадом без пружины | S | вид |
-| Кольцо историй на аватарах, новое и просмотренное | dialogs/ui/dialogs_stories_list.cpp:420 | stories/ring.rs:101, stories/story.rs:527, :559, ui/chat_list.rs:1089; клик по фото с кольцом открывает истории в списке чатов (ui/chat_list.rs:875, chats/rows.rs:366) и в профиле (people/profile.rs:520, stories/caption.rs:99) | частично | клик не открывает истории в списке контактов (boxes/peer_list_controllers.cpp:606-627) и в строке архива (dialogs/dialogs_widget.cpp:1036: нужен список скрытых историй); в шапке чата кольца в эталоне нет (history/view/history_view_top_bar_widget.cpp:856-884) | S | вид |
-| Меню автора в ленте: скрыть в архив, профиль, написать | dialogs/ui/dialogs_stories_content.cpp:300 | – | нет | правая кнопка по автору | S | редкое |
-| Скрытые истории в папке «Архив» | data/data_stories.cpp:297, :1375 | – (telegram/requests.rs:847, :857: только основной список) | нет | второй список и перенос между ними | S | редкое |
-| Просмотр: фото 5 с, видео, полоски прогресса, переход к следующему автору | media/stories/media_stories_controller.cpp:71, :853, :1417, media/stories/media_stories_slider.cpp:26 | stories/story.rs:20, :213, :325, :341, :573 | есть | – | – | повседневное |
-| Листание: клик по краям, стрелки, ←/→, Esc | media/stories/media_stories_controller.cpp:1916, media/view/media_view_overlay_widget.cpp:7939 | stories/story.rs:376, :639, :787 | есть | – | – | повседневное |
-| Пауза: пробел, кнопка, удержание мыши | media/stories/media_stories_controller.cpp:1520, media/stories/media_stories_header.cpp:340 | stories/story.rs:392, :399, :691 | частично | нет паузы удержанием | S | вид |
-| Превью соседних авторов по бокам | media/stories/media_stories_sibling.cpp:253, media/stories/media_stories_controller.cpp:74 | stories/beside.rs:97, :292 | есть | – | – | вид |
-| Шапка: автор, время, переход в профиль | media/stories/media_stories_header.cpp:303 | stories/story.rs:652 | частично | нет значка приватности, пометки «изменено», автора репоста | S | вид |
-| Звук видео: выключить, громкость | media/stories/media_stories_header.cpp:341, media/view/media_view_overlay_widget.cpp:6409 | stories/story.rs:728 | частично | только «без звука», ползунка нет | S | вид |
-| Подпись истории | media/view/media_view_story_caption.cpp:18, media/view/media_view_overlay_widget.cpp:2020, media/stories/media_stories_caption_full_view.cpp:27 | stories/caption.rs:34, :85, :133; stories/story.rs:147 | есть | – | – | повседневное |
-| Отметка о просмотре | media/stories/media_stories_controller.cpp:1380, data/data_stories.cpp:1275 | telegram/requests.rs:872, :907, stories/story.rs:309 | есть | – | – | повседневное |
-| Ответ текстом | media/stories/media_stories_reply.cpp:175, :251 | stories/story.rs:416, :753, telegram/requests.rs:922 | есть | – | – | повседневное |
-| Ответ стикером, GIF, панель эмодзи в поле | media/stories/media_stories_reply.cpp:385, :464 | – | нет | панель и отправка в ответ на историю | M | повседневное |
-| Ответ голосовым или кружком | media/stories/media_stories_reply.cpp:347 | – | нет | запись в поле ответа | M | редкое |
-| Ответ фото или файлом | media/stories/media_stories_reply.cpp:183 | – | нет | скрепка и окно отправки | M | редкое |
-| Лайк сердцем | media/stories/media_stories_reactions.cpp:1182 | stories/story.rs:406, :826, telegram/requests.rs:915 | есть | – | – | повседневное |
-| Реакция любым эмодзи (панель реакций) | media/stories/media_stories_reactions.cpp:793, :812 | – | нет | панель и отправка выбранной реакции | M | повседневное |
-| Области на истории: место, ссылка, виджет реакции, погода, запись канала | media/stories/media_stories_controller.cpp:1101, media/stories/media_stories_reactions.cpp:63 | – | нет | чтение областей и нажатия по ним | L | редкое |
-| Жалоба на историю | media/stories/media_stories_controller.cpp:1883 | stories/story.rs:720, messages/about.rs:503 | есть | – | – | редкое |
-| Поделиться историей, скопировать ссылку | media/stories/media_stories_share.cpp:34, :47, media/stories/media_stories_controller.cpp:1849 | – | нет | кнопка, выбор чатов, ссылка | M | повседневное |
-| Репост истории | media/stories/media_stories_controller.cpp:631, media/stories/media_stories_repost_view.cpp:33 | – | нет | публикация чужой истории у себя и плашка источника | M | редкое |
-| Скрытый просмотр (Premium) | media/stories/media_stories_stealth.cpp:188, data/data_stories.cpp:1118 | – | нет | окно и включение режима | S | платное |
-| Истории каналов и групп: просмотр | media/stories/media_stories_controller.cpp:721 | stories/story.rs:206, telegram/requests.rs:857 | есть | – | – | повседневное |
+| Лента историй над списком чатов | dialogs/ui/dialogs_stories_list.cpp:96, :420 | stories/story.rs:772, stories/story.rs:737; stories/unfold.rs:169, растяжение stories/unfold.rs:27 | есть | – | – | вид |
+| Кольцо историй на аватарах, новое и просмотренное | dialogs/ui/dialogs_stories_list.cpp:420 | stories/ring.rs:153, stories/story.rs:660; клик по фото с кольцом открывает истории в списке чатов и в архиве (chats/rows.rs:375), в профиле (stories/caption.rs:121) и в контактах (people/contacts.rs:371) | есть | – | – | вид |
+| Меню автора в ленте: скрыть в архив, профиль, написать | dialogs/ui/dialogs_stories_content.cpp:300 | stories/menu.rs:127, stories/menu.rs:103 | есть | – | – | редкое |
+| Скрытые истории в папке «Архив» | data/data_stories.cpp:297, :1375 | stories/hidden.rs:29, stories/hidden.rs:44, telegram/requests.rs (load_stories, on_active_stories) | есть | – | – | редкое |
+| Просмотр: фото 5 с, видео, полоски прогресса, переход к следующему автору | media/stories/media_stories_controller.cpp:71, :853, :1417, media/stories/media_stories_slider.cpp:26 | stories/story.rs:520, stories/story.rs:871, stories/head.rs:34 | есть | – | – | повседневное |
+| Листание: клик по краям, стрелки, ←/→, Esc | media/stories/media_stories_controller.cpp:1916, media/view/media_view_overlay_widget.cpp:7939 | stories/story.rs:499, stories/story.rs:651, stories/story.rs:574 | есть | – | – | повседневное |
+| Пауза: пробел, кнопка, удержание мыши | media/stories/media_stories_controller.cpp:1520, media/stories/media_stories_header.cpp:340 | stories/story.rs:620, stories/story.rs:643, stories/story.rs:574 | есть | – | – | вид |
+| Превью соседних авторов по бокам | media/stories/media_stories_sibling.cpp:253, media/stories/media_stories_controller.cpp:74 | stories/beside.rs:71, stories/beside.rs:290 | есть | – | – | вид |
+| Шапка: автор, время, переход в профиль | media/stories/media_stories_header.cpp:303 | stories/head.rs:67; значок приватности stories/about.rs:42, «изменено» stories/about.rs:165 | есть | – | – | вид |
+| Звук видео: выключить, громкость | media/stories/media_stories_header.cpp:341, media/view/media_view_overlay_widget.cpp:6409 | stories/head.rs:205, stories/head.rs:258 | есть | – | – | вид |
+| Подпись истории | media/view/media_view_story_caption.cpp:18, media/view/media_view_overlay_widget.cpp:2020, media/stories/media_stories_caption_full_view.cpp:27 | stories/caption.rs:39, stories/caption.rs:187, stories/story.rs:210 | есть | – | – | повседневное |
+| Отметка о просмотре | media/stories/media_stories_controller.cpp:1380, data/data_stories.cpp:1275 | telegram/requests.rs (load_story, leave_story), stories/story.rs:420 | есть | – | – | повседневное |
+| Ответ текстом | media/stories/media_stories_reply.cpp:175, :251 | stories/reply.rs:102, stories/reply.rs:182 | есть | – | – | повседневное |
+| Ответ стикером, GIF, панель эмодзи в поле | media/stories/media_stories_reply.cpp:385, :464 | stories/reply.rs:86, stories/reply.rs:131, stories/reply.rs:145, stories/reply.rs:122 | есть | – | – | повседневное |
+| Ответ голосовым или кружком | media/stories/media_stories_reply.cpp:347 | – | нет | запись привязана к чату и его полю (media/record.rs): нужна запись для истории и её панель | M | редкое |
+| Ответ фото или файлом | media/stories/media_stories_reply.cpp:183 | stories/reply.rs:164, media/attach.rs (pick_files, attach_to) | частично | несколько файлов уходят по одному, альбомом не собираются | S | редкое |
+| Лайк сердцем | media/stories/media_stories_reactions.cpp:1182 | stories/reply.rs:228, stories/react.rs:95 | есть | – | – | повседневное |
+| Реакция любым эмодзи (панель реакций) | media/stories/media_stories_reactions.cpp:793, :812 | stories/react.rs:145, stories/react.rs:95 | есть | – | – | повседневное |
+| Области на истории: место, ссылка, виджет реакции, погода, запись канала | media/stories/media_stories_controller.cpp:1101, media/stories/media_stories_reactions.cpp:63 | stories/areas.rs:286, stories/areas.rs:250 | есть | – | – | редкое |
+| Жалоба на историю | media/stories/media_stories_controller.cpp:1883 | stories/menu.rs:127, messages/about.rs (report) | есть | – | – | редкое |
+| Поделиться историей, скопировать ссылку | media/stories/media_stories_share.cpp:34, :47, media/stories/media_stories_controller.cpp:1849 | stories/menu.rs:51, stories/menu.rs:69, messages/forward.rs (passing_submit) | есть | – | – | повседневное |
+| Репост истории | media/stories/media_stories_controller.cpp:631, media/stories/media_stories_repost_view.cpp:33 | stories/menu.rs:61, плашка источника stories/head.rs:67 | есть | – | – | редкое |
+| Скрытый просмотр (Premium) | media/stories/media_stories_stealth.cpp:188, data/data_stories.cpp:1118 | stories/stealth.rs:95, stories/stealth.rs:57, stories/stealth.rs:32 | есть | – | – | платное |
+| Истории каналов и групп: просмотр | media/stories/media_stories_controller.cpp:721 | stories/story.rs:369, telegram/requests.rs (on_active_stories) | есть | – | – | повседневное |
 | Прямые эфиры в историях | media/view/media_view_video_stream.cpp:30, media/stories/media_stories_header.cpp:310, media/view/media_view_overlay_widget.cpp:5215 | – (telegram/requests.rs:862, :1021: эфиры отброшены) | нет | показ эфира в ленте, поток видео, комментарии, платные реакции | L | редкое |
-| Открыть историю по ссылке и из пересланного сообщения | window/window_session_controller.cpp:847 | telegram/deep.rs:52, :150, stories/story.rs:141, :187 | есть | – | – | редкое |
-| Заглушка для неподдерживаемой истории | media/stories/media_stories_controller.cpp:254 | stories/story.rs:566 | есть | – | – | редкое |
-| Предзагрузка следующих историй | media/stories/media_stories_controller.cpp:828, data/data_stories.cpp:602 | stories/beside.rs:153, :209 | есть | – | – | вид |
+| Открыть историю по ссылке и из пересланного сообщения | window/window_session_controller.cpp:847 | telegram/deep.rs:52, :150, stories/story.rs:298, stories/story.rs:350 | есть | – | – | редкое |
+| Заглушка для неподдерживаемой истории | media/stories/media_stories_controller.cpp:254 | stories/story.rs:871 | есть | – | – | редкое |
+| Предзагрузка следующих историй | media/stories/media_stories_controller.cpp:828, data/data_stories.cpp:602 | stories/beside.rs:153, stories/beside.rs:204 | есть | – | – | вид |
 
 ## Истории: свои, профиль, публикация
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Кто смотрел и как отреагировал | media/stories/media_stories_recent_views.cpp:163, :269, :436, data/data_stories.cpp:1540 | messages/about.rs:316, stories/story.rs:699 | частично | отдельное окошко (история при этом закрывается), одна страница; нет счётчика под историей, поиска, сортировки, меню человека | M | повседневное |
-| Удалить свою историю | media/stories/media_stories_controller.cpp:1856 | stories/story.rs:713, stories/post.rs:335 | есть | – | – | повседневное |
-| Изменить приватность опубликованной истории | media/view/media_view_overlay_widget.cpp:2520, boxes/send_story_box.cpp:795 | stories/story.rs:705, stories/post.rs:351, :370 | частично | только «Все», «Контакты», «Близкие друзья»; выбрать людей и исключения нельзя | M | редкое |
-| Изменить историю: медиа и подпись | media/view/media_view_overlay_widget.cpp:2506, media/stories/media_stories_post.cpp:2061 | stories/shelf.rs:198, :205 | частично | меняется только подпись, без оформления | M | редкое |
-| Оставить в профиле или убрать в архив | media/view/media_view_overlay_widget.cpp:2348, data/data_stories.cpp:2205 | stories/shelf.rs:165, :249 | есть | – | – | повседневное |
-| Закрепить историю вверху профиля | data/data_stories.cpp:2299, info/media/info_media_list_widget.cpp:1650 | – | нет | пункт и вызов | S | редкое |
-| Истории в профиле сеткой | info/stories/info_stories_inner_widget.cpp:58, info/stories/info_stories_widget.cpp:406 | stories/shelf.rs:89, :256 | есть | – | – | повседневное |
-| Архив своих историй | info/stories/info_stories_inner_widget.cpp:389, :615 | stories/shelf.rs:53, :63, people/profile.rs:855 | есть | – | – | редкое |
-| Альбомы: создать, переименовать, удалить, добавить и убрать историю | info/stories/info_stories_albums.cpp:39, info/stories/info_stories_inner_widget.cpp:815, :922, :932, data/data_stories.cpp:1981 | stories/albums.rs:124, :208, :254, :280, :318 | есть | – | – | редкое |
-| Альбомы: поделиться ссылкой, изменить порядок | info/stories/info_stories_inner_widget.cpp:917, :927, data/data_stories.cpp:2073 | – (telegram/deep.rs:55: только открыть по ссылке) | нет | оба действия | S | редкое |
+| Кто смотрел и как отреагировал | media/stories/media_stories_recent_views.cpp:163, :269, :436, data/data_stories.cpp:1540 | stories/viewers.rs:223, stories/viewers.rs:295, stories/viewers.rs:135 | есть | – | – | повседневное |
+| Удалить свою историю | media/stories/media_stories_controller.cpp:1856 | stories/menu.rs:127, stories/post.rs:732 | есть | – | – | повседневное |
+| Изменить приватность опубликованной истории | media/view/media_view_overlay_widget.cpp:2520, boxes/send_story_box.cpp:795 | stories/post.rs:541, stories/post.rs:765, stories/post.rs:813 | есть | – | – | редкое |
+| Изменить историю: медиа и подпись | media/view/media_view_overlay_widget.cpp:2506, media/stories/media_stories_post.cpp:2061 | stories/shelf.rs:248, stories/post.rs:679, stories/post.rs:712 | есть | – | – | редкое |
+| Оставить в профиле или убрать в архив | media/view/media_view_overlay_widget.cpp:2348, data/data_stories.cpp:2205 | stories/shelf.rs:173, stories/menu.rs:127 | есть | – | – | повседневное |
+| Закрепить историю вверху профиля | data/data_stories.cpp:2299, info/media/info_media_list_widget.cpp:1650 | stories/shelf.rs:208, stories/albums.rs:373 | есть | – | – | редкое |
+| Истории в профиле сеткой | info/stories/info_stories_inner_widget.cpp:58, info/stories/info_stories_widget.cpp:406 | stories/shelf.rs:90, stories/shelf.rs:255 | есть | – | – | повседневное |
+| Архив своих историй | info/stories/info_stories_inner_widget.cpp:389, :615 | stories/shelf.rs:39, stories/shelf.rs:63, people/profile.rs:855 | есть | – | – | редкое |
+| Альбомы: создать, переименовать, удалить, добавить и убрать историю | info/stories/info_stories_albums.cpp:39, info/stories/info_stories_inner_widget.cpp:815, :922, :932, data/data_stories.cpp:1981 | stories/albums.rs:250, stories/albums.rs:262, stories/albums.rs:308, stories/albums.rs:334 | есть | – | – | редкое |
+| Альбомы: поделиться ссылкой, изменить порядок | info/stories/info_stories_inner_widget.cpp:917, :927, data/data_stories.cpp:2073 | stories/albums.rs:155, stories/albums.rs:239 | есть | – | – | редкое |
 | Выделить несколько историй, действия разом | info/media/info_media_list_widget.cpp:1669, :1677 | – | нет | режим выделения | M | редкое |
-| Статистика истории канала | info/statistics/info_statistics_widget.cpp:104, info/statistics/info_statistics_inner_widget.cpp:677 | – | нет | страница статистики | M | редкое |
-| Публикация: выбрать фото или видео | media/stories/media_stories_post.cpp:1264 | stories/post.rs:210, stories/story.rs:485 | есть | – | – | повседневное |
-| Публикация: редактор (обрезка, рисование, текст, стикеры, ссылка, место, погода) | editor/photo_editor.cpp:290, editor/editor_paint.cpp:1142, :1223, editor/editor_story_areas.cpp:54 | – (stories/post.rs:88: картинка сама вписывается в 9:16 с размытым фоном) | нет | редактор истории | L | редкое |
-| Публикация видео: выбор отрезка, перекодирование | editor/video/video_editor.cpp:203, media/stories/media_stories_post.cpp:553 | stories/post.rs:149 | частично | берутся первые 60 с, отрезок и обложку выбрать нельзя | M | редкое |
-| Публикация: подпись с оформлением и эмодзи | editor/editor_caption_bar.cpp:189 | stories/post.rs:256, :299 | частично | простой текст | S | редкое |
-| Публикация: кто увидит (все, контакты, близкие, выбранные, исключения) | boxes/send_story_box.cpp:412, :431, :450, :466, :235 | stories/post.rs:411 | частично | нет «Выбранные» и исключений | M | редкое |
-| Публикация: срок 6, 12, 24, 48 часов | editor/editor_caption_bar.cpp:417 | – (stories/post.rs:40, :309: всегда 24 ч) | нет | выбор срока | S | платное |
-| Публикация: оставить в профиле, запретить пересылку | boxes/send_story_box.cpp:596, :606 | stories/post.rs:479, :482 | есть | – | – | редкое |
-| Публикация: сразу в альбомы | boxes/send_story_box.cpp:522 | – | нет | выбор альбомов | S | редкое |
-| Публикация от имени канала или группы | boxes/send_story_box.cpp:305, boxes/story_privacy_box.cpp:179 | – (stories/post.rs:281: только себе) | нет | выбор, куда публиковать, и проверка голосов | M | редкое |
-| Черновики историй | boxes/story_drafts_box.cpp:168, media/stories/media_stories_post.cpp:119 | – | нет | сохранение и список | M | редкое |
-| Ход публикации, повтор, отмена | dialogs/ui/dialogs_stories_content.cpp:326, media/stories/media_stories_post.cpp:2045 | stories/post.rs:300, :325, telegram/td/updates.rs:466 | частично | только уведомления; нет прогресса в ленте, повтора и отмены | S | редкое |
-| Объяснение лимитов историй | boxes/premium_story_limits_box.cpp:63, media/stories/media_stories_post.cpp:2025 | stories/post.rs:196 | частично | короткое уведомление вместо окна | S | платное |
+| Статистика истории канала | info/statistics/info_statistics_widget.cpp:104, info/statistics/info_statistics_inner_widget.cpp:677 | stories/menu.rs:127, groups/stats.rs (about_story) | есть | – | – | редкое |
+| Публикация: выбрать фото или видео | media/stories/media_stories_post.cpp:1264 | stories/post.rs:413, stories/post.rs:1141 | есть | – | – | повседневное |
+| Публикация: редактор (обрезка, рисование, текст, стикеры, ссылка, место, погода) | editor/photo_editor.cpp:290, editor/editor_paint.cpp:1142, :1223, editor/editor_story_areas.cpp:54 | stories/post.rs:507, editor/mod.rs:234; ссылка stories/areas.rs:124, реакция stories/areas.rs:324 | частично | нет места, погоды и записи канала; ссылкой становится надпись с адресом, отдельного окна для неё нет; реакция ставится в окошке публикации, а не в редакторе | M | редкое |
+| Публикация видео: выбор отрезка, перекодирование | editor/video/video_editor.cpp:203, media/stories/media_stories_post.cpp:553 | stories/post.rs:244, stories/post.rs:482 | частично | обложку выбрать нельзя: берётся первый кадр отрезка; отрезок всегда минута | S | редкое |
+| Публикация: подпись с оформлением и эмодзи | editor/editor_caption_bar.cpp:189 | stories/post.rs:859 | есть | – | – | редкое |
+| Публикация: кто увидит (все, контакты, близкие, выбранные, исключения) | boxes/send_story_box.cpp:412, :431, :450, :466, :235 | stories/post.rs:765, stories/post.rs:813, stories/post.rs:79 | есть | – | – | редкое |
+| Публикация: срок 6, 12, 24, 48 часов | editor/editor_caption_bar.cpp:417 | stories/post.rs:45, stories/post.rs:859 | есть | – | – | платное |
+| Публикация: оставить в профиле, запретить пересылку | boxes/send_story_box.cpp:596, :606 | stories/post.rs:859 | есть | – | – | редкое |
+| Публикация: сразу в альбомы | boxes/send_story_box.cpp:522 | stories/post.rs:1092 | есть | – | – | редкое |
+| Публикация от имени канала или группы | boxes/send_story_box.cpp:305, boxes/story_privacy_box.cpp:179 | stories/post.rs:1085, stories/post.rs:331 | есть | – | – | редкое |
+| Черновики историй | boxes/story_drafts_box.cpp:168, media/stories/media_stories_post.cpp:119 | stories/post.rs:1022, stories/post.rs:1031 | частично | черновики живут до выхода из программы, на диск не пишутся | S | редкое |
+| Ход публикации, повтор, отмена | dialogs/ui/dialogs_stories_content.cpp:326, media/stories/media_stories_post.cpp:2045 | stories/uploads.rs:77, stories/uploads.rs:101, stories/uploads.rs:92, кольцо stories/ring.rs:126 | есть | – | – | редкое |
+| Объяснение лимитов историй | boxes/premium_story_limits_box.cpp:63, media/stories/media_stories_post.cpp:2025 | stories/post.rs:331, stories/post.rs:546 | есть | окно без кнопки покупки Premium: в программе её нет | – | платное |
 | Музыка в истории | media/stories/media_stories_music.cpp:116 | – | нет | показ трека и добавление в сохранённые | M | редкое |
-| Список близких друзей | boxes/story_privacy_box.cpp:118, boxes/send_story_box.cpp:450 | settings/account.rs:1408, :1444, stories/post.rs:405 | есть | – | – | редкое |
+| Список близких друзей | boxes/story_privacy_box.cpp:118, boxes/send_story_box.cpp:450 | settings/account.rs:1408, :1444, stories/post.rs:803 | есть | – | – | редкое |
 
 ## Панель эмодзи, стикеров и GIF
 

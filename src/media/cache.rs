@@ -2,6 +2,7 @@
 //! kind, clearing some of it, and how much and how long it may be kept
 //! (settings_local_storage.cpp).
 
+use crate::kit::lang::say;
 use crate::{
     kit::anim,
     kit::boxes::Dialog,
@@ -483,7 +484,7 @@ impl Rustgram {
 
     fn cache_failed(&mut self, error: types::Error, cx: &mut Context<Self>) {
         eprintln!("TDLib: {} {}", error.code, error.message);
-        self.notify_user(format!("Не получилось: {}", error.message), cx);
+        self.notify_user(say("own_it_did_not_work", &[("message", &error.message)]), cx);
     }
 
     /// Deletes what is over the limits, if the user has chosen any. What has

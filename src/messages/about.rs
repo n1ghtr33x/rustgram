@@ -1,12 +1,12 @@
 //! More about a message from its menu: its link, who voted or reacted,
 //! favourite stickers and complaints.
 
+use crate::kit::lang::{say, t};
 use crate::{
     kit::boxes::Dialog,
     kit::emoji,
     kit::input::TextInput,
     telegram::model::{Card, CardKind, Message},
-    telegram::requests::reaction_text,
     kit::theme::c,
     ui::{Menu, Rustgram, avatar, menu_item},
 };
@@ -17,12 +17,12 @@ use tdlib_rs::{
     enums::{
         Chats, InputFile, MessageLink, MessageSender, MessageSenders, ReportChatResult,
         ReportStoryResult,
-        Stickers, StoryInteractionType, StoryInteractions,
+        Stickers,
     },
     functions, types,
 };
 
-const HIDDEN: &str = "Telegram не показывает, кто это был.";
+const HIDDEN: &str = "own_telegram_does_not_show";
 
 /// How many people are asked for at once
 const PAGE: i32 = 50;
@@ -42,7 +42,7 @@ pub struct Crowd {
 
 impl Crowd {
     pub fn reacted() -> Self {
-        Self { title: "Реакции", reacted: true, ..Self::default() }
+        Self { title: t("lng_chart_title_reactions_by_emotion"), reacted: true, ..Self::default() }
     }
 }
 
@@ -96,7 +96,8 @@ pub fn entries(menu: &Menu, scale: f32, cx: &mut Context<Rustgram>) -> Vec<State
     let id = message.id;
     let mut items = Vec::new();
     if menu.may_link {
-        let item = menu_item("message-link", "menu_link", "Копировать ссылку на сообщение", scale);
+        let words = t("lng_context_copy_message_link");
+        let item = menu_item("message-link", "menu_link", words, scale);
         items.push(item.on_click(cx.listener(move |this, _, _, cx| {
             this.menu = None;
             this.copy_message_link(id, cx);
@@ -104,7 +105,8 @@ pub fn entries(menu: &Menu, scale: f32, cx: &mut Context<Rustgram>) -> Vec<State
     }
     if menu.may_embed {
         let album = message.album != 0;
-        items.push(menu_item("embed", "menu_copy", "Код для вставки на сайт", scale).on_click(
+        let words = t("own_code_to_embed_on");
+        items.push(menu_item("embed", "menu_copy", words, scale).on_click(
             cx.listener(move |this, _, _, cx| {
                 this.menu = None;
                 this.copy_embed(id, album, cx);
@@ -113,7 +115,8 @@ pub fn entries(menu: &Menu, scale: f32, cx: &mut Context<Rustgram>) -> Vec<State
     }
     if message.sums {
         let text = message.text.clone();
-        items.push(menu_item("summary", "menu_info", "Пересказать кратко", scale).on_click(
+        let words = t("own_summarize");
+        items.push(menu_item("summary", "menu_info", words, scale).on_click(
             cx.listener(move |this, _, window, cx| {
                 this.menu = None;
                 this.summarize(id, text.clone(), window, cx);
@@ -122,8 +125,8 @@ pub fn entries(menu: &Menu, scale: f32, cx: &mut Context<Rustgram>) -> Vec<State
     }
     if let Some((file, faved)) = menu.favorite {
         let (name, label) = match faved {
-            true => ("menu_unfavorite", "Убрать из избранных"),
-            false => ("menu_favorite", "В избранные стикеры"),
+            true => ("menu_unfavorite", t("own_remove_from_favorites")),
+            false => ("menu_favorite", t("own_add_to_favorite_stickers")),
         };
         items.push(menu_item("fave", name, label, scale).on_click(cx.listener(
             move |this, _, _, cx| {
@@ -135,7 +138,8 @@ pub fn entries(menu: &Menu, scale: f32, cx: &mut Context<Rustgram>) -> Vec<State
     let card = message.card.as_ref().filter(|_| !message.vanishes);
     if let Some(Card { kind: CardKind::Song { .. }, file, .. }) = card {
         let file = *file;
-        items.push(menu_item("tune-show", "menu_profile", "Добавить в профиль", scale).on_click(
+        let words = t("own_add_to_profile");
+        items.push(menu_item("tune-show", "menu_profile", words, scale).on_click(
             cx.listener(move |this, _, _, cx| {
                 this.menu = None;
                 this.show_tune(file, true, cx);
@@ -146,7 +150,8 @@ pub fn entries(menu: &Menu, scale: f32, cx: &mut Context<Rustgram>) -> Vec<State
         && let Some(Card { kind: CardKind::Place { live, .. }, .. }) = card
         && live.goes_on(crate::telegram::model::now())
     {
-        items.push(menu_item("live-stop", "menu_block", "Остановить трансляцию", scale).on_click(
+        let words = t("own_stop_sharing");
+        items.push(menu_item("live-stop", "menu_block", words, scale).on_click(
             cx.listener(move |this, _, _, cx| {
                 this.menu = None;
                 let (Some(chat), Some(client)) = (this.selected, this.client()) else { return };
@@ -154,12 +159,13 @@ pub fn entries(menu: &Menu, scale: f32, cx: &mut Context<Rustgram>) -> Vec<State
                     let stop = functions::edit_message_live_location(chat, id, None, 0, 0, 0, client);
                     stop.await.map(|_| ())
                 };
-                this.attempt("Не удалось остановить", cx, request);
+                this.attempt(t("own_could_not_stop"), cx, request);
             }),
         ));
     }
     if message.tasks.as_ref().is_some_and(|tasks| tasks.grows) {
-        items.push(menu_item("task-add", "menu_create_poll", "Добавить задачу", scale).on_click(
+        let words = t("own_add_a_task");
+        items.push(menu_item("task-add", "menu_create_poll", words, scale).on_click(
             cx.listener(move |this, _, window, cx| {
                 let Some(chat) = this.selected else { return };
                 this.ask_task(chat, id, window, cx);
@@ -170,12 +176,14 @@ pub fn entries(menu: &Menu, scale: f32, cx: &mut Context<Rustgram>) -> Vec<State
         !poll.anonymous && poll.total > 0 && (poll.shows_results() || poll.closed)
     });
     if votes.is_some() {
-        items.push(menu_item("voters", "menu_create_poll", "Кто голосовал", scale).on_click(
+        let words = t("own_who_voted");
+        items.push(menu_item("voters", "menu_create_poll", words, scale).on_click(
             cx.listener(move |this, _, window, cx| this.ask_voters(id, window, cx)),
         ));
     }
     if menu.may_count {
-        items.push(menu_item("message-stats", "menu_stats", "Статистика", scale).on_click(cx.listener(
+        let words = t("lng_stats_title");
+        items.push(menu_item("message-stats", "menu_stats", words, scale).on_click(cx.listener(
             move |this, _, window, cx| {
                 let Some(chat) = this.selected else { return };
                 this.ask_stats(chat, Some(id), window, cx);
@@ -183,7 +191,8 @@ pub fn entries(menu: &Menu, scale: f32, cx: &mut Context<Rustgram>) -> Vec<State
         )));
     }
     if menu.may_report {
-        items.push(menu_item("report", "menu_report", "Пожаловаться", scale).on_click(cx.listener(
+        let words = t("lng_context_report_msg");
+        items.push(menu_item("report", "menu_report", words, scale).on_click(cx.listener(
             move |this, _, window, cx| {
                 this.menu = None;
                 let Some(chat) = this.selected else { return };
@@ -198,7 +207,7 @@ impl Rustgram {
     fn copy_embed(&mut self, message: i64, album: bool, cx: &mut Context<Self>) {
         let Some(chat) = self.selected else { return };
         let Some(client) = self.client() else {
-            return self.notify_user("В примере у записей нет кода".into(), cx);
+            return self.notify_user(t("own_in_the_example_posts").into(), cx);
         };
         cx.spawn(async move |this, cx| {
             let found = functions::get_message_embedding_code(chat, message, album, client).await;
@@ -206,7 +215,7 @@ impl Rustgram {
                 Ok(tdlib_rs::enums::Text::Text(code)) => this.copy_text(code.text, cx),
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.notify_user(format!("Не удалось получить код: {}", error.message), cx);
+                    this.notify_user(say("own_could_not_get_the_code", &[("message", &error.message)]), cx);
                 }
             });
         })
@@ -216,7 +225,7 @@ impl Rustgram {
     fn copy_message_link(&mut self, message: i64, cx: &mut Context<Self>) {
         let Some(chat) = self.selected else { return };
         let Some(client) = self.td.as_ref().map(|td| td.client) else {
-            self.notify_user("В примере у сообщений нет ссылок".into(), cx);
+            self.notify_user(t("own_in_the_example_messages").into(), cx);
             return;
         };
         let inside = self.thread.is_some();
@@ -226,13 +235,13 @@ impl Rustgram {
                 Ok(MessageLink::MessageLink(found)) => {
                     this.copy_text(found.link, cx);
                     if !found.is_public {
-                        let text = "Ссылка скопирована. Она откроется только у участников чата";
+                        let text = t("own_the_link_is_copied");
                         this.notify_user(text.into(), cx);
                     }
                 }
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.notify_user("Не удалось получить ссылку".into(), cx);
+                    this.notify_user(t("own_could_not_get_the_link").into(), cx);
                 }
             });
         })
@@ -247,7 +256,7 @@ impl Rustgram {
         let options: Vec<(String, i32)> = poll
             .map(|poll| poll.options.iter().map(|o| (o.text.clone(), o.votes)).collect())
             .unwrap_or_default();
-        let mut crowd = Crowd { title: "Кто голосовал", message, none: HIDDEN, groups: None, reacted: false };
+        let mut crowd = Crowd { title: t("own_who_voted"), message, none: t(HIDDEN), groups: None, reacted: false };
         let Some(client) = self.td.as_ref().map(|td| td.client) else {
             let groups = options.into_iter().filter(|(_, votes)| *votes > 0).map(|(name, votes)| {
                 let people: Vec<_> =
@@ -282,52 +291,10 @@ impl Rustgram {
         .detach();
     }
 
-    /// Who has seen the user's own story
-    pub fn ask_viewers(&mut self, story: i32, window: &mut Window, cx: &mut Context<Self>) {
-        let message = story as i64;
-        let none = "Пока никого. Через сутки после публикации список видно только с Premium.";
-        let mut crowd = Crowd { title: "Кто смотрел", none, message, groups: None, reacted: false };
-        let client = self.td.as_ref().map(|td| td.client);
-        if client.is_none() {
-            let people = vec![(3, "❤".to_string()), (13, String::new())];
-            crowd.groups = Some(vec![Group { name: String::new(), people, more: 0 }]);
-        }
-        self.ask(Dialog::Crowd(crowd), window, cx);
-        let Some(client) = client else { return };
-        cx.spawn(async move |this, cx| {
-            let asked = functions::get_story_interactions(
-                story, String::new(), false, false, true, String::new(), PAGE, client,
-            );
-            let groups = match asked.await {
-                Ok(StoryInteractions::StoryInteractions(found)) => {
-                    let word = |kind: &StoryInteractionType| match kind {
-                        StoryInteractionType::View(view) => {
-                            view.chosen_reaction_type.as_ref().map(reaction_text).unwrap_or_default()
-                        }
-                        _ => "↪".into(),
-                    };
-                    let people: Vec<_> = found
-                        .interactions
-                        .iter()
-                        .map(|one| (who(&one.actor_id), word(&one.r#type)))
-                        .collect();
-                    let more = (found.total_count - people.len() as i32).max(0);
-                    vec![Group { name: String::new(), people, more }]
-                }
-                Err(error) => {
-                    eprintln!("TDLib: {} {}", error.code, error.message);
-                    Vec::new()
-                }
-            };
-            let _ = this.update(cx, |this, cx| this.fill_crowd(message, groups, cx));
-        })
-        .detach();
-    }
-
     /// Channels that Telegram finds similar to one
     pub fn ask_similar(&mut self, chat: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let none = "Telegram не нашёл похожих каналов.";
-        let mut crowd = Crowd { title: "Похожие каналы", none, message: chat, groups: None, reacted: false };
+        let none = t("own_telegram_did_not_find");
+        let mut crowd = Crowd { title: t("lng_channels_recommended"), none, message: chat, groups: None, reacted: false };
         let client = self.td.as_ref().map(|td| td.client);
         if client.is_none() {
             let people = vec![(101, String::new())];
@@ -365,7 +332,7 @@ impl Rustgram {
         }
         let dim = c("windowSubTextFg");
         let empty = match &crowd.groups {
-            None => Some("Загрузка..."),
+            None => Some(t("lng_community_chat_loading")),
             Some(groups) if groups.iter().all(|group| group.people.is_empty()) => {
                 Some(crowd.none)
             }
@@ -391,7 +358,7 @@ impl Rustgram {
                 let person = self.people.get(&id);
                 let chat = self.chat(id);
                 let name = person.map(|p| p.name.clone()).or(chat.map(|chat| chat.title.clone()));
-                let name = name.unwrap_or_else(|| "Участник".into());
+                let name = name.unwrap_or_else(|| t("own_a_member_2").into());
                 let photo = person.and_then(|p| self.files.get(&p.photo));
                 let photo = photo.or(chat.and_then(|chat| chat.photo.as_ref()));
                 rows.push(
@@ -422,7 +389,7 @@ impl Rustgram {
                 );
             }
             if group.more > 0 {
-                let more = format!("и ещё {}", group.more);
+                let more = say("own_and_more", &[("more", &group.more)]);
                 rows.push(
                     div().px(px(24.)).py(px(4.)).text_color(dim).child(more).into_any_element(),
                 );
@@ -436,7 +403,7 @@ impl Rustgram {
     // Favourite stickers
 
     pub fn set_favorite(&mut self, file: i32, keep: bool, cx: &mut Context<Self>) {
-        let text = if keep { "Стикер в избранных" } else { "Стикер убран из избранных" };
+        let text = if keep { t("own_the_sticker_is_in") } else { t("own_the_sticker_is_removed") };
         let Some(client) = self.td.as_ref().map(|td| td.client) else {
             self.notify_user(text.into(), cx);
             return;
@@ -454,7 +421,7 @@ impl Rustgram {
                 }
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.notify_user(format!("Не получилось: {}", error.message), cx);
+                    this.notify_user(say("own_it_did_not_work", &[("message", &error.message)]), cx);
                 }
             });
         })
@@ -488,19 +455,19 @@ impl Rustgram {
             if option.is_empty() {
                 let option = |id: &str, text: &str| types::ReportOption { id: id.into(), text: text.into() };
                 let options = vec![
-                    option("1", "Спам"),
-                    option("2", "Мошенничество"),
-                    option("3", "Насилие"),
-                    option("4", "Другое"),
+                    option("1", t("lng_report_reason_spam")),
+                    option("2", t("own_fraud")),
+                    option("3", t("lng_report_reason_violence")),
+                    option("4", t("lng_export_header_other")),
                 ];
-                let title = if story == 0 { "Пожаловаться на сообщение" } else { "Пожаловаться на историю" };
+                let title = if story == 0 { t("own_report_the_message") } else { t("own_report_the_story") };
                 let title = title.into();
                 let asked = types::ReportChatResultOptionRequired { title, options };
                 let asked = ReportChatResult::OptionRequired(asked);
                 self.report_goes_on(chat, messages, story, asked, window, cx);
             } else {
                 self.close_dialog(window, cx);
-                self.notify_user("В примере жалоба никуда не уходит".into(), cx);
+                self.notify_user(t("own_in_the_example_the_report").into(), cx);
             }
             return;
         };
@@ -516,7 +483,7 @@ impl Rustgram {
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
                     this.close_dialog(window, cx);
-                    this.notify_user(format!("Жалоба не отправлена: {}", error.message), cx);
+                    this.notify_user(say("own_the_report_was_not", &[("message", &error.message)]), cx);
                 }
             });
         })
@@ -533,15 +500,15 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) {
         let mut report =
-            Report { chat, messages, story, title: "Жалоба".into(), options: Vec::new(), words: None };
+            Report { chat, messages, story, title: t("lng_profile_action_short_report").into(), options: Vec::new(), words: None };
         match answer {
             ReportChatResult::Ok => {
                 self.close_dialog(window, cx);
-                self.notify_user("Жалоба отправлена, спасибо".into(), cx);
+                self.notify_user(t("own_the_report_is_sent").into(), cx);
             }
             ReportChatResult::MessagesRequired => {
                 self.close_dialog(window, cx);
-                self.notify_user("Пожалуйтесь на конкретное сообщение".into(), cx);
+                self.notify_user(t("own_report_a_certain_message").into(), cx);
             }
             ReportChatResult::OptionRequired(asked) => {
                 report.title = asked.title;
@@ -550,7 +517,7 @@ impl Rustgram {
                 self.ask(Dialog::Report(report), window, cx);
             }
             ReportChatResult::TextRequired(asked) => {
-                let hint = if asked.is_optional { "Комментарий, если нужно" } else { "Комментарий" };
+                let hint = if asked.is_optional { t("own_a_comment_if_needed") } else { t("lng_photos_comment") };
                 let field = self.box_field(hint, "", window, cx);
                 let focus = field.focus_handle(cx);
                 report.words = Some((asked.option_id, field, asked.is_optional));
@@ -565,7 +532,7 @@ impl Rustgram {
         let Some((option, field, optional)) = report.words else { return };
         let words = field.read(cx).text().trim().to_string();
         if words.is_empty() && !optional {
-            self.notify_user("Напишите пару слов".into(), cx);
+            self.notify_user(t("own_write_a_few_words").into(), cx);
             return;
         }
         self.report(report.chat, report.messages, report.story, option, words, window, cx);
@@ -581,7 +548,7 @@ impl Rustgram {
                 .border_b_2()
                 .border_color(c("activeLineFg"))
                 .child(field.clone());
-            return (div().child(title).child(field), "Отправить");
+            return (div().child(title).child(field), t("lng_about_random_send"));
         }
         let rows = report.options.iter().enumerate().map(|(at, (option, text))| {
             let (chat, messages, option) = (report.chat, report.messages.clone(), option.clone());

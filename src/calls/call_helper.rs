@@ -165,13 +165,13 @@ impl Sound {
             self.microphone = None;
             *CHOSEN.lock().unwrap_or_else(PoisonError::into_inner) = id(chosen);
             self.microphone = Some(listen(self.pieces.clone(), || {
-                say(json!({ "trouble": "Микрофон не включился, вас не слышно" }))
+                say(json!({ "trouble": "own_the_microphone_did_not" }))
             }));
         }
         if let Some(chosen) = named.get("speaker") {
             self.speaker = None;
             self.speaker = Some(play(&self.voice, id(chosen), || {
-                say(json!({ "trouble": "Не удалось включить звук" }))
+                say(json!({ "trouble": "own_could_not_turn_the" }))
             }));
         }
     }
@@ -666,7 +666,7 @@ async fn talk() -> Result<()> {
                     let played = played.clone();
                     let heard = move |piece: &[i16]| drop(played.send(piece.to_vec()));
                     computer = Some(computer_sound::listen(whose, heard, || {
-                        say(json!({ "trouble": "Звук компьютера не передаётся" }))
+                        say(json!({ "trouble": "own_the_sound_of_the" }))
                     }));
                 } else if let Some(path) = sound["file"].as_str() {
                     // For checks

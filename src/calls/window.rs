@@ -39,6 +39,7 @@ pub struct CallWindow {
 
 impl Render for CallWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::kit::scale::keep(window, cx);
         // It closes with an account that is gone.
         let Some(view) = self.view.upgrade() else { return div() };
         let title = view.read(cx).call_title();

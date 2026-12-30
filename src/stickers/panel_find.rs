@@ -1,5 +1,6 @@
 //! Looking for emoji, stickers and GIFs in the panel, and the GIFs in it.
 
+use crate::kit::lang::say;
 use crate::{
     kit::emoji,
     kit::lang::t,
@@ -485,7 +486,7 @@ impl Rustgram {
             };
             let kept = functions::get_favorite_stickers(client).await;
             let recent = functions::get_recent_stickers(false, client).await;
-            for (title, found) in [("Избранные", kept), ("Недавние", recent)] {
+            for (title, found) in [(t("own_favorites"), kept), (t("lng_recent_title"), recent)] {
                 if let Ok(Stickers::Stickers(found)) = found
                     && !add(&this, cx, Pack::Stickers, Part::plain(Kind::Recent, title), &found.stickers)
                 {
@@ -625,6 +626,9 @@ impl Rustgram {
     }
 
     pub fn send_gif_with(&mut self, gif: &Media, caption: Written, cx: &mut Context<Self>) {
+        if self.story.is_some() {
+            return self.story_gif(gif, caption, cx);
+        }
         let Some(id) = self.selected.filter(|_| self.can_write()) else { return };
         let Some(file) = gif.motion else { return };
         let reply_to = self.reply_to.take();
@@ -651,15 +655,15 @@ impl Rustgram {
     pub fn save_gif(&mut self, gif: &Media, cx: &mut Context<Self>) {
         let Some(file) = gif.motion else { return };
         let Some(client) = self.td.as_ref().map(|td| td.client) else {
-            return self.notify_user("GIF сохранён".into(), cx);
+            return self.notify_user(t("own_the_gif_is_saved").into(), cx);
         };
         let file = InputFile::Id(types::InputFileId { id: file });
         cx.spawn(async move |this, cx| {
             let done = functions::add_saved_animation(file, client).await;
             let _ = this.update(cx, |this, cx| {
                 let text = match done {
-                    Ok(_) => "GIF сохранён".into(),
-                    Err(error) => format!("Не удалось сохранить: {}", error.message),
+                    Ok(_) => t("own_the_gif_is_saved").into(),
+                    Err(error) => say("own_could_not_save", &[("message", &error.message)]),
                 };
                 this.notify_user(text, cx);
                 this.load_gifs(cx);

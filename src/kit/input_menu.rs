@@ -48,11 +48,13 @@ enum Row {
     Item(&'static str, &'static str, bool, Act),
     /// The row that opens the list of formatting
     More,
+    /// A word in place of the wrong one, by its place among those offered
+    Fix(SharedString, usize),
 }
 
 impl Row {
     fn open(&self) -> bool {
-        matches!(self, Row::Item(_, _, true, _) | Row::More)
+        matches!(self, Row::Item(_, _, true, _) | Row::More | Row::Fix(..))
     }
 }
 
@@ -134,7 +136,20 @@ impl TextInput {
         let some = self.has_selection();
         let open = some && !self.body.masked;
         let history = &self.body.history;
-        let mut rows = vec![
+        // addSpellcheckerActions, above the rest of the menu
+        let mut rows = Vec::new();
+        if let Some((_, words)) = &self.spelled.under {
+            rows.extend(words.iter().enumerate().map(|(at, word)| Row::Fix(word.clone().into(), at)));
+            if !words.is_empty() {
+                rows.push(Row::Line);
+            }
+            rows.extend([
+                Row::Item(t("lng_spellchecker_add"), "", true, |field, _, cx| field.spell_learn(true, cx)),
+                Row::Item(t("lng_spellchecker_ignore"), "", true, |field, _, cx| field.spell_learn(false, cx)),
+                Row::Line,
+            ]);
+        }
+        rows.extend([
             Row::Item(t("lng_wnd_menu_undo"), "Ctrl+Z", history.can_undo(), |field, _, cx| field.undo(cx)),
             Row::Item(t("lng_wnd_menu_redo"), "Ctrl+Y", history.can_redo(), |field, _, cx| field.redo(cx)),
             Row::Line,
@@ -145,7 +160,7 @@ impl TextInput {
                 field.erase(field.body.selected.clone(), cx)
             }),
             Row::Line,
-        ];
+        ]);
         if self.body.rich {
             rows.extend([Row::More, Row::Line]);
         }
@@ -208,6 +223,7 @@ impl TextInput {
         let rows = if formatting { self.format_rows() } else { self.menu_rows() };
         let now = if formatting { beside } else { picked };
         let mut act = None;
+        let mut fix = None;
         match (key, now.and_then(|at| rows.get(at))) {
             (MenuKey::Up | MenuKey::Down, _) => {
                 let next = step(&rows, now, key == MenuKey::Down);
@@ -218,12 +234,16 @@ impl TextInput {
                 (formatting, beside) = (true, step(&self.format_rows(), None, true));
             }
             (MenuKey::Enter, Some(Row::Item(_, _, true, taken))) => act = Some(*taken),
+            (MenuKey::Enter, Some(Row::Fix(_, at))) => fix = Some(*at),
             (MenuKey::Left, _) if formatting => (formatting, beside) = (false, None),
             _ => {}
         }
         if let Some(act) = act {
             self.menu = None;
             act(self, window, cx);
+        } else if let Some(at) = fix {
+            self.menu = None;
+            self.spell_fix(at, cx);
         } else if let Some(menu) = &mut self.menu {
             (menu.formatting, menu.picked, menu.picked_beside) = (formatting, picked, beside);
         }
@@ -249,6 +269,16 @@ impl TextInput {
                 Row::Line => return line((name, number)),
                 Row::More => return more.take().unwrap_or_else(|| line((name, number))),
                 Row::Item(label, keys, enabled, act) => (label, keys, enabled, act),
+                Row::Fix(word, at) => {
+                    let row = item((name, number), true, picked == Some(number)).font_weight(FontWeight::SEMIBOLD);
+                    return row.child(word).on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.menu = None;
+                            this.spell_fix(at, cx);
+                        }),
+                    );
+                }
             };
             let keys_color = if enabled { "windowSubTextFg" } else { "menuFgDisabled" };
             let shown = item((name, number), enabled, picked == Some(number))

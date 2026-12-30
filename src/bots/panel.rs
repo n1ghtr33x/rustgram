@@ -615,6 +615,7 @@ fn rect(bounds: Bounds<Pixels>, scale: f32) -> RECT {
 
 impl Render for Panel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::kit::scale::keep(window, cx);
         let scale = window.scale_factor();
         let ground = self.ground.map_or(c("windowBg"), Tint::color);
         // The page has to know about another theme.

@@ -74,7 +74,7 @@ impl Rustgram {
         self.layout = Layout::for_demo();
         self.selected = open.or(self.chats.first().map(|chat| chat.id));
         self.panel.clear_stickers();
-        self.panel.add_stickers("Недавние".into(), &model::demo_stickers());
+        self.panel.add_stickers(crate::kit::lang::t("lng_recent_title").into(), &model::demo_stickers());
         for (id, title, _) in crate::stickers::sets::SETS {
             self.panel.add_part(Part::made_up(id, title, true), &model::demo_stickers());
         }
@@ -127,7 +127,7 @@ impl Rustgram {
                 chat.last = chat.messages.last().cloned();
             }
             self.refresh();
-            self.link = Some((crate::kit::lang::t("lng_connecting"), Instant::now()));
+            self.link = Some(("lng_connecting", Instant::now()));
         }
         // `--touchpad` takes the wheel for two fingers.
         self.chat_list.touchpad = std::env::args().any(|arg| arg == "--touchpad");
@@ -342,6 +342,7 @@ impl Rustgram {
         let mut gone = model::Chat::new(9211, ChatKind::Private, crate::kit::lang::t("lng_deleted"));
         (gone.loaded, gone.complete, gone.start) = (true, true, 0);
         gone.status = "аккаунт удалён".into();
+        crate::kit::theme::note_gone(gone.id);
         gone.place(model::ALL, 1, false);
         self.chats.push(gone);
     }

@@ -14,8 +14,8 @@ use crate::{
     ui::{Rustgram, plate},
 };
 use gpui::{
-    AnyElement, Bounds, Div, FontWeight, MouseButton, MouseMoveEvent, PathPromptOptions, Pixels,
-    SharedString, canvas, div, px,
+    AnyElement, Bounds, ClipboardItem, Div, FontWeight, MouseButton, MouseMoveEvent, PathPromptOptions, Pixels,
+    SharedString, Stateful, canvas, div, px,
 };
 use std::{
     cell::Cell,
@@ -24,7 +24,7 @@ use std::{
     rc::Rc,
 };
 use tdlib_rs::{
-    enums::{Background, Backgrounds, InputBackground, InputFile},
+    enums::{Background, Backgrounds, HttpUrl, InputBackground, InputFile},
     functions,
 };
 
@@ -105,13 +105,15 @@ fn demo_walls() -> Vec<Wall> {
         wall.night = true;
         wall
     };
+    // DEMO_FILES: the photo, with a name for its link
+    let mut photo = Wall::made_up(Paper { id: 5, ..Paper::default() }, 1);
+    photo.name = "demo".into();
     vec![
         Wall::made_up(Paper::usual(), 0),
         for_night(Wall::made_up(night, 0)),
         colors(3, &[0x7fa381, 0xfff5c5, 0x336f55, 0xfbe37d], 0),
         for_night(colors(4, &[0x2c5e8a, 0x151a36], 45)),
-        // DEMO_FILES: the photo
-        Wall::made_up(Paper { id: 5, ..Paper::default() }, 1),
+        photo,
         colors(6, &[0x5a7fa6], 0),
     ]
 }
@@ -290,6 +292,32 @@ impl Rustgram {
         let asked = papers.removing.take().is_some();
         let tried = papers.tried.take();
         asked || (tried.is_some() && papers.listed)
+    }
+
+    /// BackgroundPreviewBox::share: the link to a wallpaper of Telegram goes
+    /// into the clipboard, with the look that it has in the box.
+    pub fn wallpaper_share(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let Some(Dialog::Wallpaper(papers)) = &self.dialog else { return None };
+        let tried = papers.tried.as_ref().filter(|tried| tried.own.is_none() && papers.removing.is_none())?;
+        let name = Some(tried.wall.name.clone()).filter(|name| !name.is_empty())?;
+        let kind = wall::kind(&tried.paper(&self.files)?);
+        let button = crate::kit::boxes::button("wallpaper-share", t("lng_background_share"), "lightButtonFg");
+        Some(button.on_click(cx.listener(move |this, _, _, cx| {
+            let copied = |this: &mut Self, link: String, cx: &mut Context<Self>| {
+                crate::app::hidden::copy(cx, ClipboardItem::new_string(link));
+                this.notify_user(t("lng_background_link_copied").into(), cx);
+            };
+            let Some(client) = this.client() else { return copied(this, format!("https://t.me/bg/{name}"), cx) };
+            let (name, kind) = (name.clone(), kind.clone());
+            cx.spawn(async move |this, cx| {
+                let found = functions::get_background_url(name, kind, client).await;
+                let _ = this.update(cx, |this, cx| match found {
+                    Ok(HttpUrl::HttpUrl(link)) => copied(this, link.url, cx),
+                    Err(error) => this.notify_user(crate::settings::account::explain(&error.message), cx),
+                });
+            })
+            .detach();
+        })))
     }
 
     /// The main button: the wallpaper is taken, or one leaves the gallery.
@@ -573,7 +601,8 @@ impl Rustgram {
         };
         let tiles: Vec<_> = list.iter().enumerate().map(|(at, wall)| tile(at, wall)).collect();
         // boxMaxListHeight
-        div().min_h_0().flex().flex_col().child(
+        div().min_h_0().flex().flex_col().child(crate::kit::scroll::scrolled(
+            "wallpapers-scroll",
             div()
                 .id("wallpapers")
                 .min_h_0()
@@ -582,7 +611,8 @@ impl Rustgram {
                 .child(div().pt(px(8.)).pb(px(8.)).child(from_file))
                 .child(gap())
                 .child(div().p(px(10.)).flex().flex_wrap().gap(px(10.)).children(tiles)),
-        )
+            |bar| bar.solid().edges(),
+        ))
     }
 
     /// BackgroundPreviewBox: the wallpaper under two messages, and what can be changed about it

@@ -241,8 +241,10 @@ pub struct Rustgram {
     /// The usernames of the user
     pub names: crate::people::names::Names,
     pub albums: crate::stories::albums::Albums,
+    pub tales: crate::stories::hidden::Tales,
     /// The reaction of a double click, once Telegram has told it
     pub quick: Option<model::ReactionKind>,
+    pub reactions: crate::settings::window::Reactions,
     /// Whether the picture being chosen is only suggested to its person
     pub suggesting: bool,
     /// Whether chats show which folders they are in
@@ -441,6 +443,8 @@ pub struct Rustgram {
     pub profile_menu: Option<Point<Pixels>>,
     /// The menu of a whole chat
     pub chat_menu: Option<(i64, Point<Pixels>)>,
+    /// The menu of an account in the main menu
+    pub account_menu: Option<(u32, Point<Pixels>)>,
     pub folder_menu: Option<(i32, Point<Pixels>)>,
     pub dialog: Option<Dialog>,
     pub boxes: crate::kit::boxes::Boxes,
@@ -477,11 +481,12 @@ impl Rustgram {
                 .multiline()
                 .rich()
         });
+        // What these fields say comes from `interface_fields`.
         let search = cx.new(|cx| {
-            TextInput::new(crate::kit::lang::t("lng_dlg_filter"), cx)
+            TextInput::new("", cx)
         });
         let caption = cx.new(|cx| {
-            TextInput::new("Добавить подпись...", cx)
+            TextInput::new("", cx)
                 .multiline()
                 .rich()
         });
@@ -497,13 +502,14 @@ impl Rustgram {
             }
         });
         let find_input = cx.new(|cx| {
-            TextInput::new("Поиск в чате", cx)
+            TextInput::new("", cx)
         });
         cx.subscribe(&find_input, |this, _, _, cx| this.find(cx)).detach();
         let story_reply = cx.new(|cx| {
-            TextInput::new("Ответить...", cx).multiline()
+            TextInput::new("", cx).multiline().rich()
         });
         cx.subscribe_in(&story_reply, window, |this, _, event, window, cx| match event {
+            InputEvent::PastedFiles => this.paste_photos(window, cx),
             InputEvent::Submitted => this.answer_story(window, cx),
             _ => cx.notify(),
         })
@@ -540,7 +546,7 @@ impl Rustgram {
         })
         .detach();
         cx.subscribe(&search, |this, _, _, cx| this.find_everywhere(cx)).detach();
-        let panel_find = cx.new(|cx| TextInput::new(crate::kit::lang::t("lng_dlg_filter"), cx));
+        let panel_find = cx.new(|cx| TextInput::new("", cx));
         cx.subscribe(&panel_find, |this, _, _, cx| this.find_in_panel(cx)).detach();
         cx.observe_window_activation(window, |this, window, cx| {
             // The button may come up over another window.
@@ -553,7 +559,7 @@ impl Rustgram {
         cx.on_app_quit(|this, _| this.hang_up_at_exit()).detach();
         cx.on_app_quit(|this, _| this.leave_room_at_exit()).detach();
         Self::animate(cx);
-        Self {
+        let this = Self {
             number: 1,
             peers: Default::default(),
             shown: false,
@@ -584,7 +590,9 @@ impl Rustgram {
             hushed: Default::default(),
             names: Default::default(),
             albums: Default::default(),
+            tales: Default::default(),
             quick: None,
+            reactions: Default::default(),
             suggesting: false,
             folder_tags: false,
             looks: Vec::new(),
@@ -690,6 +698,7 @@ impl Rustgram {
             profile_menu: None,
             chosen: Default::default(),
             chat_menu: None,
+            account_menu: None,
             folder_menu: None,
             dialog: None,
             boxes: Default::default(),
@@ -708,7 +717,9 @@ impl Rustgram {
             notice: None,
             composer,
             search,
-        }
+        };
+        this.interface_fields(cx);
+        this
     }
 
     /// Keeps the visible animated stickers moving.

@@ -1,6 +1,7 @@
 //! What Telegram warns about and offers: people who are not among the contacts,
 //! and sign-ins that nobody confirmed.
 
+use crate::kit::lang::say;
 use crate::{
     kit::boxes::{Dialog, label},
     kit::emoji,
@@ -160,7 +161,7 @@ pub fn with_online(status: &str, online: i32) -> String {
     match online {
         // The user alone is not worth a word.
         ..=1 => status.to_string(),
-        online => format!("{status}, {online} в сети"),
+        online => say("own_online", &[("status", &status), ("online", &online)]),
     }
 }
 
@@ -293,7 +294,7 @@ impl Rustgram {
             chat.offer = None;
         }
         if let Some(client) = self.client() {
-            self.attempt("Не удалось скрыть", cx, functions::remove_chat_action_bar(id, client));
+            self.attempt(t("own_could_not_hide_it"), cx, functions::remove_chat_action_bar(id, client));
         }
         cx.notify();
     }
@@ -366,7 +367,7 @@ impl Rustgram {
                     chat.offer = None;
                 }
                 if let Some(client) = self.client() {
-                    self.attempt("Не получилось", cx, functions::share_phone_number(user, client));
+                    self.attempt(t("own_it_did_not_work_2"), cx, functions::share_phone_number(user, client));
                 }
                 let name = self.chat_name(user);
                 self.notify_user(tf("lng_new_contact_share_done", &[("user", &name)]), cx);
@@ -404,8 +405,8 @@ impl Rustgram {
         let names: Vec<String> = self.birthdays.iter().map(|user| self.chat_name(*user)).collect();
         let who = match names.as_slice() {
             [one] => one.clone(),
-            [one, other] => format!("{one} и {other}"),
-            [one, rest @ ..] => format!("{one} и ещё {}", rest.len()),
+            [one, other] => say("own_and", &[("one", &one), ("other", &other)]),
+            [one, rest @ ..] => say("own_and_more_2", &[("one", &one), ("value", &rest.len())]),
             [] => return None,
         };
         let line = || div().truncate();
@@ -430,7 +431,7 @@ impl Rustgram {
                             line()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(c("dialogsNameFg"))
-                                .child(crate::kit::emoji::text("Сегодня день рождения 🎂")),
+                                .child(crate::kit::emoji::text(t("own_its_their_birthday_today"))),
                         )
                         .child(
                             line()
@@ -471,11 +472,11 @@ impl Rustgram {
                     match this.td.as_ref().map(|td| td.client) {
                         Some(client) if mine => {
                             let request = functions::confirm_session(id, client);
-                            this.attempt("Не удалось подтвердить вход", cx, request);
+                            this.attempt(t("own_could_not_confirm_the"), cx, request);
                         }
                         Some(_) => this.end_session(Some(id), cx),
                         None if mine => {}
-                        None => this.notify_user("Сеанс завершён".into(), cx),
+                        None => this.notify_user(t("own_the_session_is_over").into(), cx),
                     }
                     cx.notify();
                 },
@@ -492,7 +493,7 @@ impl Rustgram {
                     div()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(c("dialogsNameFg"))
-                        .child("Новый вход в аккаунт. Это вы?"),
+                        .child(t("own_a_new_sign_in")),
                 )
                 .child(
                     div()
@@ -505,8 +506,8 @@ impl Rustgram {
                         .mt(px(4.))
                         .flex()
                         .gap(px(8.))
-                        .child(choice("entrance-yes", "Да, это я", "windowActiveTextFg", true))
-                        .child(choice("entrance-no", "Нет, не я", "attentionButtonFg", false)),
+                        .child(choice("entrance-yes", t("lng_unconfirmed_auth_confirm"), "windowActiveTextFg", true))
+                        .child(choice("entrance-no", t("own_no_its_not_me"), "attentionButtonFg", false)),
                 ),
         )
     }

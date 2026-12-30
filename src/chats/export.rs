@@ -1,5 +1,6 @@
 //! Saves a whole chat as pages for the browser, with its files next to them.
 
+use crate::kit::lang::{say, t};
 use crate::{
     kit::boxes::{Dialog, checkbox},
     telegram::model::{self, Card, CardKind, MediaKind, Message, ReactionKind},
@@ -22,7 +23,7 @@ use tdlib_rs::{enums, functions, types};
 /// Browsers get slow with longer pages.
 const PAGE: usize = 1000;
 /// Megabytes; zero means that the size does not matter.
-const LIMITS: [(i64, &str); 4] = [(10, "10 МБ"), (100, "100 МБ"), (1000, "1 ГБ"), (0, "Любые")];
+const LIMITS: [(i64, &str); 4] = [(10, "own_10_mb"), (100, "own_100_mb"), (1000, "own_1_gb"), (0, "own_any")];
 
 /// What goes along with the text
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -254,11 +255,11 @@ impl<'a> Book<'a> {
         );
         let mut way = String::from("<nav>");
         if page > 0 {
-            let _ = write!(way, "<a href=\"{}\">Раньше</a>", page_name(page - 1));
+            let _ = write!(way, "<a href=\"{}\">{}</a>", page_name(page - 1), t("own_export_earlier"));
         }
         way.push_str("<span></span>");
         if page + 1 < self.count() {
-            let _ = write!(way, "<a href=\"{}\">Дальше</a>", page_name(page + 1));
+            let _ = write!(way, "<a href=\"{}\">{}</a>", page_name(page + 1), t("own_export_later"));
         }
         way.push_str("</nav>\n");
         html.push_str(&way);
@@ -287,12 +288,12 @@ impl<'a> Book<'a> {
         let who = escape(&message.sender);
         let _ = write!(html, "<div class=\"m{out}\" id=\"m{id}\"><div class=\"who\">{who}</div>");
         if let Some(origin) = &message.origin {
-            let _ = write!(html, "<div class=\"when\">Переслано от {}</div>", escape(&origin.name));
+            let _ = write!(html, "<div class=\"when\">{}{}</div>", t("own_forwarded_from"), escape(&origin.name));
         }
         if let Some(reply) = &message.reply {
             let text = match (reply.loaded, reply.text.is_empty()) {
                 (true, false) => escape(&format!("{}: {}", reply.author, reply.text)),
-                _ => "В ответ на сообщение".into(),
+                _ => t("own_in_reply_to_a").into(),
             };
             let text = match self.pages.get(&reply.message_id) {
                 Some(on) => {
@@ -320,7 +321,7 @@ impl<'a> Book<'a> {
         if !hearts.is_empty() {
             let _ = write!(html, "<div class=\"when\">{}</div>", hearts.join(" · "));
         }
-        let edited = if message.edited != 0 { "изменено " } else { "" };
+        let edited = if message.edited != 0 { t("own_edited") } else { "" };
         let time = model::clock(message.date);
         let _ = writeln!(html, "<div class=\"when\">{edited}{time}</div></div>");
     }
@@ -365,10 +366,10 @@ impl<'a> Book<'a> {
             }
             (CardKind::Document { name, .. } | CardKind::Song { name, .. }, None) => {
                 let size = model::file_size(card.size);
-                format!("<div class=\"when\">📎 {}, {size}, не сохранено</div>", escape(name))
+                say("own_not_saved", &[("value", &escape(name)), ("size", &size)])
             }
             (CardKind::Place { latitude, longitude, title, .. }, _) => {
-                let name = if title.is_empty() { "Геопозиция" } else { title };
+                let name = if title.is_empty() { t("lng_info_location_label") } else { title };
                 let at = format!("https://www.google.com/maps?q={latitude},{longitude}");
                 format!("<div>📍 <a href=\"{at}\">{}</a></div>", escape(name))
             }
@@ -420,7 +421,7 @@ impl Rustgram {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Сохранить сюда".into()),
+            prompt: Some(t("own_save_here").into()),
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = picked.await
@@ -439,7 +440,7 @@ impl Rustgram {
         let title = self.chat_name(chat);
         let stop = Rc::new(Cell::new(false));
         self.export.running =
-            Some(Running { chat, words: "Читаем сообщения...".into(), stop: stop.clone() });
+            Some(Running { chat, words: t("own_reading_the_messages").into(), stop: stop.clone() });
         cx.notify();
         let take = self.export.take;
         let when = model::exact(model::now());
@@ -447,19 +448,19 @@ impl Rustgram {
         cx.spawn(async move |this, cx| {
             let done = save_chat(chat, &title, &folder, take, &stop, &this, cx).await;
             let words = match &done {
-                Ok((messages, 0)) => format!("Чат сохранён, сообщений: {messages}"),
+                Ok((messages, 0)) => say("own_the_chat_is_saved", &[("messages", &messages)]),
                 Ok((messages, lost)) => {
-                    format!("Чат сохранён, сообщений: {messages}. Не скачалось файлов: {lost}")
+                    say("own_the_chat_is_saved_messages", &[("messages", &messages), ("lost", &lost)])
                 }
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => {
-                    "Экспорт остановлен".into()
+                    t("own_the_export_was_stopped").into()
                 }
                 Err(error) if error.to_string() == PROTECTED => {
-                    "В этом чате запрещено копирование".into()
+                    t("own_copying_is_not_allowed").into()
                 }
                 Err(error) => {
                     eprintln!("export: {error}");
-                    "Не удалось сохранить чат".into()
+                    t("own_could_not_save_the_chat").into()
                 }
             };
             let _ = this.update(cx, |this, cx| {
@@ -480,23 +481,22 @@ impl Rustgram {
             let mut body = div().child(running.words.clone());
             if running.chat != chat {
                 let name = self.chat_name(running.chat);
-                body = body.child(quiet(format!("Сейчас сохраняется «{name}».")));
+                body = body.child(quiet(say("own_is_being_saved_now", &[("name", &name)])));
             }
-            let note = "Окно можно закрыть, экспорт продолжится. Не выходите из программы.";
-            return (body.child(quiet(note.into()).mt(px(10.))), "Остановить");
+            let note = t("own_you_can_close_this");
+            return (body.child(quiet(note.into()).mt(px(10.))), t("lng_bot_languages_stop"));
         }
         let take = self.export.take;
         let mut body = div().child(quiet(
-            "Вся переписка сохранится в папку на этом компьютере, её можно открыть в браузере. \
-             Что взять вместе с текстом?"
+            t("own_the_whole_history_will")
                 .into(),
         ));
         type Flag = fn(&mut Take) -> &mut bool;
         let kinds: [(&'static str, &str, bool, Flag); 4] = [
-            ("export-photos", "Фото", take.photos, |take| &mut take.photos),
-            ("export-films", "Видео, GIF и кружочки", take.films, |take| &mut take.films),
-            ("export-voices", "Голосовые", take.voices, |take| &mut take.voices),
-            ("export-files", "Файлы и музыка", take.files, |take| &mut take.files),
+            ("export-photos", t("lng_story_draft_photo"), take.photos, |take| &mut take.photos),
+            ("export-films", t("own_videos_gifs_and_video"), take.films, |take| &mut take.films),
+            ("export-voices", t("lng_all_voice"), take.voices, |take| &mut take.voices),
+            ("export-files", t("own_files_and_music"), take.files, |take| &mut take.files),
         ];
         for (id, label, on, flag) in kinds {
             body = body.child(checkbox(id, label.into(), on, scale).on_click(cx.listener(
@@ -517,16 +517,16 @@ impl Rustgram {
                 .cursor_pointer()
                 .when(on, |el| el.bg(c("activeButtonBg")).text_color(c("activeButtonFg")))
                 .when(!on, |el| el.bg(c("windowBgOver")))
-                .child(label)
+                .child(t(label))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.export.take.limit = limit;
                     cx.notify();
                 }))
         });
         let body = body
-            .child(div().mt(px(18.)).mb(px(8.)).child("Файлы не больше"))
+            .child(div().mt(px(18.)).mb(px(8.)).child(t("own_files_up_to")))
             .child(div().flex().gap(px(8.)).children(limits));
-        (body, "Выбрать папку")
+        (body, t("own_choose_a_folder"))
     }
 }
 
@@ -578,7 +578,7 @@ async fn save_chat(
             this.update(cx, |this, cx| {
                 let part = part.iter().map(|m| crate::telegram::td::convert(m, &this.chats, &this.people));
                 messages.extend(part);
-                this.tell_export(format!("Прочитано сообщений: {}", messages.len()), cx);
+                this.tell_export(say("own_messages_read", &[("value", &messages.len())]), cx);
             })
             .map_err(gone)?;
         }
@@ -598,7 +598,7 @@ async fn save_chat(
         if stop.get() {
             return Err(stopped());
         }
-        let words = format!("Файл {} из {}", at + 1, all.len());
+        let words = say("own_file_of", &[("value", &(at + 1)), ("value2", &all.len())]);
         this.update(cx, |this, cx| this.tell_export(words, cx)).map_err(gone)?;
         let from = match client {
             Some(client) => match fetch(wanted.file, take.limit, client, cx).await {

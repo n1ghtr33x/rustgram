@@ -290,6 +290,7 @@ impl Room {
 
 impl Render for Room {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::kit::scale::keep(window, cx);
         let title = self.view.read(cx).room_title();
         if title != self.title {
             window.set_window_title(&title);
@@ -678,10 +679,11 @@ impl Shell {
                 tray::show(window, cx);
                 self.on_ask(number, ask, window, cx);
             }
-            Ask::Open { .. } | Ask::Lock | Ask::Window(..) | Ask::Reopen | Ask::CloseOthers => {
+            Ask::Open { .. } | Ask::Move(..) | Ask::Lock | Ask::Restart | Ask::Window(..) | Ask::Reopen | Ask::CloseOthers => {
                 self.on_ask(number, ask, window, cx)
             }
-            Ask::Ready | Ask::Leave | Ask::Call => {}
+            // Only the main window has the menu with these.
+            Ask::Ready | Ask::Leave | Ask::Call | Ask::LogOut(_) | Ask::ReadAll(_) => {}
         }
     }
 
@@ -689,6 +691,18 @@ impl Shell {
     pub fn room_raise_account(&mut self, number: u32, cx: &mut Context<Self>) -> bool {
         let room = self.room_of(number, Kind::Account);
         room.is_some_and(|room| room.update(cx, |room, window, cx| room.raise(0, window, cx)).is_ok())
+    }
+
+    /// Does something in the window of an account.
+    pub fn room_within(
+        &mut self,
+        number: u32,
+        act: impl FnOnce(&mut Rustgram, &mut Window, &mut Context<Rustgram>),
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(room) = self.room_of(number, Kind::Account) {
+            let _ = room.update(cx, |room, window, cx| room.view.update(cx, |this, cx| act(this, window, cx)));
+        }
     }
 
     /// Shows a message in the window of its chat, if it has one.
@@ -1096,9 +1110,7 @@ impl Rustgram {
             | Update::ServiceNotification(_)
             | Update::TermsOfService(_)
             | Update::FreezeState(_)
-            | Update::SpeedLimitNotification(_)
-            | Update::StoryPostSucceeded(_)
-            | Update::StoryPostFailed(_) => None,
+            | Update::SpeedLimitNotification(_) => None,
             update => Some(update),
         }
     }

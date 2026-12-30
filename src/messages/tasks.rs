@@ -1,5 +1,6 @@
 //! Checklists: tasks in a message that can be ticked off.
 
+use crate::kit::lang::say;
 use crate::{
     kit::boxes::Dialog,
     kit::emoji,
@@ -48,7 +49,7 @@ impl Tasks {
 
     fn progress(&self) -> String {
         let done = self.list.iter().filter(|task| task.done).count();
-        format!("Выполнено {done} из {}", self.list.len())
+        say("own_of_done", &[("done", &done), ("value", &self.list.len())])
     }
 
     pub fn finished(&self) -> bool {
@@ -110,7 +111,7 @@ pub fn view(message: &Message, tasks: &Tasks, accent: Hsla, dim: Hsla, context: 
                 })
             })
     });
-    let kind = if tasks.shared { "Общий список дел" } else { "Список дел" };
+    let kind = if tasks.shared { t("own_shared_checklist") } else { t("own_checklist") };
     div()
         .child(div().font_weight(FontWeight::SEMIBOLD).child(emoji::text(&tasks.title)))
         .child(div().mt(px(2.)).text_color(dim).child(kind))
@@ -121,7 +122,7 @@ pub fn view(message: &Message, tasks: &Tasks, accent: Hsla, dim: Hsla, context: 
 impl Rustgram {
     pub fn ask_task(&mut self, chat: i64, message: i64, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
-        let field = self.box_field("Новая задача", "", window, cx);
+        let field = self.box_field(t("own_new_task"), "", window, cx);
         self.ask(Dialog::Task { chat, message, field }, window, cx);
     }
 
@@ -135,7 +136,7 @@ impl Rustgram {
             let text = types::FormattedText { text, entities: Vec::new() };
             let new = vec![types::InputChecklistTask { id, text }];
             let request = functions::add_checklist_tasks(chat, message, new, client);
-            self.attempt("Задача не добавлена", cx, request);
+            self.attempt(t("own_the_task_was_not"), cx, request);
         } else {
             tasks.list.push(Task { id, text, done: false });
             self.refresh();
@@ -180,7 +181,7 @@ impl Rustgram {
             let (done, undone) = if done { (vec![task], vec![]) } else { (vec![], vec![task]) };
             let request =
                 functions::mark_checklist_tasks_as_done(chat, message, done, undone, client);
-            self.attempt("Отметка не поставлена", cx, request);
+            self.attempt(t("own_the_mark_was_not"), cx, request);
         } else {
             let was = std::mem::replace(tasks, turned);
             self.tasks_changed(chat, message, Some(was));

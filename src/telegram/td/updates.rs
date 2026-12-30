@@ -1,5 +1,6 @@
 //! Everything Telegram tells by itself, one update after another.
 
+use crate::kit::lang::say;
 use super::*;
 use crate::{
     chats::drafts::Draft,
@@ -81,13 +82,16 @@ impl Rustgram {
                     self.own_pattern = user.background_custom_emoji_id;
                     self.own_backdrop = user.profile_background_custom_emoji_id;
                 }
+                if matches!(user.r#type, UserType::Deleted) {
+                    crate::kit::theme::note_gone(user.id);
+                }
                 let name = match user.r#type {
                     UserType::Deleted => t("lng_deleted").into(),
                     _ => format!("{} {}", user.first_name, user.last_name).trim().to_string(),
                 };
                 let (online, status) = match &user.r#type {
-                    UserType::Bot(_) => (false, "бот".into()),
-                    UserType::Deleted => (false, "аккаунт удалён".into()),
+                    UserType::Bot(_) => (false, t("lng_status_bot").into()),
+                    UserType::Deleted => (false, t("own_the_account_is_deleted").into()),
                     _ => user_status(&user.status),
                 };
                 let own = user.id == self.me;
@@ -178,6 +182,7 @@ impl Rustgram {
             Update::DefaultReactionType(u) => {
                 self.quick = Some(requests::reaction_kind(&u.reaction_type));
             }
+            Update::ActiveEmojiReactions(u) => self.reactions.active = u.emojis,
             Update::AnimatedEmojiMessageClicked(u) => {
                 self.show_tap(u.chat_id, u.message_id, Some(u.sticker.sticker), cx)
             }
@@ -195,6 +200,9 @@ impl Rustgram {
             Update::ChatTitle(u) => {
                 if let Some(chat) = self.chat_mut(u.chat_id) {
                     // Somebody who has deleted the account has no name any more.
+                    if u.title.is_empty() {
+                        crate::kit::theme::note_gone(u.chat_id);
+                    }
                     chat.title = if u.title.is_empty() { t("lng_deleted").into() } else { u.title };
                 }
             }
@@ -461,7 +469,7 @@ impl Rustgram {
                     let wanted = crate::telegram::model::marks(&message.entities);
                     self.want_marks(&wanted, cx);
                     let kind = self.chat(u.chat_id).map_or(ChatKind::Private, |chat| chat.kind);
-                    self.fetch_content_in(kind, &u.new_content, cx);
+                    self.fetch_content_in((u.chat_id, kind), &u.new_content, cx);
                 }
                 // Bots change their messages often; the chat must not jump.
                 if is_open(self, u.chat_id) {
@@ -542,10 +550,10 @@ impl Rustgram {
                 }
             }
             Update::StoryPostSucceeded(u) => {
-                self.on_story_posted(u.story.poster_chat_id, None, cx)
+                self.on_story_posted((u.story.poster_chat_id, u.old_story_id), None, cx)
             }
             Update::StoryPostFailed(u) => {
-                self.on_story_posted(u.story.poster_chat_id, Some(u.error.message), cx)
+                self.on_story_posted((u.story.poster_chat_id, u.story.id), Some(u.error.message), cx)
             }
             Update::Call(u) => self.on_call(u.call, cx),
             Update::ChatVideoChat(u) => {
@@ -572,6 +580,11 @@ impl Rustgram {
             Update::NewCallSignalingData(u) => self.on_call_signal(u.call_id, u.data),
             Update::WebAppMessageSent(u) => self.on_app_message_sent(u.web_app_launch_id, cx),
             Update::ChatActiveStories(u) => self.on_stories(u.active_stories),
+            Update::Story(u) => self.on_story(&u.story, cx),
+            Update::StoryDeleted(u) => self.story_gone(u.story_poster_chat_id, u.story_id, cx),
+            Update::StoryStealthMode(u) => {
+                self.tales.stealth = (u.active_until_date.into(), u.cooldown_until_date.into())
+            }
             Update::MessageContentOpened(u) => {
                 let message = self
                     .chat_mut(u.chat_id)
@@ -636,8 +649,8 @@ impl Rustgram {
                 self.reaction_alerts = Some(u.notification_settings)
             }
             Update::SpeedLimitNotification(u) => {
-                let what = if u.is_upload { "Отправка" } else { "Загрузка" };
-                self.notify_user(format!("{what} идёт медленнее: быстрее она только с Premium"), cx);
+                let what = if u.is_upload { t("lng_sr_chat_sending") } else { t("lng_sr_message_downloading") };
+                self.notify_user(say("own_is_slower_only_premium", &[("what", &what)]), cx);
             }
             _ => {}
         }
@@ -706,12 +719,16 @@ impl Rustgram {
             apply_position(&mut chat, position);
         }
         if raw.id == self.me {
-            chat.title = "Избранное".into();
+            chat.title = t("lng_saved_messages").into();
         } else if let Some(user) = self.people.get(&chat.peer) {
             chat.online = user.online;
             chat.status = user.status.clone();
             if chat.title.is_empty() {
                 chat.title = user.name.clone();
+            }
+            // A secret chat has a number of its own.
+            if crate::kit::theme::is_gone(chat.peer) {
+                crate::kit::theme::note_gone(chat.id);
             }
         }
         if let Some(group) = self.td.as_ref().and_then(|td| td.groups.get(&raw.id)) {

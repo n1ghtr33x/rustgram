@@ -99,7 +99,7 @@ fn read(answer: &Answer) -> Found {
             let name = format!("{} {}", m.contact.first_name, m.contact.last_name);
             row(&m.id, name.trim(), &m.contact.phone_number, small(&m.thumbnail))
         }
-        Answer::Location(m) => row(&m.id, &or(&m.title, "Геопозиция"), "", small(&m.thumbnail)),
+        Answer::Location(m) => row(&m.id, &or(&m.title, t("lng_info_location_label")), "", small(&m.thumbnail)),
         Answer::Venue(m) => row(&m.id, &m.venue.title, &m.venue.address, small(&m.thumbnail)),
         Answer::Game(m) => {
             let face = td::photo_media(&m.game.photo.sizes, &None).map_or(0, |(media, _)| media.thumb);
@@ -140,12 +140,12 @@ fn read(answer: &Answer) -> Found {
                 // The small version is enough here.
                 Media { file: media.thumb, ..media }
             });
-            Found { tile: media, ..row(&m.id, &or(&m.title, "Фотография"), &m.description, 0) }
+            Found { tile: media, ..row(&m.id, &or(&m.title, t("lng_attach_photo")), &m.description, 0) }
         }
         Answer::Sticker(m) => {
             let item: Option<StickerItem> =
                 td::sticker_items(std::slice::from_ref(&m.sticker)).into_iter().next();
-            Found { tile: item.map(|item| item.media()), ..row(&m.id, "Стикер", "", 0) }
+            Found { tile: item.map(|item| item.media()), ..row(&m.id, t("lng_in_dlg_sticker"), "", 0) }
         }
     }
 }
@@ -297,7 +297,7 @@ impl Rustgram {
     /// Answers for the made-up chats
     fn make_up_answers(&mut self, name: &str, question: &str) {
         let known = matches!(name, "gif" | "wiki" | "music");
-        let bot = known.then(|| (120, "Поиск...".to_string()));
+        let bot = known.then(|| (120, t("own_searching").to_string()));
         self.inline.bots.insert(name.into(), bot);
         let row = |id: usize, title: String, about: &str| Found {
             id: id.to_string(),
@@ -316,12 +316,12 @@ impl Rustgram {
                 })
                 .collect(),
             "wiki" if question == "нет" => Vec::new(),
-            "wiki" => ["статья", "история", "в культуре"]
+            "wiki" => [t("own_article"), t("own_history"), t("own_in_culture")]
                 .iter()
                 .enumerate()
                 .map(|(i, what)| {
-                    let title = if question.is_empty() { "Заглавная" } else { question };
-                    row(i, format!("{title}: {what}"), "Короткое описание того, что нашлось")
+                    let title = if question.is_empty() { t("own_main_page") } else { question };
+                    row(i, format!("{title}: {what}"), t("own_a_short_description_of"))
                 })
                 .collect(),
             // Everything that can be played or looked at from the list
@@ -337,7 +337,7 @@ impl Rustgram {
                 let film = Message { id: -73, sender: "Клип".into(), media: Some(film), ..Message::default() };
                 vec![
                     made(1, "Дорога домой", "Северный ветер", sound("Дорога домой", card(70, song))),
-                    made(2, "Голосовая запись", "", sound("Голосовая запись", card(71, note))),
+                    made(2, t("own_voice_recording"), "", sound(t("own_voice_recording"), card(71, note))),
                     made(3, "Ноты.pdf", "Для фортепиано", sound("Ноты.pdf", card(72, paper))),
                     made(4, "Клип", "Снят этой зимой", film),
                 ]
@@ -347,7 +347,7 @@ impl Rustgram {
         self.inline.start = match name {
             "wiki" => {
                 let start = types::InlineQueryResultsButtonTypeStartBot { parameter: "settings".into() };
-                Some(("Настроить бота".into(), InlineQueryResultsButtonType::StartBot(start)))
+                Some((t("own_set_up_the_bot").into(), InlineQueryResultsButtonType::StartBot(start)))
             }
             "music" => {
                 let app = types::InlineQueryResultsButtonTypeWebApp { url: super::webapp::DEMO.into() };
@@ -436,7 +436,7 @@ impl Rustgram {
                 checklist_task_id: 0,
             })
         });
-        self.attempt("Сообщение не отправлено", cx, async move {
+        self.attempt(t("own_the_message_was_not"), cx, async move {
             functions::send_inline_query_result_message(
                 chat, topic, reply, options, id, result, false, client,
             )
@@ -603,11 +603,11 @@ impl Rustgram {
         let tiles = !inline.found.is_empty() && inline.found.iter().all(|one| one.tile.is_some());
         let nothing = match () {
             _ if !inline.found.is_empty() || inline.start.is_some() => None,
-            _ if inline.waiting => Some("Бот ищет..."),
-            _ if inline.failed => Some("Бот не ответил"),
+            _ if inline.waiting => Some(t("own_the_bot_is_searching")),
+            _ if inline.failed => Some(t("own_the_bot_did_not")),
             // Closed by hand, or the bot waits for a question
             _ if question.is_empty() || inline.id == 0 => return None,
-            _ => Some("Ничего не найдено"),
+            _ => Some(t("own_nothing_found")),
         };
         let cells: Vec<Stateful<Div>> = (0..inline.found.len())
             .map(|at| {
@@ -648,7 +648,7 @@ impl Rustgram {
             }))
         });
         let more = (!inline.next.is_empty() && !inline.waiting).then(|| {
-            button("inline-more", "Показать ещё".into()).on_click(cx.listener(|this, _, _, cx| {
+            button("inline-more", t("lng_view_button_full_article").into()).on_click(cx.listener(|this, _, _, cx| {
                 let next = this.inline.next.clone();
                 this.ask_inline(next, cx);
             }))

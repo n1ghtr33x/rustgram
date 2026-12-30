@@ -134,8 +134,8 @@ impl Rustgram {
             field
         };
         let fields = Fields {
-            first: field("Имя", &me.first, false),
-            last: field("Фамилия", &me.last, false),
+            first: field(t("lng_passport_first_name"), &me.first, false),
+            last: field(t("lng_passport_last_name"), &me.last, false),
             username: field(t("lng_username_title"), &me.username, false),
             bio: field(t("lng_bio_placeholder"), "", true),
             old_bio: None,
@@ -292,7 +292,7 @@ impl Rustgram {
     pub fn save_account(&mut self, cx: &mut Context<Self>) {
         let Some(changes) = self.account_changes(cx).filter(|_| self.may_save_account(cx)) else { return };
         if changes.name.as_ref().is_some_and(|(first, _)| first.is_empty()) {
-            self.notify_user("Введите имя".into(), cx);
+            self.notify_user(t("own_enter_a_name_2").into(), cx);
             return;
         }
         let noted = |this: &mut Self, bio: Option<String>, cx: &mut Context<Self>| {
@@ -313,7 +313,7 @@ impl Rustgram {
                 }
             }
             noted(self, changes.bio, cx);
-            self.notify_user("Сохранено".into(), cx);
+            self.notify_user(t("own_saved").into(), cx);
             return;
         };
         cx.spawn(async move |this, cx| {
@@ -331,7 +331,7 @@ impl Rustgram {
                 result = functions::set_username(username, client).await;
             }
             let _ = this.update(cx, |this, cx| match result {
-                Ok(()) => this.notify_user("Сохранено".into(), cx),
+                Ok(()) => this.notify_user(t("own_saved").into(), cx),
                 Err(error) => this.settings_failed(error, cx),
             });
         })
@@ -341,10 +341,10 @@ impl Rustgram {
     pub fn log_out(&mut self, cx: &mut Context<Self>) {
         match self.td.as_ref().map(|td| td.client) {
             Some(client) => {
-                self.attempt("Не удалось выйти", cx, functions::log_out(client));
+                self.attempt(t("own_could_not_log_out_2"), cx, functions::log_out(client));
                 self.settings = None;
             }
-            None => self.notify_user("Это выдуманные чаты, выходить не из чего".into(), cx),
+            None => self.notify_user(t("own_these_chats_are_made").into(), cx),
         }
     }
 
@@ -410,35 +410,22 @@ impl Rustgram {
 
     pub fn account_page(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(fields) = &settings.fields else { return Vec::new() };
-        let field = |label: &'static str, input: &Entity<TextInput>, left: Option<i64>| {
+        let field = |input: &Entity<TextInput>, left: Option<i64>| {
             // settingsBioCountdown
             let left = left.map(|left| {
                 let color = c(if left < 0 { "boxTextFgError" } else { "windowSubTextFg" });
-                div().text_color(color).child(left.to_string())
+                div().absolute().top(px(8.)).right(px(22.)).text_color(color).child(left.to_string())
             });
             div()
                 .flex_none()
+                .relative()
                 .px(px(22.))
-                .pt(px(14.))
-                .child(
-                    div()
-                        .flex()
-                        .justify_between()
-                        .child(div().text_color(c("windowActiveTextFg")).child(label))
-                        .children(left),
-                )
-                .child(
-                    div()
-                        .pt(px(4.))
-                        .pb(px(6.))
-                        .border_b_1()
-                        .border_color(c("inputBorderFg"))
-                        .child(input.clone()),
-                )
+                .child(crate::kit::field::field(input))
+                .children(left)
                 .into_any_element()
         };
         let may_save = self.account_changes(cx).is_some() && self.may_save_account(cx);
-        let save = crate::ui::active_button("account-save", "Сохранить")
+        let save = crate::ui::active_button("account-save", t("lng_ai_compose_tone_save"))
             .when(!may_save, |el| el.opacity(0.5))
             .on_click(cx.listener(|this, _, _, cx| this.save_account(cx)));
         let id = self.me;
@@ -480,14 +467,14 @@ impl Rustgram {
         let who = note_link("birthday-who", tf(who, &[("link", link_word)]), link_word, cx.listener(to_rule));
         let mut body = self.picture_rows(cx);
         body.extend([
-            field("Имя", &fields.first, None),
-            field("Фамилия", &fields.last, None),
-            field(t("lng_bio_placeholder"), &fields.bio, Some(self.bio_left(cx))),
+            field(&fields.first, None),
+            field(&fields.last, None),
+            field(&fields.bio, Some(self.bio_left(cx))),
             note(t("lng_settings_about_bio")).pt(px(8.)).pb_0().into_any_element(),
-            field(t("lng_username_title"), &fields.username, None),
+            field(&fields.username, None),
         ]);
         body.extend(check);
-        body.push(note(about.replace("**", "")).pt(px(8.)).into_any_element());
+        body.push(note(crate::kit::emoji::rich(&about)).pt(px(8.)).into_any_element());
         body.extend(link);
         body.extend([
             div().flex_none().px(px(22.)).pb(px(16.)).child(save).into_any_element(),
@@ -507,14 +494,14 @@ impl Rustgram {
             .into_any_element(),
             who.into_any_element(),
             gap().into_any_element(),
-            row("account-names", "Имена пользователя", self.names.active.len().to_string())
+            row("account-names", t("own_usernames"), self.names.active.len().to_string())
                 .when(!self.names.many(), |el| el.hidden())
                 .on_click(cx.listener(|this, _, window, cx| this.ask(Dialog::Names, window, cx)))
                 .into_any_element(),
             row(
                 "account-status",
-                "Эмодзи-статус",
-                if self.may_have_status() { "Выбрать" } else { "Нужен Premium" }.into(),
+                t("lng_profile_bot_emoji_status_access"),
+                if self.may_have_status() { t("lng_folder_archive_select") } else { t("own_premium_is_needed") }.into(),
             )
             .when(self.may_have_status(), |el| {
                 el.on_click(cx.listener(|this, _, window, cx| this.ask_status(window, cx)))
@@ -522,8 +509,8 @@ impl Rustgram {
             .into_any_element(),
             row(
                 "account-color",
-                "Цвет имени",
-                if self.may_have_status() { "Выбрать" } else { "Нужен Premium" }.into(),
+                t("lng_settings_theme_name_color"),
+                if self.may_have_status() { t("lng_folder_archive_select") } else { t("own_premium_is_needed") }.into(),
             )
             .when(self.may_have_status(), |el| {
                 el.on_click(cx.listener(|this, _, window, cx| this.ask_color(window, cx)))
@@ -531,10 +518,10 @@ impl Rustgram {
             .into_any_element(),
             row(
                 "account-channel",
-                "Личный канал",
+                t("lng_settings_channel_label"),
                 match settings.channel {
                     None => "...".into(),
-                    Some(0) => "Не показан".into(),
+                    Some(0) => t("own_not_shown").into(),
                     Some(id) => self.chat_name(id),
                 },
             )
@@ -546,7 +533,7 @@ impl Rustgram {
                 .on_click(cx.listener(move |this, _, _, cx| this.copy_text(id.to_string(), cx)))
                 .into_any_element(),
             gap().into_any_element(),
-            danger("account-exit", "Выйти из аккаунта")
+            danger("account-exit", t("own_log_out_of_the_account"))
                 .on_click(cx.listener(|this, _, window, cx| this.ask(Dialog::LogOut, window, cx)))
                 .into_any_element(),
         ]);

@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::{
-    kit::lang::t,
+    kit::lang::{t, tf},
     media::{
         boxes::About,
         cache, options,
@@ -66,7 +66,7 @@ impl Rustgram {
             td.wanted.retain(|id| !gone.contains(id));
         }
         let open = self.selected.and_then(|id| self.chat(id));
-        if let Some(open) = open.filter(|chat| self.comes_alone(chat.kind, options::Kind::Photo, 0)) {
+        if let Some(open) = open.filter(|chat| self.comes_alone((chat.id, chat.kind), options::Kind::Photo, 0)) {
             let shown = Some(open).into_iter().flat_map(|chat| &chat.messages);
             let shown: Vec<i32> = shown
                 .filter_map(|message| Some(message.media.as_ref()?.file))
@@ -91,8 +91,8 @@ impl Rustgram {
     pub fn data_page(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let layout = &self.layout;
         let size = match (settings.clearing, settings.storage) {
-            (true, _) => "Удаляем...".to_string(),
-            (_, None) => "Считаем...".to_string(),
+            (true, _) => t("own_deleting_2").to_string(),
+            (_, None) => t("own_counting").to_string(),
             (_, Some(size)) => model::file_size(size),
         };
         let place = match save::place() {
@@ -105,7 +105,7 @@ impl Rustgram {
             self.auto_row(0, "lng_media_auto_in_private", cx),
             self.auto_row(1, "lng_media_auto_in_groups", cx),
             self.auto_row(2, "lng_media_auto_in_channels", cx),
-            toggle("load-voices", "Голосовые сообщения", !layout.no_voices)
+            toggle("load-voices", t("lng_export_option_voice_messages"), !layout.no_voices)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.change_layout(|layout| layout.no_voices = !layout.no_voices, cx)
                 }))
@@ -137,12 +137,23 @@ impl Rustgram {
                 .on_click(cx.listener(|this, _, window, cx| this.open_power_box(window, cx)))
                 .into_any_element(),
             gap().into_any_element(),
-            head("Соединение").into_any_element(),
-            row("proxies", "Прокси", String::new())
+            head(t("lng_settings_network_proxy")).into_any_element(),
+            row("proxies", t("lng_settings_connection_type"), self.connection_type())
                 .on_click(cx.listener(|this, _, window, cx| this.ask_proxies(window, cx)))
                 .into_any_element(),
             div().children(self.media_box(cx)).into_any_element(),
         ]
+    }
+
+    /// The state of the connection, as setupConnectionType has it: TDLib only
+    /// has the transport over TCP.
+    pub(super) fn connection_type(&self) -> String {
+        match (self.chat_list.proxy, self.link.is_some()) {
+            (true, true) => t("lng_connection_proxy_connecting").into(),
+            (true, false) => tf("lng_connection_proxy", &[("transport", "TCP")]),
+            (false, true) => t("lng_connection_auto_connecting").into(),
+            (false, false) => tf("lng_connection_auto", &[("transport", "TCP")]),
+        }
     }
 
     /// A kind of chats: the row opens its box, and the switch at its end turns

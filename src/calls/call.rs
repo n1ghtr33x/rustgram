@@ -1,6 +1,7 @@
 //! Voice calls: what the user sees of them, and what Telegram has to know. The
 //! sound itself is in `call_helper`.
 
+use crate::kit::lang::{say, t, word};
 use crate::{
     calls::call_helper::{FLAG, LAYERS, VERSIONS},
     calls::call_video::{Event, read_event},
@@ -298,21 +299,21 @@ fn start_message(ready: &types::CallStateReady, out: bool) -> Value {
 
 /// Whether the panel stays after these last words, to call once more
 pub fn may_redial(text: &str) -> bool {
-    [BUSY, "Нет ответа", LOST].contains(&text) || text.starts_with(FAILED)
+    [t(BUSY), t("own_no_answer"), t(LOST)].contains(&text) || text.starts_with(t(FAILED))
 }
 
-const BUSY: &str = "Занято";
-const LOST: &str = "Связь прервалась";
-const FAILED: &str = "Звонок не удался";
+const BUSY: &str = "own_busy";
+const LOST: &str = "own_the_connection_was_lost";
+const FAILED: &str = "own_the_call_failed";
 
 fn end_text(reason: &CallDiscardReason, out: bool) -> &'static str {
     match reason {
-        CallDiscardReason::Missed if out => "Нет ответа",
-        CallDiscardReason::Missed => "Пропущенный звонок",
-        CallDiscardReason::Declined if out => "Занято",
-        CallDiscardReason::Declined => "Звонок отклонён",
-        CallDiscardReason::Disconnected => "Связь прервалась",
-        _ => "Звонок завершён",
+        CallDiscardReason::Missed if out => t("own_no_answer"),
+        CallDiscardReason::Missed => t("lng_call_missed"),
+        CallDiscardReason::Declined if out => t("own_busy"),
+        CallDiscardReason::Declined => t("own_the_call_was_declined"),
+        CallDiscardReason::Disconnected => t("own_the_connection_was_lost"),
+        _ => t("lng_call_ended_title"),
     }
 }
 
@@ -321,13 +322,13 @@ pub fn note(call: &types::MessageCall, out: bool) -> CardKind {
     let missed = call.discard_reason == CallDiscardReason::Missed;
     let declined = call.discard_reason == CallDiscardReason::Declined;
     let what = match (out, missed, declined) {
-        (true, true, _) => "Отменённый",
-        (true, ..) => "Исходящий",
-        (false, true, _) => "Пропущенный",
-        (false, _, true) => "Отклонённый",
-        _ => "Входящий",
+        (true, true, _) => t("own_canceled"),
+        (true, ..) => t("own_outgoing"),
+        (false, true, _) => t("own_missed"),
+        (false, _, true) => t("own_declined"),
+        _ => t("own_incoming"),
     };
-    let title = format!("{what} {}", if call.is_video { "видеозвонок" } else { "звонок" });
+    let title = format!("{what} {}", if call.is_video { t("own_video_call") } else { t("own_call") });
     let lost = missed || declined;
     CardKind::Call {
         title,
@@ -341,7 +342,7 @@ pub fn note(call: &types::MessageCall, out: bool) -> CardKind {
 /// A call by link that somebody was asked into
 pub fn group_note(call: &types::MessageGroupCall) -> CardKind {
     CardKind::Call {
-        title: if call.is_active { "Идёт групповой звонок" } else { "Групповой звонок" }.into(),
+        title: if call.is_active { t("own_a_group_call_is") } else { t("lng_confcall_join_title") }.into(),
         video: call.is_video,
         lost: call.was_missed,
         seconds: call.duration,
@@ -351,9 +352,9 @@ pub fn group_note(call: &types::MessageGroupCall) -> CardKind {
 
 fn length(seconds: i32) -> String {
     match (seconds / 60, seconds % 60) {
-        (0, s) => format!("{s} {}", model::plural(s, ["секунда", "секунды", "секунд"])),
-        (m, 0) => format!("{m} {}", model::plural(m, ["минута", "минуты", "минут"])),
-        (m, s) => format!("{m} мин {s} сек"),
+        (0, s) => format!("{s} {}", word(s, "own_word_seconds")),
+        (m, 0) => format!("{m} {}", word(m, "own_word_minutes")),
+        (m, s) => say("own_min_sec", &[("m", &m), ("s", &s)]),
     }
 }
 
@@ -450,7 +451,7 @@ impl Rustgram {
         let mut helper = match Helper::start(sender, Default::default()) {
             Ok(helper) => helper,
             Err(error) => {
-                self.notify_user(format!("Не удалось найти устройства: {error}"), cx);
+                self.notify_user(say("own_could_not_find_the", &[("error", &error)]), cx);
                 return;
             }
         };
@@ -546,7 +547,7 @@ impl Rustgram {
 
     pub fn devices_box(&self, cx: &mut Context<Self>) -> Div {
         let Some(devices) = &self.devices else {
-            return div().text_color(c("windowSubTextFg")).child("Ищем устройства...");
+            return div().text_color(c("windowSubTextFg")).child(t("own_looking_for_devices"));
         };
         let part = |head: &'static str, what: &'static str, list: &[(String, String)], chosen: &Option<String>| {
             // An unplugged device gives way to the one of Windows.
@@ -559,8 +560,8 @@ impl Rustgram {
                     let on = *id == chosen;
                     let picked = id.clone();
                     let label = match (id.is_empty(), what) {
-                        (true, "camera") => "Первая, которая работает".into(),
-                        (true, _) => format!("Как в Windows: {name}"),
+                        (true, "camera") => t("own_the_first_one_that").into(),
+                        (true, _) => say("own_as_in_windows", &[("name", &name)]),
                         _ => name.clone(),
                     };
                     div()
@@ -602,14 +603,14 @@ impl Rustgram {
                         .child(head),
                 )
                 .when(rows.is_empty(), |el| {
-                    el.child(div().text_color(c("windowSubTextFg")).child("Ничего не найдено"))
+                    el.child(div().text_color(c("windowSubTextFg")).child(t("own_nothing_found")))
                 })
                 .children(rows)
         };
         let microphones =
-            part("Микрофон", "microphone", &devices.microphones, &self.layout.microphone);
-        let speakers = part("Динамик", "speaker", &devices.speakers, &self.layout.speaker);
-        let cameras = part("Камера", "camera", &devices.cameras, &self.layout.camera);
+            part(t("lng_group_call_microphone"), "microphone", &devices.microphones, &self.layout.microphone);
+        let speakers = part(t("lng_group_call_speakers"), "speaker", &devices.speakers, &self.layout.speaker);
+        let cameras = part(t("lng_attach_camera"), "camera", &devices.cameras, &self.layout.camera);
         // defaultLevelMeter: 44 lines, 3 wide, 18 high
         let lines = (0..44).map(|at| {
             let on = at as f32 / 44. < devices.level;
@@ -631,10 +632,10 @@ impl Rustgram {
                 },
             ))
         };
-        let echo = clean("clean-echo", "Убирать эхо от колонок", self.layout.echo_goes, |layout| {
+        let echo = clean("clean-echo", t("own_remove_the_echo_of"), self.layout.echo_goes, |layout| {
             layout.echo_goes = !layout.echo_goes
         });
-        let noise = clean("clean-noise", "Убирать шум", !self.layout.noise_stays, |layout| {
+        let noise = clean("clean-noise", t("own_remove_noise"), !self.layout.noise_stays, |layout| {
             layout.noise_stays = !layout.noise_stays
         });
         let note = div()
@@ -642,7 +643,7 @@ impl Rustgram {
             .text_size(px(12.))
             .line_height(px(16.))
             .text_color(c("windowSubTextFg"))
-            .child("Микрофон действует для звонков и голосовых, динамик и камера для звонков.");
+            .child(t("own_the_microphone_works_for"));
         let list = {
             div()
                 .id("devices")
@@ -657,7 +658,7 @@ impl Rustgram {
                         .pb(px(10.))
                         .child(noise)
                         .child(echo)
-                        .child(crate::settings::window::note("Для звонков. В наушниках эхо лучше не убирать: голос может пропадать.").px_0()),
+                        .child(crate::settings::window::note(t("own_for_calls_with_headphones")).px_0()),
                 )
                 .child(speakers)
                 .child(cameras)
@@ -712,11 +713,11 @@ impl Rustgram {
             return;
         }
         if self.others_call(cx) {
-            self.notify_user("Сначала завершите звонок в другом аккаунте".into(), cx);
+            self.notify_user(t("own_end_the_call_in").into(), cx);
             return;
         }
         if self.in_room() {
-            self.notify_user("Сначала выйдите из группового звонка".into(), cx);
+            self.notify_user(t("own_leave_the_group_call").into(), cx);
             return;
         }
         match &mut self.call {
@@ -760,9 +761,9 @@ impl Rustgram {
                     (Err(error), Some(_)) => {
                         let text = match error.message.as_str() {
                             "USER_PRIVACY_RESTRICTED" => {
-                                "Этот человек не принимает звонки от вас".into()
+                                t("own_this_person_does_not").into()
                             }
-                            message => format!("Не удалось позвонить: {message}"),
+                            message => say("own_could_not_call", &[("message", &message)]),
                         };
                         this.end_call(text, cx);
                         None
@@ -794,7 +795,7 @@ impl Rustgram {
                     };
                     // One of them talks to somebody else.
                     if call.user == 13 && stage == Stage::Keys {
-                        this.end_call(BUSY.into(), cx);
+                        this.end_call(t(BUSY).into(), cx);
                         return false;
                     }
                     call.emojis = ["🐼", "🎈", "🍋", "🚀"].map(String::from).to_vec();
@@ -830,7 +831,7 @@ impl Rustgram {
             Stage::Ringing => tune!("call_outgoing", Some(0)),
             Stage::Incoming => Tune::ring(),
             Stage::Connecting if call.since.is_none() => tune!("call_connect", None),
-            Stage::Ended(text) if text == BUSY => tune!("call_busy", None),
+            Stage::Ended(text) if text == t(BUSY) => tune!("call_busy", None),
             Stage::Ended(_) if call.stage != Stage::Ready => tune!("call_end", None),
             _ => None,
         };
@@ -948,7 +949,7 @@ impl Rustgram {
         let (id, number) = (call.id, call.number);
         self.set_stage(Stage::Keys, cx);
         match self.call_client() {
-            Some(client) => self.attempt("Не удалось ответить", cx, async move {
+            Some(client) => self.attempt(t("own_could_not_answer"), cx, async move {
                 functions::accept_call(id, protocol(), client).await?;
                 Ok(())
             }),
@@ -976,7 +977,7 @@ impl Rustgram {
         if let Some(request) = self.discard(false) {
             cx.spawn(async move |_, _| request.await).detach();
         }
-        self.end_call("Звонок завершён".into(), cx);
+        self.end_call(t("lng_call_ended_title").into(), cx);
     }
 
     /// The other person must not wait for a program that is gone.
@@ -1059,7 +1060,7 @@ impl Rustgram {
                 }
             }
             CallState::Error(state) => {
-                self.end_call(format!("{FAILED}: {}", state.error.message), cx)
+                self.end_call(format!("{}: {}", t(FAILED), state.error.message), cx)
             }
         }
     }
@@ -1094,7 +1095,7 @@ impl Rustgram {
             if let Some(request) = self.discard(true) {
                 cx.spawn(async move |_, _| request.await).detach();
             }
-            self.end_call("Программа собеседника не поддерживается".into(), cx);
+            self.end_call(t("own_the_app_of_the").into(), cx);
             return;
         }
         let (sender, mut events) = mpsc::unbounded();
@@ -1157,7 +1158,7 @@ impl Rustgram {
         if let Some(request) = self.discard(true) {
             cx.spawn(async move |_, _| request.await).detach();
         }
-        self.end_call(LOST.into(), cx);
+        self.end_call(t(LOST).into(), cx);
     }
 
     fn on_helper(&mut self, event: Value, cx: &mut Context<Self>) {
@@ -1181,7 +1182,7 @@ impl Rustgram {
             self.set_theirs(on, cx);
         } else if event.get("lost").is_some() {
             self.lose_picture(cx);
-        } else if let Some(text) = event["trouble"].as_str() {
+        } else if let Some(text) = event["trouble"].as_str().and_then(crate::kit::lang::maybe) {
             self.notify_user(text.into(), cx);
         } else if let Some(muted) = event["muted"].as_bool() {
             if let Some(call) = &mut self.call {
@@ -1211,13 +1212,13 @@ impl Rustgram {
 
     pub fn call_status(&self, call: &Call) -> SharedString {
         match &call.stage {
-            Stage::Ready => "Выберите звонок или видеозвонок".into(),
-            Stage::Asking => "Вызов...".into(),
-            Stage::Ringing => "Ждём ответа...".into(),
-            Stage::Incoming if call.video => "Видеозвонок".into(),
-            Stage::Incoming => "Звонит вам".into(),
-            Stage::Keys => "Обмен ключами...".into(),
-            Stage::Connecting => "Соединение...".into(),
+            Stage::Ready => t("own_choose_a_call_or").into(),
+            Stage::Asking => t("own_calling").into(),
+            Stage::Ringing => t("own_waiting_for_an_answer").into(),
+            Stage::Incoming if call.video => t("own_video_call_2").into(),
+            Stage::Incoming => t("own_is_calling_you").into(),
+            Stage::Keys => t("own_exchanging_keys").into(),
+            Stage::Connecting => t("lng_connecting").into(),
             Stage::Talking => {
                 let seconds = call.since.map_or(0, |since| since.elapsed().as_secs());
                 model::duration(seconds as i32).into()
@@ -1312,7 +1313,7 @@ mod tests {
             assert_eq!(may_redial(end_text(&reason, true)), again);
             assert!(!may_redial(end_text(&reason, false)));
         }
-        assert!(may_redial(LOST) && may_redial("Звонок не удался: 400"));
+        assert!(may_redial(t(LOST)) && may_redial("Звонок не удался: 400"));
         assert!(!may_redial("Звонок завершён") && !may_redial("Программа собеседника не поддерживается"));
     }
 

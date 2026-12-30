@@ -1,9 +1,11 @@
 //! The box of this folder: the list of contacts, someone new by the phone
 //! number, the name of a contact, and what the other files here ask about.
 
+use crate::kit::lang::say;
 use crate::{
     kit::boxes::{Dialog, button, label},
     kit::emoji,
+    kit::field::{field, search},
     kit::icons::icon,
     kit::input::{InputEvent, TextInput},
     kit::lang::{t, tf, tn},
@@ -174,7 +176,7 @@ impl Rustgram {
                 let new = [
                     self.box_field(t("lng_signup_firstname"), "", window, cx),
                     self.box_field(t("lng_signup_lastname"), "", window, cx),
-                    self.box_field("Номер телефона с кодом страны", "", window, cx),
+                    self.box_field(t("own_phone_number_with_the"), "", window, cx),
                 ];
                 let focus = new[0].focus_handle(cx);
                 self.ask(Dialog::Contacts(Contacts::New(new, false)), window, cx);
@@ -200,7 +202,7 @@ impl Rustgram {
     ) {
         let [first, last] = fields.map(|field| field.read(cx).text().trim().to_string());
         if first.is_empty() {
-            return self.notify_user("Впишите имя".into(), cx);
+            return self.notify_user(t("own_enter_a_name_3").into(), cx);
         }
         self.close_dialog(window, cx);
         let Some(client) = self.client() else {
@@ -214,7 +216,7 @@ impl Rustgram {
             return cx.notify();
         };
         let phone_number = self.people.get(&user).map(|person| person.phone.clone()).unwrap_or_default();
-        self.attempt("Не удалось изменить контакт", cx, async move {
+        self.attempt(t("own_could_not_edit_the"), cx, async move {
             // The note goes along, or Telegram would forget it.
             let enums::UserFullInfo::UserFullInfo(info) = functions::get_user_full_info(user, client).await?;
             let note = info.note.unwrap_or_default();
@@ -227,7 +229,7 @@ impl Rustgram {
         self.close_dialog(window, cx);
         self.contacts_list(|list| list.chosen.clear(), cx);
         if let Some(client) = self.client() {
-            return self.attempt("Не удалось удалить контакты", cx, functions::remove_contacts(people, client));
+            return self.attempt(t("own_could_not_delete_the_contacts"), cx, functions::remove_contacts(people, client));
         }
         for id in people {
             if let Some(person) = self.people.get_mut(&id) {
@@ -251,16 +253,16 @@ impl Rustgram {
         let [first, last, number] =
             fields.map(|field| field.read(cx).text().trim().to_string());
         if first.is_empty() {
-            self.notify_user("Впишите имя".into(), cx);
+            self.notify_user(t("own_enter_a_name_3").into(), cx);
             return;
         }
         let Some(number) = phone(&number) else {
-            self.notify_user("Впишите номер целиком, вместе с кодом страны".into(), cx);
+            self.notify_user(t("own_enter_the_whole_number").into(), cx);
             return;
         };
         let Some(client) = self.td.as_ref().map(|td| td.client) else {
             self.close_dialog(window, cx);
-            self.notify_user("В примере контакты не добавляются".into(), cx);
+            self.notify_user(t("own_in_the_example_contacts").into(), cx);
             return;
         };
         self.contact_waits(&name, true);
@@ -284,13 +286,13 @@ impl Rustgram {
                                 this.write_to(user, window, cx)
                             }
                             None => {
-                                this.notify_user(format!("{first}: этого номера нет в Telegram"), cx)
+                                this.notify_user(say("own_this_number_is_not", &[("first", &first)]), cx)
                             }
                         }
                     }
                     Err(error) => {
                         eprintln!("TDLib: {} {}", error.code, error.message);
-                        this.notify_user(format!("Не получилось: {}", error.message), cx);
+                        this.notify_user(say("own_it_did_not_work", &[("message", &error.message)]), cx);
                     }
                 }
             });
@@ -303,7 +305,7 @@ impl Rustgram {
         contacts: &Contacts,
         cx: &mut Context<Self>,
     ) -> (&'static str, Div, &'static str) {
-        let of = |fields: &[Entity<TextInput>]| div().children(fields.iter().map(contacts_field));
+        let of = |fields: &[Entity<TextInput>]| div().children(fields.iter().map(field));
         match contacts {
             Contacts::All(list) => self.contacts_all(list, cx),
             Contacts::New(fields, _) => (t("lng_add_contact_button"), of(fields), t("lng_add_contact")),
@@ -406,13 +408,20 @@ impl Rustgram {
         let rows = crate::kit::scroll::scrolled("contacts-scroll", rows, |bar| bar.solid().edges());
         let sort = div()
             .id("contacts-sort")
-            .flex_none()
+            // contactsSortButton, in the title
+            .absolute()
+            .right(px(-24.))
+            .top(px(-48.))
+            .size(px(48.))
+            .flex()
+            .items_center()
+            .justify_center()
             .cursor_pointer()
             .child(icon(if list.by_name { "contacts_online" } else { "contacts_alphabet" }, c("boxTitleCloseFg"), list.scale))
             .on_click(cx.listener(|this, _, _, cx| this.contacts_list(|list| list.by_name = !list.by_name, cx)));
         let top = match choosing {
             true => div()
-                .h(px(37.))
+                .h(px(44.))
                 .flex()
                 .items_center()
                 .child(div().flex_1().child(tn("lng_contacts_selected", list.chosen.len() as i64, &[])))
@@ -421,16 +430,11 @@ impl Rustgram {
                         cx.listener(|this, _, _, cx| this.contacts_list(|list| list.chosen.clear(), cx)),
                     ),
                 ),
-            false => contacts_field(&list.find).flex().child(div().flex_1()).child(sort),
+            false => div().relative().child(sort).child(div().mx(px(-24.)).child(search(&list.find))),
         };
         let action = if choosing { t("lng_box_delete") } else { t("lng_add_contact_button") };
         (t("lng_contacts_header"), div().child(top).child(rows), action)
     }
-}
-
-/// A field in the box, with the line under it
-pub fn contacts_field(input: &Entity<TextInput>) -> Div {
-    div().mb(px(12.)).pb(px(6.)).border_b_1().border_color(c("shadowFg")).child(input.clone())
 }
 
 #[cfg(test)]

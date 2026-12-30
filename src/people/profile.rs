@@ -118,37 +118,37 @@ impl Section {
 
     pub fn title(self) -> &'static str {
         match self {
-            Self::Photos => "Фотографии",
-            Self::Videos => "Видео",
-            Self::Files => "Файлы",
-            Self::Links => "Ссылки",
-            Self::Voices => "Голосовые сообщения",
-            Self::Music => "Аудиофайлы",
+            Self::Photos => t("lng_export_option_photos"),
+            Self::Videos => t("lng_group_call_video"),
+            Self::Files => t("lng_all_files"),
+            Self::Links => t("lng_all_links"),
+            Self::Voices => t("lng_export_option_voice_messages"),
+            Self::Music => t("lng_media_type_songs"),
             Self::Gifs => "GIF",
-            Self::Groups => "Общие группы",
-            Self::Stories => "Истории",
-            Self::OldStories => "Архив историй",
-            Self::Tunes => "Музыка",
+            Self::Groups => t("lng_new_contact_common_groups"),
+            Self::Stories => t("lng_archive_hint_section_3"),
+            Self::OldStories => t("lng_export_option_stories"),
+            Self::Tunes => t("lng_all_music"),
         }
     }
 
     fn counted(self, n: i32) -> String {
         let forms = match self {
-            Self::Photos => ["фотография", "фотографии", "фотографий"],
-            Self::Videos => ["видео"; 3],
-            Self::Files => ["файл", "файла", "файлов"],
-            Self::Links => ["ссылка", "ссылки", "ссылок"],
+            Self::Photos => "own_word_photos",
+            Self::Videos => "own_word_videos",
+            Self::Files => "own_word_files",
+            Self::Links => "own_word_links",
             Self::Voices => {
-                ["голосовое сообщение", "голосовых сообщения", "голосовых сообщений"]
+                "own_word_voice_messages"
             }
-            Self::Music => ["аудиофайл", "аудиофайла", "аудиофайлов"],
-            Self::Gifs => ["GIF"; 3],
-            Self::Groups => ["общая группа", "общие группы", "общих групп"],
-            Self::Stories => ["история", "истории", "историй"],
-            Self::OldStories => ["история в архиве", "истории в архиве", "историй в архиве"],
-            Self::Tunes => ["песня в профиле", "песни в профиле", "песен в профиле"],
+            Self::Music => "own_word_audio_files",
+            Self::Gifs => "own_word_gifs",
+            Self::Groups => "own_word_common_groups",
+            Self::Stories => "own_word_stories",
+            Self::OldStories => "own_word_archived_stories",
+            Self::Tunes => "own_word_profile_songs",
         };
-        format!("{n} {}", model::plural(n, forms))
+        format!("{n} {}", crate::kit::lang::word(n, forms))
     }
 
     pub fn holds(self, message: &Message) -> bool {
@@ -174,10 +174,10 @@ impl Section {
 }
 
 /// What some lines of a profile are
-pub const BIRTHDAY: &str = "День рождения";
-pub const NAMES: &str = "Имя пользователя";
+pub const BIRTHDAY: &str = "lng_contact_details_birthday";
+pub const NAMES: &str = "lng_bot_username_title";
 /// The line that the old loader makes for the channel of a person
-pub const PERSONAL: &str = "Личный канал";
+pub const PERSONAL: &str = "lng_settings_channel_label";
 
 pub struct Profile {
     /// The chat or person shown
@@ -322,16 +322,16 @@ impl Rustgram {
         };
         if let Some(person) = self.people.get(&user).filter(|_| person) {
             if !person.phone.is_empty() {
-                profile.lines.push((format!("+{}", person.phone), "Телефон"));
+                profile.lines.push((format!("+{}", person.phone), t("lng_contact_details_phone")));
             }
             if !person.username.is_empty() {
-                profile.lines.push((format!("@{}", person.username), NAMES));
+                profile.lines.push((format!("@{}", person.username), t(NAMES)));
             }
         }
         if self.td.is_none() {
             // Made-up chats have everything at hand.
             if let Some(note) = self.notes.get(&user).filter(|note| !note.is_empty()) {
-                profile.lines.push((note.clone(), crate::settings::account::NOTE));
+                profile.lines.push((note.clone(), t(crate::settings::account::NOTE)));
             }
             if let Some(chat) = self.chat(peer) {
                 let count = |s: Section| {
@@ -647,8 +647,8 @@ impl Rustgram {
         };
         let clickable = |el: Stateful<Div>| el.cursor_pointer().hover(|s| s.bg(c("windowBgOver")));
         let gifts = (profile.gifts > 0).then(|| {
-            let forms = ["подарок", "подарка", "подарков"];
-            let label = format!("{} {} 🎁", profile.gifts, model::plural(profile.gifts, forms));
+            let forms = "own_word_gifts";
+            let label = format!("{} {} 🎁", profile.gifts, crate::kit::lang::word(profile.gifts, forms));
             row("gifts", "chat_input_gift", label, "windowBoldFg")
         });
         let (scroll, roll) = (profile.scroll.clone(), profile.roll.clone());
@@ -704,7 +704,7 @@ impl Rustgram {
                                 .hover(|s| s.bg(c("windowBgOver")))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(c("lightButtonFg"))
-                                .child("ДОБАВИТЬ КОНТАКТ")
+                                .child(t("own_add_contact"))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.ask_contact(user, window, cx)
                                 })),
@@ -731,7 +731,7 @@ impl Rustgram {
                     div()
                         .py(px(8.))
                         .when(!person.phone.is_empty(), |el| {
-                            let label = "Поделиться контактом".to_string();
+                            let label = t("lng_info_share_contact").to_string();
                             el.child(
                                 clickable(row("share", "info_share", label, "windowBoldFg"))
                                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -739,8 +739,8 @@ impl Rustgram {
                                     })),
                             )
                         })
-                        .when(person.contact && !profile.lines.iter().any(|(_, what)| what.starts_with(BIRTHDAY)), |el| {
-                            let label = "Предложить день рождения".to_string();
+                        .when(person.contact && !profile.lines.iter().any(|(_, what)| what.starts_with(t(BIRTHDAY))), |el| {
+                            let label = t("own_suggest_a_birthday").to_string();
                             el.child(
                                 clickable(row("birthday", "chat_input_gift", label, "windowBoldFg"))
                                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -757,7 +757,7 @@ impl Rustgram {
                             )
                         })
                         .when(person.contact, |el| {
-                            let label = "Фото контакта".to_string();
+                            let label = t("own_contact_photo").to_string();
                             el.child(
                                 clickable(row("face", "info_media_photo", label, "windowBoldFg"))
                                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -775,14 +775,14 @@ impl Rustgram {
                 )
             })
             .children(self.chat(peer).is_some_and(|chat| chat.kind == ChatKind::Channel).then(|| {
-                clickable(row("similar", "menu_channel", "Похожие каналы".into(), "windowBoldFg"))
+                clickable(row("similar", "menu_channel", t("lng_channels_recommended").into(), "windowBoldFg"))
                     .mt(px(6.))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.ask_similar(peer, window, cx)
                     }))
             }))
             .children((profile.topic == 0 && self.may_manage(peer)).then(|| {
-                clickable(row("manage", "menu_manage", "Управление".into(), "windowBoldFg"))
+                clickable(row("manage", "menu_manage", t("lng_profile_action_short_manage").into(), "windowBoldFg"))
                     .mt(px(6.))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.ask_manage(peer, crate::groups::manage::Page::Main, window, cx)
@@ -940,12 +940,12 @@ impl Rustgram {
         } else if self.people.contains_key(&peer) {
             self.write_to(peer, window, cx);
         } else {
-            self.notify_user("Чат ещё загружается, попробуйте через секунду".into(), cx);
+            self.notify_user(t("own_the_chat_is_still").into(), cx);
         }
     }
 
     /// The main menu behind the button at the top left.
-    pub fn render_drawer(&self, scale: f32, cx: &mut Context<Self>) -> Div {
+    pub fn render_drawer(&self, too_large: bool, scale: f32, cx: &mut Context<Self>) -> Div {
         let me = self.me;
         let person = self.people.get(&me).cloned().unwrap_or_default();
         let photo = self.files.get(&person.photo);
@@ -1006,7 +1006,8 @@ impl Rustgram {
                                     .text_color(c("windowBoldFg"))
                                     .child(emoji::text(&person.name)),
                             )
-                            .child(line(103.).text_color(c("windowSubTextFg")).child(phone)),
+                            .child(line(103.).text_color(c("windowSubTextFg")).child(phone))
+                            .children(too_large.then(|| self.scale_reset(scale, cx))),
                     )
                     .child(crate::kit::scroll::scrolled(
                         "menu-scroll",
@@ -1017,50 +1018,50 @@ impl Rustgram {
                             .overflow_y_scroll()
                             .py(px(8.))
                             .children(self.account_rows(scale, cx))
-                            .child(item("menu-profile", "menu_profile", "Мой профиль").on_click(
+                            .child(item("menu-profile", "menu_profile", t("lng_menu_my_profile")).on_click(
                                 cx.listener(move |this, _, _, cx| this.open_profile(me, cx)),
                             ))
                             .children(self.side_bot_rows(scale, cx))
                             .child(
-                                item("menu-saved", "menu_saved_messages", "Избранное").on_click(
+                                item("menu-saved", "menu_saved_messages", t("lng_saved_messages")).on_click(
                                     cx.listener(move |this, _, window, cx| {
                                         this.open_peer(me, window, cx)
                                     }),
                                 ),
                             )
-                            .child(item("menu-story", "menu_add", "Новая история").on_click(
+                            .child(item("menu-story", "menu_add", t("lng_story_post_title")).on_click(
                                 cx.listener(|this, _, window, cx| this.new_story(window, cx)),
                             ))
-                            .child(item("menu-group", "menu_groups_create", "Создать группу").on_click(
+                            .child(item("menu-group", "menu_groups_create", t("lng_create_group_title")).on_click(
                                 cx.listener(|this, _, window, cx| {
                                     this.ask_making(false, window, cx)
                                 }),
                             ))
-                            .child(item("menu-channel", "menu_channel", "Создать канал").on_click(
+                            .child(item("menu-channel", "menu_channel", t("lng_create_channel_title")).on_click(
                                 cx.listener(|this, _, window, cx| {
                                     this.ask_making(true, window, cx)
                                 }),
                             ))
-                            .child(item("menu-contacts", "menu_profile", "Контакты").on_click(
+                            .child(item("menu-contacts", "menu_profile", t("lng_contacts_header")).on_click(
                                 cx.listener(|this, _, window, cx| this.ask_contacts(window, cx)),
                             ))
-                            .child(item("menu-calls", "menu_calls_receive", "Звонки").on_click(
+                            .child(item("menu-calls", "menu_calls_receive", t("lng_call_box_title")).on_click(
                                 cx.listener(|this, _, window, cx| this.ask_calls(window, cx)),
                             ))
                             .children(self.layout.lock.is_some().then(|| {
-                                item("menu-lock", "menu_lock", "Заблокировать").on_click(
+                                item("menu-lock", "menu_lock", t("lng_blocked_list_confirm_ok")).on_click(
                                     cx.listener(|this, _, _, cx| this.ask_lock(cx)),
                                 )
                             }))
-                            .child(item("menu-link-call", "menu_video_chat", "Звонок по ссылке").on_click(
+                            .child(item("menu-link-call", "menu_video_chat", t("own_call_by_link")).on_click(
                                 cx.listener(|this, _, window, cx| this.make_link_call(window, cx)),
                             ))
-                            .child(item("menu-downloads", "menu_download", "Загрузки").on_click(
+                            .child(item("menu-downloads", "menu_download", t("lng_all_downloads")).on_click(
                                 cx.listener(|this, _, window, cx| this.open_downloads(window, cx)),
                             ))
                             // setupArchive: while the archive is not in the list
                             .children(archive.then(|| {
-                                let item = item("menu-archive", "menu_archive", "Архив").on_click(
+                                let item = item("menu-archive", "menu_archive", t("lng_archived_name")).on_click(
                                     cx.listener(|this, _, window, cx| {
                                         this.drawer = false;
                                         this.show_folder(model::ARCHIVE, window, cx);
@@ -1070,16 +1071,16 @@ impl Rustgram {
                             }))
                             .child({
                                 let (name, label) = if self.layout.quiet {
-                                    ("menu_mute", "Уведомления выключены")
+                                    ("menu_mute", t("own_notifications_are_off"))
                                 } else {
-                                    ("menu_unmute", "Уведомления включены")
+                                    ("menu_unmute", t("own_notifications_are_on"))
                                 };
                                 item("menu-notifications", name, label).on_click(
                                     cx.listener(|this, _, _, cx| this.toggle_notifications(cx)),
                                 )
                             })
                             .child(
-                                item("menu-settings", "menu_settings", "Настройки").on_click(
+                                item("menu-settings", "menu_settings", t("lng_bot_settings")).on_click(
                                     cx.listener(|this, _, window, cx| {
                                         this.open_settings(window, cx)
                                     }),

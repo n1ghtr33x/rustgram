@@ -1,6 +1,7 @@
 //! The search of the settings: settings/settings_search.cpp. What it finds is
 //! told by the rows of the pages themselves, see `told` in rows.rs.
 
+use crate::kit::lang::say;
 use super::*;
 use crate::{
     kit::icons::icon,
@@ -45,7 +46,7 @@ enum To {
 
 /// The pages that have rows of their own to be found. The others are lists of
 /// people, chats and files.
-const PAGES: [Page; 19] = [
+const PAGES: [Page; 20] = [
     Page::Main,
     Page::Account,
     Page::Notifications,
@@ -65,6 +66,7 @@ const PAGES: [Page; 19] = [
     Page::Data,
     Page::Folders,
     Page::System,
+    Page::Language,
 ];
 
 /// Other words for the rows, in both languages: the keywords of the entries
@@ -154,8 +156,19 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("code-now", "lock now passcode"),
     ("code-change", "change passcode"),
     ("code-off", "turn off disable passcode"),
+    ("show-tray", "значок часы tray icon system"),
+    ("show-taskbar", "кнопка taskbar window button"),
+    ("plain-icon", "чёрно-белый монохром monochrome tray icon"),
+    ("close-to-taskbar", "закрыть свернуть close minimize taskbar"),
+    ("send-to", "отправить проводник меню send to explorer context menu"),
+    ("code-after-own", "автоблокировка время auto lock time custom inactive"),
+    ("settings-faq", "помощь вопросы ответы help support questions faq"),
+    ("settings-features", "советы tips tutorial features"),
+    ("settings-ask", "поддержка написать contact feedback support ask question"),
     ("auto-night", "тёмная ночь auto night dark mode"),
     ("font-family", "font шрифт"),
+    ("theme-editor", "цвета палитра редактор тема colors palette theme editor edit"),
+    ("theme-file", "тема палитра файл theme palette tdesktop-theme custom"),
     ("wallpaper-tile", "обои фон wallpaper background tile"),
     ("send-enter", "без звука колокольчик enter send silent sound bell"),
     ("send-ctrl", "ctrl enter send"),
@@ -173,6 +186,14 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("cache", "очистить кэш память clear cache storage local"),
     ("power", "анимация энергосбережение battery animations power saving"),
     ("proxies", "прокси vpn proxy socks mtproto connection"),
+    ("settings-scale", "масштаб крупнее мельче размер интерфейса zoom size interface ui scale"),
+    ("settings-language", "перевод локализация language translate localization"),
+    ("translate-show", "перевод кнопка translate button show"),
+    ("interface", "язык интерфейса программы перевод локализация interface language translation"),
+    ("interface-file", "свой перевод файл strings language pack file custom"),
+    ("translate-to", "язык перевода translate language target"),
+    ("translate-skip", "перевод не переводить do not translate skip languages"),
+    ("spelling", "орфография правописание словарь язык spelling spellcheck dictionary"),
     ("autostart", "автозапуск launch startup windows autostart"),
     ("start-in-tray", "свёрнуто launch minimized tray"),
     ("close-to-tray", "крестик выход close tray background"),
@@ -368,7 +389,7 @@ impl Rustgram {
                 id: format!("{}#{name}", faq()).into(),
                 label: label.into(),
                 icon: None,
-                place: format!("{} > Общие вопросы", t("lng_settings_faq_subtitle")),
+                place: say("own_general_questions", &[("value", &t("lng_settings_faq_subtitle"))]),
                 depth: 9,
                 to: To::Answer,
             };
@@ -436,8 +457,7 @@ impl Rustgram {
         self.change_settings(|settings| settings.searched = Some(settings.page), cx);
     }
 
-    pub fn search_field(&self, settings: &Settings, scale: f32, cx: &mut Context<Self>) -> Option<Div> {
-        let find = settings.find.clone()?;
+    pub fn search_field(&self, find: Entity<TextInput>, scale: f32, cx: &mut Context<Self>) -> Div {
         let full = !find.read(cx).text().is_empty();
         let clear = {
             let find = find.clone();
@@ -455,19 +475,17 @@ impl Rustgram {
                 .child(icon("box_button_close", c("boxTitleCloseFg"), scale))
                 .on_click(cx.listener(move |_, _, _, cx| find.update(cx, |find, cx| find.set("", cx))))
         };
-        Some(
-            div()
-                .relative()
-                .flex_none()
-                .h(px(FIELD))
-                .bg(c("boxSearchBg"))
-                // One line has nothing below, so the keys go to what was found.
-                .capture_action(cx.listener(|_, _: &Down, window, cx| into_rows(window, cx)))
-                .capture_action(cx.listener(|_, _: &PageDown, window, cx| into_rows(window, cx)))
-                .child(icon("box_search", c("menuIconFg"), scale).absolute().left(px(17.)).top(px(15.)))
-                .child(div().absolute().left(px(50.)).right(px(54.)).top(px(14.)).child(find))
-                .when(full, |el| el.child(clear)),
-        )
+        div()
+            .relative()
+            .flex_none()
+            .h(px(FIELD))
+            .bg(c("boxSearchBg"))
+            // One line has nothing below, so the keys go to what was found.
+            .capture_action(cx.listener(|_, _: &Down, window, cx| into_rows(window, cx)))
+            .capture_action(cx.listener(|_, _: &PageDown, window, cx| into_rows(window, cx)))
+            .child(icon("box_search", c("menuIconFg"), scale).absolute().left(px(17.)).top(px(15.)))
+            .child(div().absolute().left(px(50.)).right(px(54.)).top(px(14.)).child(find))
+            .when(full, |el| el.child(clear))
     }
 
     pub fn search_page(&self, scale: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {

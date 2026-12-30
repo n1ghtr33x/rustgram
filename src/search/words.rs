@@ -76,7 +76,7 @@ const LATIN: [(&str, &str); 43] = [
 
 /// The keys of the layouts in the same order
 const ENGLISH: &str = "qwertyuiop[]asdfghjkl;'zxcvbnm,.";
-const RUSSIAN: &str = "йцукенгшщзхъфывапролджэячсмитьбю";
+pub const RUSSIAN: &str = "йцукенгшщзхъфывапролджэячсмитьбю";
 const UKRAINIAN: &str = "йцукенгшщзхїфівапролджєячсмитьбю";
 
 fn plain(letter: char) -> char {
@@ -105,7 +105,7 @@ fn latin(text: &str) -> String {
 }
 
 /// What the same keys type in the other layout
-fn switched(text: &str, other: &str) -> String {
+pub fn switched(text: &str, other: &str) -> String {
     let key = |letter: char| {
         let there = |from: &str, to: &str| from.chars().position(|c| c == letter).and_then(|at| to.chars().nth(at));
         there(ENGLISH, other).or_else(|| there(other, ENGLISH)).unwrap_or(letter)

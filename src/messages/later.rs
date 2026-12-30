@@ -1,6 +1,7 @@
 //! Sending without a sound or at another time, the messages that wait for
 //! theirs, and turning notifications off for a while.
 
+use crate::kit::lang::say;
 use crate::{
     kit::boxes::Dialog,
     chats::rows::veiled_text,
@@ -74,7 +75,7 @@ type Then = Rc<dyn Fn(&mut Rustgram, i64, &mut Window, &mut Context<Rustgram>)>;
 
 impl When {
     pub fn title(&self) -> &'static str {
-        self.then.as_ref().map_or("Когда отправить", |(title, _)| title)
+        self.then.as_ref().map_or(t("own_when_to_send"), |(title, _)| title)
     }
 }
 
@@ -84,7 +85,7 @@ fn numbers(text: &str, split: char) -> Option<Vec<i64>> {
 
 /// Reads `24.12.2026` or `24.12`.
 fn day_of(day: &str, now: i64) -> Result<i64, &'static str> {
-    let bad_day = "Дата пишется так: 24.12.2026";
+    let bad_day = t("own_a_date_is_written");
     let (d, m, y) = match numbers(day, '.').as_deref() {
         Some([d, m]) => (*d, *m, model::civil(model::day(now)).0),
         Some([d, m, y]) if (2000..2200).contains(y) => (*d, *m, *y),
@@ -95,7 +96,7 @@ fn day_of(day: &str, now: i64) -> Result<i64, &'static str> {
     }
     let days = model::days(y, m as u32, d as u32);
     if model::civil(days) != (y, m as u32, d as u32) {
-        return Err("Такой даты нет");
+        return Err(t("own_there_is_no_such"));
     }
     Ok(days)
 }
@@ -105,13 +106,13 @@ fn moment(day: &str, time: &str, now: i64) -> Result<i64, &'static str> {
     let days = day_of(day, now)?;
     let (hours, minutes) = match numbers(time, ':').as_deref() {
         Some([h, m]) if (0..24).contains(h) && (0..60).contains(m) => (*h, *m),
-        _ => return Err("Время пишется так: 18:30"),
+        _ => return Err(t("own_time_is_written_like")),
     };
     let at = days * 86400 + hours * 3600 + minutes * 60 - model::utc_offset();
     match at - now {
-        ..SOONEST => Err("Это время уже прошло"),
+        ..SOONEST => Err(t("own_this_time_has_already")),
         SOONEST..=LONGEST => Ok(at),
-        _ => Err("Отложить можно не больше чем на год"),
+        _ => Err(t("own_you_can_schedule_no")),
     }
 }
 
@@ -190,7 +191,8 @@ impl Rustgram {
             items.extend(self.effect_items(scale, cx));
         }
         if self.effects.chosen != 0 && !recorded {
-            items.push(menu_item("send-effect", "menu_send", "Отправить с эффектом", scale).on_click(
+            let words = t("lng_effect_send");
+            items.push(menu_item("send-effect", "menu_send", words, scale).on_click(
                 cx.listener(|this, _, window, cx| this.send_as(How::default(), window, cx)),
             ));
         }
@@ -206,7 +208,7 @@ impl Rustgram {
                 move |this, _, window, cx| this.send_as(How { quiet: Some(quiet), at: None, effect: 0 }, window, cx),
             )));
         }
-        let label = if own { "Напомнить мне" } else { "Отправить позже" };
+        let label = if own { t("own_remind_me") } else { t("lng_schedule_message") };
         // The server cannot keep what it cannot read.
         let secret = self.selected.and_then(|id| self.chat(id)).is_some_and(|c| c.secret.is_some());
         let later = (!secret).then(|| menu_item("send-later", "menu_calendar", label, scale).on_click(cx.listener(
@@ -237,8 +239,8 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) {
         let (day, time) = texts(at);
-        let day = self.box_field("День", &day, window, cx);
-        let time = self.box_field("Время", &time, window, cx);
+        let day = self.box_field(t("lng_date_input_day"), &day, window, cx);
+        let time = self.box_field(t("own_time"), &time, window, cx);
         self.ask(Dialog::When(When { chat, message, day, time, month: None, then: None }), window, cx);
     }
 
@@ -331,9 +333,9 @@ impl Rustgram {
         // Nine in the morning by the clock here
         let morning = (model::day(now) + 1) * 86400 + 9 * 3600 - model::utc_offset();
         let quick = [
-            ("in-hour", "Через час", now + 3600),
-            ("in-three", "Через 3 часа", now + 3 * 3600),
-            ("in-morning", "Завтра в 9:00", morning),
+            ("in-hour", t("own_in_an_hour"), now + 3600),
+            ("in-three", t("own_in_3_hours"), now + 3 * 3600),
+            ("in-morning", t("own_tomorrow_at_9_00"), morning),
         ];
         div()
             .child(div().flex().gap(px(16.)).child(day).child(time))
@@ -368,12 +370,12 @@ impl Rustgram {
         }
         if matches!(self.dialog, Some(Dialog::Forward { .. })) {
             // Whatever keeps it back is told in place of this.
-            self.notify_user(format!("Отправится {}", model::exact(at)), cx);
+            self.notify_user(say("own_will_be_sent", &[("value", &model::exact(at))]), cx);
             return self.passing_submit(How { at: Some(at), ..How::default() }, window, cx);
         }
         let Some(message) = when.message else {
             if self.selected == Some(when.chat) {
-                self.notify_user(format!("Отправится {}", model::exact(at)), cx);
+                self.notify_user(say("own_will_be_sent", &[("value", &model::exact(at))]), cx);
                 self.send_as(How { at: Some(at), ..How::default() }, window, cx);
             }
             return;
@@ -398,7 +400,7 @@ impl Rustgram {
             let _ = this.update(cx, |this, cx| {
                 if let Err(error) = done {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.notify_user(format!("Не удалось изменить: {}", error.message), cx);
+                    this.notify_user(say("own_could_not_change_it", &[("message", &error.message)]), cx);
                 }
                 this.load_later(chat, cx);
             });
@@ -464,7 +466,7 @@ impl Rustgram {
         self.later.entry(chat).or_default().retain(|message| message.id != id);
         if let Some(client) = self.td.as_ref().map(|td| td.client) {
             let request = functions::delete_messages(chat, vec![id], true, client);
-            self.attempt("Не удалось удалить", cx, request);
+            self.attempt(t("own_could_not_delete"), cx, request);
         }
         cx.notify();
     }
@@ -477,7 +479,7 @@ impl Rustgram {
             .map(|message| {
                 let (id, date) = (message.id, message.date);
                 let when = match date {
-                    0 => "Когда собеседник будет в сети".to_string(),
+                    0 => t("own_when_the_other_side").to_string(),
                     date => model::exact(date),
                 };
                 let act = |name: &'static str, label: &'static str, color: &str| {
@@ -493,16 +495,16 @@ impl Rustgram {
                             .mt(px(5.))
                             .flex()
                             .gap(px(16.))
-                            .child(act("later-now", "Отправить", "windowActiveTextFg").on_click(
+                            .child(act("later-now", t("lng_about_random_send"), "windowActiveTextFg").on_click(
                                 cx.listener(move |this, _, _, cx| this.send_waiting(chat, id, cx)),
                             ))
-                            .child(act("later-time", "Время", "windowActiveTextFg").on_click(
+                            .child(act("later-time", t("own_time"), "windowActiveTextFg").on_click(
                                 cx.listener(move |this, _, window, cx| {
                                     let at = date.max(model::now() + 300);
                                     this.ask_when(chat, Some(id), at, window, cx)
                                 }),
                             ))
-                            .child(act("later-drop", "Удалить", "attentionButtonFg").on_click(
+                            .child(act("later-drop", t("lng_box_delete"), "attentionButtonFg").on_click(
                                 cx.listener(move |this, _, _, cx| this.drop_waiting(chat, id, cx)),
                             )),
                     )
@@ -513,7 +515,7 @@ impl Rustgram {
         div()
             .child(crate::kit::scroll::scrolled("later-scroll", list, |bar| bar.solid().edges()))
             .when(empty, |el| {
-                el.child(div().text_color(c("windowSubTextFg")).child("Здесь пока ничего нет"))
+                el.child(div().text_color(c("windowSubTextFg")).child(t("own_nothing_here_yet")))
             })
     }
 

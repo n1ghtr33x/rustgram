@@ -4,7 +4,7 @@
 use crate::{
     kit::anim::{self, Ghost},
     kit::boxes::{button, buttons, heading, label},
-    kit::lang::{t, tf},
+    kit::lang::{t, tf, tn},
     kit::theme::c,
     media::{
         options::{self, Kind, Limits},
@@ -12,7 +12,8 @@ use crate::{
         save::Place,
         viewer_film::{Look, slider},
     },
-    settings::window::{choice, head, toggle},
+    settings::{account::Purpose, window::Exceptions},
+    settings::window::{choice, gap, head, plain_row, toggle},
     ui::Rustgram,
 };
 use gpui::{
@@ -187,6 +188,10 @@ impl Rustgram {
 
     /// The box that is open over the settings, or the one that fades away.
     pub fn media_box(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // The box of its exceptions stands in its place, and then it is back.
+        if matches!(self.dialog, Some(crate::kit::boxes::Dialog::Except(_))) {
+            return None;
+        }
         let (shown, seen) = BOXES.with_borrow_mut(|boxes| {
             let Boxes { open, gone } = boxes;
             match gone.step_for(open.as_ref(), Instant::now(), anim::BOX_DURATION) {
@@ -202,8 +207,9 @@ impl Rustgram {
     fn media_box_frame(&self, about: &About, focus: &FocusHandle, cx: &mut Context<Self>) -> AnyElement {
         let padded = |body: Div| div().px(px(24.)).pb(px(8.)).child(body);
         let (title, body, action, color) = match about {
-            About::Auto(_, limits) => {
-                (t("lng_profile_settings_section"), self.auto_box(*limits, cx), "lng_connection_save", "lightButtonFg")
+            About::Auto(source, limits) => {
+                let body = self.auto_box(*limits, cx).child(self.auto_exceptions(*source, cx));
+                (t("lng_profile_settings_section"), body, "lng_connection_save", "lightButtonFg")
             }
             About::Folder(place) => {
                 (t("lng_download_path_header"), self.downloads_place_box(place, cx), "lng_connection_save", "lightButtonFg")
@@ -278,6 +284,29 @@ impl Rustgram {
             el.bg(c("layerBg").opacity(t))
         })
         .into_any_element()
+    }
+
+    /// addExceptionButton: the chats that the switches are not for. They are
+    /// kept as soon as their own box is.
+    fn auto_exceptions(&self, source: usize, cx: &mut Context<Self>) -> Div {
+        let (add, count) = [
+            ("lng_media_auto_exceptions_add_users", "lng_media_auto_exceptions_users"),
+            ("lng_media_auto_exceptions_add_groups", "lng_media_auto_exceptions_groups"),
+            ("lng_media_auto_exceptions_add_channels", "lng_media_auto_exceptions_channels"),
+        ][source];
+        let rows = [(true, "lng_media_auto_always"), (false, "lng_media_auto_never")].map(|(always, name)| {
+            let mut chats = options::forced(always);
+            chats.retain(|id| self.chat(*id).is_some_and(|chat| options::source(chat.kind) == source));
+            let value = if chats.is_empty() { t(add).to_string() } else { tn(count, chats.len() as i64, &[]) };
+            // The name is whole, and what is beside it gives way.
+            let value = div().min_w_0().truncate().text_color(c("windowActiveTextFg")).child(value);
+            plain_row(name).child(div().flex_none().child(t(name))).child(value).on_click(cx.listener(move |this, _, window, cx| {
+                let (people, groups) = chats.iter().partition(|id| **id > 0);
+                let chosen = Exceptions { people, groups, ..Default::default() };
+                this.choose_people(Purpose::Auto(source, always), chosen, window, cx)
+            }))
+        });
+        div().child(gap()).child(head(t("lng_media_auto_exceptions"))).children(rows)
     }
 
     /// AutoDownloadBox: the switches of a kind of chats, and up to what size

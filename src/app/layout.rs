@@ -11,7 +11,8 @@ use gpui::{
     Stateful, Window, WindowBounds, WindowId, WindowOptions, div, point, prelude::*, px, size,
 };
 use std::{
-    cell::{Cell, RefCell}, collections::HashMap, fs, path::PathBuf, rc::Rc, sync::atomic::Ordering, time::Duration,
+    cell::{Cell, RefCell}, collections::HashMap, fs, io, path::{Path, PathBuf}, rc::Rc, sync::atomic::Ordering,
+    time::Duration,
 };
 
 /// A photo of 46 with 10 on both sides
@@ -21,9 +22,20 @@ const LEAST: f32 = 260.;
 const MOST: f32 = 540.;
 const MAIN: f32 = 380.;
 /// windowMinWidth, windowMinHeight
-const SMALLEST: (f32, f32) = (380., 480.);
+pub const SMALLEST: (f32, f32) = (380., 480.);
 /// Another file for checks, which is used by the made-up chats too
 const FILE: &str = "RUSTGRAM_LAYOUT";
+
+/// Writes a file in one go: if the program or the disk stops in the middle,
+/// what was there before is still whole.
+pub fn write_whole(path: &Path, bytes: impl AsRef<[u8]>) -> io::Result<()> {
+    let fresh = path.with_extension("new");
+    let mut file = fs::File::create(&fresh)?;
+    io::Write::write_all(&mut file, bytes.as_ref())?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(fresh, path)
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Layout {
@@ -86,8 +98,15 @@ pub struct Layout {
     pub themes: Themes,
     /// The family that everything is written in, if not the usual one
     pub font: Option<String>,
-    /// English words and not Russian ones. Only `main` looks at it, at the launch.
-    pub english: bool,
+    /// The code of the language of the interface, or nothing for Russian
+    pub language: String,
+    /// Windows says which proxy is used, and another one is used when one stops working,
+    /// after so many seconds
+    pub proxy_system: bool,
+    pub proxy_switch: bool,
+    pub proxy_wait: Option<u32>,
+    /// The scale of the interface in percent, if it is not that of Windows
+    pub scale: Option<u32>,
     /// Size of the text in messages
     pub text: Option<u32>,
     /// Enter starts a new line
@@ -108,6 +127,13 @@ pub struct Layout {
     pub still: bool,
     /// The cross ends the program, and Windows starts it with an open window
     pub no_tray: bool,
+    /// WorkMode and trayIconMonochrome: no icon near the clock, no button on
+    /// the taskbar, and the icon as a plain plane. Without an icon the cross
+    /// may still leave the button.
+    pub no_tray_icon: bool,
+    pub no_button: bool,
+    pub plain_icon: bool,
+    pub to_taskbar: bool,
     pub start_open: bool,
     /// WindowTitleContent: what the title of the window does not name
     pub no_title_chat: bool,
@@ -138,10 +164,18 @@ pub struct Layout {
     pub recent: Vec<String>,
     /// The rows of the settings that a search has led to, the last one first
     pub recent_settings: Vec<String>,
+    /// The accounts that tell nothing: Notifications::System::selectAccounts
+    pub quiet_accounts: Vec<u32>,
     /// The brushes of the photo editor, as `Brushes::line` writes them down
     pub brushes: String,
-    /// The language to translate messages into, if one was chosen
+    /// The language to translate messages into, if one was chosen, those that
+    /// are not translated, if not only the own one, and no such button at all
     pub translate_to: String,
+    pub translate_skip: Vec<String>,
+    pub no_translate: bool,
+    /// Spelling is not checked at all, or not in these languages.
+    pub no_spelling: bool,
+    pub spell_skip: Vec<String>,
     /// The passcode as `lock.rs` writes it down
     pub lock: Option<String>,
     /// Minutes without a touch before it is asked for
@@ -243,6 +277,7 @@ impl Layout {
         if std::env::var_os(FILE).is_some() {
             return Self::load();
         }
+        crate::kit::scale::start(None);
         let mut layout = Self::parse("");
         layout.themes.follow_system();
         layout.apply();
@@ -254,9 +289,16 @@ impl Layout {
         let mut layout = Self { kept: true, ..Self::parse(&text) };
         // Copies of wallpapers that the settings no longer name. A file that
         // could not be read names none, and then none is removed.
+        // Every window reads the settings, and a wallpaper may be tried on by then.
+        static TIDY: std::sync::Once = std::sync::Once::new();
         if !text.trim().is_empty() {
-            crate::kit::backdrop::tidy(&layout.folder(), &layout.backdrop);
+            TIDY.call_once(|| crate::kit::backdrop::tidy(&layout.folder(), &layout.backdrop));
         }
+        // The words have to be known before the first of them.
+        crate::kit::lang_pack::start(&layout.language, &layout.folder());
+        crate::kit::scale::start(layout.scale);
+        let folder = layout.folder();
+        crate::kit::theme::own::start(&folder, &mut layout.themes);
         layout.themes.follow_system();
         layout.share_microphone();
         layout.apply();
@@ -266,6 +308,16 @@ impl Layout {
     /// ChatBackground::tile: whether a picture behind the messages is repeated
     pub fn backdrop_tiled(&self) -> bool {
         if self.themes.dark { !self.no_tile_night } else { self.tile_day }
+    }
+
+    /// Whether the messages have a wallpaper that the theme does not have itself
+    pub fn has_backdrop(&self) -> bool {
+        let night = self.themes.dark;
+        self.backdrop[night as usize].is_some() || crate::kit::theme::own::tried_paper(night).is_some()
+    }
+
+    pub fn tile_backdrop(&mut self, night: bool, tiled: bool) {
+        if night { self.no_tile_night = !tiled } else { self.tile_day = tiled }
     }
 
     /// How loud a kind of chats notifies, in percent
@@ -287,11 +339,20 @@ impl Layout {
         crate::kit::anim::STILL.store(self.still, Ordering::Relaxed);
         crate::media::power::apply(self.still);
         crate::app::notify::set_place(&self.place);
+        crate::messages::translate::apply(self);
+        crate::kit::spelling::apply(self.no_spelling, &self.spell_skip, self.folder());
     }
 
     /// The settings that are only written down when they are on
-    fn flags(&mut self) -> [(&'static str, &mut bool); 38] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 48] {
+        let [day, night] = &mut self.themes.files;
         [
+            ("use_system_proxy", &mut self.proxy_system),
+            ("switch_proxies", &mut self.proxy_switch),
+            ("theme_file_day", day),
+            ("theme_file_night", night),
+            ("spelling_off", &mut self.no_spelling),
+            ("translate_button_off", &mut self.no_translate),
             ("wallpaper_tile", &mut self.tile_day),
             ("wallpaper_night_tile_off", &mut self.no_tile_night),
             ("auto_night", &mut self.themes.auto),
@@ -319,6 +380,10 @@ impl Layout {
             ("noise_suppression_off", &mut self.noise_stays),
             ("share_sound", &mut self.share_sound),
             ("close_to_tray_off", &mut self.no_tray),
+            ("clock_icon_off", &mut self.no_tray_icon),
+            ("taskbar_button_off", &mut self.no_button),
+            ("clock_icon_plain", &mut self.plain_icon),
+            ("close_to_taskbar", &mut self.to_taskbar),
             ("start_in_tray_off", &mut self.start_open),
             ("caption_chat_off", &mut self.no_title_chat),
             ("caption_account_off", &mut self.no_title_account),
@@ -364,7 +429,7 @@ impl Layout {
                     layout.loud.iter_mut().zip(numbers).for_each(|(to, from)| *to = from);
                 }
                 (name, value) if layout.place.read(name, value) => {}
-                ("language", value) => layout.english = value == "en",
+                ("language", code) if code != "ru" => layout.language = code.into(),
                 ("microphone", id) if !id.is_empty() => layout.microphone = Some(id.into()),
                 ("speaker", id) if !id.is_empty() => layout.speaker = Some(id.into()),
                 ("device_name", name) if !name.is_empty() => layout.device = Some(name.into()),
@@ -387,11 +452,20 @@ impl Layout {
                 ("recent_emoji", value) => {
                     layout.recent = value.split_whitespace().map(String::from).collect();
                 }
+                ("quiet_accounts", value) => {
+                    layout.quiet_accounts = value.split_whitespace().filter_map(|number| number.parse().ok()).collect();
+                }
                 ("recent_settings", value) => {
                     layout.recent_settings = value.split_whitespace().map(String::from).collect();
                 }
                 ("brushes", value) => layout.brushes = value.into(),
                 ("translate_to", value) => layout.translate_to = value.into(),
+                ("spell_skip", value) => {
+                    layout.spell_skip = value.split_whitespace().map(String::from).collect();
+                }
+                ("translate_skip", value) => {
+                    layout.translate_skip = value.split_whitespace().map(String::from).collect();
+                }
                 ("separate_window", value) => layout.rooms.extend(crate::app::rooms::Closed::read(value)),
                 ("mute_periods", value) => {
                     let periods = value.split_whitespace().filter_map(|n| n.parse().ok());
@@ -415,6 +489,11 @@ impl Layout {
                         _ => layout.viewer = place,
                     }
                 }
+                ("switch_proxies_after", value) => {
+                    let known = |wait: &u32| crate::settings::proxy_ways::WAITS.contains(wait);
+                    layout.proxy_wait = value.parse().ok().filter(known)
+                }
+                ("scale", value) => layout.scale = value.parse().ok().and_then(crate::kit::scale::known),
                 ("text_size", value) => {
                     let size = value.parse().ok();
                     layout.text = size.filter(|size| crate::settings::window::SIZES.contains(size));
@@ -475,7 +554,10 @@ impl Layout {
             [all, chats, groups, channels] => format!("notification_volume = {all} {chats} {groups} {channels}\n"),
         };
         let quiet = quiet.to_string() + &loud + &self.place.text();
-        let language = if self.english { "language = en\n" } else { "" };
+        let language = match self.language.as_str() {
+            "" | "ru" => String::new(),
+            code => format!("language = {code}\n"),
+        };
         let device = |name, id: &Option<String>| {
             id.as_ref().map(|id| format!("{name} = {id}\n")).unwrap_or_default()
         };
@@ -484,6 +566,8 @@ impl Layout {
             + &device("camera", &self.camera)
             + &device("device_name", &self.device);
         let size = self.text.map(|size| format!("text_size = {size}\n")).unwrap_or_default();
+        let size = self.scale.map(|scale| format!("scale = {scale}\n")).unwrap_or_default() + &size;
+        let size = self.proxy_wait.map(|wait| format!("switch_proxies_after = {wait}\n")).unwrap_or_default() + &size;
         let Themes { day, night, .. } = self.themes;
         let (day, night, theme) = (day.name(), night.name(), self.themes.theme().name());
         let theme = format!("theme_day = {day}\ntheme_night = {night}\ntheme = {theme}\n");
@@ -508,6 +592,9 @@ impl Layout {
             false => format!("{name} = {}\n", words.join(" ")),
         };
         let recent = list("recent_emoji", &self.recent) + &list("recent_settings", &self.recent_settings);
+        let numbers: Vec<String> = self.quiet_accounts.iter().map(u32::to_string).collect();
+        let recent = recent + &list("quiet_accounts", &numbers);
+        let recent = recent + &list("translate_skip", &self.translate_skip) + &list("spell_skip", &self.spell_skip);
         let recent = match self.brushes.is_empty() {
             true => recent,
             false => format!("{recent}brushes = {}\n", self.brushes),
@@ -536,7 +623,7 @@ impl Layout {
     pub fn save(&self) {
         if self.kept
             && !self.second
-            && let Err(error) = fs::write(Self::path(), self.text())
+            && let Err(error) = write_whole(&Self::path(), self.text())
         {
             eprintln!("layout.txt: {error}");
         }
@@ -545,10 +632,19 @@ impl Layout {
     /// Puts a new window where the last one was.
     pub fn place(&self, options: &mut WindowOptions, cx: &App) {
         let displays = cx.displays();
-        let areas: Vec<[f32; 4]> = displays.iter().map(|d| numbers(&d.visible_bounds())).collect();
-        let Some((at, [x, y, w, h])) = self.window.and_then(|window| fit(window, &areas)) else {
+        // The place is counted in the dots of our scale, GPUI wants those of Windows.
+        let by: Vec<f32> = displays.iter().map(crate::kit::scale::against).collect();
+        let areas = displays.iter().zip(&by).map(|(d, by)| numbers(&d.visible_bounds()).map(|n| n / by));
+        let areas: Vec<[f32; 4]> = areas.collect();
+        // The very first window is larger with a larger scale too.
+        let usual = options.window_bounds.filter(|_| crate::kit::scale::percent().is_some()).map(|bounds| {
+            let size = bounds.get_bounds().size;
+            [f32::MIN, 0., size.width.as_f32(), size.height.as_f32()]
+        });
+        let Some((at, place)) = self.window.or(usual).and_then(|window| fit(window, &areas)) else {
             return;
         };
+        let [x, y, w, h] = place.map(|n| n * by[at]);
         let bounds = Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
         // A hidden window has to stay as it is.
         let maximized = self.maximized && !crate::app::hidden::on();
@@ -844,7 +940,7 @@ mod tests {
         assert_eq!(Layout::parse(&layout.text()), layout);
         let layout = Layout { text: Some(16), no_films: true, ..Layout::default() };
         assert_eq!(Layout::parse(&layout.text()), layout);
-        let layout = Layout { english: true, ..Layout::default() };
+        let layout = Layout { language: "en".into(), ..Layout::default() };
         assert_eq!(Layout::parse(&layout.text()), layout);
         let place = crate::app::notify::Place {
             corner: crate::app::notify::Corner::TopLeft,
@@ -861,7 +957,10 @@ mod tests {
         assert_eq!(Layout::parse(&layout.text()), layout);
         assert!(Layout::parse("archive_folded = true").archive_folded);
         let recent_settings = vec!["proxies".to_string(), "privacy-Phone".to_string()];
-        let layout = Layout { recent_settings, ..Layout::default() };
+        let translate_skip = vec!["ru".to_string(), "uk".into()];
+        let spell_skip = vec!["en-GB".to_string()];
+        let layout =
+            Layout { recent_settings, translate_skip, spell_skip, translate_to: "de".into(), ..Layout::default() };
         assert_eq!(Layout::parse(&layout.text()), layout);
         for quick_action in crate::chats::quick::Quick::ALL {
             let layout = Layout { quick_action, ..Layout::default() };
@@ -872,6 +971,9 @@ mod tests {
             let layout = Layout { folders_look, ..Layout::default() };
             assert_eq!(Layout::parse(&layout.text()), layout);
         }
+        let layout = Layout { scale: Some(150), proxy_wait: Some(30), proxy_switch: true, quiet_accounts: vec![2, 3], no_button: true, ..Layout::default() };
+        assert_eq!(Layout::parse(&layout.text()), layout);
+        assert_eq!(Layout::parse("scale = 7"), Layout::default());
         // Russian is the language until another one is named.
         assert_eq!(Layout::parse("language = ru"), Layout::default());
         let mut layout = Layout::default();
@@ -892,6 +994,44 @@ mod tests {
         assert_eq!(Layout::parse("nothing"), Layout::default());
         assert_eq!(Layout::parse("chats_width = 9999\nchats_collapsed = no").width, Some(MOST));
         assert_eq!(Layout::parse("chats_width = NaN\nnonsense"), Layout::default());
+    }
+
+    #[test]
+    fn a_file_is_written_whole_or_not_at_all() {
+        let folder = std::env::temp_dir().join(format!("rustgram-whole-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("accounts.txt");
+        write_whole(&path, "a longer text").unwrap();
+        write_whole(&path, "short").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "short");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        // Where nothing can be written the old one stays.
+        fs::create_dir(folder.join("accounts.new")).unwrap();
+        assert!(write_whole(&path, "lost").is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "short");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// A theme that is tried is seen, and nothing of it is written down.
+    #[test]
+    fn what_is_tried_is_not_written_down() {
+        use crate::kit::{backdrop::{Paper, common}, theme::own::{self, Own, Trial}};
+        for night in [false, true] {
+            let old = Paper::parse("colors:17212b,0e1621 angle:45");
+            let mut layout = Layout { backdrop: [old.clone(), old.clone()], ..Layout::default() };
+            layout.themes.dark = night;
+            let before = (layout.text(), common(&layout), layout.has_backdrop());
+            let of = Rc::new(Own::of("a", "windowBg: #010203;").unwrap());
+            let paper = Paper { tile: true, ..Paper::usual() };
+            own::try_on(Trial { own: of.clone(), night, paper: Some(paper.clone()) });
+            assert_eq!((layout.text(), common(&layout)), (before.0.clone(), Some(paper)));
+            // The other time of day has nothing to do with it.
+            let other = Layout { themes: Themes { dark: !night, ..layout.themes }, ..layout.clone() };
+            assert_eq!(common(&other).map(|paper| paper.colors), old.map(|paper| paper.colors));
+            assert!(own::take_off(Some(&Rc::new(Own::default()))).is_none() && own::is_tried(&of));
+            assert!(own::take_off(Some(&of)).is_some() && !own::is_tried(&of));
+            assert_eq!((layout.text(), common(&layout), layout.has_backdrop()), before);
+        }
     }
 
     #[test]

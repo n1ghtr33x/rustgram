@@ -1,9 +1,10 @@
 //! The settings: the account, notifications, privacy, chats and storage.
 
+use crate::kit::lang::{say, word};
 use crate::{
     kit::input::TextInput,
     kit::lang::t,
-    telegram::model::{ChatKind, plural},
+    telegram::model::ChatKind,
     ui::Rustgram,
 };
 use gpui::{
@@ -12,18 +13,25 @@ use gpui::{
 use std::{cell::Cell, collections::HashMap, rc::Rc};
 use tdlib_rs::{enums::OptionValue, types};
 
+mod about;
 mod account_page;
 mod devices;
 mod guests;
+pub mod interface;
+mod language;
 mod links;
 mod main_page;
 mod notifications;
+mod palette;
 mod privacy;
+mod quick;
 mod rows;
 mod rules;
+mod scale;
 mod search;
 mod shortcuts;
 mod storage;
+mod theme_file;
 mod themes;
 mod timer;
 mod wallpapers;
@@ -32,8 +40,10 @@ mod wheel;
 pub use account_page::*;
 pub use devices::{DEVICE_NAME, Glyph};
 use notifications::KINDS;
+pub use quick::Reactions;
 pub use rows::*;
 pub use rules::*;
+pub use theme_file::{ThemeFile, ThemeKeep};
 pub use timer::after;
 pub use wallpapers::Wallpapers;
 pub use wheel::{Wheel, wheels};
@@ -73,6 +83,16 @@ pub enum Page {
     Folders,
     Stickers,
     System,
+    /// The language, and what is translated
+    Language,
+    /// In which language the interface is
+    Interface,
+    TranslateTo,
+    TranslateSkip,
+    /// The reaction of a double click
+    Quick,
+    /// All the colours
+    Palette,
     /// The key combinations
     Shortcuts,
     /// The search over all the others
@@ -82,30 +102,36 @@ pub enum Page {
 impl Page {
     fn title(self) -> &'static str {
         match self {
-            Self::Main => "Настройки",
-            Self::Account => "Мой аккаунт",
-            Self::Notifications => "Уведомления и звуки",
+            Self::Main => t("lng_bot_settings"),
+            Self::Account => t("lng_settings_my_account"),
+            Self::Notifications => t("lng_settings_section_notify"),
             Self::Apart => t("lng_notification_exceptions_title"),
             Self::Kind(kind) => t(match KINDS[kind as usize] {
                 ChatKind::Private => "lng_notification_private_chats",
                 ChatKind::Group => "lng_notification_groups",
                 ChatKind::Channel => "lng_notification_channels",
             }),
-            Self::Downloads => "Загрузки",
-            Self::Privacy => "Конфиденциальность",
+            Self::Downloads => t("lng_all_downloads"),
+            Self::Privacy => t("lng_settings_section_privacy"),
             Self::Rule(private) => private.label(),
             Self::Messages => t("lng_settings_messages_privacy"),
             Self::Timer => t("lng_settings_ttl_title"),
-            Self::Blocked => "Чёрный список",
-            Self::Sessions => "Устройства",
-            Self::Sites => "Сайты",
-            Self::Password => "Облачный пароль",
-            Self::Code => "Код-пароль",
-            Self::Chats => "Настройки чатов",
-            Self::Stickers => "Наборы стикеров",
-            Self::Data => "Данные и память",
-            Self::Folders => "Папки с чатами",
-            Self::System => "Система",
+            Self::Blocked => t("own_blocked_users"),
+            Self::Sessions => t("own_devices"),
+            Self::Sites => t("own_sites"),
+            Self::Password => t("lng_settings_cloud_password_start_title"),
+            Self::Code => t("lng_settings_passcode_title"),
+            Self::Chats => t("lng_settings_section_chat_settings"),
+            Self::Stickers => t("own_sticker_sets"),
+            Self::Data => t("lng_settings_data_storage"),
+            Self::Folders => t("lng_filters_title"),
+            Self::System => t("own_system"),
+            Self::Quick => t("lng_settings_chat_reactions_title"),
+            Self::Palette => t("lng_theme_editor_title"),
+            Self::Language => t("lng_settings_language"),
+            Self::Interface => t("own_interface_language"),
+            Self::TranslateTo => t("own_translate_to"),
+            Self::TranslateSkip => t("lng_translate_settings_choose"),
             Self::Shortcuts => t("lng_settings_shortcuts"),
             Self::Search => t("lng_dlg_filter"),
         }
@@ -113,7 +139,7 @@ impl Page {
 
     /// The page that a row with this name leads to
     fn titled(label: &str) -> Option<Self> {
-        const NAMED: [Page; 21] = [
+        const NAMED: [Page; 27] = [
             Page::Account,
             Page::Notifications,
             Page::Apart,
@@ -134,6 +160,12 @@ impl Page {
             Page::Data,
             Page::Folders,
             Page::System,
+            Page::Quick,
+            Page::Palette,
+            Page::Language,
+            Page::Interface,
+            Page::TranslateTo,
+            Page::TranslateSkip,
             Page::Shortcuts,
         ];
         let rules = PRIVATE[..ROWS].iter().copied().chain([Private::Peer]).map(Self::Rule);
@@ -150,6 +182,8 @@ impl Page {
             }
             Self::Apart | Self::Kind(_) => Some(Self::Notifications),
             Self::Downloads => Some(Self::Data),
+            Self::Interface | Self::TranslateTo | Self::TranslateSkip => Some(Self::Language),
+            Self::Quick | Self::Palette => Some(Self::Chats),
             _ => Some(Self::Main),
         }
     }
@@ -184,6 +218,8 @@ struct Layer {
 pub struct Settings {
     /// Windows starts the program
     pub autostart: bool,
+    /// «Send to» of Explorer knows the program.
+    pub send_to: bool,
     page: Page,
     /// How far the pages on the way here are scrolled
     scrolls: HashMap<Page, ScrollHandle>,
@@ -225,6 +261,18 @@ pub struct Settings {
     /// questions about Telegram that are found along with the settings
     find: Option<Entity<TextInput>>,
     searched: Option<Page>,
+    /// The field above a list of languages, and those that were chosen when
+    /// the page opened, which stay at the top
+    narrow: Option<Entity<TextInput>>,
+    tongues: Vec<String>,
+    /// The languages of the interface that Telegram has
+    packs: Vec<interface::Tongue>,
+    /// The languages whose spelling Windows can check
+    spelling: Vec<String>,
+    /// The percent under the pointer while the line of the scale is held
+    scale_tried: Option<u32>,
+    /// Dots for one at a hundred percents: scale::ratio
+    dense: u32,
     faq: Option<Vec<search::Finding>>,
     menu: Option<(Point<Pixels>, Menu)>,
 }
@@ -273,9 +321,9 @@ impl Settings {
 impl Idle {
     pub fn title(self) -> &'static str {
         match self {
-            Self::Session => "Завершать сеансы",
-            Self::Account => "Удалить аккаунт",
-            Self::Messages => "Автоудаление",
+            Self::Session => t("own_end_sessions"),
+            Self::Account => t("own_delete_the_account"),
+            Self::Messages => t("lng_manage_messages_ttl_menu"),
         }
     }
 
@@ -297,15 +345,15 @@ impl Idle {
 
 fn idle_name(days: i32) -> String {
     match days {
-        7 => "1 неделя".into(),
-        365 | 366 => "1 год".into(),
-        548 => "1,5 года".into(),
-        730 => "2 года".into(),
+        7 => t("own_1_week").into(),
+        365 | 366 => t("own_1_year").into(),
+        548 => t("own_1_5_years").into(),
+        730 => t("own_2_years").into(),
         days if days >= 30 => {
             let months = (days as f32 / 30.4).round() as i32;
-            format!("{months} {}", plural(months, ["месяц", "месяца", "месяцев"]))
+            format!("{months} {}", word(months, "own_word_months"))
         }
-        days => format!("{days} {}", plural(days, ["день", "дня", "дней"])),
+        days => format!("{days} {}", word(days, "own_word_days")),
     }
 }
 
@@ -313,7 +361,8 @@ impl Rustgram {
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.drawer = false;
         let scrolls = [(Page::Main, ScrollHandle::new())].into();
-        self.settings = Some(Settings { scrolls, ..Settings::default() });
+        let dense = crate::kit::scale::ratio(window);
+        self.settings = Some(Settings { scrolls, dense, ..Settings::default() });
         if self.td.is_none() {
             self.reaction_alerts.get_or_insert_with(crate::chats::greet::demo_alerts);
         }
@@ -324,7 +373,9 @@ impl Rustgram {
 
     pub fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings = None;
-        window.focus(&gpui::Focusable::focus_handle(&self.composer, cx), cx);
+        // A page for signing in takes it from there to its own field.
+        let focus = if self.login.is_some() { self.root_focus.clone() } else { gpui::Focusable::focus_handle(&self.composer, cx) };
+        window.focus(&focus, cx);
         cx.notify();
     }
 
@@ -339,7 +390,9 @@ impl Rustgram {
         if settings.searched.take_if(|found| *found == page).is_some() {
             return self.turn_to(Page::Search, window, cx);
         }
-        match page.up() {
+        // Before signing in there is only one page with others behind it.
+        let up = if self.login.is_none() { page.up() } else { (page != Page::Main).then_some(Page::Main) };
+        match up {
             Some(page) => self.turn_to(page, window, cx),
             None => self.close_settings(window, cx),
         }
@@ -371,6 +424,21 @@ impl Rustgram {
             Page::Folders => self.load_offers(cx),
             Page::System => self.load_system(cx),
             Page::Search => self.load_settings_search(window, cx),
+            Page::Quick => self.load_quick(cx),
+            Page::Language => self.load_spelling(cx),
+            Page::Palette => self.load_narrow(window, cx),
+            Page::Interface => {
+                self.load_interface(cx);
+                self.load_narrow(window, cx);
+            }
+            Page::TranslateTo | Page::TranslateSkip => {
+                let chosen = match page {
+                    Page::TranslateSkip => crate::messages::translate::skipped(&self.layout),
+                    _ => vec![crate::messages::translate::target(&self.layout).to_string()],
+                };
+                self.change_settings(|settings| settings.tongues = chosen, cx);
+                self.load_narrow(window, cx);
+            }
             // A link and the search come here past the page with the choices.
             _ if self.settings.as_ref().is_some_and(|settings| settings.rules.len() < PRIVATE.len())
                 && std::iter::successors(page.up(), |page| page.up()).any(|page| page == Page::Privacy) =>
@@ -394,9 +462,9 @@ impl Rustgram {
     fn settings_failed(&mut self, error: types::Error, cx: &mut Context<Self>) {
         eprintln!("TDLib: {} {}", error.code, error.message);
         let text = match error.message.as_str() {
-            "USERNAME_OCCUPIED" => "Это имя пользователя уже занято".to_string(),
-            "USERNAME_INVALID" => "Такое имя пользователя не подходит".to_string(),
-            message => format!("Не получилось: {message}"),
+            "USERNAME_OCCUPIED" => t("own_this_username_is_already").to_string(),
+            "USERNAME_INVALID" => t("own_this_username_will_not").to_string(),
+            message => say("own_it_did_not_work", &[("message", &message)]),
         };
         self.notify_user(text, cx);
     }

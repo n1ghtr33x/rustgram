@@ -391,7 +391,7 @@ impl Rustgram {
                 }))
         });
         let paper = backdrop::common(&self.layout);
-        let tint = self.layout.backdrop[self.layout.themes.dark as usize].is_some();
+        let tint = self.layout.has_backdrop();
         let wall = backdrop::layer("preview", 0, paper.as_ref(), 0, tint, Lines::High);
         let history = div()
             .relative()

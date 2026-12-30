@@ -2,10 +2,10 @@
 //! thrown out of the sticker panel.
 
 use crate::{
-    kit::boxes::Dialog,
+    kit::{icons::icon, input::TextInput, lang::{say, t, tn}},
     telegram::model::{self, Media, MediaKind, StickerItem},
     people::profile::{Profile, Section},
-    stories::story::Stories,
+    stories::{post::Task, story::Stories},
     kit::theme::c,
     ui::{Rustgram, menu_item, popup},
 };
@@ -104,6 +104,10 @@ impl Rustgram {
                 .filter(|id| old || self.albums.holds(*id))
                 .map(|id| Kept { id, media: Some(model::demo_media(media(id))) })
                 .collect();
+            if !old && album == 0 {
+                let pinned = &self.tales.pinned;
+                profile.stories.sort_by_key(|kept| pinned.iter().position(|id| *id == kept.id).unwrap_or(usize::MAX));
+            }
             return true;
         };
         profile.loading = true;
@@ -118,13 +122,17 @@ impl Rustgram {
                     return;
                 }
                 profile.loading = false;
-                let found = match found {
+                let found: types::Stories = match found {
                     Ok(found) => found,
                     Err(error) => {
                         eprintln!("TDLib: {} {}", error.code, error.message);
                         return;
                     }
                 };
+                // Only the first page tells it.
+                if !old && album == 0 && peer == this.me && from == 0 {
+                    this.tales.pinned = found.pinned_story_ids.clone();
+                }
                 let next = next_page(&found) as i64;
                 let stories: Vec<Kept> = found
                     .stories
@@ -152,42 +160,40 @@ impl Rustgram {
     }
 
     /// A story that is gone, or is no longer shown in the profile
-    pub fn drop_story(&mut self, id: i32, deleted: bool, cx: &mut Context<Self>) {
-        let me = self.me;
-        let Some(profile) = self.profile.as_mut().filter(|profile| profile.peer == me) else { return };
+    pub fn drop_story(&mut self, (chat, id): (i64, i32), deleted: bool, cx: &mut Context<Self>) {
+        let Some(profile) = self.profile.as_mut().filter(|profile| profile.peer == chat) else { return };
         if deleted || profile.section == Some(Section::Stories) {
             profile.stories.retain(|kept| kept.id != id);
         }
-        self.count_stories(me, cx);
+        self.count_stories(chat, cx);
         cx.notify();
     }
 
     /// Shows a story in the profile for good, or stops that.
-    fn keep_story(&mut self, id: i32, keep: bool, cx: &mut Context<Self>) {
-        let me = self.me;
+    pub fn keep_story(&mut self, (chat, id): (i64, i32), keep: bool, cx: &mut Context<Self>) {
         let client = self.client();
         cx.spawn(async move |this, cx| {
             let done = match client {
-                Some(client) => functions::toggle_story_is_posted_to_chat_page(me, id, keep, client).await,
+                Some(client) => functions::toggle_story_is_posted_to_chat_page(chat, id, keep, client).await,
                 None => Ok(()),
             };
             let _ = this.update(cx, |this, cx| {
                 let text = match done {
                     Ok(()) => {
-                        if let Some(watching) = &mut this.story {
-                            watching.kept(id, keep);
+                        if let Some(shown) = this.story.as_mut().and_then(|watching| watching.shown_mut((chat, id))) {
+                            shown.kept = Some(keep);
                         }
                         if keep {
-                            this.count_stories(me, cx);
+                            this.count_stories(chat, cx);
                         } else {
-                            this.drop_story(id, false, cx);
+                            this.drop_story((chat, id), false, cx);
                         }
-                        let text = if keep { "История видна в профиле" } else { "История убрана из профиля" };
+                        let text = if keep { t("own_the_story_is_shown") } else { t("own_the_story_is_removed") };
                         text.to_string()
                     }
                     Err(error) => {
                         eprintln!("TDLib: {} {}", error.code, error.message);
-                        format!("Не получилось: {}", error.message)
+                        say("own_it_did_not_work", &[("message", &error.message)])
                     }
                 };
                 this.notify_user(text, cx);
@@ -196,65 +202,59 @@ impl Rustgram {
         .detach();
     }
 
-    fn ask_caption(&mut self, id: i32, plain: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let old = self.story.as_ref().and_then(|watching| watching.caption()).unwrap_or_default();
-        let field = self.box_field("Подпись", &old, window, cx);
-        self.close_story(window, cx);
-        self.ask(Dialog::Caption { id, field, old, plain }, window, cx);
-    }
-
-    pub fn save_caption(&mut self, id: i32, text: String, cx: &mut Context<Self>) {
+    /// Puts a story to the top of the profile, before those that are there, or
+    /// takes it from there: togglePinnedInTop
+    pub fn story_pin(&mut self, id: i32, pin: bool, cx: &mut Context<Self>) {
+        self.albums.menu = None;
+        let mut pinned = self.tales.pinned.clone();
+        pinned.retain(|known| *known != id);
+        if pin {
+            // stories_pinned_to_top_count_max
+            if pinned.len() >= 3 {
+                self.notify_user(tn("lng_mediaview_pin_limit", 3, &[]), cx);
+                return cx.notify();
+            }
+            pinned.insert(0, id);
+        }
         let (me, client) = (self.me, self.client());
         cx.spawn(async move |this, cx| {
-            let text = types::FormattedText { text, entities: Vec::new() };
             let done = match client {
-                Some(client) => functions::edit_story(me, id, None, None, Some(text), client).await,
+                Some(client) => functions::set_chat_pinned_stories(me, pinned.clone(), client).await,
                 None => Ok(()),
             };
-            let text = match done {
-                Ok(()) => "Подпись изменена".to_string(),
-                Err(error) => {
-                    eprintln!("TDLib: {} {}", error.code, error.message);
-                    format!("Не удалось изменить подпись: {}", error.message)
-                }
-            };
-            let _ = this.update(cx, |this, cx| this.notify_user(text, cx));
+            let _ = this.update(cx, |this, cx| {
+                let said = match done {
+                    Ok(()) => {
+                        this.tales.pinned = pinned;
+                        // They have other places now.
+                        if let Some(profile) = this.profile.as_mut().filter(|profile| profile.peer == me) {
+                            (profile.next, profile.loading) = (0, false);
+                            profile.stories.clear();
+                        }
+                        this.load_album(cx);
+                        t(if pin { "lng_mediaview_pin_story_done" } else { "lng_mediaview_unpin_story_done" }).to_string()
+                    }
+                    Err(error) => error.message,
+                };
+                this.notify_user(said, cx);
+            });
         })
         .detach();
+        cx.notify();
     }
 
-    /// What the user may do with a story of their own, below it
-    pub fn own_story_bar(&self, id: i32, kept: Option<bool>, edit: Option<bool>, cx: &mut Context<Self>) -> Div {
-        let button = |id: &'static str, label: &'static str| {
-            div()
-                .id(id)
-                .h(px(42.))
-                .px(px(16.))
-                .rounded(px(21.))
-                .bg(c("historyComposeAreaBg"))
-                .flex()
-                .items_center()
-                .cursor_pointer()
-                .whitespace_nowrap()
-                .child(label)
-        };
-        div()
-            .flex()
-            .justify_center()
-            .gap(px(8.))
-            .children(edit.map(|plain| {
-                button("story-caption", "Изменить подпись").on_click(cx.listener(
-                    move |this, _, window, cx| this.ask_caption(id, plain, window, cx),
-                ))
-            }))
-            .children(kept.map(|kept| {
-                let label = if kept { "Убрать из профиля" } else { "Показать в профиле" };
-                button("story-keep", label)
-                    .on_click(cx.listener(move |this, _, _, cx| this.keep_story(id, !kept, cx)))
-            }))
+    /// Asks for other words, or another picture, for the story that is watched.
+    pub fn ask_caption(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(watching) = &self.story else { return };
+        let story = watching.now();
+        let old = watching.story().map(|story| story.caption.clone()).unwrap_or_default();
+        let field = cx.new(|cx| TextInput::new(t("lng_story_caption_ph"), cx).multiline().rich());
+        field.update(cx, |field, cx| field.put(&old, cx));
+        self.story_ask(field, Task::Edit { story, old, ready: None, busy: false }, window, cx);
     }
 
     pub fn render_album(&self, profile: &Profile, width: f32, cx: &mut Context<Self>) -> Div {
+        let top = profile.peer == self.me && profile.section == Some(Section::Stories) && self.albums.open == 0;
         let side = ((width - 7. - 4.) / 3.).floor();
         let peer = profile.peer;
         div().px(px(3.)).flex().flex_wrap().gap(px(2.)).children(
@@ -278,6 +278,10 @@ impl Rustgram {
                     .children(
                         media.and_then(|m| self.files.get(&m.file).cloned()).map(|p| layer(img(p))),
                     )
+                    .when(top && self.tales.pinned.contains(&story), |el| {
+                        let pin = icon("menu_pin", c("msgDateImgFg"), 1.);
+                        el.child(div().absolute().right(px(2.)).top(px(2.)).child(pin))
+                    })
                     .children(seconds.map(|seconds| {
                         div()
                             .absolute()
@@ -317,8 +321,9 @@ impl Rustgram {
     pub fn render_thing_menu(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (thing, at) = self.thing_menu.clone()?;
         let send = thing.clone();
+        let words = t("lng_about_random_send");
         let mut items: Vec<Stateful<Div>> = vec![
-            menu_item("thing-send", "menu_forward", "Отправить", scale).on_click(cx.listener(
+            menu_item("thing-send", "menu_forward", words, scale).on_click(cx.listener(
                 move |this, _, _, cx| {
                     this.thing_menu = None;
                     match &send {
@@ -330,10 +335,13 @@ impl Rustgram {
         ];
         items.extend(self.thing_send_items(&thing, scale, cx));
         match thing {
-            Thing::Gif(gif) => items.push(
-                menu_item("thing-delete", "menu_delete", "Удалить из сохранённых", scale)
-                    .on_click(cx.listener(move |this, _, _, cx| this.forget(gif.motion, true, cx))),
-            ),
+            Thing::Gif(gif) => {
+                let words = t("own_delete_from_the_saved");
+                items.push(
+                    menu_item("thing-delete", "menu_delete", words, scale)
+                        .on_click(cx.listener(move |this, _, _, cx| this.forget(gif.motion, true, cx))),
+                );
+            }
             Thing::Sticker(sticker, title) => {
                 let (file, set) = (sticker.file, sticker.set);
                 if set != 0 {
@@ -344,10 +352,10 @@ impl Rustgram {
                         }),
                     ));
                 }
-                let kept = title == "Избранные";
+                let kept = title == t("own_favorites");
                 let (name, label) = match kept {
-                    true => ("menu_unfavorite", "Убрать из избранных"),
-                    false => ("menu_favorite", "Добавить в избранные"),
+                    true => ("menu_unfavorite", t("own_remove_from_favorites")),
+                    false => ("menu_favorite", t("lng_faved_stickers_add")),
                 };
                 items.push(menu_item("thing-keep", name, label, scale).on_click(cx.listener(
                     move |this, _, _, cx| {
@@ -355,15 +363,16 @@ impl Rustgram {
                         this.set_favorite(file, !kept, cx);
                     },
                 )));
-                if title == "Недавние" {
+                if title == t("lng_recent_title") {
+                    let (one, all) = (t("lng_recent_remove"), t("lng_settings_clear_recent_stickers"));
                     items.push(
-                        menu_item("thing-delete", "menu_delete", "Убрать из недавних", scale)
+                        menu_item("thing-delete", "menu_delete", one, scale)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.forget(Some(file), false, cx)
                             })),
                     );
                     items.push(
-                        menu_item("thing-clear", "menu_clear", "Очистить недавние", scale)
+                        menu_item("thing-clear", "menu_clear", all, scale)
                             .on_click(cx.listener(|this, _, _, cx| this.clear_stickers(cx))),
                     );
                 }
@@ -383,7 +392,7 @@ impl Rustgram {
         self.thing_menu = None;
         cx.notify();
         let Some(id) = file else { return };
-        let text = if gif { "GIF удалён из сохранённых" } else { "Стикер убран из недавних" };
+        let text = if gif { t("own_the_gif_is_deleted") } else { t("own_the_sticker_is_removed_from") };
         let Some(client) = self.client() else {
             return self.notify_user(text.into(), cx);
         };
@@ -404,7 +413,7 @@ impl Rustgram {
                 }
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.notify_user(format!("Не получилось: {}", error.message), cx);
+                    this.notify_user(say("own_it_did_not_work", &[("message", &error.message)]), cx);
                 }
             });
         })

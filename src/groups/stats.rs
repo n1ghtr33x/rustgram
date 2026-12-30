@@ -504,7 +504,7 @@ impl Rustgram {
 
     /// The main button, which exists only for a post
     pub fn leave_stats(&mut self, stats: &Stats, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(message) = stats.message {
+        if let Some(message) = stats.message.filter(|message| crate::stories::story::number(*message).is_none()) {
             self.section_forward();
             self.show_message(stats.chat, message, window, cx);
         }
@@ -640,6 +640,7 @@ impl Rustgram {
         };
         let body = div().mx(px(-24.)).child(crate::kit::scroll::scrolled(("stats-scroll", stats.number), body, |bar| bar.solid().edges()));
         match stats.message {
+            Some(message) if crate::stories::story::number(message).is_some() => (t("lng_stats_story_title"), body, ""),
             Some(_) => (t("lng_stats_message_title"), body, t("lng_context_to_msg")),
             None => (t("lng_stats_title"), body, ""),
         }
@@ -1238,8 +1239,10 @@ fn more(id: impl Into<gpui::SharedString>) -> gpui::Stateful<Div> {
 
 /// Where a post was passed on in public, and how often
 async fn copies_of(chat: i64, message: i64, client: i32) -> (i32, Vec<(i64, i64, i32)>) {
-    let found =
-        functions::get_message_public_forwards(chat, message, String::new(), 50, client).await;
+    let found = match crate::stories::story::number(message) {
+        Some(story) => functions::get_story_public_forwards(chat, story, String::new(), 50, client).await,
+        None => functions::get_message_public_forwards(chat, message, String::new(), 50, client).await,
+    };
     let found = match found {
         Ok(enums::PublicForwards::PublicForwards(found)) => found,
         Err(error) => {
@@ -1261,7 +1264,33 @@ async fn copies_of(chat: i64, message: i64, client: i32) -> (i32, Vec<(i64, i64,
     (found.total_count.max(copies.len() as i32), copies)
 }
 
+async fn about_story(chat: i64, story: i32, client: i32) -> Result<Parts, types::Error> {
+    let enums::StoryStatistics::StoryStatistics(found) =
+        functions::get_story_statistics(chat, story, true, client).await?;
+    let mut stats = Stats::default();
+    let (public, copies) = copies_of(chat, crate::stories::story::message(story), client).await;
+    if let Ok(enums::Story::Story(story)) = functions::get_story(chat, story, false, client).await
+        && let Some(info) = story.interaction_info
+    {
+        stats.numbers = vec![
+            alone("lng_stats_overview_message_views", info.view_count as f64),
+            alone("lng_stats_overview_message_public_shares", public as f64),
+            alone("lng_manage_peer_reactions", info.reaction_count as f64),
+            alone("lng_stats_overview_message_private_shares", (info.forward_count - public).max(0) as f64),
+        ];
+    }
+    stats.copies = copies;
+    let charts = vec![
+        ("lng_chart_title_message_interaction", Kind::Double, found.story_interaction_graph),
+        ("lng_chart_title_reactions_by_emotion", Kind::Steps, found.story_reaction_graph),
+    ];
+    Ok((stats, charts))
+}
+
 async fn about_post(chat: i64, message: i64, client: i32) -> Result<Parts, types::Error> {
+    if let Some(story) = crate::stories::story::number(message) {
+        return about_story(chat, story, client).await;
+    }
     let enums::MessageStatistics::MessageStatistics(found) =
         functions::get_message_statistics(chat, message, true, client).await?;
     let mut stats = Stats::default();

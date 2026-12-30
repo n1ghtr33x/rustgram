@@ -1,14 +1,16 @@
 //! Albums that the stories of a profile are sorted into.
 
 use crate::{
-    kit::boxes::Dialog,
+    kit::{boxes::Dialog, lang::{say, t}},
     groups::manage::Sure,
-    people::profile::{Profile, Section},
+    people::{loading::shared_link, profile::{Profile, Section}},
     kit::theme::c,
-    ui::{Rustgram, menu_item, popup},
+    stories::menu::Which,
+    telegram::written::Written,
+    ui::{Rustgram, menu_item},
 };
 use gpui::{
-    AnyElement, Context, Div, Pixels, Point, SharedString, Stateful, Window, div, prelude::*, px,
+    Context, Div, Pixels, Point, SharedString, Stateful, Window, div, prelude::*, px,
 };
 use tdlib_rs::{enums, functions, types};
 
@@ -21,6 +23,17 @@ struct Album {
     name: String,
 }
 
+/// An album that follows the mouse to its new place
+#[derive(Clone)]
+struct Carried(Album);
+
+impl Render for Carried {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let look = div().h(px(28.)).px(px(12.)).rounded(px(14.)).flex().items_center().opacity(0.9);
+        look.bg(c("windowBgActive")).text_color(c("windowFgActive")).child(crate::kit::emoji::text(&self.0.name))
+    }
+}
+
 #[derive(Default)]
 pub struct Albums {
     /// Whose albums these are
@@ -28,8 +41,8 @@ pub struct Albums {
     list: Vec<Album>,
     /// The album shown, or zero for all stories
     pub open: i32,
-    /// The story whose menu is open, and where
-    pub menu: Option<(i32, Point<Pixels>)>,
+    /// Which of the menus of stories is open, and where
+    pub menu: Option<(Which, Point<Pixels>)>,
     /// Made-up albums and the stories in them
     made: Vec<(i32, Vec<i32>)>,
 }
@@ -38,6 +51,24 @@ impl Albums {
     fn name(&self, id: i32) -> String {
         let found = self.list.iter().find(|album| album.id == id);
         found.map(|album| album.name.clone()).unwrap_or_default()
+    }
+
+    /// Whether the albums of this chat are known
+    pub fn of(&self, peer: i64) -> bool {
+        self.peer == peer
+    }
+
+    pub fn names(&self) -> Vec<(i32, String)> {
+        self.list.iter().map(|album| (album.id, album.name.clone())).collect()
+    }
+
+    /// Puts an album where another one is. False if nothing has changed.
+    fn carry(&mut self, id: i32, to: i32) -> bool {
+        let at = |id: i32| self.list.iter().position(|album| album.id == id);
+        let (Some(from), Some(to)) = (at(id), at(to)) else { return false };
+        let album = self.list.remove(from);
+        self.list.insert(to, album);
+        from != to
     }
 
     /// Whether a made-up story is in the album shown
@@ -147,31 +178,44 @@ impl Rustgram {
                 })
                 .child(crate::kit::emoji::text(&label))
         };
-        let all = std::iter::once((0, "Все".to_string()))
+        let all = std::iter::once((0, t("lng_filters_all_short").to_string()))
             .chain(albums.list.iter().map(|album| (album.id, album.name.clone())));
         let chips: Vec<_> = all
             .map(|(id, name)| {
+                let album = Carried(Album { id, name: name.clone() });
                 chip(format!("album-{id}").into(), name, albums.open == id)
                     .on_click(cx.listener(move |this, _, _, cx| this.open_album(id, cx)))
+                    .when(own && id != 0, |el| {
+                        el.on_drag(album, |album, _, _, cx| cx.new(|_| album.clone()))
+                            .drag_over::<Carried>(|el, _, _, _| el.bg(c("windowBgRipple")))
+                            .on_drop(cx.listener(move |this, album: &Carried, _, cx| this.carry_album(album.0.id, id, cx)))
+                    })
             })
             .collect();
         let new = own.then(|| {
-            chip("album-new".into(), "+ Альбом".into(), false)
+            chip("album-new".into(), t("own_album").into(), false)
                 .on_click(cx.listener(|this, _, window, cx| this.ask_album(0, None, window, cx)))
         });
         let link = |id: &'static str, label: &'static str, color: &str| {
             div().id(id).cursor_pointer().text_color(c(color)).child(label)
         };
         let open = albums.open;
-        let links = (own && open != 0).then(|| {
-            div()
-                .px(px(6.))
-                .flex()
-                .gap(px(18.))
-                .child(link("album-name", "Переименовать", "windowActiveTextFg").on_click(
+        let address = profile.lines.iter().find_map(|(value, what)| shared_link(value, what));
+        let share = address.filter(|_| open != 0).map(|address| {
+            let words = Written::new(format!("{address}/a/{open}"), &[]);
+            link("album-share", t("lng_stories_album_share"), "windowActiveTextFg").on_click(
+                cx.listener(move |this, _, window, cx| this.ask(Dialog::SendText(words.clone()), window, cx)),
+            )
+        });
+        let links = (open != 0 && (own || share.is_some())).then(|| {
+            let row = div().px(px(6.)).flex().flex_wrap().gap(px(18.)).children(share);
+            if !own {
+                return row;
+            }
+            row.child(link("album-name", t("lng_settings_rename_device"), "windowActiveTextFg").on_click(
                     cx.listener(move |this, _, window, cx| this.ask_album(open, None, window, cx)),
                 ))
-                .child(link("album-drop", "Удалить альбом", "attentionButtonFg").on_click(
+                .child(link("album-drop", t("lng_stories_album_delete"), "attentionButtonFg").on_click(
                     cx.listener(move |this, _, window, cx| {
                         this.ask(Dialog::Sure(Sure::DropAlbum { id: open }), window, cx)
                     }),
@@ -190,6 +234,16 @@ impl Rustgram {
         )
     }
 
+    fn carry_album(&mut self, id: i32, to: i32, cx: &mut Context<Self>) {
+        if !self.albums.carry(id, to) {
+            return;
+        }
+        cx.notify();
+        let Some(client) = self.client() else { return };
+        let order = self.albums.list.iter().map(|album| album.id).collect();
+        self.attempt(t("own_settings_failed"), cx, functions::reorder_story_albums(self.me, order, client));
+    }
+
     /// Asks for the name of a new album, which gets `story`, or of an old one.
     fn ask_album(
         &mut self,
@@ -199,7 +253,7 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) {
         self.albums.menu = None;
-        let field = self.box_field("Название альбома", &self.albums.name(id), window, cx);
+        let field = self.box_field(t("own_album_name"), &self.albums.name(id), window, cx);
         self.ask(Dialog::Album { id, story, field }, window, cx);
     }
 
@@ -242,7 +296,7 @@ impl Rustgram {
                 }
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.notify_user(format!("Не получилось: {}", error.message), cx);
+                    this.notify_user(say("own_it_did_not_work", &[("message", &error.message)]), cx);
                 }
             });
         })
@@ -268,7 +322,7 @@ impl Rustgram {
                 }
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.notify_user(format!("Не получилось: {}", error.message), cx);
+                    this.notify_user(say("own_it_did_not_work", &[("message", &error.message)]), cx);
                 }
             });
         })
@@ -308,18 +362,29 @@ impl Rustgram {
             profile.peer == self.me && profile.section == Some(Section::Stories)
         });
         if shown {
-            self.albums.menu = Some((story, at));
+            self.albums.menu = Some((Which::Kept(story), at));
             cx.notify();
         }
     }
 
-    pub fn render_story_menu(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (story, at) = self.albums.menu?;
+    /// What can be done with a story in the profile
+    pub fn album_items(&self, story: i32, scale: f32, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
         let open = self.albums.open;
         let mut items: Vec<Stateful<Div>> = Vec::new();
+        if open == 0 {
+            let pinned = self.tales.pinned.contains(&story);
+            let (name, words) = match pinned {
+                true => ("menu_unpin", "lng_context_unpin_from_top"),
+                false => ("menu_pin", "lng_context_pin_to_top"),
+            };
+            items.push(
+                menu_item("story-pin", name, t(words), scale)
+                    .on_click(cx.listener(move |this, _, _, cx| this.story_pin(story, !pinned, cx))),
+            );
+        }
         for album in self.albums.list.iter().filter(|album| album.id != open) {
             let id = album.id;
-            let label = format!("В альбом «{}»", album.name);
+            let label = say("own_to_the_album", &[("value", &album.name)]);
             items.push(
                 menu_item(("story-to", id as u64), "menu_add_to_folder", label, scale)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -327,22 +392,17 @@ impl Rustgram {
                     })),
             );
         }
-        items.push(menu_item("story-new-album", "menu_add", "В новый альбом...", scale).on_click(
+        let words = t("own_to_a_new_album");
+        items.push(menu_item("story-new-album", "menu_add", words, scale).on_click(
             cx.listener(move |this, _, window, cx| this.ask_album(0, Some(story), window, cx)),
         ));
         if open != 0 {
-            items.push(menu_item("story-out", "menu_remove", "Убрать из альбома", scale).on_click(
+            let words = t("own_remove_from_the_album");
+            items.push(menu_item("story-out", "menu_remove", words, scale).on_click(
                 cx.listener(move |this, _, _, cx| this.sort_story(story, open, false, cx)),
             ));
         }
-        Some(popup(
-            at,
-            items,
-            cx.listener(|this, _, _, cx| {
-                this.albums.menu = None;
-                cx.notify();
-            }),
-        ))
+        items
     }
 }
 
@@ -360,5 +420,10 @@ mod tests {
         assert!(albums.holds(3) && !albums.holds(5));
         albums.put(Album { id: 1, name: "Море".into() });
         assert_eq!((albums.list.len(), albums.name(1).as_str()), (1, "Море"));
+        // Album 1 takes the place of album 3, and nothing moves onto itself.
+        albums.put(Album { id: 2, name: "Лес".into() });
+        albums.put(Album { id: 3, name: "Дом".into() });
+        assert!(albums.carry(1, 3) && !albums.carry(2, 2) && !albums.carry(2, 9));
+        assert_eq!(albums.list.iter().map(|album| album.id).collect::<Vec<_>>(), [2, 3, 1]);
     }
 }

@@ -9,7 +9,7 @@
 use colorize::{Colorizer, Rgba, Scheme, hex, rgb};
 use gpui::{Hsla, WindowAppearance, rgba};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     sync::{
         LazyLock, RwLock,
         atomic::{AtomicBool, AtomicU32, Ordering},
@@ -19,6 +19,7 @@ use std::{
 mod colorize;
 pub mod editor;
 pub mod font;
+pub mod own;
 mod readable;
 
 /// `colors.palette` and the palettes inside `day-blue`, `night` and `night-green.tdesktop-theme`
@@ -193,6 +194,8 @@ pub struct Themes {
     pub accents: [Option<u32>; 4],
     /// The accent colour of Windows goes before them: systemAccentColorEnabled
     pub system_accent: bool,
+    /// A theme from a file lies over that of the day and over that of the night
+    pub files: [bool; 2],
 }
 
 impl Default for Themes {
@@ -211,6 +214,7 @@ impl Themes {
         auto: true,
         accents: [None; 4],
         system_accent: false,
+        files: [false; 2],
     };
 
     /// The one that is on
@@ -222,6 +226,12 @@ impl Themes {
     pub fn choose(&mut self, theme: Theme) {
         self.dark = theme.is_dark();
         *(if self.dark { &mut self.night } else { &mut self.day }) = theme;
+        self.files[self.dark as usize] = false;
+    }
+
+    /// Whether the one that is on comes from a file
+    pub fn own(self) -> bool {
+        self.files[self.dark as usize]
     }
 
     /// With the automatic night mode, Windows says whether it is night.
@@ -274,6 +284,9 @@ impl Themes {
     }
 
     fn colors(self) -> Colors {
+        if let Some(own) = own::colors(self) {
+            return seen(own);
+        }
         let theme = self.theme();
         self.accent(theme).and_then(|accent| theme.accented(accent)).map_or_else(|| theme.colors(), seen)
     }
@@ -283,10 +296,21 @@ impl Themes {
 static COLORS: LazyLock<RwLock<Colors>> =
     LazyLock::new(|| RwLock::new(Themes::default().theme().colors()));
 
+/// What the settings said the last time
+static SET: RwLock<Themes> = RwLock::new(Themes::NEW);
+
 /// Everything that is drawn from now on has the colours of the theme that is
 /// on, with its accent.
 pub fn set(themes: Themes) {
+    *SET.write().unwrap() = themes;
     *COLORS.write().unwrap() = themes.colors();
+}
+
+/// The same after a theme was tried on or taken off, in every window
+pub fn again(cx: &mut gpui::App) {
+    let themes = *SET.read().unwrap();
+    set(themes);
+    cx.refresh_windows();
 }
 
 /// The colours as GPUI draws them
@@ -380,6 +404,18 @@ pub fn paint(id: i64, color: i32) {
     } else {
         painted.insert(id, color);
     }
+}
+
+/// People who have deleted their accounts, and the chats with them. None of
+/// them comes back.
+static GONE: RwLock<BTreeSet<i64>> = RwLock::new(BTreeSet::new());
+
+pub fn note_gone(id: i64) {
+    GONE.write().unwrap().insert(id);
+}
+
+pub fn is_gone(id: i64) -> bool {
+    GONE.read().unwrap().contains(&id)
 }
 
 pub fn learn_accents(colors: impl Iterator<Item = (i32, i32)>) {

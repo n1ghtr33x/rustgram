@@ -198,6 +198,7 @@ impl Rustgram {
         let Some(step) = self.form_step() else { return };
         match step {
             Step::Period { wheel } => change(wheel),
+            Step::Away { wheels } => change(&mut wheels[which]),
             Step::Birthday { wheels } => {
                 change(&mut wheels[which]);
                 Self::birthday_turned(wheels);

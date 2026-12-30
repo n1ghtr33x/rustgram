@@ -1,6 +1,7 @@
 //! Paying bots. The user always sees who gets how much and presses the button.
 //! Cards are entered on the page of the payment provider, never in this program.
 
+use crate::kit::lang::{say, t};
 use crate::{
     kit::{self, boxes::Dialog},
     ui::Rustgram,
@@ -44,7 +45,7 @@ pub struct Bill {
 impl Bill {
     /// The main button of the box
     pub fn action(&self) -> &'static str {
-        if self.stars || self.card.is_some() { "Заплатить" } else { "Указать карту" }
+        if self.stars || self.card.is_some() { t("own_pay") } else { t("own_add_a_card") }
     }
 }
 
@@ -123,33 +124,31 @@ fn bill(
                 || invoice.need_shipping_address
                 || invoice.is_flexible
             {
-                return Err("Для этой покупки нужны адрес или контакты. \
-                    Оформите её в официальном приложении"
+                return Err(t("own_this_purchase_needs_an")
                     .into());
             }
             bill.stars = false;
             if let PaymentProvider::Other(provider) = regular.payment_provider {
-                bill.pages.push(("Банковская карта".into(), provider.url));
+                bill.pages.push((t("own_bank_card").into(), provider.url));
             }
             let more = regular.additional_payment_options;
             bill.pages.extend(more.into_iter().map(|option| (option.title, option.url)));
             bill.pages.retain(|(_, url)| url.starts_with("https://"));
             if bill.pages.is_empty() {
-                return Err("Этот способ оплаты пока не поддерживается. \
-                    Оплатите в официальном приложении"
+                return Err(t("own_this_payment_method_is")
                     .into());
             }
             let mut total = 0i64;
             for part in &invoice.price_parts {
-                total = total.checked_add(part.amount).ok_or("Счёт составлен неправильно")?;
+                total = total.checked_add(part.amount).ok_or(t("own_the_invoice_is_not"))?;
                 bill.parts.push((part.label.clone(), price(part.amount, &invoice.currency)));
             }
             if total <= 0 {
-                return Err("Счёт составлен неправильно".into());
+                return Err(t("own_the_invoice_is_not").into());
             }
             bill.total = price(total, &invoice.currency);
             if invoice.is_test {
-                bill.notes.push("Это проверочный счёт, деньги не спишутся".into());
+                bill.notes.push(t("own_this_is_a_test").into());
             }
             if invoice.subscription_period > 0 {
                 bill.notes.push(repeats(invoice.subscription_period));
@@ -158,7 +157,7 @@ fn bill(
                 [invoice.recurring_payment_terms_of_service_url, invoice.terms_of_service_url]
             {
                 if !terms.is_empty() {
-                    bill.notes.push(format!("Оплачивая, вы принимаете условия: {terms}"));
+                    bill.notes.push(say("own_by_paying_you_accept", &[("terms", &terms)]));
                 }
             }
         }
@@ -170,8 +169,8 @@ fn bill(
 fn repeats(seconds: i32) -> String {
     let days = seconds / 86400;
     match days {
-        28..=31 => "Это подписка: сумма списывается каждый месяц".into(),
-        _ => format!("Это подписка: сумма списывается раз в {days} дн."),
+        28..=31 => t("own_this_is_a_subscription").into(),
+        _ => say("own_this_is_a_subscription_you", &[("days", &days)]),
     }
 }
 
@@ -224,10 +223,10 @@ impl Rustgram {
                 ],
                 total: price(24900, "RUB"),
                 stars: false,
-                pages: vec![("Банковская карта".into(), "https://example.com/".into())],
+                pages: vec![(t("own_bank_card").into(), "https://example.com/".into())],
                 page: 0,
                 card: Some(("Карта из примера *4242".into(), "{}".into())),
-                notes: vec!["Это пример, ничего не спишется".into()],
+                notes: vec![t("own_this_is_an_example").into()],
                 slug,
                 since: Instant::now(),
             };
@@ -242,7 +241,7 @@ impl Rustgram {
                         let seller = this.chat_name(form.seller_bot_user_id);
                         bill(form, invoice, seller, slug.clone())
                     }
-                    Err(error) => Err(format!("Счёт не открылся: {}", error.message)),
+                    Err(error) => Err(say("own_the_invoice_did_not", &[("message", &error.message)])),
                 };
                 match made {
                     Ok(bill) => this.show_bill(bill, window, cx),
@@ -308,16 +307,16 @@ impl Rustgram {
                 self.web_pending = self.bill_waits(&bill);
                 self.bill = Some(bill);
                 let page = Page::Url(url);
-                self.show_page(Kind::Card, "Оплата".into(), page, None, 0, window, cx);
+                self.show_page(Kind::Card, t("own_payment").into(), page, None, 0, window, cx);
                 return;
             }
         };
         let Some(client) = self.td.as_ref().map(|td| td.client) else {
-            self.notify_user("Это пример, ничего не оплачено".into(), cx);
+            self.notify_user(t("own_this_is_an_example_nothing").into(), cx);
             self.tell_app(&bill.slug, "paid");
             return;
         };
-        self.notify_user("Оплачиваю...".into(), cx);
+        self.notify_user(t("own_paying").into(), cx);
         cx.spawn_in(window, async move |this, cx| {
             let paid = functions::send_payment_form(
                 bill.invoice.clone(),
@@ -331,19 +330,19 @@ impl Rustgram {
             .await;
             let _ = this.update_in(cx, |this, window, cx| match paid {
                 Ok(enums::PaymentResult::PaymentResult(paid)) if paid.success => {
-                    this.notify_user(format!("Оплачено: {}", bill.total), cx);
+                    this.notify_user(say("own_paid", &[("total", &bill.total)]), cx);
                     this.tell_app(&bill.slug, "paid");
                 }
                 Ok(enums::PaymentResult::PaymentResult(paid)) => {
                     let page = Page::Url(paid.verification_url);
-                    this.notify_user("Банк просит подтвердить оплату".into(), cx);
-                    this.show_page(Kind::Check, "Подтверждение".into(), page, None, 0, window, cx);
+                    this.notify_user(t("own_the_bank_asks_you").into(), cx);
+                    this.show_page(Kind::Check, t("own_confirmation").into(), page, None, 0, window, cx);
                     this.tell_app(&bill.slug, "pending");
                 }
                 Err(error) => {
                     let text = match error.message.as_str() {
-                        "BALANCE_TOO_LOW" => "Не хватает звёзд на балансе".to_string(),
-                        message => format!("Оплата не прошла: {message}"),
+                        "BALANCE_TOO_LOW" => t("own_not_enough_stars_on").to_string(),
+                        message => say("own_the_payment_did_not", &[("message", &message)]),
                     };
                     this.notify_user(text, cx);
                     this.tell_app(&bill.slug, "failed");
@@ -363,7 +362,7 @@ impl Rustgram {
     ) {
         self.close_web(Kind::Card, cx);
         if let Some(mut bill) = self.bill.take() {
-            let title = if title.is_empty() { "Карта указана".into() } else { title };
+            let title = if title.is_empty() { t("own_the_card_is_added").into() } else { title };
             bill.card = Some((title, data));
             if !crate::app::hidden::on() {
                 window.activate_window();
@@ -415,12 +414,12 @@ impl Rustgram {
                 el.child(div().mt(px(8.)).children(rows))
             })
             .child(
-                row("Итого".into(), bill.total.clone())
+                row(t("lng_gift_buy_onchain_total").into(), bill.total.clone())
                     .mt(px(12.))
                     .font_weight(FontWeight::SEMIBOLD),
             )
-            .child(row("Кому".into(), bill.seller.clone()))
-            .children(bill.card.as_ref().map(|(card, _)| row("Чем".into(), card.clone())))
+            .child(row(t("own_to").into(), bill.seller.clone()))
+            .children(bill.card.as_ref().map(|(card, _)| row(t("own_with").into(), card.clone())))
             .children(pages)
             .children(bill.notes.iter().map(|note| muted(note.clone().into())))
     }

@@ -373,7 +373,7 @@ impl Rustgram {
                 let (unread, muted) = self.unread_in(id);
                 let fg = if active { "lightButtonFg" } else { "windowSubTextFg" };
                 let bg = if muted { "dialogsUnreadBgMuted" } else { "dialogsUnreadBg" };
-                let name = if id == ALL { "Все" } else { &folder.name };
+                let name = if id == ALL { t("lng_filters_all_short") } else { &folder.name };
                 let tab = strip_tab("folder-tabs", id as u64, active, 6.)
                     .gap(px(5.))
                     .when(icons, |el| {
@@ -995,17 +995,22 @@ impl Rustgram {
 
     pub fn on_connection(&mut self, state: &tdlib_rs::enums::ConnectionState, cx: &mut Context<Self>) {
         use tdlib_rs::enums::ConnectionState as State;
+        // Keys, for the language may change before the words are drawn.
         let words = match state {
-            State::WaitingForNetwork => Some(t("own_connection_waiting")),
-            State::ConnectingToProxy | State::Connecting => Some(t("lng_connecting")),
-            State::Updating => Some(t("own_connection_updating")),
+            State::WaitingForNetwork => Some("own_connection_waiting"),
+            State::ConnectingToProxy | State::Connecting => Some("lng_connecting"),
+            State::Updating => Some("own_connection_updating"),
             State::Ready => None,
         };
         if matches!(state, State::Ready | State::ConnectingToProxy) {
             self.note_proxy(cx);
         }
-        let since = self.link.map_or_else(Instant::now, |(_, since)| since);
+        let before = self.link;
+        let since = before.map_or_else(Instant::now, |(_, since)| since);
         self.link = words.map(|words| (words, since));
+        if before.is_none() && words.is_some() {
+            self.proxy_broken(since, cx);
+        }
         if self.link.is_some() {
             // Short breaks are not worth a word.
             cx.spawn(async move |this, cx| {
@@ -1048,7 +1053,8 @@ impl Rustgram {
     fn connection_plate(&self, narrow: bool, scale: f32, cx: &mut Context<Self>) -> AnyElement {
         let (words, connecting) = self.chat_list.plate.unwrap_or_default();
         let proxy = self.chat_list.proxy;
-        let said = connecting && !narrow && (self.chat_list.plate_over || words == t("own_connection_waiting"));
+        let said = connecting && !narrow && (self.chat_list.plate_over || words == "own_connection_waiting");
+        let words = if words.is_empty() { "" } else { t(words) };
         // connectingProxyOn and connectingProxyOff
         let (sign, color) = if proxy { ("proxy_on", "windowBgActive") } else { ("proxy_off", "menuIconFg") };
         let sign = icon(sign, c(color), scale);

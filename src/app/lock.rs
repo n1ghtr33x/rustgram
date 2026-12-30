@@ -1,11 +1,13 @@
 //! The passcode of this computer: a page in front of all accounts. It keeps
 //! others from looking at the chats, but the files on the disk stay as they are.
 
+use crate::kit::lang::{say, t, tf};
 use crate::{
     settings::account::Step,
     app::accounts::Shell,
+    kit::field::field,
     kit::input::{InputEvent, TextInput},
-    settings::window::{choice, gap, head, note, plain_row},
+    settings::window::{Wheel, choice, gap, head, note, plain_row},
     kit::theme::c,
     ui::{Rustgram, active_button, title_bar},
     bots::webapp::Kind,
@@ -24,8 +26,10 @@ use tdlib_rs::functions;
 const ROUNDS: u32 = 600_000;
 /// Minutes without a touch; zero means never.
 const USUAL: u32 = 60;
+/// kDefaultCustom of auto_lock_box.cpp
+const FIRST: u32 = 10 * 60;
 pub const WAITS: [(u32, &str); 5] =
-    [(1, "1 минуту"), (5, "5 минут"), (60, "1 час"), (300, "5 часов"), (0, "Никогда")];
+    [(1, "own_1_minute"), (5, "own_5_minutes"), (60, "own_1_hour"), (300, "own_5_hours"), (0, "lng_local_storage_limit_never")];
 
 static LOCKED: AtomicBool = AtomicBool::new(false);
 
@@ -134,7 +138,7 @@ impl Shell {
                 }
             });
         }
-        let field = cx.new(|cx| TextInput::new("Код-пароль", cx).masked());
+        let field = cx.new(|cx| TextInput::new(t("lng_passcode_ph"), cx).masked());
         cx.subscribe_in(&field, window, |shell, _, event, window, cx| match event {
             InputEvent::Submitted => shell.try_code(window, cx),
             InputEvent::Changed => {
@@ -171,7 +175,7 @@ impl Shell {
         let left = lock.until.saturating_duration_since(Instant::now());
         if !left.is_zero() {
             let seconds = left.as_secs() + 1;
-            lock.error = Some(format!("Слишком много попыток, подождите {seconds} с"));
+            lock.error = Some(say("own_too_many_attempts_please", &[("seconds", &seconds)]));
             cx.notify();
             return;
         }
@@ -193,7 +197,7 @@ impl Shell {
                     lock.busy = false;
                     lock.wrong += 1;
                     lock.until = Instant::now() + pause(lock.wrong);
-                    lock.error = Some("Неверный код-пароль".into());
+                    lock.error = Some(t("lng_passcode_wrong").into());
                     cx.notify();
                 }
             });
@@ -214,7 +218,7 @@ impl Shell {
             return;
         }
         if clients.is_empty() {
-            lock.error = Some("Это выдуманные чаты, выходить не из чего".into());
+            lock.error = Some(t("own_these_chats_are_made").into());
             cx.notify();
             return;
         }
@@ -233,7 +237,7 @@ impl Shell {
                 if failed {
                     if let Some(lock) = &mut shell.lock {
                         lock.busy = false;
-                        lock.error = Some("Не удалось выйти, проверьте интернет".into());
+                        lock.error = Some(t("own_could_not_log_out").into());
                     }
                     cx.notify();
                     return;
@@ -278,17 +282,10 @@ impl Shell {
                     .line_height(px(27.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c("introTitleFg"))
-                    .child("Введите код-пароль"),
+                    .child(t("lng_passcode_enter_first")),
             )
             .child(
-                div()
-                    .w(px(260.))
-                    .py(px(8.))
-                    .border_b_2()
-                    .border_color(c("activeLineFg"))
-                    .text_size(px(16.))
-                    .line_height(px(22.))
-                    .child(lock.field.clone()),
+                div().w(px(260.)).child(field(&lock.field).intro(3.).wrong(lock.error.is_some())),
             )
             .child(
                 div()
@@ -297,20 +294,19 @@ impl Shell {
                     .children(lock.error.clone()),
             )
             .child(
-                active_button("unlock", if lock.busy { "Подождите..." } else { "Открыть" })
+                active_button("unlock", if lock.busy { t("own_intro_wait") } else { t("lng_animated_emoji_saved_open") })
                     .w(px(260.))
                     .on_click(cx.listener(|shell, _, window, cx| shell.try_code(window, cx))),
             )
             .children(lock.forgot.then(|| {
                 quiet(
-                    "Без кода можно только выйти из всех аккаунтов на этом компьютере и войти \
-                     заново. Секретные чаты отсюда пропадут, остальные останутся в Telegram.",
+                    t("own_without_the_code_you"),
                 )
             }))
             .child(
                 match lock.forgot {
-                    true => link("Выйти из всех аккаунтов", "attentionButtonFg"),
-                    false => link("Забыли код?", "windowActiveTextFg"),
+                    true => link(t("own_log_out_of_all"), "attentionButtonFg"),
+                    false => link(t("own_forgot_the_code"), "windowActiveTextFg"),
                 }
                 .on_click(cx.listener(|shell, _, window, cx| shell.give_up(window, cx))),
             );
@@ -334,15 +330,20 @@ impl Rustgram {
         self.in_call() || self.recordings.current.is_some() || self.bill.is_some()
     }
 
-    pub fn ask_lock(&mut self, cx: &mut Context<Self>) {
-        self.drawer = false;
+    /// Whether something is recorded in any window, and whether there is a call
+    pub fn what_goes_on(&self, cx: &Context<Self>) -> (bool, bool) {
         let others = self.room_others(cx);
         let any = |so: fn(&Self) -> bool| so(self) || others.iter().any(|view| so(view.read(cx)));
-        let (records, calls) = (any(|this| this.recordings.current.is_some()), any(Self::in_call));
+        (any(|this| this.recordings.current.is_some()), any(Self::in_call))
+    }
+
+    pub fn ask_lock(&mut self, cx: &mut Context<Self>) {
+        self.drawer = false;
+        let (records, calls) = self.what_goes_on(cx);
         if records {
-            self.notify_user("Сначала закончите запись".into(), cx);
+            self.notify_user(t("own_finish_the_recording_first_2").into(), cx);
         } else if calls {
-            self.notify_user("Во время звонка заблокировать нельзя".into(), cx);
+            self.notify_user(t("own_cant_lock_during_a").into(), cx);
         } else {
             cx.emit(crate::app::accounts::Ask::Lock);
         }
@@ -360,16 +361,16 @@ impl Rustgram {
         if let Some(old) = &old
             && !fits(texts.first().map_or("", String::as_str), old)
         {
-            return Err("Неверный текущий код".into());
+            return Err(t("own_the_current_code_is").into());
         }
         if *step == Step::DropCode {
             self.change_layout(|layout| layout.lock = None, cx);
-            return Ok("Код-пароль выключен");
+            return Ok(t("own_the_passcode_is_off"));
         }
         let new = texts.get(old.is_some() as usize).filter(|text| !text.is_empty());
-        let sealed = new.and_then(|new| seal(new)).ok_or("Не получилось сохранить код")?;
+        let sealed = new.and_then(|new| seal(new)).ok_or(t("own_could_not_save_the"))?;
         self.change_layout(|layout| layout.lock = Some(sealed), cx);
-        Ok("Код-пароль сохранён")
+        Ok(t("own_the_passcode_is_saved"))
     }
 
     pub fn code_page(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -383,35 +384,51 @@ impl Rustgram {
                 .into_any_element()
         };
         let words = note(
-            "Код закрывает программу от чужих глаз на этом компьютере. Файлы на диске он не \
-             шифрует. Если забыть код, придётся выйти из аккаунтов и войти заново.",
+            t("own_the_code_hides_the"),
         );
         if !set {
             return vec![
-                ask("code-on", "Включить код-пароль", Step::Code { old: false }, cx),
+                ask("code-on", t("own_turn_the_passcode_on"), Step::Code { old: false }, cx),
                 words.into_any_element(),
             ];
         }
         let mut page = vec![
-            plain_row("code-now").child("Заблокировать сейчас (Ctrl+L)")
+            plain_row("code-now").child(t("own_lock_now_ctrl_l"))
                 .on_click(cx.listener(|this, _, _, cx| this.ask_lock(cx)))
                 .into_any_element(),
-            ask("code-change", "Сменить код", Step::Code { old: true }, cx),
-            ask("code-off", "Выключить код-пароль", Step::DropCode, cx),
+            ask("code-change", t("own_change_the_code"), Step::Code { old: true }, cx),
+            ask("code-off", t("own_turn_the_passcode_off"), Step::DropCode, cx),
             words.into_any_element(),
             gap().into_any_element(),
-            head("Блокировать, если не трогать компьютер").into_any_element(),
+            head(t("own_lock_when_the_computer")).into_any_element(),
         ];
         let now = self.layout.lock_after.unwrap_or(USUAL);
         for (minutes, name) in WAITS {
             page.push(
-                choice(format!("code-after-{minutes}"), name, now == minutes)
+                choice(format!("code-after-{minutes}"), t(name), now == minutes)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.change_layout(|layout| layout.lock_after = Some(minutes), cx)
                     }))
                     .into_any_element(),
             );
         }
+        // AutoLockBox: a time of one's own is the last choice.
+        let own = WAITS.iter().all(|(minutes, _)| *minutes != now);
+        let mut label = t("own_lock_after_own").to_string();
+        if own {
+            let [hours, minutes] = [now / 60, now % 60].map(|part| part.to_string());
+            let parts = [("hours_count", hours.as_str()), ("minutes_count", minutes.as_str())];
+            label += &format!(": {}", tf("lng_passcode_autolock_hours_minutes", &parts));
+        }
+        page.push(
+            choice("code-after-own", label, own)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let at = if own { now } else { FIRST } as usize;
+                    let wheels = [Wheel::new(24, at / 60), Wheel::new(60, at % 60)];
+                    this.ask_form(Step::Away { wheels }, window, cx)
+                }))
+                .into_any_element(),
+        );
         page
     }
 }

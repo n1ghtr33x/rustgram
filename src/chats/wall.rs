@@ -36,6 +36,8 @@ pub struct Wall {
     pub dim: i32,
     /// The wallpaper of this theme is meant
     theme: String,
+    /// What a link to it calls it, if there can be one
+    pub name: String,
     /// It is made for the night, and it is one of those that everybody has
     pub night: bool,
     pub offered: bool,
@@ -126,6 +128,8 @@ impl Wall {
             ready: [document.and_then(|document| here(&document.document)), thumb.and_then(|thumb| here(&thumb.file))],
             dim,
             theme,
+            // WallPaper::hasShareUrl: colours alone have no link.
+            name: document.map_or_else(String::new, |_| background.name.clone()),
             night: background.is_dark,
             offered: background.is_default,
         }
@@ -303,7 +307,7 @@ impl Rustgram {
         let special = own.or_else(themed);
         // adjustPaletteRequired: service messages keep the colours of the
         // theme only over the wallpaper that the theme itself has.
-        let tint = special.is_some() || common.backdrop[dark as usize].is_some();
+        let tint = special.is_some() || common.has_backdrop();
         let paper = special.or_else(|| backdrop::common(common));
         Some(backdrop::layer(self.room_wall(), chat, paper.as_ref(), self.wall_turn(chat), tint, Lines::High))
     }

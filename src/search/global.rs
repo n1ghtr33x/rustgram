@@ -1,6 +1,7 @@
 //! Search from the field above the chat list: chats, public names and the
 //! messages of all chats.
 
+use crate::kit::lang::say;
 use crate::{
     chats::rows::veiled_text,
     kit::emoji,
@@ -9,7 +10,7 @@ use crate::{
     search::filters::{Filters, Kind},
     search::finder::{around_marked, matches},
     search::{Wanted, in_chat},
-    telegram::model::{self, ARCHIVE, ChatKind, Mark, Message, plural},
+    telegram::model::{self, ARCHIVE, ChatKind, Mark, Message},
     kit::theme::c,
     ui::{Rustgram, avatar},
 };
@@ -47,7 +48,7 @@ struct Hit {
 
 impl Hit {
     fn new(chat: i64, message: &Message) -> Self {
-        let author = if message.out { "Вы" } else { message.sender.as_str() };
+        let author = if message.out { t("lng_from_you") } else { message.sender.as_str() };
         Self {
             chat,
             id: message.id,
@@ -411,7 +412,7 @@ impl Rustgram {
         for chat in public {
             let id = chat.id;
             let status = if chat.kind == ChatKind::Private && chat.status.is_empty() {
-                "пользователь".to_string()
+                t("own_user").to_string()
             } else {
                 chat.status.clone()
             };
@@ -432,10 +433,10 @@ impl Rustgram {
         }
         if !global.messages.is_empty() {
             let label = if global.total > 0 {
-                let words = ["сообщение", "сообщения", "сообщений"];
-                format!("Найдено: {} {}", global.total, plural(global.total, words))
+                let words = "own_word_messages";
+                say("own_found_3", &[("total", &global.total), ("value", &crate::kit::lang::word(global.total, words))])
             } else {
-                "Сообщения".to_string()
+                t("lng_admin_log_filter_actions_messages_section").to_string()
             };
             rows.push(header(label).into_any_element());
         }
@@ -488,7 +489,7 @@ impl Rustgram {
                     .justify_center()
                     .cursor_pointer()
                     .text_color(c("windowActiveTextFg"))
-                    .child(if loading { "Загрузка..." } else { "Показать ещё" })
+                    .child(if loading { t("lng_community_chat_loading") } else { t("lng_view_button_full_article") })
                     // After an error the next part is only asked for here.
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.global.failed = false;
@@ -529,9 +530,9 @@ impl Rustgram {
             return look(t(if hashtag(&global.query).is_some() { "lng_search_tab_by_hashtag" } else { "lng_dlg_search_for_messages" }).into());
         } else if global.failed {
             return look(if global.posts {
-                "Посты не нашлись. Возможно, нужен Telegram Premium".into()
+                t("own_no_posts_were_found").into()
             } else {
-                "Не удалось выполнить поиск".into()
+                t("own_could_not_search").into()
             });
         }
         if global.channels && global.query.is_empty() {

@@ -555,7 +555,7 @@ impl Rustgram {
     }
 
     /// Sets how loud films are; `done` when the slider was let go.
-    pub(super) fn viewer_volume(&mut self, volume: f32, done: bool, cx: &mut Context<Self>) {
+    pub fn viewer_volume(&mut self, volume: f32, done: bool, cx: &mut Context<Self>) {
         VOLUME.set(volume);
         if done {
             LOUD.set(if volume > 0. { volume } else { LOUD.get() });

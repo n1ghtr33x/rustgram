@@ -174,7 +174,7 @@ impl Render for Rustgram {
         let profile_menu = draw!(self.profile_menu, profile, {
             self.profile_menu.and_then(|at| self.render_profile_menu(at, scale, cx))
         });
-        let photos = {
+        let mut photos = {
             let current = Some(&self.photos).filter(|photos| !photos.is_empty());
             let last = self.ghosts.photos.step(current, now);
             let seen = last.as_ref().map(|(_, seen)| *seen);
@@ -202,7 +202,8 @@ impl Render for Rustgram {
         }
         let drawer = ((self.drawer || drawer_seen.is_some()) && self.login.is_none()).then(|| {
             anim::with_seen(drawer_seen, || {
-                let drawer = self.render_drawer(scale, cx).children(anim::shield());
+                let too_large = crate::kit::scale::too_large(window, cx);
+                let drawer = self.render_drawer(too_large, scale, cx).children(anim::shield());
                 anim::show("drawer-in", anim::USUAL, drawer, |el, t| {
                     // The menu slides in from the left while the shade darkens.
                     el.bg(c("layerBg").opacity(t)).left(px(-274. * (1. - t)))
@@ -353,7 +354,7 @@ impl Render for Rustgram {
             .children(topic_menu)
             .children(chat_menu)
             .children(profile_menu)
-            .children(photos)
+            .children(photos.take_if(|_| self.story.is_none()))
             .children(send_menu)
             .children(self.render_filter_menu(scale, cx))
             .children(member_menu)
@@ -367,8 +368,12 @@ impl Render for Rustgram {
             .children(self.render_set_menu(scale, cx))
             .children(viewer)
             .children(story)
+            // What answers a story lies over it.
+            .children(photos)
             .children(self.invited_panel(scale, cx))
             .children(dialog)
+            // That of a photo to be sent is drawn with its box.
+            .children(if self.photos.is_empty() { self.editor_layer() } else { None })
             .children(look)
             .children(self.render_legend(window, scale, cx))
             .children(self.render_switcher(window, scale, cx))
@@ -398,12 +403,15 @@ impl Rustgram {
             || self.panel_escape(window, cx)
             || self.forums.menu.take().is_some()
             || self.folder_menu.take().is_some()
+            || self.account_menu.take().is_some()
             || self.chat_list.archive_menu.take().is_some()
             || self.when_shut()
             || self.close_shortcut_menu(cx)
             || self.close_legend(cx)
         {
             cx.notify();
+        } else if self.photos.is_empty() && self.editor_back(window, cx) {
+            // The editor of a story lies over its box.
         } else if self.dialog.is_some() {
             // PeerListBox::keyPressEvent: Esc first empties the field that
             // filters the list.

@@ -5,11 +5,10 @@ use crate::{
     app::keys::Keys,
     kit::anim,
     kit::icons::icon,
-    kit::lang::t,
     telegram::model::{
         self,
     },
-    kit::theme::{c, userpic},
+    kit::theme::{self, c, userpic},
 };
 use gpui::{
     AnyElement, App, Context, Div, FocusHandle, FontWeight, Hsla, MouseButton, ObjectFit, Pixels, Point,
@@ -94,39 +93,56 @@ pub fn avatar(id: i64, title: &str, photo: Option<&PathBuf>, size: f32) -> Div {
 }
 
 pub fn rounded_avatar(id: i64, title: &str, photo: Option<&PathBuf>, size: f32, round: f32) -> Div {
-    let base = div().flex_none().size(px(size)).rounded(px(round));
     if let Some(path) = photo {
-        return base.child(
-            img(path.clone()).size_full().rounded(px(round)).object_fit(ObjectFit::Cover),
-        );
+        let photo = img(path.clone()).size_full().rounded(px(round)).object_fit(ObjectFit::Cover);
+        return div().flex_none().size(px(size)).rounded(px(round)).child(photo);
     }
-    // PaintHiddenAuthor, PaintMyNotes and PaintInaccessibleAccount of
-    // empty_userpic.cpp. The large picture of a profile has an icon of its own.
-    // ponytail: told by the name, which is ours for all of them; somebody who
-    // takes such a name gets the picture with it.
-    let pair = |top: &str, bottom: &str| (c(top), c(bottom));
-    let (sign, (top, bottom)) = if title == t("lng_hidden_author_messages") {
-        let colors = pair("premiumButtonBg2", "premiumButtonBg3");
-        (Some(("dialogs_avatar_hidden", 32. / 46., "premiumButtonFg")), colors)
-    } else if title == t("lng_my_notes") {
-        let colors = pair("historyPeerSavedMessagesBg", "historyPeerSavedMessagesBg2");
-        (Some(("dialogs_avatar_notes", 32. / 46., "historyPeerUserpicFg")), colors)
-    } else if title == t("lng_deleted") {
-        let name = if size > 46. { "info_inaccessible_userpic" } else { "dialogs_inaccessible_userpic" };
-        (Some((name, 1., "historyPeerUserpicFg")), userpic(id))
-    } else {
-        (None, userpic(id))
-    };
-    base.flex()
-        .items_center()
-        .justify_center()
-        .bg(linear_gradient(180., linear_color_stop(top, 0.), linear_color_stop(bottom, 1.)))
+    if theme::is_gone(id) {
+        return sign_avatar(Sign::Gone(id), size, round);
+    }
+    empty_avatar(userpic(id), size, round)
         .text_size(px((size * 13. / 33.).floor()))
         .line_height(px(size))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(c("historyPeerUserpicFg"))
-        .when(sign.is_none(), |el| el.child(model::initials(title)))
-        .children(sign.map(|(name, part, color)| icon(name, c(color), 2.).size(px(size * part))))
+        .child(model::initials(title))
+}
+
+/// What stands where there is nobody to show: PaintHiddenAuthor, PaintMyNotes
+/// and PaintInaccessibleAccount of empty_userpic.cpp
+pub enum Sign {
+    Hidden,
+    Notes,
+    /// Somebody who has deleted the account
+    Gone(i64),
+}
+
+pub fn sign_avatar(sign: Sign, size: f32, round: f32) -> Div {
+    let pair = |top: &str, bottom: &str| (c(top), c(bottom));
+    let (name, part, color, colors) = match sign {
+        Sign::Hidden => {
+            ("dialogs_avatar_hidden", 32. / 46., "premiumButtonFg", pair("premiumButtonBg2", "premiumButtonBg3"))
+        }
+        Sign::Notes => {
+            let colors = pair("historyPeerSavedMessagesBg", "historyPeerSavedMessagesBg2");
+            ("dialogs_avatar_notes", 32. / 46., "historyPeerUserpicFg", colors)
+        }
+        // The large picture of a profile has an icon of its own.
+        Sign::Gone(id) if size > 46. => ("info_inaccessible_userpic", 1., "historyPeerUserpicFg", userpic(id)),
+        Sign::Gone(id) => ("dialogs_inaccessible_userpic", 1., "historyPeerUserpicFg", userpic(id)),
+    };
+    empty_avatar(colors, size, round).child(icon(name, c(color), 2.).size(px(size * part)))
+}
+
+fn empty_avatar((top, bottom): (Hsla, Hsla), size: f32, round: f32) -> Div {
+    div()
+        .flex_none()
+        .size(px(size))
+        .rounded(px(round))
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(linear_gradient(180., linear_color_stop(top, 0.), linear_color_stop(bottom, 1.)))
 }
 
 pub fn badge(text: String, bg: Hsla, fg: Hsla, height: f32) -> Div {

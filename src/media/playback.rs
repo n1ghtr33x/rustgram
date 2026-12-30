@@ -72,7 +72,7 @@ impl Rustgram {
         }
         if let Some(path) = self.files.get(&file).cloned() {
             if !path.exists() {
-                self.notify_user("Файл не найден: возможно, его переместили или удалили".into(), cx);
+                self.notify_user(t("own_the_file_was_not").into(), cx);
             } else if action == Action::Play {
                 self.start_playing(chat, message, file, cx);
             } else if action == Action::Reveal {
@@ -117,7 +117,7 @@ impl Rustgram {
             file(message).or_else(replied)
         });
         let Some((message, file)) = found else {
-            self.notify_user("Запись для этой отметки не загружена".into(), cx);
+            self.notify_user(t("own_the_recording_for_this").into(), cx);
             return;
         };
         if let Some(player) = self.playing.borrow().as_ref().filter(|p| p.plays(chat, message)) {
@@ -270,7 +270,7 @@ impl Rustgram {
             return false;
         }
         if state.failed {
-            self.notify_user("Windows не смог воспроизвести этот файл".into(), cx);
+            self.notify_user(t("own_windows_could_not_play").into(), cx);
         }
         // A film that the viewer shows stays at its last picture, to be played again.
         let kept = state.ended && self.playing.borrow().as_ref().is_some_and(|player| {
@@ -440,7 +440,9 @@ fn presser(
         cx.stop_propagation();
         let _ = view.update(cx, |this, cx| {
             // A picture that was sent as a file is looked at, not looked for in its folder.
-            if action != Action::Reveal || !this.view_file(chat, message, window, cx) {
+            let shown = action == Action::Reveal
+                && (this.view_file(chat, message, window, cx) || this.theme_file_view(chat, message, window, cx));
+            if !shown {
                 this.press(chat, message, file, action, cx);
             }
         });

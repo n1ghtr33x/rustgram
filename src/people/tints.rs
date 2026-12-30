@@ -1,5 +1,6 @@
 //! The colour behind the photo in a profile, which people choose for themselves.
 
+use crate::kit::lang::t;
 use crate::{kit::theme::c, ui::Rustgram};
 use gpui::{
     Background, Context, Div, Hsla, Window, div, linear_color_stop, linear_gradient, prelude::*,
@@ -99,7 +100,7 @@ impl Rustgram {
         };
         let mut circles = vec![circle(-1, None, cx)];
         circles.extend(tints.into_iter().map(|(id, tint)| circle(id, Some(tint), cx)));
-        let note = "Цвет профиля за вашей фотографией. Менять его можно только с Telegram Premium.";
+        let note = t("own_the_profile_color_behind");
         Some(
             div()
                 .mt(px(20.))
@@ -116,7 +117,7 @@ impl Rustgram {
         };
         // The new colour comes back with an update.
         let request = functions::set_profile_accent_color(id, self.own_backdrop, client);
-        self.attempt("Не удалось изменить цвет профиля", cx, request);
+        self.attempt(t("own_could_not_change_the_profile"), cx, request);
     }
 }
 

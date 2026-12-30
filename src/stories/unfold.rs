@@ -3,6 +3,7 @@
 
 use crate::{
     kit::{anim, emoji, icons::icon, lang::t, theme::c},
+    telegram::model::{ALL, ARCHIVE},
     ui::Rustgram,
 };
 use gpui::{Context, Div, Window, div, prelude::*, px};
@@ -16,10 +17,34 @@ const UNFOLD: u64 = 200;
 const OPENS: f32 = 0.72;
 const CLOSES: f32 = 0.68;
 
+/// kPullBandStiffness: how much further than the strip the fingers go, and
+/// kRubberBandStiffness: the same once the strip is out
+const PULL: f32 = 2.5;
+const STRETCH: f32 = 20.;
+
+/// PullOverscrollFromAccumulated: where the strip is after the fingers went so
+/// far, as a part of its height
+fn pulled(by: f32) -> f32 {
+    let whole = FULL * PULL;
+    if by <= whole { by / whole } else { 1. + (by - whole) / STRETCH / FULL }
+}
+
+/// PullAccumulatedFromOverscroll: how far the fingers went for that
+fn pulled_by(shown: f32) -> f32 {
+    if shown <= 1. { shown * FULL * PULL } else { FULL * PULL + (shown - 1.) * FULL * STRETCH }
+}
+
+/// The way of a stretched strip back
+const BACK: u64 = 300;
+
 /// How much of the way to the large strip has been gone
 #[derive(Default)]
 pub struct Unfold {
     pub shown: f32,
+    /// How many px the strip is higher while the fingers stretch it
+    pub over: f32,
+    /// How high it was when they let it go
+    back: Option<(f32, Instant)>,
     from: f32,
     to: f32,
     start: Option<Instant>,
@@ -31,7 +56,8 @@ impl Unfold {
     /// Goes on to `open`. Returns whether it still moves.
     fn step(&mut self, open: bool) -> bool {
         if let Some(held) = self.held {
-            (self.shown, self.start) = (held, None);
+            (self.shown, self.start, self.back) = (held.min(1.), None, None);
+            self.over = (held - 1.).max(0.) * FULL;
             self.to = -1.;
             return false;
         }
@@ -44,22 +70,33 @@ impl Unfold {
         if passed >= 1. {
             (self.shown, self.from, self.start) = (to, to, None);
         }
-        passed < 1.
+        if let Some((from, start)) = self.back {
+            let passed = anim::progress(start, BACK);
+            self.over = from * (1. - anim::ease_out_circ(passed));
+            if passed >= 1. {
+                (self.over, self.back) = (0., None);
+            }
+        }
+        passed < 1. || self.back.is_some()
     }
 
     /// The fingers pull by `dy`. Returns whether that moved it, and what it
     /// is now if it has come to an end.
     fn pull(&mut self, open: bool, dy: f32) -> (bool, Option<bool>) {
-        let begins = if open { dy < 0. } else { dy > 0. };
+        // One that is out can be stretched, too.
+        let begins = open || dy > 0.;
         if self.held.is_none() && !begins {
             return (false, None);
         }
-        let to = self.held.unwrap_or(self.shown) + dy / FULL;
-        self.held = Some(to.clamp(0., 1.));
-        self.shown = to.clamp(0., 1.);
+        let from = self.held.unwrap_or(self.shown);
+        // Back it goes with the fingers, as the list does.
+        let back = open && from <= 1.;
+        let to = if back { from + dy / FULL } else { pulled(pulled_by(from) + dy) }.max(0.);
+        self.held = Some(to);
+        (self.shown, self.over) = (to.min(1.), (to - 1.).max(0.) * FULL);
         let end = match to {
-            to if to >= 1. => Some(true),
             to if to <= 0. => Some(false),
+            to if back && to >= 1. => Some(true),
             _ => None,
         };
         if end.is_some() {
@@ -72,6 +109,7 @@ impl Unfold {
     /// The fingers go. Returns whether the stories are open now.
     fn let_go(&mut self, open: bool) -> Option<bool> {
         let held = self.held.take()?;
+        self.back = (self.over > 0.).then(|| (self.over, Instant::now()));
         Some(held >= if open { CLOSES } else { OPENS })
     }
 }
@@ -80,8 +118,8 @@ impl Rustgram {
     /// Whether the list has a place for the stories: that of all chats while
     /// nothing is looked for.
     pub fn stories_shown(&self, narrow: bool, cx: &Context<Self>) -> bool {
-        self.folder == crate::telegram::model::ALL
-            && !self.stories.is_empty()
+        [ALL, ARCHIVE].contains(&self.folder)
+            && !self.story_row().is_empty()
             && !narrow
             && !self.chat_list.focused
             && self.search.read(cx).text().trim().is_empty()
@@ -139,16 +177,19 @@ impl Rustgram {
         let mix = |from: f32, to: f32| from + (to - from) * ratio;
         // Those that are not among the three small ones come out from under
         // the last of them.
-        let count = self.stories.len().min(3);
+        let count = self.story_row().len().min(3);
+        // The strip begins with the button for a new one, but not in the archive.
+        let posts = self.folder == ALL;
+        let first = f32::from(posts);
         let place = |at: usize| {
             let few = at.min(count - 1) as f32;
-            // photoLeft and photoTop; the strip begins with the button for a new one.
-            let to = (4. + 62. * (at as f32 + 1.) + 10., large + 9.);
+            // photoLeft and photoTop
+            let to = (4. + 62. * (at as f32 + first) + 10., large + 9.);
             (mix(small.0 + 16. * few, to.0), mix(small.1, to.1))
         };
         let photo = mix(21., 42.);
         let fits = (((width - 4.) / 62.) as usize).max(3);
-        let photos = self.stories.iter().take(fits).enumerate().map(|(at, stories)| {
+        let photos = self.story_row().iter().take(fits).enumerate().map(|(at, stories)| {
             let id = stories.chat;
             let title = self.chat(id).map(|chat| chat.title.clone()).unwrap_or_default();
             let name = if id == self.me { t("lng_stories_my_name").to_string() } else { title };
@@ -203,7 +244,7 @@ impl Rustgram {
             .line_height(px(15.))
             .text_color(c("dialogsTextFg"))
             .opacity(ratio)
-            .child("Добавить");
+            .child(t("lng_chatbots_add"));
         let below = large + FULL;
         div()
             .absolute()
@@ -212,8 +253,7 @@ impl Rustgram {
             .w_full()
             .h(px(below))
             .overflow_hidden()
-            .child(new)
-            .child(label)
+            .when(posts, |el| el.child(new).child(label))
             .children(photos)
     }
 }
@@ -238,19 +278,28 @@ mod tests {
         let mut unfold = Unfold::default();
         // Up does nothing while they are folded: the list scrolls.
         assert_eq!(unfold.pull(false, -10.), (false, None));
-        assert_eq!(unfold.pull(false, FULL / 2.), (true, None));
+        assert_eq!(unfold.pull(false, FULL / 2. * PULL), (true, None));
         assert!(!unfold.step(false) && (unfold.shown - 0.5).abs() < 1e-3);
         // Let go in the middle, they go back.
         assert_eq!(unfold.let_go(false), Some(false));
         assert!(unfold.step(false) && unfold.let_go(false).is_none());
-        // Pulled out as a whole, they are open at once and hold nothing.
+        // Pulled further than that, they are stretched a little and spring back.
         let mut unfold = Unfold::default();
-        assert_eq!(unfold.pull(false, 200.), (true, Some(true)));
-        assert!(unfold.let_go(true).is_none() && !unfold.step(true) && unfold.shown == 1.);
+        assert_eq!(unfold.pull(false, FULL * PULL + 100.), (true, None));
+        assert!(!unfold.step(false) && unfold.shown == 1. && (unfold.over - 5.).abs() < 1e-3);
+        assert_eq!(unfold.let_go(false), Some(true));
+        assert!(unfold.step(true) && unfold.over > 4.);
+        let past = Instant::now() - Duration::from_secs(60);
+        (unfold.back, unfold.start) = (Some((5., past)), Some(past));
+        assert!(!unfold.step(true) && (unfold.shown, unfold.over) == (1., 0.));
         // A little back, and they stay; more, and they close.
         assert_eq!(unfold.pull(true, FULL * -0.3), (true, None));
         assert_eq!(unfold.let_go(true), Some(true));
         let _ = unfold.pull(true, FULL * -0.4);
         assert_eq!(unfold.let_go(true), Some(false));
+        // The way there and back is the same.
+        for by in [0., 50., 250., 400.] {
+            assert!((pulled_by(pulled(by)) - by).abs() < 0.01);
+        }
     }
 }

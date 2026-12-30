@@ -1,6 +1,7 @@
 //! Going to a day of the open chat, chosen in a calendar, and the calendar
 //! itself, which the time of sending is chosen in too.
 
+use crate::kit::lang::t;
 use crate::{
     messages::later::small,
     kit::boxes::Dialog,
@@ -22,8 +23,8 @@ const DAY: i64 = 86400;
 /// TDLib shifts the numbers of messages by 20 bits.
 const FIRST_ID: i64 = 1 << 20;
 const MONTHS: [&str; 12] = [
-    "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь",
-    "Октябрь", "Ноябрь", "Декабрь",
+    "lng_month1", "lng_month2", "lng_month3", "lng_month4", "lng_month5", "lng_month6", "lng_month7", "lng_month8", "lng_month9",
+    "lng_month10", "lng_month11", "lng_month12",
 ];
 
 /// The month that many months away.
@@ -212,7 +213,7 @@ impl Rustgram {
         };
         let cell = || div().w(px(38.)).h(px(38.)).flex().items_center().justify_center();
         let (skip, first, count) = shape(shown);
-        let weekdays = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
+        let weekdays = [t("lng_weekday1"), t("lng_weekday2"), t("lng_weekday3"), t("lng_weekday4"), t("lng_weekday5"), t("lng_weekday6"), t("lng_weekday7")]
             .map(|name| cell().h(px(28.)).text_color(c("windowSubTextFg")).child(name));
         let mut grid = div().flex().flex_wrap().w(px(7. * 38.));
         for _ in 0..skip {
@@ -271,7 +272,7 @@ impl Rustgram {
                             .w(px(110.))
                             .text_center()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(format!("{} {year}", MONTHS[month as usize - 1])),
+                            .child(format!("{} {year}", t(MONTHS[month as usize - 1]))),
                     )
                     .child(arrow("month-after", 1, true, cx))
                     .child(year_link("year-after", 12, cx)),
@@ -296,7 +297,7 @@ impl Rustgram {
         let row = div().w_full().flex().justify_between().mt(px(6.));
         let Some(days) = pick else {
             return Some(row.child(
-                small("pick-days", "Удалить за дни...", "windowActiveTextFg").on_click(cx.listener(
+                small("pick-days", t("own_delete_by_days_2"), "windowActiveTextFg").on_click(cx.listener(
                     |this, _, _, cx| {
                         if let Some(Dialog::Dates { pick, .. }) = &mut this.dialog {
                             *pick = Some(Vec::new());
@@ -307,12 +308,12 @@ impl Rustgram {
             ));
         };
         let (Some(from), Some(to)) = (days.first().copied(), days.last().copied()) else {
-            let hint = "Нажмите на первый и последний день";
+            let hint = t("own_press_the_first_and");
             return Some(row.text_color(c("windowSubTextFg")).child(hint));
         };
         let label = if from == to { date_name(from) } else { format!("{} - {}", date_name(from), date_name(to)) };
         Some(row.child(label).child(
-            small("drop-days", "Удалить", "attentionButtonFg").on_click(cx.listener(
+            small("drop-days", t("lng_box_delete"), "attentionButtonFg").on_click(cx.listener(
                 move |this, _, window, cx| {
                     let sure = crate::groups::manage::Sure::Days { chat, from, to, revoke: false };
                     this.ask(Dialog::Sure(sure), window, cx)
@@ -377,7 +378,7 @@ impl Rustgram {
                 }
                 match target {
                     Some(message) => this.jump_to(message, cx),
-                    None => this.notify_user("Не удалось найти сообщения за этот день".into(), cx),
+                    None => this.notify_user(t("own_could_not_find_messages").into(), cx),
                 }
             });
         })
@@ -411,10 +412,10 @@ impl Rustgram {
                 }
                 match target {
                     Ok(Some(message)) => this.jump_to(message, cx),
-                    Ok(None) => this.notify_user("Здесь пока нет сообщений".into(), cx),
+                    Ok(None) => this.notify_user(t("own_no_messages_here_yet").into(), cx),
                     Err(error) => {
                         eprintln!("TDLib: {} {}", error.code, error.message);
-                        this.notify_user("Не удалось найти сообщения за этот день".into(), cx);
+                        this.notify_user(t("own_could_not_find_messages").into(), cx);
                     }
                 }
             });

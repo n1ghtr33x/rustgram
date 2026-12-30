@@ -1,6 +1,7 @@
 //! Reading an article without a browser. Telegram takes the page apart, and
 //! here its pieces are drawn one below the other.
 
+use crate::kit::lang::t;
 use crate::{
     kit::icons::icon,
     app::layout::is_single,
@@ -225,17 +226,17 @@ impl Reader {
                 self.picture(found, Some(url.into()));
                 self.caption(&m.caption);
             }
-            PageBlock::Animation(m) => self.elsewhere("Анимация", url, &m.caption),
+            PageBlock::Animation(m) => self.elsewhere(t("own_animation"), url, &m.caption),
             PageBlock::Audio(m) => {
                 let title = m.audio.as_ref().map(|audio| audio.title.as_str());
-                let title = title.filter(|title| !title.is_empty()).unwrap_or("Аудио");
+                let title = title.filter(|title| !title.is_empty()).unwrap_or(t("own_audio"));
                 self.elsewhere(title, url, &m.caption);
             }
-            PageBlock::VoiceNote(m) => self.elsewhere("Голосовая запись", url, &m.caption),
+            PageBlock::VoiceNote(m) => self.elsewhere(t("own_voice_recording"), url, &m.caption),
             PageBlock::Map(m) => {
                 let (lat, lon) = (m.location.latitude, m.location.longitude);
                 let place = format!("https://www.google.com/maps?q={lat:.6},{lon:.6}");
-                self.elsewhere("Место на карте", &place, &m.caption);
+                self.elsewhere(t("own_place_on_the_map"), &place, &m.caption);
             }
             PageBlock::Embedded(m) => {
                 let from = if m.url.is_empty() { url } else { &m.url };
@@ -244,7 +245,7 @@ impl Reader {
                         self.picture(Some(poster), Some(from.into()));
                         self.caption(&m.caption);
                     }
-                    None => self.elsewhere("Встроенная страница", from, &m.caption),
+                    None => self.elsewhere(t("own_embedded_page"), from, &m.caption),
                 }
             }
             PageBlock::EmbeddedPost(m) => {
@@ -301,7 +302,7 @@ impl Reader {
 
     /// What this program does not play is left to the browser.
     fn elsewhere(&mut self, title: &str, url: &str, caption: &types::PageBlockCaption) {
-        self.put(Piece::Card(title.into(), "Открыть в браузере".into(), url.into()));
+        self.put(Piece::Card(title.into(), t("lng_iv_open_in_browser").into(), url.into()));
         self.caption(caption);
     }
 }
@@ -652,7 +653,7 @@ impl Rustgram {
                             .cursor_pointer()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(c("windowActiveTextFg"))
-                            .child("В браузере")
+                            .child(t("own_in_the_browser"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.follow(Link::Hidden(url.clone()), window, cx)
                             })),
@@ -674,7 +675,7 @@ impl Rustgram {
                     .line_height(px(23.))
                     .text_color(c("windowFg"))
                     .when(loading, |el| {
-                        el.child(div().text_color(c("windowSubTextFg")).child("Загрузка..."))
+                        el.child(div().text_color(c("windowSubTextFg")).child(t("lng_community_chat_loading")))
                     })
                     .children(pieces)
                     .child(crate::kit::scroll::bar(&article.scroll)),

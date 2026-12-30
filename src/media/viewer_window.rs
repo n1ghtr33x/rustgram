@@ -36,6 +36,7 @@ pub struct ViewerWindow {
 
 impl Render for ViewerWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::kit::scale::keep(window, cx);
         // As in the window of a call: what the timers of the view do is meant
         // for the window that has drawn it last.
         let from = self.from;

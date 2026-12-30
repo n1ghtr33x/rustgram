@@ -770,7 +770,7 @@ impl Rustgram {
         let launch = self.web_app.as_ref().and_then(|web| web.launch.clone());
         let Some(Launch { bot, from: From::Keyboard { text, .. }, .. }) = launch else { return };
         if let Some(client) = self.client_id() {
-            self.attempt("Бот не получил данные", cx, async move {
+            self.attempt(t("own_the_bot_did_not_get"), cx, async move {
                 functions::send_web_app_data(bot, text, data, client).await?;
                 Ok(())
             });
@@ -934,7 +934,7 @@ impl Rustgram {
                 Some(info) if info.commands.iter().any(|known| known.command.eq_ignore_ascii_case("privacy")) => {
                     this.come_forward(window, cx);
                     this.write_to(bot, window, cx);
-                    this.attempt("Не удалось отправить команду", cx, async move {
+                    this.attempt(t("own_could_not_send_the_command"), cx, async move {
                         let text = types::FormattedText { text: "/privacy".into(), entities: Vec::new() };
                         let content = types::InputMessageText { text, clear_draft: false, ..Default::default() };
                         let content = enums::InputMessageContent::InputMessageText(content);

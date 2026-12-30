@@ -10,6 +10,7 @@ use crate::{
         webapp::{Gate, Join, Launch, Pending},
     },
     kit::{
+        field::{field, search},
         boxes::{Dialog, checkbox_of, label, label_rich},
         emoji::rich,
         input::TextInput,
@@ -396,7 +397,6 @@ impl Rustgram {
             Goal::Add(adding) if adding.channel.is_none() => "lng_bot_no_groups",
             _ => "lng_bot_no_chats",
         };
-        let field = div().pb(px(6.)).border_b_1().border_color(c("shadowFg")).child(hand.find.clone());
         let marked = hand.to.clone();
         // subtitles over the parts of the list: prepareAdminnedChats
         let list = self.picker_of(choices, t(nothing), cx, |this, id, window, cx| this.hand_pick(id, window, cx), |id, row| {
@@ -423,7 +423,7 @@ impl Rustgram {
                     el.child(div().flex_1()).child(crate::groups::manage::mark())
                 })
         });
-        div().child(field).child(list.mt(px(8.)))
+        div().child(div().mx(px(-24.)).child(search(&hand.find))).child(list.mt(px(8.)))
     }
 
     /// A row was pressed.
@@ -494,9 +494,8 @@ impl Rustgram {
             Goal::Make(_, want) => {
                 let channel = matches!(want, Want::Chat { channel: true, .. });
                 let title = if channel { "lng_create_channel_title" } else { "lng_create_group_title" };
-                let line = div().pb(px(6.)).border_b_2().border_color(c("activeLineFg")).child(hand.find.clone());
                 let rules = want.rules().into_iter().map(|rule| small(rule).pt(px(8.)));
-                (t(title), div().child(line).children(rules), t("lng_create_group_create"))
+                (t(title), div().child(field(&hand.find)).children(rules), t("lng_create_group_create"))
             }
             Goal::Launch(launch, gate) => self.launch_box(launch, *gate, hand.scale, cx),
             Goal::Switch { .. } => (t("lng_inline_switch_choose"), self.hand_list(hand, cx), ""),
@@ -680,7 +679,7 @@ impl Rustgram {
                     return self.notify_user(t("own_demo_choice").into(), cx);
                 };
                 let request = functions::share_users_with_bot(chat, message, button, to, false, client);
-                self.attempt("Telegram не принял этот выбор", cx, request);
+                self.attempt(t("own_telegram_did_not_accept"), cx, request);
             }
             Goal::Sure(place, _, shared) => self.share_chat(place, shared, cx),
             Goal::Make(place, want) => {
@@ -703,7 +702,7 @@ impl Rustgram {
                         copy_options: None,
                     };
                     let content = enums::InputMessageContent::InputMessageForwarded(content);
-                    self.attempt("Не удалось поделиться игрой", cx, async move {
+                    self.attempt(t("own_could_not_share_the_game"), cx, async move {
                         functions::send_message(to, None, None, None, content, client).await?;
                         Ok(())
                     });
@@ -725,7 +724,7 @@ impl Rustgram {
     fn share_chat(&mut self, Place { chat, message, button }: Place, shared: i64, cx: &mut Context<Self>) {
         let Some(client) = self.client() else { return self.notify_user(t("own_demo_choice").into(), cx) };
         let request = functions::share_chat_with_bot(chat, message, button, shared, false, client);
-        self.attempt("Telegram не принял этот выбор", cx, request);
+        self.attempt(t("own_telegram_did_not_accept"), cx, request);
     }
 
     /// Makes a chat that fits the button, and gives it to the bot.

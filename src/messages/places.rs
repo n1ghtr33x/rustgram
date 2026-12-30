@@ -1,5 +1,6 @@
 //! Places on a map and contacts among the messages.
 
+use crate::kit::lang::say;
 use crate::{
     kit::boxes::Dialog,
     kit::emoji,
@@ -117,11 +118,11 @@ impl Live {
     fn about(self, now: i64) -> Option<String> {
         match self {
             Self::No => None,
-            Self::Always => Some("Обновляется, пока не выключат".into()),
+            Self::Always => Some(t("own_updates_until_turned_off").into()),
             Self::Until(end) if end > now => {
-                Some(format!("Обновляется до {}", model::clock(end)))
+                Some(say("own_updates_until", &[("value", &model::clock(end))]))
             }
-            Self::Until(_) => Some("Трансляция завершена".into()),
+            Self::Until(_) => Some(t("own_the_sharing_is_over").into()),
         }
     }
 }
@@ -138,11 +139,11 @@ pub fn card(content: &MessageContent) -> Option<Card> {
     let kind = match content {
         MessageContent::MessageLocation(m) => {
             let live = Live::new(m.live_period, m.expires_in, model::now());
-            let title = if live == Live::No { "Геопозиция" } else { "Трансляция геопозиции" };
+            let title = if live == Live::No { t("lng_info_location_label") } else { t("lng_live_location") };
             place(&m.location, title, "", live)
         }
         MessageContent::MessageVenue(m) => {
-            let title = if m.venue.title.is_empty() { "Место" } else { &m.venue.title };
+            let title = if m.venue.title.is_empty() { t("lng_stories_widget_location") } else { &m.venue.title };
             place(&m.venue.location, title, &m.venue.address, Live::No)
         }
         MessageContent::MessageContact(m) => {
@@ -151,7 +152,7 @@ pub fn card(content: &MessageContent) -> Option<Card> {
             let name = name.trim();
             CardKind::Contact {
                 user: contact.user_id,
-                name: if name.is_empty() { "Контакт" } else { name }.into(),
+                name: if name.is_empty() { t("lng_in_dlg_contact") } else { name }.into(),
                 phone: phone(&contact.phone_number),
             }
         }
@@ -283,7 +284,7 @@ fn contact_row(
     let mut buttons = Vec::new();
     if user != 0 {
         let (write, show) = (context.view.clone(), context.view.clone());
-        buttons.push(button("contact-write", "Написать").when(free, |el| {
+        buttons.push(button("contact-write", t("lng_contact_send_message")).when(free, |el| {
             el.on_click(move |_, window, cx| {
                 let _ = write.update(cx, |this, cx| {
                     this.section_forward();
@@ -292,7 +293,7 @@ fn contact_row(
             })
         }));
         let add = context.strangers.contains(&user);
-        buttons.push(button("contact-show", if add { t("lng_contact_add") } else { "Профиль" }).when(free, |el| {
+        buttons.push(button("contact-show", if add { t("lng_contact_add") } else { t("lng_settings_color_tab_profile") }).when(free, |el| {
             el.on_click(move |_, window, cx| {
                 let _ = show.update(cx, |this, cx| match add {
                     true => this.ask_contact(user, window, cx),
@@ -302,15 +303,15 @@ fn contact_row(
         }));
     } else if !phone.is_empty() {
         let (view, number) = (context.view.clone(), phone.clone());
-        buttons.push(button("contact-copy", "Копировать номер").when(free, |el| {
+        buttons.push(button("contact-copy", t("lng_collectible_phone_copy")).when(free, |el| {
             el.on_click(move |_, _, cx| {
                 let _ = view.update(cx, |this, cx| this.copy_text(number.clone(), cx));
             })
         }));
     }
     let about = match (phone.as_str(), user) {
-        ("", _) => "Номер скрыт".to_string(),
-        (phone, 0) => format!("{phone}, нет в Telegram"),
+        ("", _) => t("lng_contact_mobile_hidden").to_string(),
+        (phone, 0) => say("own_not_on_telegram", &[("phone", &phone)]),
         (phone, _) => phone.to_string(),
     };
     let view = context.view.clone();
@@ -492,7 +493,7 @@ impl Rustgram {
                 }
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.notify_user(format!("Не удалось открыть чат: {}", error.message), cx);
+                    this.notify_user(say("own_could_not_open_the_chat", &[("message", &error.message)]), cx);
                 }
             });
         })
