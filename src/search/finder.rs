@@ -95,7 +95,7 @@ impl Found {
         Self {
             id: message.id,
             author: message.sender.clone(),
-            text: message.preview(),
+            text: message.covered(),
             custom: message.marks(),
             date: message.date,
         }

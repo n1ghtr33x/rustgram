@@ -111,7 +111,8 @@ pub fn cell(
     let key = (context.chat, message);
     // Photo::draw: the picture lies under its blurred copy and the particles
     // while they fade.
-    let veil = if media.veiled { context.selecting.borrow().veil(key) } else { 0. };
+    let secret = rich::secret(key, media.file);
+    let veil = if media.veiled { context.selecting.borrow().veil(secret) } else { 0. };
     let veiled = veil == 1.;
     let layer = |image: gpui::Img, fit, [tl, tr, br, bl]: [f32; 4]| {
         image
@@ -193,7 +194,7 @@ pub fn cell(
                     .cursor_pointer()
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
-                        selecting.borrow_mut().reveal(key);
+                        selecting.borrow_mut().reveal(secret);
                         let _ = view.update(cx, |_, cx| cx.notify());
                     }),
             )

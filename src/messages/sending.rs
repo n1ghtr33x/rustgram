@@ -125,7 +125,8 @@ impl Sending {
                 let (at, _) = self.press.get().filter(|(_, then)| lately(*then))?;
                 Some((Bounds::centered_at(at, size(px(CELL), px(CELL))), true))
             }
-            None if !message.text.is_empty() && emoji::isolated(&message.text).is_none() => {
+            // The words of the field would show what is hidden in them.
+            None if !message.text.is_empty() && !message.hides() && emoji::isolated(&message.text).is_none() => {
                 Some((self.field.get().filter(|(_, then)| lately(*then))?.0, false))
             }
             _ => None,
@@ -318,6 +319,7 @@ impl Fly {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::messages::rich::{Entity, Kind};
 
     #[test]
     fn a_text_rises_as_the_curve_of_telegram_does() {
@@ -337,6 +339,9 @@ mod tests {
         assert!(sending.from(&text, now).is_some());
         assert!(sending.from(&text, now + Duration::from_secs(2)).is_none());
         assert!(sending.from(&Message { out: false, ..text.clone() }, now).is_none());
-        assert!(sending.from(&Message { text: "😀".into(), ..text }, now).is_none());
+        assert!(sending.from(&Message { text: "😀".into(), ..text.clone() }, now).is_none());
+        // Its words would be read on their way.
+        let hidden = Entity { range: 0..text.text.len(), kind: Kind::Spoiler };
+        assert!(sending.from(&Message { entities: vec![hidden], ..text }, now).is_none());
     }
 }

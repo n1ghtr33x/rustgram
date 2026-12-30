@@ -45,7 +45,7 @@ impl Hit {
             chat,
             id: message.id,
             author: Some(author.to_string()).filter(|author| !author.is_empty()),
-            text: message.preview(),
+            text: message.covered(),
             custom: message.marks(),
             date: message.date,
         }

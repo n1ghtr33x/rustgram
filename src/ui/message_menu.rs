@@ -9,7 +9,7 @@ use crate::{
     telegram::model::{
         self, CardKind, ChatKind, MediaKind,
     },
-    messages::rich::Link,
+    messages::rich::{self, Link},
     kit::theme::c,
 };
 use gpui::{AnyElement, ClipboardItem, Context, div};
@@ -25,6 +25,10 @@ impl Rustgram {
             .filter(|_| !secret)
             .and_then(|range| crate::messages::quotes::Quoted::new(&menu.message, range));
         menu.link = self.selecting.borrow().link(key);
+        // Here it tells whether it is hidden still.
+        if let Some(media) = menu.message.media.as_mut().filter(|media| media.veiled) {
+            media.veiled = self.selecting.borrow().veil(rich::secret(key, media.file)) == 1.;
+        }
         menu.may_choose = self.may_select() && crate::messages::batch::may_choose(&menu.message);
         menu.up_to = menu.may_choose && self.may_choose_up_to(menu.message.id);
         menu.choosing = (!self.chosen.ids.is_empty()).then(|| self.chosen.ids.contains(&key.1));
@@ -99,6 +103,10 @@ pub fn message_menu(
     if menu.choosing == Some(true) {
         return popup(menu.at, crate::messages::batch::chosen_menu(!menu.kept, scale, cx), close);
     }
+    // Photo::textState, Gif::textState: under the mouse is the spoiler and not
+    // the photo or the film, so what is done with them is not in the menu.
+    let veiled = message.media.as_ref().is_some_and(|media| media.veiled);
+    let (file, picture) = (file.filter(|_| !veiled), picture.filter(|_| !veiled));
     // The sender chooses the name, so only films may be opened from here.
     let film = file.clone().filter(|path| crate::media::video::is_video(path));
     let mut items = Vec::new();
@@ -256,7 +264,7 @@ pub fn message_menu(
             ));
         }
     }
-    if let Some(gif) = message.media.clone().filter(|media| media.kind == MediaKind::Gif) {
+    if let Some(gif) = message.media.clone().filter(|media| media.kind == MediaKind::Gif && !veiled) {
         items.push(menu_item("save-gif", "menu_gif", "Сохранить GIF", scale).on_click(cx.listener(
             move |this, _, _, cx| {
                 this.menu = None;

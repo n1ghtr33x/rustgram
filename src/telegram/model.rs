@@ -36,6 +36,26 @@ pub fn marks(entities: &[Entity]) -> Vec<Mark> {
     entities.iter().filter_map(mark).collect()
 }
 
+/// What stands for each sign that is hidden, where a text is shown in short
+/// and nothing opens it
+pub const COVER: char = '\u{259A}';
+
+/// A text with its spoilers covered: TextWithPermanentSpoiler of
+/// notifications_manager.cpp. With it are the custom emoji still seen in it.
+pub fn covered(text: &str, entities: &[Entity]) -> (String, Vec<Mark>) {
+    let hidden = |at: usize| entities.iter().any(|e| e.kind == Kind::Spoiler && e.range.contains(&at));
+    let until = |end: usize| -> String {
+        let seen = text.char_indices().take_while(|(at, _)| *at < end);
+        seen.map(|(at, sign)| if hidden(at) { COVER } else { sign }).collect()
+    };
+    let moved = |(range, id): Mark| {
+        let start = until(range.start).len();
+        (start..start + range.len(), id)
+    };
+    let marks = marks(entities).into_iter().filter(|(range, _)| !hidden(range.start));
+    (until(text.len()), marks.map(moved).collect())
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MediaKind {
     Photo,
@@ -400,9 +420,26 @@ impl Message {
         text.replace('\n', " ")
     }
 
-    /// The custom emoji in the preview.
+    /// Whether its author has hidden a part of the text. Such a message
+    /// never is large emoji: String::toIsolatedEmoji of text.cpp.
+    pub fn hides(&self) -> bool {
+        self.entities.iter().any(|entity| entity.kind == Kind::Spoiler)
+    }
+
+    /// The preview for wherever nothing opens a spoiler: what is hidden stays so.
+    pub fn covered(&self) -> String {
+        let mut line = self.preview();
+        if self.hides() && self.poll.is_none() && self.tasks.is_none() {
+            // The text stands at the end, after what the message is.
+            line.truncate(line.len() - self.text.len());
+            line += &covered(&self.text, &self.entities).0.replace('\n', " ");
+        }
+        line
+    }
+
+    /// The custom emoji in what `covered` gives.
     pub fn marks(&self) -> Vec<Mark> {
-        let mut marks = marks(&self.entities);
+        let mut marks = covered(&self.text, &self.entities).1;
         if marks.is_empty() || self.poll.is_some() || self.tasks.is_some() {
             return Vec::new();
         }
@@ -434,7 +471,7 @@ impl Message {
             message_id: self.id,
             author_id: self.sender_id,
             author: self.sender.clone(),
-            text: self.preview(),
+            text: self.covered(),
             custom: self.marks(),
             quote: None,
             loaded: true,
@@ -1372,6 +1409,30 @@ mod tests {
         assert_eq!(&message.preview()[range.clone()], "две");
         message.text.clear();
         assert_eq!(message.preview(), "Фотография");
+    }
+
+    #[test]
+    fn hidden_parts_are_covered_and_emoji_keep_their_place() {
+        let text = "код ёж🔥\nи 🙂 тут 🙂";
+        let at = |part: &str| text.find(part).unwrap();
+        let seen = text.rfind("🙂").unwrap();
+        let entities = vec![
+            Entity { range: at("ёж")..at("\n"), kind: Kind::Spoiler },
+            Entity { range: at("🙂")..at("🙂") + 4, kind: Kind::Spoiler },
+            Entity { range: at("🙂")..at("🙂") + 4, kind: Kind::Custom(4) },
+            Entity { range: seen..seen + 4, kind: Kind::Custom(5) },
+        ];
+        let mut message = Message { text: text.into(), entities, ..Message::default() };
+        assert_eq!(message.covered(), "код ▚▚▚ и ▚ тут 🙂");
+        // A search still finds what is hidden.
+        assert!(message.preview().contains("ёж"));
+        for media in [None, Some(demo_media(MediaKind::Photo))] {
+            message.media = media;
+            let [(range, 5)] = &message.marks()[..] else { panic!("one emoji") };
+            assert_eq!(&message.covered()[range.clone()], "🙂");
+            assert_eq!(message.as_reply().text, message.covered());
+        }
+        assert!(message.covered().starts_with("Фотография, код ▚"));
     }
 
     #[test]

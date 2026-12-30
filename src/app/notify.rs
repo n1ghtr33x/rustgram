@@ -695,7 +695,7 @@ impl Rustgram {
                 author: Some(message.sender.clone())
                     .filter(|name| group && !name.is_empty() && message.service.is_none()),
                 text: if show {
-                    message.preview()
+                    message.covered()
                 } else {
                     "Новое сообщение".into()
                 },
@@ -745,7 +745,7 @@ impl Rustgram {
                     title: chat.title.clone(),
                     account: self.receiver(),
                     author: (chat.kind == ChatKind::Group).then(|| message.sender.clone()),
-                    text: message.preview(),
+                    text: message.covered(),
                     custom: message.marks(),
                     photo: chat.photo.clone(),
                 })

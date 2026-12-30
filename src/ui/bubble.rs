@@ -297,7 +297,7 @@ pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut
     let fold = part.map(|part| Fold { part, places: more.places.clone(), solid, folded });
     let width_of = |text: &str, weight| measure(text, 4000., weight, window).0;
     let wide = interact::keyboard_width(message, &width_of).min(room.clamp(182., BUBBLE_MAX));
-    let alone = emoji::isolated(&message.text);
+    let alone = lone_emoji(message);
     let chosen = context.chosen.as_ref().is_some_and(|ids| ids.contains(&message.id));
     // What has no bubble lies under msgSelectOverlay while it is chosen.
     let veiled = |body: Div, round: f32| body.when(chosen, |el| el.child(veil([round; 4])));
@@ -422,6 +422,11 @@ pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut
             .child(check)
             .into_any_element()
     }
+}
+
+/// The emoji of a message that is nothing else and is shown large.
+pub fn lone_emoji(message: &Message) -> Option<Vec<u16>> {
+    emoji::isolated(&message.text).filter(|_| !message.hides())
 }
 
 /// Whether a message is shown without a bubble.

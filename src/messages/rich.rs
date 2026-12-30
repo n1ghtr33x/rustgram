@@ -17,6 +17,7 @@ use gpui::{
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
+    hash::{DefaultHasher, Hash, Hasher},
     ops::Range,
     rc::Rc,
     sync::{
@@ -116,8 +117,8 @@ pub struct Selecting {
     moved: bool,
     /// What a double click took; dragging on never makes it smaller
     word: Range<usize>,
-    /// Messages whose spoilers have been opened, and when
-    revealed: HashMap<(i64, i64), Instant>,
+    /// The spoilers that have been opened, and when
+    revealed: HashMap<Secret, Instant>,
     /// Folded quotes that have been opened, by message and place
     opened: HashSet<((i64, i64), usize)>,
     /// The link under the last right click
@@ -125,6 +126,16 @@ pub struct Selecting {
 }
 
 pub type Selected = Rc<RefCell<Selecting>>;
+
+/// What a message hides: another text or another photo in it is another
+/// secret, so what comes with an edit is closed again.
+pub type Secret = ((i64, i64), u64);
+
+pub fn secret(key: (i64, i64), what: impl Hash) -> Secret {
+    let mut print = DefaultHasher::new();
+    what.hash(&mut print);
+    (key, print.finish())
+}
 
 impl Selecting {
     fn range(&self) -> Range<usize> {
@@ -168,14 +179,14 @@ impl Selecting {
         self.key
     }
 
-    pub fn reveal(&mut self, key: (i64, i64)) {
-        self.revealed.entry(key).or_insert_with(Instant::now);
+    pub fn reveal(&mut self, secret: Secret) {
+        self.revealed.entry(secret).or_insert_with(Instant::now);
     }
 
     /// How much of the particles over a spoiler is left: they fade in
     /// fadeWrapDuration, and what is under them comes up as they do.
-    pub fn veil(&self, key: (i64, i64)) -> f32 {
-        self.revealed.get(&key).map_or(1., |since| 1. - anim::progress(*since, 200))
+    pub fn veil(&self, secret: Secret) -> f32 {
+        self.revealed.get(&secret).map_or(1., |since| 1. - anim::progress(*since, 200))
     }
 
     pub fn is_open(&self, key: (i64, i64), quote: usize) -> bool {
@@ -576,7 +587,8 @@ pub fn draw(
 ) -> Div {
     let secrets: Vec<Range<usize>> =
         entities.iter().filter(|entity| entity.kind == Kind::Spoiler).map(|entity| entity.range.clone()).collect();
-    let veil = if secrets.is_empty() { 0. } else { selected.borrow().veil(key) };
+    let own = secret(key, (text, &secrets));
+    let veil = if secrets.is_empty() { 0. } else { selected.borrow().veil(own) };
     let hidden = veil == 1.;
     let mut laid = Vec::new();
     let mut parts: Vec<AnyElement> = Vec::new();
@@ -821,7 +833,7 @@ pub fn draw(
                             entities.iter().find(|e| e.kind == *kind && e.range.contains(&at))
                         };
                         if hidden && within(&Kind::Spoiler).is_some() {
-                            state.reveal(key);
+                            state.reveal(own);
                             window.refresh();
                             return;
                         }
@@ -944,6 +956,17 @@ mod tests {
         // The word stays whole.
         assert_eq!(extend(&(5..8), 6), (5, 8));
         assert_eq!(extend(&(5..8), 2), (8, 2));
+    }
+
+    #[test]
+    fn an_edit_closes_a_spoiler() {
+        let mut state = Selecting::default();
+        let hidden = |text: &'static str, range: Range<usize>| secret((1, 2), (text, [range]));
+        state.reveal(hidden("да нет", 3..6));
+        assert!(state.veil(hidden("да нет", 3..6)) <= 1. && state.revealed.contains_key(&hidden("да нет", 3..6)));
+        for other in [hidden("да или", 3..6), hidden("да нет", 0..6), secret((1, 3), ("да нет", [3..6])), secret((1, 2), 7)] {
+            assert_eq!(state.veil(other), 1.);
+        }
     }
 
     #[test]

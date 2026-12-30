@@ -478,7 +478,7 @@ fn loading(wide: f32, scale: f32) -> AnyElement {
 /// How much of a message lies under its bubble: the buttons, and one line of
 /// reactions to what has no bubble.
 pub fn below(message: &Message) -> f32 {
-    let alone = crate::ui::alone_or_round(message, &emoji::isolated(&message.text));
+    let alone = crate::ui::alone_or_round(message, &crate::ui::lone_emoji(message));
     let chips = if alone && !message.reactions.is_empty() { 26. } else { 0. };
     message.buttons.len() as f32 * (BUTTON + BUTTON_SKIP) + chips
 }

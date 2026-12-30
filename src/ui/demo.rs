@@ -273,6 +273,48 @@ impl Rustgram {
         way.last = way.messages.last().cloned();
         self.chats.push(way);
         Rc::make_mut(&mut self.progress).extend([(9202, (1 << 20, 4 << 20)), (9203, (3 << 20, 4 << 20))]);
+        self.add_demo_hidden();
+    }
+
+    /// Where a hidden text is told of in one line, and emoji that are hidden:
+    /// `--demo=9203` opens it.
+    fn add_demo_hidden(&mut self) {
+        use crate::messages::rich::{Entity, Kind};
+        const CHAT: i64 = 9203;
+        let mut chat = model::Chat::new(CHAT, ChatKind::Private, "Под спойлером");
+        (chat.loaded, chat.complete, chat.start) = (true, true, 0);
+        chat.status = "был(а) недавно".into();
+        chat.place(model::ALL, 1, false);
+        let said = |id: i64, text: &str, hidden: &[&str]| {
+            let part = |part: &&str| text.find(*part).map(|at| at..at + part.len());
+            let mut entities: Vec<Entity> =
+                hidden.iter().filter_map(part).map(|range| Entity { range, kind: Kind::Spoiler }).collect();
+            if let Some(at) = text.find("🚀") {
+                entities.push(Entity { range: at..at + "🚀".len(), kind: Kind::Custom(model::DEMO_EMOJI) });
+            }
+            Message { id, text: text.into(), entities, date: model::now() - 7200 + id * 60, ..Message::default() }
+        };
+        let mut first = said(1, "Код от двери 4815 🚀", &["4815"]);
+        (first.pinned, first.sender) = (true, chat.title.clone());
+        let photo = Media { veiled: true, ..model::demo_media(MediaKind::Photo) };
+        let second = Message { media: Some(photo), ..said(2, "На фото подарок Лене", &["подарок"]) };
+        let (mut whole, mut part, mut own) =
+            (said(3, "Запомню", &[]), said(4, "А это я уже знаю", &[]), said(6, "🙈🔥", &["🙈🔥"]));
+        whole.reply = Some(first.as_reply());
+        let (text, custom) = model::covered("двери 4815", &[Entity { range: 11..15, kind: Kind::Spoiler }]);
+        part.reply = Some(model::Reply { text, custom, quote: Some(7), ..first.as_reply() });
+        (whole.out, part.out, own.out) = (true, true, true);
+        let messages = [first, second, whole, part, said(5, "🙈🔥", &["🙈🔥"]), own, said(7, "🙈🔥", &[])];
+        chat.messages = messages
+            .into_iter()
+            .map(|message| Message {
+                sender_id: if message.out { self.me } else { CHAT },
+                sender: if message.out { "Вы".into() } else { chat.title.clone() },
+                ..message
+            })
+            .collect();
+        chat.last = chat.messages.last().cloned();
+        self.chats.push(chat);
     }
 
     /// What a message with a file looks like without an account
