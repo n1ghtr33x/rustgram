@@ -27,9 +27,20 @@ pub struct Wanted {
 pub async fn in_chat(wanted: Wanted, from: String, count: i32, client: i32) -> Result<types::FoundMessages, Error> {
     let Wanted { chat, secret, topic, query, sender, kind } = wanted;
     if secret && !query.is_empty() {
-        let FoundMessages::FoundMessages(found) =
-            functions::search_secret_messages(chat, query, from, count, kind, client).await?;
-        return Ok(found);
+        let mut from = from;
+        loop {
+            let (query, kind) = (query.clone(), kind.clone());
+            let FoundMessages::FoundMessages(mut found) =
+                functions::search_secret_messages(chat, query, from, count, kind, client).await?;
+            let Some(sender) = &sender else { return Ok(found) };
+            // It cannot be asked for those of one person, so the count is not known either.
+            found.messages.retain(|message| message.sender_id == *sender);
+            found.total_count = 0;
+            if !found.messages.is_empty() || found.next_offset.is_empty() {
+                return Ok(found);
+            }
+            from = found.next_offset;
+        }
     }
     let from = from.parse().unwrap_or(0);
     functions::search_chat_messages(chat, topic, query, sender, from, 0, count, kind, client).await.map(paged)

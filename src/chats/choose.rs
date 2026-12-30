@@ -25,6 +25,7 @@ use gpui::{
     div, point, prelude::*, px,
 };
 use std::{cell::RefCell, collections::BTreeSet, time::Instant};
+use tdlib_rs::{enums::OptionValue, functions};
 
 /// How many names a question tells before it only counts the rest
 const NAMES: usize = 20;
@@ -91,7 +92,7 @@ impl Choice {
         self.sweep.is_some()
     }
 
-    fn holds(&self, id: i64) -> bool {
+    pub fn holds(&self, id: i64) -> bool {
         match self.sweep.as_ref().filter(|sweep| sweep.ids.contains(&id)) {
             Some(sweep) => sweep.on,
             None => self.ids.contains(&id),
@@ -330,6 +331,9 @@ impl Rustgram {
         let found = acts(&self.choice_chats(), self.me, self.folder);
         let Some((_, ids)) = found.into_iter().find(|(other, _)| *other == act) else { return };
         self.choice_clear(cx);
+        if act == Act::Pin(true) {
+            return self.pin_several(ids, cx);
+        }
         for id in ids {
             match act {
                 Act::Read(true) => self.read_chat(id, cx),
@@ -340,6 +344,36 @@ impl Rustgram {
             }
         }
         cx.notify();
+    }
+
+    /// Selection::pin: over the limit none of them is pinned.
+    fn pin_several(&mut self, ids: Vec<i64>, cx: &mut Context<Self>) {
+        let folder = self.folder;
+        let name = match folder {
+            ALL => "pinned_chat_count_max",
+            ARCHIVE => "pinned_archived_chat_count_max",
+            _ => "chat_folder_chosen_chat_count_max",
+        };
+        let client = self.client();
+        cx.spawn(async move |this, cx| {
+            let most = match client {
+                Some(client) => functions::get_option(name.into(), client).await.ok(),
+                None => None,
+            };
+            let _ = this.update(cx, |this, cx| {
+                if this.folder != folder {
+                    return;
+                }
+                match most {
+                    Some(OptionValue::Integer(most)) if this.pinned_here().len() + ids.len() > most.value as usize => {
+                        this.notify_user(tn("lng_filter_pin_limit1", most.value, &[]).replace("**", ""), cx);
+                    }
+                    _ => ids.iter().for_each(|id| this.pin_chat(*id, true, cx)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Selection::confirm: one chat is asked about as from its own menu,

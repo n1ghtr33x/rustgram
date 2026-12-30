@@ -297,7 +297,17 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
             notify_icon(NIM_MODIFY, window);
             count_on_button();
         }
-        _ if message == RESTARTED.load(Ordering::Relaxed) => add(window),
+        _ if message == RESTARTED.load(Ordering::Relaxed) => {
+            add(window);
+            // The new taskbar makes its buttons after this message.
+            // SAFETY: the window belongs to this thread.
+            unsafe { SetTimer(Some(window), 1, 3000, None) };
+        }
+        WM_TIMER => {
+            // SAFETY: the same window.
+            let _ = unsafe { KillTimer(Some(window), 1) };
+            count_on_button();
+        }
         // SAFETY: the same arguments.
         _ => return unsafe { DefWindowProcW(window, message, w, l) },
     }

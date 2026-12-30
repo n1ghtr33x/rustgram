@@ -15,6 +15,13 @@ use crate::{
 use gpui::{AnyElement, ClipboardItem, Context, div};
 use std::path::PathBuf;
 
+impl Menu {
+    /// What has the reactions and is pinned: groupLeaderOrSelf
+    pub fn speaker(&self) -> &Message {
+        self.whole.as_ref().unwrap_or(&self.message)
+    }
+}
+
 impl Rustgram {
     pub fn show_menu(&mut self, mut menu: Menu, cx: &mut Context<Self>) {
         let key = (self.selected.unwrap_or(0), menu.message.id);
@@ -218,7 +225,8 @@ pub fn message_menu(
     }
     items.extend(crate::messages::about::entries(menu, scale, cx));
     if menu.may_pin {
-        let (id, pinned) = (message.id, message.pinned);
+        let pin = if message.pinned { message } else { menu.speaker() };
+        let (id, pinned) = (pin.id, pin.pinned);
         let (name, label) =
             if pinned { ("menu_unpin", "Открепить") } else { ("menu_pin", "Закрепить") };
         items.push(menu_item("pin", name, label, scale).on_click(cx.listener(
@@ -234,12 +242,12 @@ pub fn message_menu(
         )));
     }
     if menu.may_forward {
-        let (message, may_hide) = (message.clone(), menu.may_copy);
+        let (message, may_hide, part) = (message.clone(), menu.may_copy, menu.whole.is_some());
         items.push(menu_item("forward", "menu_forward", "Переслать", scale).on_click(cx.listener(
             move |this, _, window, cx| {
                 let Some(from) = this.selected else { return };
                 let whole = this.chat(from).map(|chat| crate::media::album::members(&chat.messages, message.id));
-                let messages = whole.filter(|m| !m.is_empty()).unwrap_or(vec![message.clone()]);
+                let messages = whole.filter(|m| !m.is_empty() && !part).unwrap_or(vec![message.clone()]);
                 let parcel = Parcel { from, messages, nameless: false, may_hide };
                 this.ask_forward(parcel, window, cx);
             },
@@ -297,6 +305,7 @@ pub fn message_menu(
     }
     if menu.for_self || menu.for_all {
         let (id, for_self, for_all) = (message.id, menu.for_self, menu.for_all);
+        let part = menu.whole.is_some();
         items.push(
             menu_item("delete", "menu_delete", "Удалить", scale)
                 .text_color(c("attentionButtonFg"))
@@ -305,7 +314,7 @@ pub fn message_menu(
                     let choice = for_self && for_all;
                     let whole = this.chat(chat).map(|chat| crate::media::album::members(&chat.messages, id));
                     let whole = whole.unwrap_or_default().iter().map(|m| m.id).collect::<Vec<_>>();
-                    let messages = if whole.is_empty() { vec![id] } else { whole };
+                    let messages = if whole.is_empty() || part { vec![id] } else { whole };
                     let dialog = Dialog::Delete { chat, messages, revoke: !for_self, choice };
                     this.ask(dialog, window, cx);
                 })),

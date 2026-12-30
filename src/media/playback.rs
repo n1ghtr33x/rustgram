@@ -61,6 +61,7 @@ impl Rustgram {
             && let Some(player) = self.playing.borrow().as_ref().filter(|p| p.plays(chat, message))
         {
             player.toggle();
+            self.held_by_call = None;
             return;
         }
         if let Some(path) = self.files.get(&file).cloned() {

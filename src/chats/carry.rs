@@ -113,6 +113,10 @@ impl Rustgram {
         }
         let Some((id, from)) = self.chat_list.carry.press else { return };
         let choosing = self.choosing();
+        // While chats are chosen, only those of them go along.
+        if choosing && !self.chat_list.choice.holds(id) {
+            return;
+        }
         let pinned = self.chat(id).and_then(|chat| chat.lists.get(&self.folder)).is_some_and(|(_, pinned)| *pinned);
         let busy = self.chat_list.moving.dragging() || self.chat_list.choice.sweeps();
         if busy || !leaves(at - from, pinned, choosing) {

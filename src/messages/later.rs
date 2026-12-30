@@ -348,13 +348,14 @@ impl Rustgram {
         };
         self.close_dialog(window, cx);
         if matches!(self.dialog, Some(Dialog::Forward { .. })) {
-            self.passing_submit(How { at: Some(at), ..How::default() }, window, cx);
-            return self.notify_user(format!("Отправится {}", model::exact(at)), cx);
+            // Whatever keeps it back is told in place of this.
+            self.notify_user(format!("Отправится {}", model::exact(at)), cx);
+            return self.passing_submit(How { at: Some(at), ..How::default() }, window, cx);
         }
         let Some(message) = when.message else {
             if self.selected == Some(when.chat) {
-                self.send_as(How { at: Some(at), ..How::default() }, window, cx);
                 self.notify_user(format!("Отправится {}", model::exact(at)), cx);
+                self.send_as(How { at: Some(at), ..How::default() }, window, cx);
             }
             return;
         };

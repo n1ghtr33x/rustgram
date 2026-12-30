@@ -1951,8 +1951,8 @@ mod tests {
         let found = shots(3, &chats[0].messages);
         assert_eq!(found.len(), 2);
         assert!(found[1].media.clip.is_some());
-        // Only the album: everything else there plays in the chat.
-        assert_eq!(shots(13, &chats[2].messages).len(), 5);
+        // Only the albums: everything else there plays in the chat.
+        assert_eq!(shots(13, &chats[2].messages).len(), 7);
         let gifs = kinds(13, &chats[2].messages, true);
         assert_eq!(gifs.len(), 1);
         assert_eq!(gifs[0].media.kind, MediaKind::Gif);

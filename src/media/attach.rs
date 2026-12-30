@@ -366,10 +366,15 @@ impl Rustgram {
         let swap = self.editing.as_ref().is_some_and(crate::telegram::model::Message::may_swap);
         if swap {
             // The new file takes the place of the old one, and the words stay.
+            // So does the spoiler, until it is changed in the box.
+            if self.photos.is_empty() {
+                let text = self.composer.read(cx).written();
+                self.caption.update(cx, |input, cx| input.put(&text, cx));
+                let old = self.selected.zip(self.editing.as_ref()).and_then(|(chat, message)| self.message(chat, message.id));
+                self.veil = old.and_then(|message| message.media.as_ref()).is_some_and(|media| media.veiled);
+            }
             self.photos.clear();
             sources.truncate(1);
-            let text = self.composer.read(cx).written();
-            self.caption.update(cx, |input, cx| input.put(&text, cx));
         }
         // The box belongs to the chat it was opened in.
         let chat = self.selected;

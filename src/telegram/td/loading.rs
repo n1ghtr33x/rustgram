@@ -256,7 +256,18 @@ impl Rustgram {
     }
 
     /// Opens the context menu of a message once it is known what may be done with it.
-    pub fn open_menu(&mut self, at: gpui::Point<gpui::Pixels>, message: Message, cx: &mut Context<Self>) {
+    /// `part` is the picture of an album under the mouse, for which `message` speaks.
+    pub fn open_menu(
+        &mut self,
+        at: gpui::Point<gpui::Pixels>,
+        message: Message,
+        part: Option<Message>,
+        cx: &mut Context<Self>,
+    ) {
+        let (message, whole) = match part {
+            Some(part) => (part, Some(message)),
+            None => (message, None),
+        };
         let Some(chat) = self.selected else { return };
         let Some(client) = self.td.as_ref().map(|td| td.client) else {
             let fixed = message.media.as_ref().is_some_and(|media| {
@@ -298,6 +309,7 @@ impl Rustgram {
                 seen,
                 offered,
                 message,
+                whole,
                 picked: None,
                 quoted: None,
                 link: None,
@@ -306,6 +318,8 @@ impl Rustgram {
             return;
         };
         let id = message.id;
+        // An album has its reactions together.
+        let speaker = whole.as_ref().map_or(id, |whole| whole.id);
         cx.spawn(async move |this, cx| {
             let rights = functions::get_message_properties(chat, id, client).await;
             let full = functions::get_message(chat, id, client).await;
@@ -315,16 +329,17 @@ impl Rustgram {
                 }
                 Err(_) => None,
             };
-            let kinds = crate::messages::reactions::allowed(chat, id, client).await;
+            let kinds = crate::messages::reactions::allowed(chat, speaker, client).await;
             let _ = this.update(cx, |this, cx| {
                 // The menu and its strip belong to the account in front.
                 if !this.shown || this.selected != Some(chat) {
                     return;
                 }
-                let offered = this.reactions_known(id, kinds, cx);
+                let offered = this.reactions_known(speaker, kinds, cx);
                 let mut menu = Menu {
                     at,
                     message,
+                    whole,
                     edit: None,
                     for_self: false,
                     for_all: false,

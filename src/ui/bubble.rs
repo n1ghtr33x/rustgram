@@ -213,8 +213,8 @@ pub fn quote(reply: &Reply, owner: i64, color: Hsla, bg: Hsla, context: &RowCont
                 .child(emoji::text(&reply.author)),
         )
         .child(div().truncate().child(emoji::text_with(&reply.text, own)))
-        .on_click(move |_, _, cx| {
-            let _ = view.update(cx, |this, cx| this.jump_to_answered(owner, original, quoted.clone(), cx));
+        .on_click(move |_, window, cx| {
+            let _ = view.update(cx, |this, cx| this.jump_to_answered(owner, original, quoted.clone(), window, cx));
         })
 }
 
@@ -255,7 +255,7 @@ pub fn service_row(message: &Message, context: &RowContext, window: &mut Window)
         .pb(px(4.))
         .children(flash)
         .on_mouse_down(MouseButton::Right, move |event, _, cx: &mut App| {
-            let _ = menu.update(cx, |this, cx| this.open_menu(event.position, clicked.clone(), cx));
+            let _ = menu.update(cx, |this, cx| this.open_menu(event.position, clicked.clone(), None, cx));
         })
         .child(div().flex().flex_col().items_center().gap(px(6.)).children(
             message.media.as_ref().map(|media| {
@@ -268,9 +268,9 @@ pub fn service_row(message: &Message, context: &RowContext, window: &mut Window)
                 .text_center()
                 .child(emoji::text(&message.text))
                 .when(target != 0 && context.chosen.is_none(), |el| {
-                    el.cursor_pointer().on_click(move |_, _, cx| {
+                    el.cursor_pointer().on_click(move |_, window, cx| {
                         let _ = view.update(cx, |this, cx| {
-                            this.jump_to_answered(from, target, None, cx)
+                            this.jump_to_answered(from, target, None, window, cx)
                         });
                     })
                 }),
@@ -402,7 +402,7 @@ pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut
             let (view, message) = (view.clone(), message.clone());
             move |event, _, cx: &mut App| {
                 let _ = view.update(cx, |this, cx| {
-                    this.open_menu(event.position, message.clone(), cx);
+                    this.open_menu(event.position, message.clone(), None, cx);
                 });
             }
         })
@@ -522,7 +522,7 @@ pub fn bubble(
     let picture = |id, media: &Media, context: &RowContext, size: (f32, f32), radii| {
         let shown = match album {
             [] => picture(id, media, context, size, radii),
-            album => crate::media::album::mosaic(album, size.0, radii, context),
+            album => crate::media::album::mosaic(message, album, size.0, radii, context),
         };
         shown.when(chosen, |el| el.child(veil(radii)))
     };

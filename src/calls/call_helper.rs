@@ -399,6 +399,8 @@ async fn talk() -> Result<()> {
     let mut beside = Queue::default();
     // Only the level of the microphone is wanted, and nobody hears it.
     let mut trying = false;
+    // Where the films that are watched come from, by their names
+    let mut groups: HashMap<String, Value> = HashMap::new();
     // kBlobUpdateInterval
     let mut check = tokio::time::interval(Duration::from_millis(100));
     let began = Instant::now();
@@ -569,17 +571,17 @@ async fn talk() -> Result<()> {
                 eprintln!("call: voices: {error:?}");
             }
         } else if let Some(wanted) = message["watch"].as_array() {
-            // Those that are watched already go on.
-            let known: Vec<(u32, String)> = {
+            // Those that are watched already go on, unless they come from elsewhere now.
+            let (known, gone): (Vec<_>, Vec<_>) = {
                 let films = films.lock().unwrap_or_else(PoisonError::into_inner);
                 let watched = films.iter().filter(|(_, name)| !name.is_empty());
-                watched.map(|(number, name)| (*number, name.clone())).collect()
+                watched.map(|(number, name)| (*number, name.clone())).partition(|(_, name)| {
+                    wanted.iter().any(|film| film["endpoint"] == **name && groups.get(name) == Some(&film["groups"]))
+                })
             };
-            for (number, old) in &known {
-                if wanted.iter().all(|film| film["endpoint"] != **old) {
-                    films.lock().unwrap_or_else(PoisonError::into_inner).insert(*number, String::new());
-                    let _ = calls.remove_incoming_video(CALL, old).await;
-                }
+            for (number, old) in &gone {
+                films.lock().unwrap_or_else(PoisonError::into_inner).insert(*number, String::new());
+                let _ = calls.remove_incoming_video(CALL, old).await;
             }
             for film in wanted {
                 let Some(name) = film["endpoint"].as_str() else { continue };
@@ -590,6 +592,7 @@ async fn talk() -> Result<()> {
                 match calls.add_incoming_video(CALL, film["user"].as_i64().unwrap_or(0), name, &sources).await {
                     Ok(number) => {
                         films.lock().unwrap_or_else(PoisonError::into_inner).insert(number, name.into());
+                        groups.insert(name.to_string(), film["groups"].clone());
                     }
                     Err(error) => eprintln!("call: watch: {error:?}"),
                 }

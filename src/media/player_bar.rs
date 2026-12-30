@@ -790,6 +790,8 @@ impl Rustgram {
             if let Some(player) = this.playing.borrow().as_ref() {
                 player.toggle();
             }
+            // resumeOnCallEnd
+            this.held_by_call = None;
             cx.notify();
         }));
         // FormatSongNameFor and FormatVoiceName: the performer, or who sent it, is bold

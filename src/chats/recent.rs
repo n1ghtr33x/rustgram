@@ -354,7 +354,9 @@ impl Rustgram {
         if slow && !free && too_many(words, passed) {
             return Some(t("lng_slowmode_no_many").into());
         }
-        self.slow_left(chat).map(|left| format!("Медленный режим: следующее сообщение через {left}"))
+        // ignoreSlowmodeCountdown
+        let left = self.slow_left(chat).filter(|_| self.how.at.is_none());
+        left.map(|left| format!("Медленный режим: следующее сообщение через {left}"))
     }
 
     // The group where a channel is discussed

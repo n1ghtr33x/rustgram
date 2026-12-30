@@ -2,7 +2,7 @@
 //! that belongs to it, and stays connected while another one is shown.
 
 use crate::{
-    kit::icons::icon,
+    kit::{boxes::Dialog, icons::icon},
     app::login::Login,
     app::notify::Toasts,
     telegram::td,
@@ -519,6 +519,10 @@ impl Rustgram {
         self.filter_menu = None;
         self.sections.leave(window);
         self.forget_media_box();
+        // It listens to the microphone.
+        if matches!(self.dialog, Some(Dialog::Devices)) {
+            self.drop_boxes();
+        }
         // Nothing of it fades when it comes back, least of all as it looks in another account.
         self.ghosts = Default::default();
         crate::kit::anim::looks_forget(window);

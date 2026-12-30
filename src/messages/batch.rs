@@ -780,7 +780,7 @@ pub fn cover(message: &Message, row: &RowContext) -> Option<Stateful<gpui::Div>>
             .block_mouse_except_scroll()
             .cursor_pointer()
             .on_mouse_down(MouseButton::Right, move |event, _, cx| {
-                let _ = menu.update(cx, |this, cx| this.open_menu(event.position, message.clone(), cx));
+                let _ = menu.update(cx, |this, cx| this.open_menu(event.position, message.clone(), None, cx));
             })
             .on_click(move |event: &ClickEvent, _, cx| {
                 cx.stop_propagation();

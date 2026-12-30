@@ -1154,6 +1154,13 @@ pub fn demo() -> Vec<Chat> {
         part.media = Some(Media { width: size.0, height: size.1, ..demo_media(kind) });
         media.messages.push(part);
     }
+    // Two captions are seen only in the menus of their pictures.
+    for (text, veiled) in [("Утро на озере", false), ("Вечер там же", true)] {
+        let mut part = msg(true, 1, "Вы", text, 280);
+        part.album = 901;
+        part.media = Some(Media { veiled, ..demo_media(MediaKind::Photo) });
+        media.messages.push(part);
+    }
 
     {
         use crate::messages::places::Live;

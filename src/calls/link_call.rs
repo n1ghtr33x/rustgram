@@ -202,9 +202,11 @@ impl Rustgram {
     }
 
     fn know_members(&mut self, of: i32, ids: Vec<i64>, cx: &mut Context<Self>) {
-        if let Some(Dialog::LinkCall(Step::Invite { room, members, .. })) = &mut self.dialog
+        if let Some(Dialog::LinkCall(Step::Invite { room, members, to, .. })) = &mut self.dialog
             && *room == of
         {
+            // Who is not in the list any more could not be taken back.
+            to.retain(|id| ids.contains(id));
             *members = ids;
             cx.notify();
         }

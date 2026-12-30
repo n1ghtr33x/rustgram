@@ -211,7 +211,7 @@ impl Rustgram {
     /// Finds out what is pinned in the open chat.
     /// A message has other contents now. If it is pinned, its old picture goes at once.
     pub fn pins_changed(&mut self, message: i64, cx: &mut Context<Self>) {
-        if self.pins.items.iter().any(|(id, _)| *id == message) {
+        if self.pinned(message) {
             self.pins.media.remove(&message);
             self.load_pins(cx);
         }
@@ -402,6 +402,10 @@ impl Rustgram {
     }
 
     /// How many pinned messages the open chat is known to have.
+    pub fn pinned(&self, message: i64) -> bool {
+        self.pins.items.iter().any(|(id, _)| *id == message)
+    }
+
     pub fn pin_count(&self, chat: i64) -> usize {
         if self.pins.chat == chat { self.pins.items.len() } else { 0 }
     }

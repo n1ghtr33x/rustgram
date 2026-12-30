@@ -407,6 +407,8 @@ impl Rustgram {
         drag.mouse = y.as_f32();
         let (from, moves) = (drag.held, drag.start.is_some());
         if moves || (self.rows_at(y.as_f32()) - from).abs() >= START {
+            // startReorderPinned: cancelChatPreview
+            self.chat_list.hold = None;
             cx.notify();
         }
     }

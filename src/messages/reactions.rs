@@ -643,7 +643,7 @@ fn strip_place(menu: Bounds<Pixels>, count: usize, window: Size<Pixels>) -> (usi
 impl Rustgram {
     /// The menu of a message opens: which reactions are over it.
     pub fn reactions_for_menu(&mut self, menu: &Menu, cx: &mut Context<Self>) {
-        let message = menu.message.id;
+        let message = menu.speaker().id;
         if menu.offered.is_empty() {
             return lay_strip(message, Vec::new());
         }

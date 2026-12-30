@@ -78,6 +78,8 @@ impl Shell {
         view.update(cx, |this, cx| {
             this.close_viewer(window, cx);
             this.close_story(window, cx);
+            // hideSettingsAndLayer
+            (this.settings, this.drawer) = (None, false);
             this.open_telegram_link(link, window, cx);
         });
     }

@@ -970,12 +970,12 @@ impl Rustgram {
         asked.any(|command| (again && !command.repeats()) || self.run_one(command, window, cx))
     }
 
-    /// Something lies over the chats and takes their commands: isLayerShown.
     /// Whether the panel of a call lies over the window.
     pub fn call_covers(&self) -> bool {
         self.call.as_ref().is_some_and(|call| !call.small) || self.group.as_ref().is_some_and(|group| !group.small)
     }
 
+    /// Something lies over the chats and takes their commands: isLayerShown.
     pub fn keys_covered(&self, cx: &App) -> bool {
         self.dialog.is_some()
             || self.call_covers()
@@ -1189,6 +1189,7 @@ impl Rustgram {
                 if let Some(player) = playing.borrow().as_ref() {
                     player.toggle();
                 }
+                self.held_by_call = None;
             }
         }
         cx.notify();

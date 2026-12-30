@@ -63,8 +63,10 @@ impl Rustgram {
         };
         (self.menu, self.chat_menu) = (None, None);
         self.chat_list.hold = None;
-        // The button that is still down was not pressed to open the chat.
+        // The button that is still down was not pressed to open the chat, nor to
+        // carry it.
         self.pins_forget();
+        self.carry_forget();
         self.chat_list.spent = true;
         self.chat_list.archive_menu = Some((ListMenu::Preview, at));
         self.chat_list.preview = Some(preview);

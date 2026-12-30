@@ -77,7 +77,7 @@ fn label(reacted: i32, readers: i32, one: Option<&str>) -> String {
 
 /// The row at the end of the menu, in place of the one for the readers.
 pub fn entry(menu: &Menu, scale: f32, cx: &mut Context<Rustgram>) -> Option<Stateful<Div>> {
-    let reactions = &menu.message.reactions;
+    let reactions = &menu.speaker().reactions;
     let total: i32 = reactions.iter().map(|one| one.count).sum();
     if total == 0 {
         return None;
@@ -137,12 +137,13 @@ impl Rustgram {
         self.effects.reacted = None;
         // Only the menu in a group has a row for them.
         let group = |id: &i64| self.chat(*id).is_some_and(|chat| chat.kind == ChatKind::Group);
-        let some = !menu.message.reactions.is_empty();
+        let of = menu.speaker();
+        let some = !of.reactions.is_empty();
         let Some(chat) = self.selected.filter(group).filter(|_| some) else { return };
         self.effects.reacted = Some(Reacted {
             chat,
-            message: menu.message.id,
-            tabs: tabs(&menu.message.reactions, 0),
+            message: of.id,
+            tabs: tabs(&of.reactions, 0),
             tab: Tab::All,
             people: None,
             readers: Vec::new(),

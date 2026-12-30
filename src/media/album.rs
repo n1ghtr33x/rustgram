@@ -4,7 +4,7 @@ use crate::{
     telegram::model::{MediaKind, Message},
     ui::{RowContext, cell},
 };
-use gpui::{Div, div, prelude::*, px};
+use gpui::{Div, MouseButton, div, prelude::*, px};
 
 /// historyGroupSkip
 const GAP: f32 = 4.;
@@ -176,8 +176,9 @@ pub fn height(album: &[Message], width: f32) -> f32 {
     bottom(&places(album, width))
 }
 
-/// `radii` begins at the left top corner and goes clockwise.
-pub fn mosaic(album: &[Message], width: f32, radii: [f32; 4], context: &RowContext) -> Div {
+/// `radii` begins at the left top corner and goes clockwise. `whole` speaks for
+/// the album.
+pub fn mosaic(whole: &Message, album: &[Message], width: f32, radii: [f32; 4], context: &RowContext) -> Div {
     let places = places(album, width);
     let height = bottom(&places);
     let pictures = album.iter().zip(&places).filter_map(|(message, &[x, y, w, h])| {
@@ -188,6 +189,12 @@ pub fn mosaic(album: &[Message], width: f32, radii: [f32; 4], context: &RowConte
         let round = std::array::from_fn(|i| if corners[i] { radii[i] } else { 0. });
         // Films in the small places stand (fullFeaturedGrouped).
         let picture = cell(message.id, message.media.as_ref()?, context, (w, h), round, true, left && right);
+        let (view, whole, part) = (context.view.clone(), whole.clone(), message.clone());
+        // PointState::GroupPart: the menu is about this picture.
+        let picture = picture.on_mouse_down(MouseButton::Right, move |event, _, cx| {
+            cx.stop_propagation();
+            let _ = view.update(cx, |this, cx| this.open_menu(event.position, whole.clone(), Some(part.clone()), cx));
+        });
         Some(picture.absolute().left(px(x)).top(px(y)))
     });
     div().relative().flex_none().w(px(width)).h(px(height)).children(pictures)

@@ -9,7 +9,7 @@ use crate::{
     kit::theme::c,
     ui::{Row, Rustgram, Thread},
 };
-use gpui::{AnyElement, Bounds, Context, ListOffset, Pixels, div, prelude::*, px};
+use gpui::{AnyElement, Bounds, Context, ListOffset, Pixels, Window, div, prelude::*, px};
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, HashMap},
@@ -634,7 +634,12 @@ impl Rustgram {
     /// Goes to the message that the message `from` answers and marks what
     /// the answer quotes of it. The button that leads down comes back to
     /// `from`: CornerButtons::pushReplyReturn.
-    pub fn jump_to_answered(&mut self, from: i64, id: i64, quote: Option<Quote>, cx: &mut Context<Self>) {
+    pub fn jump_to_answered(&mut self, from: i64, id: i64, quote: Option<Quote>, window: &mut Window, cx: &mut Context<Self>) {
+        // The section of the pinned messages has nothing else.
+        let away = self.pins_open() && !self.pinned(id);
+        if let Some(chat) = self.selected.filter(|_| away) {
+            self.open_whole(chat, window, cx);
+        }
         let shown = &mut self.bar.shown;
         shown.quote = quote.map(|quote| (id, quote));
         if shown.returns.last() != Some(&from) {

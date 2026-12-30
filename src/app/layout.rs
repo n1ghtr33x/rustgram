@@ -602,9 +602,8 @@ impl Rustgram {
 
     /// The collapsed list has no field, so it must not stay filtered.
     fn hide_search(&mut self, cx: &mut Context<Self>) {
-        if self.layout.collapsed {
-            self.clear_search(cx);
-        }
+        // Each step takes one thing back, as Esc does.
+        while self.layout.collapsed && self.clear_search(cx) {}
     }
 
     pub fn move_edge(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {

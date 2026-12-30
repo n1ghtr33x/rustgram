@@ -1061,7 +1061,8 @@ impl Rustgram {
             cx.notify();
             return;
         }
-        (group.muted, group.talking) = (!group.muted, false);
+        // While the space bar is held, the click ends that.
+        (group.muted, group.talking) = (!group.silent(), false);
         let muted = group.muted;
         group.tell(json!({ "mute": muted }));
         cx.notify();

@@ -186,6 +186,9 @@ pub struct Glide {
 pub struct Menu {
     pub at: Point<Pixels>,
     pub message: Message,
+    /// What speaks for the album, if the message is the one picture of it
+    /// under the mouse
+    pub whole: Option<Message>,
     /// The text or caption, if it may be edited
     pub edit: Option<Written>,
     /// Whom the message may be deleted for
