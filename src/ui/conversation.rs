@@ -272,7 +272,7 @@ impl Rustgram {
         };
         let single = is_single(window);
         let editing = self.editing.is_some();
-        let has_text = editing || written;
+        let has_text = editing || written || self.passing_waits();
         let button = |name, w: f32| {
             div()
                 .relative()
@@ -553,7 +553,9 @@ impl Rustgram {
                         crate::messages::thumb::square(media, hidden, &self.files, 32.)
                     });
                     reply_bar(message, self.own_emoji(Some(message)), picture, editing, scale, cx)
-                }),
+                        .into_any_element()
+                })
+                .or_else(|| self.passing_bar(scale, cx)),
         ))
         .child(anim::fold(
             ("link-bar", self.glide.number),
@@ -634,7 +636,12 @@ impl Rustgram {
                                     }
                                 }))
                                 .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                                    if event.keystroke.key == "tab" && this.take_hint(true, cx) {
+                                    let done = match event.keystroke.key.as_str() {
+                                        "tab" => this.take_hint(true, cx),
+                                        "escape" => this.passing_escape(cx),
+                                        _ => false,
+                                    };
+                                    if done {
                                         cx.stop_propagation();
                                     }
                                 }))
@@ -743,6 +750,7 @@ impl Rustgram {
         .children(self.reply_keyboard(width, window, cx).filter(|_| foot.is_none()).map(|keys| {
             anim::show(("keys-in", id as u64), anim::USUAL, keys, |el, t| el.max_h(px(224. * t)))
         }))
+        .children(self.passing_menu(scale, cx))
         .child(self.dropping_layer(scale, window, cx))
     }
 }

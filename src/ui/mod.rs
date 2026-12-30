@@ -315,6 +315,8 @@ pub struct Rustgram {
     /// Suggestions for what is being written
     pub hints: crate::messages::hints::Hints,
     pub pins: crate::messages::pinned::Pins,
+    /// Messages that wait to be passed on
+    pub passing: crate::messages::passing::Passing,
     pub typing: crate::messages::typing::Typing,
     /// Search in all chats
     pub global: Global,
@@ -593,6 +595,7 @@ impl Rustgram {
             unseen: None,
             bar: Default::default(),
             hints: Default::default(),
+            passing: Default::default(),
             pins: Default::default(),
             typing: Default::default(),
             global: Global::default(),

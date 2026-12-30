@@ -20,6 +20,7 @@ pub mod hush;
 pub mod interact;
 pub mod later;
 pub mod link_bar;
+pub mod passing;
 pub mod pinned;
 pub mod places;
 pub mod polls;

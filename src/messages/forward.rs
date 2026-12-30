@@ -4,13 +4,15 @@ use crate::{
     kit::boxes::Dialog,
     kit::emoji,
     kit::input::{InputEvent, TextInput},
+    messages::passing::{Request, Waiting, request},
     telegram::model::{self, ALL, ChatKind, Message, Origin},
+    telegram::written::markdown,
     kit::theme::c,
     ui::{Rustgram, avatar},
 };
-use gpui::{Context, Div, FontWeight, Window, div, prelude::*, px};
+use gpui::{Context, Div, FontWeight, MouseButton, Window, div, prelude::*, px};
 use tdlib_rs::{
-    enums::{MessageOrigin, Messages},
+    enums::{InputMessageContent, InputMessageReplyTo, MessageOrigin, Messages},
     functions, types,
 };
 
@@ -52,6 +54,10 @@ impl Rustgram {
     }
 
     pub fn ask_forward(&mut self, parcel: Parcel, window: &mut Window, cx: &mut Context<Self>) {
+        // The menus do not offer it; this is for the ways around them.
+        if parcel.messages.iter().any(|message| message.kept) {
+            return self.tell_kept(cx);
+        }
         let find =
             cx.new(|cx| TextInput::new("Поиск", cx));
         cx.subscribe(&find, |_, _, event, cx| {
@@ -60,11 +66,12 @@ impl Rustgram {
             }
         })
         .detach();
+        self.passing_begin(window, cx);
         self.ask(Dialog::Forward { parcel, find, to: Vec::new() }, window, cx);
     }
 
-    /// The chats that can be written to, the user's own notes first.
-    fn targets(&self, query: &str) -> Vec<i64> {
+    /// The chats of a folder that can be written to, the user's own notes first.
+    fn targets(&self, query: &str, folder: i32) -> Vec<i64> {
         let query = query.trim().to_lowercase();
         let mut chats: Vec<(i64, i64)> = self
             .chats
@@ -73,13 +80,16 @@ impl Rustgram {
             .filter(|chat| chat.id != self.me)
             .filter(|chat| chat.joined || chat.kind == ChatKind::Private)
             .filter(|chat| chat.secret.is_none())
+            .filter(|chat| folder == ALL || chat.lists.contains_key(&folder))
             .filter_map(|chat| {
                 let place = chat.lists.get(&ALL).or(chat.lists.get(&model::ARCHIVE))?;
                 Some((place.0, chat.id))
             })
             .collect();
         chats.sort_by_key(|place| std::cmp::Reverse(*place));
-        let own = Some(self.me).filter(|_| self.td.is_some() || self.chat(self.me).is_some());
+        let known = self.chat(self.me);
+        let own = Some(self.me).filter(|_| self.td.is_some() || known.is_some());
+        let own = own.filter(|_| folder == ALL || known.is_some_and(|chat| chat.lists.contains_key(&folder)));
         own.into_iter()
             .chain(chats.into_iter().map(|(_, id)| id))
             .filter(|id| self.chat_name(*id).to_lowercase().contains(&query))
@@ -94,7 +104,21 @@ impl Rustgram {
         cx: &mut Context<Self>,
         pick: impl Fn(&mut Self, i64, &mut Window, &mut Context<Self>) + Clone + 'static,
     ) -> Div {
-        self.picker(self.targets(query), chosen, cx, pick)
+        if !matches!(self.dialog, Some(Dialog::Forward { .. })) {
+            return self.picker(self.targets(query, ALL), chosen, cx, pick);
+        }
+        // While something is looked for, all the folders are.
+        let looking = !query.trim().is_empty();
+        let targets = self.targets(query, if looking { ALL } else { self.passing.folder });
+        let marked = !chosen.is_empty();
+        let list = self.picker(targets, chosen, cx, move |this, id, window, cx| match marked {
+            true => pick(this, id, window, cx),
+            false => this.passing_choose(id, window, cx),
+        });
+        div()
+            .children(self.passing_folders(cx).filter(|_| !looking))
+            .child(list)
+            .child(self.passing_below(marked, 2., cx))
     }
 
     /// The same with other rows
@@ -141,11 +165,20 @@ impl Rustgram {
                     el.child(div().flex_1()).child(crate::groups::manage::mark())
                 })
                 .on_click(cx.listener(move |this, _, window, cx| pick(this, id, window, cx)))
+                .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                    this.passing_mark(id, event.position, cx)
+                }))
         });
+        // The box has to fit into the smallest window with all that is around it.
+        let height = match (&self.dialog, chosen.is_empty()) {
+            (Some(Dialog::Forward { .. }), true) => 320. - 33.,
+            (Some(Dialog::Forward { .. }), false) => 180.,
+            _ => 320.,
+        };
         let list = div()
             .id("pick")
             .track_scroll(&scroll)
-            .h(px(320.))
+            .h(px(height))
             .overflow_y_scroll()
             .mx(px(-24.))
             .children(rows)
@@ -161,53 +194,54 @@ impl Rustgram {
         div().child(list)
     }
 
+    /// Passes the messages on to several chats, each with the comment of the
+    /// box before them: ShareBox::DefaultForwardCallback.
     pub fn forward(&mut self, parcel: Parcel, to: Vec<i64>, cx: &mut Context<Self>) {
         let sent = match to[..] {
             [one] => format!("Переслано: {}", self.chat_name(one)),
             _ => format!("Переслано в чаты: {}", to.len()),
         };
+        self.chosen = Default::default();
+        let comment = self.passing_comment(cx);
+        // The mark in the box may have brought the names back.
+        let bare = std::mem::take(&mut self.passing.bare) && parcel.nameless;
         for to in to {
-            self.forward_to(parcel.clone(), to, sent.clone(), cx);
+            let first = (!comment.text.is_empty()).then(|| types::InputMessageText {
+                text: comment.write(),
+                link_preview_options: None,
+                clear_draft: false,
+            });
+            if first.is_some() && self.td.is_none() {
+                self.add_demo_message(to, comment.clone(), None, None, None);
+            }
+            let waiting = Waiting { parcel: parcel.clone(), bare };
+            self.forward_to(waiting, to, first.map(|text| (text, None)), Some(sent.clone()), cx);
         }
     }
 
-    fn forward_to(&mut self, parcel: Parcel, to: i64, sent: String, cx: &mut Context<Self>) {
-        let Parcel { from, messages, nameless, .. } = parcel;
-        self.chosen = Default::default();
+    /// Sends a text, if there is one, and then the messages. `sent` is told
+    /// to the user when it is done; mistakes always are.
+    pub fn forward_to(
+        &mut self,
+        Waiting { parcel, bare }: Waiting,
+        to: i64,
+        first: Option<(types::InputMessageText, Option<InputMessageReplyTo>)>,
+        sent: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let how = self.how_for(to);
+        let Request { ids, options, copy, bare } = request(&parcel, bare, how);
+        let Parcel { from, messages, .. } = parcel;
         let name = self.chat_name(to);
-        let Some(client) = self.td.as_ref().map(|td| td.client) else {
-            for message in messages {
-                let Some(chat) = self.chat_mut(to) else { break };
-                let origin = message.origin.clone().or(Some(Origin {
-                    id: message.sender_id,
-                    name: message.sender.clone(),
-                }));
-                let copy = Message {
-                    id: chat.messages.last().map_or(1, |m| m.id + 1),
-                    out: true,
-                    sender_id: 1,
-                    sender: "Вы".into(),
-                    date: model::now(),
-                    origin: origin.filter(|_| !nameless),
-                    edited: false,
-                    pinned: false,
-                    reply: None,
-                    reactions: Vec::new(),
-                    buttons: Vec::new(),
-                    comments: None,
-                    thread: 0,
-                    album: if message.album == 0 { 0 } else { message.album + 1_000_000 + model::now() },
-                    ..message
-                };
-                chat.last = Some(copy.clone());
-                chat.messages.push(copy);
+        let Some(client) = self.client() else {
+            self.forward_in_demo(messages, to, copy, bare);
+            if let Some(sent) = sent {
+                self.notify_user(sent, cx);
             }
-            self.rebuild();
-            self.notify_user(sent, cx);
             return;
         };
+        let topic = self.topic(to);
         let own = to == self.me;
-        let ids: Vec<i64> = messages.iter().map(|message| message.id).collect();
         let one = ids.len() == 1;
         cx.spawn(async move |this, cx| {
             let result = async {
@@ -215,17 +249,14 @@ impl Rustgram {
                     // The notes may never have been opened here.
                     functions::create_private_chat(to, false, client).await?;
                 }
-                functions::forward_messages(
-                    to,
-                    None,
-                    from,
-                    ids,
-                    None,
-                    nameless,
-                    false,
-                    client,
-                )
-                .await
+                if let Some((mut text, reply_to)) = first {
+                    // One after the other: the text has to stand above them.
+                    markdown(&mut text.text, client).await;
+                    let content = InputMessageContent::InputMessageText(text);
+                    let options = how.options();
+                    functions::send_message(to, topic.clone(), reply_to, options, content, client).await?;
+                }
+                functions::forward_messages(to, topic, from, ids, options, copy, bare, client).await
             }
             .await;
             let text = match result {
@@ -233,16 +264,64 @@ impl Rustgram {
                     if found.messages.iter().all(Option::is_some) {
                         sent
                     } else {
-                        format!("Часть сообщений не удалось переслать: {name}")
+                        Some(format!("Часть сообщений не удалось переслать: {name}"))
                     }
                 }
-                Ok(_) if one => format!("Это сообщение нельзя переслать: {name}"),
-                Ok(_) => format!("Эти сообщения нельзя переслать: {name}"),
-                Err(error) => format!("Не удалось переслать ({name}): {}", error.message),
+                Ok(_) if one => Some(format!("Это сообщение нельзя переслать: {name}")),
+                Ok(_) => Some(format!("Эти сообщения нельзя переслать: {name}")),
+                Err(error) => Some(format!("Не удалось переслать ({name}): {}", error.message)),
             };
-            let _ = this.update(cx, |this, cx| this.notify_user(text, cx));
+            if let Some(text) = text {
+                let _ = this.update(cx, |this, cx| this.notify_user(text, cx));
+            }
         })
         .detach();
+    }
+
+    fn forward_in_demo(&mut self, messages: Vec<Message>, to: i64, copy: bool, bare: bool) {
+        let thread = self.thread.as_ref().filter(|thread| thread.chat == to).map_or(0, |thread| thread.root);
+        for message in messages {
+            let at = self.how.at;
+            let Some(chat) = self.chat_mut(to) else { break };
+            let origin = message.origin.clone().or(Some(Origin {
+                id: message.sender_id,
+                name: message.sender.clone(),
+            }));
+            let caption = message.media.is_some() || message.card.is_some();
+            let (text, entities) = match bare && caption {
+                true => Default::default(),
+                false => (message.text, message.entities),
+            };
+            let copy = Message {
+                id: chat.messages.last().map_or(1, |m| m.id + 1),
+                out: true,
+                sender_id: 1,
+                sender: "Вы".into(),
+                date: at.unwrap_or_else(model::now),
+                origin: origin.filter(|_| !copy),
+                text,
+                entities,
+                edited: false,
+                pinned: false,
+                reply: None,
+                reactions: Vec::new(),
+                buttons: Vec::new(),
+                comments: None,
+                thread,
+                album: if message.album == 0 { 0 } else { message.album + 1_000_000 + model::now() },
+                ..message
+            };
+            if at.is_some() {
+                let waiting = self.later.entry(to).or_default();
+                let id = waiting.iter().map(|m| m.id).max().unwrap_or(0) + 1;
+                waiting.push(Message { id, ..copy });
+                waiting.sort_by_key(|message| message.date);
+                continue;
+            }
+            chat.last = Some(copy.clone());
+            chat.messages.push(copy);
+        }
+        self.rebuild();
     }
 }
 
