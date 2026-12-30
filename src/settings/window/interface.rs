@@ -304,7 +304,9 @@ impl Rustgram {
     pub fn interface_choose(&mut self, tongue: Tongue, asked: bool, window: &mut Window, cx: &mut Context<Self>) {
         let turn = TURN.fetch_add(1, Ordering::Relaxed) + 1;
         let Tongue { code, plural, base, native, .. } = tongue;
-        if code == lang::code() {
+        // Another one may be written down, if the program could not start anew.
+        let kept = if self.layout.language.is_empty() { "ru" } else { &self.layout.language };
+        if code == lang::code() && code == kept {
             return;
         }
         if own().iter().any(|own| own.code == code) {

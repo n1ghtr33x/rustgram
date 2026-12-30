@@ -160,7 +160,7 @@ fn tell(window: AnyWindowHandle, grow: bool, cx: &mut AsyncApp) {
     // SAFETY: the messages are handled before `SendMessageW` returns, so the
     // rectangle outlives it. Stale handles only make the calls fail.
     unsafe {
-        let mut rect = RECT::default();
+        let (mut rect, mut wanted) = (RECT::default(), None);
         // A minimized window has no size, and is told when it is drawn again.
         if IsIconic(hwnd).as_bool() || GetWindowRect(hwnd, &mut rect).is_err() {
             return;
@@ -168,20 +168,15 @@ fn tell(window: AnyWindowHandle, grow: bool, cx: &mut AsyncApp) {
         if grow {
             let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
             let known = GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info).as_bool();
-            let long = [rect.right - rect.left, rect.bottom - rect.top];
-            CUT.with_borrow_mut(|cut| {
-                // A smaller scale gives back what the screen had cut off,
-                // unless the window has got another size since then.
-                let whole = cut.remove(&handle).filter(|(left, _)| *left == long).map(|(_, whole)| whole);
-                let whole = whole.unwrap_or(long.map(|n| n as f32 / was));
-                let wanted = whole.map(|n| (n * of(handle)).round() as i32);
-                // A hidden window must not come to a screen.
-                rect = grown(rect, wanted, (known && !hidden::on()).then_some(info.rcWork));
-                let long = [rect.right - rect.left, rect.bottom - rect.top];
-                if long != wanted {
-                    cut.insert(handle, (long, whole));
-                }
-            });
+            // A smaller scale gives back what the screen had cut off, unless
+            // the window has got another size since then.
+            let long = long(&rect);
+            let whole = CUT.with_borrow_mut(|cut| cut.remove(&handle)).filter(|(left, _)| *left == long);
+            let points = whole.map_or(long.map(|n| n as f32 / was), |(_, points)| points);
+            wanted = Some(points);
+            let long = points.map(|n| (n * of(handle)).round() as i32);
+            // A hidden window must not come to a screen.
+            rect = grown(rect, long, (known && !hidden::on()).then_some(info.rcWork));
         }
         let place = LPARAM(&raw const rect as isize);
         SendMessageW(hwnd, WM_DPICHANGED, Some(WPARAM((dots | dots << 16) as usize)), Some(place));
@@ -193,7 +188,18 @@ fn tell(window: AnyWindowHandle, grow: bool, cx: &mut AsyncApp) {
             let size = LPARAM((inner.right | inner.bottom << 16) as isize);
             SendMessageW(hwnd, WM_SIZE, Some(WPARAM(kind as usize)), Some(size));
         }
+        // Windows itself lets no window be larger than all the screens.
+        if let Some(points) = wanted
+            && GetWindowRect(hwnd, &mut rect).is_ok()
+            && long(&rect) != points.map(|n| (n * of(handle)).round() as i32)
+        {
+            CUT.with_borrow_mut(|cut| cut.insert(handle, (long(&rect), points)));
+        }
     }
+}
+
+fn long(rect: &RECT) -> [i32; 2] {
+    [rect.right - rect.left, rect.bottom - rect.top]
 }
 
 /// A window grows around its middle, but not beyond the screen.
