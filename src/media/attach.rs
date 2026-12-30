@@ -576,11 +576,16 @@ impl Rustgram {
             .child(
                 div()
                     .w(px(364.)) // boxWideWidth
+                    // In a low window only the previews get smaller and scroll.
+                    .max_h_full()
+                    .flex()
+                    .flex_col()
                     .rounded(px(8.)) // boxRadius
                     .bg(c("boxBg"))
                     .shadow(crate::kit::shadow::layer())
                     .child(
                         div()
+                            .flex_none()
                             .h(px(48.)) // boxTitleHeight
                             .pl(px(24.)) // boxTitlePosition
                             .pt(px(13.))
@@ -602,6 +607,7 @@ impl Rustgram {
                     .children(choice)
                     .child(
                         div()
+                            .flex_none()
                             .mx(px(28.))
                             .mt(px(16.))
                             .pb(px(6.))
