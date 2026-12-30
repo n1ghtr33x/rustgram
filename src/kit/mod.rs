@@ -13,6 +13,7 @@ pub mod particles;
 pub mod radial;
 pub mod scroll;
 pub mod shadow;
+pub mod spelling;
 pub mod theme;
 pub mod toggles;
 pub mod tooltip;

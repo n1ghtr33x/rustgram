@@ -145,6 +145,9 @@ pub struct Layout {
     pub translate_to: String,
     pub translate_skip: Vec<String>,
     pub no_translate: bool,
+    /// Spelling is not checked at all, or not in these languages.
+    pub no_spelling: bool,
+    pub spell_skip: Vec<String>,
     /// The passcode as `lock.rs` writes it down
     pub lock: Option<String>,
     /// Minutes without a touch before it is asked for
@@ -291,11 +294,13 @@ impl Layout {
         crate::media::power::apply(self.still);
         crate::app::notify::set_place(&self.place);
         crate::messages::translate::apply(self);
+        crate::kit::spelling::apply(self.no_spelling, &self.spell_skip, self.folder());
     }
 
     /// The settings that are only written down when they are on
-    fn flags(&mut self) -> [(&'static str, &mut bool); 39] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 40] {
         [
+            ("spelling_off", &mut self.no_spelling),
             ("translate_button_off", &mut self.no_translate),
             ("wallpaper_tile", &mut self.tile_day),
             ("wallpaper_night_tile_off", &mut self.no_tile_night),
@@ -397,6 +402,9 @@ impl Layout {
                 }
                 ("brushes", value) => layout.brushes = value.into(),
                 ("translate_to", value) => layout.translate_to = value.into(),
+                ("spell_skip", value) => {
+                    layout.spell_skip = value.split_whitespace().map(String::from).collect();
+                }
                 ("translate_skip", value) => {
                     layout.translate_skip = value.split_whitespace().map(String::from).collect();
                 }
@@ -516,7 +524,7 @@ impl Layout {
             false => format!("{name} = {}\n", words.join(" ")),
         };
         let recent = list("recent_emoji", &self.recent) + &list("recent_settings", &self.recent_settings);
-        let recent = recent + &list("translate_skip", &self.translate_skip);
+        let recent = recent + &list("translate_skip", &self.translate_skip) + &list("spell_skip", &self.spell_skip);
         let recent = match self.brushes.is_empty() {
             true => recent,
             false => format!("{recent}brushes = {}\n", self.brushes),
@@ -868,7 +876,9 @@ mod tests {
         assert!(Layout::parse("archive_folded = true").archive_folded);
         let recent_settings = vec!["proxies".to_string(), "privacy-Phone".to_string()];
         let translate_skip = vec!["ru".to_string(), "uk".into()];
-        let layout = Layout { recent_settings, translate_skip, translate_to: "de".into(), ..Layout::default() };
+        let spell_skip = vec!["en-GB".to_string()];
+        let layout =
+            Layout { recent_settings, translate_skip, spell_skip, translate_to: "de".into(), ..Layout::default() };
         assert_eq!(Layout::parse(&layout.text()), layout);
         for quick_action in crate::chats::quick::Quick::ALL {
             let layout = Layout { quick_action, ..Layout::default() };

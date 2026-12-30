@@ -178,6 +178,7 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("translate-show", "перевод кнопка translate button show"),
     ("translate-to", "язык перевода translate language target"),
     ("translate-skip", "перевод не переводить do not translate skip languages"),
+    ("spelling", "орфография правописание словарь язык spelling spellcheck dictionary"),
     ("autostart", "автозапуск launch startup windows autostart"),
     ("start-in-tray", "свёрнуто launch minimized tray"),
     ("close-to-tray", "крестик выход close tray background"),

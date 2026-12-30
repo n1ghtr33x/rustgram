@@ -34,11 +34,19 @@ fn known_as(code: &str) -> String {
     if let Some(name) = lang::maybe(&format!("cloud_lng_language_{code}")) {
         return name.into();
     }
-    const ENGLISH: u32 = 0x1001; // LOCALE_SENGLISHLANGUAGENAME
+    locale(code, ENGLISH)
+}
+
+/// LOCALE_SENGLISHLANGUAGENAME and LOCALE_SNATIVEDISPLAYNAME
+const ENGLISH: u32 = 0x1001;
+const NATIVE: u32 = 0x73;
+
+/// What Windows calls a language
+fn locale(code: &str, kind: u32) -> String {
     let locale: Vec<u16> = code.encode_utf16().chain([0]).collect();
     let mut data = [0u16; 86];
     // SAFETY: the name ends with a zero, and the length is that of the array.
-    let length = unsafe { GetLocaleInfoEx(locale.as_ptr(), ENGLISH, data.as_mut_ptr(), data.len() as i32) };
+    let length = unsafe { GetLocaleInfoEx(locale.as_ptr(), kind, data.as_mut_ptr(), data.len() as i32) };
     String::from_utf16_lossy(&data[..(length.max(1) - 1) as usize])
 }
 
@@ -96,7 +104,44 @@ impl Rustgram {
             ]);
         }
         body.push(note(t("lng_translate_settings_about")).into_any_element());
+        let checked = !layout.no_spelling;
+        body.extend([
+            head(t("lng_settings_spellchecker")).into_any_element(),
+            toggle("spelling", t("lng_settings_custom_spellchecker"), checked)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.change_layout(|layout| layout.no_spelling = !layout.no_spelling, cx)
+                }))
+                .into_any_element(),
+        ]);
+        let languages = self.settings.as_ref().map(|settings| &settings.spelling[..]).unwrap_or_default();
+        body.extend(languages.iter().filter(|_| checked).map(|code| {
+            let (name, on) = (locale(code, NATIVE), !layout.spell_skip.contains(code));
+            let code = code.clone();
+            let id = format!("spelling-{code}");
+            plain_row(id.clone())
+                .child(div().min_w_0().truncate().child(name))
+                .child(switch(format!("{id}-switch"), on))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.change_layout(
+                        |layout| match on {
+                            true => layout.spell_skip.push(code.clone()),
+                            false => layout.spell_skip.retain(|other| *other != code),
+                        },
+                        cx,
+                    )
+                }))
+                .into_any_element()
+        }));
+        body.push(note(t("own_spelling_about")).into_any_element());
         body
+    }
+
+    pub fn load_spelling(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let found = crate::kit::spelling::languages().await;
+            let _ = this.update(cx, |this, cx| this.change_settings(|settings| settings.spelling = found, cx));
+        })
+        .detach();
     }
 
     /// ChooseTranslateToBox, or EditSkipTranslationLanguages with `skip`

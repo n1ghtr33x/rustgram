@@ -94,3 +94,4 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_translate_to" = "Translate to";
 "lng_settings_network_proxy" = "Network and proxy";
 "lng_translate_settings_subtitle" = "Translate Messages";
+"own_spelling_about" = "Words are checked by the dictionaries of Windows. What you add to the dictionary is kept only in Rustgram.";

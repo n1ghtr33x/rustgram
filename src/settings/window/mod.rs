@@ -248,6 +248,8 @@ pub struct Settings {
     /// the page opened, which stay at the top
     narrow: Option<Entity<TextInput>>,
     tongues: Vec<String>,
+    /// The languages whose spelling Windows can check
+    spelling: Vec<String>,
     faq: Option<Vec<search::Finding>>,
     menu: Option<(Point<Pixels>, Menu)>,
 }
@@ -395,6 +397,7 @@ impl Rustgram {
             Page::System => self.load_system(cx),
             Page::Search => self.load_settings_search(window, cx),
             Page::Quick => self.load_quick(cx),
+            Page::Language => self.load_spelling(cx),
             Page::TranslateTo | Page::TranslateSkip => {
                 let chosen = match page {
                     Page::TranslateSkip => crate::messages::translate::skipped(&self.layout),
