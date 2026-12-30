@@ -1,6 +1,7 @@
 //! Profiles of people, groups and channels, and the main menu.
 
 use crate::{
+    kit::anim,
     kit::boxes::Dialog,
     kit::emoji,
     kit::icons::icon,
@@ -11,14 +12,43 @@ use crate::{
     media::viewer::{Shot, shots},
 };
 use gpui::{
-    AnyElement, ClickEvent, ClipboardItem, Context, Div, FontWeight, MouseButton, ObjectFit,
-    Pixels, Point, Stateful, Window, div, img, prelude::*, px,
+    AnyElement, ClickEvent, ClipboardItem, Context, Div, FontWeight, HitboxBehavior, MouseButton, ObjectFit,
+    Pixels, Point, ScrollDelta, ScrollEvent, ScrollHandle, Stateful, Window, canvas, div, img, point, prelude::*, px,
 };
-use std::path::PathBuf;
+use std::{cell::Cell, path::PathBuf, rc::Rc, time::Instant};
 
-/// infoMinimalWidth and infoDesiredWidth
-pub const NARROW: f32 = 324.;
+/// columnMinimalWidthThird and columnMaximalWidthThird
+pub const NARROW: f32 = 292.;
 pub const WIDE: f32 = 392.;
+
+/// infoLayerTopBarHeight and infoProfileTopBarHeightMax: the cover becomes a
+/// top bar while the page is scrolled.
+const COVER: (f32, f32) = (56., 236.);
+/// infoProfileTopBarActionButtonSize, and the margin below the buttons
+const BUTTONS: (f32, f32) = (52., 16.);
+
+/// How high the cover is, how much of it is left, and how much of its buttons:
+/// they go last, when the name is in the top bar above them already.
+fn cover_left(passed: f32) -> (f32, f32, f32) {
+    let height = (COVER.1 - passed).clamp(COVER.0, COVER.1);
+    let bars = COVER.0 + BUTTONS.0 + BUTTONS.1; // _minForProgress
+    (height, ((height - bars) / (COVER.1 - bars)).max(0.), (2. * height / bars - 1.).clamp(0., 1.))
+}
+
+/// SetupFlexibleRegularScroll: where a step of the wheel leads. It stops
+/// where the photo is gone and where only the top bar is left.
+fn wheel_stop(from: f32, by: f32) -> f32 {
+    let second = COVER.1 - COVER.0;
+    let first = second - BUTTONS.0 - BUTTONS.1;
+    let (to, near) = (from + by, |place: f32| (from - place).abs() < 1.);
+    match by > 0. {
+        true if near(0.) => first,
+        true if near(first) => second,
+        false if to < first => 0.,
+        false if to < second => first,
+        _ => to,
+    }
+}
 
 /// What is known about a person.
 #[derive(Clone, Debug, Default)]
@@ -163,6 +193,9 @@ pub struct Profile {
     /// Where to go on, or zero at the end
     pub next: i64,
     pub loading: bool,
+    scroll: ScrollHandle,
+    /// The wheel moves the page: since when, from where and to where
+    roll: Rc<Cell<Option<(Instant, f32, f32)>>>,
 }
 
 /// The first link in a text, with its scheme. Only ordinary web links count.
@@ -239,6 +272,8 @@ impl Rustgram {
             stories: Vec::new(),
             next: 0,
             loading: false,
+            scroll: ScrollHandle::new(),
+            roll: Rc::default(),
         };
         if let Some(person) = self.people.get(&user) {
             if !person.phone.is_empty() {
@@ -277,6 +312,18 @@ impl Rustgram {
         self.load_profile(peer, cx);
         self.count_stories(peer, cx);
         cx.notify();
+    }
+
+    /// One step back in the profile, or out of it. Returns whether there was one.
+    pub fn profile_back(&mut self) -> bool {
+        match &mut self.profile {
+            Some(profile) if profile.section.is_some() => {
+                profile.section = None;
+                profile.shared.clear();
+            }
+            profile => return profile.take().is_some(),
+        }
+        true
     }
 
     fn open_section(&mut self, section: Section, cx: &mut Context<Self>) {
@@ -320,7 +367,7 @@ impl Rustgram {
             .border_l_1()
             .border_color(c("shadowFg"));
         let Some(section) = profile.section else {
-            return Some(page.child(self.render_info(profile, alone, scale, cx)));
+            return Some(page.child(self.render_info(profile, width, alone, scale, cx)));
         };
         Some(
             page.child(
@@ -333,10 +380,7 @@ impl Rustgram {
                     .border_color(c("shadowFg"))
                     .child(top_button("profile-back", "info_back", scale).on_click(cx.listener(
                         |this, _, _, cx| {
-                            if let Some(profile) = &mut this.profile {
-                                profile.section = None;
-                                profile.shared.clear();
-                            }
+                            this.profile_back();
                             cx.notify();
                         },
                     )))
@@ -362,10 +406,12 @@ impl Rustgram {
         )
     }
 
-    /// The photo, name and buttons at the top: infoProfileTopBar.
+    /// The photo, name and buttons at the top, or what is left of them when the
+    /// page is scrolled that far: TopBar of info_profile_top_bar.cpp.
     fn render_cover(
         &self,
         profile: &Profile,
+        width: f32,
         alone: bool,
         scale: f32,
         cx: &mut Context<Self>,
@@ -377,60 +423,90 @@ impl Rustgram {
         let badge_of = self.chat(peer).map_or(peer, |chat| chat.peer);
         let tint = crate::people::tints::behind(badge_of);
         let tinted = tint.is_some();
-        let button_bg = if tinted { gpui::black().opacity(0.22) } else { c("windowBg") };
+        // infoProfileTopBarActionButtonBgOpacity
+        let button_bg = if tinted { gpui::black().opacity(0.16) } else { c("boxBg").opacity(0.84) };
         // A chosen colour is dark in every theme.
         let fg = c(if tinted { "windowFgActive" } else { "windowBoldFg" });
+        let (height, left, buttons) = cover_left(-profile.scroll.offset().y.as_f32());
+        let between = |bar: f32, cover: f32| bar + (cover - bar) * left;
         let action = |id: &'static str, name: &'static str, label: &'static str| {
+            // kIconFadeStart
+            let sign = ((buttons - 0.4) / 0.6).max(0.);
+            let words = buttons.max(0.4);
+            let half = BUTTONS.0 * buttons / 2.;
             div()
                 .id(id)
+                .relative()
                 .flex_1()
-                .h(px(52.)) // infoProfileTopBarActionButtonSize
+                .h_full()
+                .overflow_hidden()
+                .opacity(buttons)
                 .rounded(px(8.))
                 .bg(button_bg)
                 .hover(move |s| s.bg(button_bg.opacity(0.7)))
                 .cursor_pointer()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_between()
-                .pt(px(5.))
-                .pb(px(5.))
                 .child(
                     div()
-                        .h(px(24.))
+                        .mt(px(6.)) // infoProfileTopBarActionButtonIconTop
+                        .h(px(23.))
                         .flex()
                         .items_center()
-                        .child(icon(name, fg, scale)),
+                        .justify_center()
+                        .child(icon(name, fg, scale).size(px(23. * sign)).opacity(sign / buttons)),
                 )
                 .child(
                     div()
-                        .text_size(px(11.))
-                        .line_height(px(15.))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .absolute()
+                        .w_full()
+                        // infoProfileTopBarActionButtonTextTop; it shrinks to its middle.
+                        .top(px(half + 15. - (half - 15.) * words))
+                        .text_center()
+                        .text_size(px(11. * words))
+                        .line_height(px(15. * words))
                         .text_color(fg)
                         .child(label),
                 )
         };
-        let centred = || div().max_w_full().truncate();
+        // In a top bar the words stand between its buttons, in the cover in the
+        // middle, and on the way anywhere between: updateTitlePosition.
+        let (before, after) = if alone { (60., 0.) } else { (16., 48.) };
+        let right = between(after, 24.); // boxRowPadding
+        let begin = (between(before, 0.) + right * left / 2.) / (1. - left / 2.);
+        let line = |top: f32, words: Div| {
+            div()
+                .absolute()
+                .left(px(begin))
+                .right(px(right))
+                .top(px(top))
+                .flex()
+                .child(div().flex_grow(left / 2.))
+                .child(words.min_w_0())
+                .child(div().flex_grow(1. - left / 2.))
+        };
         let close = cx.listener(|this, _: &ClickEvent, _, cx| {
             this.profile = None;
             cx.notify();
         });
+        let side = between(20., 80.); // kMinScale, infoProfileTopBarPhotoSize
         div()
-            .relative()
-            .flex()
-            .flex_col()
-            .items_center()
-            .bg(c("windowBgOver"))
+            .absolute()
+            .top_0()
+            .left_0()
+            .w_full()
+            .h(px(height))
+            .overflow_hidden()
+            // What is scrolled under it is not to be pressed.
+            .block_mouse_except_scroll()
+            .bg(c("boxDividerBg"))
             .when_some(tint, |el, tint| el.bg(tint))
-            .pt(px(24.)) // infoProfileTopBarPhotoTop
-            .pb(px(16.))
-            .px(px(19.))
             .child(
                 div()
                     .id("profile-photo")
+                    .absolute()
+                    .left(px((width - side) / 2.))
+                    .top(px(between(-20., 24.))) // infoProfileTopBarPhotoTop
                     .when(!profile.photos.is_empty(), |el| el.cursor_pointer())
-                    .child(avatar(peer, &name, photo.as_ref(), 80.))
+                    .child(avatar(peer, &name, photo.as_ref(), side))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let photos = this.profile.as_ref().map(|p| p.photos.clone());
                         if let Some(first) = photos.as_ref().and_then(|p| p.first()) {
@@ -439,10 +515,9 @@ impl Rustgram {
                         }
                     })),
             )
-            .child(
+            .child(line(
+                between(8., 113.), // infoProfileTopBarTitleTop
                 div()
-                    .mt(px(9.))
-                    .max_w_full()
                     .flex()
                     .text_size(px(14.))
                     .line_height(px(20.))
@@ -450,52 +525,58 @@ impl Rustgram {
                     .text_color(fg)
                     .child(div().min_w_0().truncate().child(emoji::text(&name)))
                     .children(self.badge(badge_of, false, scale)),
-            )
-            .child(
-                centred()
-                    .mt(px(1.))
+            ))
+            .child(line(
+                between(28., 134.), // infoProfileTopBarStatusTop
+                div()
+                    .truncate()
                     .text_color(match (tinted, online) {
                         (true, _) => fg.opacity(0.75),
                         (_, true) => c("windowActiveTextFg"),
                         _ => c("windowSubTextFg"),
                     })
                     .child(status),
-            )
-            .child(
-                div()
-                    .mt(px(16.))
-                    .w_full()
-                    .flex()
-                    .gap(px(10.))
-                    .child(action("profile-chat", "settings_chat", "Чат").on_click(cx.listener(
-                        move |this, _, window, cx| this.open_peer(peer, window, cx),
-                    )))
-                    .children(chat.filter(|_| user != self.me).map(|chat| {
-                        let muted = chat.muted;
-                        let name = if muted { "menu_mute" } else { "info_notifications" };
-                        action("profile-mute", name, "Звук").on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                if muted {
-                                    this.set_muted(peer, false, cx);
-                                    this.notify_user("Уведомления включены".into(), cx);
-                                } else {
-                                    this.ask(Dialog::Mute { chat: peer, topic: None }, window, cx);
-                                }
-                            },
-                        ))
-                    }))
-                    .when(person && user != self.me, |el| {
-                        el.child(action("profile-call", "calls_call_answer", "Звонок").on_click(
-                            cx.listener(move |this, _, _, cx| this.open_call(user, cx)),
-                        ))
-                    })
-                    .child(action("profile-more", "profile_profile_more", "Ещё").on_click(
-                        cx.listener(|this, event: &ClickEvent, _, cx| {
-                            this.profile_menu = Some(event.position());
-                            cx.notify();
-                        }),
-                    )),
-            )
+            ))
+            .when(buttons > 0., |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .left(px(18.)) // infoProfileTopBarActionButtonsPadding
+                        .right(px(18.))
+                        .bottom(px(BUTTONS.1))
+                        .h(px(BUTTONS.0 * buttons))
+                        .flex()
+                        .gap(px(10.))
+                        .child(action("profile-chat", "profile_message", "Чат").on_click(cx.listener(
+                            move |this, _, window, cx| this.open_peer(peer, window, cx),
+                        )))
+                        .children(chat.filter(|_| user != self.me).map(|chat| {
+                            let muted = chat.muted;
+                            let name = if muted { "profile_unmute" } else { "profile_mute" };
+                            action("profile-mute", name, "Звук").on_click(cx.listener(
+                                move |this, _, window, cx| {
+                                    if muted {
+                                        this.set_muted(peer, false, cx);
+                                        this.notify_user("Уведомления включены".into(), cx);
+                                    } else {
+                                        this.ask(Dialog::Mute { chat: peer, topic: None }, window, cx);
+                                    }
+                                },
+                            ))
+                        }))
+                        .when(person && user != self.me, |el| {
+                            el.child(action("profile-call", "profile_call", "Звонок").on_click(
+                                cx.listener(move |this, _, _, cx| this.open_call(user, cx)),
+                            ))
+                        })
+                        .child(action("profile-more", "profile_profile_more", "Ещё").on_click(
+                            cx.listener(|this, event: &ClickEvent, _, cx| {
+                                this.profile_menu = Some(event.position());
+                                cx.notify();
+                            }),
+                        )),
+                )
+            })
             .child(if alone {
                 top_button_of("profile-back", "info_back", if tinted { fg } else { c("boxTitleCloseFg") }, scale)
                     .absolute()
@@ -516,6 +597,7 @@ impl Rustgram {
     fn render_info(
         &self,
         profile: &Profile,
+        width: f32,
         alone: bool,
         scale: f32,
         cx: &mut Context<Self>,
@@ -595,12 +677,44 @@ impl Rustgram {
             let label = format!("{} {} 🎁", profile.gifts, model::plural(profile.gifts, forms));
             row("gifts", "chat_input_gift", label, "windowBoldFg")
         });
-        div()
+        let (scroll, roll) = (profile.scroll.clone(), profile.roll.clone());
+        if let Some((start, from, to)) = roll.get() {
+            let t = anim::progress(start, 260); // kScrollStepTime
+            scroll.set_offset(point(px(0.), px(-(from + (to - from) * anim::ease_out_quint(t)))));
+            if t >= 1. {
+                roll.set(None);
+            }
+        }
+        let wheel = canvas(
+            |area, window, _| window.insert_hitbox(area, HitboxBehavior::Normal),
+            move |_, hitbox, window, _| {
+                if roll.get().is_some() {
+                    window.request_animation_frame();
+                }
+                let view = window.current_view();
+                window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                    if !phase.capture() || !hitbox.should_handle_scroll(window) {
+                        return;
+                    }
+                    // Fingers move the page themselves.
+                    let ScrollDelta::Lines(lines) = event.delta else { return roll.set(None) };
+                    if lines.y != 0. {
+                        let at = -scroll.offset().y.as_f32();
+                        let from = roll.get().map_or(at, |(.., to)| to);
+                        let to = wheel_stop(from, -lines.y * crate::ui::LINE);
+                        roll.set(Some((Instant::now(), at, to.clamp(0., scroll.max_offset().y.as_f32()))));
+                        cx.stop_propagation();
+                        cx.notify(view);
+                    }
+                });
+            },
+        );
+        let page = div()
             .id("profile")
-            .flex_1()
-            .min_h_0()
+            .size_full()
             .overflow_y_scroll()
-            .child(self.render_cover(profile, alone, scale, cx))
+            .track_scroll(&profile.scroll)
+            .child(div().h(px(COVER.1)))
             .child(
                 div().py(px(8.)).children(lines).when(
                     other.is_some_and(|person| !person.contact && !person.bot),
@@ -730,7 +844,14 @@ impl Rustgram {
                                 },
                             ))
                     }))
-            })
+            });
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(page)
+            .child(self.render_cover(profile, width, alone, scale, cx))
+            .child(wheel.absolute().inset_0())
             .into_any_element()
     }
 
@@ -1144,6 +1265,8 @@ impl Rustgram {
             "" => String::new(),
             phone => format!("+{phone}"),
         };
+        // mainMenuCoverNameLeft
+        let line = |top: f32| div().absolute().left(px(26.)).right(px(24.)).top(px(top)).truncate();
         div()
             .absolute()
             .inset_0()
@@ -1166,21 +1289,19 @@ impl Rustgram {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
                         div()
+                            .relative()
                             .flex_none()
-                            .p(px(24.))
-                            .pb(px(14.))
+                            .h(px(134.)) // mainMenuCoverHeight
                             .border_b_1()
                             .border_color(c("shadowFg"))
-                            .child(avatar(me, &person.name, photo, 48.))
+                            .child(avatar(me, &person.name, photo, 48.).absolute().left(px(24.)).top(px(20.)))
                             .child(
-                                div()
-                                    .mt(px(12.))
-                                    .truncate()
+                                line(84.)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(c("windowBoldFg"))
                                     .child(emoji::text(&person.name)),
                             )
-                            .child(div().text_color(c("windowSubTextFg")).child(phone)),
+                            .child(line(103.).text_color(c("windowSubTextFg")).child(phone)),
                     )
                     .child(
                         div()
@@ -1286,6 +1407,19 @@ impl Rustgram {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cover_becomes_a_top_bar() {
+        assert_eq!(cover_left(0.), (236., 1., 1.));
+        // The photo and the name go first, then the buttons.
+        assert_eq!(cover_left(56.), (180., 0.5, 1.));
+        assert_eq!(cover_left(112.), (124., 0., 1.));
+        assert_eq!(cover_left(174.).2, 0.);
+        assert_eq!(cover_left(900.), (56., 0., 0.));
+        // Two steps of the wheel fold it, and two unfold it again.
+        assert_eq!([wheel_stop(0., 54.), wheel_stop(112., 54.), wheel_stop(180., 54.)], [112., 180., 234.]);
+        assert_eq!([wheel_stop(234., -54.), wheel_stop(180., -54.), wheel_stop(112., -54.)], [180., 112., 0.]);
+    }
 
     #[test]
     fn links_are_found() {

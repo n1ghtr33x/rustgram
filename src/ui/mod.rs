@@ -370,6 +370,7 @@ pub struct Rustgram {
     /// The widths of the chat list and of the profile
     column: anim::Tween,
     side: anim::Tween,
+    pub sections: opening::Sections,
     pub glide: Glide,
     /// The message that was jumped to, and when
     pub flash: Option<(i64, Instant)>,
@@ -633,6 +634,7 @@ impl Rustgram {
             panel_seen: None,
             column: Default::default(),
             side: Default::default(),
+            sections: Default::default(),
             glide: Glide::default(),
             flash: None,
             fresh: HashMap::new(),

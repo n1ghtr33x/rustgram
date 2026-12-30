@@ -8,20 +8,21 @@ use crate::{
     media::attach::Source,
     kit::icons::icon,
     kit::input::{Copy, Paste},
-    app::layout::is_single,
+    app::layout::{folders_aside, is_single},
     telegram::model::{ALL, ARCHIVE, ChatKind},
     people::profile::{NARROW, WIDE},
     kit::theme::c,
 };
 use gpui::{
-    Animation, AnimationExt, ClipboardItem, Context, Div, ExternalPaths, Focusable, Hsla, KeyDownEvent,
-    KeyUpEvent, Keystroke, ModifiersChangedEvent, MouseButton, Render, Window, WindowControlArea,
-    deferred, div, px,
+    Animation, AnimationExt, ClipboardItem, Context, DispatchPhase, Div, ExternalPaths, Focusable, Hsla,
+    KeyDownEvent, KeyUpEvent, Keystroke, ModifiersChangedEvent, MouseButton, MouseDownEvent,
+    NavigationDirection, Render, Window, WindowControlArea, canvas, deferred, div, px,
 };
 use std::time::{Duration, Instant};
 
 impl Render for Rustgram {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.columns_step(window);
         self.follow_search(window, cx);
         self.follow_keys(window, cx);
         let scale = window.scale_factor();
@@ -50,6 +51,7 @@ impl Render for Rustgram {
             Some(_) if main >= BESIDE => (main - 380.).clamp(NARROW, WIDE),
             Some(_) => main,
         };
+        self.sections_step(self.profile.is_some() && side_end >= main, window);
         let state = u8::from(self.profile.is_some());
         let (side, moving) = self.side.step(side_end, state, main >= BESIDE, now);
         if moving {
@@ -81,9 +83,8 @@ impl Render for Rustgram {
                 .flex_1()
                 .min_h_0()
                 .flex()
-                .when(!single, |el| {
-                    el.child(self.folders(scale, cx)).child(self.list_column(left, left_end, false, scale, cx))
-                })
+                .when(folders_aside(), |el| el.child(self.folders(scale, cx)))
+                .when(!single, |el| el.child(self.list_column(left, left_end, false, scale, cx)))
                 .child(
                     div()
                         .flex_1()
@@ -103,37 +104,30 @@ impl Render for Rustgram {
                                 .min_h_0()
                                 .flex()
                                 .when(side < main, |el| {
-                                    el.child(if single && self.selected.is_none() {
+                                    let chat = if single && self.selected.is_none() {
                                         self.list_column(main, main, true, scale, cx)
-                                    } else if single {
-                                        let chat = self.history(main, scale, window, cx);
-                                        anim::show("page-in", anim::USUAL, chat, |el, t| {
-                                            el.left(px(60. * (1. - t)))
-                                        })
-                                        .into_any_element()
                                     } else {
-                                        self.history(main - side, scale, window, cx)
-                                            .into_any_element()
-                                    })
+                                        self.history(main - side, scale, window, cx).into_any_element()
+                                    };
+                                    el.child(self.sections_draw(chat))
                                 })
                                 .when(side > 0., |el| {
                                     let peer = self.profile.as_ref().map_or(0, |p| p.peer);
-                                    let profile =
-                                        self.render_profile(side_end, side_end >= main, scale, cx);
-                                    el.child(
-                                        div()
-                                            .flex_none()
-                                            .w(px(side))
-                                            .h_full()
-                                            .overflow_hidden()
-                                            .bg(c("windowBg"))
-                                            .children(profile.map(|profile| {
-                                                let id = ("profile-in", peer as u64);
-                                                anim::show(id, anim::USUAL, profile, |el, t| {
-                                                    el.opacity(t)
-                                                })
-                                            })),
-                                    )
+                                    let covers = side_end >= main;
+                                    let profile = self.render_profile(side_end, covers, scale, cx).map(|profile| {
+                                        match &self.sections.profile.slide {
+                                            Some(slide) => slide.draw(None, profile),
+                                            None => profile,
+                                        }
+                                    });
+                                    let column = div().flex_none().w(px(side)).h_full().overflow_hidden().bg(c("windowBg"));
+                                    match profile {
+                                        Some(profile) if covers => el.child(self.sections_draw(profile)),
+                                        profile => el.child(column.children(profile.map(|profile| {
+                                            let id = ("profile-in", peer as u64);
+                                            anim::show(id, anim::USUAL, profile, |el, t| el.opacity(t))
+                                        }))),
+                                    }
                                 }),
                         ),
                 )
@@ -245,6 +239,13 @@ impl Render for Rustgram {
             // Above the menus and the date that floats over the messages
             deferred(shown).with_priority(3)
         });
+        // What the picture of a section that leaves would have in it
+        let above = dialog.is_some() || viewer.is_some() || story.is_some() || folder_menu.is_some();
+        let covered = above
+            || [menu.is_some(), commands.is_some(), topic_menu.is_some(), chat_menu.is_some(), profile_menu.is_some()].contains(&true)
+            || [photos.is_some(), send_menu.is_some(), member_menu.is_some(), drawer.is_some()].contains(&true)
+            || article.is_some()
+            || settings.is_some();
         let frame = div()
             .track_focus(&self.root_focus)
             .size_full()
@@ -330,6 +331,7 @@ impl Render for Rustgram {
                 this.release_edge(cx);
             }))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.release_record(cx)))
+            .child(self.mouse_back(cx))
             .child(title_bar(window, scale))
             .children(self.call_strip(scale, cx))
             .children(self.room_strip(scale, cx))
@@ -361,6 +363,7 @@ impl Render for Rustgram {
             .children(self.render_legend(window, scale, cx))
             .children(self.render_switcher(window, scale, cx))
             .children(notice);
+        self.sections.covered = (covered, above);
         // Only now is it known whether the frame has a menu.
         self.key_leave_menu(window, cx);
         frame
@@ -429,7 +432,7 @@ impl Rustgram {
             || std::mem::take(&mut self.drawer)
             || std::mem::take(&mut self.panel.open)
             || self.reply_to.take().is_some()
-            || self.profile.take().is_some()
+            || self.profile_back()
         {
             cx.notify();
         } else if self.finder.open {
@@ -466,7 +469,7 @@ impl Rustgram {
     pub fn key_step_out(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if menu_shown(window, cx) || self.keys_covered(cx) {
             self.key_escape(window, cx);
-        } else if self.profile.take().is_some() {
+        } else if self.profile_back() {
             cx.notify();
         } else if self.selected.is_some() {
             self.go_back(window, cx);
@@ -474,6 +477,37 @@ impl Rustgram {
             return false;
         }
         true
+    }
+
+    /// The button of the mouse that leads back, wherever the pointer is:
+    /// eventFilter of mainwidget.cpp.
+    fn mouse_back(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let this = cx.entity();
+        canvas(
+            |_, _, _| (),
+            move |_, _, window, _| {
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Capture || event.button != MouseButton::Navigate(NavigationDirection::Back) {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    this.update(cx, |this, cx| {
+                        if this.viewer.is_some() {
+                            this.close_viewer(window, cx);
+                        } else if this.story.is_some() {
+                            this.close_story(window, cx);
+                        } else if this.search.focus_handle(cx).is_focused(window) && !this.keys_covered(cx) && this.clear_search(cx) {
+                            // cancelSearchByMouseBack
+                            cx.notify();
+                        } else if !this.key_step_out(window, cx) && this.forums.open.take().is_none() && this.folder == ARCHIVE {
+                            // handleHistoryBack
+                            this.folder = ALL;
+                        }
+                        cx.notify();
+                    });
+                });
+            },
+        )
     }
 
     /// A letter that is typed while nothing has the focus goes to the field

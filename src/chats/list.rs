@@ -199,7 +199,7 @@ impl Rustgram {
             let place = |id: i32| self.folders.iter().position(|folder| folder.id == id);
             // Only where the folders are tabs above the chats, _chatFilters,
             // or when the fingers have moved them.
-            let tabs = by_swipe || crate::app::layout::is_single(window) && self.folders.len() > 1;
+            let tabs = by_swipe || !crate::app::layout::folders_aside() && self.folders.len() > 1;
             let ms = if by_swipe { FILTER_SWIPE } else { FILTER_SLIDE };
             let plain = tabs && drawn && self.search.read(cx).text().trim().is_empty();
             let was = ScrollHandle::new();

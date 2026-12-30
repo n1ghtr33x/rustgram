@@ -2,18 +2,22 @@
 
 use super::*;
 use crate::{
+    kit::anim,
     kit::boxes::Dialog,
     kit::emoji,
     kit::icons::icon,
     kit::lang::t,
-    app::layout::is_single,
     telegram::model::{self, plural},
     kit::theme::c,
-    ui::{Rustgram, avatar},
+    ui::{Rustgram, TITLE, avatar},
 };
 use gpui::{
-    AnyElement, Context, Div, FontWeight, MouseButton, SharedString, Window, div, px,
+    AnyElement, ClipboardItem, Context, Div, FontWeight, MouseButton, SharedString, Window, canvas,
+    div, px,
 };
+
+/// infoLayerTopBarHeight
+const BAR: f32 = 56.;
 
 impl Rustgram {
     pub fn render_settings(
@@ -64,6 +68,7 @@ impl Rustgram {
             Page::System => self.system_page(settings.autostart, cx),
             Page::Shortcuts => self.shortcuts_page(scale, cx),
         };
+        // infoLayerTopBarBack, infoLayerTopBarClose
         let button = |id: &'static str, name: &'static str| {
             div()
                 .id(id)
@@ -78,74 +83,121 @@ impl Rustgram {
                 .hover(|s| s.bg(c("windowBgOver")))
                 .child(icon(name, c("menuIconFg"), scale))
         };
-        let whole = is_single(window);
-        let panel = div()
-            .map(|el| if whole { el.size_full() } else { el.w(px(WIDTH)).h_full().max_h(px(680.)).rounded(px(8.)) })
+        let area = window.viewport_size();
+        // Info::LayerWidget: MinimalSupportedWidth, and MaxVisibleSize for how
+        // far the layer stays away from the edges.
+        let whole = area.width.as_f32() < 324. + 2. * 48.;
+        let high = area.height.as_f32() - TITLE;
+        let top = (high / 24.).clamp(20., 40.);
+        let room = high - 2. * top;
+        // infoLayerTopBarHeight, the page, and boxRadius under it
+        let full = BAR + settings.layer.content.get() + 8.;
+        let scroll = settings.scrolls.get(&page).cloned().unwrap_or_default();
+        let passed = -scroll.offset().y.as_f32();
+        // scrollTillBottom: the layer goes on to the edge of the window until
+        // the end of the page is near.
+        let more = if whole { 0. } else { (full - room - passed).clamp(0., top) };
+        let layer = settings.layer.clone();
+        let bar = div()
+            .relative()
+            .flex_none()
+            .h(px(BAR))
             .flex()
-            .flex_col()
+            .items_center()
+            .pl(px(if page == Page::Main { 24. } else { 6. }))
+            .pr(px(8.))
+            .when(page != Page::Main, |el| {
+                el.child(button("settings-back", "info_back").mr(px(14.)).on_click(cx.listener(
+                    |this, _, window, cx| this.settings_back(window, cx),
+                )))
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(16.)) // boxTitleFont
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
+            .child(button("settings-close", "info_close").on_click(cx.listener(
+                |this, _, window, cx| this.close_settings(window, cx),
+            )))
+            // _topShadow is there only above a page that is scrolled.
+            .child(anim::follow(
+                "settings-shadow",
+                [if passed > 0. { 1. } else { 0. }],
+                anim::FADE_WRAP_DURATION,
+                div().absolute().bottom_0().left_0().w_full().h(px(1.)).bg(c("shadowFg")),
+                |el, [seen]| el.opacity(seen),
+            ));
+        let content = canvas(
+            move |area, window, _| {
+                if layer.content.replace(area.size.height.as_f32()) != area.size.height.as_f32() {
+                    window.request_animation_frame();
+                }
+            },
+            |_, _, _, _| (),
+        );
+        let list = div()
+            // Tab and the arrows stay among the rows of the page; a click
+            // gives this focus nothing.
+            .id(SharedString::from(format!("settings-{page:?}")))
+            .track_focus(&crate::ui::page_focus(cx))
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&scroll)
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .children(body)
+                    .child(content.absolute().top_0().left_0().size_full()),
+            )
+            // The page can be scrolled as far as when the layer is not so high.
+            .child(div().h(px(more)))
+            .child(crate::kit::scroll::bar(&scroll));
+        let body = div().size_full().flex().flex_col().child(bar).child(div().flex_1().min_h_0().child(list));
+        let body = match &self.sections.settings.slide {
+            Some(slide) => slide.draw((!whole).then(|| settings.layer.before.get()), body),
+            None => body,
+        };
+        let layer = settings.layer.clone();
+        let panel = div()
+            .relative()
             .overflow_hidden()
             .bg(c("windowBg"))
             .shadow(crate::kit::shadow::layer())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(body)
             .child(
-                div()
-                    .flex_none()
-                    .h(px(54.)) // infoTopBarHeight
-                    .px(px(8.))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .border_b_1()
-                    .border_color(c("shadowFg"))
-                    .when(page != Page::Main, |el| {
-                        el.child(button("settings-back", "info_back").on_click(cx.listener(
-                            |this, _, window, cx| this.settings_back(window, cx),
-                        )))
-                    })
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .when(page == Page::Main, |el| el.pl(px(14.)))
-                            .text_size(px(16.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(title),
-                    )
-                    .child(button("settings-close", "info_close").on_click(cx.listener(
-                        |this, _, window, cx| this.close_settings(window, cx),
-                    ))),
-            )
-            .child(
-                // A new page starts at its top; defaultScrollArea draws its bar.
-                crate::kit::scroll::scrolled(
-                    SharedString::from(format!("settings-scroll-{page:?}")),
-                    div()
-                        .id(SharedString::from(format!("settings-{page:?}")))
-                        // Tab and the arrows stay among the rows of the page; a
-                        // click gives this focus nothing.
-                        .track_focus(&crate::ui::page_focus(cx))
-                        .on_any_mouse_down(|_, window, _| window.prevent_default())
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .flex()
-                        .flex_col()
-                        .children(body),
-                    |bar| bar,
-                ),
+                canvas(move |area, _, _| layer.shown.set(area.size.height.as_f32()), |_, _, _, _| ())
+                    .absolute()
+                    .size_full(),
             );
+        let panel = match whole {
+            true => panel.size_full().into_any_element(),
+            // Nothing is known of the page before it is drawn for the first time.
+            false if settings.layer.content.get() == 0. => panel.w(px(WIDTH)).h(px(room)).into_any_element(),
+            // _heightAnimation
+            false => anim::follow("settings-height", [full], anim::SLIDE_DURATION, panel, move |el, [full]| {
+                el.w(px(WIDTH)).h(px(full.min(room) + more)).rounded_t(px(8.)).when(more < top, |el| el.rounded_b(px(8.)))
+            })
+            .into_any_element(),
+        };
         Some(
             div()
                 .absolute()
                 .inset_0()
                 .occlude()
                 .flex()
+                .flex_col()
                 .items_center()
-                .justify_center()
                 .bg(c("layerBg"))
-                .when(!whole, |el| el.py(px(40.)))
-                .when(whole, |el| el.pt(px(crate::ui::TITLE)))
+                .pt(px(if whole { TITLE } else { TITLE + top }))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, window, cx| this.close_settings(window, cx)),
@@ -156,34 +208,62 @@ impl Rustgram {
 
     pub fn main_page(&self, scale: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let me = self.people.get(&self.me).cloned().unwrap_or_default();
-        let mut under = Vec::new();
-        if !me.phone.is_empty() {
-            under.push(format!("+{}", me.phone));
-        }
-        if !me.username.is_empty() {
-            under.push(format!("@{}", me.username));
-        }
+        // Cover of settings_main.cpp
+        let line = |top: f32| div().absolute().left(px(112.)).right(px(64.)).top(px(top)).truncate();
+        let link = (!me.username.is_empty()).then(|| format!("https://t.me/{}", me.username));
+        let (named, told) = match &link {
+            Some(_) => (format!("@{}", me.username), t("lng_username_copied")),
+            None => (t("lng_settings_username_add").to_string(), ""),
+        };
+        let copied = link.clone();
         let face = div()
+            .relative()
             .flex_none()
-            .p(px(20.))
-            .flex()
-            .items_center()
-            .gap(px(16.))
-            .child(avatar(self.me, &me.name, self.files.get(&me.photo), 64.))
+            .h(px(8. + 72. + 16.))
             .child(
+                avatar(self.me, &me.name, self.files.get(&me.photo), 72.).absolute().left(px(22.)).top(px(8.)),
+            )
+            .child(
+                line(12.)
+                    .text_size(px(16.))
+                    .line_height(px(21.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(c("windowBoldFg"))
+                    .child(emoji::text(&me.name)),
+            )
+            .when(!me.phone.is_empty(), |el| el.child(line(37.).child(format!("+{}", me.phone))))
+            .child(
+                line(58.)
+                    .id("settings-username")
+                    .cursor_pointer()
+                    .text_color(c("windowSubTextFg"))
+                    .hover(|s| s.underline())
+                    .child(named)
+                    .on_click(cx.listener(move |this, _, window, cx| match &copied {
+                        Some(link) => {
+                            crate::app::hidden::copy(cx, ClipboardItem::new_string(link.clone()));
+                            this.notify_user(told.into(), cx);
+                        }
+                        None => this.turn_to(Page::Account, window, cx),
+                    })),
+            )
+            .children(link.map(|link| {
+                // infoProfileLabeledButtonQr
                 div()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(emoji::text(&me.name)),
-                    )
-                    .child(
-                        div().truncate().text_color(c("windowSubTextFg")).child(under.join(" · ")),
-                    ),
-            );
+                    .id("settings-qr")
+                    .absolute()
+                    .right(px(15.))
+                    .top(px(31.))
+                    .size(px(34.))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(c("windowBgOver")))
+                    .child(icon("menu_qr_code", c("windowActiveTextFg"), scale))
+                    .on_click(cx.listener(move |this, _, window, cx| this.ask(Dialog::Qr(link.clone()), window, cx)))
+            }));
         let link = |id, name, label, value: String, page: Page| {
             page_row(id, name, label, value, scale)
                 .on_click(cx.listener(move |this, _, window, cx| this.turn_to(page, window, cx)))
