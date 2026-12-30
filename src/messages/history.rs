@@ -69,6 +69,8 @@ pub struct Shown {
     pub sending: crate::messages::sending::Sending,
     /// What the deleted messages have become
     pub dusts: RefCell<crate::messages::dust::Dusts>,
+    /// The files that are held over the chat
+    pub dropping: RefCell<crate::messages::dropping::Dropping>,
     /// Who runs the group
     pub ranks: crate::messages::ranks::Ranks,
     /// The polls whose votes were seen

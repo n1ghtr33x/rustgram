@@ -77,7 +77,8 @@ impl Rustgram {
             .flex_col()
             .bg(c("historyScrollBarBg").opacity(0.))
             .border_l_1()
-            .border_color(c("shadowFg"));
+            .border_color(c("shadowFg"))
+            .on_drag_move(cx.listener(|this, event, _, cx| this.files_held(event, cx)));
         let Some(chat) = self.selected.and_then(|id| self.chat(id)) else {
             // The wallpaper of all chats is behind it, as in a chat.
             return base.items_center().justify_center().children(self.wall_layer(0, &self.layout)).child(
@@ -741,5 +742,6 @@ impl Rustgram {
         .children(self.reply_keyboard(width, window, cx).filter(|_| foot.is_none()).map(|keys| {
             anim::show(("keys-in", id as u64), anim::USUAL, keys, |el, t| el.max_h(px(224. * t)))
         }))
+        .child(self.dropping_layer(scale, window, cx))
     }
 }

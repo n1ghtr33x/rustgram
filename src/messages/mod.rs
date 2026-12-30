@@ -6,6 +6,7 @@ pub mod batch;
 pub mod code;
 pub mod corner;
 pub mod dates;
+pub mod dropping;
 pub mod dust;
 pub mod effects;
 pub mod faces;

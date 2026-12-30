@@ -321,7 +321,11 @@ impl Render for Rustgram {
                 }
             }))
             .on_action(cx.listener(|this, _: &Paste, window, cx| this.key_paste_away(window, cx)))
+            // More files for the box that is open. A chat has its own places for them.
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                if this.photos.is_empty() {
+                    return cx.notify();
+                }
                 let sources = paths.paths().iter().cloned().map(Source::File).collect();
                 this.attach(sources, window, cx);
             }))
