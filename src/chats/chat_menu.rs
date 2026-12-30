@@ -26,6 +26,15 @@ fn erasure(private: bool, own: bool, (alone, all): (bool, bool)) -> Option<(bool
     }
 }
 
+/// Filler::addInfo: the entry that shows a chat of this kind
+pub fn info_words(kind: ChatKind) -> (&'static str, &'static str) {
+    match kind {
+        ChatKind::Private => ("menu_profile", t("lng_context_view_profile")),
+        ChatKind::Group => ("menu_info", t("lng_context_view_group")),
+        ChatKind::Channel => ("menu_info", t("lng_context_view_channel")),
+    }
+}
+
 impl Rustgram {
     pub fn open_chat_menu(&mut self, chat: i64, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.menu = None;
@@ -294,7 +303,8 @@ impl Rustgram {
                 },
             )));
         };
-        add("chat-profile", "menu_profile", t("lng_context_view_profile"), |this, id, cx| {
+        let (look, words) = info_words(chat.kind);
+        add("chat-profile", look, words, |this, id, cx| {
             this.open_profile(id, cx)
         });
         let mut offer = |key, icon, label, ask: Ask| {
