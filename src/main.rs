@@ -91,8 +91,8 @@ fn main() {
         // A family in the settings that Windows does not have is not written in.
         kit::theme::font::learn(cx.text_system().all_font_names());
         app::keys::bind(cx);
-        // windowBigDefaultWidth/Height and windowMinWidth/Height
-        let bounds = Bounds::centered(None, size(px(1024.), px(768.)), cx);
+        // windowDefaultWidth/Height and windowMinWidth/Height
+        let bounds = Bounds::centered(None, size(px(800.), px(600.)), cx);
         let mut options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(380.), px(480.))),

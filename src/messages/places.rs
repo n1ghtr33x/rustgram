@@ -283,7 +283,10 @@ fn contact_row(
         let (write, show) = (context.view.clone(), context.view.clone());
         buttons.push(button("contact-write", "Написать").when(free, |el| {
             el.on_click(move |_, window, cx| {
-                let _ = write.update(cx, |this, cx| this.write_to(user, window, cx));
+                let _ = write.update(cx, |this, cx| {
+                    this.section_forward();
+                    this.write_to(user, window, cx)
+                });
             })
         }));
         buttons.push(button("contact-show", "Профиль").when(free, |el| {
@@ -449,6 +452,7 @@ impl Rustgram {
             }
             return;
         };
+        let way = self.sections.next;
         cx.spawn_in(window, async move |this, cx| {
             let answer = functions::create_private_chat(user, false, client).await;
             let _ = this.update_in(cx, |this, window, cx| match answer {
@@ -457,6 +461,7 @@ impl Rustgram {
                     if this.chat(id).is_none() {
                         this.on_new_chat(chat, cx);
                     }
+                    this.sections.next = way;
                     this.open(id, window, cx);
                 }
                 Err(error) => {
