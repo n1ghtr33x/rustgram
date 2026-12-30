@@ -243,6 +243,21 @@ pub fn tf(key: &str, values: &[(&str, &str)]) -> String {
     fill(find(&chosen().langs, key).unwrap_or_else(|| missing(key)), values)
 }
 
+/// The same with values of any kind, written as `format!` writes them.
+pub fn say(key: &str, values: &[(&str, &dyn std::fmt::Display)]) -> String {
+    let values: Vec<_> = values.iter().map(|(name, value)| (*name, value.to_string())).collect();
+    let values: Vec<_> = values.iter().map(|(name, value)| (*name, value.as_str())).collect();
+    tf(key, &values)
+}
+
+/// One word that goes with a number, without the number
+pub fn word(count: i32, key: &str) -> &'static str {
+    find_plural(&chosen().langs, key, count.into()).unwrap_or_else(|| {
+        missing(key);
+        ""
+    })
+}
+
 /// The words that go with a number, which takes the place of `{count}`.
 pub fn tn(key: &str, count: i64, values: &[(&str, &str)]) -> String {
     let text = find_plural(&chosen().langs, key, count).unwrap_or_else(|| missing(key));
@@ -343,7 +358,7 @@ mod tests {
             // Keys go through tables and conditions too.
             let whole = |part: &&str| !part.ends_with('_') && !part.contains('{');
             let keys = source.split('"').filter(|part| part.starts_with("lng_") || part.starts_with("own_"));
-            for part in keys.filter(whole) {
+            for part in keys.filter(whole).map(|part| part.split('#').next().unwrap()) {
                 let there = english.contains_key(part) || english.contains_key(&format!("{part}#other"));
                 assert!(there, "{name}: {part}");
             }

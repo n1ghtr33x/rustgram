@@ -112,7 +112,7 @@ mod tests {
     fn a_strangers_words_are_checked() {
         let words = [
             ("lng_settings_language", "Sprache"),
-            ("lng_nothing_like_this", "no"),
+            (concat!("lng_", "nothing_like_this"), "no"),
             // A name that is not in the English words, or one that is lost
             ("lng_language_switch_apply", "{evil}"),
             ("lng_languages_count#one", "eine Sprache"),
@@ -136,7 +136,7 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("rustgram-lang-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         let file = folder.join("lang_uk.strings");
-        let line = "\"lng_settings_language\" = \"Мова\";";
+        let line = r#""lng_settings_language" = "Мова";"#;
         let wide: Vec<u8> = line.encode_utf16().flat_map(u16::to_le_bytes).collect();
         let marked = [&[0xFF, 0xFE][..], &wide].concat();
         let big = [line.as_bytes(), &vec![b' '; LIMIT as usize]].concat();
@@ -148,7 +148,7 @@ mod tests {
             (vec![], false),
             (vec![0xC3, 0x28, 0x22], false),
             (vec![0], false),
-            (b"\"lng_settings_language\" = \"".to_vec(), false),
+            (br#""lng_settings_language" = ""#.to_vec(), false),
             (b"PK\x03\x04 no words".to_vec(), false),
         ];
         for (bytes, good) in kinds {

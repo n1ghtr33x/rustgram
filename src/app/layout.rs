@@ -376,7 +376,7 @@ impl Layout {
                     layout.loud.iter_mut().zip(numbers).for_each(|(to, from)| *to = from);
                 }
                 (name, value) if layout.place.read(name, value) => {}
-                ("language", code) => layout.language = code.into(),
+                ("language", code) if code != "ru" => layout.language = code.into(),
                 ("microphone", id) if !id.is_empty() => layout.microphone = Some(id.into()),
                 ("speaker", id) if !id.is_empty() => layout.speaker = Some(id.into()),
                 ("device_name", name) if !name.is_empty() => layout.device = Some(name.into()),
