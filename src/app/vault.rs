@@ -3,7 +3,7 @@
 //! passcode: storage_domain.cpp. While the file is there, the bases open with
 //! the key only, and the program begins with the page for the passcode.
 
-use crate::{app::outside, telegram::td};
+use crate::{app::outside, kit::lang::t, telegram::td};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use pbkdf2::{
     hmac::{Hmac, KeyInit, Mac},
@@ -13,11 +13,17 @@ use pbkdf2::{
 use std::{
     fs, io,
     io::Write,
+    os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
     path::{Path, PathBuf},
     sync::{
         Mutex,
         atomic::{AtomicBool, Ordering},
     },
+};
+use tdlib_rs::{functions, types};
+use windows::Win32::{
+    Foundation::HANDLE,
+    Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle},
 };
 
 /// As much work as for the passcode itself: whoever has the file guesses the
@@ -114,8 +120,8 @@ pub enum Step {
     /// The file is written. In front of `Drop` that is only to have the disk
     /// keep what was done to the bases before the file goes.
     Keep,
-    /// The base of a client gets the key, or loses it
-    Set(i32, bool),
+    /// One of the bases gets the key, or loses it
+    Set(usize, bool),
     /// The file steps aside: `drop_file`
     Drop,
 }
@@ -124,12 +130,36 @@ pub enum Step {
 /// one only: TdDb::as_db_key. So the file is there before the first base has
 /// the key and goes after the last one has lost it, and `Rustgram::open_base`
 /// tries both.
-pub fn plan(on: bool, clients: &[i32]) -> Vec<Step> {
-    let bases = clients.iter().map(|client| Step::Set(*client, on));
+pub fn plan(on: bool, bases: usize) -> Vec<Step> {
+    let bases = (0..bases).map(|base| Step::Set(base, on));
     match on {
         true => [Step::Keep].into_iter().chain(bases).collect(),
         false => bases.chain([Step::Keep, Step::Drop]).collect(),
     }
+}
+
+/// Gives the base of an account this key, an empty one to make it plain. TDLib
+/// says that it has done so even if it could not write the new file, and goes
+/// on with the old one: Binlog::do_reindex. Its place is looked at for that.
+pub async fn rekey(key: String, client: i32, number: u32) -> Result<(), types::Error> {
+    let file = td::folder(number).join("db").join("td.binlog");
+    let before = which(&file);
+    functions::set_database_encryption_key(key, client).await?;
+    match before.is_some() && which(&file) == before {
+        true => Err(types::Error { code: 0, message: t("own_could_not_write_the_chats").into() }),
+        false => Ok(()),
+    }
+}
+
+/// Which file is there under this name. Nothing in it is read, so it does not
+/// matter that TDLib has locked it.
+fn which(path: &Path) -> Option<[u32; 3]> {
+    let file = fs::OpenOptions::new().access_mode(0).open(path).ok()?;
+    let mut about = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the handle is open as long as `file` is there, and Windows fills
+    // a structure of ours.
+    unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut about) }.ok()?;
+    Some([about.dwVolumeSerialNumber, about.nFileIndexHigh, about.nFileIndexLow])
 }
 
 /// The key of the file, which `code` opens from now on: a new one if there is
@@ -164,10 +194,9 @@ pub fn leave(leaving: bool) {
     now().leaving = leaving;
 }
 
-/// The bases are plain, as TDLib says. It says so too if it could not write
-/// one of them, Binlog::do_reindex, so the file only steps aside until all of
-/// them have opened without the key: `forget`. The key stays known till the
-/// program ends, for the same reason.
+/// The bases are plain, as far as anybody can tell. The file still only steps
+/// aside until all of them have opened without the key: `forget`. The key
+/// stays known till then too.
 pub fn drop_file() -> io::Result<()> {
     aside(&path())?;
     now().leaving = false;
@@ -189,15 +218,35 @@ fn back_in(path: &Path) -> bool {
     fs::rename(path.with_extension("old"), path).is_ok()
 }
 
-/// All bases have opened without the key.
-pub fn forget() {
-    if there() {
+/// Whether the file has stepped aside at an earlier start, and it is not yet
+/// known that nobody needs it
+pub fn unsure() -> bool {
+    key().is_none() && path().with_extension("old").exists()
+}
+
+/// The bases of these accounts have opened without the key. If there are no
+/// other ones, nobody needs it any more.
+pub fn forget(numbers: &[u32]) {
+    // Somebody may be making a new one right now.
+    let Some(_claim) = claim() else { return };
+    let ours: Vec<PathBuf> = numbers.iter().map(|number| td::folder(*number)).collect();
+    if there() || others(&td::root(), &ours) {
         return;
     }
     now().key = None;
     if let Err(error) = gone(fs::remove_file(path().with_extension("old"))) {
         eprintln!("the old file of the key: {error}");
     }
+}
+
+/// Whether there are bases beside these ones: the list of the accounts may be
+/// lost, or shorter than it was.
+fn others(root: &Path, ours: &[PathBuf]) -> bool {
+    let Ok(all) = fs::read_dir(root) else { return true };
+    all.flatten().any(|entry| {
+        let name = entry.file_name().to_string_lossy().starts_with("tdlib-data");
+        name && !ours.contains(&entry.path()) && entry.path().join("db").join("td.binlog").exists()
+    })
 }
 
 /// Without the passcode: everything that TDLib has kept here of accounts whose
@@ -339,7 +388,7 @@ mod tests {
         fn act(&mut self, step: Step, key: u8) {
             match step {
                 Step::Keep => self.file = Some(key),
-                Step::Set(client, on) => self.bases[client as usize] = on.then_some(key),
+                Step::Set(base, on) => self.bases[base] = on.then_some(key),
                 Step::Drop => (self.file, self.old) = (None, self.file),
             }
         }
@@ -361,7 +410,7 @@ mod tests {
             for odd in [before, None] {
                 let mut disk = Disk { file: before, old: None, bases: vec![odd, before, before] };
                 assert!(disk.starts());
-                let steps = plan(on, &[0, 1, 2]);
+                let steps = plan(on, 3);
                 for (i, step) in steps.iter().enumerate() {
                     disk.act(*step, KEY);
                     assert!(disk.starts(), "{on} {i}");
@@ -381,8 +430,40 @@ mod tests {
         // An account that is not signed in is in no plan, and opens with the
         // file as well; without it only what never had a key does.
         let alone = Disk { file: Some(KEY), old: None, bases: vec![None] };
-        assert!(alone.starts() && plan(true, &[]) == [Step::Keep]);
+        assert!(alone.starts() && plan(true, 0) == [Step::Keep]);
         assert!(!Disk { file: None, old: None, bases: vec![Some(KEY)] }.starts());
+    }
+
+    #[test]
+    fn a_base_that_was_not_written_anew_is_noticed() {
+        let folder = folder("which");
+        let (base, fresh) = (folder.join("td.binlog"), folder.join("td.binlog.new"));
+        fs::write(&base, "old").unwrap();
+        let before = which(&base);
+        assert!(before.is_some() && which(&fresh).is_none());
+        // More is written into the same file.
+        fs::OpenOptions::new().append(true).open(&base).unwrap().write_all(b" and more").unwrap();
+        assert_eq!(which(&base), before);
+        // Binlog::do_reindex
+        fs::write(&fresh, "new").unwrap();
+        fs::remove_file(&base).unwrap();
+        fs::rename(&fresh, &base).unwrap();
+        assert!(which(&base).is_some() && which(&base) != before);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_base_that_nobody_has_opened_still_needs_the_key() {
+        let folder = folder("others");
+        let account = |name: &str| folder.join(name);
+        let ours = [account("tdlib-data"), account("tdlib-data-2")];
+        for path in &ours {
+            fs::create_dir_all(path.join("db")).unwrap();
+            fs::write(path.join("db").join("td.binlog"), "x").unwrap();
+        }
+        fs::write(account("tdlib-data.old"), "x").unwrap();
+        assert!(!others(&folder, &ours) && others(&folder, &ours[..1]) && others(&account("never"), &ours));
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

@@ -37,6 +37,22 @@ pub fn write_whole(path: &Path, bytes: impl AsRef<[u8]>) -> io::Result<()> {
     fs::rename(fresh, path)
 }
 
+/// The words of a file of ours, none if there is no such file. Another program
+/// may hold it for a moment, and what is in it must not be taken for lost.
+pub fn read_whole(path: &Path) -> io::Result<String> {
+    let read = || match fs::read(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        read => read.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()),
+    };
+    for _ in 0..10 {
+        match read() {
+            Err(_) => std::thread::sleep(Duration::from_millis(100)),
+            text => return text,
+        }
+    }
+    read()
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Layout {
     /// Chosen by the user; otherwise it follows the window
@@ -287,8 +303,15 @@ impl Layout {
     }
 
     pub fn load() -> Self {
-        let text = fs::read_to_string(Self::path()).unwrap_or_default();
-        let mut layout = Self { kept: true, ..Self::parse(&text) };
+        let read = read_whole(&Self::path());
+        let text = read.as_deref().unwrap_or_default();
+        let mut layout = Self { kept: true, ..Self::parse(text) };
+        if let Err(error) = &read {
+            // Nobody knows whether there is a passcode, so nothing is shown,
+            // and what could not be read is not written over.
+            eprintln!("layout.txt: {error}");
+            (layout.kept, layout.lock) = (false, Some(crate::app::lock::UNREAD.into()));
+        }
         // Copies of wallpapers that the settings no longer name. A file that
         // could not be read names none, and then none is removed.
         // Every window reads the settings, and a wallpaper may be tried on by then.

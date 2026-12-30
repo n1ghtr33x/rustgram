@@ -29,6 +29,8 @@ use tdlib_rs::functions;
 
 /// The same work as OWASP asks for, so that a stolen file says little.
 const ROUNDS: u32 = 600_000;
+/// Stands for the code while the settings could not be read. Nothing fits it.
+pub const UNREAD: &str = "";
 /// Minutes without a touch; zero means never.
 const USUAL: u32 = 60;
 /// kDefaultCustom of auto_lock_box.cpp
@@ -203,12 +205,16 @@ impl Shell {
         })
         .detach();
         window.focus(&field.focus_handle(cx), cx);
-        // There is a key, but the settings know of no passcode: one of the
-        // bases was not made plain after all, or the settings are lost.
-        let still = view.read(cx).layout.lock.is_none();
+        let why = match view.read(cx).layout.lock.as_deref() {
+            // There is a key, but the settings know of no passcode: one of the
+            // bases was not made plain after all, or the settings are lost.
+            None => Some(t("own_some_chats_are_still_encrypted")),
+            Some(UNREAD) => Some(t("own_could_not_read_the_settings")),
+            Some(_) => None,
+        };
         self.lock = Some(Lock {
             field,
-            error: still.then(|| t("own_some_chats_are_still_encrypted").into()),
+            error: why.map(Into::into),
             wrong: 0,
             until: Instant::now(),
             busy: false,
@@ -414,6 +420,8 @@ impl Shell {
             cx.defer_in(window, |shell, window, cx| shell.ask_hello(window, cx));
         }
         let lock = self.lock.as_ref()?;
+        // There may be no code at all then, and the next start tells.
+        let unread = self.view().read(cx).layout.lock.as_deref() == Some(UNREAD);
         let scale = window.scale_factor();
         let quiet = |text: &'static str| {
             div()
@@ -481,13 +489,13 @@ impl Shell {
             )
             .children((lock.hello == Hello::Later).then(|| quiet(t("lng_passcode_winhello"))))
             .children(lock.forgot.is_some().then(|| quiet(warning)))
-            .child(
+            .children((!unread).then(|| {
                 match lock.forgot.is_some() {
                     true => link(lose, "attentionButtonFg"),
                     false => link(t("own_forgot_the_code"), "windowActiveTextFg"),
                 }
-                .on_click(cx.listener(|shell, _, window, cx| shell.give_up(window, cx))),
-            );
+                .on_click(cx.listener(|shell, _, window, cx| shell.give_up(window, cx)))
+            }));
         Some(
             div()
                 .size_full()
@@ -569,17 +577,18 @@ impl Rustgram {
         Err(t("own_could_not_save_the").into())
     }
 
-    /// The clients of all accounts that are signed in, and whether there is
-    /// no other one. TDLib changes the key of a base only for these. This may
-    /// be a window beside the main one, so all windows are asked.
-    fn bases(&self, cx: &Context<Self>) -> (Vec<i32>, bool) {
-        let signed = |view: &Self| view.client().filter(|_| view.login.is_none());
-        let mut all: Vec<Option<i32>> = self.room_others(cx).iter().map(|view| signed(view.read(cx))).collect();
+    /// The clients of all accounts that are signed in, with the numbers of
+    /// these, and whether there is no other one. TDLib changes the key of a
+    /// base only for these. This may be a window beside the main one, so all
+    /// windows are asked.
+    fn bases(&self, cx: &Context<Self>) -> (Vec<(i32, u32)>, bool) {
+        let signed = |view: &Self| Some((view.client().filter(|_| view.login.is_none())?, view.number));
+        let mut all: Vec<_> = self.room_others(cx).iter().map(|view| signed(view.read(cx))).collect();
         all.push(signed(self));
-        let mut clients: Vec<i32> = all.iter().flatten().copied().collect();
-        clients.sort();
-        clients.dedup();
-        (clients, all.iter().all(Option::is_some))
+        let mut bases: Vec<(i32, u32)> = all.iter().flatten().copied().collect();
+        bases.sort();
+        bases.dedup();
+        (bases, all.iter().all(Option::is_some))
     }
 
     /// Encrypts the bases of all accounts, or makes them plain again and,
@@ -621,13 +630,17 @@ impl Rustgram {
                     // none is left behind with it.
                     let begun = this.update(cx, |this, cx| {
                         vault::leave(!on);
-                        this.bases(cx)
+                        let (bases, all) = this.bases(cx);
+                        // One of them may still need the last key.
+                        let wait = on && vault::unsure() && this.all_plain(cx).is_none();
+                        (bases, all, wait)
                     });
                     match begun {
-                        Ok((_, false)) if !on => Err(t("own_sign_in_everywhere_first").into()),
-                        Ok((clients, _)) => {
-                            count = clients.len();
-                            run(vault::plan(on, &clients), code, cx).await
+                        Ok((_, false, _)) if !on => Err(t("own_sign_in_everywhere_first").into()),
+                        Ok((.., true)) => Err(t("own_wait_until_it_is_done").into()),
+                        Ok((bases, ..)) => {
+                            count = bases.len();
+                            run(on, &bases, code, cx).await
                         }
                         Err(_) => Err(String::new()),
                     }
@@ -649,10 +662,11 @@ impl Rustgram {
                     _ => t("own_the_chats_are_not_encrypted"),
                 };
                 // The code goes last: until then it opens what is there.
-                if off && result.is_ok() {
-                    this.change_layout(|layout| (layout.lock, layout.hello) = (None, false), cx);
-                }
-                this.safety_result(number, result.map(|_| words), window, cx);
+                let result = match result {
+                    Ok(_) if off => this.keep_code(None, false, cx),
+                    result => result.map(drop),
+                };
+                this.safety_result(number, result.map(|()| words), window, cx);
             });
         })
         .detach();
@@ -795,12 +809,12 @@ impl Rustgram {
 }
 
 /// Goes through the steps, each after the one before it is done, and says
-/// which bases have the key now. Whatever stops it, they open with the file
-/// that is there: vault::plan
-async fn run(steps: Vec<vault::Step>, code: String, cx: &AsyncApp) -> Result<Vec<i32>, String> {
-    let set = |key: String, client| async move {
-        let done = functions::set_database_encryption_key(key, client).await;
-        done.map_err(|error| {
+/// which clients have the key now. Whatever stops it, the bases open with the
+/// file that is there: vault::plan
+async fn run(on: bool, bases: &[(i32, u32)], code: String, cx: &AsyncApp) -> Result<Vec<i32>, String> {
+    let set = |key: String, base: usize| async move {
+        let (client, number) = bases[base];
+        vault::rekey(key, client, number).await.map_err(|error| {
             // TDLib never says the key in its words.
             eprintln!("TDLib: {} {}", error.code, error.message);
             explain(&error.message)
@@ -811,29 +825,32 @@ async fn run(steps: Vec<vault::Step>, code: String, cx: &AsyncApp) -> Result<Vec
         t("own_could_not_save_the").to_string()
     };
     let (mut plain, mut given) = (Vec::new(), Vec::new());
-    for step in steps {
+    for step in vault::plan(on, bases.len()) {
         let done = match step {
             vault::Step::Keep => {
                 let code = code.clone();
                 cx.background_executor().spawn(async move { vault::keep(&code) }).await.map(drop).map_err(said)
             }
-            vault::Step::Set(client, true) => {
-                let key = vault::key().map(|key| key.word()).unwrap_or_default();
+            vault::Step::Set(base, true) => {
                 // A base that stays plain now is encrypted later: `give_key`
-                given.extend(set(key, client).await.is_ok().then_some(client));
+                if let Some(key) = vault::key()
+                    && set(key.word(), base).await.is_ok()
+                {
+                    given.push(bases[base].0);
+                }
                 Ok(())
             }
-            vault::Step::Set(client, false) => {
-                plain.push(client);
-                set(String::new(), client).await
+            vault::Step::Set(base, false) => {
+                plain.push(base);
+                set(String::new(), base).await
             }
             vault::Step::Drop => vault::drop_file().map_err(said),
         };
         if let Err(error) = done {
             // The file stays, so what is plain already gets the key back.
             if let Some(key) = vault::key() {
-                for client in plain {
-                    let _ = set(key.word(), client).await;
+                for base in plain {
+                    let _ = set(key.word(), base).await;
                 }
             }
             return Err(error);
