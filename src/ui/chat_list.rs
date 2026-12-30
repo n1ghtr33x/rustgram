@@ -486,7 +486,8 @@ impl Rustgram {
         // The next frame may ask for more chats by what this one measures.
         self.chat_list.drawn.set(true);
         let searching = !self.search.read(cx).text().trim().is_empty();
-        let archived = self.chats.iter().any(|chat| chat.lists.contains_key(&ARCHIVE));
+        let archived = !self.layout.archive_in_menu
+            && self.chats.iter().any(|chat| chat.lists.contains_key(&ARCHIVE));
         let mut chats = self.visible_chats(cx);
         if searching && (self.global.posts || self.global.filters.active()) {
             // Only messages have a kind and a time.
@@ -653,7 +654,7 @@ impl Rustgram {
             .children(self.entrance_plate(narrow, cx))
             .children(self.birthday_plate(narrow, scale, cx))
             .when(self.folder == ARCHIVE && !searching, |el| {
-                el.child(
+                el.child(self.archive_right_click(
                     div()
                         .id("leave-archive")
                         .flex_none()
@@ -673,7 +674,8 @@ impl Rustgram {
                             this.forums.open = None;
                             cx.notify();
                         })),
-                )
+                    cx,
+                ))
             })
             .child({
                 let list = div()
@@ -949,7 +951,9 @@ impl Rustgram {
         let folder = slide.from;
         let chats = self.chats_in(folder, "");
         let rows = self.chats_rows(chats, folder, None, &slide.scroll, narrow, width, scale, cx);
-        let archived = folder == ALL && self.chats.iter().any(|chat| chat.lists.contains_key(&ARCHIVE));
+        let archived = folder == ALL
+            && !self.layout.archive_in_menu
+            && self.chats.iter().any(|chat| chat.lists.contains_key(&ARCHIVE));
         let was = div()
             .id("dialogs-was")
             .track_scroll(&slide.scroll)

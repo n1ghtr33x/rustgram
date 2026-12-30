@@ -1,6 +1,7 @@
 //! The list of chats and what is done with a whole chat.
 
 pub mod chat_menu;
+pub mod archive;
 pub mod choose;
 pub mod drafts;
 pub mod export;

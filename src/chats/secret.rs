@@ -58,6 +58,8 @@ pub enum Ask {
     /// It is about several chats, which are not secret ones. This is only
     /// their way to a box: `chats/choose.rs`.
     Several(crate::chats::choose::Several),
+    /// The same for what is about the archive: `chats/archive.rs`
+    Archive(crate::chats::archive::Page),
 }
 
 /// The timers that Telegram offers, in seconds
@@ -167,6 +169,10 @@ impl Rustgram {
             }
             Ask::Key { chat } => ("Ключ шифрования", self.key_box(chat), "", "lightButtonFg"),
             Ask::Several(several) => self.choice_box(several),
+            Ask::Archive(page) => {
+                let (title, body) = self.archive_box(page, cx);
+                (title, body, "", "lightButtonFg")
+            }
         }
     }
 
@@ -201,7 +207,7 @@ impl Rustgram {
         match ask {
             Ask::Start { user } => self.start_secret(user, window, cx),
             Ask::End { chat } => self.end_secret(chat, cx),
-            Ask::Timer { .. } | Ask::Key { .. } => {}
+            Ask::Timer { .. } | Ask::Key { .. } | Ask::Archive(_) => {}
             Ask::Several(several) => self.choice_agreed(several, cx),
         }
     }

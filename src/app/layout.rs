@@ -30,6 +30,8 @@ pub struct Layout {
     pub collapsed: bool,
     /// The archive is one line above the chats
     pub archive_folded: bool,
+    /// It is not in the list at all but in the main menu
+    pub archive_in_menu: bool,
     dragging: bool,
     /// Made-up chats must not change the settings.
     kept: bool,
@@ -183,13 +185,14 @@ impl Layout {
     }
 
     /// The settings that are only written down when they are on
-    fn flags(&mut self) -> [(&'static str, &mut bool); 21] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 22] {
         [
             ("wallpaper_tile", &mut self.tile_day),
             ("wallpaper_night_tile_off", &mut self.no_tile_night),
             ("auto_night", &mut self.themes.auto),
             ("system_accent", &mut self.themes.system_accent),
             ("archive_folded", &mut self.archive_folded),
+            ("archive_in_menu", &mut self.archive_in_menu),
             ("notification_sound_off", &mut self.no_sound),
             ("notification_text_off", &mut self.no_preview),
             ("send_with_ctrl_enter", &mut self.ctrl_enter),

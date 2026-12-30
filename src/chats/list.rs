@@ -4,7 +4,7 @@
 
 use crate::{
     app::keys::Keys,
-    chats::{choose::Choice, moving::{Drawn, Moving}, quick::Press, swipe::Swipe},
+    chats::{archive, choose::Choice, moving::{Drawn, Moving}, quick::Press, swipe::Swipe},
     groups::manage::Sure,
     kit::anim,
     kit::boxes::Dialog,
@@ -14,10 +14,10 @@ use crate::{
     telegram::model::{ALL, ARCHIVE, Chat, ChatKind, Promo},
     stories::unfold::Unfold,
     telegram::td::list_of,
-    ui::{Hold, LINE, Preview, Rustgram, active_button, badge, menu_item, popup},
+    ui::{Hold, LINE, Preview, Rustgram, active_button, badge},
 };
 use gpui::{
-    AnyElement, Context, Div, Focusable, FontWeight, MouseButton, Pixels, Point, ScrollHandle, Stateful,
+    AnyElement, Context, Div, Focusable, FontWeight, Pixels, Point, ScrollHandle, Stateful,
     Window, div, point, prelude::*, px,
 };
 use std::{
@@ -84,6 +84,8 @@ pub struct ListState {
     /// The menu of the list that is open, and where: that of the archive or
     /// of the chosen chats
     pub archive_menu: Option<(Menu, Point<Pixels>)>,
+    /// What is set about the archive
+    pub archive: archive::Kept,
     /// The chats that are chosen to do something with all of them
     pub choice: Choice,
     /// The chat that is looked into without opening it, and the press on a
@@ -98,6 +100,8 @@ pub struct ListState {
     pub unfold: Unfold,
     /// The list shows only photos: the last frame knew it.
     pub narrow: bool,
+    /// How many dots of the screen a point has, for the icons of boxes
+    pub scale: f32,
     /// Folders whose chats have all come, and those that more is asked for
     full: HashSet<i32>,
     asking: HashSet<i32>,
@@ -206,6 +210,7 @@ impl Rustgram {
 
     /// Keeps the list in step with the window. Called with every frame.
     pub fn chats_follow_list(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.chat_list.scale = window.scale_factor();
         self.chat_list.focused = self.search.focus_handle(cx).is_focused(window);
         self.chat_list.narrow = !crate::app::layout::is_single(window) && self.layout.collapsed;
         self.forum_rows_preload(cx);
@@ -448,52 +453,22 @@ impl Rustgram {
 
     /// The row of the archive opens it, and the right button its menu.
     pub fn archive_clicks(&self, row: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
-        row.on_click(cx.listener(|this, _, _, cx| {
+        let row = row.on_click(cx.listener(|this, _, _, cx| {
             this.folder = ARCHIVE;
             this.forums.open = None;
             cx.notify();
-        }))
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
-                this.chat_list.archive_menu = Some((Menu::Archive, event.position));
-                cx.notify();
-            }),
-        )
+        }));
+        self.archive_right_click(row, cx)
     }
 
-    /// The menu of the archive: one line or a whole row, and reading it all.
+    /// The menu over the list, whichever is open.
     pub fn archive_menu(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (menu, at) = self.chat_list.archive_menu?;
         match menu {
-            Menu::Archive => {}
-            Menu::Preview => return self.preview_popup(at, scale, cx),
-            _ => return self.choice_menu(menu == Menu::ChosenFolders, at, self.chat_list.narrow, scale, cx),
+            Menu::Archive => Some(self.archive_actions(at, scale, cx)),
+            Menu::Preview => self.preview_popup(at, scale, cx),
+            _ => self.choice_menu(menu == Menu::ChosenFolders, at, self.chat_list.narrow, scale, cx),
         }
-        let folded = self.layout.archive_folded;
-        let (name, words) = match folded {
-            true => ("menu_expand", t("lng_context_archive_expand")),
-            false => ("menu_collapse", t("lng_context_archive_collapse")),
-        };
-        let fold = menu_item("archive-fold", name, words, scale).on_click(cx.listener(
-            move |this, _, _, cx| {
-                this.chat_list.archive_menu = None;
-                this.change_layout(|layout| layout.archive_folded = !folded, cx);
-            },
-        ));
-        let words = t("lng_context_mark_read_all");
-        let read = menu_item("archive-read", "menu_read", words, scale)
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.chat_list.archive_menu = None;
-                this.ask_read_all(ARCHIVE, window, cx);
-            }));
-        let (unread, _) = self.unread_in(ARCHIVE);
-        let items = [Some(fold), (unread > 0).then_some(read)].into_iter().flatten().collect();
-        let close = cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
-            this.chat_list.archive_menu = None;
-            cx.notify();
-        });
-        Some(popup(at, items, close))
     }
 
     /// «Mark as read» in the menu of a folder or of the archive. When very
