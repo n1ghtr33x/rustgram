@@ -215,14 +215,18 @@ impl Chosen {
         }
     }
 
-    /// Adds or removes a message; with Shift, adds everything on the way to it.
-    fn press(&mut self, id: i64, shift: bool, known: &[i64]) {
+    /// Adds or removes a message with the rest of its `group`; with Shift,
+    /// adds everything on the way to it.
+    fn press(&mut self, id: i64, group: &[i64], shift: bool, known: &[i64]) {
         let range = self.last.min(id)..=self.last.max(id);
         if shift && self.ids.contains(&self.last) && known.contains(&self.last) {
             self.ids.extend(known.iter().filter(|id| range.contains(id)));
-        } else if !self.ids.remove(&id) {
-            self.ids.insert(id);
+        } else if group.iter().all(|id| self.ids.contains(id)) {
+            self.ids.retain(|id| !group.contains(id));
+            self.last = id;
+            return;
         }
+        self.ids.extend(group);
         self.last = id;
     }
 }
@@ -318,28 +322,35 @@ impl Rustgram {
         Some(way.into_iter().filter(|id| known.contains(id)).collect())
     }
 
+    /// Pictures shown as one are chosen as one: changeSelectionAsGroup.
     pub fn choose_message(&mut self, id: i64, shift: bool, cx: &mut Context<Self>) {
+        let Some(chat) = self.selected.and_then(|id| self.chat(id)) else { return };
+        let whole = crate::media::album::members(&chat.messages, id);
+        self.choose_these(id, whole.into_iter().map(|part| part.id).collect(), shift, cx)
+    }
+
+    /// One picture of an album alone: changeSelection
+    pub fn choose_part(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.choose_these(id, vec![id], false, cx)
+    }
+
+    /// The picture of an album under the pointer: PointState::GroupPart
+    fn part_at(&self, at: Point<Pixels>) -> Option<i64> {
+        self.bar.shown.parts.borrow().iter().find(|(_, place)| place.contains(&at)).map(|(id, _)| *id)
+    }
+
+    fn choose_these(&mut self, id: i64, mut group: Vec<i64>, shift: bool, cx: &mut Context<Self>) {
         // The drag that has just ended has chosen already.
         if std::mem::take(&mut self.chosen.dragged) {
             return;
         }
-        let Some(chat) = self.selected.and_then(|id| self.chat(id)) else { return };
         let known = self.chosen_known();
         if !known.contains(&id) {
             return;
         }
+        group.retain(|id| known.contains(id));
         let mut chosen = self.chosen.clone();
-        chosen.press(id, shift, &known);
-        // Pictures shown as one are chosen as one.
-        let whole = |id: i64| crate::media::album::members(&chat.messages, id).into_iter().map(|m| m.id);
-        if chosen.ids.contains(&id) {
-            let new: Vec<i64> = chosen.ids.difference(&self.chosen.ids).copied().collect();
-            chosen.ids.extend(new.into_iter().flat_map(whole).filter(|id| known.contains(id)));
-        } else {
-            whole(id).for_each(|part| {
-                chosen.ids.remove(&part);
-            });
-        }
+        chosen.press(id, &group, shift, &known);
         if chosen.ids.len() > MOST {
             self.notify_user(say("own_you_can_choose_up", &[("MOST", &MOST)]), cx);
             return;
@@ -821,12 +832,19 @@ pub fn cover(message: &Message, row: &RowContext) -> Option<Stateful<gpui::Div>>
             .block_mouse_except_scroll()
             .cursor_pointer()
             .on_mouse_down(MouseButton::Right, move |event, _, cx| {
-                let _ = menu.update(cx, |this, cx| this.open_menu(event.position, message.clone(), None, cx));
+                let _ = menu.update(cx, |this, cx| {
+                    let part = this.selected.zip(this.part_at(event.position));
+                    let part = part.and_then(|(chat, id)| this.message_mut(chat, id).cloned());
+                    this.open_menu(event.position, message.clone(), part, cx)
+                });
             })
             .on_click(move |event: &ClickEvent, _, cx| {
                 cx.stop_propagation();
                 let shift = event.modifiers().shift;
-                let _ = view.update(cx, |this, cx| this.choose_message(id, shift, cx));
+                let _ = view.update(cx, |this, cx| match this.part_at(event.position()) {
+                    Some(part) if !shift => this.choose_part(part, cx),
+                    _ => this.choose_message(id, shift, cx),
+                });
             })
             .when_some(pulled, |el, ids| crate::chats::carry::pulls(el, ids, row)),
     )
@@ -962,7 +980,7 @@ mod tests {
         assert_eq!(known(&rows, &[], Some(7)), [0i64; 0]);
         // Shift does not begin at a message that is not among the rows.
         let mut chosen = Chosen { ids: [5].into(), last: 5, ..Default::default() };
-        chosen.press(20, true, &known(&rows, &[], None));
+        chosen.press(20, &[20], true, &known(&rows, &[], None));
         assert_eq!(chosen.ids, [5, 20].into());
     }
 
@@ -990,7 +1008,7 @@ mod tests {
         chosen.forget(&[12, 99]);
         assert_eq!(chosen.ids, [10, 13].into());
         // Shift no longer begins at the one that is gone.
-        chosen.press(14, true, &[10, 13, 14, 15]);
+        chosen.press(14, &[13, 14], true, &[10, 13, 14, 15]);
         assert_eq!(chosen.ids, [10, 13, 14].into());
         chosen.forget(&[10, 13, 14]);
         assert!(chosen.ids.is_empty());
@@ -1042,15 +1060,21 @@ mod tests {
         let ids = |chosen: &Chosen| chosen.ids.iter().copied().collect::<Vec<_>>();
         let mut chosen = Chosen::default();
         // There is nothing to begin from yet.
-        chosen.press(5, true, &known);
+        chosen.press(5, &[5], true, &known);
         assert_eq!(ids(&chosen), [5]);
-        chosen.press(2, true, &known);
+        chosen.press(2, &[2], true, &known);
         assert_eq!(ids(&chosen), [2, 3, 5]);
-        chosen.press(3, false, &known);
+        chosen.press(3, &[3], false, &known);
         assert_eq!(ids(&chosen), [2, 5]);
         // The last one was taken away, so it begins nothing.
-        chosen.press(8, true, &known);
+        chosen.press(8, &[8], true, &known);
         assert_eq!(ids(&chosen), [2, 5, 8]);
+        // One picture of an album, then the whole of it, then nothing of it
+        chosen.press(3, &[3], false, &known);
+        chosen.press(3, &[1, 2, 3], false, &known);
+        assert_eq!(ids(&chosen), [1, 2, 3, 5, 8]);
+        chosen.press(3, &[1, 2, 3], false, &known);
+        assert_eq!(ids(&chosen), [5, 8]);
     }
 
     #[test]

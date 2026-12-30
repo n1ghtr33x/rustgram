@@ -64,6 +64,8 @@ pub struct Shown {
     returns: Vec<i64>,
     /// Where the bubbles of the messages that are drawn lie
     pub bodies: Rc<RefCell<HashMap<i64, Bounds<Pixels>>>>,
+    /// The same for the pictures of albums
+    pub parts: RefCell<HashMap<i64, Bounds<Pixels>>>,
     /// The button of reactions beside the message under the mouse
     pub corner: RefCell<crate::messages::corner::Corner>,
     /// What has just been sent and flies to its place

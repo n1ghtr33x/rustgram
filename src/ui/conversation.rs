@@ -294,6 +294,7 @@ impl Rustgram {
                 let _ = view.update(cx, |this, cx| {
                     this.bar.shown.spots.borrow_mut().clear();
                     this.bar.shown.bodies.borrow_mut().clear();
+                    this.bar.shown.parts.borrow_mut().clear();
                     let moved = this.flight_step(bounds.size.height.as_f32(), part, &mut |ix| {
                         let mut row = history_row(ix, &rows, &row_cx, &more, (width, barred), window);
                         row.layout_as_root(room, window, cx).height.as_f32()

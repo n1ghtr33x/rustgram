@@ -348,11 +348,15 @@ pub fn message_menu(
     }
     let id = message.id;
     if menu.may_choose {
+        let part = menu.whole.is_some();
         let words = t("lng_context_select_msg");
         items.push(menu_item("choose", "menu_select", words, scale).on_click(cx.listener(
             move |this, _, _, cx| {
                 this.menu = None;
-                this.choose_message(id, false, cx);
+                match part {
+                    true => this.choose_part(id, cx),
+                    false => this.choose_message(id, false, cx),
+                }
             },
         )));
     }
