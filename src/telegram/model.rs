@@ -1243,6 +1243,7 @@ pub fn demo() -> Vec<Chat> {
             mine: true,
             shared: true,
             grows: true,
+            open: true,
         });
         let english = msg(false, 13, "Паша", "See you at the station at nine, don't be late!", 195);
         media.messages.extend([story, gift, small, large, pin, theme, list, english]);

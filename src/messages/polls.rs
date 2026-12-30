@@ -13,7 +13,7 @@ use crate::{
 use gpui::{Context, Div, Entity, Focusable, FontWeight, Window, div, prelude::*, px};
 use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::atomic::Ordering, time::Instant};
 use tdlib_rs::{
-    enums::{InputMessageContent, PollType},
+    enums::{self, InputMessageContent, PollType},
     functions, types,
 };
 
@@ -43,6 +43,8 @@ pub struct Making {
     /// A checklist and not a poll: whether others may add tasks to it, and
     /// tick them. EditTodoListBox
     pub list: Option<(bool, bool)>,
+    /// The message whose checklist is changed, and the numbers of its tasks
+    pub edits: Option<(i64, Vec<i32>)>,
 }
 
 /// How an answer of a poll is drawn: its number, how much of its line is
@@ -181,6 +183,44 @@ fn check_list(title: &str, tasks: &[String]) -> Result<(String, Vec<String>), &'
     }
 }
 
+fn checklist((title, list): (String, Vec<(i32, String)>), (add, mark): (bool, bool)) -> types::InputChecklist {
+    let plain = |text| types::FormattedText { text, entities: Vec::new() };
+    types::InputChecklist {
+        title: plain(title),
+        tasks: list.into_iter().map(|(id, text)| types::InputChecklistTask { id, text: plain(text) }).collect(),
+        others_can_add_tasks: add,
+        others_can_mark_tasks_as_done: mark,
+    }
+}
+
+/// The numbers of the tasks that are not empty: a task that was there keeps
+/// its own, and with it the tick, and a new one gets the next.
+fn numbers(old: &[i32], tasks: &[String]) -> Vec<i32> {
+    let mut last = old.iter().copied().max().unwrap_or(0);
+    let mut number = |at: usize| {
+        old.get(at).copied().unwrap_or_else(|| {
+            last += 1;
+            last
+        })
+    };
+    let filled = tasks.iter().enumerate().filter(|(_, text)| !text.trim().is_empty());
+    filled.map(|(at, _)| number(at)).collect()
+}
+
+/// EditMessage of checklists: what was not changed keeps its look and its
+/// custom emoji.
+fn keep_look(checklist: &mut types::InputChecklist, old: types::Checklist) {
+    if checklist.title.text == old.title.text {
+        checklist.title = old.title;
+    }
+    for task in old.tasks {
+        let same = |new: &&mut types::InputChecklistTask| new.id == task.id && new.text.text == task.text.text;
+        if let Some(new) = checklist.tasks.iter_mut().find(same) {
+            new.text = task.text;
+        }
+    }
+}
+
 impl Rustgram {
     fn making(&mut self) -> Option<&mut Making> {
         match &mut self.dialog {
@@ -251,6 +291,7 @@ impl Rustgram {
             quiz: false,
             right: None,
             list: None,
+            edits: None,
         };
         self.ask(Dialog::Poll(making), window, cx);
     }
@@ -267,8 +308,32 @@ impl Rustgram {
             quiz: false,
             right: None,
             list: Some((true, true)),
+            edits: None,
         };
         self.ask(Dialog::Poll(making), window, cx);
+    }
+
+    /// PeerMenuEditTodoList: the same box with a checklist that is sent
+    pub fn edit_tasks(&mut self, chat: i64, message: i64, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = None;
+        let Some(tasks) = self.message(chat, message).and_then(|m| m.tasks.clone()) else { return };
+        self.ask_tasks(chat, window, cx);
+        let mut options = Vec::new();
+        for task in &tasks.list {
+            let field = self.poll_field(t("lng_todo_create_list_add"), window, cx);
+            field.update(cx, |field, cx| field.set(&task.text, cx));
+            options.push(field);
+        }
+        let Some(making) = self.making() else { return };
+        making.question.clone().update(cx, |field, cx| field.set(&tasks.title, cx));
+        // The empty line for one more stays the last.
+        let Some(making) = self.making() else { return };
+        options.append(&mut making.options);
+        options.truncate(TASKS);
+        making.options = options;
+        making.list = Some((tasks.open, tasks.shared));
+        making.edits = Some((message, tasks.list.iter().map(|task| task.id).collect()));
+        cx.notify();
     }
 
     pub fn poll_box(&self, making: &Making, scale: f32, cx: &mut Context<Self>) -> Div {
@@ -399,9 +464,14 @@ impl Rustgram {
         let options: Vec<String> = making.options.iter().map(text).collect();
         if let Some(rights) = making.list {
             return match check_list(&text(&making.question), &options) {
-                Ok(ready) => {
+                Ok((title, list)) => {
                     self.close_dialog(window, cx);
-                    self.send_tasks(making.chat, ready, rights, cx)
+                    let old = making.edits.as_ref().map_or(&[][..], |(_, old)| old);
+                    let list = std::iter::zip(numbers(old, &options), list).collect();
+                    match making.edits {
+                        Some((message, _)) => self.save_tasks(making.chat, message, (title, list), rights, cx),
+                        None => self.send_tasks(making.chat, (title, list), rights, cx),
+                    }
                 }
                 Err(mistake) => self.notify_user(t(mistake).into(), cx),
             };
@@ -465,35 +535,56 @@ impl Rustgram {
     fn send_tasks(
         &mut self,
         chat: i64,
-        (title, list): (String, Vec<String>),
+        (title, list): (String, Vec<(i32, String)>),
         (add, mark): (bool, bool),
         cx: &mut Context<Self>,
     ) {
         if self.selected != Some(chat) || !self.can_write() {
             return;
         }
-        let list = std::iter::zip(1.., list);
         if self.td.is_none() {
-            let list = list.map(|(id, text)| tasks::Task { id, text, done: false }).collect();
+            let list = list.into_iter().map(|(id, text)| tasks::Task { id, text, done: false }).collect();
             self.add_demo_message(chat, String::new(), None, None, None);
             if let Some(chat) = self.chat_mut(chat)
                 && let Some(last) = chat.messages.last_mut()
             {
-                last.tasks = Some(tasks::Tasks { title, list, mine: true, shared: mark, grows: true });
+                last.tasks = Some(tasks::Tasks { title, list, mine: true, shared: mark, grows: true, open: add });
                 chat.last = Some(last.clone());
             }
             self.rebuild();
             return cx.notify();
         }
-        let plain = |text| types::FormattedText { text, entities: Vec::new() };
-        let checklist = types::InputChecklist {
-            title: plain(title),
-            tasks: list.map(|(id, text)| types::InputChecklistTask { id, text: plain(text) }).collect(),
-            others_can_add_tasks: add,
-            others_can_mark_tasks_as_done: mark,
-        };
+        let checklist = checklist((title, list), (add, mark));
         let content = InputMessageContent::InputMessageChecklist(types::InputMessageChecklist { checklist });
         self.post(chat, vec![content], None, cx);
+    }
+
+    fn save_tasks(
+        &mut self,
+        chat: i64,
+        message: i64,
+        (title, list): (String, Vec<(i32, String)>),
+        (add, mark): (bool, bool),
+        cx: &mut Context<Self>,
+    ) {
+        let Some(client) = self.client() else {
+            if let Some(tasks) = self.message_mut(chat, message).and_then(|m| m.tasks.as_mut()) {
+                let done = |id| tasks.list.iter().any(|task| task.id == id && task.done);
+                tasks.list = list.into_iter().map(|(id, text)| tasks::Task { id, text, done: done(id) }).collect();
+                (tasks.title, tasks.open, tasks.shared) = (title, add, mark);
+            }
+            self.refresh();
+            return cx.notify();
+        };
+        let mut checklist = checklist((title, list), (add, mark));
+        let request = async move {
+            let enums::Message::Message(full) = functions::get_message(chat, message, client).await?;
+            if let enums::MessageContent::MessageChecklist(old) = full.content {
+                keep_look(&mut checklist, old.list);
+            }
+            functions::edit_message_checklist(chat, message, checklist, client).await.map(drop)
+        };
+        self.attempt(t("lng_edit_error"), cx, request);
     }
 
     pub fn end_poll(&mut self, chat: i64, message: i64, cx: &mut Context<Self>) {
@@ -531,6 +622,24 @@ mod tests {
         assert_eq!(check_list("Дом", &tasks[..1]), Err("lng_todo_choose_tasks"));
         assert_eq!(check_list(&"а".repeat(33), &tasks), Err("own_todo_title_long"));
         assert_eq!(check_list("Дом", &["а".repeat(65)]), Err("own_todo_task_long"));
+    }
+
+    #[test]
+    fn tasks_keep_their_numbers_and_their_look() {
+        let tasks = ["Хлеб", " ", "Сыр", "Чай", ""].map(String::from);
+        assert_eq!(numbers(&[], &tasks), [1, 2, 3]);
+        // The second one is gone, and the last one is new.
+        assert_eq!(numbers(&[4, 7, 5], &tasks), [4, 5, 8]);
+        let bold = |text: &str| {
+            let r#type = enums::TextEntityType::Bold;
+            types::FormattedText { text: text.into(), entities: vec![types::TextEntity { offset: 0, length: 1, r#type }] }
+        };
+        let old = |id, text| types::ChecklistTask { id, text: bold(text), ..Default::default() };
+        let old = types::Checklist { title: bold("Дом"), tasks: vec![old(4, "Хлеб"), old(5, "Соль")], ..Default::default() };
+        let mut new = checklist(("Дом".into(), vec![(4, "Хлеб".into()), (5, "Сыр".into())]), (true, false));
+        keep_look(&mut new, old);
+        assert_eq!((new.title, &new.tasks[0].text), (bold("Дом"), &bold("Хлеб")));
+        assert!(new.tasks[1].text.entities.is_empty());
     }
 
     #[test]

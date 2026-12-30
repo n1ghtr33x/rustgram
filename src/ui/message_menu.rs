@@ -39,6 +39,13 @@ impl Rustgram {
         if let Some(media) = menu.message.media.as_mut().filter(|media| media.veiled) {
             media.veiled = self.selecting.borrow().veil(rich::secret(key, media.file)) == 1.;
         }
+        // HistoryItem::allowsEdit for a checklist, which has a box of its own:
+        // the usual edit_time_limit is two days, and none in the user's notes.
+        let own = menu.message.out && menu.message.origin.is_none() && menu.message.way == model::Way::Sent;
+        let young = model::now() - menu.message.date < 2 * 86400 || key.0 == self.me;
+        if menu.message.tasks.is_some() && own && young {
+            menu.edit = Some(Written::default());
+        }
         menu.may_choose = self.may_select() && crate::messages::batch::may_choose(&menu.message);
         menu.up_to = menu.may_choose && self.may_choose_up_to(menu.message.id);
         menu.choosing = (!self.chosen.ids.is_empty()).then(|| self.chosen.ids.contains(&key.1));
@@ -186,6 +193,9 @@ pub fn message_menu(
         items.push(menu_item("edit", "menu_edit", words, scale).on_click(cx.listener(
             move |this, _, window, cx| {
                 this.menu = None;
+                if let (Some(chat), Some(_)) = (this.selected, &message.tasks) {
+                    return this.edit_tasks(chat, message.id, window, cx);
+                }
                 this.start_edit(message.clone(), &text, window, cx);
             },
         )));
