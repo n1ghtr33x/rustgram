@@ -62,6 +62,8 @@ struct Number {
 struct Spot {
     view: View,
     day: Option<(View, String)>,
+    /// How often a closer look was asked for: only the last answer counts.
+    asked: u64,
 }
 
 /// People with what is said of them, and how many are shown
@@ -108,7 +110,7 @@ pub struct Stats {
 
 impl Spot {
     fn new(view: View) -> Self {
-        Self { view, day: None }
+        Self { view, day: None, asked: 0 }
     }
 
     fn shown(&self) -> &View {
@@ -522,6 +524,8 @@ impl Rustgram {
             return spot.view.open_pie(picked);
         }
         let day = chart.dates(picked, picked);
+        spot.asked += 1;
+        let asked = spot.asked;
         let Some(client) = client else {
             let names: Vec<_> = chart.lines.iter().map(|line| (line.name.as_str(), "")).collect();
             let value = |line: usize, hour: i64| {
@@ -541,6 +545,8 @@ impl Rustgram {
             let token = chart.token.clone();
             let found = functions::get_statistical_graph(chat, token, chart.times[picked], client).await;
             let _ = this.update(cx, |this, cx| {
+                let spot = this.stats(number).and_then(|stats| stats.charts.get_mut(at));
+                let Some(spot) = spot.filter(|spot| spot.asked == asked) else { return };
                 let view = match found {
                     Ok(StatisticalGraph::Data(data)) => {
                         chart::read(chart.title, chart.kind, &data.json_data, String::new())
@@ -549,7 +555,7 @@ impl Rustgram {
                     Ok(StatisticalGraph::Async(_)) => None,
                     Err(error) => return this.notify_user(tf("own_did_not_work", &[("reason", &error.message)]), cx),
                 };
-                if let Some((spot, view)) = this.stats(number).and_then(|stats| stats.charts.get_mut(at)).zip(view) {
+                if let Some(view) = view {
                     spot.view.picked = None;
                     spot.day = Some((view, day));
                 }
