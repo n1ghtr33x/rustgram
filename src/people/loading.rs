@@ -282,7 +282,7 @@ impl Rustgram {
     pub fn load_page(&mut self, peer: i64, cx: &mut Context<Self>) {
         let Some(client) = self.client() else { return self.demo_page(peer, cx) };
         let user = self.chat(peer).map_or(peer, |chat| chat.peer);
-        let topic = self.profile.as_ref().map_or(0, |profile| profile.topic);
+        let Some((topic, since)) = self.profile.as_ref().map(|profile| (profile.topic, profile.since)) else { return };
         let title = self.chat(peer).map(|chat| chat.title.clone());
         let title = title.or(self.people.get(&peer).map(|p| p.name.clone())).unwrap_or_default();
         if let Some(person) = self.people.get(&user) {
@@ -296,10 +296,7 @@ impl Rustgram {
             };
             let mut loaded = page.photos.len();
             let members: Vec<_> = users(&page.members).collect();
-            let goes_on = Self::update_profile(&this, peer, cx, |this, profile, cx| {
-                if profile.topic != topic {
-                    return;
-                }
+            let goes_on = Self::update_profile(&this, since, cx, |this, profile, cx| {
                 this.crowd_faces(&members, cx);
                 profile.crowd.asked = page.members.len() as i32;
                 profile.crowd.more = page.more;
@@ -337,7 +334,7 @@ impl Rustgram {
                 let topic = (topic != 0).then(|| requests::forum_topic(topic));
                 let count = functions::get_chat_message_count(peer, topic, section_filter(section), false, client);
                 let Ok(Count::Count(count)) = count.await else { continue };
-                let goes_on = Self::update_profile(&this, peer, cx, |_, profile, _| {
+                let goes_on = Self::update_profile(&this, since, cx, |_, profile, _| {
                     if count.count > 0 {
                         // Groups in common stay last.
                         let at = profile.counts.iter().position(|(s, _)| *s == Section::Groups);
@@ -378,7 +375,7 @@ impl Rustgram {
                     found.messages.into_iter().filter_map(photo).collect()
                 };
                 let empty = more.is_empty();
-                let goes_on = Self::update_profile(&this, peer, cx, |_, profile, _| {
+                let goes_on = Self::update_profile(&this, since, cx, |_, profile, _| {
                     let same = |shot: &Shot| profile.photos.iter().any(|old| old.media.file == shot.media.file);
                     let new: Vec<Shot> =
                         photo_shots(peer, &title, loaded, &more).into_iter().filter(|shot| !same(shot)).collect();
@@ -467,7 +464,7 @@ impl Rustgram {
             return;
         };
         let Some(client) = client.filter(|_| profile.user < CHANNELS) else { return };
-        let (peer, group) = (profile.peer, CHANNELS - profile.user);
+        let (peer, since, group) = (profile.peer, profile.since, CHANNELS - profile.user);
         let (query, from) = (profile.crowd.query.clone(), profile.crowd.asked);
         profile.crowd.loading = true;
         cx.spawn(async move |this, cx| {
@@ -478,8 +475,9 @@ impl Rustgram {
                 Ok(ChatMembers::ChatMembers(found)) => readers(&found.members, client).await,
                 Err(_) => Vec::new(),
             };
-            Self::update_profile(&this, peer, cx, |this, profile, cx| {
-                if profile.crowd.query != query {
+            Self::update_profile(&this, since, cx, |this, profile, cx| {
+                // Another search, or this page has come already.
+                if profile.crowd.query != query || profile.crowd.asked != from {
                     return;
                 }
                 profile.crowd.loading = false;
@@ -519,10 +517,10 @@ impl Rustgram {
             return;
         };
         profile.loading = true;
-        let (peer, user, last) = (profile.peer, profile.user, profile.groups.last().copied().unwrap_or(0));
+        let (since, user, last) = (profile.since, profile.user, profile.groups.last().copied().unwrap_or(0));
         cx.spawn(async move |this, cx| {
             let found = functions::get_groups_in_common(user, last, MANY, client).await;
-            Self::update_profile(&this, peer, cx, |_, profile, _| {
+            Self::update_profile(&this, since, cx, |_, profile, _| {
                 profile.loading = false;
                 let before = profile.groups.len();
                 if let Ok(Chats::Chats(found)) = found {

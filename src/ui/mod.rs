@@ -287,8 +287,6 @@ pub struct Rustgram {
     pub custom: Rc<HashMap<i64, CustomEmoji>>,
     /// Pictures of maps by their place
     pub maps: Rc<HashMap<crate::messages::places::Key, i32>>,
-    /// Whether the buttons of a bot are shown below the composer
-    pub keyboard_open: bool,
     /// Where the commands of a bot are shown
     pub commands_open: Option<Point<Pixels>>,
     pub call: Option<crate::calls::call::Call>,
@@ -306,6 +304,7 @@ pub struct Rustgram {
     pub web_pending: Option<crate::bots::webapp::Pending>,
     /// Bots whose mini apps the user has allowed since the start
     pub trusted_bots: std::collections::HashSet<i64>,
+    pub bots: crate::bots::Bots,
     /// What is paid when the card is known
     pub bill: Option<crate::bots::pay::Bill>,
     /// What a link asked to start a bot with
@@ -476,7 +475,7 @@ pub struct Rustgram {
 impl Rustgram {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let composer = cx.new(|cx| {
-            TextInput::new(t("own_write_a_message"), cx)
+            TextInput::new("", cx)
                 .multiline()
                 .rich()
         });
@@ -591,7 +590,6 @@ impl Rustgram {
             folder_tags: false,
             looks: Vec::new(),
             reaction_alerts: None,
-            keyboard_open: true,
             commands_open: None,
             call: None,
             call_number: 0,
@@ -604,6 +602,7 @@ impl Rustgram {
             web_card: None,
             web_pending: None,
             trusted_bots: Default::default(),
+            bots: Default::default(),
             bill: None,
             start_param: None,
             stories: Vec::new(),

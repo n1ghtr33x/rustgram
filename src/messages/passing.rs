@@ -4,6 +4,7 @@
 
 use crate::{
     kit::boxes::Dialog,
+    chats::rows::veiled_text,
     kit::emoji,
     kit::input::{InputEvent, TextInput},
     kit::lang::{t, tf, tn},
@@ -238,7 +239,7 @@ impl Rustgram {
             true if bare && captions > 0 => {
                 emoji::text(&Message { text: String::new(), entities: Vec::new(), ..first.clone() }.preview())
             }
-            true => emoji::text_with(&first.covered(), self.own_marks(&first.marks())),
+            true => veiled_text(&first.covered(), self.own_marks(&first.marks())),
             false => emoji::text(&tn("lng_forward_messages", messages.len() as i64, &[])),
         };
         let picture = thumb::of(first).filter(|_| one);

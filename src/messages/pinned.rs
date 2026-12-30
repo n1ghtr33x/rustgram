@@ -4,6 +4,7 @@ use crate::{
     groups::manage::Sure,
     kit::anim,
     kit::boxes::Dialog,
+    chats::rows::veiled_text,
     kit::emoji,
     kit::icons::icon,
     kit::lang::{t, tn},
@@ -437,7 +438,7 @@ impl Rustgram {
         let line = || div().h(px(18.)).truncate();
         let words = |place: &Place| {
             let own = self.own_marks(self.pins.custom.get(&place.id).map_or(&[], Vec::as_slice));
-            line().text_color(c("historyComposeAreaFg")).child(emoji::text_with(&place.text, own))
+            line().text_color(c("historyComposeAreaFg")).child(veiled_text(&place.text, own))
         };
         let was = before.map(|(_, was)| was);
         let (title, old) = (now.title(), was.map(Place::title));

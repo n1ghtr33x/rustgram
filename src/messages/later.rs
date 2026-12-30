@@ -4,7 +4,7 @@
 use crate::kit::lang::say;
 use crate::{
     kit::boxes::Dialog,
-    kit::emoji,
+    chats::rows::veiled_text,
     kit::icons::icon,
     kit::input::TextInput,
     kit::lang::t,
@@ -489,7 +489,7 @@ impl Rustgram {
                     .px(px(24.))
                     .py(px(9.))
                     .child(div().text_color(c("windowSubTextFg")).child(when))
-                    .child(div().line_clamp(3).child(emoji::text(&message.covered())))
+                    .child(div().line_clamp(3).child(veiled_text(&message.covered(), Vec::new())))
                     .child(
                         div()
                             .mt(px(5.))

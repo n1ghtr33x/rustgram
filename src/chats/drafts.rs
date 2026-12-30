@@ -91,7 +91,9 @@ impl Rustgram {
             Some(_) => self.draft.clone(),
             None => self.composer.read(cx).written(),
         };
-        Draft::new(&text, self.reply_to.as_ref().map_or(self.drafts.reply, |message| message.id))
+        let chosen = !self.bot_chose_answer() || !text.text.trim().is_empty();
+        let answered = self.reply_to.as_ref().filter(|_| chosen);
+        Draft::new(&text, answered.map_or(self.drafts.reply, |message| message.id))
     }
 
     /// Remembers the draft of the open chat. Returns what Telegram should know.
@@ -229,12 +231,12 @@ impl Rustgram {
 
     /// What Telegram has refused can be written on, unless there is something
     /// else by now.
-    pub fn give_back(&mut self, id: i64, root: i64, text: &Written, cx: &mut Context<Self>) {
+    pub fn give_back(&mut self, id: i64, root: i64, text: &Written, answered: i64, cx: &mut Context<Self>) {
         let place = self.thread.as_ref().map_or(0, |thread| thread.root);
         let open = self.selected == Some(id) && place == root;
         let now = if open { self.unfinished(cx) } else { self.draft_of(id, root) };
         if now.is_none() {
-            self.on_draft(id, root, Draft::new(text, 0), cx);
+            self.on_draft(id, root, Draft::new(text, answered), cx);
         }
     }
 

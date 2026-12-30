@@ -200,7 +200,7 @@ impl Rustgram {
         let Some(profile) = &mut self.profile else { return };
         let Some(section) = profile.section.filter(|section| *section != Section::Groups) else { return };
         profile.loading = true;
-        let (peer, from, query) = (profile.peer, profile.next, profile.media.query.clone());
+        let (peer, since, from, query) = (profile.peer, profile.since, profile.next, profile.media.query.clone());
         let topic = (profile.topic != 0).then(|| crate::telegram::requests::forum_topic(profile.topic));
         let secret = self.chat(peer).is_some_and(|chat| chat.secret.is_some());
         cx.spawn(async move |this, cx| {
@@ -208,7 +208,7 @@ impl Rustgram {
             let wanted = Wanted { chat: peer, secret, topic, query: query.clone(), sender: None, kind };
             let start = if from == 0 { String::new() } else { from.to_string() };
             let found = in_chat(wanted, start, PAGE, client).await;
-            Self::update_profile(&this, peer, cx, |this, profile, cx| {
+            Self::update_profile(&this, since, cx, |this, profile, cx| {
                 // Another section or another search has begun.
                 if profile.section != Some(section) || profile.media.query != query || profile.next != from {
                     return;
@@ -254,6 +254,8 @@ impl Rustgram {
                 return;
             }
             profile.media.query = query.clone();
+            // What is chosen may not be among what is found.
+            profile.media.chosen.clear();
             if this.td.is_none() {
                 return this.media_again(cx);
             }
@@ -305,6 +307,9 @@ impl Rustgram {
         let peer = profile.peer;
         // The newest one is the first in the section, and the last to be sent.
         let messages: Vec<_> = profile.shared.iter().rev().filter(|m| ids.contains(&m.id)).cloned().collect();
+        if messages.is_empty() {
+            return;
+        }
         let mut rights = Rights { alone: true, all: true, forward: true, copy: true };
         let Some(client) = self.client() else {
             rights.alone = self.is_person(peer);
@@ -397,8 +402,11 @@ impl Rustgram {
                 }
                 _ => ("menu_download", t("lng_media_download"), Action::Load),
             };
-            let press: Press = Box::new(move |this, _, cx| this.press(peer, id, file, action, cx));
-            add("shared-file", icon, words, press);
+            // AddSaveDocumentAction: a protected file is not offered to be saved.
+            if icon != "menu_download" || !self.is_file_kept(peer, id) {
+                let press: Press = Box::new(move |this, _, cx| this.press(peer, id, file, action, cx));
+                add("shared-file", icon, words, press);
+            }
         }
         if own {
             if !message.kept {

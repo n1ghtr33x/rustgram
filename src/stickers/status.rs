@@ -215,6 +215,8 @@ impl Rustgram {
     pub fn status_box(&self, statuses: &Statuses, scale: f32, cx: &mut Context<Self>) -> Div {
         let quiet = |text: &'static str| div().text_color(c("windowSubTextFg")).child(text);
         let now = self.badges.get(&self.me).and_then(|badge| badge.emoji);
+        // ponytail: the rows are made anew for every frame while the box is
+        // open; to be kept as in the panel if somebody has hundreds of sets.
         let mut rows: Vec<EmojiRow> = Vec::new();
         if statuses.query.is_empty() {
             rows.extend(cells(statuses.offered.as_deref().unwrap_or_default()));

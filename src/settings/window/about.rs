@@ -39,7 +39,7 @@ impl Rustgram {
             page_row("settings-features", "emoji_emoji_objects", tips, String::new(), scale)
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.close_settings(window, cx);
-                    this.open_telegram_link(t("lng_telegram_features_url").to_string(), window, cx)
+                    this.open_telegram_link(t("lng_telegram_features_url").to_string(), false, window, cx)
                 }))
                 .into_any_element(),
             page_row("settings-ask", "menu_discussion", ask, String::new(), scale)

@@ -3,6 +3,7 @@
 use crate::kit::lang::t;
 use super::*;
 use crate::{
+    chats::rows::veiled_text,
     kit::emoji,
     kit::icons::icon,
     messages::history::{Places, Quote, quoted_part},
@@ -213,7 +214,7 @@ pub fn quote(reply: &Reply, owner: i64, color: Hsla, bg: Hsla, context: &RowCont
                 .text_color(color)
                 .child(emoji::text(&reply.author)),
         )
-        .child(div().truncate().child(emoji::text_with(&reply.text, own)))
+        .child(div().truncate().child(veiled_text(&reply.text, own)))
         .on_click(move |_, window, cx| {
             let _ = view.update(cx, |this, cx| this.jump_to_answered(owner, original, quoted.clone(), window, cx));
         })

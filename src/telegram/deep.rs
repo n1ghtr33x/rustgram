@@ -201,7 +201,7 @@ impl Rustgram {
 
     /// Made-up chats have no Telegram that would tell what a link means, so
     /// they know a few kinds: those that ask the user something.
-    pub fn open_demo_link(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_demo_link(&mut self, url: String, hidden: bool, window: &mut Window, cx: &mut Context<Self>) {
         let (path, query) = crate::app::outside::parts(&url);
         let said = |name: &str| {
             let found = query.split('&').filter_map(|pair| pair.split_once('=')).find(|(key, _)| *key == name);
@@ -221,6 +221,9 @@ impl Rustgram {
             "setlanguage" => Kind::LanguagePack(types::InternalLinkTypeLanguagePack { language_pack_id: either(said("lang")) }),
             "bg" => Kind::Background(types::InternalLinkTypeBackground { background_name: either(said("slug")) }),
             "addtheme" => Kind::Theme(types::InternalLinkTypeTheme { theme_name: either(said("slug")) }),
+            "resolve" if query.contains("startapp") => {
+                return self.open_app_link(said("domain"), None, said("startapp"), hidden, window, cx);
+            }
             _ => return self.notify_user("В примере ссылки на чаты не открываются".into(), cx),
         };
         // None of these kinds asks Telegram.

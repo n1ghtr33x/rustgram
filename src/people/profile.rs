@@ -63,6 +63,10 @@ pub struct Person {
     pub last: String,
     pub contact: bool,
     pub bot: bool,
+    /// A bot that may be added to groups
+    pub joins: bool,
+    /// A bot of the user
+    pub edited: bool,
     /// File of the small photo, or zero
     pub photo: i32,
 }
@@ -178,6 +182,9 @@ pub const PERSONAL: &str = "lng_settings_channel_label";
 pub struct Profile {
     /// The chat or person shown
     pub peer: i64,
+    /// When it was opened: an answer that was asked for by another opening
+    /// is not for this one.
+    pub since: Instant,
     /// The person, or the chat itself for groups and channels
     pub user: i64,
     pub gifts: i32,
@@ -288,6 +295,7 @@ impl Rustgram {
         let person = self.is_person(peer);
         let mut profile = Profile {
             peer,
+            since: Instant::now(),
             user,
             gifts: if self.td.is_none() && person { 2 } else { 0 },
             blocked: false,
@@ -1013,6 +1021,7 @@ impl Rustgram {
                             .child(item("menu-profile", "menu_profile", t("lng_menu_my_profile")).on_click(
                                 cx.listener(move |this, _, _, cx| this.open_profile(me, cx)),
                             ))
+                            .children(self.side_bot_rows(scale, cx))
                             .child(
                                 item("menu-saved", "menu_saved_messages", t("lng_saved_messages")).on_click(
                                     cx.listener(move |this, _, window, cx| {

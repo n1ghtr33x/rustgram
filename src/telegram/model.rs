@@ -245,8 +245,8 @@ pub enum Press {
     Buy,
     /// Opens the game of the message.
     Game,
-    /// Begins a question to the bot, in this chat or in another one.
-    Inline { question: String, here: bool },
+    /// Begins a question to the bot, in this chat or in one of these kinds.
+    Inline { question: String, to: Option<tdlib_rs::types::TargetChatTypes> },
     /// Sends a place.
     Place,
     /// Makes a poll, or only a quiz.
@@ -263,12 +263,22 @@ pub struct Button {
 }
 
 /// The buttons of a bot below the composer.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Keyboard {
     /// The message that brought it
     pub message: i64,
     pub rows: Vec<Vec<Button>>,
     pub one_time: bool,
+    /// Nothing hides it in a chat with the bot
+    pub lasting: bool,
+    /// The bot did not ask to make it as small as it can be
+    pub tall: bool,
+    /// The bot waits for an answer to its message
+    pub force: bool,
+    /// What the empty field says
+    pub hint: String,
+    /// The user has hidden it, or used one that is for one time
+    pub hidden: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -990,7 +1000,7 @@ fn demo_bot(bot: &mut Chat) {
                 ),
             ],
         ],
-        one_time: false,
+        ..Keyboard::default()
     });
     let hello = &mut bot.messages[1];
     mark(hello, "Погодный бот", Kind::Bold);

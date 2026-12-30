@@ -674,6 +674,8 @@ fn fit(window: [f32; 4], areas: &[[f32; 4]]) -> Option<(usize, [f32; 4])> {
     let found = areas.iter().position(inside);
     let at = found.unwrap_or(0);
     let area = areas.get(at)?;
+    // One that is wider than the monitor begins where the monitor does.
+    let x = if w > area[2] { area[0] } else { x };
     let (w, h) = (w.min(area[2]).max(SMALLEST.0), h.min(area[3]).max(SMALLEST.1));
     // GPUI wants the middle on the monitor, so the bottom may not hang too low.
     let y = y.min(area[1] + area[3] - h / 2. - 1.);
@@ -898,6 +900,7 @@ mod tests {
         // That monitor has been unplugged.
         assert_eq!(fit(left, &screens[..1]), Some((0, [510., 170., 900., 700.])));
         assert_eq!(fit([0., 0., 5000., 3000.], &screens[..1]).unwrap().1[2..], [1920., 1040.]);
+        assert_eq!(fit([-5000., 100., 11000., 600.], &screens[..1]).unwrap().1, [0., 100., 1920., 600.]);
         let low = fit([100., 1000., 900., 700.], &screens).unwrap().1;
         assert!(low[1] + low[3] / 2. < 1040.);
         assert_eq!(fit(window, &[]), None);

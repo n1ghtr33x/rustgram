@@ -338,9 +338,12 @@ impl Rustgram {
 
     pub fn ask_lock(&mut self, cx: &mut Context<Self>) {
         self.drawer = false;
-        if self.recordings.current.is_some() {
+        let others = self.room_others(cx);
+        let any = |so: fn(&Self) -> bool| so(self) || others.iter().any(|view| so(view.read(cx)));
+        let (records, calls) = (any(|this| this.recordings.current.is_some()), any(Self::in_call));
+        if records {
             self.notify_user(t("own_finish_the_recording_first_2").into(), cx);
-        } else if self.in_call() {
+        } else if calls {
             self.notify_user(t("own_cant_lock_during_a").into(), cx);
         } else {
             cx.emit(crate::app::accounts::Ask::Lock);

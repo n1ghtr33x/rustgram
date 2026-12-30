@@ -107,7 +107,7 @@ impl Shell {
                     let files = files.lines().skip(1).map(Into::into).collect();
                     this.ask(Dialog::SendFiles(files), window, cx)
                 }
-                None => this.open_telegram_link(link, window, cx),
+                None => this.open_telegram_link(link, false, window, cx),
             }
         });
     }

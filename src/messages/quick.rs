@@ -1,10 +1,9 @@
 //! The reaction of a double click, signing in to sites with a bot's button and
 //! one's own picture for a contact.
 
-use crate::kit::lang::{say, t};
 use crate::{
-    kit::boxes::{Dialog, checkbox},
-
+    kit::boxes::{Dialog, checkbox, label},
+    kit::lang::{say, t, tf},
     telegram::model::ReactionKind,
     messages::rich::Link,
     settings::window::row,
@@ -12,9 +11,10 @@ use crate::{
     ui::Rustgram,
 };
 use gpui::{Context, Div, Window, div, prelude::*, px};
+use std::time::{Duration, Instant};
 use tdlib_rs::{
     enums::{HttpUrl, LoginUrlInfo},
-    functions,
+    functions, types,
 };
 
 /// The reactions there are until Telegram has told of all of them
@@ -40,6 +40,27 @@ pub struct Login {
     asks: bool,
     enter: bool,
     write: bool,
+    /// Whether the site asks for the phone number, and whether that question
+    /// is the one that is open
+    phone: bool,
+    sure: bool,
+    /// The link that was followed, unless it is a button under a message
+    link: Option<String>,
+    /// The program and the system, the address and the place of who signs in
+    from: [String; 2],
+    /// Since when it can be read
+    since: Instant,
+}
+
+/// A page can bring the box where the user is about to press: that long a
+/// yes does not count.
+const GRACE: Duration = Duration::from_millis(500);
+
+/// tg://oauth: a site or a program lets somebody sign in with a link.
+pub fn is_oauth(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    let path = lower.strip_prefix("tg:").map(|rest| rest.trim_start_matches('/'));
+    path.is_some_and(|path| path.split(['?', '/', '#']).next() == Some("oauth"))
 }
 
 impl Rustgram {
@@ -81,6 +102,11 @@ impl Rustgram {
             asks: true,
             enter: true,
             write: false,
+            phone: false,
+            sure: false,
+            link: None,
+            from: Default::default(),
+            since: Instant::now(),
         };
         let Some(client) = self.client() else {
             return self.ask(Dialog::Login(login), window, cx);
@@ -106,7 +132,75 @@ impl Rustgram {
         .detach();
     }
 
-    pub fn login_box(&self, login: &Login, scale: f32, cx: &mut Context<Self>) -> Div {
+    /// RequestUrl: a link that signs in
+    pub fn press_oauth(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::app::lock::on() {
+            return;
+        }
+        let link = Some(url.clone());
+        let login = move |info: types::LoginUrlInfoRequestConfirmation| {
+            let both = |one: String, other: String| match (one.is_empty(), other.is_empty()) {
+                (false, false) => format!("{one}, {other}"),
+                _ => one + &other,
+            };
+            Login {
+                chat: 0,
+                message: 0,
+                button: 0,
+                url: info.url,
+                domain: info.domain,
+                bot: info.bot_user_id,
+                asks: info.request_write_access,
+                enter: true,
+                write: false,
+                phone: info.request_phone_number_access,
+                sure: false,
+                link,
+                from: [both(info.browser, info.platform), both(info.ip_address, info.location)],
+                since: Instant::now(),
+            }
+        };
+        let Some(client) = self.client() else {
+            let info = types::LoginUrlInfoRequestConfirmation {
+                url,
+                domain: "example.com".into(),
+                bot_user_id: self.selected.unwrap_or_default(),
+                request_write_access: true,
+                request_phone_number_access: true,
+                browser: "Firefox 140".into(),
+                platform: "Windows 11".into(),
+                ip_address: "192.0.2.7".into(),
+                location: "Германия".into(),
+            };
+            return self.ask(Dialog::Login(login(info)), window, cx);
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let info = functions::get_external_link_info(url, client).await;
+            let _ = this.update_in(cx, |this, window, cx| match info {
+                Ok(LoginUrlInfo::RequestConfirmation(info)) if !crate::app::lock::on() => {
+                    this.ask(Dialog::Login(login(info)), window, cx)
+                }
+                // Only a site can be opened then.
+                Ok(LoginUrlInfo::Open(info)) if crate::messages::interact::web_address(&info.url).is_some() => {
+                    this.follow(Link::Hidden(info.url), window, cx)
+                }
+                Ok(_) | Err(_) => this.notify_user(t("lng_url_auth_phone_toast_bad_expired").into(), cx),
+            });
+        })
+        .detach();
+    }
+
+    /// The words of the button that closes the box
+    pub fn login_no(login: &Login) -> &'static str {
+        if login.sure { t("lng_url_auth_phone_sure_deny") } else { t("lng_cancel") }
+    }
+
+    pub fn login_box(&self, login: &Login, scale: f32, cx: &mut Context<Self>) -> (&'static str, Div, &'static str) {
+        if login.sure {
+            let phone = self.people.get(&self.me).map(|me| format!("+{}", me.phone)).unwrap_or_default();
+            let words = tf("lng_url_auth_phone_sure_text", &[("domain", &login.domain), ("phone", &phone)]);
+            return (t("lng_url_auth_phone_sure_title"), label(&words.replace("**", "")), t("lng_allow_bot"));
+        }
         let me = self.people.get(&self.me).map(|me| me.name.clone()).unwrap_or_default();
         let bot = self.people.get(&login.bot).map(|bot| bot.name.clone());
         let bot = bot.unwrap_or_else(|| self.chat_name(login.bot));
@@ -129,30 +223,88 @@ impl Rustgram {
             let label = say("own_allow_to_write_to", &[("bot", &bot)]);
             turn("login-write", label, login.write, |login| &mut login.write)
         });
-        div()
+        // AddAuthInfoRow: from where somebody signs in
+        let rows = ["lng_url_auth_device_label", "lng_url_auth_ip_label"].into_iter().zip(&login.from);
+        let rows: Vec<Div> = rows
+            .filter(|(_, value)| !value.is_empty())
+            .map(|(name, value)| {
+                div()
+                    .mt(px(8.))
+                    .flex()
+                    .gap(px(12.))
+                    .child(div().flex_none().w(px(90.)).text_color(c("windowSubTextFg")).child(t(name)))
+                    .child(div().min_w_0().child(value.clone()))
+            })
+            .collect();
+        let seen = !rows.is_empty();
+        let small = |words: &'static str| div().mt(px(12.)).text_color(c("windowSubTextFg")).child(words);
+        let body = div()
             .child(say("own_open_in_the_browser", &[("domain", &login.domain)]))
             .child(enter)
             .children(write)
-            .when(login.enter, |el| {
-                let note = t("own_the_site_will_learn");
-                el.child(div().mt(px(12.)).text_color(c("windowSubTextFg")).child(note))
+            .children(rows)
+            .when(seen, |el| el.child(small(t("lng_url_auth_login_attempt"))))
+            .when(login.enter && !login.phone, |el| {
+                el.child(small(t("own_the_site_will_learn")))
             })
+            .when(login.enter && login.phone, |el| {
+                let words = t("lng_url_auth_site_access").replace("**", "");
+                el.child(div().mt(px(12.)).text_color(c("windowSubTextFg")).child(words))
+            });
+        (t("own_signing_in_to_a"), body, t("lng_animated_emoji_saved_open"))
     }
 
-    pub fn do_login(&mut self, login: Login, cx: &mut Context<Self>) {
+    /// The main button of the box
+    pub fn do_login(&mut self, mut login: Login, window: &mut Window, cx: &mut Context<Self>) {
+        if login.since.elapsed() < GRACE {
+            return self.ask(Dialog::Login(login), window, cx);
+        }
+        if login.enter && login.phone && !login.sure {
+            (login.sure, login.since) = (true, Instant::now());
+            return self.ask(Dialog::Login(login), window, cx);
+        }
+        let phone = login.sure;
+        self.sign_in(login, phone, cx)
+    }
+
+    /// The button that closes a box. A no to the phone number is no refusal
+    /// to sign in, while any other way out of that box is.
+    pub fn refuse_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let login = match &self.dialog {
+            Some(Dialog::Login(login)) if login.sure && login.since.elapsed() >= GRACE => Some(login.clone()),
+            _ => None,
+        };
+        self.close_dialog(window, cx);
+        if let Some(login) = login {
+            self.sign_in(login, false, cx);
+        }
+    }
+
+    fn sign_in(&mut self, login: Login, phone: bool, cx: &mut Context<Self>) {
         let client = self.client().filter(|_| login.enter);
         let Some(client) = client else {
             // Nothing is opened from made-up chats.
-            if self.td.is_some() {
+            if self.td.is_none() {
+                let words = if phone { "lng_url_auth_phone_toast_good" } else { "lng_url_auth_phone_toast_good_no_phone" };
+                self.notify_user(tf(words, &[("domain", &login.domain)]), cx);
+            } else if !is_oauth(&login.url) {
                 self.open_address(&login.url, cx);
             }
             return;
         };
         cx.spawn(async move |this, cx| {
-            let Login { chat, message, button, write, .. } = login;
+            let Login { chat, message, button, write, domain, link, .. } = login;
             let write = write && login.asks;
-            let answer = functions::get_login_url(chat, message, button, write, client).await;
+            let answer = match link {
+                Some(link) => functions::get_external_link(link, write, phone, client).await,
+                None => functions::get_login_url(chat, message, button, write, client).await,
+            };
             let _ = this.update(cx, |this, cx| match answer {
+                // Nothing is to be opened: the site knows already.
+                Ok(HttpUrl::HttpUrl(found)) if found.url.is_empty() || is_oauth(&found.url) => {
+                    let words = tf("lng_url_auth_phone_toast_good", &[("domain", &domain)]);
+                    this.notify_user(words, cx)
+                }
                 Ok(HttpUrl::HttpUrl(found)) => this.open_address(&found.url, cx),
                 Err(error) => {
                     this.notify_user(say("own_could_not_sign_in_2", &[("message", &error.message)]), cx)
@@ -196,6 +348,16 @@ impl Rustgram {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_its_own_links_sign_in() {
+        for link in ["tg://oauth?token=a", "TG://OAuth?token=a", "tg:oauth?token=a", " tg://oauth"] {
+            assert!(is_oauth(link), "{link}");
+        }
+        for link in ["tg://oauthx?token=a", "https://oauth", "tg://resolve?domain=oauth", "oauth", ""] {
+            assert!(!is_oauth(link), "{link}");
+        }
+    }
 
     #[test]
     fn every_quick_reaction_has_a_picture() {

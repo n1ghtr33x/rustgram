@@ -330,7 +330,7 @@ impl Shell {
             }
             Ask::Window(number, kind, message) => self.room_open(number, (kind, message), None, window, cx),
             Ask::Reopen => self.room_reopen(window, cx),
-            Ask::CloseOthers => self.rooms_close(|_| true, cx),
+            Ask::CloseOthers => self.rooms_close_asking(cx),
             Ask::Add => self.add(window, cx),
             Ask::Leave => self.leave(at, window, cx),
             // A call has a window of its own, whatever account it is for.
@@ -341,15 +341,20 @@ impl Shell {
 
     /// Shows an account unless something would be lost.
     fn may_show(&mut self, number: u32, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        // showAccount: one that has a window of its own is shown there.
-        if number != self.shown && self.room_raise_account(number, cx) {
+        // showAccount: one that has a window of its own is shown there. But an
+        // invitation to a group call is answered in the main one.
+        let invited = self.accounts.iter().any(|a| a.number == number && a.view.read(cx).invited.is_some());
+        if number != self.shown && !invited && self.room_raise_account(number, cx) {
             return false;
         }
         if number != self.shown {
             let name = self.accounts.iter().find(|account| account.number == number);
             let name = name.map(|account| account.view.read(cx).brief_name()).unwrap_or_default();
+            // The windows of its chats go with it.
+            let shown = self.shown;
+            let there = self.rooms_any(|view| view.number == shown && view.recordings.current.is_some(), cx);
             let refused = self.view().update(cx, |this, cx| {
-                let records = this.recordings.current.is_some();
+                let records = there || this.recordings.current.is_some();
                 if records {
                     let text = say("own_finish_the_recording_first", &[("name", &name)]);
                     this.notify_user(text, cx);

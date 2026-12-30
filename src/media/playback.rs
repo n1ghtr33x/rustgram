@@ -79,6 +79,11 @@ impl Rustgram {
         } else if action == Action::Play {
             // What is only played goes into no list and to no folder.
             self.download_and(file, Some((chat, message)), cx);
+        } else if action == Action::Load && self.is_file_kept(chat, message) {
+            // allowsMediaDownloadControls: a film of a protected chat is only
+            // looked at, so it goes to no folder. A file that is clicked does,
+            // as in Telegram Desktop.
+            self.download(file, cx);
         } else {
             self.download_listed((chat, message), file, None, cx);
         }
@@ -123,7 +128,9 @@ impl Rustgram {
         let shared = self.profile.iter().filter(|profile| profile.peer == chat).flat_map(|profile| &profile.shared);
         // What the viewer has found beyond the loaded part of the chat
         let viewed = self.viewer.iter().filter(|viewer| viewer.shows(chat, message)).flat_map(|viewer| viewer.list.found.iter());
-        self.message(chat, message).or_else(|| shared.chain(viewed).find(|m| m.id == message))
+        let found = self.message(chat, message).or_else(|| shared.chain(viewed).find(|m| m.id == message));
+        // And what an inline bot has found for the open chat
+        found.or_else(|| self.answer_message(message).filter(|_| self.selected == Some(chat)))
     }
 
     fn track(&self, chat: i64, message: i64) -> Track {

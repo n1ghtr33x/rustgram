@@ -3,33 +3,68 @@
 <meta charset="utf-8">
 <title>Карта погоды</title>
 <style>
-  body { margin: 0; padding: 20px; font: 15px/22px "Segoe UI", sans-serif; background: var(--bg, #262624); color: var(--text, #fff); }
+  body { margin: 0; padding: 16px; font: 14px/20px "Segoe UI", sans-serif; background: var(--bg, #262624); color: var(--text, #fff); }
   h1 { font-size: 20px; margin: 0 0 12px; }
-  .map { height: 220px; border-radius: 12px; background: linear-gradient(160deg, #3d4a5c, #8a6a58); display: grid; place-items: center; font-size: 34px; }
-  button { margin-top: 14px; padding: 10px 14px; border: 0; border-radius: 8px; font: inherit; color: #fff; background: #4a4a46; cursor: pointer; }
-  #log { margin-top: 14px; opacity: .7; white-space: pre-wrap; }
+  .map { height: 110px; border-radius: 12px; background: linear-gradient(160deg, #3d4a5c, #8a6a58); display: grid; place-items: center; font-size: 34px; color: #fff; }
+  #all { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+  button { padding: 6px 10px; border: 0; border-radius: 8px; font: inherit; color: #fff; background: #4a4a46; cursor: pointer; }
+  #log { margin-top: 12px; opacity: .8; white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>
 <h1>Карта погоды</h1>
 <div class="map">−3° 🌨</div>
-<button id="popup">Показать окошко</button>
-<button id="pay">Купить прогноз</button>
+<div id="all"></div>
 <div id="log"></div>
 <script>
-  const log = (text) => { document.getElementById('log').textContent += text + '\n'; };
+  // The newest line is on top, where it can be seen.
+  const log = (text) => { const el = document.getElementById('log'); el.textContent = [text, ...el.textContent.split('\n')].slice(0, 7).join('\n'); };
   const post = (type, data) => TelegramWebviewProxy.postEvent(type, JSON.stringify(data || null));
   window.Telegram = { WebView: { receiveEvent(type, data) {
     if (type === 'theme_changed') {
       document.body.style.setProperty('--bg', data.theme_params.bg_color);
       document.body.style.setProperty('--text', data.theme_params.text_color);
-      log('Цвета получены');
-    } else if (type === 'main_button_pressed') {
-      log('Кнопка нажата');
-      post('web_app_setup_back_button', { is_visible: true });
-    } else log(type + ' ' + JSON.stringify(data ?? null));
+      return log('Цвета получены');
+    }
+    if (type === 'main_button_pressed') post('web_app_setup_back_button', { is_visible: true });
+    if (type === 'back_button_pressed') post('web_app_setup_back_button', { is_visible: false });
+    log(type + ' ' + JSON.stringify(data ?? null));
   } } };
-  document.getElementById('popup').onclick = () =>
-    post('web_app_open_popup', { title: 'Прогноз', message: 'Завтра снег. Напомнить утром?', buttons: [{ id: 'no', type: 'cancel' }, { id: 'yes', type: 'default', text: 'Да' }] });
-  document.getElementById('pay').onclick = () => post('web_app_open_invoice', { slug: 'demo' });
+  let id = 0;
+  const next = () => String(++id);
+  const media = (ask) => navigator.mediaDevices.getUserMedia(ask).then(() => log('Есть'), (error) => log(error.name));
+  const buttons = {
+    'Окошко': () => post('web_app_open_popup', { title: 'Прогноз', message: 'Завтра снег. Напомнить утром?', buttons: [{ id: 'no', type: 'cancel' }, { id: 'yes', type: 'default', text: 'Да' }] }),
+    'Купить': () => post('web_app_open_invoice', { slug: 'demo' }),
+    'Телефон': () => post('web_app_request_phone'),
+    'Писать': () => post('web_app_request_write_access'),
+    'Вторая кнопка': () => post('web_app_setup_secondary_button', { is_visible: true, is_active: true, text: 'Позже', color: '#4a4a46', text_color: '#ffffff', position: 'left' }),
+    'Загрузка': () => post('web_app_setup_main_button', { is_visible: true, is_active: false, is_progress_visible: true, text: 'Выбрать город', color: '#c6613f', text_color: '#ffffff' }),
+    'Настройки в меню': () => post('web_app_setup_settings_button', { is_visible: true }),
+    'Цвета окна': () => { post('web_app_set_header_color', { color: '#3d4a5c' }); post('web_app_set_bottom_bar_color', { color: '#3d4a5c' }); post('web_app_set_background_color', { color: '#262624' }); },
+    'Весь экран': () => post('web_app_request_fullscreen'),
+    'Обычный размер': () => post('web_app_exit_fullscreen'),
+    'Размер страницы': () => { post('web_app_request_viewport'); post('web_app_request_safe_area'); post('web_app_request_content_safe_area'); },
+    'Спросить при закрытии': () => post('web_app_setup_closing_behavior', { need_confirmation: true }),
+    'Буфер обмена': () => post('web_app_read_text_from_clipboard', { req_id: next() }),
+    'Статус': () => post('web_app_set_emoji_status', { custom_emoji_id: '5368324170671202286', duration: 3600 }),
+    'Доступ к статусу': () => post('web_app_request_emoji_status_access'),
+    'Скачать файл': () => post('web_app_request_file_download', { url: 'https://example.com/forecast.pdf', file_name: 'Прогноз на месяц.pdf' }),
+    'Сообщение': () => post('web_app_send_prepared_message', { id: 'demo' }),
+    'Спросить в чате': () => post('web_app_switch_inline_query', { query: 'погода', chat_types: ['users', 'groups'] }),
+    'История': () => post('web_app_share_to_story', { media_url: 'https://example.com/a.jpg', text: 'Снег!' }),
+    'Запомнить': () => { post('web_app_device_storage_save_key', { req_id: next(), key: 'city', value: 'Осло' }); post('web_app_device_storage_get_key', { req_id: next(), key: 'city' }); },
+    'Забыть': () => post('web_app_device_storage_clear', { req_id: next() }),
+    'Камера': () => media({ video: true }),
+    'Камера и микрофон': () => media({ video: true, audio: true }),
+    'Место': () => navigator.geolocation.getCurrentPosition(() => log('Есть'), (error) => log(error.message)),
+    'Счёт игры': () => post('share_score'),
+    'Ссылка': () => { location.href = 'https://example.com/forecast'; },
+  };
+  for (const [name, act] of Object.entries(buttons)) {
+    const button = document.createElement('button');
+    button.textContent = name;
+    button.onclick = act;
+    document.getElementById('all').append(button);
+  }
   post('web_app_ready');
   post('web_app_request_theme');
   post('web_app_setup_main_button', { is_visible: true, is_active: true, text: 'Выбрать город', color: '#c6613f', text_color: '#ffffff' });

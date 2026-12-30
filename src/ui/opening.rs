@@ -265,7 +265,6 @@ impl Rustgram {
         self.filter_menu = None;
         self.reset_finder(cx);
         self.start_param = None;
-        self.keyboard_open = true;
         self.selecting.borrow_mut().clear();
         self.chosen = Default::default();
         // What unfolds in the old chat does not fold up in the new one.

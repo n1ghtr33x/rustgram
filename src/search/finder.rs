@@ -3,6 +3,7 @@
 
 use crate::kit::lang::{say, t};
 use crate::{
+    chats::rows::veiled_text,
     kit::emoji,
     search::{Wanted, filters::Filters, in_chat, paged},
     kit::icons::icon,
@@ -405,7 +406,7 @@ impl Rustgram {
                         .child({
                             let (text, custom) =
                                 around_marked(&found.text, &found.custom, &finder.query);
-                            emoji::text_with(&text, self.own_marks(&custom))
+                            veiled_text(&text, self.own_marks(&custom))
                         }),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| this.show_found(at, cx)))
@@ -428,7 +429,6 @@ impl Rustgram {
                 .bg(c("windowBg"))
                 .border_b_1()
                 .border_color(c("shadowFg"))
-                .shadow_md()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .children(rows)
                 .when(more, |el| {

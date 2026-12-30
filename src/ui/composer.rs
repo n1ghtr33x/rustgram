@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::{
+    chats::rows::veiled_text,
     kit::emoji,
     kit::icons::icon,
     kit::lang::t,
@@ -199,7 +200,7 @@ pub fn reply_bar(
         true => t("lng_edit_message"),
         false => &message.sender,
     };
-    let words = emoji::text_with(&message.covered(), own);
+    let words = veiled_text(&message.covered(), own);
     field_bar(name, title, words, picture, scale, cx, |this, cx| {
         this.cancel_edit(cx);
         this.reply_to = None;

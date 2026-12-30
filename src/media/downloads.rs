@@ -136,10 +136,17 @@ impl Rustgram {
         to: Option<Target>,
         cx: &mut Context<Self>,
     ) {
-        let asks = save::asks() && to.is_none();
+        if save::asks() && to.is_none() {
+            return self.download_as((chat, message), file, cx);
+        }
         let Some(going) = self.going(chat, message, file, cx) else { return self.download(file, cx) };
-        let going = Going { to, ..going };
-        let (Some(client), Some(folder), true) = (self.client(), save::downloads(), asks) else {
+        self.begin_download(Going { to, ..going }, cx);
+    }
+
+    /// Asks where a file is to go, and downloads it there (Mode::ToNewFile).
+    pub fn download_as(&mut self, (chat, message): (i64, i64), file: i32, cx: &mut Context<Self>) {
+        let Some(going) = self.going(chat, message, file, cx) else { return self.download(file, cx) };
+        let (Some(client), Some(folder)) = (self.client(), save::downloads()) else {
             return self.begin_download(going, cx);
         };
         cx.spawn(async move |this, cx| {

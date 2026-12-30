@@ -15,7 +15,7 @@ use crate::{
 };
 use gpui::{Context, Div, FontWeight, SharedString, Stateful, Window, div, prelude::*, px};
 use tdlib_rs::{
-    enums::{ChatActionBar, Countries, UserFullInfo},
+    enums::{ChatActionBar, Countries, ReportChatResult, UserFullInfo},
     functions, types,
 };
 
@@ -179,6 +179,18 @@ fn button(id: &'static str, label: impl Into<SharedString>, color: &str) -> Stat
         .text_color(c(color))
         .hover(|s| s.bg(c("windowBgOver")))
         .child(div().truncate().child(label.into()))
+}
+
+/// Reports a chat as spam while the bar above it offers that: then Telegram
+/// asks nothing more. Says whether it was taken.
+pub async fn report_spam(chat: i64, client: i32) -> bool {
+    match functions::report_chat(chat, String::new(), Vec::new(), String::new(), client).await {
+        Ok(answer) => answer == ReportChatResult::Ok,
+        Err(error) => {
+            eprintln!("TDLib: {} {}", error.code, error.message);
+            false
+        }
+    }
 }
 
 impl Rustgram {
@@ -361,14 +373,18 @@ impl Rustgram {
                 self.notify_user(tf("lng_new_contact_share_done", &[("user", &name)]), cx);
             }
             Stranger::Spam { chat } => {
-                self.notify_user(t("lng_report_spam_done").into(), cx);
-                let Some(client) = self.client() else { return self.quit_chat(chat, cx) };
+                let client = self.client();
                 cx.spawn(async move |this, cx| {
                     // First, while the bar that allows it is there.
-                    if let Err(error) = functions::report_chat(chat, String::new(), Vec::new(), String::new(), client).await {
-                        eprintln!("TDLib: {} {}", error.code, error.message);
-                    }
-                    let _ = this.update(cx, |this, cx| this.quit_chat(chat, cx));
+                    let done = match client {
+                        Some(client) => report_spam(chat, client).await,
+                        None => true,
+                    };
+                    let _ = this.update(cx, |this, cx| {
+                        let words = if done { "lng_report_spam_done" } else { "own_report_failed" };
+                        this.notify_user(t(words).into(), cx);
+                        this.quit_chat(chat, cx)
+                    });
                 })
                 .detach();
             }

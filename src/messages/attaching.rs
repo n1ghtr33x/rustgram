@@ -2,7 +2,6 @@
 //! MakeAttachBotsMenu.
 
 use crate::{
-    bots::webapp::{From, Launch},
     kit::lang::t,
     settings::account::Step,
     telegram::model::ChatKind,
@@ -94,14 +93,7 @@ impl Rustgram {
         }
         let robot = self.people.get(&chat).is_some_and(|person| person.bot);
         let fits = |bot: &&AttachmentMenuBot| {
-            bot.show_in_attachment_menu
-                && match kind {
-                    ChatKind::Private if chat == self.me => bot.supports_self_chat,
-                    ChatKind::Private if robot => bot.supports_bot_chats,
-                    ChatKind::Private => bot.supports_user_chats,
-                    ChatKind::Group => bot.supports_group_chats,
-                    ChatKind::Channel => bot.supports_channel_chats,
-                }
+            bot.show_in_attachment_menu && crate::bots::menus::works_in(bot, kind, chat == self.me, robot)
         };
         self.attaching.bots.iter().filter(fits).map(|bot| (bot.bot_user_id, bot.name.clone())).collect()
     }
@@ -206,12 +198,7 @@ impl Rustgram {
         }
         if open && may.can_send_other_messages {
             for (index, (bot, name)) in self.attach_bots(chat, kind).into_iter().enumerate() {
-                let item = menu_item(("attach-bot", index), "menu_bot", name, scale);
-                items.push(item.on_click(cx.listener(move |this, _, window, cx| {
-                    this.attach_close();
-                    let from = From::Button { url: String::new() };
-                    this.launch(Launch { chat, bot, from }, window, cx)
-                })));
+                items.push(self.attach_bot_row(index, (chat, bot), name, scale, cx));
             }
         }
         if items.is_empty() {

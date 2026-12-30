@@ -21,7 +21,7 @@ use crate::{
 };
 use body::{Body, Did};
 use gpui::{
-    Action, App, AvailableSpace, Bounds, ClipboardEntry, Context, CursorStyle, DispatchPhase,
+    Action, App, AvailableSpace, Bounds, ClipboardEntry, ContentMask, Context, CursorStyle, DispatchPhase,
     Element, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter,
     FocusHandle, Focusable, GlobalElementId, InspectorElementId, KeyDownEvent, LayoutId,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle,
@@ -238,6 +238,12 @@ impl TextInput {
 
     pub fn text(&self) -> &str {
         &self.body.content
+    }
+
+    /// What the field says while it is empty. It is told of before the field
+    /// is drawn, so nothing has to be drawn again.
+    pub fn say(&mut self, placeholder: impl Into<SharedString>) {
+        self.placeholder = placeholder.into();
     }
 
     pub fn entities(&self) -> &[Part] {
@@ -1205,7 +1211,10 @@ impl Element for TextElement {
             let font_size = style.font_size.to_pixels(window.rem_size());
             let line = window.text_system().shape_line(placeholder, font_size, &[run], None);
             let origin = bounds.origin + point(px(50. * gone), px(0.));
-            let _ = line.paint(origin, line_height, TextAlign::Left, None, window, cx);
+            // What a bot asks to say may be longer than the field.
+            window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                let _ = line.paint(origin, line_height, TextAlign::Left, None, window, cx);
+            });
         }
 
         let input = self.0.read(cx);

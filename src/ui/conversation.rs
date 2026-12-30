@@ -89,6 +89,8 @@ impl Rustgram {
             );
         };
         let (id, kind, muted) = (chat.id, chat.kind, chat.muted);
+        let says = self.bot_field_hint().unwrap_or_else(|| t("own_write_a_message").into());
+        self.composer.update(cx, |field, _| field.say(says));
         let (title, status) = match &self.thread {
             // setCustomTitle: it stands alone.
             Some(thread) if self.pins_open() => {
@@ -170,9 +172,15 @@ impl Rustgram {
         let is_bot = self.people.get(&chat.peer).is_some_and(|person| person.bot)
             || chat.app.is_some();
         let me = self.me;
-        let has_commands = !chat.commands.is_empty();
+        // showKeyboardHideButton: whether the buttons of a bot are there, and
+        // whether they can be hidden.
+        let keys = self.bot_keyboard().filter(|keys| !keys.rows.is_empty());
+        let keys = keys.map(|keys| (!keys.hidden, kind != ChatKind::Private || !keys.lasting));
+        let in_group = kind == ChatKind::Group;
+        let silent = crate::chats::greet::is_empty(chat) && self.thread.is_none();
+        let waits = chat.keyboard.is_some();
+        let has_commands = !chat.commands.is_empty() || in_group && !waits && self.group_commands(id);
         let bot_app = chat.app.as_ref().map(|(text, _)| text.clone());
-        let has_keyboard = chat.keyboard.is_some();
         let status_fg = if chat.online || busy { c("windowActiveTextFg") } else { c("windowSubTextFg") };
         let rows = self.rows.clone();
         let chosen = self.chosen_drawn();
@@ -558,6 +566,7 @@ impl Rustgram {
                     this.on_scroll(this.list.logical_scroll_top().item_ix, cx)
                 })))
                 .children(self.render_greeting(scale, cx))
+                .children(silent.then(|| self.render_bot_about(id, width, scale, cx)).flatten())
                 .children(self.corner_menu(scale, cx))
                 .children(self.corner_buttons(away, scale, cx).filter(|_| !self.panel.open && !self.record_covers()))
                 .children(inline)
@@ -734,27 +743,24 @@ impl Rustgram {
                         .when(has_commands && !has_text, |el| {
                             el.child(
                                 button("chat_input_bot_command", 40.).id("commands").on_click(
-                                    cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
+                                    cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                                        if in_group {
+                                            return this.start_bot_command(window, cx);
+                                        }
                                         this.commands_open = Some(event.position());
                                         cx.notify();
                                     }),
                                 ),
                             )
                         })
-                        .when(has_keyboard && !has_text, |el| {
-                            let name = if self.keyboard_open {
-                                "chat_input_bot_keyboard_hide"
-                            } else {
-                                "chat_input_bot_keyboard"
-                            };
-                            el.child(button(name, 40.).id("keyboard-button").on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    this.keyboard_open = !this.keyboard_open;
-                                    cx.notify();
-                                }),
-                            ))
+                        .when_some(keys.filter(|(shown, hides)| *hides && (*shown || !has_text)), |el, (shown, _)| {
+                            let name =
+                                if shown { "chat_input_bot_keyboard_hide" } else { "chat_input_bot_keyboard" };
+                            let button = button(name, 40.).id("keyboard-button");
+                            el.child(button.on_click(cx.listener(|this, _, _, cx| this.toggle_bot_keyboard(cx))))
                         })
-                        .child(
+                        // `_tabbedSelectorToggle` gives its place to the keyboard.
+                        .children(keys.is_none_or(|(shown, _)| !shown).then(||
                             // The circle is drawn by code in Telegram too: 20px, 1.5px line
                             button("chat_input_smile_face", 44.).relative().child(
                                 div()
@@ -770,7 +776,7 @@ impl Rustgram {
                             .id("emoji-panel")
                             .on_hover(cx.listener(|this, over, window, cx| this.panel_under(false, *over, window, cx)))
                             .on_click(cx.listener(|this, _, window, cx| this.press_panel(window, cx))),
-                        )
+                        ))
                         // send_button.cpp: the button is another one at once, its sign takes universalDuration
                         .child(div().relative().flex_none().child(if has_text {
                             div()

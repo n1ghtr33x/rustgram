@@ -534,6 +534,10 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) {
         let Some(at) = shots.iter().position(|shot| shot.message == message) else { return };
+        // An answer that has come after the lock opens no window in front of it.
+        if crate::app::lock::on() {
+            return;
+        }
         if self.pip_instead(&shots[at], window, cx) {
             return;
         }
@@ -1219,6 +1223,9 @@ impl Rustgram {
         let shot = viewer.shot();
         if shot.vanishes {
             return self.notify_user(t("own_vanishing_not_saved").into(), cx);
+        }
+        if crate::media::save::asks() {
+            return self.viewer_save_as(cx);
         }
         let film = shot.media.clip.is_some();
         let of = (viewer.born, shot.chat, shot.message);

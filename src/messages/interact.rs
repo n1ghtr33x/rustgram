@@ -95,8 +95,11 @@ impl Rustgram {
             return;
         }
         match link {
-            Link::Url(url) | Link::Hidden(url) if is_telegram(&url) => {
-                self.open_telegram_link(url, window, cx)
+            Link::Url(url) if is_telegram(&url) => self.open_telegram_link(url, false, window, cx),
+            // mayShowConfirmation: with Ctrl the user knows where it leads.
+            Link::Hidden(url) if is_telegram(&url) => {
+                let hidden = !window.modifiers().control;
+                self.open_telegram_link(url, hidden, window, cx)
             }
             Link::Url(url) => self.open_address(&url, cx),
             // The words may promise something else than the address.
@@ -159,12 +162,7 @@ impl Rustgram {
             Press::Secret(data) => {
                 self.ask_form(crate::settings::account::Step::Press { chat, message, data }, window, cx)
             }
-            Press::Text(text) => {
-                self.send_plain(text, cx);
-                if self.chat(chat).and_then(|c| c.keyboard.as_ref()).is_some_and(|k| k.one_time) {
-                    self.keyboard_open = false;
-                }
-            }
+            Press::Text(text) => self.press_bot_words(chat, text, cx),
             Press::Phone => self.ask(Dialog::Phone { bot: chat }, window, cx),
             Press::App(url) => {
                 let sender = self.message(chat, message).map(|message| message.sender_id);
@@ -181,14 +179,17 @@ impl Rustgram {
                 let Some(bot) = sender else { return };
                 self.launch(Launch { chat, bot, from: From::Game { message } }, window, cx)
             }
-            Press::Inline { question, here } => {
+            Press::Inline { question, to } => {
                 let Some(message) = self.message(chat, message) else { return };
                 // The message may have been written by somebody else through the bot.
                 let via = self.people.iter().find(|(_, person)| {
                     !message.via.is_empty() && person.username == message.via
                 });
                 let bot = via.map_or(message.sender_id, |(id, _)| *id);
-                self.switch_inline(bot, question, here, window, cx)
+                match to {
+                    Some(types) => self.ask_switch(bot, question, types, window, cx),
+                    None => self.switch_inline(bot, question, true, window, cx),
+                }
             }
             Press::Place => self.ask_form(crate::settings::account::Step::Place { chat }, window, cx),
             Press::Poll { quiz } => {
@@ -283,7 +284,7 @@ impl Rustgram {
     pub fn reply_keyboard(&self, wide: f32, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         const FONT: f32 = 15.; // botKbStyle
         let chat = self.selected.and_then(|id| self.chat(id))?;
-        let keyboard = chat.keyboard.as_ref().filter(|_| self.keyboard_open)?;
+        let keyboard = self.bot_keyboard().filter(|keyboard| !keyboard.hidden && !keyboard.rows.is_empty())?;
         let (id, message) = (chat.id, keyboard.message);
         let words = |button: &Button| measure(&button.text, 4000., FontWeight::SEMIBOLD, window).0 * FONT / 13.;
         // ReplyKeyboard::isEnoughSpace: four and more words in a row that do
@@ -293,6 +294,11 @@ impl Rustgram {
         });
         // botKbButton and botKbTinyButton: height, margin and padding
         let (high, gap, pad) = if fits { (38., 10., 10.) } else { (25., 4., 3.) };
+        // computeMaxFieldHeight and what the field leaves of it
+        let field = self.composer.read(cx).scroll().bounds().size.height.as_f32().max(18.) + 28.;
+        let most = window.viewport_size().height.as_f32() - crate::ui::TITLE - crate::ui::TOP_BAR - 16. - 49.;
+        let most = (most.min(224.) - field).max(high + 12.);
+        let high = crate::bots::keys::key_height(keyboard.rows.len(), high, gap, most - 13., keyboard.tall);
         let last = keyboard.rows.len().saturating_sub(1);
         let rows = keyboard.rows.iter().enumerate().map(|(y, row)| {
             div().flex_none().flex().gap(px(gap)).children(row.iter().enumerate().map(|(x, button)| {
@@ -338,8 +344,7 @@ impl Rustgram {
         let keys = div()
                 .id("keyboard")
                 .flex_none()
-                // computeMaxFieldHeight without the field of one line
-                .max_h(px(224. - 46.))
+                .max_h(px(most))
                 .overflow_y_scroll()
                 .bg(c("historyComposeAreaBg"))
                 .border_t_1()

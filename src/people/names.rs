@@ -27,7 +27,7 @@ impl Names {
         self.active.len() + self.idle.len() > 1
     }
 
-    fn turn(&mut self, name: &str) -> bool {
+    pub fn turn(&mut self, name: &str) -> bool {
         if let Some(at) = self.active.iter().position(|known| known == name) {
             let name = self.active.remove(at);
             self.idle.insert(0, name);
@@ -40,7 +40,7 @@ impl Names {
         true
     }
 
-    fn first(&mut self, name: &str) {
+    pub fn first(&mut self, name: &str) {
         if let Some(at) = self.active.iter().position(|known| known == name) {
             self.active[..=at].rotate_right(1);
         }
