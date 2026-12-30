@@ -50,6 +50,10 @@ impl Tasks {
         format!("Выполнено {done} из {}", self.list.len())
     }
 
+    pub fn finished(&self) -> bool {
+        self.list.iter().all(|task| task.done)
+    }
+
     /// The number of a new task
     fn next(&self) -> i32 {
         self.list.iter().map(|task| task.id).max().unwrap_or(0) + 1
@@ -138,6 +142,15 @@ impl Rustgram {
         cx.notify();
     }
 
+    /// maybeStartFireworks: a list of the open chat is not as it was, whoever
+    /// has ticked it.
+    pub fn tasks_changed(&mut self, chat: i64, message: i64, was: Option<Tasks>) {
+        let done = self.message_mut(chat, message).and_then(|m| m.tasks.as_ref()).is_some_and(Tasks::finished);
+        if done && was.is_some_and(|was| !was.finished()) {
+            self.bar.shown.counts.borrow_mut().entry(message).or_default().celebrate();
+        }
+    }
+
     fn tick(&mut self, chat: i64, message: i64, task: i32, cx: &mut Context<Self>) {
         let client = self.td.as_ref().map(|td| td.client);
         let Some(tasks) = self.message_mut(chat, message).and_then(|m| m.tasks.as_mut()) else {
@@ -145,8 +158,6 @@ impl Rustgram {
         };
         let mut turned = tasks.clone();
         let Some(done) = turned.turn(task) else { return };
-        // maybeStartFireworks
-        let all = done && turned.list.iter().all(|task| task.done);
         if let Some(client) = client {
             // The new state comes back as an update.
             let (done, undone) = if done { (vec![task], vec![]) } else { (vec![], vec![task]) };
@@ -154,11 +165,9 @@ impl Rustgram {
                 functions::mark_checklist_tasks_as_done(chat, message, done, undone, client);
             self.attempt("Отметка не поставлена", cx, request);
         } else {
-            *tasks = turned;
+            let was = std::mem::replace(tasks, turned);
+            self.tasks_changed(chat, message, Some(was));
             self.refresh();
-        }
-        if all {
-            self.bar.shown.counts.borrow_mut().entry(message).or_default().celebrate();
         }
         cx.notify();
     }

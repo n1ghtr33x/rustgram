@@ -58,6 +58,8 @@ pub struct Panel {
     kept: bool,
     /// Whether the mouse is over the button and over the panel
     over: [bool; 2],
+    /// How many times it has left them: only the last one hides the panel
+    left: usize,
     pub tab: Tab,
     tabs: anim::Tabs,
     emoji: ListState,
@@ -115,6 +117,7 @@ impl Panel {
             open: false,
             kept: false,
             over: [false; 2],
+            left: 0,
             tab: Tab::Emoji,
             tabs: anim::Tabs::default(),
             emoji: state(),
@@ -278,7 +281,10 @@ impl Rustgram {
     /// The mouse comes to the button of the panel or to the panel itself, or
     /// leaves them: TabbedPanel::otherEnter and leaveEventHook.
     pub fn panel_under(&mut self, panel: bool, over: bool, cx: &mut Context<Self>) {
+        // It may have been closed under the mouse.
+        self.panel.over[1] &= self.panel.open;
         self.panel.over[usize::from(panel)] = over;
+        self.panel.left += 1;
         if over && !panel && !self.panel.open {
             self.toggle_panel(cx);
             self.panel.kept = false;
@@ -286,13 +292,14 @@ impl Rustgram {
         if over || self.panel.kept || !self.panel.open {
             return;
         }
+        let left = self.panel.left;
         cx.spawn(async move |this, cx| {
             // kHideTimeoutMs
             cx.background_executor().timer(std::time::Duration::from_millis(300)).await;
             let _ = this.update(cx, |this, cx| {
                 // preventAutoHide: what was opened from the panel is in the way of the mouse.
                 let busy = this.thing_menu.is_some() || this.dialog.is_some();
-                if !this.panel.kept && this.panel.over == [false; 2] && !busy {
+                if !this.panel.kept && this.panel.left == left && this.panel.over == [false; 2] && !busy {
                     this.panel.open = false;
                     cx.notify();
                 }

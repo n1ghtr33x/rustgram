@@ -5,6 +5,7 @@ use crate::{
     kit::boxes::Dialog,
     kit::emoji,
     kit::icons::icon,
+    kit::lang::t,
     telegram::model::{self, ALL, Chat, ChatKind, Message, Origin},
     kit::theme::c,
     ui::{Rustgram, Thread, avatar},
@@ -50,9 +51,9 @@ impl Rustgram {
 
     fn part_name(&self, source: Source) -> String {
         match source {
-            Source::Notes => "Мои заметки".into(),
-            Source::Hidden => "Автор скрыт".into(),
-            Source::Chat(id) if id == self.me => "Мои заметки".into(),
+            Source::Notes => t("lng_my_notes").into(),
+            Source::Hidden => t("lng_hidden_author_messages").into(),
+            Source::Chat(id) if id == self.me => t("lng_my_notes").into(),
             Source::Chat(id) => match self.people.get(&id) {
                 Some(person) if self.chat(id).is_none() => person.name.clone(),
                 _ => self.chat_name(id),

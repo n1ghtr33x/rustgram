@@ -425,7 +425,9 @@ impl Rustgram {
             }
             Update::MessageContent(u) => {
                 self.on_invitation_changed(u.chat_id, u.message_id, &u.new_content, cx);
+                let mut tasks = None;
                 if let Some(message) = self.message_mut(u.chat_id, u.message_id) {
+                    tasks = message.tasks.clone();
                     let told = message.service.map(|_| message.text.clone());
                     fill(message, &u.new_content);
                     // What happened stays the same, and it names people.
@@ -446,6 +448,7 @@ impl Rustgram {
                         fill(reply, &u.new_content);
                     }
                     self.pins_changed(u.message_id, cx);
+                    self.tasks_changed(u.chat_id, u.message_id, tasks);
                     self.refresh();
                 }
             }
