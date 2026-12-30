@@ -9,7 +9,7 @@ use crate::{
     telegram::model::{Media, StickerItem},
     media::motion::Motions,
     stickers::{
-        custom::{part_head, thing_picture},
+        custom::{custom_cell, part_head, thing_picture},
         footer::{Kind, Part, Strip},
         moods::Moods,
         options::{options, skinned},
@@ -19,7 +19,7 @@ use crate::{
     },
     stories::shelf::Thing,
     kit::theme::c,
-    ui::{Files, Rustgram},
+    ui::{BESIDE, Files, Rustgram},
 };
 use gpui::{
     AnyElement, Context, Div, Entity, Focusable, FontWeight, ListAlignment, ListOffset, ListState, MouseButton,
@@ -61,6 +61,9 @@ pub enum Tab {
 pub enum EmojiRow {
     Header(String),
     Cells(Vec<u16>),
+    /// The head of a set of custom emoji, by its place among them
+    Set(usize),
+    Custom(Vec<StickerItem>),
 }
 
 #[derive(Clone)]
@@ -69,10 +72,11 @@ pub enum StickerRow {
     Cells(Vec<StickerItem>),
 }
 
-/// The emoji that a menu is about
+/// The emoji that a menu is about: a recent one or a custom one
 #[derive(Clone)]
 pub enum EmojiMenu {
     Recent(u16),
+    Custom(StickerItem),
 }
 
 pub struct Panel {
@@ -87,6 +91,8 @@ pub struct Panel {
     tabs: anim::Tabs,
     pub(super) emoji: ListState,
     pub(super) emoji_rows: Rc<Vec<EmojiRow>>,
+    /// The sets of custom emoji, which follow the usual ones
+    pub(super) packs: Rc<Vec<(Part, Vec<StickerItem>)>>,
     /// The cell that the arrows have come to: its row and column
     pub picked: Option<(usize, usize)>,
     /// Where the recent ones and each category start
@@ -166,6 +172,7 @@ impl Panel {
             tabs: anim::Tabs::default(),
             emoji: state(),
             emoji_rows: Rc::default(),
+            packs: Rc::default(),
             picked: None,
             starts: [0; 8],
             skins: None,
@@ -196,7 +203,8 @@ impl Panel {
     }
 
     pub fn show_all_emoji(&mut self, recent: &[u16]) {
-        let (rows, starts) = panel_find::all_emoji(recent, &CATEGORIES);
+        let (mut rows, starts) = panel_find::all_emoji(recent, &CATEGORIES);
+        rows.extend(self.custom_rows(false));
         self.set_emoji(rows, starts);
     }
 
@@ -216,7 +224,8 @@ impl Panel {
     /// Shows other recent emoji, and leaves the rest where it is.
     pub fn set_recent(&mut self, recent: &[u16]) {
         let old = self.starts[1];
-        let (rows, starts) = panel_find::all_emoji(recent, &CATEGORIES);
+        let (mut rows, starts) = panel_find::all_emoji(recent, &CATEGORIES);
+        rows.extend(self.custom_rows(false));
         self.emoji.splice(0..old, starts[1]);
         self.picked = None;
         (self.emoji_rows, self.starts) = (Rc::new(rows), starts);
@@ -227,7 +236,7 @@ impl Panel {
         let at = |(at, head): (usize, bool)| head.then_some(at);
         match self.tab {
             Tab::Emoji => {
-                let head = |row: &EmojiRow| matches!(row, EmojiRow::Header(_));
+                let head = |row: &EmojiRow| matches!(row, EmojiRow::Header(_) | EmojiRow::Set(_));
                 self.emoji_rows.iter().map(head).enumerate().filter_map(at).collect()
             }
             _ => {
@@ -244,7 +253,7 @@ impl Panel {
             Tab::Emoji => {
                 let usual = (0..CATEGORIES.len()).filter(|at| *at > 0 || self.starts[1] > 0);
                 let usual = usual.map(|at| (Kind::Category(CATEGORIES[at].0), 0));
-                usual.collect()
+                usual.chain(self.packs.iter().map(|(part, _)| mark(part))).collect()
             }
             _ => self.parts.iter().map(mark).collect(),
         }
@@ -281,6 +290,16 @@ impl Panel {
     pub fn clear_stickers(&mut self) {
         self.sticker_rows = Rc::default();
         self.parts = Rc::default();
+        if !self.packs.is_empty() {
+            self.packs = Rc::default();
+            let rows = Rc::make_mut(&mut self.emoji_rows);
+            let (from, till) = (rows.iter().position(|row| matches!(row, EmojiRow::Set(_))), rows.len());
+            if let Some(from) = from {
+                rows.truncate(from);
+                self.emoji.splice(from..till, 0);
+            }
+            self.picked = None;
+        }
         self.thrown += 1;
         self.gif_pages.clear();
         self.group_rows = 0;
@@ -336,6 +355,11 @@ struct EmojiLook {
     wide: f32,
     scale: f32,
     picked: Option<(usize, usize)>,
+    /// Custom emoji are locked without Premium.
+    locked: bool,
+    packs: Rc<Vec<(Part, Vec<StickerItem>)>>,
+    files: Files,
+    motions: Motions,
 }
 
 fn emoji_row(ix: usize, row: Option<&EmojiRow>, look: &EmojiLook, view: &WeakEntity<Rustgram>) -> Div {
@@ -352,6 +376,31 @@ fn emoji_row(ix: usize, row: Option<&EmojiRow>, look: &EmojiLook, view: &WeakEnt
             header(name).relative().child(button).children(picker)
         }
         EmojiRow::Header(name) => header(name),
+        EmojiRow::Set(at) => {
+            let part = look.packs.get(*at).map(|(part, _)| part);
+            let title = part.map_or("", |part| part.title.as_str());
+            div().child(part_head(("pack", ix), title, part, look.locked, view))
+        }
+        EmojiRow::Custom(items) => div().flex().children(items.iter().enumerate().map(|(column, item)| {
+            let (id, side) = (ix * EMOJI_COLUMNS + column, (look.wide / EMOJI_COLUMNS as f32, EMOJI_HEIGHT));
+            let ([view, asked], item) = ([(); 2].map(|_| view.clone()), item.clone());
+            let menu = EmojiMenu::Custom(item.clone());
+            custom_cell(("custom", id), &item, side, look.scale, (&look.files, &look.motions), &view)
+                .when(look.picked == Some((ix, column)), |el| el.bg(c("windowBgOver")))
+                .on_mouse_down(MouseButton::Right, move |event, _, cx| {
+                    let _ = asked.update(cx, |this, cx| {
+                        this.panel.menu = Some((menu.clone(), event.position));
+                        cx.notify();
+                    });
+                })
+                .on_click(move |_, window, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        if !this.panel_looked() {
+                            this.emoji_put_custom(&item, window, cx);
+                        }
+                    });
+                })
+        })),
         EmojiRow::Cells(cells) => div().flex().children(cells.iter().enumerate().map(|(column, &index)| {
             // What was used stays as it was.
             let index = if recent { index } else { skinned(index) };
@@ -395,13 +444,27 @@ fn sticker_row(
     title: &str,
     files: &Files,
     motions: &Motions,
-    (wide, scale): (f32, f32),
+    (wide, scale, locked): (f32, f32, bool),
     view: &WeakEntity<Rustgram>,
 ) -> Div {
     let Some(StickerRow::Cells(cells)) = row else { return div() };
     div().flex().children(cells.iter().map(|item| {
         let side = wide / STICKER_COLUMNS as f32;
         let picture = thing_picture(item, side - 8., scale, files, motions);
+        // StickerPremiumMark
+        let lock = (locked && item.effect != 0).then(|| {
+            div()
+                .absolute()
+                .right(px(3.))
+                .bottom(px(3.))
+                .size(px(18.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(c("emojiPanCategories"))
+                .child(icon("emoji_premium_lock", c("windowSubTextFg"), scale))
+        });
         let (view, item) = (view.clone(), item.clone());
         let (asked, thing) = (view.clone(), Thing::Sticker(item.clone(), title.to_string()));
         held(div().id(("sticker", item.file as u64)), Look::sticker(&item), &view)
@@ -414,6 +477,7 @@ fn sticker_row(
             .cursor_pointer()
             .hover(|s| s.bg(c("windowBgOver")))
             .children(picture)
+            .children(lock)
             .on_click(move |_, _, cx| {
                 let _ = view.update(cx, |this, cx| {
                     if !this.panel_looked() {
@@ -462,7 +526,7 @@ impl Rustgram {
         self.panel.over[1] &= self.panel.open;
         self.panel.over[usize::from(panel)] = over;
         self.panel.left += 1;
-        if over && !panel && !self.panel.open {
+        if over && !panel && !self.panel.open && !(self.panel_wanted() && self.columns(window).1 >= BESIDE) {
             self.toggle_panel(cx);
             self.panel.kept = false;
         }
@@ -495,7 +559,20 @@ impl Rustgram {
 
     /// The button is pressed. A panel that the mouse has opened by passing
     /// stays then, as the third column of Telegram does.
-    pub fn press_panel(&mut self, cx: &mut Context<Self>) {
+    ///
+    /// With enough room it goes into the column beside the chat, and leaves it
+    /// again: toggleTabbedSelectorMode.
+    pub fn press_panel(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.columns_for(true, window).1 >= BESIDE {
+            let beside = !self.panel_wanted();
+            self.panel.open = false;
+            if beside {
+                self.profile = None;
+                // It begins as if it had not been there.
+                self.panel.beside.set(false);
+            }
+            return self.change_sticker_options(|options| options.beside = beside, cx);
+        }
         if self.panel.open && !std::mem::replace(&mut self.panel.kept, true) {
             return;
         }
@@ -554,6 +631,7 @@ impl Rustgram {
         let wide = width - MARGINS;
         let footer = match panel.tab {
             Tab::Stickers => self.panel_footer(scale, window, cx),
+            Tab::Emoji if !panel.packs.is_empty() => self.panel_footer(scale, window, cx),
             _ => None,
         };
         let tab = |tab: Tab, id: &'static str, label: &'static str| {
@@ -610,8 +688,13 @@ impl Rustgram {
                     wide,
                     scale,
                     picked: panel.picked,
+                    locked: !self.may_have_status(),
+                    packs: panel.packs.clone(),
+                    files: self.files.clone(),
+                    motions: self.motions.of(crate::media::power::EMOJI_PANEL),
                 };
-                let rows = list(panel.emoji.clone(), move |ix, _, _| {
+                let rows = list(panel.emoji.clone(), move |ix, _, cx| {
+                    panel_find::want(rows.get(ix), &look.files, &view, cx);
                     emoji_row(ix, rows.get(ix), &look, &view).into_any_element()
                 });
                 // disableScroll: nothing below the tones hears the mouse.
@@ -662,7 +745,7 @@ impl Rustgram {
             Tab::Stickers => {
                 let (rows, files) = (panel.shown_stickers().clone(), self.files.clone());
                 let motions = self.motions.of(crate::media::power::STICKERS_PANEL);
-                let look = (wide, scale);
+                let look = (wide, scale, !self.may_have_status());
                 // What was found has heads that are no parts.
                 let parts = if panel.found_stickers.is_none() { panel.parts.clone() } else { Rc::default() };
                 let rows = list(panel.stickers.clone(), move |ix, _, cx| {
@@ -785,5 +868,42 @@ impl Rustgram {
     /// Whether the panel has to stand beside the chat if there is room
     pub fn panel_wanted(&self) -> bool {
         options().beside && self.profile.is_none() && self.can_write()
+    }
+
+    /// The same for so much room. A profile takes the place for good:
+    /// setThirdSectionInfoEnabled.
+    pub fn panel_step(&mut self, room: f32, window: &Window, cx: &mut Context<Self>) -> bool {
+        if options().beside && self.profile.is_some() && room >= BESIDE {
+            cx.defer_in(window, |this, _, cx| this.change_sticker_options(|options| options.beside = false, cx));
+        }
+        self.panel_wanted() && room >= BESIDE
+    }
+
+    /// The panel in the column beside the chat, also while it closes:
+    /// TabbedSection
+    pub fn panel_column(
+        &self,
+        there: bool,
+        width: f32,
+        scale: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        // What closes with nothing in its place keeps the panel.
+        let was = self.panel.beside.replace(there || self.profile.is_none() && self.panel.beside.get());
+        if there && !was {
+            cx.defer_in(window, |this, _, cx| this.panel_shown(cx));
+        }
+        self.panel.beside.get().then(|| {
+            div()
+                .relative()
+                .w(px(width))
+                .h_full()
+                .bg(c("emojiPanBg"))
+                .border_l_1()
+                .border_color(c("shadowFg"))
+                .child(self.panel_inside(width - 1., scale, window, cx))
+                .children(self.panel_above(scale, window, cx))
+        })
     }
 }

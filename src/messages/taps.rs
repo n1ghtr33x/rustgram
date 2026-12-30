@@ -18,6 +18,11 @@ use tdlib_rs::{
 };
 
 const SIDE: f32 = 260.;
+/// Telegram takes no longer animations.
+const LONGEST: u64 = 3;
+/// kPremiumMultiplier and kPremiumShift
+const GROW: f32 = 1. + 0.245 * 2.;
+const SHIFT: f32 = 21. / 240.;
 
 const PROBLEMS: [(&str, CallProblem); 9] = [
     ("Эхо", CallProblem::Echo),
@@ -63,6 +68,15 @@ pub struct Tap {
     message: i64,
     file: Option<i32>,
     start: Instant,
+}
+
+impl Tap {
+    /// The server has given a number to the message.
+    pub fn moved(&mut self, chat: i64, from: i64, to: i64) {
+        if (self.chat, self.message) == (chat, from) {
+            self.message = to;
+        }
+    }
 }
 
 impl Rustgram {
@@ -166,6 +180,25 @@ impl Rustgram {
         cx.notify();
     }
 
+    /// The animation of a Premium sticker goes over it. False if there is none,
+    /// or if it plays already.
+    pub fn sticker_effect(&mut self, chat: i64, message: i64, cx: &mut Context<Self>) -> bool {
+        let sticker = self.message(chat, message).filter(|m| m.media.is_some());
+        let Some(file) = sticker.and_then(|m| m.lively.as_ref()).map(|own| own.file) else { return false };
+        let plays = |tap: &Tap| (tap.chat, tap.message) == (chat, message) && tap.start.elapsed().as_secs() < LONGEST;
+        if self.selected != Some(chat)
+            || crate::media::power::saves(crate::media::power::CHAT_EFFECTS)
+            || self.effects.tap.as_ref().is_some_and(plays)
+        {
+            return false;
+        }
+        self.motions.restart(file);
+        self.want_files(&[file], cx);
+        self.effects.tap = Some(Tap { chat, message, file: Some(file), start: Instant::now() });
+        cx.notify();
+        true
+    }
+
     pub fn drop_calls(&mut self, revoke: bool, cx: &mut Context<Self>) {
         let Some(client) = self.client() else { return };
         let request = functions::delete_all_call_messages(revoke, client);
@@ -200,7 +233,7 @@ impl Rustgram {
     }
 
     /// Changes a set, then shows the lists as they are now.
-    fn change_own_set(
+    pub fn change_own_set(
         &mut self,
         request: impl Future<Output = Result<(), types::Error>> + 'static,
         cx: &mut Context<Self>,
@@ -240,6 +273,23 @@ pub fn tappable(message: &Message, body: Div, context: &RowContext) -> Div {
         },
     );
     div().relative().child(press).children(shown)
+}
+
+/// The animation of a Premium sticker, over the sticker of this size
+// ponytail: tdesktop mirrors both on the left side of the chat; a picture can
+// not be mirrored here.
+pub fn premium_effect(message: &Message, (w, h): (f32, f32), context: &RowContext) -> Option<AnyElement> {
+    let tap = context.effects.tap.as_ref().filter(|tap| (tap.chat, tap.message) == (context.chat, message.id))?;
+    let (file, size) = (tap.file?, (w * GROW, h * GROW));
+    let frame = context.motions.once(file, context.files.get(&file)?, (size.0 * context.scale, size.1 * context.scale))?;
+    let place = div()
+        .absolute()
+        .top(px((h - size.1) / 2.))
+        .map(|el| if message.out && !context.wide { el.right(px(-w * SHIFT)) } else { el.left(px(-w * SHIFT)) })
+        .w(px(size.0))
+        .h(px(size.1))
+        .child(img(frame).size_full());
+    Some(deferred(place).into_any_element())
 }
 
 fn draw(tap: &Tap, message: &Message, context: &RowContext) -> Option<AnyElement> {

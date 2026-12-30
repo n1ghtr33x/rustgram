@@ -513,7 +513,7 @@ impl Rustgram {
         self.play_nothing_later();
         self.dust_forget(cx);
         self.drawer = false;
-        self.panel.open = false;
+        self.panel_away(cx);
         (self.menu, self.chat_menu, self.folder_menu) = (None, None, None);
         (self.member_menu, self.send_menu, self.profile_menu) = (None, None, None);
         self.filter_menu = None;

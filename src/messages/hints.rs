@@ -6,6 +6,7 @@ use crate::{
     kit::{anim, emoji},
     telegram::{model::{ChatKind, StickerItem, fit}, td::CHANNELS},
     kit::theme::c,
+    stickers::options::{Offer, options},
     ui::{Rustgram, avatar},
 };
 use gpui::{
@@ -15,7 +16,7 @@ use std::{cell::RefCell, collections::HashMap, ops::Range, time::Instant};
 use tdlib_rs::{
     enums::{
         BasicGroupFullInfo, ChatMembers, ChatMembersFilter, EmojiKeywords, Hashtags, MessageSender, StickerType,
-        Stickers, SupergroupFullInfo,
+        StickerSets, Stickers, SupergroupFullInfo,
     },
     functions, types,
 };
@@ -117,6 +118,7 @@ impl Rustgram {
             asked(field.text(), cursor)
                 .map(|(start, sign, word)| (start..cursor, sign, word.to_string()))
         });
+        let asked = asked.filter(|(_, sign, _)| *sign != ':' || options().suggest);
         let chat = self.selected.and_then(|id| self.chat(id));
         let (Some((part, sign, query)), Some(chat)) = (asked, chat) else {
             return self.look_stickers(cx);
@@ -255,7 +257,9 @@ impl Rustgram {
     fn look_stickers(&mut self, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).text().to_string();
         let one = emoji::isolated(&text).is_some_and(|found| found.len() == 1);
-        let Some(chat) = self.selected.filter(|_| one && self.editing.is_none()) else {
+        let offer = options().offer;
+        let wanted = one && self.editing.is_none() && offer != Offer::Nobodys;
+        let Some(chat) = self.selected.filter(|_| wanted) else {
             return self.close_hints();
         };
         if self.hints.query == text {
@@ -269,7 +273,12 @@ impl Rustgram {
         };
         cx.spawn(async move |this, cx| {
             let found = functions::get_stickers(StickerType::Regular, text.clone(), 50, chat, client).await;
-            let Ok(Stickers::Stickers(found)) = found else { return };
+            let Ok(Stickers::Stickers(mut found)) = found else { return };
+            if offer == Offer::Mine {
+                let sets = functions::get_installed_sticker_sets(StickerType::Regular, client).await;
+                let Ok(StickerSets::StickerSets(sets)) = sets else { return };
+                found.stickers.retain(|sticker| sets.sets.iter().any(|set| set.id == sticker.set_id));
+            }
             let found = crate::telegram::td::sticker_items(&found.stickers);
             let _ = this.update(cx, |this, cx| {
                 if this.hints.number == number {

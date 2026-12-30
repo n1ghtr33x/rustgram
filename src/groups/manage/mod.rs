@@ -257,6 +257,8 @@ pub enum Sure {
     /// Deleting a sticker set of the user
     DropSet { name: String, title: String },
     DropSticker { file: i32 },
+    /// Forgetting the recent emoji, archiving or removing sets
+    Stickers(crate::stickers::ask::Ask),
     /// Forgetting a revoked link, or all of them
     DropRevoked { chat: i64, link: Option<String> },
     UnpinTopic { chat: i64, id: i32 },

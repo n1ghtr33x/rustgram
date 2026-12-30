@@ -4,6 +4,7 @@
 use super::{
     ask::{Ask, Change},
     options::{Offer, Options, options},
+    set_box::Set,
 };
 use crate::{
     kit::{
@@ -15,7 +16,6 @@ use crate::{
         lang::{t, tf, tn},
         theme::c,
     },
-    people::strangers::Set,
     settings::window::{Page, gap, head, note, plain_row, row, toggle},
     telegram::{
         td::{sticker_items, still_file},
@@ -138,8 +138,13 @@ pub enum Menu {
     Set(usize),
     /// Whose stickers are offered
     Offer,
+    /// The set in the box, and a sticker in it
+    Box,
+    Sticker(usize),
     /// A set in the panel by its number
     Part(i64),
+    /// A custom emoji by its number: for how long it is the status
+    Status(i64),
 }
 
 /// A row that is pulled to another place: VerticalLayoutReorder
@@ -495,7 +500,8 @@ impl Rustgram {
         }
         let items = sticker_items(&set.stickers);
         let installed = set.is_installed && !set.is_archived;
-        let set = Set { id: set.id, title: set.title, installed, items, owned: set.is_owned };
+        let pack = Pack::of(&set.sticker_type);
+        let set = Set { id: set.id, title: set.title, name: set.name, pack, installed, items, owned: set.is_owned, order: None };
         self.ask(Dialog::Stickers(set), window, cx);
     }
 
@@ -504,8 +510,7 @@ impl Rustgram {
         if self.client().is_some() {
             return self.open_set_of(row.id, window, cx);
         }
-        let items = crate::telegram::model::demo_stickers();
-        let set = Set { id: row.id, title: row.title, installed: row.mine, items, owned: row.owned };
+        let set = Set::made_up(row.id, &row.title, self.sets.pack, row.mine, row.owned);
         self.ask(Dialog::Stickers(set), window, cx);
     }
 
@@ -513,8 +518,8 @@ impl Rustgram {
     pub fn open_set_of(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(client) = self.client() else {
             let known = self.panel.set_of(id).map(|(pack, part)| (pack, part.title.clone(), part.mine));
-            let (_, title, installed) = known.unwrap_or((Pack::Stickers, "Котики".into(), true));
-            let set = Set { id, title, installed, items: crate::telegram::model::demo_stickers(), owned: false };
+            let (pack, title, mine) = known.unwrap_or((Pack::Stickers, "Котики".into(), true));
+            let set = Set::made_up(id, &title, pack, mine, false);
             return self.ask(Dialog::Stickers(set), window, cx);
         };
         cx.spawn_in(window, async move |this, cx| {
@@ -985,7 +990,10 @@ impl Rustgram {
         let (menu, place) = self.sets.menu?;
         let items = match menu {
             Menu::Set(at) => self.set_menu(at, scale, cx)?,
+            Menu::Box => self.set_box_menu(None, scale, cx)?,
+            Menu::Sticker(at) => self.set_box_menu(Some(at), scale, cx)?,
             Menu::Part(id) => self.set_part_menu(id, scale, cx)?,
+            Menu::Status(id) => self.status_menu(id, scale, cx),
             Menu::Offer => {
                 let offers = [
                     ("offer-all", "lng_settings_sticker_suggestions_all", Offer::All),

@@ -46,8 +46,8 @@ pub enum Dialog {
     Hand(crate::bots::asks::Hand),
     /// Whether the user takes part
     Giveaway(String),
-    /// Choosing the emoji after the user's name; nothing while they load
-    Status(Option<Vec<i64>>),
+    /// Choosing the emoji after the user's name
+    Status(crate::stickers::status::Statuses),
     /// Saving a chat to the disk
     Export { chat: i64 },
     /// Beginning the call of a group, or ending it for everybody
@@ -154,6 +154,8 @@ pub enum Dialog {
     OfferBirthday { user: i64, date: Entity<TextInput> },
     /// A new title for a sticker set of the user
     SetName { name: String, field: Entity<TextInput> },
+    /// The caption of a GIF from the panel
+    Gif { gif: crate::telegram::model::Media, field: Entity<TextInput> },
     /// The name of a story album, zero for a new one that gets `story`
     Album { id: i32, story: Option<i32>, field: Entity<TextInput> },
     /// The theme of a chat
@@ -177,7 +179,7 @@ pub enum Dialog {
     /// Whether to take the language of a link, English or Russian
     Language { english: bool },
     /// The set of a sticker
-    Stickers(crate::people::strangers::Set),
+    Stickers(crate::stickers::set_box::Set),
     /// The microphone and the speakers
     Devices,
     ShowScreen,
@@ -360,7 +362,9 @@ impl Rustgram {
             Dialog::Caption { field, .. }
             | Dialog::Task { field, .. }
             | Dialog::Album { field, .. }
+            | Dialog::Gif { field, .. }
             | Dialog::SetName { field, .. } => window.focus(&field.focus_handle(cx), cx),
+            Dialog::Status(statuses) => window.focus(&statuses.find.focus_handle(cx), cx),
             Dialog::Code { language, .. } => window.focus(&language.focus_handle(cx), cx),
             Dialog::Accent(editor) => window.focus(&editor.first().focus_handle(cx), cx),
             Dialog::Font(fonts) => window.focus(&fonts.find().focus_handle(cx), cx),
@@ -705,6 +709,10 @@ impl Rustgram {
                 let title = field.read(cx).text().trim().to_string();
                 self.rename_set(name, title, cx);
             }
+            Dialog::Gif { gif, field } => {
+                let caption = field.read(cx).written().trim();
+                self.send_gif_with(&gif, caption, cx);
+            }
             Dialog::Translation(translation) => {
                 if let Some(Ok(text)) = translation.result.filter(|_| !translation.kept) {
                     self.copy_text(text, cx);
@@ -1002,7 +1010,7 @@ impl Rustgram {
                 "Открепить",
                 "lightButtonFg",
             ),
-            Dialog::When(when) => ("Когда отправить", self.when_box(when, cx), "Готово", "lightButtonFg"),
+            Dialog::When(when) => (when.title(), self.when_box(when, cx), "Готово", "lightButtonFg"),
             Dialog::Came { people } => ("Кто вступил", self.seen_box(people, cx), "", "lightButtonFg"),
             Dialog::Seen { people } => ("Кто прочитал", self.seen_box(people, cx), "", "lightButtonFg"),
             Dialog::Sender { people } => ("От кого", self.sender_box(people, cx), "", "lightButtonFg"),
@@ -1042,7 +1050,13 @@ impl Rustgram {
                 );
                 let title = if titled { title } else { "" };
                 // These are asked about with the usual button.
-                let usual = matches!(sure, Sure::ReadAll { .. } | Sure::HideSeen(_));
+                use crate::stickers::ask::{Ask, Change};
+                let usual = matches!(
+                    sure,
+                    Sure::ReadAll { .. }
+                        | Sure::HideSeen(_)
+                        | Sure::Stickers(Ask::ResetRecent | Ask::Change { change: Change::Archive, .. })
+                );
                 let color = if usual { "lightButtonFg" } else { "attentionButtonFg" };
                 (title, self.sure_box(sure, scale, cx), action, color)
             }
@@ -1189,8 +1203,8 @@ impl Rustgram {
                 ("От чьего имени писать", self.speaker_box(*chat, cx), "", "lightButtonFg")
             }
             Dialog::Giveaway(told) => ("Розыгрыш", text(told.clone()), "", "lightButtonFg"),
-            Dialog::Status(ids) => {
-                ("Эмодзи-статус", self.status_box(ids.as_deref(), scale, cx), "", "lightButtonFg")
+            Dialog::Status(statuses) => {
+                ("Эмодзи-статус", self.status_box(statuses, scale, cx), "", "lightButtonFg")
             }
             Dialog::Color => ("Цвет имени", self.color_box(cx), "", "lightButtonFg"),
             Dialog::OwnChannel(ids) => {
@@ -1235,6 +1249,11 @@ impl Rustgram {
             Dialog::SetName { field, .. } => {
                 let line = div().pb(px(6.)).border_b_2().border_color(c("activeLineFg")).child(field.clone());
                 ("Название набора", div().child(line), "Сохранить", "lightButtonFg")
+            }
+            Dialog::Gif { gif, field } => {
+                use crate::kit::lang::t;
+                let body = self.gif_box(gif, field, scale);
+                (t("lng_send_gif_with_caption"), body, t("lng_send_button"), "lightButtonFg")
             }
             Dialog::Look { chat } => ("Оформление чата", self.look_box(*chat, cx), "", "lightButtonFg"),
             Dialog::Notice(words) => ("", text(words.clone()), "", "lightButtonFg"),
@@ -1299,8 +1318,7 @@ impl Rustgram {
                 (translation.title, self.translation_box(translation), action, "lightButtonFg")
             }
             Dialog::Stickers(set) => {
-                let (body, action, color) = self.set_box(set, cx);
-                ("Набор стикеров", body, action, color)
+                self.set_box(set, cx)
             }
             Dialog::Devices => ("Звук и камера", self.devices_box(cx), "", "lightButtonFg"),
             Dialog::ShowScreen => ("Что показать", self.share_box(cx), "", "lightButtonFg"),

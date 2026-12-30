@@ -17,6 +17,7 @@ use gpui::{
     AnyElement, App, Context, Div, Entity, Focusable, FontWeight, Pixels, Point, ScrollEvent, Stateful,
     WeakEntity, Window, div, prelude::*, px,
 };
+use std::rc::Rc;
 use tdlib_rs::{
     enums::{MessageSchedulingState as State, Messages},
     functions, types,
@@ -65,6 +66,16 @@ pub struct When {
     pub time: Entity<TextInput>,
     /// The month that the calendar shows, while it is open
     pub month: Option<(i64, u32)>,
+    /// What else gets the time, with the title of the box
+    then: Option<(&'static str, Then)>,
+}
+
+type Then = Rc<dyn Fn(&mut Rustgram, i64, &mut Window, &mut Context<Rustgram>)>;
+
+impl When {
+    pub fn title(&self) -> &'static str {
+        self.then.as_ref().map_or("Когда отправить", |(title, _)| title)
+    }
 }
 
 fn numbers(text: &str, split: char) -> Option<Vec<i64>> {
@@ -228,7 +239,21 @@ impl Rustgram {
         let (day, time) = texts(at);
         let day = self.box_field("День", &day, window, cx);
         let time = self.box_field("Время", &time, window, cx);
-        self.ask(Dialog::When(When { chat, message, day, time, month: None }), window, cx);
+        self.ask(Dialog::When(When { chat, message, day, time, month: None, then: None }), window, cx);
+    }
+
+    /// Asks for a time for something else, an hour from now at first.
+    pub fn ask_when_then(
+        &mut self,
+        title: &'static str,
+        then: impl Fn(&mut Self, i64, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ask_when(0, None, model::now() + 3600, window, cx);
+        if let Some(Dialog::When(when)) = &mut self.dialog {
+            when.then = Some((title, Rc::new(then)));
+        }
     }
 
     /// A day of the calendar: it closes, and the time is next.
@@ -338,6 +363,9 @@ impl Rustgram {
             Err(text) => return self.notify_user(text.into(), cx),
         };
         self.close_dialog(window, cx);
+        if let Some((_, then)) = &when.then {
+            return then(self, at, window, cx);
+        }
         if matches!(self.dialog, Some(Dialog::Forward { .. })) {
             // Whatever keeps it back is told in place of this.
             self.notify_user(format!("Отправится {}", model::exact(at)), cx);

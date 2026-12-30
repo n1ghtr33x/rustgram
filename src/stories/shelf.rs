@@ -327,13 +327,22 @@ impl Rustgram {
                 },
             )),
         ];
+        items.extend(self.thing_send_items(&thing, scale, cx));
         match thing {
             Thing::Gif(gif) => items.push(
                 menu_item("thing-delete", "menu_delete", "Удалить из сохранённых", scale)
                     .on_click(cx.listener(move |this, _, _, cx| this.forget(gif.motion, true, cx))),
             ),
             Thing::Sticker(sticker, title) => {
-                let file = sticker.file;
+                let (file, set) = (sticker.file, sticker.set);
+                if set != 0 {
+                    items.push(crate::stickers::sets::entry("thing-set", "menu_stickers", "lng_context_pack_info", scale).on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.thing_menu = None;
+                            this.open_set_of(set, window, cx);
+                        }),
+                    ));
+                }
                 let kept = title == "Избранные";
                 let (name, label) = match kept {
                     true => ("menu_unfavorite", "Убрать из избранных"),

@@ -287,7 +287,7 @@
 | Подсказки после #: недавние хештеги | chat_helpers/field_autocomplete.cpp:110 | messages/hints.rs:156 | есть | – | – | редкое |
 | Подсказки эмодзи после двоеточия и слова | chat_helpers/emoji_suggestions_widget.cpp:718, settings/sections/settings_stickers.cpp:751 | messages/hints.rs:193 | есть | – | – | повседневное |
 | Подсказка стикеров по набранному эмодзи | chat_helpers/field_autocomplete.cpp:112 | messages/hints.rs:251, 482 | есть | – | – | повседневное |
-| Автозамена смайликов вроде :) на эмодзи (настройка) | chat_helpers/message_field.cpp:600, settings/sections/settings_stickers.cpp:739 | kit/input_replaces.rs:8, kit/input_replaces.rs:26, kit/input_body.rs:226 | частично | есть знаки (`--`, `<<`, `>>`, `:o`, `xD`) и эмодзи по `:имени:` из emoji_autocomplete.json, с откатом по Backspace; нет пар вроде `:)` (их список в codegen, не скачан) и настройки: замены включены всегда | S | повседневное |
+| Автозамена смайликов вроде :) на эмодзи (настройка) | chat_helpers/message_field.cpp:600, settings/sections/settings_stickers.cpp:739 | kit/input_replaces.rs:19, kit/input_replaces.rs:59, stickers/options.rs:95 | есть | – | – | повседневное |
 | Кнопка команд бота, кнопка мини-приложения, клавиатура бота под полем | history/history_widget.cpp:346, history/view/controls/history_view_bot_menu_button.cpp:55 | ui/conversation.rs:521, messages/interact.rs:269, messages/interact.rs:323 | есть | – | – | повседневное |
 | Отправка от имени канала или анонимно (кнопка-аватар) | ui/chat/choose_send_as.cpp:172 | groups/journal.rs:724 | есть | – | – | редкое |
 | Медленный режим: таймер на кнопке отправки | history/history_widget.cpp:1416 | ui/conversation.rs:595, chats/recent.rs:272, ui/composer.rs:135 | есть | – | – | редкое |

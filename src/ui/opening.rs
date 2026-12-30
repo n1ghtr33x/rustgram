@@ -348,7 +348,7 @@ impl Rustgram {
             self.load_bot(id, cx);
             self.want_greeting(id, cx);
             self.want_wall(id, cx);
-            if self.panel.open {
+            if self.panel.open || self.panel_wanted() {
                 self.show_group_set(cx);
             }
             if self.profile.is_some() && self.columns(window).1 >= BESIDE {

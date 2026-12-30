@@ -248,42 +248,42 @@
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
 | Панель с вкладками «Эмодзи», «Стикеры», «GIF» | chat_helpers/tabbed_selector.cpp:394, :1362 | stickers/panel.rs:276, :387 | есть | – | – | повседневное |
-| Появление по наведению с анимацией; закрепление боковой колонкой | chat_helpers/tabbed_panel.cpp:43, :105, chat_helpers/tabbed_section.cpp:26 | stickers/panel.rs:262 | частично | открывается только кликом, без анимации; боковой колонки нет | M | вид |
-| Плавная смена вкладок | chat_helpers/tabbed_selector.cpp:922 | – (stickers/panel.rs:305) | нет | сдвиг содержимого | S | вид |
-| Вкладка «Маски» | chat_helpers/tabbed_selector.cpp:405 | – | нет | вкладка и наборы масок | S | редкое |
+| Появление по наведению с анимацией; закрепление боковой колонкой | chat_helpers/tabbed_panel.cpp:43, :105, chat_helpers/tabbed_section.cpp:26 | stickers/panel.rs:524, stickers/panel.rs:565, stickers/panel.rs:884 | есть | – | – | вид |
+| Плавная смена вкладок | chat_helpers/tabbed_selector.cpp:922 | stickers/panel.rs:601, stickers/panel.rs:629 | есть | – | – | вид |
+| Вкладка «Маски» | chat_helpers/tabbed_selector.cpp:405 | editor/stickers.rs:39 | есть | – | – | редкое |
 | Эмодзи по категориям с подвалом для перехода | chat_helpers/emoji_list_widget.cpp:502, chat_helpers/stickers_list_footer.cpp:305 | stickers/panel.rs:25, :407, kit/emoji.rs:69 | есть | – | – | повседневное |
-| Недавние эмодзи | chat_helpers/emoji_list_widget.cpp:2133, :2147 | stickers/panel_find.rs:41, :171, app/layout.rs:174 | частично | нет «убрать из недавних» и сброса; хранятся только на этом компьютере | S | повседневное |
-| Выбор тона кожи | chat_helpers/emoji_list_widget.cpp:81, :194 | – | нет | всплывающий выбор и запоминание | M | повседневное |
+| Недавние эмодзи | chat_helpers/emoji_list_widget.cpp:2133, :2147 | stickers/panel_find.rs:52, stickers/panel_find.rs:286, stickers/panel_find.rs:325 | есть | – | – | повседневное |
+| Выбор тона кожи | chat_helpers/emoji_list_widget.cpp:81, :194 | stickers/skins.rs:78, kit/emoji.rs:90, stickers/options.rs:123 | есть | – | – | повседневное |
 | Поиск эмодзи по слову | chat_helpers/emoji_list_widget.cpp:40, ui/controls/tabbed_search.cpp:35 | stickers/panel_find.rs:176, :202 | есть | – | – | повседневное |
-| Быстрые группы в поле поиска (настроения) | ui/controls/tabbed_search.cpp:35, chat_helpers/gifs_list_widget.cpp:175 | – | нет | ряд значков-групп | S | вид |
-| Кастомные эмодзи в панели: наборы, поиск, добавление | chat_helpers/emoji_list_widget.cpp:540, :2114 | – (stickers/panel.rs:189: только обычные) | нет | наборы, вставка в текст, замок для не-Premium | L | платное |
+| Быстрые группы в поле поиска (настроения) | ui/controls/tabbed_search.cpp:35, chat_helpers/gifs_list_widget.cpp:175 | stickers/moods.rs:232 | есть | – | – | вид |
+| Кастомные эмодзи в панели: наборы, поиск, добавление | chat_helpers/emoji_list_widget.cpp:540, :2114 | stickers/custom.rs:67, stickers/custom.rs:118, stickers/custom.rs:218 | есть | – | – | платное |
 | Показ кастомных эмодзи в сообщениях и поле ввода | data/stickers/data_custom_emoji.cpp:458, history/view/media/history_view_custom_emoji.cpp:61 | ui/pictures.rs:241, :267, kit/input.rs:759, kit/emoji.rs:166 | есть | – | – | платное |
-| Меню эмодзи: копировать, открыть набор | chat_helpers/emoji_list_widget.cpp:2030, :2107, :2113 | – | нет | правая кнопка по эмодзи | S | редкое |
-| Управление панелью с клавиатуры | chat_helpers/emoji_list_widget_keyboard.cpp:41 | – | нет | стрелки и Enter | S | редкое |
+| Меню эмодзи: копировать, открыть набор | chat_helpers/emoji_list_widget.cpp:2030, :2107, :2113 | stickers/panel_find.rs:255 | есть | – | – | редкое |
+| Управление панелью с клавиатуры | chat_helpers/emoji_list_widget_keyboard.cpp:41 | stickers/keys.rs:36 | есть | – | – | редкое |
 | Наборы картинок эмодзи (Apple, Google и другие) | chat_helpers/emoji_sets_manager.cpp:542, settings/sections/settings_stickers.cpp:618 | – (kit/emoji.rs:30: один набор) | нет | загрузка и смена набора | M | редкое |
 | Подсказки эмодзи после «:» | chat_helpers/emoji_suggestions_widget.cpp:42 | messages/hints.rs:155, :195 | есть | – | – | повседневное |
-| Автозамена «:)» на эмодзи и её настройка | settings/sections/settings_stickers.cpp:739 | – | нет | замена и переключатель | S | редкое |
-| Крупные эмодзи и их настройка | settings/sections/settings_stickers.cpp:727, history/view/media/history_view_large_emoji.cpp:56 | ui/pictures.rs:315, ui/bubble.rs:206 | частично | нет переключателя | S | вид |
+| Автозамена «:)» на эмодзи и её настройка | settings/sections/settings_stickers.cpp:739 | kit/input_replaces.rs:19, stickers/options.rs:95 | есть | – | – | редкое |
+| Крупные эмодзи и их настройка | settings/sections/settings_stickers.cpp:727, history/view/media/history_view_large_emoji.cpp:56 | ui/bubble.rs:451, stickers/options.rs:94 | есть | – | – | вид |
 | Анимированный эмодзи в сообщении из одного эмодзи | chat_helpers/stickers_emoji_pack.cpp:132 | telegram/td/content.rs:92, ui/pictures.rs:301 | есть | – | – | вид |
 | Эффект по нажатию на анимированный эмодзи | chat_helpers/emoji_interactions.cpp:49, history/view/history_view_emoji_interactions.cpp:83 | messages/taps.rs:130, :150, :228 | есть | – | – | вид |
 | Кубик, дартс, слот-машина | history/view/media/history_view_dice.cpp:35, history/view/media/history_view_slot_machine.cpp:74, chat_helpers/stickers_dice_pack.cpp:36 | telegram/td/content.rs:235 | частично | рисуется один стикер состояния; слот-машина не рисуется (content.rs:237) | M | редкое |
 | Стикеры: избранные, недавние, наборы подряд | chat_helpers/stickers_list_widget.cpp:3050, :3145 | telegram/td/files.rs:16, stickers/panel.rs:179 | есть | – | – | повседневное |
-| Подвал с иконками наборов и кнопкой настроек | chat_helpers/stickers_list_footer.cpp:305, :485, :640 | – (stickers/panel.rs:407: подвал только у эмодзи) | нет | полоса иконок с прокруткой | M | повседневное |
-| Популярные наборы в панели с кнопкой «Добавить» | chat_helpers/stickers_list_widget.cpp:314 | – (stickers/sets.rs:148: только в настройках) | нет | раздел в панели | M | редкое |
+| Подвал с иконками наборов и кнопкой настроек | chat_helpers/stickers_list_footer.cpp:305, :485, :640 | stickers/footer.rs:108 | есть | – | – | повседневное |
+| Популярные наборы в панели с кнопкой «Добавить» | chat_helpers/stickers_list_widget.cpp:314 | stickers/panel_find.rs:32, stickers/custom.rs:118 | есть | – | – | редкое |
 | Поиск стикеров и наборов | chat_helpers/stickers_list_widget.cpp:79 | stickers/panel_find.rs:334 | есть | – | – | повседневное |
 | Стикеры группы в панели | chat_helpers/stickers_list_widget.cpp:3606, :623 | stickers/group_set.rs:64, stickers/panel.rs:167 | есть | – | – | редкое |
 | Отправить стикер кликом | chat_helpers/stickers_list_widget.cpp:3103 | stickers/panel.rs:249, ui/composer.rs:26, telegram/td/sending.rs:69 | есть | – | – | повседневное |
-| Меню стикера: без звука, отложить | chat_helpers/stickers_list_widget.cpp:3072, :3116 | – (stories/shelf.rs:320: только «Отправить») | нет | пункты отправки | S | редкое |
-| Меню стикера: избранное, убрать из недавних, очистить недавние, о наборе | chat_helpers/stickers_list_widget.cpp:3133, :3139, :3145, settings/sections/settings_sticker_packs.cpp:897 | stories/shelf.rs:335, :348, chats/tidy.rs:224, messages/about.rs:464 | частично | нет пункта «Информация о наборе» | S | повседневное |
-| Предпросмотр стикера или GIF удержанием | window/window_media_preview.cpp:41, chat_helpers/stickers_list_widget.cpp:320 | – | нет | крупный показ, пока кнопка нажата | M | повседневное |
-| Удалить набор из панели | chat_helpers/stickers_list_widget.cpp:2223 | – | нет | крестик у заголовка набора | S | редкое |
-| Premium-стикеры: замок и полноэкранный эффект | history/view/media/history_view_sticker.cpp:112, chat_helpers/stickers_list_widget.cpp:10 | – | нет | замок в панели, эффект в ленте | M | платное |
-| Подсказка стикеров при вводе одного эмодзи | chat_helpers/field_autocomplete.cpp:166, settings/sections/settings_stickers.cpp:541 | – | нет | запрос стикеров по эмодзи и полоса над полем | M | повседневное |
+| Меню стикера: без звука, отложить | chat_helpers/stickers_list_widget.cpp:3072, :3116 | stickers/things.rs:28 | есть | – | – | редкое |
+| Меню стикера: избранное, убрать из недавних, очистить недавние, о наборе | chat_helpers/stickers_list_widget.cpp:3133, :3139, :3145, settings/sections/settings_sticker_packs.cpp:897 | stories/shelf.rs:316, chats/tidy.rs:224 | есть | – | – | повседневное |
+| Предпросмотр стикера или GIF удержанием | window/window_media_preview.cpp:41, chat_helpers/stickers_list_widget.cpp:320 | stickers/preview.rs:63, stickers/preview.rs:122 | есть | – | – | повседневное |
+| Удалить набор из панели | chat_helpers/stickers_list_widget.cpp:2223 | stickers/custom.rs:118, stickers/custom.rs:89 | есть | – | – | редкое |
+| Premium-стикеры: замок и полноэкранный эффект | history/view/media/history_view_sticker.cpp:112, chat_helpers/stickers_list_widget.cpp:10 | stickers/panel.rs:454, messages/taps.rs:281 | частично | в чате с человеком стикер слева не отражён зеркально (GPUI не отражает картинки) | S | платное |
+| Подсказка стикеров при вводе одного эмодзи | chat_helpers/field_autocomplete.cpp:166, settings/sections/settings_stickers.cpp:541 | messages/hints.rs:256, stickers/options.rs:12 | есть | – | – | повседневное |
 | GIF: сохранённые сеткой | chat_helpers/gifs_list_widget.cpp:85 | stickers/panel_find.rs:62, :273 | есть | – | – | повседневное |
-| GIF: поиск | chat_helpers/gifs_list_widget.cpp:25 | stickers/panel_find.rs:374 | частично | только первая страница найденного | S | повседневное |
+| GIF: поиск | chat_helpers/gifs_list_widget.cpp:25 | stickers/panel_find.rs:743, stickers/panel_find.rs:169 | есть | – | – | повседневное |
 | GIF играют в панели | chat_helpers/gifs_list_widget.cpp:47 | stickers/panel_find.rs:100 | есть | – | – | вид |
 | GIF: сохранить из чата, удалить из сохранённых | chat_helpers/gifs_list_widget.cpp:387, history/view/history_view_context_menu.cpp:454 | ui/message_menu.rs:217, stickers/panel_find.rs:313, stories/shelf.rs:331, :372 | есть | – | – | повседневное |
-| GIF: с подписью, без звука, отложить | chat_helpers/gifs_list_widget.cpp:421, boxes/send_gif_with_caption_box.cpp:71 | – | нет | окно подписи и пункты отправки | S | редкое |
+| GIF: с подписью, без звука, отложить | chat_helpers/gifs_list_widget.cpp:421, boxes/send_gif_with_caption_box.cpp:71 | stickers/things.rs:28, stickers/things.rs:78 | частично | подпись в одну строку: нет кнопки эмодзи и правки ролика в окне подписи | S | редкое |
 
 ## Наборы стикеров, статус, эффекты, отрисовка
 
@@ -291,30 +291,30 @@
 |---|---|---|---|---|---|---|
 | Окно набора: все стикеры, добавить или удалить набор | boxes/sticker_set_box.cpp:689, :1020, :1052 | people/strangers.rs:277, :313, :337 | есть | – | – | повседневное |
 | Отправить стикер из окна набора | boxes/sticker_set_box.cpp:587 | people/strangers.rs:368 | есть | – | – | повседневное |
-| Предпросмотр стикера в окне набора удержанием | boxes/sticker_set_box.cpp:484 | – | нет | крупный показ | S | вид |
-| Поделиться набором, скопировать ссылку | boxes/sticker_set_box.cpp:1087, :1091 | – | нет | пункты меню окна | S | редкое |
+| Предпросмотр стикера в окне набора удержанием | boxes/sticker_set_box.cpp:484 | stickers/set_box.rs:221, stickers/preview.rs:99 | есть | – | – | вид |
+| Поделиться набором, скопировать ссылку | boxes/sticker_set_box.cpp:1087, :1091 | stickers/set_box.rs:163, stickers/sets.rs:634 | есть | – | – | редкое |
 | Открыть набор по ссылке | boxes/sticker_set_box.cpp:689 | telegram/deep.rs:49 | есть | – | – | редкое |
-| Наборы кастомных эмодзи: окно, добавление, список в настройках | boxes/sticker_set_box.cpp:1017, :1005, settings/sections/settings_stickers.cpp:640 | – (stickers/sets.rs:143: только обычные стикеры) | нет | тип CustomEmoji во всех списках | M | платное |
-| Настройки: мои наборы и их порядок | boxes/stickers_box.cpp:417, :725, settings/sections/settings_stickers.cpp:583 | stickers/sets.rs:313, :260 | частично | порядок меняется пунктами «Выше» и «Ниже», а не перетаскиванием | S | вид |
-| Настройки: популярные наборы | boxes/stickers_box.cpp:757, settings/sections/settings_stickers.cpp:601 | stickers/sets.rs:148 | частично | первые 100 без подгрузки | S | редкое |
-| Настройки: архив наборов | boxes/stickers_box.cpp:764, :569 | stickers/sets.rs:154, :283 | частично | первые 100 без подгрузки | S | редкое |
+| Наборы кастомных эмодзи: окно, добавление, список в настройках | boxes/sticker_set_box.cpp:1017, :1005, settings/sections/settings_stickers.cpp:640 | stickers/sets.rs:47, stickers/set_box.rs:221 | есть | – | – | платное |
+| Настройки: мои наборы и их порядок | boxes/stickers_box.cpp:417, :725, settings/sections/settings_stickers.cpp:583 | stickers/sets.rs:864, stickers/sets.rs:1036 | есть | – | – | вид |
+| Настройки: популярные наборы | boxes/stickers_box.cpp:757, settings/sections/settings_stickers.cpp:601 | stickers/sets.rs:418 | есть | – | – | редкое |
+| Настройки: архив наборов | boxes/stickers_box.cpp:764, :569 | stickers/sets.rs:422 | есть | – | – | редкое |
 | Удалить набор или отправить в архив | boxes/sticker_set_box.cpp:1101, :937 | stickers/sets.rs:283, :469 | есть | – | – | редкое |
 | Набор стикеров группы (выбирает админ) | boxes/stickers_box.cpp:591, :1277 | stickers/group_set.rs:29, :50 | есть | – | – | редкое |
 | Набор эмодзи группы | boxes/stickers_box.cpp:590, :1276 | – | нет | выбор набора эмодзи | S | платное |
-| Наборы масок в настройках | boxes/stickers_box.cpp:750 | – | нет | вкладка | S | редкое |
+| Наборы масок в настройках | boxes/stickers_box.cpp:750 | stickers/sets.rs:67 | есть | – | – | редкое |
 | Создать свой набор из картинок | boxes/sticker_pack_creator_box.cpp:622, :706, boxes/sticker_creator_box.cpp:429 | stickers/sticker_maker.rs:99, :158, :195 | частично | только неподвижные картинки; нет редактора стикера, видео-стикеров и наборов эмодзи | M | редкое |
 | Свой набор: добавить и удалить стикер, переименовать, удалить набор | boxes/sticker_set_box.cpp:2684, :1862, :326, :958 | stickers/sticker_maker.rs:205, :233, messages/taps.rs:187, :196, stickers/sets.rs:439 | есть | – | – | редкое |
-| Свой набор: порядок стикеров, обложка | boxes/sticker_set_box.cpp:899, :888 | – | нет | перестановка и выбор обложки | S | редкое |
+| Свой набор: порядок стикеров, обложка | boxes/sticker_set_box.cpp:899, :888 | stickers/set_box.rs:115, stickers/set_box.rs:128 | есть | – | – | редкое |
 | Избранные стикеры из меню сообщения | api/api_toggling_media.cpp:50 | messages/about.rs:116, :464 | есть | – | – | повседневное |
-| Настройка «зацикливать анимированные стикеры» | settings/sections/settings_stickers.cpp:557 | – | нет | переключатель и одноразовый проигрыш | S | вид |
-| Настройка «динамический порядок наборов» | settings/sections/settings_stickers.cpp:570 | – | нет | переключатель | S | редкое |
-| Эмодзи-статус: выбор | info/profile/info_profile_emoji_status_panel.cpp:74, menu/menu_emoji_status.cpp:40 | people/status.rs:72, :125 | частично | до 72 предложенных Telegram; нет поиска и выбора из своих наборов | M | платное |
-| Эмодзи-статус на время | info/profile/info_profile_emoji_status_panel.cpp:40, chat_helpers/emoji_list_widget.cpp:2176 | – (people/status.rs:115: срок всегда 0) | нет | меню срока | S | платное |
+| Настройка «зацикливать анимированные стикеры» | settings/sections/settings_stickers.cpp:557 | media/motion.rs:504, stickers/options.rs:28 | есть | – | – | вид |
+| Настройка «динамический порядок наборов» | settings/sections/settings_stickers.cpp:570 | telegram/td/sending.rs:150, stickers/options.rs:30 | есть | – | – | редкое |
+| Эмодзи-статус: выбор | info/profile/info_profile_emoji_status_panel.cpp:74, menu/menu_emoji_status.cpp:40 | stickers/status.rs:78, stickers/status.rs:214 | есть | – | – | платное |
+| Эмодзи-статус на время | info/profile/info_profile_emoji_status_panel.cpp:40, chat_helpers/emoji_list_widget.cpp:2176 | stickers/status.rs:181, messages/later.rs:256 | есть | – | – | платное |
 | Статус после имён | info/profile/info_profile_badge.cpp:37 | kit/badges.rs:37 | есть | – | – | платное |
 | Эффекты сообщений: показ и повтор по значку | history/history_item.cpp:1025, chat_helpers/stickers_emoji_pack.cpp:132 | messages/effects.rs:94, :179 | есть | – | – | вид |
 | Эффекты: выбор при отправке | menu/menu_send.cpp:89 | messages/effects.rs:119 | есть | – | – | редкое |
 | Отрисовка TGS (Lottie) | chat_helpers/stickers_lottie.cpp:105; сам движок в подмодуле lib_lottie (не скачан) | media/motion.rs:59 | есть | – | – | вид |
-| Кэш кадров анимаций на диске | в подмодуле lib_lottie (не скачан); по памяти: lottie_cache.cpp | – (media/motion.rs:4: кадр за раз, без кэша) | нет | кэш готовых кадров | M | вид |
+| Кэш кадров анимаций на диске | в подмодуле lib_lottie (не скачан); по памяти: lottie_cache.cpp | media/motion.rs:4 | нет | замер (dev-сборка, 8 анимаций по 14–65 КБ из Resources): кадр 100 px рисуется 0,45 мс, распаковка готового 0,06 мс; 280 px – 0,87 и 0,27 мс. Кэш стоит 1,3 МБ диска на стикер в одном размере и не ускоряет главный поток (кадры рисуются в фоне), поэтому не сделан | M | вид |
 | Видео-стикеры WEBM с прозрачностью | media/clip/media_clip_reader.cpp:205, history/view/media/history_view_sticker_player.cpp | media/motion.rs:248, :309 | есть | – | – | вид |
 | Анимации вне экрана останавливаются | history/view/media/history_view_sticker.cpp:313 | media/motion.rs:28, :572 | есть | – | – | вид |
 

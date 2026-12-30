@@ -78,6 +78,10 @@ impl Rustgram {
         for (id, title, _) in crate::stickers::sets::SETS {
             self.panel.add_part(Part::made_up(id, title, true), &model::demo_stickers());
         }
+        for (id, title, mine) in [(101, "Ракеты 🚀", true), (102, "Котики", true), (141, "Весёлые лисы", false)] {
+            let many = crate::stickers::panel_find::made_up_custom().into_iter().cycle().take(11);
+            self.panel.add_pack(Part::made_up(id, title, mine), many.collect());
+        }
         let gif = model::demo_media(MediaKind::Gif);
         let square = Media { width: 400., height: 400., ..gif.clone() };
         self.panel.set_gifs(&[gif.clone(), square, gif]);

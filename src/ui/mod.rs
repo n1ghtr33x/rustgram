@@ -75,7 +75,7 @@ const PHOTO_MIN: f32 = 100.; // minPhotoSize
 const STATE: f32 = 24.; // historySendStateSpace
 pub const PLAY: f32 = 44.; // msgFileLayout.thumbSize
 /// Room for a profile next to the chat: columnMinimalWidthMain and Third
-const BESIDE: f32 = 380. + NARROW;
+pub const BESIDE: f32 = 380. + NARROW;
 
 pub enum Row {
     Day(String),

@@ -4,7 +4,10 @@
 //! Only what is on the screen are decoded, a frame at a time and off the main
 //! thread, so memory does not grow with the length of the animation.
 
-use crate::media::{power, video::Film};
+use crate::{
+    media::{power, video::Film},
+    stickers::options::options,
+};
 use anyhow::{Context as _, Result, bail, ensure};
 use gpui::RenderImage;
 use image::{DynamicImage, Frame, RgbaImage, imageops};
@@ -472,7 +475,8 @@ impl Decoder {
     fn length(&self) -> Option<Duration> {
         match self {
             Self::Tgs(tgs) => Some(Duration::from_secs_f64(tgs.frames as f64 / tgs.rate.max(1.))),
-            Self::Webm(_) | Self::Film(_) => None,
+            Self::Webm(webm) => Some(Duration::from_millis(webm.length)),
+            Self::Film(_) => None,
         }
     }
 
@@ -504,6 +508,11 @@ fn beat(now: Instant, step: Duration) -> Instant {
     start + step * (now.saturating_duration_since(start).as_nanos() / step.as_nanos()) as u32
 }
 
+/// Whether what is of this kind plays only once: loopAnimatedStickers
+fn ends(kind: u32) -> bool {
+    kind == power::STICKERS_CHAT && !options().loops
+}
+
 /// The file id, the width in screen pixels, and the kind for `power::saves`
 type Key = (i32, u32, u32);
 
@@ -521,14 +530,16 @@ struct Player {
     due: Option<Instant>,
     /// How long it lasts, once it has been opened
     length: Option<Duration>,
+    /// Whether it has come to its last frame
+    ended: bool,
     shown: Option<Arc<RenderImage>>,
 }
 
 impl Player {
     /// Whether it has more to show. One that saves power stands after its
-    /// first frame.
+    /// first frame, and one that is not to begin anew after its last one.
     fn goes(&self, kind: u32) -> bool {
-        !self.finished && !(self.shown.is_some() && power::saves(kind))
+        !self.finished && !(self.ended && ends(kind)) && !(self.shown.is_some() && power::saves(kind))
     }
 }
 
@@ -589,6 +600,7 @@ impl Motions {
             step: STEP,
             due: None,
             length: None,
+            ended: false,
             shown: None,
         });
         player.seen = now;
@@ -615,7 +627,7 @@ impl Motions {
     pub fn restart(&self, file: i32) {
         for ((id, ..), player) in self.0.borrow_mut().iter_mut() {
             if *id == file {
-                player.born = Instant::now();
+                (player.born, player.ended) = (Instant::now(), false);
             }
         }
     }
@@ -639,7 +651,7 @@ impl Motions {
         // until something else has been drawn without it.
         let latest = players.values().map(|player| player.seen).max().unwrap_or(now);
         players.retain(|(.., kind), player| {
-            let until = if power::saves(*kind) { latest } else { now };
+            let until = if power::saves(*kind) || !player.goes(*kind) { latest } else { now };
             let keep = until.duration_since(player.seen) < FORGOTTEN || changed;
             if !keep {
                 old.extend(player.shown.take());
@@ -656,12 +668,17 @@ impl Motions {
                 if player.due.replace(due) == Some(due) {
                     return None;
                 }
+                let mut at = due.saturating_duration_since(player.born);
+                player.ended = player.length.is_some_and(|length| at >= length);
+                if let Some(length) = player.length.filter(|_| player.ended && ends(key.2)) {
+                    at = length - player.step / 2;
+                }
                 Some(Job {
                     key: *key,
                     path: player.path.clone(),
                     size: player.size,
                     decoder: player.decoder.take(),
-                    at: due.saturating_duration_since(player.born),
+                    at,
                 })
             })
             .collect();
@@ -755,6 +772,29 @@ mod tests {
         assert!(motions.once(3, &path, (32., 32.)).is_none());
         power::read("power_saving", "0");
         assert_eq!(step(), 2);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn what_does_not_loop_stays_at_its_last_frame() {
+        let path = std::env::temp_dir().join(format!("rustgram-once-{}.tgs", std::process::id()));
+        std::fs::write(&path, gzip(&SQUARE.replace("\"op\":30", "\"op\":3"))).unwrap();
+        crate::stickers::options::read("stickers_loop", "false");
+        let motions = Motions::default();
+        let step = |kind| {
+            std::thread::sleep(STEP);
+            let shown = motions.of(kind).show(1, &path, (32., 32.));
+            let (jobs, _) = motions.plan();
+            let count = jobs.len();
+            jobs.into_iter().for_each(|job| drop(motions.finish(job.run())));
+            (shown.is_some(), count)
+        };
+        let steps: Vec<_> = (0..8).map(|_| step(power::STICKERS_CHAT)).collect();
+        assert_eq!((steps[1], steps[7]), ((true, 1), (true, 0)));
+        // Elsewhere it goes on, and so it does when the choice is taken back.
+        assert_eq!((step(0).1, step(0)), (1, (true, 1)));
+        crate::stickers::options::read("stickers_loop", "true");
+        assert_eq!(step(power::STICKERS_CHAT).1, 2);
         std::fs::remove_file(path).unwrap();
     }
 

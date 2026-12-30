@@ -3,7 +3,7 @@
 use crate::{
     kit::emoji,
     kit::lang::t,
-    telegram::model::Media,
+    telegram::model::{Media, StickerItem},
     stickers::{
         ask::Ask,
         footer::{Kind, Part},
@@ -62,6 +62,12 @@ fn index(emoji: &str) -> Option<u16> {
 /// The languages of the words that are looked for
 pub fn langs() -> Vec<String> {
     vec!["ru".into(), "en".into()]
+}
+
+/// The custom emoji of the made-up chats
+pub fn made_up_custom() -> Vec<StickerItem> {
+    let custom = crate::telegram::model::DEMO_EMOJI;
+    crate::telegram::model::demo_stickers().into_iter().map(|item| StickerItem { custom, set: 101, ..item }).collect()
 }
 
 /// The emoji in a text of nothing but emoji and spaces, otherwise none
@@ -211,6 +217,15 @@ impl Row for StickerRow {
     }
 }
 
+impl Row for EmojiRow {
+    fn files(&self) -> Vec<i32> {
+        match self {
+            Self::Custom(cells) => StickerRow::Cells(cells.clone()).files(),
+            _ => Vec::new(),
+        }
+    }
+}
+
 /// Something with pictures that are downloaded once they are on the screen.
 pub trait Row {
     fn files(&self) -> Vec<i32>;
@@ -234,6 +249,37 @@ pub fn want(row: Option<&impl Row>, files: &Files, view: &WeakEntity<Rustgram>, 
 impl Rustgram {
     pub fn recent_emoji(&self) -> Vec<u16> {
         self.layout.recent.iter().filter_map(|emoji| index(emoji)).collect()
+    }
+
+    /// What can be done with a custom emoji
+    fn custom_menu(&self, item: StickerItem, scale: f32, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+        let set = item.set;
+        let now = self.badges.get(&self.me).and_then(|badge| badge.emoji) == Some(item.custom);
+        // AddSetAsStatusAction
+        let words = if now { "lng_emoji_status_remove" } else { "lng_emoji_status_for_submit" };
+        let status = self.may_have_status().then(|| {
+            let id = (!now).then_some(item.custom);
+            entry("custom-status", "menu_star", words, scale).on_click(cx.listener(move |this, _, _, cx| {
+                this.panel.menu = None;
+                this.put_status(id, 0, cx);
+            }))
+        });
+        let copy = entry("custom-copy", "menu_copy", "lng_emoji_copy", scale).on_click(cx.listener(
+            move |this, _, _, cx| {
+                this.panel.menu = None;
+                crate::kit::input::copy_written(&Written::custom(&item.emoji, item.custom), cx);
+                cx.notify();
+            },
+        ));
+        let open = (set != 0).then(|| {
+            entry("custom-set", "menu_stickers", "lng_emoji_view_pack", scale).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    this.panel.menu = None;
+                    this.open_set_of(set, window, cx);
+                },
+            ))
+        });
+        status.into_iter().chain([copy]).chain(open).collect()
     }
 
     /// What can be done with a recent emoji: fillRecentMenu
@@ -264,6 +310,7 @@ impl Rustgram {
         let (menu, at) = self.panel.menu.clone()?;
         let items = match menu {
             EmojiMenu::Recent(index) => self.recent_items(index, scale, cx),
+            EmojiMenu::Custom(item) => self.custom_menu(item, scale, cx),
         };
         let view = cx.weak_entity();
         Some(popup(at, items, move |_, _, cx| {
@@ -309,7 +356,7 @@ impl Rustgram {
         let (tab, mood) = (self.panel.tab, self.panel.moods.chosen(self.panel.tab).is_some());
         if mood && tab == Tab::Emoji {
             self.panel.waiting = false;
-            self.show_emoji(&emoji_of(&query));
+            self.show_emoji(&emoji_of(&query), &[]);
         }
         cx.spawn(async move |this, cx| {
             // kSearchRequestDelay
@@ -322,10 +369,15 @@ impl Rustgram {
             }
             match tab {
                 Tab::Emoji => {
+                    // The custom ones that mean the same
+                    let kind = StickerType::CustomEmoji;
+                    let (signs, words) = if mood { (query.clone(), String::new()) } else { (String::new(), query.clone()) };
+                    let custom = functions::search_stickers(kind, signs, words, langs(), 0, 100, client).await;
+                    let custom = custom.map_or(Vec::new(), |Stickers::Stickers(found)| td::sticker_items(&found.stickers));
                     if mood {
                         let _ = this.update(cx, |this, cx| {
                             if this.panel.number == number {
-                                this.show_emoji(&emoji_of(&query));
+                                this.show_emoji(&emoji_of(&query), &custom);
                                 cx.notify();
                             }
                         });
@@ -343,7 +395,7 @@ impl Rustgram {
                     }
                     let _ = this.update(cx, |this, cx| {
                         if this.panel.number == number {
-                            this.show_emoji(&all);
+                            this.show_emoji(&all, &custom);
                             cx.notify();
                         }
                     });
@@ -361,9 +413,10 @@ impl Rustgram {
         .detach();
     }
 
-    fn show_emoji(&mut self, found: &[u16]) {
-        let head = !found.is_empty();
-        let rows = if head { rows(t("own_found").into(), found) } else { Vec::new() };
+    fn show_emoji(&mut self, found: &[u16], custom: &[StickerItem]) {
+        let head = !found.is_empty() || !custom.is_empty();
+        let mut rows = if head { rows(t("own_found").into(), found) } else { Vec::new() };
+        rows.extend(custom.chunks(EMOJI_COLUMNS).map(|row| EmojiRow::Custom(row.to_vec())));
         self.panel.set_emoji(rows, [0; 8]);
     }
 
@@ -380,13 +433,14 @@ impl Rustgram {
         self.panel.waiting = false;
         let mood = self.panel.moods.chosen(self.panel.tab).is_some();
         match self.panel.tab {
-            Tab::Emoji if mood => self.show_emoji(&emoji_of(query)),
+            Tab::Emoji if mood => self.show_emoji(&emoji_of(query), &made_up_custom()),
             Tab::Emoji => {
                 use unicode_segmentation::UnicodeSegmentation;
                 let words = WORDS.iter().filter(|(word, _)| word.starts_with(query));
                 let found: Vec<u16> =
                     words.flat_map(|(_, all)| all.graphemes(true)).filter_map(index).collect();
-                self.show_emoji(&found);
+                let custom = if found.is_empty() { Vec::new() } else { made_up_custom() };
+                self.show_emoji(&found, &custom);
             }
             Tab::Stickers => {
                 let mut rows = Vec::new();
@@ -414,12 +468,15 @@ impl Rustgram {
         let (client, thrown) = (td.client, self.panel.thrown);
         cx.spawn(async move |this, cx| {
             // False when the list was thrown away by now
-            let add = |this: &WeakEntity<Self>, cx: &mut gpui::AsyncApp, part: Part, found: &[types::Sticker]| {
+            let add = |this: &WeakEntity<Self>, cx: &mut gpui::AsyncApp, pack, part: Part, found: &[types::Sticker]| {
                 let items = td::sticker_items(found);
                 let added = this.update(cx, |this, cx| {
                     let here = this.panel.thrown == thrown;
                     if here {
-                        this.panel.add_part(part, &items);
+                        match pack {
+                            Pack::Emoji => this.panel.add_pack(part, items),
+                            _ => this.panel.add_part(part, &items),
+                        }
                         cx.notify();
                     }
                     here
@@ -430,13 +487,13 @@ impl Rustgram {
             let recent = functions::get_recent_stickers(false, client).await;
             for (title, found) in [("Избранные", kept), ("Недавние", recent)] {
                 if let Ok(Stickers::Stickers(found)) = found
-                    && !add(&this, cx, Part::plain(Kind::Recent, title), &found.stickers)
+                    && !add(&this, cx, Pack::Stickers, Part::plain(Kind::Recent, title), &found.stickers)
                 {
                     return;
                 }
             }
             let mut sets = Vec::new();
-            for pack in [Pack::Stickers] {
+            for pack in [Pack::Stickers, Pack::Emoji] {
                 let (kind, before) = (pack.kind(), sets.len());
                 let found = functions::get_installed_sticker_sets(kind.clone(), client).await;
                 let failed = match found {
@@ -470,7 +527,7 @@ impl Rustgram {
                     return;
                 }
             }
-            for (_, info) in sets {
+            for (pack, info) in sets {
                 let Ok(StickerSet::StickerSet(set)) = functions::get_sticker_set(info.id, client).await else {
                     continue;
                 };
@@ -481,7 +538,7 @@ impl Rustgram {
                 };
                 let mine = info.is_installed && !info.is_archived;
                 let part = Part { kind: Kind::Set(info.id), name: info.name, title: info.title, cover, mine };
-                if !add(&this, cx, part, &set.stickers) {
+                if !add(&this, cx, pack, part, &set.stickers) {
                     return;
                 }
             }

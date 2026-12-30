@@ -108,6 +108,11 @@ fn blink_time() -> Option<Duration> {
     }
 }
 
+/// Text goes into the clipboard with its formatting.
+pub fn copy_written(text: &Written, cx: &App) {
+    crate::app::hidden::copy_with(cx, clip::item(text), clip::desktop_copy(text));
+}
+
 pub enum InputEvent {
     Changed,
     Submitted,
@@ -691,6 +696,10 @@ impl TextInput {
         self.edit(self.body.selected.clone(), &text.to_string().into(), Step::Alone, cx);
     }
 
+    pub fn insert_custom(&mut self, emoji: &str, id: i64, cx: &mut Context<Self>) {
+        self.edit(self.body.selected.clone(), &Written::custom(emoji, id), Step::Alone, cx);
+    }
+
     /// Backspace, and with `word` Ctrl+Backspace. With nothing to delete the
     /// key is left to the window.
     fn backspace(&mut self, word: bool, cx: &mut Context<Self>) {
@@ -751,8 +760,7 @@ impl TextInput {
 
     pub fn copy_selection(&self, cx: &mut Context<Self>) {
         if self.has_selection() && !self.body.masked {
-            let copied = self.body.written().part(&self.body.selected);
-            crate::app::hidden::copy_with(cx, clip::item(&copied), clip::desktop_copy(&copied));
+            copy_written(&self.body.written().part(&self.body.selected), cx);
         }
     }
 

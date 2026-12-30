@@ -1,5 +1,5 @@
 //! What Telegram warns about and offers: people who are not among the contacts,
-//! sign-ins that nobody confirmed, and the sticker set behind a sticker.
+//! and sign-ins that nobody confirmed.
 
 use crate::{
     kit::boxes::{Dialog, label},
@@ -7,14 +7,14 @@ use crate::{
     kit::icons::icon,
     kit::lang::{t, tf, tn},
     people::contacts::Contacts,
-    telegram::model::{ChatKind, StickerItem},
+    telegram::model::ChatKind,
     messages::pinned::HEIGHT,
     kit::theme::c,
     ui::Rustgram,
 };
-use gpui::{Context, Div, FontWeight, SharedString, Stateful, Window, div, img, prelude::*, px};
+use gpui::{Context, Div, FontWeight, SharedString, Stateful, Window, div, prelude::*, px};
 use tdlib_rs::{
-    enums::{ChatActionBar, Countries, Message, MessageContent, StickerSet, UserFullInfo},
+    enums::{ChatActionBar, Countries, UserFullInfo},
     functions, types,
 };
 
@@ -153,17 +153,6 @@ impl Entrance {
         let known: Vec<String> = parts.into_iter().filter(|part| !part.is_empty()).collect();
         Self { id: session.id, place: known.join(", ") }
     }
-}
-
-/// A sticker set in its box
-#[derive(Clone, Debug)]
-pub struct Set {
-    pub id: i64,
-    pub title: String,
-    pub installed: bool,
-    pub items: Vec<StickerItem>,
-    /// Made by the user, who may take stickers out
-    pub owned: bool,
 }
 
 /// The number of people that are there now, for the line under the title
@@ -504,145 +493,6 @@ impl Rustgram {
                         .child(choice("entrance-no", "Нет, не я", "attentionButtonFg", false)),
                 ),
         )
-    }
-
-    // Sticker sets
-
-    /// Shows the set that the sticker of a message belongs to.
-    pub fn show_set(&mut self, message: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(chat) = self.selected else { return };
-        let Some(client) = self.td.as_ref().map(|td| td.client) else {
-            let items = crate::telegram::model::demo_stickers();
-            let set = Set { id: 1, title: "Котики".into(), installed: false, items, owned: false };
-            self.ask(Dialog::Stickers(set), window, cx);
-            return;
-        };
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = async {
-                let Message::Message(message) =
-                    functions::get_message(chat, message, client).await?;
-                let set = match message.content {
-                    MessageContent::MessageSticker(m) => m.sticker.set_id,
-                    _ => 0,
-                };
-                if set == 0 {
-                    return Ok(None);
-                }
-                let StickerSet::StickerSet(set) = functions::get_sticker_set(set, client).await?;
-                Ok::<_, types::Error>(Some(set))
-            };
-            let answer = answer.await;
-            let _ = this.update_in(cx, |this, window, cx| match answer {
-                Ok(Some(set)) => this.present_set(set, window, cx),
-                Ok(None) => this.notify_user("Этот стикер не входит в набор".into(), cx),
-                Err(error) => {
-                    eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.notify_user("Не удалось открыть набор".into(), cx);
-                }
-            });
-        })
-        .detach();
-    }
-
-    /// Adds the set to the user's own ones, or removes it.
-    pub fn keep_set(&mut self, set: Set, cx: &mut Context<Self>) {
-        let keep = !set.installed;
-        let text = if keep { "Набор добавлен" } else { "Набор удалён" };
-        let Some(client) = self.td.as_ref().map(|td| td.client) else {
-            self.notify_user(text.into(), cx);
-            return;
-        };
-        cx.spawn(async move |this, cx| {
-            let done = functions::change_sticker_set(set.id, keep, false, client).await;
-            let _ = this.update(cx, |this, cx| match done {
-                Ok(()) => {
-                    this.notify_user(text.into(), cx);
-                    this.reload_stickers(cx);
-                    this.refresh_sets(cx);
-                }
-                Err(error) => {
-                    eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.notify_user(format!("Не получилось: {}", error.message), cx);
-                }
-            });
-        })
-        .detach();
-    }
-
-    pub fn set_box(&self, set: &Set, cx: &mut Context<Self>) -> (Div, &'static str, &'static str) {
-        const SIDE: f32 = 68.;
-        let write = self.can_write();
-        let cells = set.items.iter().enumerate().map(|(i, item)| {
-            let scale = (SIDE - 8.) / item.width.max(item.height).max(1.);
-            let picture = self.files.get(&item.thumbnail).map(|path| {
-                img(path.clone()).w(px(item.width * scale)).h(px(item.height * scale))
-            });
-            let (sticker, file, owned) = (item.clone(), item.file, set.owned);
-            div()
-                .id(("set-sticker", i))
-                .flex_none()
-                .size(px(SIDE))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(8.))
-                .map(|el| match picture {
-                    Some(picture) => el.child(picture),
-                    // Until the picture is there
-                    None => el.text_size(px(26.)).child(emoji::text(&item.emoji)),
-                })
-                .when(owned, |el| {
-                    el.on_mouse_down(
-                        gpui::MouseButton::Right,
-                        cx.listener(move |this, _, window, cx| {
-                            this.ask_drop_sticker(file, window, cx)
-                        }),
-                    )
-                })
-                .when(write, |el| {
-                    el.cursor_pointer().hover(|s| s.bg(c("windowBgOver"))).on_click(cx.listener(
-                        move |this, _, window, cx| {
-                            this.close_dialog(window, cx);
-                            this.send_sticker(&sticker, cx);
-                        },
-                    ))
-                })
-        });
-        let note = match (set.owned, write) {
-            (true, _) => "Правая кнопка убирает стикер из набора.",
-            (_, true) => "Нажмите на стикер, чтобы отправить его.",
-            _ => "",
-        };
-        let body = div()
-            .child(
-                div()
-                    .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(emoji::text(&set.title)),
-            )
-            .when(!note.is_empty(), |el| {
-                el.child(div().text_color(c("windowSubTextFg")).child(SharedString::from(note)))
-            })
-            .child(
-                crate::kit::scroll::scrolled(
-                    "set-stickers-scroll",
-                    div()
-                        .id("set-stickers")
-                        .mt(px(8.))
-                        .mx(px(-24.))
-                        .px(px(24.))
-                        .max_h(px(340.))
-                        .overflow_y_scroll()
-                        .flex()
-                        .flex_wrap()
-                        .children(cells),
-                    |bar| bar.solid().edges(),
-                ),
-            );
-        match set.installed {
-            true => (body, "Удалить набор", "attentionButtonFg"),
-            false => (body, "Добавить набор", "lightButtonFg"),
-        }
     }
 }
 

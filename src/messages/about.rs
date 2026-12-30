@@ -467,7 +467,7 @@ impl Rustgram {
             td.stickers_asked = false;
         }
         self.panel.clear_stickers();
-        self.load_stickers(cx);
+        self.panel_load(cx);
     }
 
     // Complaints

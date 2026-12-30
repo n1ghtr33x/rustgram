@@ -74,6 +74,10 @@ impl Rustgram {
                 let text = "Убрать стикер из набора у всех, кто его добавил?".into();
                 ("Удаление стикера", text, "Удалить")
             }
+            Sure::Stickers(ask) => {
+                let (text, button) = crate::stickers::set_box::ask_words(ask);
+                ("", text, button)
+            }
             Sure::DropCalls { .. } => {
                 let text = "Удалить все записи о звонках? Вернуть их не получится.".into();
                 ("Очистка звонков", text, "Удалить")
@@ -171,6 +175,7 @@ impl Rustgram {
             }
             Sure::DropSet { name, .. } => self.drop_set(name, cx),
             Sure::DropSticker { file } => self.drop_sticker(file, cx),
+            Sure::Stickers(ask) => self.do_about_stickers(ask, cx),
             Sure::DropRevoked { chat, link } => self.drop_revoked(chat, link, window, cx),
             Sure::UnpinTopic { chat, id } => self.unpin_topic(chat, id, cx),
             Sure::DropAlbum { id, .. } => self.drop_album(id, cx),

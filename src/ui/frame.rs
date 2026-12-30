@@ -47,14 +47,16 @@ impl Render for Rustgram {
                 window.request_animation_frame();
             }
         }
-        // Beside the chat if there is room, otherwise instead of it.
+        // Beside the chat if there is room, otherwise instead of it. The panel
+        // of emoji and stickers is only there with room for both.
+        let panel_beside = self.panel_step(main, window, cx);
         let side_end = match &self.profile {
-            None => 0.,
-            Some(_) if main >= BESIDE => (main - 380.).clamp(NARROW, WIDE),
-            Some(_) => main,
+            None if !panel_beside => 0.,
+            _ if main >= BESIDE => (main - 380.).clamp(NARROW, WIDE),
+            _ => main,
         };
         self.sections_step(self.profile.is_some() && side_end >= main, window);
-        let state = u8::from(self.profile.is_some());
+        let state = u8::from(self.profile.is_some() || panel_beside);
         let (side, moving) = self.side.step(side_end, state, main >= BESIDE, now);
         if moving {
             window.request_animation_frame();
@@ -123,9 +125,10 @@ impl Render for Rustgram {
                                         }
                                     });
                                     let column = div().flex_none().w(px(side)).h_full().overflow_hidden().bg(c("windowBg"));
+                                    let panel = self.panel_column(panel_beside, side.max(NARROW), scale, window, cx);
                                     match profile {
                                         Some(profile) if covers => el.child(self.sections_draw(profile)),
-                                        profile => el.child(column.children(profile.map(|profile| {
+                                        profile => el.child(column.children(panel).children(profile.map(|profile| {
                                             let id = ("profile-in", peer as u64);
                                             anim::show(id, anim::USUAL, profile, |el, t| el.opacity(t))
                                         }))),
@@ -212,6 +215,8 @@ impl Render for Rustgram {
             self.render_story(window, cx).map(|story| anim::cover("story-in", story))
         });
         let dialog = self.render_boxes(scale, now, window, cx);
+        // A sticker that is held in a box. The panel draws its own.
+        let look = dialog.is_some().then(|| self.panel_look_layer(window)).flatten();
         // toast.cpp: in the middle of the window, where it only fades in and
         // out. It times itself and stays behind unseen.
         let notice = self.notice.as_ref().map(|(text, number)| {
@@ -371,6 +376,7 @@ impl Render for Rustgram {
             .children(self.room_menu(scale, cx))
             .children(self.invited_panel(scale, cx))
             .children(dialog)
+            .children(look)
             .children(self.render_legend(window, scale, cx))
             .children(self.render_switcher(window, scale, cx))
             .children(notice);
@@ -396,6 +402,7 @@ impl Rustgram {
             || self.recent.menu.take().is_some()
             || self.albums.menu.take().is_some()
             || self.sets.menu.take().is_some()
+            || self.panel_escape(window, cx)
             || self.forums.menu.take().is_some()
             || self.folder_menu.take().is_some()
             || self.chat_list.archive_menu.take().is_some()

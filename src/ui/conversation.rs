@@ -550,6 +550,11 @@ impl Rustgram {
                     this.on_scroll(this.list.logical_scroll_top().item_ix, cx)
                 })))
                 .children(self.render_greeting(scale, cx))
+                .children(self.corner_menu(scale, cx))
+                .children(self.corner_buttons(away, scale, cx).filter(|_| !self.panel.open && !self.record_covers()))
+                .children(inline)
+                .children(hints)
+                // Over the hints, as TabbedPanel is raised above them.
                 .when((self.panel.open || self.panel_seen.is_some()) && self.can_write(), |el| {
                     // emojiPanHeightRatio, emojiPanMinHeight, emojiPanMaxHeight
                     let room = window.viewport_size().height.as_f32() - TITLE - TOP_BAR - 46. - 35.;
@@ -557,10 +562,6 @@ impl Rustgram {
                     let height = (room * 0.75).clamp(278., 640.).min(room - 4.);
                     el.child(anim::with_seen(self.panel_seen, || self.render_panel(height, scale, window, cx)))
                 })
-                .children(self.corner_menu(scale, cx))
-                .children(self.corner_buttons(away, scale, cx).filter(|_| !self.panel.open && !self.record_covers()))
-                .children(inline)
-                .children(hints)
                 .children(found.map(|found| {
                     anim::show("found-in", anim::QUICK, found, |el, t| el.opacity(t))
                 }))
@@ -755,11 +756,12 @@ impl Rustgram {
                                     .size(px(20.))
                                     .rounded_full()
                                     .border(px(1.5))
-                                    .border_color(c("historyComposeIconFg")),
+                                    // historyAttachEmojiActive
+                                    .border_color(c(if self.panel_wanted() { "windowBgActive" } else { "historyComposeIconFg" })),
                             )
                             .id("emoji-panel")
                             .on_hover(cx.listener(|this, over, window, cx| this.panel_under(false, *over, window, cx)))
-                            .on_click(cx.listener(|this, _, _, cx| this.press_panel(cx))),
+                            .on_click(cx.listener(|this, _, window, cx| this.press_panel(window, cx))),
                         )
                         // send_button.cpp: the button is another one at once, its sign takes universalDuration
                         .child(div().relative().flex_none().child(if has_text {

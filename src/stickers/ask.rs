@@ -1,6 +1,6 @@
 //! What is asked about emoji and stickers before it is done.
 
-use crate::ui::Rustgram;
+use crate::{groups::manage::Sure, kit::boxes::Dialog, ui::Rustgram};
 use gpui::{Context, Window};
 
 /// What happens to a set
@@ -20,9 +20,9 @@ pub enum Ask {
 }
 
 impl Rustgram {
-    pub fn ask_about_stickers(&mut self, ask: Ask, _: &mut Window, cx: &mut Context<Self>) {
+    pub fn ask_about_stickers(&mut self, ask: Ask, window: &mut Window, cx: &mut Context<Self>) {
         self.sets.menu = None;
-        self.do_about_stickers(ask, cx);
+        self.ask(Dialog::Sure(Sure::Stickers(ask)), window, cx);
     }
 
     pub fn do_about_stickers(&mut self, ask: Ask, cx: &mut Context<Self>) {

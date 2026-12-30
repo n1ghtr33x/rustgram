@@ -4,7 +4,8 @@
 use super::{
     ask::{Ask, Change},
     footer::{Kind, Part},
-    panel::{Panel, StickerRow, header},
+    panel::{EMOJI_COLUMNS, EmojiRow, Panel, StickerRow, header, held},
+    preview::Look,
     sets::{Menu, Pack, Sign, entry},
 };
 use crate::{
@@ -14,9 +15,31 @@ use crate::{
     ui::{Files, Rustgram},
 };
 use gpui::{
-    AnyElement, Context, FontWeight, Img, MouseButton, Stateful, WeakEntity, div, img, prelude::*, px,
+    AnyElement, Context, Focusable, FontWeight, Img, MouseButton, Stateful, WeakEntity, Window, div, img, prelude::*, px,
 };
 use std::{ops::Range, rc::Rc};
+
+/// The side of a custom emoji in the panel
+const SIDE: f32 = 28.;
+
+/// A set of custom emoji as rows: `at` is its place among the sets.
+fn pack_rows(at: usize, items: &[StickerItem]) -> impl Iterator<Item = EmojiRow> {
+    let cells = items.chunks(EMOJI_COLUMNS).map(|row| EmojiRow::Custom(row.to_vec()));
+    std::iter::once(EmojiRow::Set(at)).chain(cells)
+}
+
+/// Takes a set of custom emoji out of the rows. Returns where it was.
+fn take_out(rows: &mut Vec<EmojiRow>, at: usize) -> Range<usize> {
+    let place = |at| rows.iter().position(|row| matches!(row, EmojiRow::Set(set) if *set == at)).unwrap_or(rows.len());
+    let gone = place(at)..place(at + 1);
+    rows.drain(gone.clone());
+    for row in rows {
+        if let EmojiRow::Set(set) = row {
+            *set -= usize::from(*set > at);
+        }
+    }
+    gone
+}
 
 /// Where the part with this number is among the rows of stickers
 fn part_rows(rows: &[StickerRow], at: usize) -> Range<usize> {
@@ -34,10 +57,31 @@ fn number(part: &Part) -> Option<i64> {
 }
 
 impl Panel {
+    /// The sets of custom emoji, for the end of a list: all or the user's own
+    pub fn custom_rows(&self, mine: bool) -> Vec<EmojiRow> {
+        let packs = self.packs.iter().enumerate().filter(|(_, (part, _))| part.mine || !mine);
+        packs.flat_map(|(at, (_, items))| pack_rows(at, items)).collect()
+    }
+
+    /// Adds a set of custom emoji at the end.
+    pub fn add_pack(&mut self, part: Part, items: Vec<StickerItem>) {
+        if items.is_empty() {
+            return;
+        }
+        // What was found stays on the screen.
+        if self.query.is_empty() {
+            let before = self.emoji_rows.len();
+            Rc::make_mut(&mut self.emoji_rows).extend(pack_rows(self.packs.len(), &items));
+            self.emoji.splice(before..before, self.emoji_rows.len() - before);
+        }
+        Rc::make_mut(&mut self.packs).push((part, items));
+    }
+
     /// A set of the panel by its number, and what it is made of
     pub fn set_of(&self, id: i64) -> Option<(Pack, &Part)> {
         let own = |part: &&Part| number(part) == Some(id);
-        self.parts.iter().find(own).map(|part| (Pack::Stickers, part))
+        let sticker = self.parts.iter().find(own).map(|part| (Pack::Stickers, part));
+        sticker.or_else(|| self.packs.iter().map(|(part, _)| part).find(own).map(|part| (Pack::Emoji, part)))
     }
 
     /// Sets were added, or are not the user's own any more. What is on the
@@ -46,7 +90,8 @@ impl Panel {
         let one = |part: &Part| number(part).is_some_and(|id| ids.contains(&id));
         if change == Change::Add {
             let parts = Rc::make_mut(&mut self.parts).iter_mut();
-            return parts.filter(|part| one(part)).for_each(|part| part.mine = true);
+            let packs = Rc::make_mut(&mut self.packs).iter_mut().map(|(part, _)| part);
+            return parts.chain(packs).filter(|part| one(part)).for_each(|part| part.mine = true);
         }
         for at in (0..self.parts.len()).rev() {
             if one(&self.parts[at]) {
@@ -56,6 +101,13 @@ impl Panel {
                 if self.found_stickers.is_none() {
                     self.stickers.splice(rows, 0);
                 }
+            }
+        }
+        for at in (0..self.packs.len()).rev() {
+            if one(&self.packs[at].0) {
+                Rc::make_mut(&mut self.packs).remove(at);
+                let gone = take_out(Rc::make_mut(&mut self.emoji_rows), at);
+                self.emoji.splice(gone, 0);
             }
         }
     }
@@ -138,7 +190,40 @@ pub fn thing_picture(item: &StickerItem, side: f32, scale: f32, files: &Files, m
     Some(picture.w(px(w)).h(px(h)))
 }
 
+/// A cell with a custom emoji, for the panel and for the choice of a status
+pub fn custom_cell(
+    id: impl Into<gpui::ElementId>,
+    item: &StickerItem,
+    side: (f32, f32),
+    scale: f32,
+    (files, motions): (&Files, &Motions),
+    view: &WeakEntity<Rustgram>,
+) -> Stateful<gpui::Div> {
+    held(div().id(id), Look::sticker(item), view)
+        .flex_none()
+        .w(px(side.0))
+        .h(px(side.1))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.)) // emojiPanRadius
+        .cursor_pointer()
+        .hover(|s| s.bg(c("windowBgOver")))
+        .children(thing_picture(item, SIDE, scale, files, motions))
+}
+
 impl Rustgram {
+    /// A custom emoji goes into the text. Without Premium one can send them
+    /// only to oneself.
+    pub fn emoji_put_custom(&mut self, item: &StickerItem, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.may_have_status() && self.selected != Some(self.me) {
+            return self.notify_user(t("lng_animated_emoji_text").replace("**", ""), cx);
+        }
+        self.want_marks(&[(0..0, item.custom)], cx);
+        window.focus(&self.composer.focus_handle(cx), cx);
+        self.composer.update(cx, |input, cx| input.insert_custom(&item.emoji, item.custom, cx));
+    }
+
     /// FillStickerSetContextMenu
     pub fn set_part_menu(&self, id: i64, scale: f32, cx: &mut Context<Self>) -> Option<Vec<Stateful<gpui::Div>>> {
         let (pack, part) = self.panel.set_of(id)?;
@@ -183,6 +268,16 @@ mod tests {
     #[test]
     fn sets_leave_with_their_rows() {
         let many: Vec<StickerItem> = demo_stickers().into_iter().cycle().take(9).collect();
+        let mut rows = vec![EmojiRow::Header("People".into())];
+        rows.extend([&many[..], &many[..1], &many[..8]].iter().enumerate().flat_map(|(at, items)| pack_rows(at, items)));
+        assert_eq!(rows.len(), 1 + 3 + 2 + 2);
+        // The later ones know their new places.
+        assert_eq!(take_out(&mut rows, 1), 4..6);
+        assert!(matches!((&rows[1], &rows[4]), (EmojiRow::Set(0), EmojiRow::Set(1))));
+        assert_eq!((take_out(&mut rows, 1), take_out(&mut rows, 0), rows.len()), (4..6, 1..4, 1));
+        // While something else was found there is nothing to take out.
+        assert_eq!(take_out(&mut rows, 0), 1..1);
+
         let mut rows = Vec::new();
         crate::stickers::panel::add_rows(&mut rows, "One".into(), &many);
         crate::stickers::panel::add_rows(&mut rows, "Two".into(), &many[..1]);

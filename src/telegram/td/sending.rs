@@ -142,7 +142,13 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) {
         let Some(client) = self.td.as_ref().map(|td| td.client) else { return };
-        let options = self.how_for(chat).options();
+        let mut options = self.how_for(chat).options();
+        if crate::stickers::options::options().dynamic
+            && matches!(contents[..], [InputMessageContent::InputMessageSticker(_)])
+        {
+            // The set of the sticker goes to the top, if it is installed.
+            options.get_or_insert_default().update_order_of_installed_sticker_sets = true;
+        }
         let reply_to = reply_to.map(|message_id| {
             InputMessageReplyTo::Message(types::InputMessageReplyToMessage {
                 message_id,

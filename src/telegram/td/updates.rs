@@ -16,7 +16,7 @@ use std::rc::Rc;
 use tdlib_rs::{
     enums::{
         NotificationSettingsScope,
-        ChatType, MessageSender, Update, UserType,
+        ChatType, MessageSender, StickerType, Update, UserType,
     }, types,
 };
 
@@ -361,6 +361,7 @@ impl Rustgram {
                 }
                 if is_open(self, id) {
                     self.play_effect(id, u.message.id, u.message.effect_id, cx);
+                    self.sticker_effect(id, u.message.id, cx);
                 }
                 if is_open(self, id) && (comment || self.thread.is_none()) {
                     if u.message.is_outgoing {
@@ -392,6 +393,9 @@ impl Rustgram {
                     && (showing.chat, showing.message) == (id, u.old_message_id)
                 {
                     showing.message = u.message.id;
+                }
+                if let Some(tap) = &mut self.effects.tap {
+                    tap.moved(id, u.old_message_id, u.message.id);
                 }
                 self.insert(&u.message, cx);
                 if let Some(reply) = &mut self.reply_to
@@ -601,6 +605,12 @@ impl Rustgram {
             }
             Update::ServiceNotification(u) => self.on_service(u, cx),
             Update::AttachmentMenuBots(u) => self.attaching.bots = u.bots,
+            Update::InstalledStickerSets(types::UpdateInstalledStickerSets {
+                sticker_type: StickerType::Regular | StickerType::CustomEmoji,
+                ..
+            })
+            | Update::RecentStickers(types::UpdateRecentStickers { is_attached: false, .. })
+            | Update::FavoriteStickers(_) => self.panel_stale(cx),
             Update::EmojiChatThemes(u) => self.on_looks(u.chat_themes, cx),
             Update::ChatTheme(u) => self.on_chat_look(u.chat_id, u.theme.as_ref(), cx),
             Update::ChatBackground(u) => self.on_wall(u.chat_id, u.background.as_ref(), cx),
