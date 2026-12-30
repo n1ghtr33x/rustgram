@@ -221,6 +221,7 @@ impl Rustgram {
             picks: self.picks.clone(),
             custom: self.custom.clone(),
             maps: self.maps.clone(),
+            strangers: self.strangers_shown(),
             bubble: self.own_bubble(id),
             selecting: self.selecting.clone(),
             marked: self.finder.marked(),
@@ -534,6 +535,7 @@ impl Rustgram {
                 .child(self.fireworks_layer(cx))
                 .child(self.chosen_sweeper(covered, cx))
                 .children(self.faces_layer(cx))
+                .child(self.side_layer(cx))
                 .child(self.corner_layer(cx))
                 .child(self.dates_layer(cx)),
                 )

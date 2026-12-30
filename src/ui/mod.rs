@@ -143,6 +143,8 @@ pub struct RowContext {
     pub custom: Rc<HashMap<i64, CustomEmoji>>,
     /// Pictures of maps by their place
     pub maps: Rc<HashMap<crate::messages::places::Key, i32>>,
+    /// People on cards who are not contacts yet
+    pub strangers: std::collections::HashSet<i64>,
     /// Colour of one's own messages if the chat has a theme
     bubble: Option<gpui::Hsla>,
     selecting: Selected,

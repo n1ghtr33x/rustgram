@@ -34,6 +34,7 @@ pub mod reactions;
 pub mod rich;
 pub mod seen;
 pub mod sending;
+pub mod side;
 pub mod taps;
 pub mod tasks;
 pub mod thumb;

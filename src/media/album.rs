@@ -28,20 +28,19 @@ fn fits(message: &Message) -> bool {
 /// How many messages from the first one on are shown as one.
 pub fn length<'a>(mut messages: impl Iterator<Item = &'a Message>) -> usize {
     let Some(first) = messages.next().filter(|message| fits(message)) else { return 1 };
-    let mut captions = usize::from(!first.text.is_empty());
-    let mut count = 1;
-    for message in messages.take_while(|m| m.album == first.album && fits(m)) {
-        captions += usize::from(!message.text.is_empty());
-        count += 1;
-    }
-    // With several captions every picture keeps its own.
-    if captions > 1 { 1 } else { count }
+    1 + messages.take_while(|m| m.album == first.album && fits(m)).count()
 }
 
 /// The message that speaks for all: the one with the caption, or the first.
+/// Several captions are seen only with their pictures in the viewer:
+/// GroupedMedia::itemForText.
 pub fn speaker(album: &[Message]) -> Message {
-    let mut speaker =
-        album.iter().find(|message| !message.text.is_empty()).unwrap_or(&album[0]).clone();
+    let mut captions = album.iter().filter(|message| !message.text.is_empty());
+    let mut speaker = match (captions.next(), captions.next()) {
+        (Some(only), None) => only.clone(),
+        (Some(_), Some(_)) => Message { text: String::new(), entities: Vec::new(), ..album[0].clone() },
+        _ => album[0].clone(),
+    };
     if speaker.reactions.is_empty()
         && let Some(other) = album.iter().find(|message| !message.reactions.is_empty())
     {
@@ -244,11 +243,14 @@ mod tests {
         ];
         assert_eq!(length(messages.iter()), 1);
         assert_eq!(length(messages[1..].iter()), 3);
-        assert_eq!(length(messages[4..].iter()), 1);
+        assert_eq!(length(messages[4..].iter()), 2);
         let ids = |id| members(&messages, id).iter().map(|m| m.id).collect::<Vec<_>>();
         assert_eq!(ids(4), [2, 3, 4]);
         assert_eq!(ids(1), [1]);
-        assert_eq!(ids(6), [6]);
+        assert_eq!(ids(6), [5, 6]);
         assert_eq!(speaker(&messages[1..4]).id, 3);
+        // Of two captions none belongs to the whole album.
+        let two = speaker(&messages[4..]);
+        assert_eq!((two.id, two.text.as_str()), (5, ""));
     }
 }
