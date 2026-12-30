@@ -486,11 +486,15 @@ impl Rustgram {
 
     /// «Mark as read» in the menu of a folder or of the archive. When very
     /// much is unread, the user is asked first: AddChatListAction.
-    pub fn ask_read_all(&mut self, folder: i32, window: &mut Window, cx: &mut Context<Self>) {
+    /// Whether so much is unread that reading all of it needs a question
+    pub fn asks_to_read_all(&self, folder: i32) -> bool {
         let chats = self.chats.iter().filter(|chat| chat.lists.contains_key(&folder));
-        let unread: i64 = chats.map(|chat| chat.unread as i64).sum();
+        chats.map(|chat| chat.unread as i64).sum::<i64>() > MANY_UNREAD
+    }
+
+    pub fn ask_read_all(&mut self, folder: i32, window: &mut Window, cx: &mut Context<Self>) {
         let sure = Sure::ReadAll { folder };
-        match unread > MANY_UNREAD {
+        match self.asks_to_read_all(folder) {
             true => self.ask(Dialog::Sure(sure), window, cx),
             false => self.do_sure(sure, window, cx),
         }
