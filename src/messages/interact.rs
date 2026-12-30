@@ -279,7 +279,7 @@ impl Rustgram {
 
     /// The buttons that a bot offers instead of typing: BotKeyboard. `wide`
     /// is the width of the chat.
-    pub fn reply_keyboard(&self, wide: f32, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    pub fn reply_keyboard(&self, wide: f32, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         const FONT: f32 = 15.; // botKbStyle
         let chat = self.selected.and_then(|id| self.chat(id))?;
         let keyboard = chat.keyboard.as_ref().filter(|_| self.keyboard_open)?;
@@ -334,8 +334,7 @@ impl Rustgram {
                     }))
             }))
         });
-        Some(
-            div()
+        let keys = div()
                 .id("keyboard")
                 .flex_none()
                 // computeMaxFieldHeight without the field of one line
@@ -350,8 +349,9 @@ impl Rustgram {
                 .flex()
                 .flex_col()
                 .gap(px(gap))
-                .children(rows),
-        )
+                .children(rows);
+        let keys = crate::kit::scroll::scrolled("keyboard-scroll", keys, |bar| bar.solid());
+        Some(div().flex_none().overflow_hidden().child(keys))
     }
 
     /// The commands of a bot over its button.

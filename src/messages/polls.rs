@@ -308,20 +308,22 @@ impl Rustgram {
                 .text_color(c("windowActiveTextFg"))
                 .child(text)
         };
-        div().child(
-            div()
-                .id("poll-box")
-                .max_h(px(420.))
-                .overflow_y_scroll()
-                .child(line(&making.question))
-                .child(head(if quiz { "Ответы, отметьте правильный" } else { "Варианты ответа" }))
-                .children(options)
-                .child(head("Настройки"))
-                .children(secret)
-                .children(many)
-                .child(test)
-                .when(quiz, |el| el.child(line(&making.explanation).mt(px(16.)))),
-        )
+        let all = div()
+            .id("poll-box")
+            // The bar is at the edge of the box.
+            .mx(px(-24.))
+            .px(px(24.))
+            .max_h(px(420.))
+            .overflow_y_scroll()
+            .child(line(&making.question))
+            .child(head(if quiz { "Ответы, отметьте правильный" } else { "Варианты ответа" }))
+            .children(options)
+            .child(head("Настройки"))
+            .children(secret)
+            .children(many)
+            .child(test)
+            .when(quiz, |el| el.child(line(&making.explanation).mt(px(16.))));
+        div().child(crate::kit::scroll::scrolled("poll-scroll", all, |bar| bar.solid().edges()))
     }
 
     pub fn send_poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {

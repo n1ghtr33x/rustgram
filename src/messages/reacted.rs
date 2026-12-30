@@ -362,7 +362,8 @@ impl Rustgram {
                 }
             }))
             .children(empty)
-            .children(rows);
+            .children(rows)
+            .child(crate::kit::scroll::bar(&reacted.scroll).solid().edges());
         // The padding of reactionsTabs, in a box with 24 at its sides
         let tabs = div().px(px(12.)).pb(px(10.)).flex().flex_wrap().gap(px(8.)).children(tabs);
         div().mx(px(-24.)).child(tabs).child(list)
