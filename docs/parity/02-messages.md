@@ -226,7 +226,7 @@
 | Панель закреплённого над чатом, клик листает закрепы, номер «#N» | history/view/history_view_pinned_bar.cpp:229 | messages/pinned.rs:409, 533, 351 | есть | – | – | повседневное |
 | Скрыть панель закреплённого | window/window_peer_menu.cpp:4183 | messages/pinned.rs:212 | есть | – | – | повседневное |
 | Раздел «Закреплённые сообщения» лентой (кнопка списка на панели) | history/view/history_view_pinned_section.cpp:141 | messages/pinned.rs:277, 294, 334 | есть | – | – | повседневное |
-| Открепить все | history/view/history_view_pinned_section.cpp:321 | chats/chat_menu.rs:221, groups/manage/sure.rs:175 | есть | – | – | редкое |
+| Открепить все | history/view/history_view_pinned_section.cpp:321 | chats/chat_menu.rs:221, groups/manage/sure.rs:130 | есть | – | – | редкое |
 
 ## Отложенные и «без звука»
 
