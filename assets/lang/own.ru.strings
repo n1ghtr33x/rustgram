@@ -368,8 +368,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_not_sent" = "Не отправлено: {message}";
 "own_could_not_move_the" = "Не удалось переместить папку";
 "own_topics" = "Разделы";
-"own_show_as_a_chat" = "Показать как чат";
-"own_show_topics" = "Показать темы";
 "own_folders" = "Папки...";
 "own_mute_notifications" = "Отключить уведомления...";
 "own_message_the_channel" = "Написать каналу";

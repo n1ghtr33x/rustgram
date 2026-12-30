@@ -2,6 +2,7 @@
 //! at the top stays there while the chat is scrolled, and fades after a while.
 
 use crate::{
+    chats::tabs::{dashes, topic_begins},
     kit::anim::Run,
     messages::history::Spots,
     ui::{Row, Rustgram, service},
@@ -90,19 +91,36 @@ impl Dates {
 /// `spots` are the rows that are drawn and `top` is the upper edge of the list.
 fn placed(rows: &[Row], spots: &BTreeMap<usize, Bounds<Pixels>>, top: f32) -> Vec<(usize, f32, bool)> {
     let is_day = |ix: usize| matches!(rows.get(ix), Some(Row::Day(_)));
+    plates_at(rows, spots, (top, 0.), is_day)
+}
+
+/// The same for everything with a plate in its first row, `down` below the
+/// place of the dates. A plate goes no lower than the last message it is for.
+fn plates_at(
+    rows: &[Row],
+    spots: &BTreeMap<usize, Bounds<Pixels>>,
+    (top, down): (f32, f32),
+    begins: impl Fn(usize) -> bool,
+) -> Vec<(usize, f32, bool)> {
+    // The date of the next message stands above it already.
+    let edge = |ix: usize| {
+        let more = (0..ix).rev().take_while(|at| !matches!(rows[*at], Row::Message { .. }));
+        let first = more.last().unwrap_or(ix);
+        spots.get(&first).map_or(f32::INFINITY, |spot| spot.top().as_f32())
+    };
     let reaches = |(_, spot): &(&usize, &Bounds<Pixels>)| spot.bottom().as_f32() > top;
     let Some(first) = spots.iter().find(reaches).map(|(ix, _)| *ix) else { return Vec::new() };
-    let Some(own) = (0..=first).rev().find(|ix| is_day(*ix)) else { return Vec::new() };
-    let later = spots.range(own + 1..).filter(|(ix, _)| is_day(**ix));
+    let Some(own) = (0..=first).rev().find(|ix| begins(*ix)) else { return Vec::new() };
+    let later = spots.range(own + 1..).filter(|(ix, _)| begins(**ix));
     let later: Vec<(usize, f32)> = later.map(|(ix, spot)| (*ix, spot.top().as_f32())).collect();
     let natural = spots.get(&own).map(|spot| spot.top().as_f32() + ABOVE);
-    let sticky = top + ABOVE;
+    let sticky = top + down + ABOVE;
     let mut found = Vec::new();
     match natural {
         Some(natural) if natural >= sticky => found.push((own, natural, false)),
         _ => {
             // It does not go below the last message of its day.
-            let limit = later.first().map_or(f32::INFINITY, |(_, next)| next - 2. - PLATE);
+            let limit = later.first().map_or(f32::INFINITY, |(next, _)| edge(*next) - 2. - PLATE);
             let y = sticky.min(limit);
             // dateInPlace: it has not left its own place by its height yet.
             let floats = natural.is_none_or(|natural| y >= natural + PLATE);
@@ -222,6 +240,50 @@ impl Rustgram {
                     });
                     let line = div().w(bounds.size.width.min(most)).flex().justify_center().opacity(solid).child(plate);
                     let mut line = line.into_any_element();
+                    let room = size(bounds.size.width, px(PLATE));
+                    line.prepaint_as_root(point(bounds.left(), px(y)), room.into(), window, cx);
+                    plates.push(line);
+                }
+                plates
+            },
+            |_, mut plates, window, cx| {
+                for plate in &mut plates {
+                    plate.paint(window, cx);
+                }
+            },
+        )
+        .absolute()
+        .inset_0()
+    }
+}
+
+impl Rustgram {
+    /// The names of the topics over the rows of a chat that has its topics as
+    /// tabs: HistoryInner::enumerateForumThreadBars. A click opens the topic.
+    pub fn topics_layer(&self, scale: f32, cx: &mut Context<Self>) -> Canvas<Vec<AnyElement>> {
+        let (rows, spots): (_, Spots) = (self.rows.clone(), self.bar.shown.spots.clone());
+        let dates = &self.bar.shown.dates;
+        let (wanted, solid) = (dates.shown, dates.solid.clone());
+        let most = if self.bar.shown.wide.get() { px(crate::ui::WIDE_LINE) } else { Pixels::MAX };
+        let (view, chat) = (cx.weak_entity(), self.selected.unwrap_or_default());
+        canvas(
+            move |bounds, window, cx| {
+                // They make room for the date while it is there.
+                let (floating, _) = solid.get().step(wanted as u8 as f32, FADE, Instant::now());
+                let at = (bounds.top().as_f32(), floating * (ABOVE + PLATE));
+                let places = plates_at(&rows, &spots.borrow(), at, |ix| topic_begins(&rows, ix).is_some());
+                let mut plates: Vec<AnyElement> = Vec::new();
+                for (ix, y, floats) in places {
+                    let Some(id) = topic_begins(&rows, ix) else { continue };
+                    let plate = view.read_with(cx, |this, _| this.topic_plate(id, scale));
+                    let Some(plate) = plate.ok().flatten() else { continue };
+                    let view = view.clone();
+                    let plate = plate.id(("topic-plate", ix)).cursor_pointer().on_click(move |_, window, cx| {
+                        let _ = view.update(cx, |this, cx| this.open_topic(chat, id, 0, window, cx));
+                    });
+                    let side = || div().flex_1().children((!floats).then(dashes));
+                    let line = div().w(bounds.size.width.min(most)).flex().items_center();
+                    let mut line = line.child(side()).child(plate).child(side()).into_any_element();
                     let room = size(bounds.size.width, px(PLATE));
                     line.prepaint_as_root(point(bounds.left(), px(y)), room.into(), window, cx);
                     plates.push(line);

@@ -272,6 +272,10 @@ impl Rustgram {
         self.stop_film(cx);
         self.rebuild();
         self.load_pins(cx);
+        let topic = self.thread.as_ref().map(|thread| thread.topic);
+        if let Some(id) = to.filter(|_| topic != Some(None)) {
+            self.tabs_follow(id, topic.flatten(), cx);
+        }
     }
 
     pub fn enter_thread(&mut self, thread: Thread, window: &mut Window, cx: &mut Context<Self>) {
@@ -328,9 +332,18 @@ impl Rustgram {
 
     /// Opens a chat, or the list of topics if it has them.
     pub fn open(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
-        if self.chat(id).is_some_and(|chat| chat.forum) {
+        let tabbed = self.forums.tabs.chats.contains(&id);
+        if !tabbed && self.chat(id).is_some_and(|chat| chat.forum) {
             if !self.room_forum_elsewhere(id, cx) {
-                self.open_forum(id, window, cx);
+                // viewForumAsMessages: the messages of all topics come with
+                // the list of them, and alone where there is one column.
+                let whole = self.forums.tabs.whole.contains(&id);
+                if !whole || !is_single(window) {
+                    self.open_forum(id, window, cx);
+                }
+                if whole {
+                    self.open_whole(id, window, cx);
+                }
             }
             return;
         }
@@ -340,7 +353,10 @@ impl Rustgram {
             return;
         }
         self.forums.open = None;
-        self.open_whole(id, window, cx);
+        match tabbed {
+            true => self.open_tabbed(id, window, cx),
+            false => self.open_whole(id, window, cx),
+        }
     }
 
     /// Opens a chat with the messages of all topics.

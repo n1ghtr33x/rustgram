@@ -16,7 +16,7 @@ use crate::{
 };
 use gpui::{
     AnyElement, Context, Div, FontWeight, Image, ImageFormat, MouseButton, Pixels, Point, Rgba,
-    ScrollHandle, Window, div, img, prelude::*, px,
+    ScrollHandle, SharedString, Window, div, img, prelude::*, px,
 };
 use std::{
     cmp::Reverse,
@@ -27,7 +27,7 @@ use std::{
 use tdlib_rs::{enums, functions, types};
 
 /// The topic every forum has
-const GENERAL: i32 = 1;
+pub(super) const GENERAL: i32 = 1;
 /// kTopicsFirstLoad, and how many come after them
 const FIRST: i32 = 20;
 const PAGE: i32 = 100;
@@ -43,12 +43,12 @@ pub struct Topic {
     /// The custom emoji shown instead of it, or zero
     pub emoji: i64,
     pub closed: bool,
-    hidden: bool,
-    pinned: bool,
+    pub(super) hidden: bool,
+    pub(super) pinned: bool,
     /// Created by the user
     own: bool,
     order: i64,
-    unread: i32,
+    pub(super) unread: i32,
     pub read_outbox: i64,
     /// Whether it is muted, unless it follows the group
     pub muted: Option<bool>,
@@ -72,7 +72,7 @@ pub struct Forums {
     topics: HashMap<i64, Vec<Topic>>,
     loading: HashSet<i64>,
     /// Where the topics of a forum go on, until all of them have come
-    next: HashMap<i64, (i32, i64, i32)>,
+    pub(super) next: HashMap<i64, (i32, i64, i32)>,
     scroll: ScrollHandle,
     /// The box with a topic, and the icons that it offers
     pub(super) edit: Option<super::topic_box::Edit>,
@@ -83,11 +83,18 @@ pub struct Forums {
     /// chats, and how many of these requests are on their way
     asked: HashSet<i64>,
     asking: usize,
+    /// The topics that are tabs beside the messages
+    pub tabs: super::tabs::Tabs,
 }
 
 impl Forums {
     pub fn topic(&self, chat: i64, id: i32) -> Option<&Topic> {
         self.topics.get(&chat)?.iter().find(|topic| topic.id == id)
+    }
+
+    /// The topics of a chat as they stand in the list
+    pub(super) fn listed(&self, chat: i64) -> impl Iterator<Item = &Topic> {
+        self.topics.get(&chat).into_iter().flatten()
     }
 
     pub(super) fn topic_mut(&mut self, chat: i64, id: i32) -> Option<&mut Topic> {
@@ -314,10 +321,13 @@ impl Rustgram {
     // ponytail: the first page of a forum is not measured yet when it comes,
     // so the second one is asked for with it.
     pub fn forum_rows_preload(&mut self, cx: &mut Context<Self>) {
-        if let Some(chat) = self.forums.open.filter(|chat| self.forums.next.contains_key(chat)) {
-            let scroll = &self.forums.scroll;
+        let (open, tabs) = (self.forums.open, self.tabs_shown().map(|chat| chat.id));
+        if let Some(chat) = open.or(tabs).filter(|chat| self.forums.next.contains_key(chat)) {
+            let scroll = if open.is_some() { &self.forums.scroll } else { &self.forums.tabs.scroll };
+            // The tabs stand in a row or below each other.
+            let (rest, room) = (scroll.max_offset() + scroll.offset(), scroll.bounds().size);
             // PreloadHeightsCount
-            if scroll.max_offset().y + scroll.offset().y < scroll.bounds().size.height * 3. {
+            if rest.x + rest.y < room.width.max(room.height) * 3. {
                 self.load_topics(chat, cx);
             }
         }
@@ -415,6 +425,27 @@ impl Rustgram {
             && self.thread.as_ref().is_none_or(|thread| thread.root == topic)
     }
 
+    /// What the field says in a group with topics and in a bot with them:
+    /// updateFieldPlaceholder. Nothing where it says the usual.
+    pub fn topic_field_hint(&self) -> Option<SharedString> {
+        let chat = self.selected.and_then(|id| self.chat(id)).filter(|_| self.editing.is_none())?;
+        let id = match &self.thread {
+            Some(thread) => thread.topic?,
+            None if !chat.forum => {
+                let strict = self.forums.tabs.strict.contains(&chat.id) && self.has_tabs(chat.id);
+                return strict.then(|| t("lng_bot_off_thread_ph").into());
+            }
+            None => self.reply_to.as_ref().map_or(GENERAL, |to| (to.thread as i32).max(GENERAL)),
+        };
+        let name = match self.forums.topic(chat.id, id) {
+            Some(topic) => topic.name.as_str(),
+            None if id == GENERAL => "General",
+            None => "Topic",
+        };
+        let words = if self.reply_to.is_some() { "lng_forum_reply_in" } else { "lng_forum_message_in" };
+        Some(crate::kit::lang::tf(words, &[("topic", name)]).into())
+    }
+
     /// Shows the topics of a group in place of the chats.
     pub fn open_forum(&mut self, chat: i64, window: &mut Window, cx: &mut Context<Self>) {
         let leaves = crate::app::layout::is_single(window) && self.selected.is_some();
@@ -448,7 +479,7 @@ impl Rustgram {
         }
         self.clear_search(cx);
         self.search_tab_reset(cx);
-        if self.forums.open != Some(chat) {
+        if self.forums.open != Some(chat) && !self.forums.tabs.chats.contains(&chat) {
             self.forum_begin(chat, cx);
         }
         if here {
@@ -667,7 +698,8 @@ impl Rustgram {
         // That is enough for the row in the list of chats. A new topic is
         // asked for, and so is every one of the open forum, for its place
         // among the others.
-        if known.is_none() || self.forums.open == Some(chat) {
+        let shown = self.forums.open == Some(chat) || self.tabs_shown().is_some_and(|open| open.id == chat);
+        if known.is_none() || shown {
             self.refresh_topic(chat, id as i32, cx);
         }
     }
@@ -728,7 +760,7 @@ impl Rustgram {
                     .when(topic.hidden, |el| el.opacity(0.5))
                     .child(row);
                 if topic.pinned && chat.manages {
-                    self.movable_topic(row, (forum, topic.id as i64), topic.name.clone(), width, cx)
+                    self.movable_topic(row, (forum, topic.id as i64), topic.name.clone(), width, false, cx)
                 } else {
                     row
                 }
@@ -926,7 +958,10 @@ impl Rustgram {
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                 match event.modifiers().control {
                     true => this.room_ask(Room::Topic(forum, id), window, cx),
-                    false => this.open_topic(forum, id, 0, window, cx),
+                    false => {
+                        this.view_as_topics(forum, true, cx);
+                        this.open_topic(forum, id, 0, window, cx)
+                    }
                 }
             }))
             .on_mouse_down(
@@ -1141,7 +1176,14 @@ impl Rustgram {
         self.forums.forget(chat, id);
         self.sections.forget_topic(chat, id);
         if self.thread.as_ref().is_some_and(|t| t.chat == chat && t.topic == Some(id)) {
-            self.leave_chat(cx);
+            // The tabs lead back to all the messages.
+            match self.forums.tabs.chats.contains(&chat) {
+                true => {
+                    self.switch(Some(chat), None, cx);
+                    self.load_history(chat, cx);
+                }
+                false => self.leave_chat(cx),
+            }
         }
         cx.notify();
     }

@@ -102,6 +102,13 @@ impl Rustgram {
                 let app = matches!(&user.r#type, UserType::Bot(bot) if bot.has_main_web_app);
                 let joins = matches!(&user.r#type, UserType::Bot(bot) if bot.can_join_groups);
                 let edited = matches!(&user.r#type, UserType::Bot(bot) if bot.can_be_edited);
+                if let UserType::Bot(bot) = &user.r#type {
+                    self.on_tabs(user.id, bot.has_topics);
+                    match bot.has_topics && !bot.allows_users_to_create_topics {
+                        true => self.forums.tabs.strict.insert(user.id),
+                        false => self.forums.tabs.strict.remove(&user.id),
+                    };
+                }
                 self.chat_rows_note_bot(user.id, matches!(user.r#type, UserType::Bot(_)), app);
                 let person = Person {
                     name,
@@ -155,12 +162,14 @@ impl Rustgram {
                 if let (Some(td), Some(name)) = (&mut self.td, name) {
                     td.usernames.insert(id, name);
                 }
+                self.on_tabs(id, group.is_forum && group.has_forum_tabs);
                 self.on_group(id, group.member_count, &group.status, group.is_channel, group.is_forum);
             }
             Update::BasicGroup(u) => {
                 let group = u.basic_group;
                 self.on_group(-group.id, group.member_count, &group.status, false, false);
             }
+            Update::ChatViewAsTopics(u) => self.on_view_as_topics(u.chat_id, u.view_as_topics),
             Update::SecretChat(u) => self.on_secret(&u.secret_chat),
             Update::ChatMessageAutoDeleteTime(u) => {
                 if let Some(chat) = self.chat_mut(u.chat_id) {
@@ -667,6 +676,7 @@ impl Rustgram {
             ChatType::Supergroup(_) => ChatKind::Group,
         };
         self.note_hushed(raw.id, raw.default_disable_notification);
+        self.on_view_as_topics(raw.id, raw.view_as_topics);
         let mut chat = Chat::new(raw.id, kind, raw.title.clone());
         chat.room = raw.video_chat.group_call_id;
         chat.calling = raw.video_chat.has_participants;

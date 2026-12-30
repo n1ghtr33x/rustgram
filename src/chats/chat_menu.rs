@@ -39,8 +39,9 @@ impl Rustgram {
     pub fn render_chat_menu(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (id, at) = self.chat_menu?;
         let chat = self.chat(id)?;
-        if let Some(menu) = self.mute_menu((id, None), at, scale, cx) {
-            return Some(menu);
+        let inner = self.mute_menu((id, None), at, scale, cx).or_else(|| self.tabs_look_menu(id, at, scale, cx));
+        if inner.is_some() {
+            return inner;
         }
         let (own, private) = (id == self.me, chat.kind == ChatKind::Private);
         let listed = !chat.lists.is_empty();
@@ -65,16 +66,18 @@ impl Rustgram {
                 this.search_in_chat(id, window, cx);
             })));
         }
-        if chat.forum {
+        // addViewAsMessages and addViewAsTopics. Tabs are both at once.
+        if chat.forum && !self.forums.tabs.chats.contains(&id) {
             let listed = self.forums.open == Some(id);
             let (key, icon, label) = if listed {
-                ("chat-whole", "menu_chat_bubble", t("own_show_as_a_chat"))
+                ("chat-whole", "menu_mode_messages", t("lng_forum_view_as_messages"))
             } else {
-                ("chat-topics", "menu_topics", t("own_show_topics"))
+                ("chat-topics", "menu_mode_topics", t("lng_forum_view_as_topics"))
             };
             items.push(menu_item(key, icon, label, scale).on_click(cx.listener(
                 move |this, _, window, cx| {
                     this.chat_menu = None;
+                    this.view_as_topics(id, !listed, cx);
                     if listed {
                         this.open_whole(id, window, cx);
                     } else {
@@ -336,6 +339,7 @@ impl Rustgram {
                 move |this, _, window, cx| this.ask(Dialog::Leave { chat: id }, window, cx),
             )));
         }
+        items.extend(self.tabs_look_item(id, at, scale, cx));
         Some(popup(
             at,
             items,
