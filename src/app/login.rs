@@ -3,14 +3,15 @@
 
 use crate::{
     app::accounts::Ask,
-    app::entry::{Code, Entry, Robot, Want},
+    app::entry::{Code, Entry, Extra, Name, Robot, Want},
     app::keys::typed,
     app::phone::Phone,
+    app::safety::{What, left_words},
     kit::anim,
-    kit::boxes::{Dialog, button},
+    kit::boxes::button,
     kit::icons::icon,
     kit::input::{self, Paste, TextInput},
-    kit::lang::{t, tf},
+    kit::lang::{say, t, tf},
     kit::theme::c,
     ui::{Rustgram, TITLE, active_button, key_stop},
 };
@@ -57,6 +58,7 @@ impl Login {
                 Want::Email => 3,
                 Want::Code => 4,
                 Want::EmailCode => 5,
+                Want::Name => 7,
             },
             Login::Password { .. } => 6,
             Login::NeedConfig(_) | Login::Connecting | Login::Failed(_) => return None,
@@ -443,6 +445,38 @@ impl Rustgram {
         div().child(country).child(field(&phone.code, wrong).w(px(64.)).top(px(163.))).child(number)
     }
 
+    /// SignupWidget: the names under one another, and beside the words the
+    /// circle for a picture.
+    fn intro_name(&self, entry: &Entry, name: &Name, scale: f32, cx: &mut Context<Self>) -> Div {
+        let wrong = entry.error.is_some();
+        let picture = self.safety.picture.clone();
+        // introPhotoTop, at the right end of the fields
+        let circle = div()
+            .id("new-photo")
+            .absolute()
+            .left(px(340. - 76.))
+            .top(px(10.))
+            .size(px(76.))
+            .rounded_full()
+            .overflow_hidden()
+            .cursor_pointer()
+            .bg(c("activeButtonBg"))
+            .flex()
+            .items_center()
+            .justify_center();
+        let circle = key_stop(circle, "activeButtonBgOver")
+            .child(match picture {
+                Some(path) => gpui::img(path).size_full().rounded_full().into_any_element(),
+                None => icon("settings_photo", c("activeButtonFg"), scale).into_any_element(),
+            })
+            .on_click(cx.listener(|this, _, window, cx| this.entry_picture(window, cx)));
+        // introStepFieldTop, and introPhoneTop under the first name
+        div()
+            .child(circle)
+            .child(field(&entry.field, wrong).top(px(96.)))
+            .child(field(&name.last, false).top(px(163.)))
+    }
+
     /// What a step shows in its 380 by 384, which slide as one. A step that
     /// is not `live` is leaving: nothing in it appears anew.
     fn intro_step(&self, page: &Login, live: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -489,20 +523,45 @@ impl Rustgram {
                                 .on_click(cx.listener(|this, _, window, cx| this.enter_by_phone(window, cx))),
                         ),
                     )
+                    // One and a half lines lower: QrWidget::setupControls
+                    .children(self.passkeys_there().then(|| {
+                        let busy = self.safety.passkey_busy;
+                        across(386.).child(
+                            way("by-passkey", t(if busy { "own_intro_wait" } else { "lng_intro_qr_passkey" }))
+                                .on_click(cx.listener(|this, _, window, cx| this.enter_by_passkey(window, cx))),
+                        )
+                    }))
             }
             Login::Entry(entry) => {
                 let coded = matches!(entry.want, Want::Code | Want::EmailCode);
+                let fragment = matches!(entry.extra, Extra::Fragment(_));
                 let wrong = entry.error.is_some();
                 // introStepFieldTop; under a code the link and then the error
                 let input = match (&entry.code, &entry.phone) {
                     (Some((code, focus)), _) => self.intro_cells(code, focus, live, window, cx).into_any_element(),
                     (_, Some(phone)) => self.intro_phone(entry, phone, window, cx).into_any_element(),
+                    _ if let Extra::Name(name) = &entry.extra => self.intro_name(entry, name, scale, cx).into_any_element(),
                     _ => field(&entry.field, wrong).top(px(96.)).into_any_element(),
                 };
                 let below = if entry.code.is_some() { 114. + 50. } else { 96. + 61. };
                 // introLinkTop
                 let line = || div().absolute().left(px(44.)).top(px(below + 24.));
                 let again = coded.then(|| match (entry.robot.words(Instant::now()), entry.robot) {
+                    // CodeWidget::updateDescText: only Fragment has this code.
+                    _ if fragment => Some(line().child(
+                        way("entry-fragment", t("lng_intro_fragment_button"))
+                            .on_click(cx.listener(|this, _, _, cx| this.entry_fragment(cx))),
+                    )),
+                    // The owner of the e-mail is asked while the time passes.
+                    _ if let Extra::Email { wait, runs } = entry.extra => Some(match runs {
+                        true => {
+                            let words = say("own_the_email_is_reset_in", &[("duration", &left_words(wait.into()))]);
+                            line().w(px(300.)).line_height(px(20.)).text_color(c("introDescriptionFg")).child(words)
+                        }
+                        false => line().child(way("entry-email", t("own_i_cannot_open_this_email")).on_click(
+                            cx.listener(move |this, _, window, cx| this.safety_ask(What::NoEmail(wait), window, cx)),
+                        )),
+                    }),
                     (Some(words), _) => Some(line().text_color(c("introDescriptionFg")).child(words)),
                     (_, Robot::Silent(false)) => None,
                     _ => Some(line().child(
@@ -513,7 +572,7 @@ impl Rustgram {
                 let again = again.flatten();
                 // introErrorBelowLinkTop and introErrorTop; the error of the phone is centred
                 let problem = entry.error.as_deref().map(|text| match entry.want {
-                    Want::Phone => trouble(text, 235., true, live),
+                    Want::Phone | Want::Name => trouble(text, 235., true, live),
                     _ if coded => trouble(text, 220., false, live),
                     _ => trouble(text, 235., false, live),
                 });
@@ -523,7 +582,8 @@ impl Rustgram {
                         way("by-qr", t("lng_phone_to_qr")).on_click(cx.listener(|this, _, _, cx| this.enter_by_qr(cx))),
                     )
                 });
-                step.children(heading(entry.want.title(), (entry.words)()))
+                let title = if fragment { t("lng_intro_fragment_title") } else { entry.want.title() };
+                step.children(heading(title, (entry.words)()))
                     .child(input)
                     .children(again)
                     .children(problem)
@@ -533,11 +593,21 @@ impl Rustgram {
                 let email = email.clone();
                 let forgot = way("forgot", t("lng_signin_recover")).on_click(cx.listener(move |this, _, window, cx| {
                     match email.clone() {
-                        Some(email) => this.forgot_password(true, email, window, cx),
+                        Some(email) => {
+                            this.safety.tried = true;
+                            this.forgot_password(true, email, window, cx)
+                        }
                         // MakeInformBox of PasswordCheckWidget::toRecover
-                        None => this.ask(Dialog::Notice(t("lng_signin_no_email_forgot").into()), window, cx),
+                        None => this.safety_lost("lng_signin_no_email_forgot", window, cx),
                     }
                 }));
+                // The page for the code of the e-mail is a box here, so what
+                // helps without that e-mail stands under the link to it.
+                let lost = (self.safety.tried && !self.safety.reset).then(|| {
+                    way("try-password", t("lng_signin_try_password")).on_click(cx.listener(|this, _, window, cx| {
+                        this.safety_lost("lng_signin_cant_email_forgot", window, cx)
+                    }))
+                });
                 // introPasswordTop, introPasswordHintTop, the link under the field of a code
                 let hint = (!hint.is_empty()).then(|| {
                     let words = tf("lng_signin_hint", &[("password_hint", hint)]);
@@ -547,6 +617,7 @@ impl Rustgram {
                     .child(field(input, wrong.is_some()).top(px(74.)))
                     .children(hint)
                     .child(div().absolute().left(px(44.)).top(px(96. + 61. + 24.)).child(forgot))
+                    .children(lost.map(|lost| div().absolute().left(px(44.)).top(px(200.)).child(lost)))
                     .children(wrong.as_deref().map(|text| trouble(text, 220., false, live)))
             }
             Login::NeedConfig(_) | Login::Connecting | Login::Failed(_) => step,
@@ -662,6 +733,7 @@ impl Rustgram {
             Login::Qr(_) => None,
             Login::Entry(entry) if entry.busy => Some(t("own_intro_wait")),
             Login::Password { .. } => Some(t("lng_intro_submit")),
+            Login::Entry(entry) if entry.want == Want::Name => Some(t("lng_intro_finish")),
             _ => Some(t("lng_intro_next")),
         };
         // introNextButton at introNextTop. A step without it lets it sink by
@@ -703,6 +775,23 @@ impl Rustgram {
                     .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
             )
         });
+        // introResetBottom and introTermsBottom: they stand by the end of the window.
+        let foot = match &page {
+            Login::Password { .. } if self.safety.reset => Some(self.reset_button(cx)),
+            Login::Entry(Entry { extra: Extra::Name(Name { terms: Some(_), .. }), .. }) => {
+                let link = t("lng_terms_signup_link");
+                let words = tf("lng_terms_signup", &[("link", link)]);
+                let from = words.find(link).unwrap_or(0);
+                let look = gpui::HighlightStyle { color: Some(c("windowActiveTextFg")), ..Default::default() };
+                let styled = gpui::StyledText::new(words).with_highlights([(from..from + link.len(), look)]);
+                let words = div().id("terms-link").cursor_pointer().text_center().line_height(px(20.)).child(styled);
+                let words = key_stop(words.text_color(c("introDescriptionFg")), "windowBgOver");
+                let words = words.on_click(cx.listener(|this, _, window, cx| this.entry_terms(window, cx)));
+                Some(words.into_any_element())
+            }
+            _ => None,
+        };
+        let foot = foot.map(|foot| div().absolute().left_0().w_full().bottom(px(20.)).flex().justify_center().child(foot));
         div()
             .flex_1()
             .min_h_0()
@@ -713,6 +802,7 @@ impl Rustgram {
             .children((cover_shown > 0.).then(|| cover(width, cover_shown, !covered(&page), scale)))
             .children(steps)
             .child(next)
+            .children(foot)
             .children(back.map(|back| key_stop(back, "windowBgOver")))
             .children(settings)
     }
@@ -725,6 +815,13 @@ impl Rustgram {
         {
             window.focus(&field.focus_handle(cx), cx);
         }
+        // Enter among the names of a new account goes from one to the other.
+        if let Some(Login::Entry(Entry { extra: Extra::Name(name), field, .. })) = &mut self.login
+            && let Some(last) = name.to_last.take()
+        {
+            window.focus(&if last { &name.last } else { &*field }.focus_handle(cx), cx);
+        }
+        self.safety_pending(window, cx);
         // A new step has a new field, and nothing else could be typed in.
         if self.root_focus.is_focused(window) {
             match &self.login {
