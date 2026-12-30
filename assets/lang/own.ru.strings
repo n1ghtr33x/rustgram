@@ -1318,3 +1318,5 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_scale_sample_name" = "Борис Харитонов";
 "own_scale_sample_reply" = "Доброе утро!";
 "own_scale_sample_text" = "Не знаете, который час?";
+"own_theme_file" = "Тема из файла";
+"own_theme_not_kept" = "Не удалось сохранить тему: {error}";

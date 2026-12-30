@@ -83,7 +83,7 @@ impl Rustgram {
         let themes = self.layout.themes;
         let now = themes.theme();
         let tile = |theme: Theme| -> Stateful<Div> {
-            let on = theme == now;
+            let on = theme == now && !themes.own();
             let name = match theme {
                 Theme::Classic => t("lng_settings_theme_classic"),
                 Theme::Day => t("lng_settings_theme_day"),
@@ -141,11 +141,11 @@ impl Rustgram {
     /// ColorsPalette: the accents of the theme that is on under the tiles, its
     /// own first, and a button for any other colour. A colour of the user's
     /// own, or that of Windows, stands in the place of the last one. Claude
-    /// has no other accents, as a theme of the cloud has none.
+    /// has no other accents, and neither has a theme from a file.
     pub fn theme_accents(&self, cx: &mut Context<Self>) -> Option<Div> {
         let themes = self.layout.themes;
         let theme = themes.theme();
-        let mut list = theme.accents()?;
+        let mut list = theme.accents().filter(|_| !themes.own())?;
         let now = themes.accent(theme).unwrap_or(list[0]);
         let chosen = list.iter().position(|accent| *accent == now).unwrap_or(list.len() - 1);
         list[chosen] = now;
@@ -174,7 +174,7 @@ impl Rustgram {
     /// that tells no colour: IsSystemAccentColorSupported.
     pub fn theme_system_accent_row(&self, scale: f32, cx: &mut Context<Self>) -> Option<Div> {
         let themes = self.layout.themes;
-        themes.theme().accents().and(crate::kit::theme::system_accent())?;
+        themes.theme().accents().filter(|_| !themes.own()).and(crate::kit::theme::system_accent())?;
         let label = t("lng_settings_theme_system_accent_color").to_string();
         // Its text is 15 from the square, and nothing stands above it here.
         let check = crate::kit::boxes::checkbox("system-accent", label, themes.system_accent, scale);

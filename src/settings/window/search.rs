@@ -158,6 +158,7 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("code-off", "turn off disable passcode"),
     ("auto-night", "тёмная ночь auto night dark mode"),
     ("font-family", "font шрифт"),
+    ("theme-file", "тема палитра файл theme palette tdesktop-theme custom"),
     ("wallpaper-tile", "обои фон wallpaper background tile"),
     ("send-enter", "без звука колокольчик enter send silent sound bell"),
     ("send-ctrl", "ctrl enter send"),

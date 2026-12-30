@@ -460,6 +460,7 @@ impl Rustgram {
         let (tiles, accents, auto_night) = (self.theme_tiles(cx), self.theme_accents(cx), self.theme_auto_row(scale, cx));
         let (system_accent, font) = (self.theme_system_accent_row(scale, cx), self.font_row(scale, cx));
         let quick_action = self.quick_action_rows(scale, cx);
+        let theme_file = self.theme_file_row(scale, cx);
         let layout = &self.layout;
         let size = layout.text_size();
         let step = |id: &'static str, label: &'static str, to: u32| {
@@ -566,6 +567,7 @@ impl Rustgram {
             gap().into_any_element(),
             head(t("lng_settings_theme_settings")).into_any_element(),
             auto_night.into_any_element(),
+            theme_file.into_any_element(),
             font.into_any_element(),
             gap().into_any_element(),
             head(t("lng_settings_section_background")).into_any_element(),

@@ -268,6 +268,8 @@ impl Layout {
         // The words have to be known before the first of them.
         crate::kit::lang_pack::start(&layout.language, &layout.folder());
         crate::kit::scale::start(layout.scale);
+        let folder = layout.folder();
+        crate::kit::theme::own::start(&folder, &mut layout.themes);
         layout.themes.follow_system();
         layout.share_microphone();
         layout.apply();
@@ -277,6 +279,10 @@ impl Layout {
     /// ChatBackground::tile: whether a picture behind the messages is repeated
     pub fn backdrop_tiled(&self) -> bool {
         if self.themes.dark { !self.no_tile_night } else { self.tile_day }
+    }
+
+    pub fn tile_backdrop(&mut self, night: bool, tiled: bool) {
+        if night { self.no_tile_night = !tiled } else { self.tile_day = tiled }
     }
 
     /// How loud a kind of chats notifies, in percent
@@ -303,8 +309,11 @@ impl Layout {
     }
 
     /// The settings that are only written down when they are on
-    fn flags(&mut self) -> [(&'static str, &mut bool); 40] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 42] {
+        let [day, night] = &mut self.themes.files;
         [
+            ("theme_file_day", day),
+            ("theme_file_night", night),
             ("spelling_off", &mut self.no_spelling),
             ("translate_button_off", &mut self.no_translate),
             ("wallpaper_tile", &mut self.tile_day),
