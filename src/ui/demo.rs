@@ -330,7 +330,10 @@ impl Rustgram {
             file
         };
         if as_files || photo.plain {
-            let kind = CardKind::Document { name: photo.name() };
+            let kind = match photo.spoken.clone() {
+                Some((seconds, shape)) => CardKind::Voice { seconds, shape, heard: true },
+                None => CardKind::Document { name: photo.name() },
+            };
             let card = Card { file: store(photo.original.clone()), size: photo.size, kind };
             return (None, Some(card));
         }

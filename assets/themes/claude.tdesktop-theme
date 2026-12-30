@@ -285,3 +285,5 @@ introCoverIconsFg: #d97757;
 introCoverPlaneTrace: #d9775769;
 introCoverPlaneInner: #e8ddd2;
 introCoverPlaneOuter: #cdbfb0;
+// The round handles of a thing in the photo editor
+photoEditorItemBaseHandleFg: #d97757;

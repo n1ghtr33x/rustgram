@@ -4,6 +4,7 @@ mod app;
 mod bots;
 mod calls;
 mod chats;
+mod editor;
 mod groups;
 mod kit;
 mod media;
