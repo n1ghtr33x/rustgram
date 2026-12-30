@@ -445,43 +445,65 @@ impl Rustgram {
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, Vec<ReactionKind>, &mut Context<Self>) + 'static,
     ) {
-        // LookupPossibleReactions: the favourite one comes first.
-        let quick = self.quick_reaction();
-        let show = move |this: &mut Self, mut kinds: Vec<ReactionKind>, cx: &mut Context<Self>| {
-            kinds.sort_by_key(|kind| *kind != quick);
-            this.want_reaction_icons(&kinds[..kinds.len().min(FEWEST + 1)], cx);
-            then(this, kinds, cx);
-        };
         let Some(client) = self.client() else {
             let secret = self.chat(chat).is_some_and(|chat| chat.secret.is_some());
             let told = self.message(chat, message).is_none_or(|message| message.service.is_some());
             let all = MADE_UP.split(' ').filter(|_| !secret && !told);
-            return show(self, all.map(|emoji| ReactionKind::Emoji(emoji.into())).collect(), cx);
+            let kinds = self.reactions_ready(all.map(|emoji| ReactionKind::Emoji(emoji.into())).collect(), cx);
+            return then(self, kinds, cx);
         };
         cx.spawn(async move |this, cx| {
-            let found = functions::get_message_available_reactions(chat, message, 8, client).await;
-            let Ok(AvailableReactions::AvailableReactions(found)) = found else { return };
-            let mut kinds: Vec<ReactionKind> = Vec::new();
-            for one in found.top_reactions.into_iter().chain(found.recent_reactions).chain(found.popular_reactions) {
-                let kind = match one.r#type {
-                    _ if one.needs_premium => continue,
-                    ReactionType::Emoji(emoji) => ReactionKind::Emoji(emoji.emoji),
-                    ReactionType::CustomEmoji(custom) => ReactionKind::Custom(custom.custom_emoji_id),
-                    ReactionType::Paid => continue,
-                };
-                if !kinds.contains(&kind) {
-                    kinds.push(kind);
-                }
-            }
+            let kinds = allowed(chat, message, client).await;
             let _ = this.update(cx, |this, cx| {
-                let own = kinds.iter().filter(|kind| matches!(kind, ReactionKind::Custom(_)));
-                let own = own.map(|kind| Reaction { kind: kind.clone(), count: 0, chosen: false });
-                this.want_custom(&own.collect::<Vec<_>>(), cx);
-                show(this, kinds, cx);
+                let kinds = this.reactions_ready(kinds, cx);
+                then(this, kinds, cx);
             });
         })
         .detach();
     }
+
+    /// Gets the pictures of what a message may be given.
+    /// LookupPossibleReactions: the favourite one comes first.
+    fn reactions_ready(&mut self, mut kinds: Vec<ReactionKind>, cx: &mut Context<Self>) -> Vec<ReactionKind> {
+        let own = kinds.iter().filter(|kind| matches!(kind, ReactionKind::Custom(_)));
+        let own = own.map(|kind| Reaction { kind: kind.clone(), count: 0, chosen: false });
+        self.want_custom(&own.collect::<Vec<_>>(), cx);
+        let quick = self.quick_reaction();
+        kinds.sort_by_key(|kind| *kind != quick);
+        self.want_reaction_icons(&kinds[..kinds.len().min(FEWEST + 1)], cx);
+        kinds
+    }
+
+    /// What the message may be given whose menu opens now. Returns it as emoji.
+    pub fn reactions_known(&mut self, message: i64, kinds: Vec<ReactionKind>, cx: &mut Context<Self>) -> Vec<String> {
+        let kinds = self.reactions_ready(kinds, cx);
+        let name = |kind: &ReactionKind| match kind {
+            ReactionKind::Emoji(emoji) => emoji.clone(),
+            _ => "❔".into(),
+        };
+        let names = kinds.iter().map(name).collect();
+        lay_strip(message, kinds);
+        names
+    }
+}
+
+/// Which reactions Telegram lets a message have, none when it does not tell.
+pub async fn allowed(chat: i64, message: i64, client: i32) -> Vec<ReactionKind> {
+    let found = functions::get_message_available_reactions(chat, message, 8, client).await;
+    let Ok(AvailableReactions::AvailableReactions(found)) = found else { return Vec::new() };
+    let mut kinds: Vec<ReactionKind> = Vec::new();
+    for one in found.top_reactions.into_iter().chain(found.recent_reactions).chain(found.popular_reactions) {
+        let kind = match one.r#type {
+            _ if one.needs_premium => continue,
+            ReactionType::Emoji(emoji) => ReactionKind::Emoji(emoji.emoji),
+            ReactionType::CustomEmoji(custom) => ReactionKind::Custom(custom.custom_emoji_id),
+            ReactionType::Paid => continue,
+        };
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+    }
+    kinds
 }
 
 /// The reactions of the demonstration, in the order of Telegram
@@ -538,6 +560,13 @@ thread_local! {
     static STRIP: RefCell<Strip> = RefCell::default();
 }
 
+/// Puts the strip of another message in place of the last one.
+fn lay_strip(message: i64, kinds: Vec<ReactionKind>) {
+    STRIP.with_borrow_mut(|strip| {
+        *strip = Strip { message, kinds, scale: strip.scale, window: strip.window, ..Strip::default() }
+    });
+}
+
 /// Takes note of the size of the window and of its pixels.
 pub fn note_window(window: &Window) {
     let scale = window.scale_factor();
@@ -589,20 +618,13 @@ fn strip_place(menu: Bounds<Pixels>, count: usize, window: Size<Pixels>) -> (usi
 impl Rustgram {
     /// The menu of a message opens: which reactions are over it.
     pub fn reactions_for_menu(&mut self, menu: &Menu, cx: &mut Context<Self>) {
-        let kinds = menu.offered.iter().map(|emoji| ReactionKind::Emoji(emoji.clone())).collect();
         let message = menu.message.id;
-        STRIP.with_borrow_mut(|strip| {
-            *strip = Strip { message, kinds, scale: strip.scale, window: strip.window, ..Strip::default() }
-        });
-        let Some(chat) = self.selected.filter(|_| !menu.offered.is_empty()) else { return };
-        self.want_reactions(chat, message, cx, move |_, kinds, cx| {
-            STRIP.with_borrow_mut(|strip| {
-                if strip.message == message && !kinds.is_empty() {
-                    strip.kinds = kinds;
-                }
-            });
-            cx.notify();
-        });
+        if menu.offered.is_empty() {
+            return lay_strip(message, Vec::new());
+        }
+        // Telegram has been asked before the menu: `reactions_known`.
+        let Some(chat) = self.selected.filter(|_| self.client().is_none()) else { return };
+        self.want_reactions(chat, message, cx, move |_, kinds, _| lay_strip(message, kinds));
     }
 
     /// The strip itself, `t` of the way to its full width.

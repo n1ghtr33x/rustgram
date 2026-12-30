@@ -6,12 +6,13 @@ use crate::{
     kit::{anim, boxes::Dialog, emoji, icons::icon, lang::{t, tn}, theme::c},
     messages::{about::{Crowd, who}, reactions::Face, seen::Seen},
     telegram::{
-        model::{self, ReactionKind},
+        model::{self, ChatKind, ReactionKind},
         requests::{reaction_kind, reaction_type},
     },
     ui::{Menu, Rustgram, avatar},
 };
 use gpui::{AnyElement, Context, Div, FontWeight, ScrollHandle, Stateful, Window, canvas, div, prelude::*, px};
+use std::sync::atomic::{AtomicU64, Ordering};
 use tdlib_rs::{enums::AddedReactions, functions};
 
 /// kPerPageFirst and kPerPage
@@ -42,7 +43,9 @@ pub struct Reacted {
     readers: Vec<(i64, i64)>,
     /// Where the next people begin; empty when there are no more
     next: String,
-    busy: bool,
+    /// The number of the question that is not answered yet, or zero. The
+    /// answer to any other is about another tab or another message.
+    asked: u64,
     scroll: ScrollHandle,
 }
 
@@ -129,7 +132,10 @@ impl Rustgram {
     /// The menu of a message opens: who has reacted to it.
     pub fn want_reacted(&mut self, menu: &Menu, cx: &mut Context<Self>) {
         self.effects.reacted = None;
-        let Some(chat) = self.selected.filter(|_| !menu.message.reactions.is_empty()) else { return };
+        // Only the menu in a group has a row for them.
+        let group = |id: &i64| self.chat(*id).is_some_and(|chat| chat.kind == ChatKind::Group);
+        let some = !menu.message.reactions.is_empty();
+        let Some(chat) = self.selected.filter(group).filter(|_| some) else { return };
         self.effects.reacted = Some(Reacted {
             chat,
             message: menu.message.id,
@@ -138,7 +144,7 @@ impl Rustgram {
             people: None,
             readers: Vec::new(),
             next: String::new(),
-            busy: false,
+            asked: 0,
             scroll: ScrollHandle::new(),
         });
         self.load_reacted(FIRST, cx);
@@ -148,7 +154,7 @@ impl Rustgram {
     fn load_reacted(&mut self, count: i32, cx: &mut Context<Self>) {
         let client = self.client();
         let Some(reacted) = &mut self.effects.reacted else { return };
-        if reacted.busy {
+        if reacted.asked != 0 {
             return;
         }
         let (chat, message, tab, from) = (reacted.chat, reacted.message, reacted.tab.clone(), reacted.next.clone());
@@ -171,14 +177,16 @@ impl Rustgram {
             reacted.people = Some(people.collect());
             return cx.notify();
         };
-        reacted.busy = true;
+        static ASKED: AtomicU64 = AtomicU64::new(1);
+        let number = ASKED.fetch_add(1, Ordering::Relaxed);
+        reacted.asked = number;
         cx.spawn(async move |this, cx| {
             let kind = kind.map(reaction_type);
             let asked = functions::get_message_added_reactions(chat, message, kind, from, count, client).await;
             let _ = this.update(cx, |this, cx| {
-                let same = |one: &&mut Reacted| (one.chat, one.message, &one.tab) == (chat, message, &tab);
+                let same = |one: &&mut Reacted| one.asked == number;
                 let Some(reacted) = this.effects.reacted.as_mut().filter(same) else { return };
-                reacted.busy = false;
+                reacted.asked = 0;
                 let people = reacted.people.get_or_insert_default();
                 match asked {
                     Ok(AddedReactions::AddedReactions(found)) => {
@@ -268,7 +276,7 @@ impl Rustgram {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let Some(reacted) = &mut this.effects.reacted else { return };
                     if reacted.tab != tab {
-                        (reacted.tab, reacted.people, reacted.busy) = (tab.clone(), None, false);
+                        (reacted.tab, reacted.people, reacted.asked) = (tab.clone(), None, 0);
                         (reacted.next, reacted.scroll) = (String::new(), ScrollHandle::new());
                         this.load_reacted(FIRST, cx);
                         cx.notify();

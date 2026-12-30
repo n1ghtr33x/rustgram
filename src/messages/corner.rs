@@ -65,6 +65,8 @@ struct Over {
 
 struct Button {
     message: i64,
+    /// What the message may be given
+    kinds: Rc<Vec<ReactionKind>>,
     out: bool,
     below: f32,
     stage: Stage,
@@ -87,9 +89,11 @@ struct Button {
 
 #[derive(Default)]
 pub struct Corner {
-    /// What a message of this chat may be given, once that is known
+    /// The message under the mouse that Telegram was asked about, and what it
+    /// may be given once that is known. A message that has as many different
+    /// reactions as it may takes only those: UniqueReactionsLimitValue.
+    asked: Option<i64>,
     kinds: Option<Rc<Vec<ReactionKind>>>,
-    asked: bool,
     button: Option<Button>,
     /// Those that are on their way out
     gone: Vec<Button>,
@@ -98,8 +102,8 @@ pub struct Corner {
     show: Option<Instant>,
     expand: Option<Instant>,
     hide: Option<Instant>,
-    /// Whether somebody waits for one of these times
-    waits: bool,
+    /// The time that somebody waits for
+    waits: Option<Instant>,
     /// A right click on a reaction: where, and on which
     menu: Option<(Point<Pixels>, ReactionKind)>,
 }
@@ -118,9 +122,10 @@ fn closed(body: Bounds<Pixels>, out: bool) -> Bounds<Pixels> {
 }
 
 impl Button {
-    fn new(over: &Over, now: Instant) -> Self {
+    fn new(over: &Over, kinds: Rc<Vec<ReactionKind>>, now: Instant) -> Self {
         let mut button = Self {
             message: over.message,
+            kinds,
             out: over.out,
             below: over.below,
             stage: Stage::Hidden,
@@ -163,7 +168,8 @@ impl Button {
 
     /// How large and how solid it is now, and whether that or its height is
     /// still on the way.
-    fn look(&mut self, count: usize, now: Instant) -> (f32, bool) {
+    fn look(&mut self, now: Instant) -> (f32, bool) {
+        let count = self.kinds.len();
         let (open, there) = (self.stage == Stage::Inside, self.stage != Stage::Hidden);
         let (alpha, mut moving) =
             self.alpha.step_as(there.into(), there.into(), true, now, self.ms, anim::sine_in_out);
@@ -235,6 +241,8 @@ impl Corner {
     fn leave(&mut self) -> bool {
         (self.rest, self.show, self.expand, self.hide) = (None, None, None, None);
         let Some(mut button) = self.button.take() else { return false };
+        // The next time it may be given something else.
+        self.asked = None;
         button.go(Stage::Hidden);
         self.gone.push(button);
         true
@@ -251,8 +259,8 @@ impl Corner {
             button.go(Stage::Inside);
             return true;
         }
-        if show && self.kinds.is_some() && let Some((at, over)) = self.rest.take() {
-            self.button = Some(Button::new(&over, now));
+        if show && let Some(kinds) = self.kinds.clone() && let Some((at, over)) = self.rest.take() {
+            self.button = Some(Button::new(&over, kinds, now));
             self.mouse(at, Some(over), now);
             return true;
         }
@@ -261,6 +269,35 @@ impl Corner {
 
     fn next(&self) -> Option<Instant> {
         [self.show, self.expand, self.hide].into_iter().flatten().min()
+    }
+
+    /// The message to ask about: the mouse has come to another one.
+    fn ask(&mut self) -> Option<i64> {
+        let message = self.rest?.1.message;
+        if self.asked.replace(message) == Some(message) {
+            return None;
+        }
+        self.kinds = None;
+        Some(message)
+    }
+
+    /// Telegram has told what a message may be given.
+    fn answer(&mut self, message: i64, kinds: Vec<ReactionKind>, now: Instant) {
+        if self.asked != Some(message) || kinds.is_empty() {
+            return;
+        }
+        self.kinds = Some(Rc::new(kinds));
+        // The mouse has rested there long enough already.
+        if self.rest.is_some() {
+            self.show.get_or_insert(now);
+        }
+    }
+
+    /// The time to wait for, unless somebody waits for it or for an earlier one.
+    fn wait(&mut self) -> Option<Instant> {
+        let next = self.next().filter(|next| self.waits.is_none_or(|at| *next < at))?;
+        self.waits = Some(next);
+        Some(next)
     }
 }
 
@@ -281,7 +318,7 @@ impl Rustgram {
     }
 
     /// The mouse has moved over the open chat, or is elsewhere now.
-    fn corner_mouse(&mut self, at: Option<Point<Pixels>>, on_button: bool, cx: &mut Context<Self>) {
+    pub fn corner_mouse(&mut self, at: Option<Point<Pixels>>, on_button: bool, cx: &mut Context<Self>) {
         let free = self.chosen.ids.is_empty() && self.menu.is_none() && self.viewer.is_none();
         let at = at.filter(|_| free);
         let mut corner = std::mem::take(&mut *self.bar.shown.corner.borrow_mut());
@@ -298,13 +335,13 @@ impl Rustgram {
                 cx.notify();
             }
         }
-        let ask = corner.rest.filter(|_| !corner.asked).map(|(_, over)| over.message);
-        corner.asked |= ask.is_some();
+        let ask = corner.ask();
         *self.bar.shown.corner.borrow_mut() = corner;
         if let (Some(message), Some(chat)) = (ask, self.selected) {
-            self.want_reactions(chat, message, cx, move |this, kinds, _| {
+            self.want_reactions(chat, message, cx, move |this, kinds, cx| {
                 if this.selected == Some(chat) {
-                    this.bar.shown.corner.borrow_mut().kinds = (!kinds.is_empty()).then(|| Rc::new(kinds));
+                    this.bar.shown.corner.borrow_mut().answer(message, kinds, Instant::now());
+                    this.corner_wait(cx);
                 }
             });
         }
@@ -313,14 +350,12 @@ impl Rustgram {
 
     /// Waits for the next of the times of the button.
     fn corner_wait(&mut self, cx: &mut Context<Self>) {
-        let mut corner = self.bar.shown.corner.borrow_mut();
-        let Some(next) = corner.next().filter(|_| !corner.waits) else { return };
-        corner.waits = true;
+        let Some(next) = self.bar.shown.corner.borrow_mut().wait() else { return };
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(next.saturating_duration_since(Instant::now())).await;
             let _ = this.update(cx, |this, cx| {
                 let mut corner = this.bar.shown.corner.borrow_mut();
-                corner.waits = false;
+                corner.waits.take_if(|at| *at == next);
                 let changed = corner.tick(Instant::now());
                 drop(corner);
                 if changed {
@@ -338,9 +373,8 @@ impl Rustgram {
         let (now, scale) = (Instant::now(), window.scale_factor());
         let bodies = self.bar.shown.bodies.borrow();
         let corner = &mut *self.bar.shown.corner.borrow_mut();
-        let Some(kinds) = corner.kinds.clone() else { return Vec::new() };
         let mut found = Vec::new();
-        corner.gone.retain_mut(|button| button.look(kinds.len(), now).0 > 0.);
+        corner.gone.retain_mut(|button| button.look(now).0 > 0.);
         if corner.button.as_ref().is_some_and(|button| !bodies.contains_key(&button.message)) {
             corner.button = None;
         }
@@ -348,8 +382,9 @@ impl Rustgram {
             let Some(body) = bodies.get(&button.message) else { continue };
             let mut body = *body;
             body.size.height -= px(button.below);
+            let kinds = button.kinds.clone();
             let (more, whole) = added(kinds.len());
-            let (alpha, moving) = button.look(kinds.len(), now);
+            let (alpha, moving) = button.look(now);
             if moving {
                 window.request_animation_frame();
             }
@@ -544,7 +579,7 @@ mod tests {
         let after = |ms: u64| start + Duration::from_millis(ms);
         let body = Bounds::new(point(px(100.), px(100.)), size(px(200.), px(60.)));
         let over = |inside| Some(Over { message: 5, out: false, body, below: 0., inside });
-        let mut corner = Corner { kinds: Some(Rc::new(vec![ReactionKind::Paid; 7])), ..Corner::default() };
+        let mut corner = Corner { kinds: Some(Rc::new(vec![ReactionKind::Paid; 7])), asked: Some(5), ..Corner::default() };
         let stage = |corner: &Corner| corner.button.as_ref().map(|button| button.stage);
         // It comes when the mouse has rested in a bubble, not beside it.
         corner.mouse(point(px(50.), px(110.)), over(false), after(0));
@@ -564,6 +599,27 @@ mod tests {
         assert_eq!(stage(&corner), Some(Stage::Shown));
         assert!(corner.tick(after(700)));
         assert!(corner.button.is_none() && corner.gone.len() == 1);
+        // The answer about another message is not for this one, and one that
+        // has come late shows the button at once if the mouse still rests.
+        let mut corner = Corner::default();
+        let paid = || vec![ReactionKind::Paid];
+        corner.mouse(point(px(150.), px(110.)), over(true), after(0));
+        assert_eq!((corner.ask(), corner.ask()), (Some(5), None));
+        assert!(!corner.tick(after(300)) && corner.next().is_none());
+        corner.answer(6, paid(), after(400));
+        corner.answer(5, Vec::new(), after(400));
+        assert_eq!(corner.next(), None);
+        corner.answer(5, paid(), after(500));
+        assert!(corner.tick(after(500)) && stage(&corner) == Some(Stage::Shown));
+        // An earlier time does not wait for the one before it.
+        corner.hide = Some(after(900));
+        assert_eq!((corner.wait(), corner.wait()), (Some(after(900)), None));
+        corner.expand = Some(after(600));
+        assert_eq!(corner.wait(), Some(after(600)));
+        // Gone and come again, it asks once more.
+        corner.leave();
+        corner.mouse(point(px(150.), px(110.)), over(true), after(1000));
+        assert_eq!(corner.ask(), Some(5));
         // Seven of them: six more of 28 and the ends, of which 100 are seen.
         assert_eq!((added(1), added(3), added(7)), ((0., 0.), (60., 60.), (100., 172.)));
     }

@@ -76,6 +76,7 @@ impl Rustgram {
             self.reactions_for_menu(&menu, cx);
             self.want_reacted(&menu, cx);
             self.menu = Some(menu);
+            self.corner_mouse(None, false, cx);
             cx.notify();
         }
     }
