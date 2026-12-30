@@ -2,7 +2,7 @@
 
 pub mod album;
 pub mod attach;
-mod blobs;
+pub mod blobs;
 pub mod downloads;
 pub mod motion;
 pub mod playback;

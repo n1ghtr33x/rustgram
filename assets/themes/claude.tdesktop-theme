@@ -216,6 +216,12 @@ groupCallLive1: #6fae73;
 groupCallLive2: #a9ad5c;
 groupCallMuted1: #d97757;
 groupCallMuted2: #e6a45f;
+groupCallForceMuted1: #c08a5e;
+groupCallForceMuted2: #b0687a;
+groupCallForceMuted3: #d5645a;
+// The voices of a group call
+groupCallMemberActiveStatus: #6fae73;
+groupCallMemberInactiveStatus: #d97757;
 // The field under a story
 groupCallMembersBg: historyComposeAreaBg;
 groupCallMembersFg: historyComposeAreaFg;
