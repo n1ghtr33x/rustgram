@@ -145,20 +145,20 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Разделы с числами: фото, видео, файлы, музыка, ссылки, голосовые, GIF | info/media/info_media_buttons.cpp:46, :104 | people/profile.rs:41, :57, telegram/td/people.rs:261 | есть | – | – | повседневное |
+| Разделы с числами: фото, видео, файлы, музыка, ссылки, голосовые, GIF | info/media/info_media_buttons.cpp:46, :104 | people/profile.rs:89, people/loading.rs:281 | есть | – | – | повседневное |
 | Раздел «Опросы» | info/media/info_media_buttons.cpp:112 | – | нет | раздел и фильтр | S | редкое |
-| Сетка фото и видео, клик открывает просмотр с листанием | overview/overview_layout.cpp:404 | people/profile.rs:856, :897, :940 | есть | – | – | повседневное |
-| Подгрузка при прокрутке | info/media/info_media_list_widget.cpp:180 | people/profile.rs:882, telegram/td/people.rs:287 | частично | по кнопке «Показать ещё», а не сама | S | вид |
-| Заголовки месяцев | info/media/info_media_list_section.cpp:27 | – | нет | группировка по месяцам | S | вид |
+| Сетка фото и видео, клик открывает просмотр с листанием | overview/overview_layout.cpp:404 | people/media.rs:486, :601 | есть | – | – | повседневное |
+| Подгрузка при прокрутке | info/media/info_media_list_widget.cpp:180 | people/media.rs:190, :561 | есть | – | – | вид |
+| Заголовки месяцев | info/media/info_media_list_section.cpp:27 | people/media.rs:79, :486 | есть | – | – | вид |
 | Масштаб сетки | info/media/info_media_grid_zoom.cpp:8 | – | нет | смена числа колонок | S | редкое |
-| Поиск внутри раздела | info/media/info_media_widget.cpp:104 | – | нет | поле поиска для файлов, ссылок, музыки | M | повседневное |
-| Выделение нескольких, переслать и удалить | info/media/info_media_list_widget.cpp:598, :1660, :1669 | – | нет | режим выделения и панель действий | M | повседневное |
-| Меню элемента: в чат, переслать, показать в папке, отменить загрузку | info/media/info_media_list_widget.cpp:1464, :1555, :1583, :1609 | – | нет | правая кнопка в общих медиа | M | повседневное |
-| Строки файлов, музыки, голосовых: загрузка и воспроизведение | overview/overview_layout.cpp:1047, :1439 | people/profile.rs:951, :1045 | есть | – | – | повседневное |
-| Ссылки: заголовок страницы и миниатюра | overview/overview_layout.cpp:2096 | people/profile.rs:973, :1045 | частично | только адрес, отправитель и дата; перейти к сообщению нельзя | S | вид |
+| Поиск внутри раздела | info/media/info_media_widget.cpp:104 | people/media.rs:114, :244 | есть | – | – | повседневное |
+| Выделение нескольких, переслать и удалить | info/media/info_media_list_widget.cpp:598, :1660, :1669 | people/media.rs:275, :319, :331, :428 | есть | – | – | повседневное |
+| Меню элемента: в чат, переслать, показать в папке, отменить загрузку | info/media/info_media_list_widget.cpp:1464, :1555, :1583, :1609 | people/media.rs:346 | есть | – | – | повседневное |
+| Строки файлов, музыки, голосовых: загрузка и воспроизведение | overview/overview_layout.cpp:1047, :1439 | people/media.rs:743 | есть | – | – | повседневное |
+| Ссылки: заголовок страницы и миниатюра | overview/overview_layout.cpp:2096 | people/media.rs:93, :660 | есть | – | – | вид |
 | Отдельно голосовые и отдельно кружки | info/media/info_media_voice_filter.cpp:23 | – | нет | фильтр | S | редкое |
-| GIF в сетке играют | overview/overview_layout.cpp:2658 | people/profile.rs:936 | частично | неподвижная картинка с меткой «GIF», клик ведёт к сообщению | S | вид |
-| Пустой раздел | info/media/info_media_empty_widget.cpp:36 | people/profile.rs:877 | есть | – | – | вид |
+| GIF в сетке играют | overview/overview_layout.cpp:2658 | people/media.rs:601 | есть | – | – | вид |
+| Пустой раздел | info/media/info_media_empty_widget.cpp:36 | people/media.rs:133 | есть | – | – | вид |
 
 ## Загрузки и автозагрузка
 

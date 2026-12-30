@@ -9,36 +9,36 @@
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
 | Шапка профиля: фото, имя, статус «в сети», значки после имени | info/profile/info_profile_top_bar.cpp:455, info/profile/info_profile_badge.cpp:89 | people/profile.rs:361, kit/badges.rs:24 | частично | нет значка верификации ботом (info/profile/info_profile_badge.cpp:91) и значка «личные сообщения» (info/profile/info_profile_badge.cpp:102), нажатия на значок, узора из эмодзи за фото, сжатия шапки при прокрутке, копирования имени (info/profile/info_profile_top_bar.cpp:530) | M | вид |
-| Кнопки шапки: сообщение, звук, звонок, ещё | info/profile/info_profile_top_bar.cpp:1156, 1174, 1222, 1346 | people/profile.rs:463 | частично | нет кнопок «Вступить» (1191), «Обсудить» (1362), «Видеочат/Трансляция» (1440), «Подарок» (1459), «Пожаловаться» (1480), «Покинуть» (1495), «Управление» (1112) | S | вид |
-| Просмотр фото профиля, листание всех фото | info/profile/info_profile_top_bar.cpp:1756 | people/profile.rs:424, telegram/td/people.rs:191 | частично | только первые 50 фото, нет видео-аватара и подписи «публичное фото/фото от вас» (boxes/peers/prepare_short_info_box.cpp:368) | S | повседневное |
+| Кнопки шапки: сообщение, звук, звонок, ещё | info/profile/info_profile_top_bar.cpp:1156, 1174, 1222, 1346 | people/actions.rs:82, :113, people/profile.rs:553 | частично | нет кнопки «Подарок» (1459): отправки подарков нет | S | вид |
+| Просмотр фото профиля, листание всех фото | info/profile/info_profile_top_bar.cpp:1756 | people/profile.rs:502, people/loading.rs:264 | частично | нет видео-аватара и подписи «публичное фото/фото от вас» (boxes/peers/prepare_short_info_box.cpp:368) | S | повседневное |
 | Телефон, копирование по клику | info/profile/info_profile_actions.cpp:1694 | people/profile.rs:239, people/profile.rs:542 | есть | – | – | повседневное |
-| Имя пользователя: копирование, QR-код | info/profile/info_profile_actions.cpp:1728, info/profile/info_profile_qr_link.cpp:221 | people/profile.rs:243, people/profile.rs:549 | частично | показано одно имя (список имён: info/profile/info_profile_actions.cpp:170), QR простой картинкой без тем и эмодзи (info/profile/info_profile_qr_emoji.cpp:620, info/profile/info_profile_share_theme.cpp:30) | S | вид |
-| Ссылка t.me группы или канала | info/profile/info_profile_actions.cpp:1843 | telegram/td/people.rs:140 | частично | у ссылки нет QR и «Поделиться» (info/profile/info_profile_actions.cpp:1648, 1761): кнопка QR рисуется только для строк с `@` (people/profile.rs:524) | S | повседневное |
-| «О себе» и описание чата | info/profile/info_profile_actions.cpp:1719 | telegram/td/people.rs:143, telegram/td/people.rs:165 | частично | ссылки, упоминания и хештеги в тексте не нажимаются, нет перевода описания (info/profile/info_profile_actions.cpp:1531) | S | повседневное |
-| День рождения в профиле | info/profile/info_profile_actions.cpp:981, info/profile/info_profile_values.cpp:778 | telegram/td/people.rs:168 | частично | нет возраста и «сегодня» (info/profile/info_profile_values.cpp:832), эффекта в день рождения (info/profile/info_profile_birthday_effect.cpp:1) | S | вид |
-| Личный канал в профиле | info/profile/info_profile_actions.cpp:1919 | people/profile.rs:142, telegram/td/people.rs:171 | частично | только название: нет превью последней записи и числа подписчиков (info/profile/info_profile_actions.cpp:1948) | S | повседневное |
+| Имя пользователя: копирование, QR-код | info/profile/info_profile_actions.cpp:1728, info/profile/info_profile_qr_link.cpp:221 | people/fields.rs:39, people/loading.rs:579 | частично | QR простой картинкой без тем и эмодзи (info/profile/info_profile_qr_emoji.cpp:620, info/profile/info_profile_share_theme.cpp:30) | S | вид |
+| Ссылка t.me группы или канала | info/profile/info_profile_actions.cpp:1843 | people/fields.rs:39, people/loading.rs:591 | есть | – | – | повседневное |
+| «О себе» и описание чата | info/profile/info_profile_actions.cpp:1719 | people/fields.rs:122 | частично | нет перевода описания (info/profile/info_profile_actions.cpp:1531) | S | повседневное |
+| День рождения в профиле | info/profile/info_profile_actions.cpp:981, info/profile/info_profile_values.cpp:778 | people/loading.rs:50 | частично | нет эффекта в день рождения (info/profile/info_profile_birthday_effect.cpp:1) | S | вид |
+| Личный канал в профиле | info/profile/info_profile_actions.cpp:1919 | people/fields.rs:170 | есть | – | – | повседневное |
 | Часы работы компании в профиле | info/profile/info_profile_actions.cpp:592 | groups/boosts.rs:47, groups/boosts.rs:89 | частично | нет разворачивания по дням, переключения «моё время / местное» (674), «откроется через…» (354) | S | платное |
 | Адрес компании в профиле | info/profile/info_profile_actions.cpp:1816 | groups/boosts.rs:91 | частично | только текст: нет карты и открытия точки | S | платное |
 | Заметка о контакте | info/profile/info_profile_actions.cpp:843 | telegram/td/people.rs:181, settings/account.rs:514 | есть | – | – | повседневное |
 | Кнопка «Добавить в контакты» | info/profile/info_profile_actions.cpp:2368 | people/profile.rs:598 | есть | – | – | повседневное |
 | Поделиться контактом | info/profile/info_profile_actions.cpp:2992 | people/profile.rs:639 | есть | – | – | повседневное |
-| Изменить контакт: имя, заметка, фото | info/profile/info_profile_actions.cpp:3002, boxes/peers/edit_contact_box.cpp:284 | kit/boxes.rs:301, messages/quick.rs:191 | частично | у уже добавленного контакта имя не сменить: в меню только «Удалить контакт» (people/profile.rs:772); заметка и фото в отдельных окнах | S | повседневное |
+| Изменить контакт: имя, заметка, фото | info/profile/info_profile_actions.cpp:3002, boxes/peers/edit_contact_box.cpp:284 | people/contacts.rs:126, :164 | есть | – (заметка и фото в отдельных окнах) | – | повседневное |
 | Предложить фото и день рождения контакту | boxes/peers/edit_contact_box.cpp:578, boxes/peers/edit_contact_box.cpp:623 | people/names.rs:114, settings/account.rs:409 | есть | – | – | редкое |
 | Удалить контакт | info/profile/info_profile_actions.cpp:3018 | people/profile.rs:774, telegram/td/people.rs:75 | есть | – | – | повседневное |
-| Заблокировать и разблокировать | info/profile/info_profile_actions.cpp:3159 | people/profile.rs:629, telegram/td/people.rs:20 | частично | для ботов нет «Остановить/Перезапустить» (3170, 3175), при блокировке нет галочек «пожаловаться» и «удалить переписку» (window/window_peer_menu.cpp:2727) | S | повседневное |
-| Пожаловаться из профиля | info/profile/info_profile_actions.cpp:3144 | — | нет | жалоба есть только из меню сообщения (messages/about.rs:182) | S | редкое |
-| Вступить в канал и покинуть его из профиля | info/profile/info_profile_actions.cpp:3213, 3226 | — | нет | есть только в меню чата (chats/chat_menu.rs:284) и внизу чата (ui/conversation.rs:76) | S | повседневное |
-| Меню «Ещё» в профиле | window/window_peer_menu.cpp:913, 1124, 1244, 1334, 1374 | people/profile.rs:740 | частично | в меню только копирование ID и ссылки, контакт, секретный чат, блокировка; нет очистки и удаления, экспорта, добавления участников, управления, статистики, голосов, подарка | M | повседневное |
-| Общие группы | info/profile/info_profile_shared_media_classic.cpp:50, info/common_groups/info_common_groups_inner_widget.cpp:93 | people/profile.rs:850, telegram/td/people.rs:184 | частично | первые 100, без дозагрузки | S | повседневное |
-| Общие медиа по видам | info/media/info_media_buttons.cpp:104 | people/profile.rs:58, people/profile.rs:841, telegram/td/people.rs:287 | частично | нет раздела опросов (info/media/info_media_buttons.cpp:112), поиска, выделения с пересылкой и удалением (info/profile/info_profile_top_bar.cpp:2556), масштаба сетки и календаря (info/media/info_media_widget.cpp:172), разбивки по месяцам; дозагрузка кнопкой «Показать ещё» | M | повседневное |
+| Заблокировать и разблокировать | info/profile/info_profile_actions.cpp:3159 | people/actions.rs:189, :227, :256 | есть | – | – | повседневное |
+| Пожаловаться из профиля | info/profile/info_profile_actions.cpp:3144 | people/actions.rs:113, :297 | есть | – | – | редкое |
+| Вступить в канал и покинуть его из профиля | info/profile/info_profile_actions.cpp:3213, 3226 | people/actions.rs:178, :297 | есть | – | – | повседневное |
+| Меню «Ещё» в профиле | window/window_peer_menu.cpp:913, 1124, 1244, 1334, 1374 | people/actions.rs:297 | частично | нет подарка, автоудаления (2032), «сделать личным каналом» (2046), запрета копирования (2053), черновиков и архива историй (2043), «Добавить в группу» у бота | S | повседневное |
+| Общие группы | info/profile/info_profile_shared_media_classic.cpp:50, info/common_groups/info_common_groups_inner_widget.cpp:93 | people/loading.rs:513, people/media.rs:486 | есть | – | – | повседневное |
+| Общие медиа по видам | info/media/info_media_buttons.cpp:104 | people/media.rs:152, :190, :486 | частично | нет раздела опросов (info/media/info_media_buttons.cpp:112), масштаба сетки и календаря (info/media/info_media_widget.cpp:172) | S | повседневное |
 | Похожие каналы и похожие боты | info/profile/info_profile_shared_media_classic.cpp:72, info/similar_peers/info_similar_peers_widget.cpp:98 | people/profile.rs:675, messages/about.rs:358 | частично | нет похожих ботов (info/profile/info_profile_shared_media_classic.cpp:73), блока «похожие» после подписки (history/view/media/history_view_similar_channels.cpp:598), пометки лимита без Premium (info/similar_peers/info_similar_peers_widget.cpp:169) | S | редкое |
 | Строка «N подарков» в профиле | info/profile/info_profile_shared_media_classic.cpp:145 | people/profile.rs:586 | частично | строка не нажимается, список подарков не открывается (см. раздел «Подарки») | S | платное |
 | Музыка в профиле | info/saved/info_saved_music_widget.cpp:338, info/profile/info_profile_music_button.cpp:1 | people/tunes_shown.rs:48, people/profile.rs:989 | частично | нет кнопки-плеера с первой песней в шапке профиля | S | редкое |
-| Список участников группы в профиле | info/profile/info_profile_members.cpp:145, info/profile/info_profile_members_controllers.cpp:48 | people/profile.rs:689, telegram/td/people.rs:203 | частично | только первые 200 без дозагрузки, нет поиска (info/profile/info_profile_members.cpp:164), подписи у ботов «видит сообщения» (info/profile/info_profile_members_controllers.cpp:245) | M | повседневное |
+| Список участников группы в профиле | info/profile/info_profile_members.cpp:145, info/profile/info_profile_members_controllers.cpp:48 | people/profile.rs:777, people/loading.rs:408, :463 | есть | – | – | повседневное |
 | Меню участника: профиль, админ, ограничить, удалить | boxes/peers/edit_participants_box.cpp:2051 | groups/manage/members.rs:85 | есть | – | – | повседневное |
-| Кнопка «Добавить участников» в профиле | info/profile/info_profile_members.cpp:157 | people/profile.rs:695 | есть | – | – | повседневное |
+| Кнопка «Добавить участников» в профиле | info/profile/info_profile_members.cpp:157 | people/profile.rs:777, people/making.rs:156 | есть | – | – | повседневное |
 | Список тем форума в профиле | info/profile/info_profile_actions.cpp:2775 | — | нет | темы показаны только в колонке чатов | S | редкое |
-| Профиль бота: «Открыть приложение» | info/profile/info_profile_actions.cpp:2264 | — | нет | запуск главного приложения есть только по ссылке (bots/webapp.rs:552) | S | повседневное |
+| Профиль бота: «Открыть приложение» | info/profile/info_profile_actions.cpp:2264 | people/fields.rs:143 | есть | – | – | повседневное |
 | Профиль бота: «Помощь», «Настройки», «Политика» | info/profile/info_profile_actions.cpp:3052 | — | нет | – | S | редкое |
 | Профиль бота: выданные разрешения | info/profile/info_profile_actions.cpp:2330 | — | нет | – | S | редкое |
 | Профиль бота: «Добавить в группу или канал» | info/profile/info_profile_values.cpp:402, boxes/peers/add_bot_to_chat_box.cpp:106 | — | нет | нет выбора чата и запроса прав админа для бота | M | повседневное |
@@ -46,7 +46,8 @@
 | Предупреждение «неофициальный» и описание верификации | info/profile/info_profile_inner_widget.cpp:94, info/profile/info_profile_actions.cpp:2391 | — | нет | – | S | редкое |
 | Рейтинг (уровень) звёзд в профиле | ui/controls/stars_rating.cpp:199 | — | нет | – | S | платное |
 | Короткая карточка профиля | boxes/peers/peer_short_info_box.cpp:708 | — | нет | – | M | вид |
-| «Мой профиль»: кнопки правки в шапке | info/profile/info_profile_top_bar_my_profile.cpp:44 | people/profile.rs:1175 | частично | открывается обычный профиль без кнопок «Изменить», «Фото», «История» | S | вид |
+| «Мой профиль»: кнопки правки в шапке | info/profile/info_profile_top_bar_my_profile.cpp:44 | people/actions.rs:82, :172 | есть | – | – | вид |
+| Профиль темы форума: ссылка, медиа темы, звук, управление | info/profile/info_profile_actions.cpp:1822, window/window_peer_menu.cpp:2047 | people/profile.rs:263, people/loading.rs:246, people/actions.rs:113 | есть | – | – | повседневное |
 | Аватар из эмодзи (конструктор) | info/userpic/info_userpic_emoji_builder_widget.cpp:429 | — | нет | фото только из файла (settings/account.rs:409) | M | редкое |
 | Коллекционное имя или номер: окно со сведениями | ui/boxes/collectible_info_box.cpp:180, core/local_url_handlers.cpp:2036 | — | нет | `getCollectibleItemInfo` не вызывается | S | редкое |
 | Ссылка на сообщество в профиле | info/profile/info_profile_actions.cpp:2640 | — | невозможно | нет в TDLib 1.8.61: в TDLib нет сообществ; эталон: makeCommunityLink (info/profile/info_profile_actions.cpp:2640) | – | редкое |
@@ -55,14 +56,14 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Список контактов с поиском | boxes/contacts_box.cpp:412, boxes/peer_list_controllers.cpp:707 | people/contacts.rs:48, people/contacts.rs:127 | частично | нет переключения сортировки, выделения и удаления нескольких контактов (boxes/contacts_box.cpp:203, 322) | S | повседневное |
+| Список контактов с поиском | boxes/contacts_box.cpp:412, boxes/peer_list_controllers.cpp:707 | people/contacts.rs:79, :196, :313 | есть | – | – | повседневное |
 | Новый контакт по номеру телефона | boxes/add_contact_box.cpp:282 | people/contacts.rs:73 | есть | – | – | повседневное |
-| Создание группы | boxes/add_contact_box.cpp:524, boxes/peers/add_participants_box.cpp:819 | groups/manage/pages.rs:92, groups/manage/mod.rs:817 | частично | нет фото при создании, автоудаления (boxes/add_contact_box.cpp:639); участники только из контактов и собеседников, без поиска по Telegram | S | повседневное |
-| Создание канала | boxes/add_contact_box.cpp:990, boxes/add_contact_box.cpp:1008 | groups/manage/pages.rs:88, groups/manage/mod.rs:859 | частично | нет шага «публичный или частный» со ссылкой, фото, шага добавления подписчиков | M | повседневное |
-| Добавление участников в существующий чат | boxes/peers/add_participants_box.cpp:889 | groups/manage/pages.rs:396, groups/manage/members.rs:49 | частично | нет поиска по всему Telegram, вопроса «показать историю» (979), окна «отправить ссылку тем, кого нельзя добавить» (459): только текст (groups/manage/members.rs:170) | M | повседневное |
-| Полоса над чатом с незнакомцем | history/view/history_view_contact_status.cpp:319 | people/strangers.rs:29, people/strangers.rs:96 | частично | нет «Пожаловаться на спам» (367) и «Спам и выйти» (476), «Поделиться номером» (332), сведений о незнакомце (448), платы за сообщение (1567) | M | повседневное |
+| Создание группы | boxes/add_contact_box.cpp:524, boxes/peers/add_participants_box.cpp:819 | people/making.rs:143, :266, :642 | есть | – (фото обрезается по центру само) | – | повседневное |
+| Создание канала | boxes/add_contact_box.cpp:990, boxes/add_contact_box.cpp:1008 | people/making.rs:143, :395, :781 | есть | – (фото обрезается по центру само) | – | повседневное |
+| Добавление участников в существующий чат | boxes/peers/add_participants_box.cpp:889 | people/making.rs:156, :475, :523, groups/manage/members.rs:49 | есть | – | – | повседневное |
+| Полоса над чатом с незнакомцем | history/view/history_view_contact_status.cpp:319 | people/strangers.rs:151, :197, :325 | частично | нет платы за сообщение (1567) и подарка незнакомцу; сведения открываются окном по значку слева | S | повседневное |
 | Пояснение «вас приняли по заявке» | history/view/history_view_contact_status.cpp:1203 | — | нет | – | S | редкое |
-| Вход по ссылке-приглашению: окно с названием и заявкой | api/api_chat_invite.cpp:457 | telegram/requests.rs:719, kit/boxes.rs:1011 | частично | нет фото, описания и аватарок участников; нет платной подписки (api/api_chat_invite.cpp:295) | S | повседневное |
+| Вход по ссылке-приглашению: окно с названием и заявкой | api/api_chat_invite.cpp:457 | people/invite.rs:34, :97 | частично | нет платной подписки (api/api_chat_invite.cpp:295) и значков верификации | S | повседневное |
 
 ## Управление группой и каналом
 
