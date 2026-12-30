@@ -72,6 +72,8 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_tray_quit" = "Выйти";
 "own_create_group_ttl_about" = "Автоматически удалять сообщения в этой группе у всех участников спустя указанное время.";
 "own_did_not_work" = "Не получилось: {reason}";
+"own_report_failed" = "Жалоба не отправлена.";
+"own_invite_paid" = "Вход сюда платный, по подписке за звёзды. Оформить её в Rustgram пока нельзя.";
 "own_sets_failed" = "Не удалось загрузить наборы";
 "own_sets_added" = "Набор добавлен";
 "own_sets_removed" = "Набор удалён";

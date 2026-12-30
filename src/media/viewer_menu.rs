@@ -300,15 +300,21 @@ impl Rustgram {
         else {
             return;
         };
-        self.close_viewer(window, cx);
-        self.show_message(chat, message, window, cx);
+        let act = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            this.close_viewer(window, cx);
+            this.show_message(chat, message, window, cx);
+        };
+        self.viewer_home(act, window, cx);
     }
 
     /// Shows what the chat has of this kind (showMediaOverview).
     pub(super) fn viewer_show_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(chat) = self.viewer.as_ref().map(|viewer| viewer.shot().chat) else { return };
-        self.close_viewer(window, cx);
-        self.open_profile(chat, cx);
+        let act = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            this.viewer_make_way(window, cx);
+            this.open_profile(chat, cx);
+        };
+        self.viewer_home(act, window, cx);
     }
 
     fn viewer_act(&mut self, act: Act, window: &mut Window, cx: &mut Context<Self>) {
@@ -326,13 +332,15 @@ impl Rustgram {
             Act::Folder => {
                 if let Some(path) = self.shot_file() {
                     cx.reveal_path(&path);
-                    self.close_viewer(window, cx);
+                    if self.viewer_covers() {
+                        self.close_viewer(window, cx);
+                    }
                 }
             }
             Act::Copy => self.copy_shot(cx),
             Act::Forward => {
                 let Some(message) = self.shot_message(&shot).cloned() else { return };
-                self.close_viewer(window, cx);
+                self.viewer_make_way(window, cx);
                 let parcel =
                     Parcel { from: chat, messages: vec![message], nameless: false, may_hide: rights.copy };
                 self.ask_forward(parcel, window, cx);
@@ -385,7 +393,9 @@ impl Rustgram {
             let entries = acts.into_iter().map(|act| {
                 let (name, label) = act.look(film, file);
                 entry(name, label, scale).when(shown.is_ready(), |el| {
-                    el.on_click(cx.listener(move |this, _, window, cx| this.viewer_act(act, window, cx)))
+                    el.on_click(cx.listener(move |this, _, window, cx| {
+                        this.viewer_home(move |this, window, cx| this.viewer_act(act, window, cx), window, cx)
+                    }))
                 })
             });
             let content = div().children(entries);

@@ -13,7 +13,7 @@ use crate::{
 use gpui::{
     AnyElement, Context, Div, FontWeight, Hsla, SharedString, Window, div, prelude::*, px, rgb,
 };
-use std::{cell::Cell, path::PathBuf};
+use std::{cell::RefCell, collections::HashMap, path::PathBuf};
 use tdlib_rs::{
     enums::{BackgroundFill, BackgroundType, ChatTheme, InputChatTheme},
     functions, types,
@@ -194,10 +194,13 @@ fn demo_looks() -> Vec<Look> {
     .to_vec()
 }
 
+/// The newest message of a chat and how many of its messages are the user's
+type Sent = HashMap<i64, (i64, usize)>;
+
 thread_local! {
-    /// The chat that was drawn last, its newest message, how many of its
-    /// messages are the user's and how often the wallpaper has turned
-    static SENT: Cell<(i64, i64, usize, u32)> = const { Cell::new((0, 0, 0, 0)) };
+    /// How often the wallpaper has turned, and what was seen of every chat:
+    /// two windows may draw different ones by turns
+    static SENT: RefCell<(u32, Sent)> = RefCell::default();
 }
 
 /// How often the wallpaper has turned, given what was seen of the chat
@@ -282,9 +285,12 @@ impl Rustgram {
         let messages = self.chat(id).map_or(&[][..], |chat| &chat.messages);
         let (newest, sent) = messages.last().map_or((0, false), |message| (message.id, message.out));
         let own = messages.iter().filter(|message| message.out).count();
-        let turn = turned(SENT.get(), id, newest, sent && !crate::media::power::saves(crate::media::power::CHAT_BACKGROUND), own);
-        SENT.set((id, newest, own, turn));
-        turn
+        let sent = sent && !crate::media::power::saves(crate::media::power::CHAT_BACKGROUND);
+        SENT.with_borrow_mut(|(turn, chats)| {
+            let (last, count) = chats.insert(id, (newest, own)).unwrap_or((newest, own));
+            *turn = turned((id, last, count, *turn), id, newest, sent, own);
+            *turn
+        })
     }
 
     /// What is behind the messages of a chat: its own wallpaper, that of its
@@ -299,7 +305,7 @@ impl Rustgram {
         // theme only over the wallpaper that the theme itself has.
         let tint = special.is_some() || common.backdrop[dark as usize].is_some();
         let paper = special.or_else(|| backdrop::common(common));
-        Some(backdrop::layer("chat", chat, paper.as_ref(), self.wall_turn(chat), tint, Lines::High))
+        Some(backdrop::layer(self.room_wall(), chat, paper.as_ref(), self.wall_turn(chat), tint, Lines::High))
     }
 
     pub fn own_bubble(&self, chat: i64) -> Option<Hsla> {

@@ -1150,7 +1150,7 @@ impl TabLine {
 
 thread_local! {
     /// By the names of the strips. A window has one strip of a name.
-    static TAB_LINES: RefCell<HashMap<&'static str, TabLine>> = RefCell::new(HashMap::new());
+    static TAB_LINES: RefCell<HashMap<(gpui::WindowId, &'static str), TabLine>> = RefCell::new(HashMap::new());
 }
 
 /// The line under the chosen tab of a strip, as discrete_sliders.cpp moves
@@ -1167,7 +1167,7 @@ pub fn tab_line(strip: &'static str, tab: u64, chosen: bool, color: &'static str
             let now = Instant::now();
             let own = (bounds.left().as_f32(), bounds.size.width.as_f32());
             let ((left, width), moving) = TAB_LINES.with_borrow_mut(|lines| {
-                let line = lines.entry(strip).or_insert_with(|| {
+                let line = lines.entry((window.window_handle().window_id(), strip)).or_insert_with(|| {
                     TabLine { tab, left: Run::at(0.), wider: Run::at(0.), shown: own, drawn: now }
                 });
                 line.step(tab, own, now)

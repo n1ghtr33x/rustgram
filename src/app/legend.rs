@@ -126,6 +126,7 @@ fn sections(shortcuts: &Shortcuts) -> Vec<Section> {
                 row(of(ShowChatMenu), t("lng_shortcuts_show_chat_menu")),
                 row(of(ReadChat), t("lng_shortcuts_read_chat")),
                 row(keys(&["Ctrl", "Tab"]), t("lng_keys_legend_chat_switcher")),
+                row(keys(&["Ctrl", t("lng_keys_legend_click")]), t("lng_keys_legend_new_window")),
                 row(keys(&["Alt", t("lng_keys_legend_click")]), t("lng_keys_legend_quick_preview")),
             ],
             stick: false,

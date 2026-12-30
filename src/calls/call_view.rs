@@ -5,7 +5,6 @@ use crate::{
     kit::boxes::Dialog,
     calls::call_video::{self, CAMERAS, OWN, Picture, THEIRS},
     calls::call::{Call, Stage, may_redial},
-    kit::anim,
     kit::emoji,
     kit::icons::icon,
     kit::lang::{t, tf},
@@ -13,7 +12,7 @@ use crate::{
     ui::{Rustgram, avatar},
 };
 use gpui::{
-    AnyElement, Context, Div, FontWeight, MouseButton, ObjectFit,
+    AnyElement, Context, Div, FontWeight, ObjectFit,
     RenderImage, Stateful, Window, div, img, prelude::*, px,
 };
 use std::{
@@ -414,7 +413,7 @@ impl Rustgram {
         })
     }
 
-    fn call_links(&self, call: &Call, color: &str, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+    fn call_link(&self, color: &str, cx: &mut Context<Self>) -> Stateful<Div> {
         let link = |id, label: &'static str| {
             div()
                 .id(id)
@@ -428,26 +427,13 @@ impl Rustgram {
                 .text_color(c(color))
                 .child(label)
         };
-        let mut links = vec![
-            link("call-devices", "Устройства")
-                .left(px(10.))
-                .on_click(cx.listener(|this, _, window, cx| this.ask_devices(window, cx))),
-        ];
-        if !matches!(call.stage, Stage::Ready | Stage::Incoming | Stage::Ended(_)) {
-            links.push(link("call-shrink", "Свернуть").right(px(10.)).on_click(cx.listener(
-                |this, _, _, cx| {
-                    if let Some(call) = &mut this.call {
-                        call.small = true;
-                    }
-                    cx.notify();
-                },
-            )));
-        }
-        links
+        link("call-devices", "Устройства")
+            .left(px(10.))
+            .on_click(cx.listener(|this, _, window, cx| this.ask_devices(window, cx)))
     }
 
     pub fn call_panel(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let call = self.call.as_ref()?;
+        let call = self.call.as_ref().filter(|call| !call.small)?;
         let picture = |image: &Arc<RenderImage>, fit| img(image.clone()).size_full().object_fit(fit);
         let shape = |image: &Arc<RenderImage>| {
             let size = image.size(0);
@@ -467,16 +453,6 @@ impl Rustgram {
                 .child(picture(image, ObjectFit::Contain).rounded(px(8.)))
         };
         let [theirs, own] = &call.shown;
-        if call.small {
-            let small = corner(theirs.as_ref()?, 240.).id("call-small").right(px(16.)).bottom(px(70.));
-            let open = cx.listener(|this, _, _, cx| {
-                if let Some(call) = &mut this.call {
-                    call.small = false;
-                }
-                cx.notify();
-            });
-            return Some(small.occlude().cursor_pointer().on_click(open).into_any_element());
-        }
         let (name, photo) = (self.chat_name(call.user), self.chat(call.user));
         let photo = photo.and_then(|chat| chat.photo.clone());
         let filmed = theirs.is_some() || own.is_some();
@@ -536,11 +512,9 @@ impl Rustgram {
                 .left_0()
                 .right_0()
                 .bottom_0()
-                .occlude()
                 .overflow_hidden()
                 .bg(gpui::black())
                 .text_color(c("windowFgActive"))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .children(theirs.as_ref().map(|image| {
                     div().absolute().inset_0().child(picture(image, ObjectFit::Contain))
                 }))
@@ -573,7 +547,7 @@ impl Rustgram {
                         .children(hushed)
                         .child(buttons),
                 )
-                .children(self.call_links(call, "windowFgActive", cx));
+                .child(self.call_link("windowFgActive", cx));
             return Some(panel.into_any_element());
         }
         let row = |top: f32| div().absolute().top(px(top)).left_0().right_0().flex().justify_center();
@@ -585,15 +559,14 @@ impl Rustgram {
             .child(row(21.).child(avatar(call.user, &name, photo.as_ref(), PHOTO)))
             .child(row(221.).child(title))
             .child(row(254.).child(status));
-        let card = div()
-            .relative()
-            .w(px(CARD.0))
-            .h(px(CARD.1))
-            .max_h_full()
+        let panel = div()
+            .absolute()
+            .top(px(TITLE))
+            .left_0()
+            .right_0()
+            .bottom_0()
             .overflow_hidden()
-            .rounded(px(12.))
             .bg(c("boxBg"))
-            .shadow(crate::kit::shadow::layer())
             .flex()
             .flex_col()
             .items_center()
@@ -603,18 +576,7 @@ impl Rustgram {
             .child(div().flex_1())
             .children(hushed)
             .child(buttons.mb(px(8.))) // callBottomControlsHeight
-            .children(self.call_links(call, "windowActiveTextFg", cx));
-        let shade = div()
-            .absolute()
-            .inset_0()
-            .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(c("layerBg"))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(card);
-        let shade = anim::show_as(("call-in", call.number), anim::QUICK, anim::linear, shade, |el, t| el.opacity(t));
-        Some(shade.into_any_element())
+            .child(self.call_link("windowActiveTextFg", cx));
+        Some(panel.into_any_element())
     }
 }

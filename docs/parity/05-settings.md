@@ -69,7 +69,7 @@
 | Счётчик непрочитанного у других аккаунтов | settings/sections/settings_information.cpp:1576 | app/accounts.rs:561 | есть | – | – | повседневное |
 | Порядок аккаунтов перетаскиванием | settings/sections/settings_information.cpp:1111 | — | нет | Перетаскивание и запись порядка в accounts.txt | M | редкое |
 | Меню аккаунта по правой кнопке | settings/sections/settings_information.cpp:920 | — | нет | Уведомления этого аккаунта, копировать телефон, перейти, выйти (эталон :930–963) | M | редкое |
-| Аккаунт в отдельном окне | settings/sections/settings_information.cpp:920 | — | нет | Все аккаунты живут в одном окне (app/accounts.rs:278) | L | редкое |
+| Аккаунт в отдельном окне | settings/sections/settings_information.cpp:920 | app/accounts.rs:652; app/rooms.rs:314 | есть | – | – | редкое |
 | Выход из аккаунта с подтверждением | settings/sections/settings_main.cpp:710; window/window_controller.cpp:595 | settings/window/account_page.rs:156; kit/boxes.rs:826 | есть | – | – | повседневное |
 
 ## 4. Уведомления и звуки
@@ -272,7 +272,7 @@
 | Меню значка в трее | tray.cpp:89 | app/tray.rs:143 | есть | – | – | повседневное |
 | Запускать вместе с Windows | settings/sections/settings_advanced.cpp:713 | app/tray.rs:461; app/tray.rs:317 | есть | – | – | повседневное |
 | Запускать свёрнутым | settings/sections/settings_advanced.cpp:720 | app/tray.rs:466 | есть | – | – | повседневное |
-| Восстанавливать открытые окна | settings/sections/settings_advanced.cpp:784 | — | нет | Отдельных окон чатов нет, восстанавливается только место главного окна (app/layout.rs:244) | S | редкое |
+| Восстанавливать открытые окна | settings/sections/settings_advanced.cpp:784 | app/tray.rs:714; app/rooms.rs:461 | есть | – | – | редкое |
 | Пункт «Отправить» в проводнике Windows | settings/sections/settings_advanced.cpp:807 | — | нет | Ярлык в папке SendTo и приём файлов из командной строки | S | редкое |
 | Пункты только для macOS и Linux | settings/sections/settings_advanced.cpp:604; settings/sections/settings_advanced.cpp:643 | — | не применимо | Предупреждение перед выходом, круглый значок, системные замены текста собраны под Q_OS_MACOS | – | редкое |
 | Энергосбережение: что анимировать | settings/settings_power_saving.cpp:146; settings/sections/settings_main.cpp:448 | media/power.rs:107, :128, :251; settings/window/storage.rs:134 | есть | пунктов «звонки» и «фото профиля» нет: там ничего не движется | – | вид |

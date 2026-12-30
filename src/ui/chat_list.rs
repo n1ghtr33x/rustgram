@@ -77,7 +77,7 @@ impl Rustgram {
     /// The chats that the list shows, from the top: the ones that `dialogs`
     /// draws. The topics of a group are not chats.
     pub fn key_list_chats(&self, window: &Window, cx: &Context<Self>) -> Vec<i64> {
-        if self.forums.open.is_some() {
+        if self.forums.open.is_some() || self.windows.is_alone() {
             return Vec::new();
         }
         let narrow = !is_single(window) && self.layout.collapsed;
@@ -664,7 +664,10 @@ impl Rustgram {
                         .hover(|s| s.bg(c("dialogsBgOver")))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(c("dialogsNameFg"))
-                        .child(icon("info_back", c("menuIconFg"), scale))
+                        // The window of the archive leads nowhere else.
+                        .when(!self.room_lists(crate::app::rooms::Kind::Archive), |el| {
+                            el.child(icon("info_back", c("menuIconFg"), scale))
+                        })
                         .when(!narrow, |el| el.child(t("lng_archived_name")))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.folder = ALL;
@@ -868,6 +871,10 @@ impl Rustgram {
                 }
                 if plain && (this.choosing() || chooses(event.modifiers())) {
                     return this.choose_chat(id, event.modifiers().shift, window, cx);
+                }
+                // newWindow of chosenRow
+                if event.modifiers().control {
+                    return this.room_ask_chat(id, window, cx);
                 }
                 // isUserpicPressOnWide: left of nameLeft
                 let photo = event.position().x - this.chat_list.scroll.bounds().left() < px(68.);

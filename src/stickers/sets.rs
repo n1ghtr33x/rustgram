@@ -553,6 +553,14 @@ impl Rustgram {
         }
     }
 
+    /// The sets were changed, perhaps on another device: the list on the
+    /// screen is written back as a whole when a row is moved.
+    pub fn sets_moved(&mut self, kind: StickerType, cx: &mut Context<Self>) {
+        if self.sets.pack.kind() == kind && self.sets.tab == Tab::Mine && !cx.has_active_drag() {
+            self.refresh_sets(cx);
+        }
+    }
+
     /// Puts a set at another place of one's own ones.
     fn move_set(&mut self, at: usize, to: usize, cx: &mut Context<Self>) {
         self.sets.menu = None;

@@ -612,6 +612,9 @@ impl Rustgram {
         self.load_moods(cx);
         self.panel.moods.forget();
         self.panel.query.clear();
+        // What was still being looked for is not wanted any more.
+        self.panel.number += 1;
+        self.panel.waiting = false;
         self.panel.find.clone().update(cx, |field, cx| field.set("", cx));
         // Otherwise they would jump under the pointer after every click.
         self.show_all();

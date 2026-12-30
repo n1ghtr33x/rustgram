@@ -63,10 +63,16 @@ pub async fn add_people(
             functions::add_chat_members(chat, people, client).await?;
         failed = left.failed_to_add_members;
     } else {
+        // One who is refused does not keep the rest from coming.
+        let mut refused = None;
         for id in people {
-            let FailedToAddMembers::FailedToAddMembers(left) =
-                functions::add_chat_member(chat, id, past, client).await?;
-            failed.extend(left.failed_to_add_members);
+            match functions::add_chat_member(chat, id, past, client).await {
+                Ok(FailedToAddMembers::FailedToAddMembers(left)) => failed.extend(left.failed_to_add_members),
+                Err(error) => refused = Some(error),
+            }
+        }
+        if let Some(error) = refused {
+            return Err(error);
         }
     }
     Ok(failed.into_iter().map(|failed| failed.user_id).collect())

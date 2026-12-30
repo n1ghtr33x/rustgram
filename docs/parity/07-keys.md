@@ -46,8 +46,8 @@
 | Ctrl+M | Свернуть окно | везде | core/shortcuts.cpp:565; core/application.cpp:2251 | app/keys.rs:976 | есть | работает | – | – |
 | Ctrl+Q | Выйти из программы | везде | core/shortcuts.cpp:566; core/application.cpp:2239 | app/keys.rs:967 | есть | работает (проверено в латинской и русской раскладке) | – | – |
 | Ctrl+L | Заблокировать код-паролем | везде | core/shortcuts.cpp:564; core/application.cpp:2243-2249 | app/keys.rs:972 (и при открытом просмотре медиа) | есть | работает (проверено в латинской и русской раскладке) | – | – |
-| Ctrl+Shift+T | Открыть заново закрытое окно | везде | core/shortcuts.cpp:567; core/application.cpp:2257 | app/keys.rs:988 | нет | — | нет отдельных окон чатов; команда в таблице есть и ничего не делает | S |
-| Ctrl+Shift+W | Закрыть остальные окна | везде | core/shortcuts.cpp:568; core/application.cpp:2260 | app/keys.rs:988 | нет | — | то же | S |
+| Ctrl+Shift+T | Открыть заново закрытое окно | везде | core/shortcuts.cpp:567; core/application.cpp:2257 | app/keys.rs:1051; app/rooms.rs:729 | есть | работает | – | – |
+| Ctrl+Shift+W | Закрыть остальные окна | везде | core/shortcuts.cpp:568; core/application.cpp:2260 | app/keys.rs:1051; app/rooms.rs:708 | есть | работает | – | – |
 | Alt+F4 | Закрыть окно средствами системы | везде | Windows (системная команда SC_CLOSE); lib_ui её не перехватывает: lib_ui/ui/platform/win/ui_window_win.cpp:606-613 разбирает только SC_MAXIMIZE и SC_RESTORE | необработанный WM_SYSKEYDOWN уходит в DefWindowProc: gpui_platform_windows-0.3.0/src/platform.rs:1211-1218, 1257; ui/frame.rs:243 его не перехватывает | есть | работает (не буква) | | – |
 | Shift+? | Окно «Сочетания клавиш и жесты» со всем списком | главное окно, фокус не в поле | boxes/keys_legend.cpp:722-757 (вызов), 162-430 (содержимое); core/application.cpp:756 | ui/frame.rs:264; app/legend.rs:242 | есть | работает по знаку «?», как в эталоне: в русской раскладке это Shift+7 (проверено) | – | – |
 | Esc | Закрыть верхний слой: меню, окошко, настройки, просмотр | везде | lib_ui/ui/layers/layer_widget.cpp:425-429 (стек слоёв), lib_ui/ui/layers/box_layer_widget.cpp:514-520 (окошко), lib_ui/ui/widgets/popup_menu.cpp:689-691 (меню); media/view/media_view_overlay_widget.cpp:7894 | ui/frame.rs:260-310 | есть | работает (не буква) | | – |
@@ -317,7 +317,7 @@
 | Клик по строке | Открыть чат | список чатов | dialogs/dialogs_inner_widget.cpp:3398-3432 | ui/chat_list.rs:366-371 | есть | | – |
 | Правая кнопка по строке | Меню чата | список чатов | dialogs/dialogs_inner_widget.cpp:4590-4600 | ui/chat_list.rs:372-377 | есть | | – |
 | Правая кнопка по папке | Меню папки | полоса папок | window/window_filters_menu.cpp:753, 789 | ui/chat_list.rs:99-104 | есть | | – |
-| Ctrl+клик по чату | Открыть чат в отдельном окне | список чатов | dialogs/dialogs_widget.cpp:2190, 2212; boxes/keys_legend.cpp:255-256 | — | нет | нет отдельных окон чатов | L |
+| Ctrl+клик по чату | Открыть чат в отдельном окне | список чатов | dialogs/dialogs_widget.cpp:2190, 2212; boxes/keys_legend.cpp:255-256 | ui/chat_list.rs:894 | есть | – | – |
 | Alt+клик по чату | Быстрый предпросмотр чата | список чатов | dialogs/dialogs_inner_widget.cpp:2863-2865; boxes/keys_legend.cpp:259-260 | ui/chat_list.rs:924; ui/preview.rs:51 | есть |  | – |
 | Нажать и держать на аватарке | Предпросмотр чата | список чатов | dialogs/dialogs_inner_widget.cpp:2866-2868, 2367-2368 | ui/preview.rs:78 | есть |  | – |
 | Средняя кнопка по чату | Быстрое действие: без звука, закрепить, прочитать, архив, удалить (выбор в настройках) | список чатов | dialogs/dialogs_inner_widget.cpp:3422-3432, 2889-2890; settings/sections/settings_chat.cpp:1714-1752; ../Resources/langs/lang.strings:1460-1473 | chats/quick.rs:240, 264, 302; ui/chat_list.rs:813 | есть |  | – |
@@ -400,7 +400,7 @@
 | Клик и протяжка по полосе видео | Перемотка | видео | media/view/media_view_playback_controls.cpp:129-135 | media/viewer_film.rs:177, :643 | есть | | – |
 | Свайп влево и вправо (тачпад) | Листать медиа | просмотр | media/view/media_view_overlay_widget.cpp:8010-8052 | media/viewer.rs:1280 | частично | жест листает после 80px; нет кружка-индикатора; на настоящем тачпаде не проверено | S |
 | Правая кнопка | Меню просмотра | просмотр | media/view/media_view_overlay_widget.cpp:9144 | media/viewer.rs:1616; media/viewer_menu.rs:231 | есть | – | – |
-| Окно «картинка в картинке» | Перетаскивать, менять размер, двойной клик | видео | media/view/media_view_pip.cpp:1018 | — | нет | нет режима «картинка в картинке» | L |
+| Окно «картинка в картинке» | Перетаскивать, менять размер, двойной клик | видео | media/view/media_view_pip.cpp:1018 | media/pip.rs:489, :525 | есть | – | – |
 | Клик по левой и правой части истории | Предыдущая и следующая | истории | media/view/media_view_overlay_widget.cpp:8535-8540 | stories/story.rs:643-649 | есть | | – |
 | Удержание на истории | Пауза, пока держишь | истории | media/view/media_view_overlay_widget.cpp:8553-8554; media/stories/media_stories_controller.cpp:1527 | — | нет | пауза только кнопкой (stories/story.rs:696) | S |
 | Двойной клик по истории | Полноэкранный режим | истории | media/view/media_view_overlay_widget.cpp:8601-8605 | — | нет | обработка двойного клика | S |
@@ -416,7 +416,7 @@
 | Клик мимо окошка | Закрыть окошко (окошко может это запретить) | любое окошко | lib_ui/ui/layers/layer_widget.cpp:431-449; lib_ui/ui/layers/box_layer_widget.cpp:260-266 | kit/boxes.rs:1037-1040 | есть | | – |
 | Клик по значку в трее | Показать окно или спрятать его | трей | tray.cpp:67-77 | app/tray.rs:177, 360 | частично | клик только показывает окно, повторный клик не прячет | S |
 | Правая кнопка по значку в трее | Меню: открыть, уведомления, выход | трей | platform/win/tray_win.cpp:186-198; tray.cpp:80-112 | app/tray.rs:143-171, 178 | есть | | – |
-| Ctrl+клик по аккаунту в меню трея | Открыть аккаунт в отдельном окне | меню трея | tray_accounts_menu.cpp:74-78 | — | нет | нет списка аккаунтов в меню трея и отдельных окон | L |
+| Ctrl+клик по аккаунту в меню трея | Открыть аккаунт в отдельном окне | меню трея | tray_accounts_menu.cpp:74-78 | app/tray.rs:538 | есть | – | – |
 | Клик по уведомлению | Открыть чат | уведомление | window/notifications_manager.cpp:1541-1546 | app/notify.rs:746 | есть | | – |
 | Ctrl+клик по уведомлению | Открыть чат в новом окне | уведомление | window/notifications_manager.cpp:1541-1542 | — | нет | нет отдельных окон | L |
 | Наведение на уведомление | Не скрывать, показать «Ответить» | уведомление | window/notifications_manager_default.cpp:727, 1139-1167 | app/notify.rs:909-912 | есть | | – |

@@ -84,7 +84,7 @@ impl Rustgram {
         let Some(chat) = self.selected.and_then(|id| self.chat(id)) else {
             // The wallpaper of all chats is behind it, as in a chat.
             return base.items_center().justify_center().children(self.wall_layer(0, &self.layout)).child(
-                service("Выберите, кому хотели бы написать").bg(crate::kit::backdrop::service_at("chat")),
+                service("Выберите, кому хотели бы написать").bg(crate::kit::backdrop::service_at(&self.room_wall())),
             );
         };
         let (id, kind, muted) = (chat.id, chat.kind, chat.muted);
@@ -203,7 +203,7 @@ impl Rustgram {
         });
         let row_cx = Rc::new(RowContext {
             chat: id,
-            covered: self.viewer.is_some() || self.story.is_some(),
+            covered: self.viewer_covers() || self.story.is_some(),
             kind,
             width,
             wide,
@@ -321,7 +321,13 @@ impl Rustgram {
             None => div()
                 .size_full()
                 .flex()
-                .when(single || inside, |el| {
+                // updateInfoButtonVisibility: the photo stands in every window but the main one.
+                .when(self.windows.kind.is_some() && !single && !inside, |el| {
+                    let photo = avatar(id, &chat.title, chat.photo.as_ref(), 42.).id("chat-photo");
+                    let photo = photo.ml(px(17. + 2.)).mt(px(6.)).cursor_pointer(); // topBarInfoButtonInnerPosition
+                    el.child(photo.on_click(cx.listener(move |this, _, _, cx| this.toggle_profile(id, cx))))
+                })
+                .when(single || inside && !self.room_at_home(), |el| {
                     let unread = self
                         .chats
                         .iter()
@@ -378,7 +384,7 @@ impl Rustgram {
                         .child(
                             div()
                                 .absolute()
-                                .left(px(if single || inside { 8. } else { 17. })) // topBarArrowPadding.right
+                                .left(px(if single || inside || self.windows.kind.is_some() { 8. } else { 17. })) // topBarArrowPadding.right
                                 .right(px(3.))
                                 .top(px(if status.is_empty() { (TOP_BAR - LINE) / 2. } else { 8. }))
                                 .h(px(LINE))
@@ -396,7 +402,7 @@ impl Rustgram {
                         .child(
                             div()
                                 .absolute()
-                                .left(px(if single || inside { 8. } else { 17. }))
+                                .left(px(if single || inside || self.windows.kind.is_some() { 8. } else { 17. }))
                                 .right(px(3.))
                                 .top(px(28.))
                                 .h(px(LINE))

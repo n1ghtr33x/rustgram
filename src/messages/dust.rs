@@ -239,7 +239,7 @@ impl Rustgram {
             return dusts.gone.clone();
         }
         // Somebody else has deleted them: the window still shows them, if nothing lies over it.
-        let free = !asks && self.dialog.is_none() && self.viewer.is_none() && self.story.is_none();
+        let free = !asks && self.dialog.is_none() && !self.viewer_covers() && self.story.is_none();
         if free && !new.iter().any(|id| dusts.borrow().taken.contains_key(id)) {
             self.dust_take(&new, window);
         }

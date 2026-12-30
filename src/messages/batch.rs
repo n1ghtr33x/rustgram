@@ -558,6 +558,14 @@ impl Rustgram {
         self.selected.and_then(|id| self.chat(id)).is_some_and(|chat| kept_in(chat, id))
     }
 
+    /// Whether the file of a message may not be saved. It may be known only
+    /// from the shared media.
+    pub fn is_file_kept(&self, chat: i64, id: i64) -> bool {
+        let shared = self.profile.as_ref().filter(|profile| profile.peer == chat);
+        let shared = shared.is_some_and(|profile| kept(false, profile.shared.iter().filter(|message| message.id == id)));
+        shared || self.chat(chat).is_some_and(|chat| kept_in(chat, id))
+    }
+
     /// Copies code that was clicked in a message, by its chat and number.
     pub fn copy_code(&mut self, key: (i64, i64), code: String, cx: &mut Context<Self>) {
         self.story_pressed(key);

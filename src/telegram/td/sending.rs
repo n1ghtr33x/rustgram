@@ -149,6 +149,7 @@ impl Rustgram {
             // The set of the sticker goes to the top, if it is installed.
             options.get_or_insert_default().update_order_of_installed_sticker_sets = true;
         }
+        let answered = reply_to;
         let reply_to = reply_to.map(|message_id| {
             InputMessageReplyTo::Message(types::InputMessageReplyToMessage {
                 message_id,
@@ -159,6 +160,10 @@ impl Rustgram {
         let root = requests::thread_of(&topic);
         let written = match &contents[..] {
             [InputMessageContent::InputMessageText(text)] if marks => Some(Written::read(&text.text)),
+            // The words to a GIF come back to the field.
+            [InputMessageContent::InputMessageAnimation(gif)] => {
+                gif.caption.as_ref().filter(|words| !words.text.is_empty()).map(Written::read)
+            }
             _ => None,
         };
         cx.spawn(async move |this, cx| {
@@ -189,6 +194,7 @@ impl Rustgram {
                     if let Some(text) = written {
                         this.give_back(chat, root, &text, cx);
                     }
+                    this.answer_again(chat, root, answered);
                     this.not_sent(&error, cx)
                 });
             }
@@ -212,6 +218,17 @@ impl Rustgram {
             }
         })
         .detach();
+    }
+
+    /// An answer that was refused is still an answer to that message, unless
+    /// the user has begun something else.
+    fn answer_again(&mut self, chat: i64, root: i64, answered: Option<i64>) {
+        let place = self.thread.as_ref().map_or(0, |thread| thread.root);
+        let open = self.selected == Some(chat) && place == root;
+        if !open || self.reply_to.is_some() || self.editing.is_some() {
+            return;
+        }
+        self.reply_to = answered.and_then(|id| self.message_mut(chat, id).cloned());
     }
 
     pub fn not_sent(&mut self, error: &types::Error, cx: &mut Context<Self>) {

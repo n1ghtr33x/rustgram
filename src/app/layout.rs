@@ -8,9 +8,11 @@ use crate::{
 };
 use gpui::{
     App, Bounds, Context, CursorStyle, Div, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, PlatformDisplay,
-    Stateful, Window, WindowBounds, WindowOptions, div, point, prelude::*, px, size,
+    Stateful, Window, WindowBounds, WindowId, WindowOptions, div, point, prelude::*, px, size,
 };
-use std::{cell::Cell, fs, path::PathBuf, rc::Rc, sync::atomic::Ordering, time::Duration};
+use std::{
+    cell::{Cell, RefCell}, collections::HashMap, fs, path::PathBuf, rc::Rc, sync::atomic::Ordering, time::Duration,
+};
 
 /// A photo of 46 with 10 on both sides
 pub const COLLAPSED: f32 = 66.;
@@ -38,12 +40,26 @@ pub struct Layout {
     pub folders_look: crate::chats::folder_look::Look,
     /// The last spans that notifications were put off for, in seconds
     pub mute_periods: Vec<i32>,
+    /// The windows beside the main one, whether they open again at the start,
+    /// and whether the user was asked about that
+    pub rooms: Vec<crate::app::rooms::Closed>,
+    pub rooms_come: bool,
+    pub rooms_asked: bool,
     dragging: bool,
     /// Made-up chats must not change the settings.
     kept: bool,
+    /// The layout of a window beside the main one, which alone writes the file
+    second: bool,
     /// Left, top, width and height
     window: Option<[f32; 4]>,
     maximized: bool,
+    /// The same of the small window with a film, in points of the screen
+    pub pip: Option<[f32; 4]>,
+    /// The same of the window of a call
+    pub call: Option<[f32; 4]>,
+    /// Whether the viewer has a window of its own, and where that stood
+    pub viewer_apart: bool,
+    pub viewer: Option<[f32; 4]>,
     /// No notifications
     pub quiet: bool,
     /// Notifications without a sound, and without the text
@@ -137,9 +153,21 @@ pub struct Layout {
 }
 
 thread_local! {
-    /// Whether the folders have a column of their own in the frame that is
-    /// being drawn, or is seen
+    /// Whether the folders have a column of their own in the window that is
+    /// being drawn, or that `known` was asked about last
     static ASIDE: Cell<bool> = const { Cell::new(true) };
+    /// The same for every window as it was drawn last, and whether it is a
+    /// window for one chat, which has no list at all
+    static KNOWN: RefCell<HashMap<WindowId, (bool, bool)>> = RefCell::default();
+}
+
+/// What is known about the columns of a window. From then on `folders_width`
+/// is about this one.
+fn known(window: &Window) -> (bool, bool) {
+    let id = window.window_handle().window_id();
+    let known = KNOWN.with_borrow(|known| known.get(&id).copied()).unwrap_or((ASIDE.get(), false));
+    ASIDE.set(known.0);
+    known
 }
 
 /// How a window `total` wide is divided: whether there is room for only one
@@ -153,7 +181,8 @@ fn divided(total: f32, folders: bool) -> (bool, bool) {
 
 /// Whether there is room for only one column: the chats, a chat or a profile.
 pub fn is_single(window: &Window) -> bool {
-    divided(window.viewport_size().width.as_f32(), folders_aside()).0
+    let (aside, alone) = known(window);
+    !alone && divided(window.viewport_size().width.as_f32(), aside).0
 }
 
 /// Whether the folders have a column of their own. Without it the list of the
@@ -168,6 +197,35 @@ pub fn folders_width() -> f32 {
 }
 
 impl Layout {
+    /// The layout of a window beside the main one, which stands at `place`
+    pub fn beside(&self, place: [f32; 4]) -> Self {
+        Self { second: true, window: Some(place), maximized: false, dragging: false, ..self.clone() }
+    }
+
+    /// Takes the settings of another window. The place of this one and its
+    /// columns stay as they are. Returns whether anything has changed.
+    pub fn follow(&mut self, other: &Self) -> bool {
+        let new = Self {
+            width: self.width,
+            collapsed: self.collapsed,
+            dragging: self.dragging,
+            second: self.second,
+            window: self.window,
+            maximized: self.maximized,
+            moves: self.moves,
+            rooms: self.rooms.clone(),
+            ..other.clone()
+        };
+        let changed = new != *self;
+        *self = new;
+        changed
+    }
+
+    /// Where the window stands, as it is written down
+    pub fn spot(&self) -> Option<[f32; 4]> {
+        self.window
+    }
+
     fn path() -> PathBuf {
         std::env::var_os(FILE)
             .map_or_else(|| crate::telegram::td::root().join("layout.txt"), PathBuf::from)
@@ -232,7 +290,7 @@ impl Layout {
     }
 
     /// The settings that are only written down when they are on
-    fn flags(&mut self) -> [(&'static str, &mut bool); 35] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 38] {
         [
             ("wallpaper_tile", &mut self.tile_day),
             ("wallpaper_night_tile_off", &mut self.no_tile_night),
@@ -269,6 +327,9 @@ impl Layout {
             ("load_films_off", &mut self.no_films),
             ("load_voices_off", &mut self.no_voices),
             ("play_once_known", &mut self.once_known),
+            ("windows_restore", &mut self.rooms_come),
+            ("windows_restore_asked", &mut self.rooms_asked),
+            ("viewer_apart", &mut self.viewer_apart),
         ]
     }
 
@@ -331,6 +392,7 @@ impl Layout {
                 }
                 ("brushes", value) => layout.brushes = value.into(),
                 ("translate_to", value) => layout.translate_to = value.into(),
+                ("separate_window", value) => layout.rooms.extend(crate::app::rooms::Closed::read(value)),
                 ("mute_periods", value) => {
                     let periods = value.split_whitespace().filter_map(|n| n.parse().ok());
                     layout.mute_periods = periods.filter(|n| *n > 0).take(2).collect();
@@ -343,6 +405,16 @@ impl Layout {
                         .filter(usable);
                 }
                 ("window_maximized", value) => layout.maximized = value == "true",
+                (what @ ("pip" | "call_window" | "viewer_window"), value) => {
+                    let numbers: Vec<f32> = value.split_whitespace().filter_map(|n| n.parse().ok()).collect();
+                    let place = <[f32; 4]>::try_from(numbers).ok();
+                    let place = place.filter(|at| at.iter().all(|n| n.is_finite()) && at[2] > 0. && at[3] > 0.);
+                    match what {
+                        "pip" => layout.pip = place,
+                        "call_window" => layout.call = place,
+                        _ => layout.viewer = place,
+                    }
+                }
                 ("text_size", value) => {
                     let size = value.parse().ok();
                     layout.text = size.filter(|size| crate::settings::window::SIZES.contains(size));
@@ -391,6 +463,12 @@ impl Layout {
                 format!("window = {x} {y} {w} {h}\nwindow_maximized = {}\n", self.maximized)
             })
             .unwrap_or_default();
+        let place = |name, at: Option<[f32; 4]>| {
+            at.map(|[x, y, w, h]| format!("{name} = {x} {y} {w} {h}\n")).unwrap_or_default()
+        };
+        let window = window + &place("pip", self.pip) + &place("call_window", self.call) + &place("viewer_window", self.viewer);
+        let rooms: String = self.rooms.iter().map(|room| format!("separate_window = {}\n", room.text())).collect();
+        let window = window + &rooms;
         let quiet = if self.quiet { "notifications = off\n" } else { "" };
         let loud = match self.loud {
             [0, 0, 0, 0] => String::new(),
@@ -457,6 +535,7 @@ impl Layout {
 
     pub fn save(&self) {
         if self.kept
+            && !self.second
             && let Err(error) = fs::write(Self::path(), self.text())
         {
             eprintln!("layout.txt: {error}");
@@ -501,7 +580,7 @@ impl Layout {
     }
 }
 
-fn numbers(bounds: &Bounds<Pixels>) -> [f32; 4] {
+pub fn numbers(bounds: &Bounds<Pixels>) -> [f32; 4] {
     [bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height].map(|n| n.as_f32())
 }
 
@@ -520,6 +599,8 @@ fn fit(window: [f32; 4], areas: &[[f32; 4]]) -> Option<(usize, [f32; 4])> {
     let found = areas.iter().position(inside);
     let at = found.unwrap_or(0);
     let area = areas.get(at)?;
+    // One that is wider than the monitor begins where the monitor does.
+    let x = if w > area[2] { area[0] } else { x };
     let (w, h) = (w.min(area[2]).max(SMALLEST.0), h.min(area[3]).max(SMALLEST.1));
     // GPUI wants the middle on the monitor, so the bottom may not hang too low.
     let y = y.min(area[1] + area[3] - h / 2. - 1.);
@@ -576,8 +657,13 @@ impl Rustgram {
 
     /// Divides the window for the next frame.
     pub fn columns_step(&self, window: &Window) {
-        let aside = self.folders.len() > 1 && !self.layout.folders_on_top;
-        ASIDE.set(divided(window.viewport_size().width.as_f32(), aside).1);
+        // Only a window with all chats has folders.
+        let folders = self.windows.kind.is_none_or(|kind| kind == crate::app::rooms::Kind::Account);
+        let aside = folders && self.folders.len() > 1 && !self.layout.folders_on_top;
+        let aside = divided(window.viewport_size().width.as_f32(), aside).1;
+        let id = window.window_handle().window_id();
+        KNOWN.with_borrow_mut(|known| known.insert(id, (aside, self.windows.is_alone())));
+        ASIDE.set(aside);
     }
 
     /// Widths of the chat list and of everything to the right of it.
@@ -588,9 +674,13 @@ impl Rustgram {
     /// The same with or without something beside the chat
     pub fn columns_for(&self, third: bool, window: &Window) -> (f32, f32) {
         let total = window.viewport_size().width.as_f32();
+        let single = is_single(window);
         let body = total - folders_width();
-        if is_single(window) {
+        if single {
             return (body, body);
+        }
+        if self.windows.is_alone() {
+            return (0., body);
         }
         let mut left = self.layout.left(total);
         // shrinkDialogsAndThirdColumns: the list makes room for a profile or the panel.
@@ -613,7 +703,7 @@ impl Rustgram {
         while self.layout.collapsed && self.clear_search(cx) {}
     }
 
-    pub fn move_edge(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+    pub fn move_edge(&mut self, event: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
         if !self.layout.dragging {
             return;
         }
@@ -621,6 +711,7 @@ impl Rustgram {
             self.release_edge(cx);
             return;
         }
+        known(window);
         let before = self.layout.clone();
         self.layout.drag(event.position.x.as_f32() - folders_width());
         if self.layout != before {
@@ -693,6 +784,23 @@ mod tests {
         }
     }
 
+    /// The settings go from window to window, their places and columns do not,
+    /// and only the main window writes the file.
+    #[test]
+    fn a_second_window_has_its_own_place() {
+        let main = Layout { width: Some(300.), quiet: true, window: Some([1., 2., 900., 600.]), kept: true, ..Layout::default() };
+        let mut other = main.beside([50., 60., 600., 480.]);
+        assert!(other.second && other.kept && !main.second);
+        other.collapsed = true;
+        assert!(!other.follow(&main));
+        assert!(other.follow(&Layout { quiet: false, collapsed: false, width: None, ..main.clone() }));
+        assert_eq!((other.quiet, other.collapsed, other.width), (false, true, Some(300.)));
+        assert_eq!((other.spot(), other.second), (Some([50., 60., 600., 480.]), true));
+        let mut back = main.clone();
+        assert!(back.follow(&other));
+        assert_eq!((back.spot(), back.second, back.collapsed), (main.spot(), false, false));
+    }
+
     #[test]
     fn dragging_far_collapses() {
         let mut layout = Layout::default();
@@ -717,6 +825,7 @@ mod tests {
         // That monitor has been unplugged.
         assert_eq!(fit(left, &screens[..1]), Some((0, [510., 170., 900., 700.])));
         assert_eq!(fit([0., 0., 5000., 3000.], &screens[..1]).unwrap().1[2..], [1920., 1040.]);
+        assert_eq!(fit([-5000., 100., 11000., 600.], &screens[..1]).unwrap().1, [0., 100., 1920., 600.]);
         let low = fit([100., 1000., 900., 700.], &screens).unwrap().1;
         assert!(low[1] + low[3] / 2. < 1040.);
         assert_eq!(fit(window, &[]), None);

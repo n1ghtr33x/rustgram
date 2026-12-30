@@ -463,7 +463,10 @@ impl Rustgram {
 
     /// The row of the archive opens it, and the right button its menu.
     pub fn archive_clicks(&self, row: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
-        let row = row.on_click(cx.listener(|this, _, _, cx| {
+        let row = row.on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
+            if event.modifiers().control {
+                return this.room_ask(crate::app::rooms::Kind::Archive, window, cx);
+            }
             this.folder = ARCHIVE;
             this.forums.open = None;
             cx.notify();

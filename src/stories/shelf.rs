@@ -69,6 +69,7 @@ impl Rustgram {
             }
             return;
         };
+        let Some(since) = self.profile.as_ref().map(|profile| profile.since) else { return };
         cx.spawn(async move |this, cx| {
             for section in [Section::Stories, Section::OldStories] {
                 let old = section == Section::OldStories;
@@ -77,7 +78,7 @@ impl Rustgram {
                 }
                 // Not every chat may have them.
                 let Ok(found) = page(peer, old, 0, 1, client).await else { continue };
-                Self::update_profile(&this, peer, cx, |_, profile, _| {
+                Self::update_profile(&this, since, cx, |_, profile, _| {
                     put_count(&mut profile.counts, section, found.total_count)
                 });
             }
@@ -106,13 +107,13 @@ impl Rustgram {
             return true;
         };
         profile.loading = true;
-        let (peer, from) = (profile.peer, profile.next as i32);
+        let (peer, since, from) = (profile.peer, profile.since, profile.next as i32);
         cx.spawn(async move |this, cx| {
             let found = match album {
                 0 => page(peer, old, from, PAGE, client).await,
                 album => crate::stories::albums::album_page(peer, album, from, PAGE, client).await,
             };
-            Self::update_profile(&this, peer, cx, |this, profile, cx| {
+            Self::update_profile(&this, since, cx, |this, profile, cx| {
                 if profile.section != Some(section) || (!old && this.albums.open != album) {
                     return;
                 }

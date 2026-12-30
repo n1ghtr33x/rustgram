@@ -574,7 +574,8 @@ impl Rustgram {
     }
 
     fn send_invites(&mut self, chat: i64, people: Vec<i64>, window: &mut Window, cx: &mut Context<Self>) {
-        if people.is_empty() {
+        // Enter comes here without the button too.
+        if people.is_empty() || !self.chat(chat).is_some_and(|chat| chat.power.invite) {
             return;
         }
         self.close_boxes(window, cx);

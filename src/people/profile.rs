@@ -178,6 +178,9 @@ pub const PERSONAL: &str = "Личный канал";
 pub struct Profile {
     /// The chat or person shown
     pub peer: i64,
+    /// When it was opened: an answer that was asked for by another opening
+    /// is not for this one.
+    pub since: Instant,
     /// The person, or the chat itself for groups and channels
     pub user: i64,
     pub gifts: i32,
@@ -288,6 +291,7 @@ impl Rustgram {
         let person = self.is_person(peer);
         let mut profile = Profile {
             peer,
+            since: Instant::now(),
             user,
             gifts: if self.td.is_none() && person { 2 } else { 0 },
             blocked: false,

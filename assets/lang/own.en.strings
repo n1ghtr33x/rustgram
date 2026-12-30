@@ -70,6 +70,8 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_tray_quit" = "Quit";
 "own_create_group_ttl_about" = "Automatically delete messages in this group for everyone after the chosen time.";
 "own_did_not_work" = "This did not work: {reason}";
+"own_report_failed" = "The report was not sent.";
+"own_invite_paid" = "Joining costs a subscription in stars. It cannot be paid in Rustgram yet.";
 "own_sets_failed" = "Could not load the sets";
 "own_sets_added" = "The set is added";
 "own_sets_removed" = "The set is removed";
