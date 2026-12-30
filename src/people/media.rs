@@ -20,6 +20,7 @@ use crate::{
         model::{self, CardKind, ChatKind, Media, MediaKind, Message},
         td::{convert, section_filter},
     },
+    search::{Wanted, in_chat},
     ui::{Rustgram, menu_item, popup},
 };
 use gpui::{
@@ -28,7 +29,7 @@ use gpui::{
 };
 use std::ops::Range;
 use tdlib_rs::{
-    enums::{FoundChatMessages, MessageProperties},
+    enums::MessageProperties,
     functions,
 };
 
@@ -200,10 +201,12 @@ impl Rustgram {
         profile.loading = true;
         let (peer, from, query) = (profile.peer, profile.next, profile.media.query.clone());
         let topic = (profile.topic != 0).then(|| crate::telegram::requests::forum_topic(profile.topic));
+        let secret = self.chat(peer).is_some_and(|chat| chat.secret.is_some());
         cx.spawn(async move |this, cx| {
-            let filter = Some(section_filter(section));
-            let found =
-                functions::search_chat_messages(peer, topic, query.clone(), None, from, 0, PAGE, filter, client).await;
+            let kind = Some(section_filter(section));
+            let wanted = Wanted { chat: peer, secret, topic, query: query.clone(), sender: None, kind };
+            let start = if from == 0 { String::new() } else { from.to_string() };
+            let found = in_chat(wanted, start, PAGE, client).await;
             Self::update_profile(&this, peer, cx, |this, profile, cx| {
                 // Another section or another search has begun.
                 if profile.section != Some(section) || profile.media.query != query || profile.next != from {
@@ -211,14 +214,14 @@ impl Rustgram {
                 }
                 profile.loading = false;
                 let found = match found {
-                    Ok(FoundChatMessages::FoundChatMessages(found)) => found,
+                    Ok(found) => found,
                     Err(error) => {
                         eprintln!("TDLib: {} {}", error.code, error.message);
                         profile.next = 0;
-                        return;
+                        return this.notify_user(format!("Не удалось загрузить: {}", error.message), cx);
                     }
                 };
-                profile.next = found.next_from_message_id;
+                profile.next = found.next_offset.parse().unwrap_or(0);
                 let messages: Vec<Message> = found
                     .messages
                     .iter()
@@ -331,9 +334,6 @@ impl Rustgram {
             if !rights.forward {
                 return this.notify_user("Среди выбранных есть то, что нельзя переслать".into(), cx);
             }
-            if let Some(profile) = &mut this.profile {
-                profile.media.chosen.clear();
-            }
             this.ask_forward(Parcel { from, messages, nameless: false, may_hide: rights.copy }, window, cx);
         });
     }
@@ -342,9 +342,6 @@ impl Rustgram {
         self.media_rights(ids, window, cx, |this, chat, messages, rights, window, cx| {
             if !rights.alone && !rights.all {
                 return this.notify_user("Среди выбранных есть то, что нельзя удалить".into(), cx);
-            }
-            if let Some(profile) = &mut this.profile {
-                profile.media.chosen.clear();
             }
             let messages = messages.iter().map(|message| message.id).collect();
             let choice = rights.alone && rights.all;
@@ -505,6 +502,7 @@ impl Rustgram {
         let album = matches!(section, Section::Stories | Section::OldStories);
         let grid = matches!(section, Section::Photos | Section::Videos | Section::Gifs);
         // infoMediaLeft 3, infoMediaSkip 2
+        // Row by row: rounded to the dots of the screen, a tile more would not fit.
         let columns = ((width - 6.) / 110.).floor().max(3.);
         let side = ((width - 7. - (columns - 1.) * 2.) / columns).floor();
         let base = if album {
@@ -527,12 +525,12 @@ impl Rustgram {
                         .child(tf("lng_month_year", &[("month", month), ("year", &year.to_string())]))
                 });
                 let part = match grid {
-                    true => div()
-                        .px(px(3.))
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(2.))
-                        .children(part.iter().map(|m| self.media_tile(peer, m, side, scale, cx))),
+                    true => div().px(px(3.)).flex().flex_col().gap(px(2.)).children(
+                        part.chunks(columns as usize).map(|row| {
+                            let tiles = row.iter().map(|m| self.media_tile(peer, m, side, scale, cx));
+                            div().flex().gap(px(2.)).children(tiles.collect::<Vec<_>>())
+                        }),
+                    ),
                     false if section == Section::Links => {
                         div().px(px(17.)).children(part.iter().map(|m| self.link_row(m, cx)))
                     }
@@ -583,8 +581,10 @@ impl Rustgram {
 
     /// A click on something of a section, unless that chooses it
     fn media_click(&mut self, id: i64, event: &ClickEvent, cx: &mut Context<Self>) -> bool {
-        let choosing = self.profile.as_ref().is_some_and(|profile| !profile.media.chosen.is_empty());
-        let chooses = choosing || event.modifiers().control;
+        let Some(profile) = &self.profile else { return false };
+        // Songs of a profile have numbers of their own.
+        let may = profile.section != Some(Section::Tunes);
+        let chooses = may && (!profile.media.chosen.is_empty() || event.modifiers().control);
         if chooses {
             self.media_choose(id, cx);
         }

@@ -51,6 +51,8 @@ pub struct Sections {
     /// The chat, whose profile is beside it or over it, and what is open there
     pub profile: Turn<(Option<i64>, i64, Option<Section>)>,
     pub settings: Turn<Page>,
+    /// A profile was over the chat then.
+    pub hides: bool,
     /// Something lay over the columns, or over the settings, when they were
     /// drawn last: the picture of the window has it too.
     pub covered: (bool, bool),

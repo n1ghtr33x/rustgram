@@ -222,6 +222,14 @@ impl Chosen {
 }
 
 impl Rustgram {
+    /// What was chosen in the chat or in its shared media is passed on or gone.
+    pub fn chosen_done(&mut self) {
+        self.chosen = Default::default();
+        if let Some(profile) = &mut self.profile {
+            profile.media.chosen.clear();
+        }
+    }
+
     /// HistoryInner::hasSelectRestriction: what may not be passed on is not
     /// chosen either, but by those who may delete it.
     pub fn may_select(&self) -> bool {

@@ -243,6 +243,13 @@ mod tests {
                     before = part;
                 }
             }
+            // Keys go through tables and conditions too.
+            let whole = |part: &&str| !part.ends_with('_') && !part.contains('{');
+            let keys = source.split('"').filter(|part| part.starts_with("lng_") || part.starts_with("own_"));
+            for part in keys.filter(whole) {
+                let there = english.contains_key(part) || english.contains_key(&format!("{part}#other"));
+                assert!(there, "{name}: {part}");
+            }
         }
     }
 }

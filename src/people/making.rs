@@ -77,7 +77,7 @@ pub struct Adding {
     /// Zero while the group is still to be made
     chat: i64,
     new: Option<New>,
-    find: Entity<TextInput>,
+    pub find: Entity<TextInput>,
     chosen: Vec<i64>,
     /// Those that Telegram has found by the words
     found: Vec<i64>,
@@ -93,6 +93,7 @@ pub struct Public {
     said: Option<(bool, &'static str)>,
     /// The link of a private channel
     link: String,
+    busy: bool,
 }
 
 /// What can be told about a public name before Telegram is asked
@@ -180,7 +181,11 @@ impl Rustgram {
         let find = self.people_field(t("lng_participant_filter"), cx);
         cx.subscribe_in(&find, window, |this, find, event, window, cx| match event {
             InputEvent::Changed => this.making_search(find.read(cx).text().trim().to_string(), cx),
-            InputEvent::Submitted => this.submit_contacts(window, cx),
+            InputEvent::Submitted => match this.making_first(cx) {
+                Some(id) => this.making_pick(id, cx),
+                None if find.read(cx).text().trim().is_empty() => this.submit_contacts(window, cx),
+                None => {}
+            },
             _ => {}
         })
         .detach();
@@ -188,6 +193,26 @@ impl Rustgram {
         let page = Adding { chat, new, find, chosen: Vec::new(), found: Vec::new(), busy: false };
         self.making_show(Making::People(page), window, cx);
         window.focus(&focus, cx);
+    }
+
+    /// The first of those that the words in the field have found:
+    /// PeerListContent::submitted
+    fn making_first(&mut self, cx: &mut Context<Self>) -> Option<i64> {
+        let Some(Making::People(page)) = self.making_page() else { return None };
+        let page = page.clone();
+        let query = page.find.read(cx).text().trim().to_string();
+        if query.is_empty() { None } else { self.addable(&page, &query).first().copied() }
+    }
+
+    /// Chooses somebody, or not any more. The next one is looked for anew:
+    /// peerListSetRowChecked
+    fn making_pick(&mut self, id: i64, cx: &mut Context<Self>) {
+        let Some(Making::People(page)) = self.making_page() else { return };
+        toggle(&mut page.chosen, id);
+        if page.chosen.contains(&id) {
+            page.find.clone().update(cx, |find, cx| find.set("", cx));
+        }
+        cx.notify();
     }
 
     /// Asks Telegram for people whom the user does not know yet.
@@ -252,6 +277,7 @@ impl Rustgram {
                 None => self.people_add(page.chat, page.chosen, true, window, cx),
             },
             Making::Sure { chat, people, history, .. } => self.people_add(chat, people, history, window, cx),
+            Making::Public(page) if page.busy => {}
             Making::Public(page) => self.make_public(page, window, cx),
             Making::Link { chat, chosen, .. } => self.send_invites(chat, chosen, window, cx),
         }
@@ -263,9 +289,28 @@ impl Rustgram {
         group && (self.client().is_none() || chat > CHANNELS)
     }
 
+    /// Whether the box where this name was written is still open. In both of
+    /// its steps it is marked whether Telegram makes the group already.
+    fn making_waits(&mut self, name: &Entity<TextInput>, busy: bool) -> bool {
+        let first = self.open_box(|dialog| match dialog {
+            Dialog::Contacts(Contacts::Making(Making::New(new))) if new.name == *name => Some(new),
+            _ => None,
+        });
+        let Some(first) = first else { return false };
+        first.busy = busy;
+        let second = self.open_box(|dialog| match dialog {
+            Dialog::Contacts(Contacts::Making(Making::People(page))) => Some(page),
+            _ => None,
+        });
+        if let Some(second) = second {
+            second.busy = busy;
+        }
+        true
+    }
+
     fn make_chat(&mut self, new: New, people: Vec<i64>, window: &mut Window, cx: &mut Context<Self>) {
         let [name, about] = [&new.name, &new.about].map(|field| field.read(cx).text().trim().to_string());
-        let New { channel, topics, span, photo, .. } = new;
+        let New { channel, topics, span, photo, name: field, .. } = new;
         let Some(client) = self.client() else {
             let id = self.chats.iter().map(|chat| chat.id).max().unwrap_or(0) + 1000;
             let mut chat = model::Chat::new(id, if channel { ChatKind::Channel } else { ChatKind::Group }, name);
@@ -276,14 +321,8 @@ impl Rustgram {
             self.chats.push(chat);
             return self.made_chat(id, channel, people, Vec::new(), window, cx);
         };
-        self.making_change(
-            |page| match page {
-                Making::New(new) => new.busy = true,
-                Making::People(page) => page.busy = true,
-                _ => {}
-            },
-            cx,
-        );
+        self.making_waits(&field, true);
+        cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let work = async {
                 let (id, failed) = if !channel && !topics {
@@ -311,17 +350,12 @@ impl Rustgram {
             };
             let result = work.await;
             let _ = this.update_in(cx, |this, window, cx| match result {
+                // Without its box it only comes into the list of chats.
+                Ok(_) if !this.making_waits(&field, true) => {}
                 Ok((id, failed)) => this.made_chat(id, channel, Vec::new(), failed, window, cx),
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.making_change(
-                        |page| match page {
-                            Making::New(new) => new.busy = false,
-                            Making::People(page) => page.busy = false,
-                            _ => {}
-                        },
-                        cx,
-                    );
+                    this.making_waits(&field, false);
                     let what = if channel { "канал" } else { "группу" };
                     this.notify_user(format!("Не удалось создать {what}: {}", error.message), cx);
                 }
@@ -352,7 +386,7 @@ impl Rustgram {
                 }
             })
             .detach();
-            let page = Public { chat: id, open: true, name: name.clone(), said: None, link: String::new() };
+            let page = Public { chat: id, open: true, name: name.clone(), said: None, link: String::new(), busy: false };
             self.making_show(Making::Public(page), window, cx);
             window.focus(&name.focus_handle(cx), cx);
             self.load_public_link(id, cx);
@@ -441,8 +475,9 @@ impl Rustgram {
 
     fn make_public(&mut self, page: Public, window: &mut Window, cx: &mut Context<Self>) {
         let (chat, name) = (page.chat, page.name.read(cx).text().trim().to_string());
+        // Whom to add is asked once the box is closed: `making_closed`.
         if !page.open {
-            return self.ask_adding(chat, window, cx);
+            return self.close_dialog(window, cx);
         }
         if let Some(problem) = name_problem(&name) {
             return self.making_change(
@@ -456,19 +491,37 @@ impl Rustgram {
         }
         let Some(client) = self.client() else {
             self.demo_links.insert(chat, name);
-            return self.ask_adding(chat, window, cx);
+            return self.close_dialog(window, cx);
         };
+        let waits = move |this: &mut Self, busy: bool| match this.making_page() {
+            Some(Making::Public(page)) if page.chat == chat => {
+                page.busy = busy;
+                true
+            }
+            _ => false,
+        };
+        waits(self, true);
         cx.spawn_in(window, async move |this, cx| {
             let done = functions::set_supergroup_username(CHANNELS - chat, name, client).await;
             let _ = this.update_in(cx, |this, window, cx| match done {
-                Ok(_) => this.ask_adding(chat, window, cx),
+                Ok(_) if waits(this, true) => this.close_dialog(window, cx),
+                Ok(_) => {}
                 Err(error) => {
+                    waits(this, false);
                     eprintln!("TDLib: {} {}", error.code, error.message);
                     this.notify_user(format!("Не удалось сохранить ссылку: {}", error.message), cx);
                 }
             });
         })
         .detach();
+    }
+
+    /// However the box about the link of a new channel is closed, it is asked
+    /// next whom to add: SetupChannelBox::prepare.
+    pub fn making_closed(&mut self, page: &Making, window: &mut Window, cx: &mut Context<Self>) {
+        if let Making::Public(page) = page {
+            self.ask_adding(page.chat, window, cx);
+        }
     }
 
     /// Adds people. `history` shows them the last messages of a small group.
@@ -538,16 +591,23 @@ impl Rustgram {
                     Some(name) => format!("https://t.me/{name}"),
                     None => invite_link(chat, client).await?,
                 };
-                for user in people {
+                let send = async |user| {
                     let enums::Chat::Chat(to) = functions::create_private_chat(user, false, client).await?;
                     let content = InputMessageContent::InputMessageText(types::InputMessageText {
                         text: types::FormattedText { text: link.clone(), entities: Vec::new() },
                         link_preview_options: None,
                         clear_draft: false,
                     });
-                    functions::send_message(to.id, None, None, None, content, client).await?;
+                    functions::send_message(to.id, None, None, None, content, client).await
+                };
+                // One who cannot be written to does not keep it from the rest.
+                let mut result = Ok(());
+                for user in people {
+                    if let Err(error) = send(user).await {
+                        result = Err(error);
+                    }
                 }
-                Ok::<_, types::Error>(())
+                result
             };
             let result = work.await;
             let _ = this.update(cx, |this, cx| match result {
@@ -747,16 +807,8 @@ impl Rustgram {
         let rows: Vec<Stateful<Div>> = found
             .into_iter()
             .map(|id| {
-                self.contact_row(id, page.chosen.contains(&id)).on_click(cx.listener(move |this, _, _, cx| {
-                    this.making_change(
-                        |page| {
-                            if let Making::People(page) = page {
-                                toggle(&mut page.chosen, id);
-                            }
-                        },
-                        cx,
-                    )
-                }))
+                self.contact_row(id, page.chosen.contains(&id))
+                    .on_click(cx.listener(move |this, _, _, cx| this.making_pick(id, cx)))
             })
             .collect();
         let rows = div()

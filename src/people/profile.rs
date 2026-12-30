@@ -250,7 +250,7 @@ fn top_button_of(id: &'static str, name: &'static str, fg: gpui::Hsla, scale: f3
 
 impl Rustgram {
     /// The name, status and photo of a chat or person.
-    fn peer(&self, id: i64) -> (String, String, bool, Option<PathBuf>) {
+    pub fn peer(&self, id: i64) -> (String, String, bool, Option<PathBuf>) {
         // The chat with oneself is «Избранное», but the profile has a name.
         if let Some(chat) = self.chat(id).filter(|_| id != self.me) {
             return (chat.title.clone(), chat.status.clone(), chat.online, chat.photo.clone());
@@ -423,6 +423,14 @@ impl Rustgram {
         let fg = c(if tinted { "windowFgActive" } else { "windowBoldFg" });
         let (height, left, buttons) = cover_left(-profile.scroll.offset().y.as_f32());
         let between = |bar: f32, cover: f32| bar + (cover - bar) * left;
+        let acts = self.profile_acts(profile);
+        // infoProfileTopBarActionButtonsPadding, and TextPadding on both sides
+        let room = (width - 36. - 10. * acts.len() as f32) / (acts.len() + 1) as f32 - 8.;
+        // FittingFont: the words shrink before they are cut.
+        let fitting = |label: &str| {
+            let fits = |size: &f32| crate::chats::quick::width(label, FontWeight::NORMAL, *size, cx) <= room;
+            [11., 10.].into_iter().find(fits).unwrap_or(9.)
+        };
         let action = |id: &'static str, name: &'static str, label: &'static str| {
             // kIconFadeStart
             let sign = ((buttons - 0.4) / 0.6).max(0.);
@@ -451,11 +459,13 @@ impl Rustgram {
                 .child(
                     div()
                         .absolute()
-                        .w_full()
+                        .left(px(4.))
+                        .right(px(4.))
+                        .truncate()
                         // infoProfileTopBarActionButtonTextTop; it shrinks to its middle.
                         .top(px(half + 15. - (half - 15.) * words))
                         .text_center()
-                        .text_size(px(11. * words))
+                        .text_size(px(fitting(label) * words))
                         .line_height(px(15. * words))
                         .text_color(fg)
                         .child(label),
@@ -559,7 +569,7 @@ impl Rustgram {
                         .h(px(BUTTONS.0 * buttons))
                         .flex()
                         .gap(px(10.))
-                        .children(self.profile_acts(profile).into_iter().map(|act| {
+                        .children(acts.into_iter().map(|act| {
                             let (id, icon, words) = act.look();
                             action(id, icon, words).on_click(cx.listener(
                                 move |this, event: &ClickEvent, window, cx| this.profile_act(act, event, window, cx),

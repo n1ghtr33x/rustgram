@@ -67,6 +67,8 @@ struct Place {
     own: bool,
     person: bool,
     bot: bool,
+    /// The account is deleted.
+    gone: bool,
     /// There is a chat with settings of its own
     known: bool,
     muted: bool,
@@ -89,7 +91,7 @@ fn acts(place: &Place) -> Vec<Act> {
         (Act::Message, place.person),
         (Act::Join, group && !place.joined),
         (if place.muted { Act::Unmute } else { Act::Mute }, place.known),
-        (Act::Call, place.person && !place.bot),
+        (Act::Call, place.person && !place.bot && !place.gone),
         (either(Act::Discuss, Act::Channel), group && place.linked),
         (Act::Manage, place.may_manage),
         (either(Act::LiveStream, Act::VideoChat), group && place.joined && place.room),
@@ -120,6 +122,7 @@ impl Rustgram {
             own: profile.user == self.me,
             person: self.is_person(profile.peer),
             bot: self.people.get(&profile.user).is_some_and(|person| person.bot),
+            gone: self.peer(profile.peer).0 == t("lng_deleted"),
             known: chat.is_some(),
             muted: chat.is_some_and(|chat| chat.muted),
             joined: chat.is_some_and(|chat| chat.joined),
@@ -421,6 +424,7 @@ mod tests {
         let person = Place { person: true, known: true, ..Place::default() };
         assert_eq!(acts(&person), [Act::Message, Act::Mute, Act::Call]);
         assert_eq!(acts(&Place { bot: true, ..person.clone() }), [Act::Message, Act::Mute]);
+        assert_eq!(acts(&Place { gone: true, ..person.clone() }), [Act::Message, Act::Mute]);
         assert_eq!(acts(&Place { own: true, ..person }), [Act::Photo, Act::Story, Act::Edit]);
         let group = Place { known: true, joined: true, muted: true, ..Place::default() };
         assert_eq!(acts(&group), [Act::Unmute, Act::Leave]);

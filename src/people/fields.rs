@@ -65,14 +65,17 @@ impl Rustgram {
                 }))
         });
         let others: Vec<_> = others.collect();
-        let label = div()
-            .mt(px(3.))
-            .flex()
-            .flex_wrap()
-            .gap(px(4.))
-            .text_color(c("windowSubTextFg"))
-            .child(if others.is_empty() { what.to_string() } else { format!("{what},") })
-            .when(!others.is_empty(), |el| el.child(t("lng_info_usernames_label")).children(others));
+        let label = div().mt(px(3.)).text_color(c("windowSubTextFg"));
+        let label = match others.is_empty() {
+            true => label.child(what),
+            false => label
+                .flex()
+                .flex_wrap()
+                .gap(px(4.))
+                .child(format!("{what},"))
+                .child(t("lng_info_usernames_label"))
+                .children(others),
+        };
         let button = |id: &'static str, name: &'static str, right: f32| {
             div()
                 .id(id)

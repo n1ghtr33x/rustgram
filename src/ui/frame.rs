@@ -139,9 +139,16 @@ impl Render for Rustgram {
                 .when(!single, |el| el.relative().child(self.edge(left, cx)))
                 .into_any_element(),
         };
-        let composes = self.can_write() && !self.may_start();
-        if !composes && self.composer.focus_handle(cx).is_focused(window) {
+        // A profile over the chat takes the keys from the field under it.
+        let hides = self.profile.is_some() && side_end >= main;
+        let composes = self.can_write() && !self.may_start() && !hides;
+        let field = self.composer.focus_handle(cx);
+        if !composes && field.is_focused(window) {
             window.focus(&self.root_focus, cx);
+        }
+        let hid = std::mem::replace(&mut self.sections.hides, hides);
+        if hid && composes && self.root_focus.is_focused(window) {
+            window.focus(&field, cx);
         }
         let menu = draw!(self.menu, menu, self.menu.as_ref().map(|menu| {
             message_menu(

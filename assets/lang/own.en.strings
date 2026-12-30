@@ -85,3 +85,9 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_set_own_about" = "Right-click a sticker to make it the cover or to delete it.";
 "own_find_emoji" = "Search emoji";
 "own_found" = "Found";
+"lng_manage_messages_ttl_never" = "Never";
+"lng_manage_messages_ttl_after1" = "1 day";
+"lng_manage_messages_ttl_after2" = "7 days";
+"lng_manage_messages_ttl_after3" = "1 month";
+"lng_profile_export_channel" = "Export channel history";
+"lng_recent_hide_button" = "Hide";

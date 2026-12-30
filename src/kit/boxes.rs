@@ -220,6 +220,16 @@ pub struct Boxes {
 }
 
 impl Boxes {
+    /// What makes two boxes the same one. The steps of a new group, and what
+    /// the list of contacts asks, lie over one another.
+    fn kind(dialog: &Dialog) -> impl PartialEq + use<> {
+        let step = match dialog {
+            Dialog::Contacts(contacts) => Some(contacts.step()),
+            _ => None,
+        };
+        (std::mem::discriminant(dialog), step)
+    }
+
     /// showBox with LayerOption::KeepOther: `new` lies over the open box,
     /// which keeps `focus` for its return. A box of a kind that is in the
     /// stack already is the next step of that box: it takes its place, and
@@ -230,8 +240,8 @@ impl Boxes {
             // Without an open box nothing is under it.
             None => self.under.clear(),
         }
-        let kind = std::mem::discriminant(&new);
-        if let Some(at) = self.under.iter().position(|(other, _)| std::mem::discriminant(other) == kind) {
+        let kind = Self::kind(&new);
+        if let Some(at) = self.under.iter().position(|(other, _)| Self::kind(other) == kind) {
             self.under.truncate(at);
         }
         *top = Some(new);
@@ -485,6 +495,10 @@ impl Rustgram {
             Some(Dialog::Hand(hand)) => hand.find.clone(),
             Some(Dialog::Except(except)) => except.find.clone(),
             Some(Dialog::Font(fonts)) => fonts.find().clone(),
+            Some(Dialog::Contacts(contacts)) => match contacts.find() {
+                Some(find) => find.clone(),
+                None => return false,
+            },
             _ => return false,
         };
         let full = !field.read(cx).text().is_empty();
@@ -543,6 +557,9 @@ impl Rustgram {
                 let field = if self.photos.is_empty() { &self.composer } else { &self.caption };
                 window.focus(&field.focus_handle(cx), cx);
             }
+        }
+        if let Some(Dialog::Contacts(crate::people::contacts::Contacts::Making(page))) = &closed {
+            self.making_closed(page, window, cx);
         }
         cx.notify();
     }

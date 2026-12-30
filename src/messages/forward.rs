@@ -225,7 +225,7 @@ impl Rustgram {
             [one] => format!("Переслано: {}", self.chat_name(one)),
             _ => format!("Переслано в чаты: {}", to.len()),
         };
-        self.chosen = Default::default();
+        self.chosen_done();
         // The mark in the box may have brought the names back.
         let bare = std::mem::take(&mut self.passing.bare) && parcel.nameless;
         for to in to {

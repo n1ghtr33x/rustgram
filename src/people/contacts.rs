@@ -31,6 +31,24 @@ pub enum Contacts {
 }
 
 impl Contacts {
+    /// Which of the boxes it is
+    pub fn step(&self) -> impl PartialEq + use<> {
+        let making = match self {
+            Self::Making(page) => Some(std::mem::discriminant(page)),
+            _ => None,
+        };
+        (std::mem::discriminant(self), making)
+    }
+
+    /// The field that filters the list
+    pub fn find(&self) -> Option<&Entity<TextInput>> {
+        match self {
+            Self::All(list) => Some(&list.find),
+            Self::Making(Making::People(page)) => Some(&page.find),
+            _ => None,
+        }
+    }
+
     /// Of the main button: attentionBoxButton under what cannot be taken back
     pub fn color(&self) -> &'static str {
         match self {
@@ -204,7 +222,8 @@ impl Rustgram {
     }
 
     fn drop_contacts(&mut self, people: Vec<i64>, window: &mut Window, cx: &mut Context<Self>) {
-        self.ask_contacts(window, cx);
+        self.close_dialog(window, cx);
+        self.contacts_list(|list| list.chosen.clear(), cx);
         if let Some(client) = self.client() {
             return self.attempt("Не удалось удалить контакты", cx, functions::remove_contacts(people, client));
         }
@@ -242,7 +261,10 @@ impl Rustgram {
             let _ = this.update_in(cx, |this, window, cx| match answer {
                 Ok(ImportedContacts::ImportedContacts(found)) => {
                     match found.user_ids.first().copied().filter(|user| *user != 0) {
-                        Some(user) => this.write_to(user, window, cx),
+                        Some(user) => {
+                            this.close_box(|box_| matches!(box_, Dialog::Contacts(Contacts::All(_))), window, cx);
+                            this.write_to(user, window, cx)
+                        }
                         None => {
                             this.notify_user(format!("{first}: этого номера нет в Telegram"), cx)
                         }

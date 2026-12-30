@@ -295,7 +295,7 @@ impl Rustgram {
         revoke: bool,
         cx: &mut Context<Self>,
     ) {
-        self.chosen = Default::default();
+        self.chosen_done();
         cx.notify();
         if let Some(td) = &self.td {
             let request = functions::delete_messages(chat, ids, revoke, td.client);
