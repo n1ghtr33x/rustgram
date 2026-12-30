@@ -39,7 +39,6 @@ use windows::{
         Media::Multimedia::mciSendStringW,
         System::SystemInformation::GetTickCount,
         UI::{
-            HiDpi::GetDpiForWindow,
             Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
             Shell::{
                 QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
@@ -436,9 +435,10 @@ fn area(cx: &App) -> Option<(f32, f32)> {
     let (left, top, right, bottom) = match hidden::on() {
         true => (-20000., -20000., -20000., -20000.),
         false => {
-            let area = screen(cx)?.visible_bounds();
-            let [left, top] = [area.left(), area.top()].map(|n| n.as_f32());
-            (left, top, area.right().as_f32(), area.bottom().as_f32())
+            let screen = screen(cx)?;
+            let (area, by) = (screen.visible_bounds(), crate::kit::scale::against(&screen));
+            let sides = [area.left(), area.top(), area.right(), area.bottom()];
+            <(f32, f32, f32, f32)>::from(sides.map(|n| n.as_f32() / by))
         }
     };
     let x = if corner.is_left() { left + DELTA_X } else { right - DELTA_X - WIDTH };
@@ -458,7 +458,7 @@ fn put(handle: isize, x: f32, y: f32, height: f32) {
     let hwnd = HWND(handle as *mut _);
     // SAFETY: a stale handle only makes the calls fail.
     unsafe {
-        let scale = GetDpiForWindow(hwnd).max(96) as f32 / 96.;
+        let scale = crate::kit::scale::of(handle);
         let [x, y, w, h] = [x, y, WIDTH, height].map(|n| (n * scale).round() as i32);
         // Windows adds an invisible frame to resize by; it goes around our size.
         let (mut outer, mut inner, mut corner) =
@@ -1564,6 +1564,7 @@ impl Popup {
 
 impl Render for Popup {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::kit::scale::keep(window, cx);
         let scale = window.scale_factor();
         let id = self.id;
         let close = self.closing(id);

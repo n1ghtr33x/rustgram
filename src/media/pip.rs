@@ -27,7 +27,6 @@ use windows::Win32::{
         MONITORINFO, MonitorFromPoint,
     },
     UI::{
-        HiDpi::GetDpiForWindow,
         WindowsAndMessaging::{
             GWL_EXSTYLE, GetClientRect, GetWindowLongPtrW, GetWindowRect, HWND_TOPMOST, SWP_NOACTIVATE,
             SWP_SHOWWINDOW, SetWindowLongPtrW, SetWindowPos, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
@@ -186,7 +185,7 @@ fn lay(handle: isize, rect: Rect, attached: Side) {
         if own != style {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, own);
         }
-        let scale = GetDpiForWindow(hwnd).max(96) as f32 / 96.;
+        let scale = crate::kit::scale::of(handle);
         let [left, top, right, bottom] = shadow(attached).map(|n| (n * scale).round());
         // Windows adds an invisible frame to resize by; it goes around our size.
         let (mut outer, mut inner, mut corner) = (RECT::default(), RECT::default(), POINT::default());
@@ -524,6 +523,7 @@ impl Pip {
 
 impl Render for Pip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::kit::scale::keep(window, cx);
         keep_from_capture(window, self.protect);
         if self.glide.is_some() {
             let now = self.now();

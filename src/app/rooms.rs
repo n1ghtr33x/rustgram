@@ -289,6 +289,7 @@ impl Room {
 
 impl Render for Room {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::kit::scale::keep(window, cx);
         let title = self.view.read(cx).room_title();
         if title != self.title {
             window.set_window_title(&title);

@@ -524,6 +524,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::kit::scale::keep(window, cx);
         match self.lock_page(window, cx) {
             Some(page) => page,
             None => div().size_full().relative().child(self.view()).children(self.rooms_offer(window.scale_factor(), cx)),
