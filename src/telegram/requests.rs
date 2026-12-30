@@ -306,7 +306,8 @@ impl Rustgram {
     }
 
     pub fn message(&self, chat: i64, id: i64) -> Option<&Message> {
-        self.chat(chat)?.messages.iter().find(|m| m.id == id)
+        let own = self.chat(chat)?.messages.iter().find(|m| m.id == id);
+        own.or_else(|| self.log_message(id))
     }
 
     pub fn message_mut(&mut self, chat: i64, id: i64) -> Option<&mut Message> {

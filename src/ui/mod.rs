@@ -407,7 +407,9 @@ pub struct Rustgram {
     pub known: HashMap<i64, crate::groups::manage::Known>,
     pub manage_number: u64,
     /// In whose name one can write, by group
-    pub speakers: HashMap<i64, crate::groups::journal::Speakers>,
+    pub speakers: HashMap<i64, crate::groups::speakers::Speakers>,
+    /// The recent actions that are shown in the place of the open chat
+    pub log: Option<crate::groups::journal::Log>,
     pub recent: crate::chats::recent::Recent,
     /// The list of chats: where it is scrolled to and what is known for its rows
     pub chat_list: crate::chats::list::ListState,
@@ -669,6 +671,7 @@ impl Rustgram {
             known: HashMap::new(),
             manage_number: 0,
             speakers: HashMap::new(),
+            log: None,
             recent: Default::default(),
             chat_list: Default::default(),
             slow: HashMap::new(),

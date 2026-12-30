@@ -6,8 +6,6 @@ use crate::{
     kit::boxes::Dialog,
     kit::emoji,
     kit::lang::t,
-    messages::later::small,
-    groups::manage::Sure,
     kit::theme::c,
     ui::{Rustgram, menu_item, popup},
 };
@@ -104,91 +102,6 @@ impl Rustgram {
             let _ = this.update(cx, |this, cx| {
                 this.forums.put_in_order(chat, &old);
                 this.notify_user("Не удалось изменить порядок тем".into(), cx);
-            });
-        })
-        .detach();
-    }
-
-    /// The links that no longer work, below the others
-    pub fn revoked_links(&self, chat: i64, cx: &mut Context<Self>) -> Option<Div> {
-        let links = self.known.get(&chat)?.revoked.clone();
-        if links.is_empty() {
-            return None;
-        }
-        let drop = |el: Stateful<Div>, link: Option<String>, cx: &mut Context<Self>| {
-            el.on_click(cx.listener(move |this, _, window, cx| {
-                let sure = Sure::DropRevoked { chat, link: link.clone() };
-                this.ask(Dialog::Sure(sure), window, cx)
-            }))
-        };
-        let rows: Vec<_> = links
-            .into_iter()
-            .enumerate()
-            .map(|(i, url)| {
-                div()
-                    .py(px(5.))
-                    .flex()
-                    .gap(px(12.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(c("windowSubTextFg"))
-                            .child(url.clone()),
-                    )
-                    .child(drop(
-                        small(("revoked-drop", i), "Удалить", "attentionButtonFg"),
-                        Some(url),
-                        cx,
-                    ))
-            })
-            .collect();
-        let head = div()
-            .flex()
-            .justify_between()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child("Отозванные ссылки"))
-            .child(drop(small("revoked-all", "Удалить все", "attentionButtonFg"), None, cx));
-        Some(
-            div()
-                .mt(px(16.))
-                .child(head)
-                .child(crate::kit::scroll::scrolled("revoked-scroll", div().id("revoked").mt(px(4.)).max_h(px(90.)).overflow_y_scroll().children(rows), |bar| bar.solid().edges())),
-        )
-    }
-
-    /// Forgets one revoked link, or all of them.
-    pub fn drop_revoked(
-        &mut self,
-        chat: i64,
-        link: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let page = crate::groups::manage::Page::Links;
-        self.ask_manage(chat, page, window, cx);
-        let (me, client) = (self.me, self.client());
-        cx.spawn(async move |this, cx| {
-            let done = match (client, link.clone()) {
-                (None, _) => Ok(()),
-                (Some(client), Some(link)) => {
-                    functions::delete_revoked_chat_invite_link(chat, link, client).await
-                }
-                (Some(client), None) => {
-                    functions::delete_all_revoked_chat_invite_links(chat, me, client).await
-                }
-            };
-            let _ = this.update(cx, |this, cx| match done {
-                Ok(()) => {
-                    if let Some(known) = this.known.get_mut(&chat) {
-                        known.revoked.retain(|url| link.as_ref().is_some_and(|link| link != url));
-                    }
-                    cx.notify();
-                }
-                Err(error) => {
-                    eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.notify_user(format!("Не получилось: {}", error.message), cx);
-                }
             });
         })
         .detach();

@@ -2,508 +2,298 @@
 
 use super::*;
 use crate::{
-    kit::boxes::Dialog,
-    kit::emoji,
+    kit::boxes::{Dialog, label},
+    kit::scroll::scrolled,
     messages::later::small,
-    telegram::model::{self, ChatKind},
-    settings::window::{danger, row, toggle},
-    kit::theme::c,
-    ui::Rustgram,
+    settings::window::{danger, gap, note, page_row, toggle_named},
 };
-use gpui::{
-    ClipboardItem, Context, Div, Stateful, div, px,
-};
-use tdlib_rs::{
-    enums::ChatMemberStatus as Status,
-    types::ChatAdministratorRights as Rights,
-};
+use gpui::{SharedString, Stateful};
+
+/// How high the pages are at most: boxMaxListHeight
+const HIGH: f32 = 492.;
+/// The title of a box, its way back, its buttons and boxVerticalMargin around it
+const AROUND: f32 = 48. + 26. + 60. + 2. * 10.;
+
+/// How high a page may be in a window
+// ponytail: taken when a page is opened; a window that is made lower meanwhile
+// cuts it until the next page.
+pub fn high(window: &Window) -> f32 {
+    (window.viewport_size().height.as_f32() - AROUND).clamp(120., HIGH)
+}
 
 impl Rustgram {
     /// The title and the main button
     pub fn manage_words(&self, manage: &Manage) -> (&'static str, &'static str) {
+        if let Some(quest) = &manage.quest {
+            return (quest.title, quest.action);
+        }
         let channel = self.is_channel(manage.chat);
+        let save = t("lng_settings_save");
         match manage.page {
             Page::Main => (
-                if channel { "Управление каналом" } else { "Управление группой" },
-                if self.chat(manage.chat).is_some_and(|chat| chat.power.info) { "Сохранить" } else { "" },
+                t(if channel { "lng_manage_channel_title" } else { "lng_manage_group_title" }),
+                if self.chat(manage.chat).is_some_and(|chat| chat.power.info) { save } else { "" },
             ),
-            Page::Public => ("Публичная ссылка", "Сохранить"),
-            Page::Slow => ("Медленный режим", ""),
-            Page::Reactions => ("Реакции", "Сохранить"),
-            Page::Discussion => ("Обсуждение", ""),
-            Page::Stickers => ("Стикеры группы", ""),
-            Page::Permissions => ("Разрешения участников", "Сохранить"),
-            Page::Admin(_) => ("Права админа", "Сохранить"),
-            Page::Limit(_) => ("Ограничения участника", "Сохранить"),
-            Page::Removed => ("Удалённые пользователи", ""),
-            Page::Links => ("Пригласительные ссылки", ""),
-            Page::Requests => ("Заявки на вступление", ""),
-            Page::Topic(None) => ("Новая тема", "Создать"),
-            Page::Topic(Some(_)) => ("Название темы", "Сохранить"),
+            Page::Kind => {
+                (t(if channel { "lng_manage_peer_channel_type" } else { "lng_manage_peer_group_type" }), save)
+            }
+            Page::TooMany => (t("lng_links_limit_title"), ""),
+            Page::Reactions => (t("lng_manage_peer_reactions"), save),
+            Page::Discussion => {
+                (t(if channel { "lng_manage_discussion_group" } else { "lng_manage_linked_channel" }), "")
+            }
+            Page::NewGroup => (t("lng_create_group_title"), t("lng_create_group_create")),
+            Page::Stickers => (t("lng_group_stickers"), ""),
+            Page::Permissions => (t("lng_manage_peer_permissions"), save),
+            Page::Admin(id) => {
+                (t("lng_rights_edit_admin"), if self.may_edit_admin(manage.chat, id) { save } else { "" })
+            }
+            Page::Limit(_) => (t("lng_rights_user_restrictions"), save),
+            Page::Crew(role) => (role.title(channel, false), ""),
+            Page::Choose(role) => (role.title(channel, true), ""),
+            Page::Links | Page::Others(_) => (t("lng_group_invite_title"), ""),
+            Page::Link => (t("lng_manage_peer_link_invite"), ""),
+            Page::EditLink if manage.chosen.is_empty() => {
+                (t("lng_group_invite_new_title"), t("lng_formatting_link_create"))
+            }
+            Page::EditLink => (t("lng_group_invite_edit_title"), save),
+            Page::Moderate => self.moderate_words(manage),
+            Page::Topic(_) => (t("lng_forum_topic_edit"), save),
+        }
+    }
+
+    /// The page that the open one was opened from
+    fn manage_up(&self, manage: &Manage) -> Option<Page> {
+        match manage.page {
+            Page::Main | Page::Moderate | Page::Topic(_) => None,
+            Page::Admin(_) | Page::Limit(_) => manage.from,
+            Page::TooMany => Some(Page::Kind),
+            Page::NewGroup => Some(Page::Discussion),
+            // Only groups say what members may do.
+            Page::Crew(Role::Exceptions | Role::Removed) if !self.is_channel(manage.chat) => Some(Page::Permissions),
+            Page::Crew(role) => Some(role.parent()),
+            Page::Choose(role) => Some(Page::Crew(role)),
+            Page::Others(_) => Some(Page::Links),
+            Page::Link => manage.from.or(Some(Page::Links)),
+            Page::EditLink if manage.chosen.is_empty() => Some(Page::Links),
+            Page::EditLink => Some(Page::Link),
+            _ => Some(Page::Main),
         }
     }
 
     pub fn manage_box(&self, manage: &Manage, cx: &mut Context<Self>) -> Div {
-        let error = manage.error.as_deref().map(error_line);
-        let busy = manage.busy.then(|| {
-            div().mt(px(12.)).text_color(c("windowSubTextFg")).child("Подождите...")
-        });
         let chat = manage.chat;
-        let back = matches!(
-            manage.page,
-            Page::Public | Page::Slow | Page::Reactions | Page::Discussion | Page::Stickers | Page::Permissions | Page::Removed | Page::Links | Page::Requests
-        )
-        .then(|| {
-            div().mb(px(8.)).child(small("manage-back", "‹ Назад", "windowActiveTextFg").on_click(
-                cx.listener(move |this, _, window, cx| {
-                    this.ask_manage(chat, Page::Main, window, cx)
-                }),
-            ))
+        let error = manage.error.as_ref().map(|text| {
+            div().mt(px(12.)).text_color(c("attentionButtonFg")).child(text.clone())
         });
-        let known = self.known.get(&chat);
-        let waiting = chat != 0
-            && !known.is_some_and(|known| known.ready)
-            && !matches!(manage.page, Page::Topic(_));
-        let body = if waiting {
-            div().text_color(c("windowSubTextFg")).child("Загружаем...")
-        } else {
+        if let Some(quest) = &manage.quest {
+            let other = quest.other.map(|label| {
+                small("manage-other", label, "windowActiveTextFg").mt(px(12.)).on_click(cx.listener(
+                    |this, _, window, cx| {
+                        if let Some(quest) = this.manage().and_then(|manage| manage.quest.take()) {
+                            cx.notify();
+                            (quest.then)(this, false, window, cx);
+                        }
+                    },
+                ))
+            });
+            return div().child(label(&quest.words.replace("**", ""))).children(other);
+        }
+        let busy = manage.busy.then(|| {
+            div().mt(px(12.)).text_color(c("windowSubTextFg")).child(t("lng_contacts_loading"))
+        });
+        let back = self.manage_up(manage).map(|page| {
+            let words: SharedString = format!("‹ {}", t("lng_go_back")).into();
+            let link = div().id("manage-back").cursor_pointer().text_color(c("windowActiveTextFg")).child(words);
+            div().mb(px(8.)).flex().child(link.on_click(cx.listener(move |this, _, window, cx| {
+                let Some((chosen, from)) = this.manage().map(|manage| (manage.chosen.clone(), manage.from)) else { return };
+                this.manage_open(chat, page, chosen, from, window, cx)
+            })))
+        });
+        let ready = chat == 0 || self.known.get(&chat).is_some_and(|known| known.ready);
+        let body = if ready || matches!(manage.page, Page::Topic(_) | Page::Moderate) {
             self.manage_page(manage, cx)
+        } else {
+            note(t("lng_contacts_loading"))
         };
-        div().children(back).child(body).children(error).children(busy)
+        let list = div().id("manage").max_h(px(manage.high)).overflow_y_scroll().child(body);
+        // Every page begins at its top.
+        let scroll: SharedString = format!("manage-{}-{:?}", manage.number, manage.page).into();
+        let list = scrolled(scroll, list, |bar| bar.solid().edges());
+        div().children(back).child(div().mx(px(-24.)).child(list)).children(error).children(busy)
     }
 
-    pub fn manage_page(&self, manage: &Manage, cx: &mut Context<Self>) -> Div {
+    fn manage_page(&self, manage: &Manage, cx: &mut Context<Self>) -> Div {
         let chat = manage.chat;
-        let hint = |text: &'static str| {
-            div().mt(px(10.)).text_color(c("windowSubTextFg")).text_size(px(12.)).child(text)
-        };
-        let scroll = |id: &'static str, height: f32| {
-            div().id(id).mx(px(-24.)).max_h(px(height)).overflow_y_scroll()
-        };
+        // These have no space at their sides of their own.
+        let field = |input| div().px(px(24.)).pb(px(8.)).child(line(input));
         match manage.page {
             Page::Main => self.manage_main(manage, cx),
-            Page::Public => div()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .child(div().flex_none().text_color(c("windowSubTextFg")).child("t.me/"))
-                        .child(div().flex_1().min_w_0().child(manage.first.clone())),
-                )
-                .child(hint("С публичной ссылкой чат найдёт и откроет кто угодно. Пустое поле сделает его закрытым.")),
-            Page::Slow => {
-                let now = self.known.get(&chat).map_or(0, |known| known.slow);
-                div()
-                    .child(hint("Сколько участник ждёт перед следующим сообщением. Админов это не касается."))
-                    .child(scroll("slow", 330.).mt(px(8.)).children(SLOW.map(|(delay, label)| {
-                        let mark = if delay == now { "✓" } else { "" };
-                        row(label, label, mark.into()).on_click(cx.listener(
-                            move |this, _, window, cx| this.set_slow(chat, delay, window, cx),
-                        ))
-                    })))
-            }
-            Page::Permissions | Page::Limit(_) => {
-                let forum = self.chat(chat).is_some_and(|chat| chat.forum);
-                let mut permissions = manage.permissions.clone();
-                let mut usual = everything();
-                if let (Page::Limit(_), Some(known)) = (manage.page, self.known.get(&chat)) {
-                    usual = known.permissions.clone();
-                }
-                let rows = PERMISSIONS
-                    .iter()
-                    .filter(|(label, _)| forum || *label != "Создавать темы")
-                    // Nobody is allowed what the whole group is not.
-                    .filter(|(_, flag)| *flag(&mut usual))
-                    .map(|(label, flag)| {
-                        let flag = *flag;
-                        toggle(label, label, *flag(&mut permissions)).on_click(cx.listener(
-                            move |this, _, _, cx| {
-                                if let Some(manage) = this.manage() {
-                                    let on = flag(&mut manage.permissions);
-                                    *on = !*on;
-                                }
-                                cx.notify();
-                            },
-                        ))
-                    });
-                let rows: Vec<_> = rows.collect();
-                let list = scroll("permissions", 340.).children(rows);
-                let Page::Limit(id) = manage.page else { return div().child(list) };
-                let name = self.chat_name(id);
-                div()
-                    .child(div().mb(px(8.)).child(emoji::text(&name)))
-                    .child(list)
-                    .child(self.choices("На сколько", &SPANS, manage.span, |m, v| m.span = v, cx))
-            }
-            Page::Admin(id) => {
-                let channel = self.is_channel(chat);
-                let known = self.known.get(&chat);
-                // An admin can only give what they have.
-                let mut own = match known.and_then(|known| known.statuses.get(&self.me)) {
-                    Some(Status::Administrator(admin)) => Some(admin.rights.clone()),
-                    _ => None,
-                };
-                let table: &[Flag<Rights>] = if channel { &CHANNEL_RIGHTS } else { &GROUP_RIGHTS };
-                let mut rights = manage.rights.clone();
-                let rows: Vec<_> = table
-                    .iter()
-                    .filter(|(_, flag)| own.as_mut().is_none_or(|own| *flag(own)))
-                    .map(|(label, flag)| {
-                        let flag = *flag;
-                        toggle(label, label, *flag(&mut rights)).on_click(cx.listener(
-                            move |this, _, _, cx| {
-                                if let Some(manage) = this.manage() {
-                                    let on = flag(&mut manage.rights);
-                                    *on = !*on;
-                                }
-                                cx.notify();
-                            },
-                        ))
-                    })
-                    .collect();
-                div()
-                    .child(div().mb(px(8.)).child(emoji::text(&self.chat_name(id))))
-                    .child(scroll("rights", 340.).children(rows))
-                    .when(!channel, |el| el.child(line(&manage.first)))
-            }
-            Page::Removed => {
-                let removed = self.known.get(&chat).map(|known| known.removed.clone());
-                let removed = removed.unwrap_or_default();
-                if removed.is_empty() {
-                    return div().text_color(c("windowSubTextFg")).child("Здесь пока никого нет");
-                }
-                div()
-                    .child(hint("Вернуться по ссылке они не могут. Нажмите, чтобы разрешить."))
-                    .child(scroll("removed", 320.).mt(px(8.)).children(removed.into_iter().map(|id| {
-                        row(format!("removed-{id}"), self.chat_name(id), "Разрешить".into()).on_click(
-                            cx.listener(move |this, _, window, cx| {
-                                this.set_member(chat, id, Status::Left, Page::Removed, window, cx)
-                            }),
-                        )
-                    })))
-            }
-            Page::Links => self.links_page(manage, cx),
+            Page::Kind => self.manage_kind_page(manage, cx),
+            Page::TooMany => self.too_many_page(manage, cx),
+            Page::Permissions => self.permissions_page(manage, cx),
+            Page::Limit(id) => self.limit_page(manage, id, cx),
+            Page::Admin(id) => self.admin_page(manage, id, cx),
+            Page::Crew(role) => self.crew_page(manage, role, false, cx),
+            Page::Choose(role) => self.crew_page(manage, role, true, cx),
+            Page::Links => self.links_page(manage, self.me, cx),
+            Page::Others(maker) => self.links_page(manage, maker, cx),
+            Page::Link => self.link_page(manage, cx),
+            Page::EditLink => self.edit_link_page(manage, cx),
+            Page::Moderate => self.moderate_page(manage, cx),
             Page::Reactions => self.reactions_page(manage, cx),
             Page::Discussion => self.discussion_page(chat, cx),
-            Page::Stickers => self.group_sets_page(chat, cx),
-            Page::Requests => self.asks_page(chat, cx),
-            Page::Topic(id) => div().child(line(&manage.first)).when(id.is_none(), |el| {
-                el.child(div().mt(px(16.)).flex().gap(px(12.)).children(COLORS.map(|color| {
-                    let chosen = manage.color == color;
-                    div()
-                        .id(("topic-color", color as u32))
-                        .p(px(3.))
-                        .rounded_full()
-                        .border_2()
-                        .border_color(if chosen {
-                            c("windowActiveTextFg")
-                        } else {
-                            gpui::transparent_black()
-                        })
-                        .cursor_pointer()
-                        .child(div().size(px(24.)).rounded_full().bg(gpui::rgb(color as u32)))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(manage) = this.manage() {
-                                manage.color = color;
-                            }
-                            cx.notify();
-                        }))
-                })))
-            }),
+            Page::Stickers => div().px(px(24.)).child(self.group_sets_page(chat, cx)),
+            Page::NewGroup | Page::Topic(_) => field(&manage.first),
         }
     }
 
-    /// Small buttons, one of which is chosen
-    pub fn choices(
-        &self,
-        head: &'static str,
-        all: &'static [(i32, &'static str)],
-        now: i32,
-        set: fn(&mut Manage, i32),
-        cx: &mut Context<Self>,
-    ) -> Div {
-        div()
-            .mt(px(14.))
-            .child(div().text_color(c("windowSubTextFg")).child(head))
-            .child(div().mt(px(6.)).flex().flex_wrap().gap_x(px(14.)).gap_y(px(4.)).children(
-                all.iter().map(|&(value, label)| {
-                    let color = if value == now { "windowActiveTextFg" } else { "windowSubTextFg" };
-                    small(label, label, color).on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(manage) = this.manage() {
-                            set(manage, value);
-                        }
-                        cx.notify();
-                    }))
-                }),
-            ))
-    }
-
-    pub fn discussion_page(&self, chat: i64, cx: &mut Context<Self>) -> Div {
-        let linked = self.known.get(&chat).map_or(0, |known| known.extra.linked);
-        if linked != 0 {
-            let text = "Под записями канала есть комментарии. Все они попадают в эту группу.";
-            return div()
-                .child(div().text_color(c("windowSubTextFg")).child(text))
-                .child(div().mt(px(12.)).font_weight(gpui::FontWeight::SEMIBOLD).child(
-                    emoji::text(&self.chat_name(linked)),
-                ))
-                .child(div().mt(px(8.)).mx(px(-24.)).child(
-                    danger("discussion-none", "Отвязать группу").on_click(cx.listener(
-                        move |this, _, window, cx| this.set_discussion(chat, 0, window, cx),
-                    )),
-                ));
-        }
-        let text = "Выберите группу, и под записями появятся комментарии. Новые участники группы \
-                    будут видеть её старые сообщения.";
-        let body = div().child(div().text_color(c("windowSubTextFg")).child(text));
-        match &self.discussions {
-            None => body.child(div().mt(px(12.)).child("Загрузка...")),
-            Some(groups) if groups.is_empty() => {
-                body.child(div().mt(px(12.)).child("Подходящих групп нет. Сначала создайте группу."))
-            }
-            Some(groups) => body.child(div().id("discussions").mt(px(8.)).mx(px(-24.)).max_h(px(330.)).overflow_y_scroll().children(
-                groups.iter().map(|&group| {
-                    crate::settings::window::choice(format!("group-{group}"), self.chat_name(group), false)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.set_discussion(chat, group, window, cx)
-                        }))
-                }),
-            )),
-        }
-    }
-
-    pub fn manage_main(&self, manage: &Manage, cx: &mut Context<Self>) -> Div {
+    /// Controller::fillManageSection
+    fn manage_main(&self, manage: &Manage, cx: &mut Context<Self>) -> Div {
         let chat = manage.chat;
         let Some(found) = self.chat(chat) else { return div() };
-        let (power, channel) = (found.power, found.kind == ChatKind::Channel);
-        let known = self.known.get(&chat);
-        let mut rows: Vec<Stateful<Div>> = Vec::new();
-        let mut open = |label: &'static str, value: String, page: Page| {
-            rows.push(row(label, label, value).on_click(cx.listener(move |this, _, window, cx| {
-                this.ask_manage(chat, page, window, cx)
-            })));
+        let (power, channel, scale) = (found.power, self.is_channel(chat), self.chat_list.scale);
+        let Some(known) = self.known.get(&chat) else { return div() };
+        let extra = &known.extra;
+        let large = self.td.is_none() || chat < CHANNELS;
+        let open = |id: &'static str, icon: &'static str, value: String, page: Page| {
+            page_row(id, icon, t(id), value, scale)
+                .on_click(cx.listener(move |this, _, window, cx| this.ask_manage(chat, page, window, cx)))
         };
+        let count = |count: usize| if count == 0 { String::new() } else { count.to_string() };
+        let switch = |id: &'static str, icon: &'static str, label: &'static str, on: bool| {
+            let sign = crate::kit::icons::icon(icon, c("menuIconFg"), scale);
+            toggle_named(id.into(), t(label).into(), on).pl(px(60.)).child(sign.absolute().left(px(20.)).top(px(8.)))
+        };
+        let rare = |id, icon, label, on: bool, rare: Rare| {
+            switch(id, icon, label, on)
+                .on_click(cx.listener(move |this, _, window, cx| this.set_extra(chat, rare, !on, window, cx)))
+        };
+
+        let mut kinds: Vec<Stateful<Div>> = Vec::new();
         if power.owner {
-            let name = self.public_link(chat);
-            let value = if name.is_empty() { "Нет".into() } else { format!("@{name}") };
-            open("Публичная ссылка", value, Page::Public);
+            let word = match (self.public_link(chat).is_empty(), extra.protected) {
+                (false, _) => "lng_manage_public_peer_title",
+                (_, true) => "lng_manage_private_peer_noforwards_title",
+                _ => "lng_manage_private_peer_title",
+            };
+            let key = if channel { "lng_manage_peer_channel_type" } else { "lng_manage_peer_group_type" };
+            kinds.push(open(key, "menu_customize", t(word).into(), Page::Kind));
         }
-        if power.invite {
-            let count = known.map_or(0, |known| known.links.len());
-            open("Пригласительные ссылки", count.to_string(), Page::Links);
-            if found.requests > 0 {
-                open("Заявки на вступление", found.requests.to_string(), Page::Requests);
-            }
+        if extra.linked != 0 || (channel && power.info) {
+            let name = match extra.linked {
+                0 => t("lng_manage_discussion_group_add").into(),
+                linked => self.chat_name(linked),
+            };
+            let (key, icon) = match channel {
+                true => ("lng_manage_discussion_group", "menu_groups"),
+                false => ("lng_manage_linked_channel", "menu_channel"),
+            };
+            kinds.push(open(key, icon, name, Page::Discussion));
         }
-        if power.ban {
-            if !channel {
-                let mut permissions =
-                    known.map(|known| known.permissions.clone()).unwrap_or_default();
-                let on = PERMISSIONS.iter().filter(|(_, flag)| *flag(&mut permissions)).count();
-                open("Разрешения", format!("{on}/{}", PERMISSIONS.len()), Page::Permissions);
-                let slow = known.map_or(0, |known| known.slow);
-                let slow = SLOW.iter().find(|(delay, _)| *delay == slow);
-                open("Медленный режим", slow.map_or("", |(_, l)| l).into(), Page::Slow);
-            }
-            let count = known.map_or(0, |known| known.removed.len());
-            open("Удалённые пользователи", count.to_string(), Page::Removed);
+        if power.owner && channel {
+            kinds.push(rare("extra-letters", "menu_chats", "lng_manage_monoforum", extra.letters, Rare::Letters));
         }
-        if power.invite {
-            let label = "Добавить участников";
-            rows.push(row(label, label, String::new()).on_click(
-                cx.listener(move |this, _, window, cx| this.ask_adding(chat, window, cx)),
-            ));
-        }
-        if power.info {
-            rows.insert(
-                0,
-                row("Фото", "Фото", "Выбрать".into()).on_click(cx.listener(
-                    move |this, _, window, cx| this.pick_picture(chat, window, cx),
-                )),
-            );
-        }
-        if power.info && channel {
-            let linked = known.map_or(0, |known| known.extra.linked);
-            let name = if linked == 0 { "Нет".into() } else { self.chat_name(linked) };
-            let name = if name.is_empty() { "Есть".into() } else { name };
-            rows.push(row("discussion", "Обсуждение", name).on_click(cx.listener(
-                move |this, _, window, cx| this.ask_manage(chat, Page::Discussion, window, cx),
-            )));
+        // In a public group everybody sees everything anyway.
+        if power.info && power.ban && !channel && extra.linked == 0 && self.public_link(chat).is_empty() {
+            let title = "lng_manage_history_visibility_title";
+            kinds.push(rare("extra-history", "menu_chat_bubble", title, extra.history, Rare::History));
         }
         if power.owner && !channel {
             let forum = found.forum;
-            rows.push(toggle("forum", "Темы", forum).on_click(cx.listener(
-                move |this, _, window, cx| this.set_forum(chat, !forum, window, cx),
-            )));
-        }
-        if power.owner && !channel && !self.public_link(chat).is_empty() {
-            let approval = known.is_some_and(|known| known.approval);
-            rows.push(toggle("approval", "Вступление по заявке", approval).on_click(cx.listener(
-                move |this, _, window, cx| this.set_approval(chat, !approval, window, cx),
-            )));
-        }
-        if power.info && channel {
-            let signs = known.is_some_and(|known| known.signs);
-            rows.push(toggle("signs", "Подписывать записи", signs).on_click(cx.listener(
-                move |this, _, window, cx| this.set_signs(chat, !signs, window, cx),
-            )));
-        }
-        rows.extend(self.extra_rows(chat, known, cx));
-        if power.owner {
-            let label = if channel { "Удалить канал" } else { "Удалить группу" };
-            rows.push(danger("drop-chat", label).on_click(cx.listener(
+            kinds.push(switch("forum", "menu_topics", "lng_forum_topics_switch", forum).on_click(cx.listener(
                 move |this, _, window, cx| {
-                    this.ask(Dialog::Sure(Sure::DropChat { chat }), window, cx)
+                    if !forum && this.known.get(&chat).is_some_and(|known| known.extra.linked != 0) {
+                        return this.notify_user(t("lng_forum_topics_no_discussion").replace("**", ""), cx);
+                    }
+                    this.set_forum(chat, !forum, window, cx)
                 },
             )));
         }
-        div()
-            .when(power.info, |el| el.child(line(&manage.first)).child(line(&manage.second)))
-            .child(
-                div()
-                    .id("manage")
-                    .mt(px(10.))
-                    .mx(px(-24.))
-                    .max_h(px(380.))
-                    .overflow_y_scroll()
-                    .children(rows),
-            )
-    }
+        let mut signs = None;
+        if power.info && channel {
+            let (on, authors) = (known.signs, known.authors);
+            let sign = |id, icon, label, on: bool, new: (bool, bool)| {
+                switch(id, icon, label, on)
+                    .on_click(cx.listener(move |this, _, window, cx| this.set_signs(chat, new.0, new.1, window, cx)))
+            };
+            kinds.push(sign("signs", "menu_signed", "lng_edit_sign_messages", on, (!on, authors && !on)));
+            if on {
+                kinds.push(sign("authors", "menu_profile", "lng_edit_sign_profiles", authors, (true, !authors)));
+            }
+            let about = if on { "lng_edit_sign_profiles_about" } else { "lng_edit_sign_messages_about" };
+            signs = Some(note(t(about)).pt(px(10.)));
+        }
 
-    pub fn links_page(&self, manage: &Manage, cx: &mut Context<Self>) -> Div {
-        let chat = manage.chat;
-        let links = self.known.get(&chat).map(|known| known.links.as_slice()).unwrap_or_default();
-        let rows: Vec<_> = links
-            .iter()
-            .enumerate()
-            .map(|(i, link)| {
-                let (url, primary) = (link.url.clone(), link.primary);
-                let mut notes = vec![if primary { "Основная" } else { "Дополнительная" }.to_string()];
-                if link.until > 0 {
-                    notes.push(format!("до {}", model::exact(link.until)));
-                }
-                if link.asks {
-                    notes.push("по заявке".into());
-                }
-                notes.push(match link.limit {
-                    0 => format!("вступили: {}", link.used),
-                    limit => format!("вступили: {} из {limit}", link.used),
-                });
-                let copied = url.clone();
-                let (came, changed) = (url.clone(), url.clone());
-                let (until, limit, asks) = (link.until, link.limit, link.asks);
-                div()
-                    .px(px(24.))
-                    .py(px(8.))
-                    .child(div().truncate().child(url.clone()))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(c("windowSubTextFg"))
-                            .child(notes.join(", ")),
-                    )
-                    .child(
-                        div()
-                            .mt(px(4.))
-                            .flex()
-                            .gap(px(16.))
-                            .child(
-                                small(("link-copy", i), "Копировать", "windowActiveTextFg").on_click(
-                                    cx.listener(move |this, _, _, cx| {
-                                        crate::app::hidden::copy(cx, ClipboardItem::new_string(copied.clone()));
-                                        this.notify_user("Ссылка скопирована".into(), cx);
-                                    }),
-                                ),
-                            )
-                            .when(link.used > 0, |el| {
-                                el.child(small(("link-came", i), "Кто вступил", "windowActiveTextFg").on_click(
-                                    cx.listener(move |this, _, window, cx| {
-                                        this.show_came(chat, came.clone(), window, cx)
-                                    }),
-                                ))
-                            })
-                            .when(!primary, |el| {
-                                el.child(small(("link-edit", i), "Изменить", "windowActiveTextFg").on_click(
-                                    cx.listener(move |this, _, _, cx| {
-                                        if let Some(manage) = this.manage() {
-                                            manage.editing = Some(changed.clone());
-                                            manage.span = span_of(until, model::now());
-                                            manage.uses = limit;
-                                            manage.ask = asks;
-                                        }
-                                        cx.notify();
-                                    }),
-                                ))
-                            })
-                            .child(
-                                small(("link-revoke", i), "Отозвать", "attentionButtonFg").on_click(
-                                    cx.listener(move |this, _, window, cx| {
-                                        let link = url.clone();
-                                        let sure = Sure::Revoke { chat, link, primary };
-                                        this.ask(Dialog::Sure(sure), window, cx)
-                                    }),
-                                ),
-                            ),
-                    )
-            })
-            .collect();
+        let mut lists: Vec<Stateful<Div>> = Vec::new();
+        if power.info {
+            lists.push(open("lng_manage_peer_reactions", "menu_group_reactions", extra.reactions.word(), Page::Reactions));
+        }
+        if power.ban && !channel {
+            let (on, all) = count_flags(&PERMISSIONS, &known.permissions);
+            lists.push(open("lng_manage_peer_permissions", "menu_permissions", format!("{on}/{all}"), Page::Permissions));
+        }
+        if power.invite {
+            let all = known.links.get(&self.me).map_or(0, |links| links.list.len());
+            lists.push(open("lng_manage_peer_invite_links", "menu_links_profile", count(all), Page::Links));
+        }
+        let [admins, _, removed] = self.crew_counts(chat);
+        if power != Power::default() {
+            let page = Page::Crew(Role::Admins);
+            lists.push(open("lng_manage_peer_administrators", "menu_admin", count(admins), page));
+        }
+        if power.invite {
+            let key = if channel { "lng_channel_add_users" } else { "lng_channel_add_members" };
+            lists.push(page_row("add-members", "menu_groups", t(key), String::new(), scale).on_click(cx.listener(
+                move |this, _, window, cx| this.ask_adding(chat, window, cx),
+            )));
+            if found.requests > 0 {
+                let key = if channel { "lng_manage_peer_requests_channel" } else { "lng_manage_peer_requests" };
+                lists.push(open(key, "menu_invite", found.requests.to_string(), Page::Crew(Role::Asking)));
+            }
+        }
+        if power.ban && channel {
+            let page = Page::Crew(Role::Removed);
+            lists.push(open("lng_manage_peer_removed_users", "menu_removed_users", count(removed), page));
+        }
+        if large && power != Power::default() {
+            let label = t("lng_manage_peer_recent_actions");
+            lists.push(page_row("journal", "menu_group_log", label, String::new(), scale).on_click(cx.listener(
+                move |this, _, window, cx| this.ask_journal(chat, window, cx),
+            )));
+        }
+        if power.ban && !channel && (extra.may_hide || self.td.is_none()) {
+            lists.push(rare("extra-hidden", "menu_hide_members", "lng_profile_hide_participants", extra.hidden, Rare::Hidden));
+        }
+        if power.ban && !channel && (extra.may_spam || self.td.is_none()) {
+            lists.push(rare("extra-spam", "menu_antispam", "lng_manage_peer_antispam", extra.spam, Rare::Spam));
+        }
+        if power.info && !channel && (extra.may_stickers || self.td.is_none()) {
+            lists.push(open("lng_group_stickers", "menu_stickers", self.group_set_word(chat), Page::Stickers));
+        }
+
+        let photo = power.info.then(|| {
+            let label = t("lng_attach_photo");
+            page_row("photo", "menu_image", label, String::new(), scale)
+                .on_click(cx.listener(move |this, _, window, cx| this.pick_picture(chat, window, cx)))
+        });
+        let fields = power.info.then(|| {
+            let fields = div().px(px(24.)).pb(px(12.)).flex().flex_col().gap(px(10.));
+            fields.child(line(&manage.first)).child(line(&manage.second))
+        });
+        let drop = power.owner.then(|| {
+            let key = if channel { "lng_profile_delete_channel" } else { "lng_profile_delete_group" };
+            div().child(gap()).child(danger("drop-chat", t(key)).on_click(cx.listener(move |this, _, window, cx| {
+                this.ask(Dialog::Sure(Sure::DropChat { chat }), window, cx)
+            })))
+        });
         div()
-            .child(
-                crate::kit::scroll::scrolled("links-scroll", div().id("links").mx(px(-24.)).max_h(px(230.)).overflow_y_scroll().children(rows), |bar| bar.solid().edges()),
-            )
-            .children(self.revoked_links(chat, cx))
-            .children(manage.editing.as_ref().map(|url| {
-                div()
-                    .mt(px(14.))
-                    .truncate()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(format!("Изменение {url}"))
-            }))
-            .child(self.choices(
-                if manage.editing.is_some() { "Действует с этого момента" } else { "Новая ссылка действует" },
-                &SPANS,
-                manage.span,
-                |m, v| m.span = v,
-                cx,
-            ))
-            // Telegram has no such limit where everybody is let in by hand.
-            .when(!manage.ask, |el| {
-                el.child(self.choices("По ней вступят", &USES, manage.uses, |m, v| m.uses = v, cx))
-            })
-            .child(div().mx(px(-24.)).mt(px(8.)).child(
-                toggle("link-asks", "Вступление по заявке", manage.ask).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        if let Some(manage) = this.manage() {
-                            manage.ask = !manage.ask;
-                        }
-                        cx.notify();
-                    },
-                )),
-            ))
-            .child(
-                div()
-                    .mt(px(14.))
-                    .flex()
-                    .gap(px(16.))
-                    .child(
-                        small(
-                            "new-link",
-                            if manage.editing.is_some() { "Сохранить ссылку" } else { "Создать ссылку" },
-                            "windowActiveTextFg",
-                        )
-                        .on_click(cx.listener(move |this, _, window, cx| this.create_link(window, cx))),
-                    )
-                    .when(manage.editing.is_some(), |el| {
-                        el.child(small("keep-link", "Не менять", "windowSubTextFg").on_click(cx.listener(
-                            |this, _, _, cx| {
-                                if let Some(manage) = this.manage() {
-                                    manage.editing = None;
-                                    (manage.span, manage.uses, manage.ask) = (0, 0, false);
-                                }
-                                cx.notify();
-                            },
-                        )))
-                    }),
-            )
+            .children(fields)
+            .children(photo)
+            .when(!kinds.is_empty(), |el| el.child(gap()).children(kinds))
+            .children(signs)
+            .child(gap())
+            .children(lists)
+            .children(drop)
     }
 }

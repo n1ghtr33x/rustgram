@@ -94,13 +94,13 @@ impl Rustgram {
     pub fn selected_text(&self) -> Option<String> {
         let state = self.selecting.borrow();
         let key = state.key();
-        let message = self.chat(key.0)?.messages.iter().find(|m| m.id == key.1)?;
+        let message = self.message(key.0, key.1)?;
         state.picked(key, &message.text)
     }
 
     /// A click on a link in a message.
     pub fn follow(&mut self, link: Link, window: &mut Window, cx: &mut Context<Self>) {
-        if self.story.is_some() && self.story_link(&link, window, cx) {
+        if self.story.is_some() && self.story_link(&link, window, cx) || self.log_link(&link, cx) {
             return;
         }
         match link {
@@ -166,6 +166,8 @@ impl Rustgram {
             }
             Press::Copy(text) => self.copy_text(text, cx),
             Press::User(id) => self.open_profile(id, cx),
+            // Of the recent actions, where no bot answers
+            Press::Callback(data) if message < 0 => self.follow(Link::Hidden(data), window, cx),
             Press::Callback(data) => self.call_back(chat, message, data, cx),
             Press::Giveaway => self.ask_giveaway(chat, message, cx),
             Press::Secret(data) => {

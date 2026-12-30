@@ -214,7 +214,7 @@
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
 | Удалить у себя или у всех (галочка), один или много | boxes/delete_messages_box.cpp:40, :113 | kit/boxes.rs:535, telegram/td/sending.rs:269, messages/batch.rs:37 | есть | – | – | повседневное |
-| Удаление админом с опциями: пожаловаться на спам, удалить всё от автора, забанить | boxes/moderate_messages_box.cpp:454 | groups/manage/members.rs:142, groups/manage/sure.rs:217 | частично | эти действия есть только в меню участника, в окне удаления сообщения их нет | M | редкое |
+| Удаление админом с опциями: пожаловаться на спам, удалить всё от автора, забанить | boxes/moderate_messages_box.cpp:454 | groups/manage/moderate.rs:60, groups/manage/moderate.rs:170, groups/manage/moderate.rs:243 | есть | – | – | редкое |
 | Удалить сообщения за выбранные дни (календарь) | window/window_session_controller.cpp:3152 | messages/dates.rs:246 | есть | – | – | редкое |
 | Пометка в окне удаления про автоудаление и что удалится у собеседника | boxes/delete_messages_box.cpp:219 | kit/boxes.rs:538 | есть | – | – | вид |
 
@@ -289,7 +289,7 @@
 | Подсказка стикеров по набранному эмодзи | chat_helpers/field_autocomplete.cpp:112 | messages/hints.rs:251, 482 | есть | – | – | повседневное |
 | Автозамена смайликов вроде :) на эмодзи (настройка) | chat_helpers/message_field.cpp:600, settings/sections/settings_stickers.cpp:739 | kit/input_replaces.rs:19, kit/input_replaces.rs:59, stickers/options.rs:95 | есть | – | – | повседневное |
 | Кнопка команд бота, кнопка мини-приложения, клавиатура бота под полем | history/history_widget.cpp:346, history/view/controls/history_view_bot_menu_button.cpp:55 | ui/conversation.rs:521, messages/interact.rs:269, messages/interact.rs:323 | есть | – | – | повседневное |
-| Отправка от имени канала или анонимно (кнопка-аватар) | ui/chat/choose_send_as.cpp:172 | groups/journal.rs:724 | есть | – | – | редкое |
+| Отправка от имени канала или анонимно (кнопка-аватар) | ui/chat/choose_send_as.cpp:172 | groups/speakers.rs:99 | есть | – | – | редкое |
 | Медленный режим: таймер на кнопке отправки | history/history_widget.cpp:1416 | ui/conversation.rs:595, chats/recent.rs:272, ui/composer.rs:135 | есть | – | – | редкое |
 | Запись голосового и кружка | history/view/controls/history_view_voice_record_bar.cpp:2525 | media/record_bar.rs:450, media/record_bar.rs:1308, media/record_trim.rs:67, media/record.rs:533, media/record.rs:962 | есть | – | – | повседневное |
 | Диктовка: голос в текст на устройстве | settings/sections/settings_dictation.cpp:141, history/view/controls/history_view_voice_live_text.cpp:236 | — | нет | нужна своя модель распознавания | L | редкое |

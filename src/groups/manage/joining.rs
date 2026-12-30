@@ -1,101 +1,18 @@
-//! Links to come in by, and those who ask to be let in.
+//! Those who ask to be let in: answering them, and the bar above the chat.
+//! edit_peer_requests_box.cpp and history_view_requests_bar.cpp.
 
 use super::*;
-use crate::{
-    kit::boxes::Dialog,
-    kit::emoji,
-    messages::later::small,
-    telegram::model::{self},
-    telegram::td::CHANNELS,
-    kit::theme::c,
-    ui::{Rustgram, avatar},
-};
-use gpui::{
-    Context, Div, Window, div, px,
-};
-use tdlib_rs::{
-    enums::{
-        ChatInviteLink, ChatInviteLinkMembers, ChatMemberStatus as Status,
-    },
-    functions,
-};
+use crate::kit::lang::{tf, tn};
+use gpui::FontWeight;
+
+/// historyRequestsHeight and historyRequestsUserpics. The bar is as high as
+/// the pinned one, because it folds with it.
+const HEIGHT: f32 = crate::messages::pinned::HEIGHT;
+const FACE: f32 = 22.;
+const STEP: f32 = 8.;
 
 impl Rustgram {
-    /// Who has joined through a link
-    pub fn show_came(&mut self, chat: i64, url: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(client) = self.td.as_ref().map(|td| td.client) else {
-            let now = model::now();
-            let people = vec![(21, now - 7200), (33, now - 90_000), (47, now - 400_000)];
-            return self.ask(Dialog::Came { people }, window, cx);
-        };
-        cx.spawn_in(window, async move |this, cx| {
-            let found =
-                functions::get_chat_invite_link_members(chat, url, false, None, 100, client).await;
-            let _ = this.update_in(cx, |this, window, cx| match found {
-                Ok(ChatInviteLinkMembers::ChatInviteLinkMembers(found)) => {
-                    let people = found.members.iter();
-                    let people = people.map(|m| (m.user_id, m.joined_chat_date as i64)).collect();
-                    this.ask(Dialog::Came { people }, window, cx);
-                }
-                Err(error) => {
-                    this.notify_user(format!("Список не загрузился: {}", error.message), cx)
-                }
-            });
-        })
-        .detach();
-    }
-
-    pub fn create_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(manage) = self.manage().cloned() else { return };
-        let (chat, until, asks) = (manage.chat, until(manage.span), manage.ask);
-        let limit = if asks { 0 } else { manage.uses };
-        let Some(client) = self.td.as_ref().map(|td| td.client) else {
-            if let Some(known) = self.known.get_mut(&chat) {
-                let until = until as i64;
-                if let Some(url) = &manage.editing {
-                    if let Some(link) = known.links.iter_mut().find(|link| link.url == *url) {
-                        (link.until, link.limit, link.asks) = (until, limit, asks);
-                    }
-                    if let Some(manage) = self.manage() {
-                        manage.editing = None;
-                    }
-                    return cx.notify();
-                }
-                let url = format!("https://t.me/+primer{}", known.links.len() + 1);
-                known.links.push(Link { url, primary: false, until, limit, used: 0, asks });
-            }
-            return cx.notify();
-        };
-        if let Some(url) = manage.editing {
-            return self.act("Ссылка изменена", Some(Page::Links), window, cx, async move {
-                // The name was perhaps given elsewhere and has to stay.
-                let ChatInviteLink::ChatInviteLink(old) =
-                    functions::get_chat_invite_link(chat, url.clone(), client).await?;
-                functions::edit_chat_invite_link(chat, url, old.name, until, limit, asks, client)
-                    .await?;
-                Ok(chat)
-            });
-        }
-        self.act("Ссылка создана", Some(Page::Links), window, cx, async move {
-            let name = String::new();
-            functions::create_chat_invite_link(chat, name, until, limit, asks, client).await?;
-            Ok(chat)
-        });
-    }
-
-    pub fn set_approval(&mut self, chat: i64, on: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(client) = self.td.as_ref().map(|td| td.client) else {
-            if let Some(known) = self.known.get_mut(&chat) {
-                known.approval = on;
-            }
-            return cx.notify();
-        };
-        self.act("Сохранено", Some(Page::Main), window, cx, async move {
-            functions::toggle_supergroup_join_by_request(CHANNELS - chat, on, client).await?;
-            Ok(chat)
-        });
-    }
-
+    /// More or fewer people ask to be let in.
     pub fn on_asks(&mut self, id: i64, count: i32, cx: &mut Context<Self>) {
         if let Some(chat) = self.chat_mut(id) {
             chat.requests = count;
@@ -105,119 +22,95 @@ impl Rustgram {
         if count < closed {
             self.asks_closed.insert(id, count);
         }
-        let open = |m: &mut Manage| m.chat == id && m.page == Page::Requests && !m.busy;
+        self.want_asks(id, cx);
+        let open = |m: &mut Manage| m.chat == id && m.page == Page::Crew(Role::Asking) && !m.busy && m.crew.fewer(count);
         if self.manage().is_some_and(open) {
-            self.load_known(id, cx);
+            self.crew_again(cx);
         }
+    }
+
+    /// Asks who are the last that want to join, for the bar above the chat.
+    pub fn want_asks(&mut self, id: i64, cx: &mut Context<Self>) {
+        let may = self.chat(id).is_some_and(|chat| chat.power.invite && chat.requests > 0);
+        if !may {
+            return;
+        }
+        let Some(client) = self.client() else { return self.load_known(id, cx) };
+        cx.spawn(async move |this, cx| {
+            // TDLib keeps the chat, so this asks nobody else.
+            let Ok(enums::Chat::Chat(raw)) = functions::get_chat(id, client).await else { return };
+            let asking = raw.pending_join_requests.map(|asks| asks.user_ids).unwrap_or_default();
+            let _ = this.update(cx, |this, cx| {
+                this.known.entry(id).or_default().asking = asking;
+                this.asks_faces(id, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn asks_faces(&mut self, id: i64, cx: &mut Context<Self>) {
+        let Some(known) = self.known.get(&id) else { return };
+        let people = known.asking.iter().filter_map(|id| self.people.get(id));
+        let faces: Vec<i32> = people.map(|person| person.photo).filter(|id| *id != 0).collect();
+        self.want_files(&faces, cx);
     }
 
     /// Lets one person in or turns them away; without a person, everybody.
-    pub fn answer_asks(
-        &mut self,
-        chat: i64,
-        person: Option<i64>,
-        approve: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let done = match (person.is_some(), approve) {
-            (true, true) => "Заявка принята",
-            (true, false) => "Заявка отклонена",
-            (false, true) => "Заявки приняты",
-            (false, false) => "Заявки отклонены",
+    pub fn answer_asks(&mut self, chat: i64, person: Option<i64>, approve: bool, cx: &mut Context<Self>) {
+        let done = match (person, approve) {
+            (Some(id), true) => {
+                let key = match self.is_channel(chat) {
+                    true => "lng_group_requests_was_added_channel",
+                    false => "lng_group_requests_was_added",
+                };
+                tf(key, &[("user", &self.name_seen(id))])
+            }
+            (Some(_), false) => String::new(),
+            (None, true) => t("own_manage_everybody_in").into(),
+            (None, false) => t("own_manage_everybody_out").into(),
         };
-        let Some(client) = self.td.as_ref().map(|td| td.client) else {
-            if let Some(known) = self.known.get_mut(&chat) {
-                let answered = |ask: &Asking| person.is_none_or(|id| id == ask.user);
-                for ask in known.asking.iter().filter(|ask| approve && answered(ask)) {
-                    known.statuses.insert(ask.user, Status::Member(Default::default()));
-                }
-                known.asking.retain(|ask| !answered(ask));
-                let left = known.asking.len() as i32;
-                self.on_asks(chat, left, cx);
+        let number = self.manage().map_or(0, |manage| manage.number);
+        let answered = move |this: &mut Self, cx: &mut Context<Self>| {
+            if let Some(manage) = this.manage_of(number) {
+                manage.busy = false;
+                manage.crew.forget(person);
+            }
+            if let Some(known) = this.known.get_mut(&chat) {
+                known.asking.retain(|id| person.is_some_and(|person| person != *id));
+            }
+            if !done.is_empty() {
+                this.notify_user(done, cx);
+            }
+            cx.notify();
+        };
+        let Some(client) = self.client() else {
+            let left = self.chat(chat).map_or(0, |chat| chat.requests);
+            if let Some(known) = self.known.get_mut(&chat).filter(|_| approve) {
+                let new = known.asking.iter().filter(|id| person.is_none_or(|person| person == **id));
+                let new: Vec<_> = new.map(|id| (*id, Status::Member(Default::default()))).collect();
+                known.statuses.extend(new);
             }
             self.show_members(chat);
-            return self.notify_user(done.into(), cx);
+            answered(self, cx);
+            return self.on_asks(chat, if person.is_some() { left - 1 } else { 0 }, cx);
         };
-        self.act(done, Some(Page::Requests), window, cx, async move {
-            match person {
-                Some(id) => functions::process_chat_join_request(chat, id, approve, client).await?,
-                None => {
-                    let every = String::new();
-                    functions::process_chat_join_requests(chat, every, approve, client).await?
-                }
-            }
-            Ok(chat)
-        });
-    }
-
-    pub fn asks_page(&self, chat: i64, cx: &mut Context<Self>) -> Div {
-        let asking = self.known.get(&chat).map(|known| known.asking.as_slice()).unwrap_or_default();
-        if asking.is_empty() {
-            return div().text_color(c("windowSubTextFg")).child("Новых заявок нет");
-        }
-        let rows: Vec<_> = asking
-            .iter()
-            .map(|ask| {
-                let (id, name) = (ask.user, self.chat_name(ask.user));
-                let photo = self.people.get(&id).and_then(|person| self.files.get(&person.photo));
-                let answer = |key: &'static str, label, color: &str, approve| {
-                    small((key, id as u64), label, color).on_click(cx.listener(
-                        move |this, _, window, cx| {
-                            this.answer_asks(chat, Some(id), approve, window, cx)
-                        },
-                    ))
-                };
-                div()
-                    .flex()
-                    .gap(px(12.))
-                    .px(px(24.))
-                    .py(px(8.))
-                    .child(avatar(id, &name, photo, 40.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().truncate().child(emoji::text(&name)))
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .text_color(c("windowSubTextFg"))
-                                    .child(model::date_time(ask.date))
-                                    .when(!ask.bio.is_empty(), |el| {
-                                        el.child(div().line_clamp(2).child(emoji::text(&ask.bio)))
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .mt(px(4.))
-                                    .flex()
-                                    .gap(px(16.))
-                                    .child(answer("ask-yes", "Принять", "windowActiveTextFg", true))
-                                    .child(answer("ask-no", "Отклонить", "attentionButtonFg", false)),
-                            ),
-                    )
-            })
-            .collect();
-        let every = |id: &'static str, label, color: &str, approve| {
-            small(id, label, color).on_click(cx.listener(move |this, _, window, cx| {
-                this.ask(Dialog::Sure(Sure::Everybody { chat, approve }), window, cx)
-            }))
-        };
-        div()
-            .child(
-                crate::kit::scroll::scrolled("asks-scroll", div().id("asks").mx(px(-24.)).max_h(px(330.)).overflow_y_scroll().children(rows), |bar| bar.solid().edges()),
-            )
-            .when(asking.len() > 1, |el| {
-                el.child(
-                    div()
-                        .mt(px(12.))
-                        .flex()
-                        .gap(px(16.))
-                        .child(every("asks-yes", "Принять все", "windowActiveTextFg", true))
-                        .child(every("asks-no", "Отклонить все", "attentionButtonFg", false)),
-                )
-            })
+        let Some(manage) = self.manage().filter(|manage| !manage.busy) else { return };
+        // Only those who have come by the link that the list is about
+        let link = if manage.page == Page::Crew(Role::Asked) { manage.chosen.clone() } else { String::new() };
+        (manage.busy, manage.error) = (true, None);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = match person {
+                Some(id) => functions::process_chat_join_request(chat, id, approve, client).await,
+                None => functions::process_chat_join_requests(chat, link, approve, client).await,
+            };
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(()) => answered(this, cx),
+                Err(error) => this.manage_refused(number, error, cx),
+            });
+        })
+        .detach();
     }
 
     /// The bar above a chat that people want to join
@@ -228,14 +121,29 @@ impl Rustgram {
         if count <= self.asks_closed.get(&id).copied().unwrap_or(0) {
             return None;
         }
-        let forms = ["заявка", "заявки", "заявок"];
-        let label = format!("{count} {} на вступление", model::plural(count, forms));
+        // They came with the chat, so nothing has told of them yet.
+        if !self.known.contains_key(&id) {
+            let view = cx.weak_entity();
+            cx.defer(move |cx| drop(view.update(cx, |this, cx| this.want_asks(id, cx))));
+        }
+        let asking = self.known.get(&id).map(|known| known.asking.as_slice()).unwrap_or_default();
+        let label = match (count, asking.first()) {
+            (1, Some(first)) => tf("lng_group_requests_pending_user", &[("user", &self.name_seen(*first))]),
+            _ => tn("lng_group_requests_pending", count as i64, &[]),
+        };
+        // Every face covers a part of the one before it.
+        let faces = asking.iter().take(3).enumerate().map(|(at, id)| {
+            let face = div().flex_none().rounded_full().p(px(2.)).bg(c("historyComposeAreaBg"));
+            face.when(at > 0, |el| el.ml(px(2. - STEP))).child(self.speaker_face(*id, FACE))
+        });
+        // What is around the faces: twice what is above them
+        let side = HEIGHT - FACE;
         Some(
             div()
                 .flex_none()
-                .h(px(crate::messages::pinned::HEIGHT))
+                .h(px(HEIGHT))
                 .flex()
-                .bg(c("topBarBg"))
+                .bg(c("historyComposeAreaBg"))
                 .border_b_1()
                 .border_color(c("shadowFg"))
                 .child(
@@ -244,20 +152,17 @@ impl Rustgram {
                         .flex_1()
                         .min_w_0()
                         .h_full()
-                        .pl(px(49.))
+                        .pl(px(side - 2.))
                         .flex()
                         .items_center()
-                        .justify_center()
+                        .gap(px(side - 2.))
                         .cursor_pointer()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(c("windowActiveTextFg"))
-                        .child(label)
+                        .child(div().flex_none().flex().items_center().children(faces))
+                        .child(div().min_w_0().truncate().child(crate::kit::emoji::text(&label)))
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            // The list may have changed since it was loaded.
-                            if this.td.is_some() {
-                                this.known.remove(&id);
-                            }
-                            this.ask_manage(id, Page::Requests, window, cx)
+                            this.ask_manage(id, Page::Crew(Role::Asking), window, cx)
                         })),
                 )
                 .child(
@@ -278,19 +183,4 @@ impl Rustgram {
                 ),
         )
     }
-}
-
-/// The shortest offered span that does not end earlier than a moment
-pub fn span_of(until: i64, now: i64) -> i32 {
-    let left = until - now;
-    let spans = SPANS.iter().map(|(span, _)| *span);
-    match until {
-        0 => 0,
-        _ => spans.filter(|span| *span as i64 >= left && *span > 0).min().unwrap_or(30 * DAY),
-    }
-}
-
-/// When a span from now ends; zero is never
-pub fn until(span: i32) -> i32 {
-    if span == 0 { 0 } else { model::now() as i32 + span }
 }

@@ -35,7 +35,7 @@
 | Строка «N подарков» в профиле | info/profile/info_profile_shared_media_classic.cpp:145 | people/profile.rs:586 | частично | строка не нажимается, список подарков не открывается (см. раздел «Подарки») | S | платное |
 | Музыка в профиле | info/saved/info_saved_music_widget.cpp:338, info/profile/info_profile_music_button.cpp:1 | people/tunes_shown.rs:48, people/profile.rs:989 | частично | нет кнопки-плеера с первой песней в шапке профиля | S | редкое |
 | Список участников группы в профиле | info/profile/info_profile_members.cpp:145, info/profile/info_profile_members_controllers.cpp:48 | people/profile.rs:777, people/loading.rs:408, :463 | есть | – | – | повседневное |
-| Меню участника: профиль, админ, ограничить, удалить | boxes/peers/edit_participants_box.cpp:2051 | groups/manage/members.rs:85 | есть | – | – | повседневное |
+| Меню участника: профиль, админ, ограничить, удалить | boxes/peers/edit_participants_box.cpp:2051 | groups/manage/members.rs:94 | есть | – | – | повседневное |
 | Кнопка «Добавить участников» в профиле | info/profile/info_profile_members.cpp:157 | people/profile.rs:777, people/making.rs:156 | есть | – | – | повседневное |
 | Список тем форума в профиле | info/profile/info_profile_actions.cpp:2775 | — | нет | темы показаны только в колонке чатов | S | редкое |
 | Профиль бота: «Открыть приложение» | info/profile/info_profile_actions.cpp:2264 | people/fields.rs:143 | есть | – | – | повседневное |
@@ -60,7 +60,7 @@
 | Новый контакт по номеру телефона | boxes/add_contact_box.cpp:282 | people/contacts.rs:73 | есть | – | – | повседневное |
 | Создание группы | boxes/add_contact_box.cpp:524, boxes/peers/add_participants_box.cpp:819 | people/making.rs:143, :266, :642 | есть | – (фото обрезается по центру само) | – | повседневное |
 | Создание канала | boxes/add_contact_box.cpp:990, boxes/add_contact_box.cpp:1008 | people/making.rs:143, :395, :781 | есть | – (фото обрезается по центру само) | – | повседневное |
-| Добавление участников в существующий чат | boxes/peers/add_participants_box.cpp:889 | people/making.rs:156, :475, :523, groups/manage/members.rs:49 | есть | – | – | повседневное |
+| Добавление участников в существующий чат | boxes/peers/add_participants_box.cpp:889 | people/making.rs:141, people/making.rs:454, people/making.rs:502, groups/manage/members.rs:51 | есть | – | – | повседневное |
 | Полоса над чатом с незнакомцем | history/view/history_view_contact_status.cpp:319 | people/strangers.rs:151, :197, :325 | частично | нет платы за сообщение (1567) и подарка незнакомцу; сведения открываются окном по значку слева | S | повседневное |
 | Пояснение «вас приняли по заявке» | history/view/history_view_contact_status.cpp:1203 | — | нет | – | S | редкое |
 | Вход по ссылке-приглашению: окно с названием и заявкой | api/api_chat_invite.cpp:457 | people/invite.rs:34, :97 | частично | нет платной подписки (api/api_chat_invite.cpp:295) и значков верификации | S | повседневное |
@@ -69,47 +69,47 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Окно управления: название, описание, фото | boxes/peers/edit_peer_info_box.cpp:628, 857 | groups/manage/pages.rs:302, groups/manage/mod.rs:725 | есть | – | – | повседневное |
-| Тип чата и публичная ссылка | boxes/peers/edit_peer_type_box.cpp:582 | groups/manage/pages.rs:112, groups/manage/mod.rs:753 | частично | нет выбора «частный/публичный» с показом постоянной ссылки, проверки ссылки при наборе (869), окна «слишком много публичных ссылок» (boxes/premium_limits_box.cpp:350) | M | повседневное |
-| Несколько имён канала: включение и порядок | boxes/peers/edit_peer_usernames_list.cpp:262 | — | нет | для своего аккаунта есть (people/names.rs:50), для чатов нет | S | редкое |
-| Запрет копирования и пересылки | boxes/peers/edit_peer_type_box.cpp:490 | groups/journal.rs:520, groups/journal.rs:556 | есть | – | – | редкое |
-| Кто может писать и вступление по заявке | boxes/peers/edit_peer_type_box.cpp:425 | groups/journal.rs:514, groups/manage/pages.rs:361 | частично | переключатели разнесены и показываются по другим условиям: «по заявке» только у публичной группы; нет подтверждения с разбором накопившихся заявок (boxes/peers/edit_peer_type_box.cpp:388) | S | редкое |
-| Обсуждение: привязать и отвязать группу | boxes/peers/edit_discussion_link_box.cpp:143 | groups/manage/pages.rs:268, chats/recent.rs:317 | частично | нет «Создать новую группу» (271) и предупреждений о публичности и истории (152) | S | редкое |
-| Личные сообщения каналу: включение и цена | boxes/peers/edit_peer_info_box.cpp:1202 | groups/journal.rs:517, groups/journal.rs:563 | частично | цена всегда 0 звёзд (groups/journal.rs:564) | S | платное |
-| Темы: включение и вид «вкладки или список» | boxes/peers/toggle_topics_box.cpp:61, boxes/peers/edit_peer_info_box.cpp:1246 | groups/manage/pages.rs:355, groups/manage/mod.rs:915 | частично | нет выбора вида тем (вкладки/список) | S | редкое |
-| Создание и правка темы: название, значок | boxes/peers/edit_forum_topic_box.cpp:414 | groups/manage/pages.rs:217, groups/manage/mod.rs:931 | частично | значок: только 6 цветов, без выбора эмодзи; при правке значок не сменить | M | повседневное |
+| Окно управления: название, описание, фото | boxes/peers/edit_peer_info_box.cpp:628, 857 | groups/manage/pages.rs:152, groups/manage/mod.rs:870 | есть | – | – | повседневное |
+| Тип чата и публичная ссылка | boxes/peers/edit_peer_type_box.cpp:582 | groups/manage/kind.rs:298, groups/manage/kind.rs:118, groups/manage/kind.rs:224, groups/manage/kind.rs:503 | есть | – | – | повседневное |
+| Несколько имён канала: включение и порядок | boxes/peers/edit_peer_usernames_list.cpp:262 | groups/manage/kind.rs:390, groups/manage/kind.rs:476 | есть | – | – | редкое |
+| Запрет копирования и пересылки | boxes/peers/edit_peer_type_box.cpp:490 | groups/manage/kind.rs:384, groups/manage/kind.rs:596 | есть | – | – | редкое |
+| Кто может писать и вступление по заявке | boxes/peers/edit_peer_type_box.cpp:425 | groups/manage/kind.rs:372, groups/manage/kind.rs:535, groups/manage/kind.rs:607 | есть | – | – | редкое |
+| Обсуждение: привязать и отвязать группу | boxes/peers/edit_discussion_link_box.cpp:143 | groups/manage/discussion.rs:27, groups/manage/discussion.rs:81, groups/manage/discussion.rs:120 | есть | – | – | редкое |
+| Личные сообщения каналу: включение и цена | boxes/peers/edit_peer_info_box.cpp:1202 | groups/manage/pages.rs:195, groups/manage/extra.rs:81 | частично | цена всегда 0 звёзд (groups/manage/extra.rs:81) | S | платное |
+| Темы: включение и вид «вкладки или список» | boxes/peers/toggle_topics_box.cpp:61, boxes/peers/edit_peer_info_box.cpp:1246 | groups/manage/pages.rs:204, groups/manage/mod.rs:913 | частично | нет выбора вида тем (вкладки/список) | S | редкое |
+| Создание и правка темы: название, значок | boxes/peers/edit_forum_topic_box.cpp:414 | chats/topic_box.rs:37, chats/topic_box.rs:158 | есть | – | – | повседневное |
 | Автоперевод записей канала | boxes/peers/edit_peer_info_box.cpp:1327 | — | нет | `toggleSupergroupHasAutomaticTranslation` не вызывается | S | платное |
-| Подписи записей и «показывать профили авторов» | boxes/peers/edit_peer_info_box.cpp:1387 | groups/manage/pages.rs:367, groups/manage/mod.rs:901 | частично | второй флаг (профили авторов) всегда false (groups/manage/mod.rs:910) | S | редкое |
-| История для новых участников | boxes/peers/edit_peer_history_visibility_box.cpp:57 | groups/journal.rs:505, groups/journal.rs:550 | есть | – | – | редкое |
-| Реакции чата: все, выбранные, никакие | boxes/peers/edit_peer_reactions.cpp:720 | groups/journal.rs:574, groups/journal.rs:611 | частично | выбор только из 32 стандартных (нет своих эмодзи), нет ползунка «реакций на запись» (841), нет включения платных реакций (929) | M | повседневное |
-| Разрешения участников | boxes/peers/edit_peer_permissions_box.cpp:81, 1204 | groups/manage/mod.rs:96, groups/manage/pages.rs:132 | частично | нет общего переключателя «Медиа» с вложенными (117), пояснений недоступных прав (1229); права «реакции» (96) и «метки» (103) отсутствуют в TDLib 1.8.61. Невозможная часть (нет в TDLib 1.8.61): права «реакции» и «метки»: в chatPermissions 14 полей, этих нет (api.tl:925); эталон: boxes/peers/edit_peer_permissions_box.cpp:96, 103 | S | повседневное |
-| Медленный режим | boxes/peers/edit_peer_permissions_box.cpp:862 | groups/manage/mod.rs:136, groups/manage/mod.rs:887 | есть | – | – | редкое |
-| Не ограничивать тех, кто отдал голоса | boxes/peers/edit_peer_permissions_box.cpp:1049 | — | нет | `setSupergroupUnrestrictBoostCount` не вызывается | S | редкое |
+| Подписи записей и «показывать профили авторов» | boxes/peers/edit_peer_info_box.cpp:1387 | groups/manage/pages.rs:222 | есть | – | – | редкое |
+| История для новых участников | boxes/peers/edit_peer_history_visibility_box.cpp:57 | groups/manage/pages.rs:200, groups/manage/extra.rs:59 | есть | – | – | редкое |
+| Реакции чата: все, выбранные, никакие | boxes/peers/edit_peer_reactions.cpp:720 | groups/manage/reactions.rs:116, groups/manage/reactions.rs:168, groups/manage/reactions.rs:268 | есть | – | – | повседневное |
+| Разрешения участников | boxes/peers/edit_peer_permissions_box.cpp:81, 1204 | groups/manage/rights.rs:305, groups/manage/rights.rs:186 | частично | Невозможная часть (нет в TDLib 1.8.61): права «реакции» и «метки»: в chatPermissions 14 полей, этих нет (api.tl:925); эталон: boxes/peers/edit_peer_permissions_box.cpp:96, 103 | – | повседневное |
+| Медленный режим | boxes/peers/edit_peer_permissions_box.cpp:862 | groups/manage/rights.rs:357, groups/manage/rights.rs:646 | есть | – | – | редкое |
+| Не ограничивать тех, кто отдал голоса | boxes/peers/edit_peer_permissions_box.cpp:1049 | groups/manage/rights.rs:321, groups/manage/rights.rs:649 | есть | – | – | редкое |
 | Плата за сообщения в группе | boxes/peers/edit_peer_permissions_box.cpp:1275 | — | нет | `setChatPaidMessageStarCount` не вызывается | S | платное |
 | Преобразование в вещательную группу | boxes/peers/edit_peer_permissions_box.cpp:1132 | — | нет | – | S | редкое |
-| Список исключений (ограниченные участники) | boxes/peers/edit_peer_permissions_box.cpp:1166, boxes/peers/edit_participants_box.cpp:1493 | — | нет | ограничить можно (groups/manage/members.rs:116), но списка ограниченных нет | S | редкое |
-| Список администраторов и добавление админа | boxes/peers/edit_peer_info_box.cpp:1726, boxes/peers/edit_participants_box.cpp:1487 | groups/manage/members.rs:112 | частично | отдельного списка нет: назначение только через меню участника в профиле; нельзя назначить не-участника (boxes/peers/add_participants_box.cpp:1476), нет «кем назначен» (boxes/peers/edit_participants_box.cpp:2587) | M | повседневное |
-| Права администратора и должность | boxes/peers/edit_participant_box.cpp:460, boxes/peers/edit_peer_permissions_box.cpp:129 | groups/manage/mod.rs:113, groups/manage/pages.rs:165 | частично | нет прав на истории (boxes/peers/edit_peer_permissions_box.cpp:156) и на личные сообщения канала (boxes/peers/edit_peer_permissions_box.cpp:211), должность только в группах (groups/manage/pages.rs:194) | S | повседневное |
-| Снять администратора | boxes/peers/edit_participant_box.cpp:709 | groups/manage/members.rs:130, groups/manage/sure.rs:202 | есть | – | – | редкое |
-| Передача прав владельца | boxes/peers/channel_ownership_transfer.cpp:35 | groups/manage/members.rs:121, people/looks.rs:193 | есть | – | – | редкое |
-| Ограничение участника: права и срок | boxes/peers/edit_participant_box.cpp:907 | groups/manage/pages.rs:132, groups/manage/mod.rs:799 | частично | нет своей даты окончания (1233); набор сроков другой (groups/manage/mod.rs:148) | S | редкое |
-| Удаление участника с очисткой его сообщений | boxes/moderate_messages_box.cpp:853, boxes/peers/edit_participants_box.cpp:2306 | groups/manage/sure.rs:115, groups/manage/sure.rs:206 | частично | нет «Пожаловаться на спам» (boxes/moderate_messages_box.cpp:778), выбора «ограничить вместо удаления» в том же окне (boxes/moderate_messages_box.cpp:1306), действий сразу по нескольким авторам (boxes/moderate_messages_box.cpp:1314) | M | повседневное |
-| Удалённые пользователи: список, вернуть | boxes/peers/edit_participants_box.cpp:1494, 2115 | groups/manage/pages.rs:196 | частично | первые 200, без поиска и без ручного добавления в список (1267) | S | редкое |
-| Скрыть список участников | boxes/peers/edit_members_visible.cpp:55 | groups/journal.rs:508 | есть | – | – | редкое |
-| Усиленная защита от спама | menu/menu_antispam_validator.cpp:70 | groups/journal.rs:511, groups/journal.rs:559 | частично | нет пометки «не спам» у удалённого антиспамом сообщения в журнале (`reportSupergroupAntiSpamFalsePositive`) | S | редкое |
-| Набор стикеров группы | boxes/peers/edit_peer_info_box.cpp:906 | stickers/group_set.rs:58, groups/journal.rs:491 | есть | – | – | редкое |
+| Список исключений (ограниченные участники) | boxes/peers/edit_peer_permissions_box.cpp:1166, boxes/peers/edit_participants_box.cpp:1493 | groups/manage/crew.rs:433, groups/manage/crew.rs:273 | есть | – | – | редкое |
+| Список администраторов и добавление админа | boxes/peers/edit_peer_info_box.cpp:1726, boxes/peers/edit_participants_box.cpp:1487 | groups/manage/crew.rs:433, groups/manage/crew.rs:403, groups/manage/rights.rs:675 | есть | – | – | повседневное |
+| Права администратора и должность | boxes/peers/edit_participant_box.cpp:460, boxes/peers/edit_peer_permissions_box.cpp:129 | groups/manage/rights.rs:544, groups/manage/rights.rs:675 | есть | – | – | повседневное |
+| Снять администратора | boxes/peers/edit_participant_box.cpp:709 | groups/manage/rights.rs:596, groups/manage/sure.rs:181 | есть | – | – | редкое |
+| Передача прав владельца | boxes/peers/channel_ownership_transfer.cpp:35 | groups/manage/members.rs:140, groups/manage/rights.rs:574, people/looks.rs:193 | есть | – | – | редкое |
+| Ограничение участника: права и срок | boxes/peers/edit_participant_box.cpp:907 | groups/manage/rights.rs:437, groups/manage/rights.rs:668 | есть | – | – | редкое |
+| Удаление участника с очисткой его сообщений | boxes/moderate_messages_box.cpp:853, boxes/peers/edit_participants_box.cpp:2306 | groups/manage/moderate.rs:170, groups/manage/moderate.rs:243, groups/manage/moderate.rs:60 | есть | – | – | повседневное |
+| Удалённые пользователи: список, вернуть | boxes/peers/edit_participants_box.cpp:1494, 2115 | groups/manage/crew.rs:433, groups/manage/crew.rs:273 | есть | – | – | редкое |
+| Скрыть список участников | boxes/peers/edit_members_visible.cpp:55 | groups/manage/pages.rs:266, groups/manage/extra.rs:59 | есть | – | – | редкое |
+| Усиленная защита от спама | menu/menu_antispam_validator.cpp:70 | groups/manage/pages.rs:269, groups/journal/view.rs:468 | есть | – | – | редкое |
+| Набор стикеров группы | boxes/peers/edit_peer_info_box.cpp:906 | stickers/group_set.rs:29, groups/manage/pages.rs:272 | есть | – | – | редкое |
 | Набор эмодзи группы | boxes/peers/edit_peer_color_box.cpp:992 | — | нет | – | S | редкое |
 | Оформление канала: цвет имени и профиля, эмодзи-статус, обои | boxes/peers/edit_peer_color_box.cpp:2399, 879, 1961 | — | нет | есть только для своего аккаунта (people/looks.rs:18, people/tints.rs:67) | M | платное |
-| Удалить группу или канал | boxes/peers/edit_peer_info_box.cpp:1816, 3043 | groups/manage/pages.rs:374, groups/manage/sure.rs:230 | есть | – | – | редкое |
-| Пригласительные ссылки: список | boxes/peers/edit_peer_invite_links.cpp:908 | groups/manage/pages.rs:459, groups/manage/mod.rs:537 | частично | только свои ссылки: нет ссылок других админов (949), первые 50 | S | повседневное |
-| Создание и правка ссылки: срок, лимит, заявки, название | ui/boxes/edit_invite_link.cpp:99, 199, 247, 260 | groups/manage/joining.rs:48 | частично | нет названия ссылки (199), своей даты и своего числа (313, 323) | S | повседневное |
+| Удалить группу или канал | boxes/peers/edit_peer_info_box.cpp:1816, 3043 | groups/manage/pages.rs:287, groups/manage/sure.rs:26 | есть | – | – | редкое |
+| Пригласительные ссылки: список | boxes/peers/edit_peer_invite_links.cpp:908 | groups/manage/links.rs:339, groups/manage/links.rs:167 | есть | – | – | повседневное |
+| Создание и правка ссылки: срок, лимит, заявки, название | ui/boxes/edit_invite_link.cpp:99, 199, 247, 260 | groups/manage/links.rs:492, groups/manage/links.rs:567 | есть | – | – | повседневное |
 | Платная ссылка-подписка на канал | ui/boxes/edit_invite_link.cpp:186, boxes/peers/edit_peer_invite_link.cpp:594 | — | нет | `createChatSubscriptionInviteLink` не вызывается | M | платное |
-| Ссылка: копировать, поделиться, QR | boxes/peers/edit_peer_invite_link.cpp:339, 366 | groups/manage/pages.rs:497 | частично | только копирование: нет «Поделиться» (370) и QR (374) | S | повседневное |
-| Кто вступил по ссылке | boxes/peers/edit_peer_invite_link.cpp:736 | groups/manage/joining.rs:25 | частично | первые 100, нет списка подавших заявку по этой ссылке (507) | S | редкое |
-| Отозвать, удалить ссылку, удалить все отозванные | boxes/peers/edit_peer_invite_link.cpp:383, boxes/peers/edit_peer_invite_links.cpp:1011 | groups/manage/sure.rs:255, chats/tidy.rs:170 | есть | – | – | редкое |
-| Заявки на вступление: принять, отклонить, все сразу | boxes/peers/edit_peer_requests_box.cpp:250 | groups/manage/joining.rs:115, groups/manage/joining.rs:154 | частично | первые 100, без поиска | S | повседневное |
-| Полоса заявок над чатом | history/view/history_view_requests_bar.cpp:1 | groups/manage/joining.rs:224 | частично | без аватарок заявителей | S | вид |
-| Писать от имени канала или анонимно | ui/chat/choose_send_as.cpp:182 | groups/journal.rs:667, groups/journal.rs:724 | есть | – | – | редкое |
+| Ссылка: копировать, поделиться, QR | boxes/peers/edit_peer_invite_link.cpp:339, 366 | groups/manage/links.rs:207 | есть | – | – | повседневное |
+| Кто вступил по ссылке | boxes/peers/edit_peer_invite_link.cpp:736 | groups/manage/links.rs:395, groups/manage/links.rs:457 | есть | – | – | редкое |
+| Отозвать, удалить ссылку, удалить все отозванные | boxes/peers/edit_peer_invite_link.cpp:383, boxes/peers/edit_peer_invite_links.cpp:1011 | groups/manage/links.rs:259, groups/manage/links.rs:294, groups/manage/links.rs:316 | есть | – | – | редкое |
+| Заявки на вступление: принять, отклонить, все сразу | boxes/peers/edit_peer_requests_box.cpp:250 | groups/manage/crew.rs:433, groups/manage/joining.rs:60 | есть | – | – | повседневное |
+| Полоса заявок над чатом | history/view/history_view_requests_bar.cpp:1 | groups/manage/joining.rs:117 | есть | – | – | вид |
+| Писать от имени канала или анонимно | ui/chat/choose_send_as.cpp:182 | groups/speakers.rs:40, groups/speakers.rs:99 | есть | – | – | редкое |
 | Метки участников (теги, ранги) | boxes/peers/tag_info_box.cpp:431, boxes/peers/edit_participants_box.cpp:3012 | — | невозможно | нет в TDLib 1.8.61: в TDLib нет метки участника: у chatMemberStatusMember только member_until_date (api.tl:2224), custom_title только у создателя и админа (api.tl:2213, 2220); эталон: messages.editChatParticipantRank (boxes/peers/edit_participants_box.cpp:307) | – | редкое |
 | Приветственные сообщения группы | boxes/peers/edit_peer_info_box.cpp:1664 | — | невозможно | нет в TDLib 1.8.61: в TDLib есть только бизнес-приветствие (api.tl:776, 13543); эталон: ephemeral.getWelcomeMessages (data/components/welcome_messages.cpp:590) | – | редкое |
 | Сообщества: создание, чаты, заявки, управление | boxes/peers/community_box.cpp:462, boxes/peers/manage_community_box.cpp:119, info/community_requests/info_community_requests_widget.cpp:882 | — | невозможно | нет в TDLib 1.8.61: в TDLib нет сообществ; эталон: communities.create (api/api_communities.cpp:91) | – | редкое |
@@ -118,22 +118,22 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Недавние действия: лента событий | history/admin_log/history_admin_log_inner.cpp:739, history/admin_log/history_admin_log_section.cpp:134 | groups/journal.rs:293, groups/journal.rs:381 | частично | события выводятся строками текста (groups/journal.rs:180), а не сообщениями с медиа и «было/стало»; редкие типы сведены к «меняет настройки» (groups/journal.rs:279) | L | редкое |
-| Журнал: поиск по тексту | history/admin_log/history_admin_log_section.cpp:119 | groups/journal.rs:294 | есть | – | – | редкое |
-| Журнал: отбор по видам событий и по админам | history/admin_log/history_admin_log_filter.cpp:29, history/admin_log/history_admin_log_inner.cpp:742 | — | нет | запрос идёт без отбора (groups/journal.rs:345) | M | редкое |
-| Журнал: действия по событию (ограничить, удалить, вернуть) | history/admin_log/history_admin_log_inner.cpp:2598, 2759, 2863 | groups/journal.rs:432 | частично | клик только открывает профиль автора; нет меню события и копирования текста (2455) | M | редкое |
-| Журнал: свёрнутые пачки удалённых сообщений | history/admin_log/history_admin_log_inner.cpp:1586 | — | нет | – | S | редкое |
+| Недавние действия: лента событий | history/admin_log/history_admin_log_inner.cpp:739, history/admin_log/history_admin_log_section.cpp:134 | groups/journal/view.rs:22, groups/journal/deeds.rs:314, groups/journal/mod.rs:226 | есть | – | – | редкое |
+| Журнал: поиск по тексту | history/admin_log/history_admin_log_section.cpp:119 | groups/journal/view.rs:275, groups/journal/mod.rs:204 | есть | – | – | редкое |
+| Журнал: отбор по видам событий и по админам | history/admin_log/history_admin_log_filter.cpp:29, history/admin_log/history_admin_log_inner.cpp:742 | groups/journal/filter.rs:215, groups/journal/filter.rs:197 | есть | – | – | редкое |
+| Журнал: действия по событию (ограничить, удалить, вернуть) | history/admin_log/history_admin_log_inner.cpp:2598, 2759, 2863 | groups/journal/view.rs:322, groups/journal/view.rs:350 | есть | – | – | редкое |
+| Журнал: свёрнутые пачки удалённых сообщений | history/admin_log/history_admin_log_inner.cpp:1586 | groups/journal/rows.rs:55, groups/journal/rows.rs:15 | есть | – | – | редкое |
 
 ## Статистика, голоса, доходы
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Статистика канала: обзор и графики | info/statistics/info_statistics_inner_widget.cpp:201, 339 | groups/stats.rs:327, groups/stats.rs:586 | частично | нет выбора отрезка времени под графиком и приближения в день (statistics/chart_widget.cpp:1322) | M | редкое |
-| Статистика группы: обзор, графики, самые активные | info/statistics/info_statistics_inner_widget.cpp:254, 759 | groups/stats.rs:370, groups/stats.rs:656 | частично | нет списков «админы» (768) и «приглашавшие» (777), подробностей по участнику (info/statistics/info_statistics_list_controllers.cpp:256) | S | редкое |
-| Статистика записи и «кто поделился» | info/statistics/info_statistics_widget.cpp:102, info/statistics/info_statistics_list_controllers.cpp:1445 | groups/stats.rs:881, groups/stats.rs:904 | есть | – | – | редкое |
+| Статистика канала: обзор и графики | info/statistics/info_statistics_inner_widget.cpp:201, 339 | groups/stats.rs:642, groups/stats.rs:794, groups/stats.rs:1037, groups/stats.rs:513 | есть | – | – | редкое |
+| Статистика группы: обзор, графики, самые активные | info/statistics/info_statistics_inner_widget.cpp:254, 759 | groups/stats.rs:742, groups/stats.rs:138 | есть | – | – | редкое |
+| Статистика записи и «кто поделился» | info/statistics/info_statistics_widget.cpp:102, info/statistics/info_statistics_list_controllers.cpp:1445 | groups/stats.rs:1258, groups/stats.rs:772 | есть | – | – | редкое |
 | Статистика истории | info/statistics/info_statistics_widget.cpp:104 | — | нет | `getStoryStatistics` не вызывается | S | редкое |
-| Последние записи со счётчиками | info/statistics/info_statistics_inner_widget.cpp:844 | groups/stats.rs:632 | есть | – | – | редкое |
-| Экспорт статистики в файл | info/statistics/info_statistics_export.cpp:70, statistics/statistics_xlsx.cpp:1 | — | нет | – | M | редкое |
+| Последние записи со счётчиками | info/statistics/info_statistics_inner_widget.cpp:844 | groups/stats.rs:686 | есть | – | – | редкое |
+| Экспорт статистики в файл | info/statistics/info_statistics_export.cpp:70, statistics/statistics_xlsx.cpp:1 | groups/stats.rs:576, groups/sheet.rs:162 | есть | – | – | редкое |
 | Голоса: уровень, прогресс, отдать голос, ссылка | ui/boxes/boost_box.cpp:370, 455 | groups/boosts.rs:110, groups/boosts.rs:156 | частично | нет списка возможностей по уровням (180), окон «нужен Premium» и «уже отдан» (665, 706); голос с другого чата снимается молча (groups/boosts.rs:22) без окна выбора (boxes/peers/replace_boost_box.cpp:205) | M | платное |
 | Раздел голосов для админа: обзор, список, ссылка | info/channel_statistics/boosts/info_boosts_inner_widget.cpp:71, 511 | — | нет | `getChatBoosts` не вызывается | M | платное |
 | Создание розыгрыша | info/channel_statistics/boosts/create_giveaway_box.cpp:200 | — | нет | – | L | платное |
@@ -150,7 +150,7 @@
 | Жалоба на чат с выбором сообщений | window/window_peer_menu.cpp:1156 | — | нет | на просьбу выбрать сообщения показывается «Пожалуйтесь на конкретное сообщение» (messages/about.rs:570) | M | редкое |
 | Жалоба на фото профиля | info/profile/info_profile_top_bar.cpp:1763 | — | нет | – | S | редкое |
 | Жалоба на реакцию и удаление реакции админом | info/profile/info_profile_actions.cpp:2477 | — | нет | Невозможная часть (нет в TDLib 1.8.61): удаление чужой реакции: removeMessageReaction снимает только свою (api.tl:11614). Жалоба возможна: reportMessageReactions (api.tl:14351) | S | редкое |
-| Жалоба на спам из полосы над чатом | history/view/history_view_contact_status.cpp:1127 | — | нет | – | S | повседневное |
+| Жалоба на спам из полосы над чатом | history/view/history_view_contact_status.cpp:1127 | people/strangers.rs:57 | есть | – | – | повседневное |
 
 ## Боты
 
@@ -261,8 +261,8 @@
 |---|---|---|---|---|---|---|
 | Страница Premium: функции, цены, подписка | settings/sections/settings_premium.cpp:273, 742, 1580 | — | нет | `getPremiumState`, `getPremiumFeatures` не вызываются | L | платное |
 | Показ функции Premium (карусель) | boxes/premium_preview_box.cpp:105, 1256 | — | нет | – | L | платное |
-| Окна лимитов: каналы, закрепы, ссылки, папки, подпись, файл, аккаунты | boxes/premium_limits_box.cpp:535, 573, 666, 987, 1060, 1140 | groups/manage/mod.rs:303, chats/labels.rs:39 | частично | вместо окна с ползунком лимита и кнопкой Premium показывается строка текста | M | платное |
-| Подсказки «нужен Premium» на месте | ui/boxes/show_or_premium_box.cpp:83, boxes/premium_preview_box.cpp:1256 | groups/journal.rs:779, media/speech.rs:39, stories/post.rs:199 | частично | только текст, без перехода к оформлению | S | платное |
+| Окна лимитов: каналы, закрепы, ссылки, папки, подпись, файл, аккаунты | boxes/premium_limits_box.cpp:535, 573, 666, 987, 1060, 1140 | groups/manage/kind.rs:224, groups/manage/mod.rs:285, chats/labels.rs:39 | частично | вместо окна с ползунком лимита и кнопкой Premium показывается строка текста | M | платное |
+| Подсказки «нужен Premium» на месте | ui/boxes/show_or_premium_box.cpp:83, boxes/premium_preview_box.cpp:1256 | groups/speakers.rs:154, media/speech.rs:39, stories/post.rs:199 | частично | только текст, без перехода к оформлению | S | платное |
 | Значок Premium у имён | info/profile/info_profile_badge.cpp:96 | kit/badges.rs:93 | есть | – | – | вид |
 | Эмодзи-статус: выбор и снятие | info/profile/info_profile_emoji_status_panel.cpp:40, window/window_main_menu.cpp:115 | people/status.rs:72, people/status.rs:109 | частично | нет срока действия (people/status.rs:115), полной панели эмодзи с поиском (только недавние и стандартные) | S | платное |
 | Подарочный код Premium: окно, активация, ссылка | boxes/gift_premium_box.cpp:882, 954, core/local_url_handlers.cpp:667 | telegram/events.rs:188 | нет | в чате только строка «Код на Telegram Premium»; `checkPremiumGiftCode` не вызывается | M | платное |
@@ -293,8 +293,8 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Написать каналу (читатель) | window/window_peer_menu.cpp:1102, history/history_widget.cpp:3171 | groups/letters.rs:106, chats/chat_menu.rs:134 | есть | – | – | редкое |
-| Диалоги с читателями для админа канала | history/view/history_view_chat_section.cpp:1617, history/view/history_view_subsection_tabs.cpp:1 | groups/letters.rs:113, groups/letters.rs:156 | частично | окно со списком вместо вкладок сбоку; нет блокировки автора (window/window_peer_menu.cpp:1041), отметки непрочитанным, удаления диалога | M | редкое |
+| Написать каналу (читатель) | window/window_peer_menu.cpp:1102, history/history_widget.cpp:3171 | groups/letters.rs:107, chats/chat_menu.rs:134 | есть | – | – | редкое |
+| Диалоги с читателями для админа канала | history/view/history_view_chat_section.cpp:1617, history/view/history_view_subsection_tabs.cpp:1 | groups/letters.rs:115, groups/letters.rs:161 | частично | окно со списком вместо вкладок сбоку; нет блокировки автора (window/window_peer_menu.cpp:1041), отметки непрочитанным, удаления диалога | M | редкое |
 | Предложить пост: цена и дата | history/view/controls/history_view_suggest_options.cpp:353, 935 | — | нет | черновик всегда без предложения (chats/drafts.rs:76) | M | платное |
 | Принять, отклонить, изменить предложенный пост | api/api_suggest_post.cpp:156, 324, 636 | — | нет | `approveSuggestedPost` не вызывается | M | платное |
 | Сообщения о решении по предложенному посту | history/view/media/history_view_suggest_decision.cpp:146 | — | нет | показывается «Это сообщение пока не поддерживается» (telegram/td/content.rs:497) | S | платное |
@@ -313,7 +313,7 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Занятое имя: подсказка о покупке на Fragment | boxes/username_box.cpp:430 | groups/manage/mod.rs:302 | частично | только строка «Эта ссылка продаётся на аукционе», без ссылки на покупку | S | редкое |
+| Занятое имя: подсказка о покупке на Fragment | boxes/username_box.cpp:430 | groups/manage/mod.rs:284 | частично | только строка «Эта ссылка продаётся на аукционе», без ссылки на покупку | S | редкое |
 | Кошелёк: баланс, получение, отправка | wallet/wallet_panel.cpp:1, window/window_main_menu.cpp:746 | — | невозможно | нет в TDLib 1.8.61: в TDLib нет кошелька; эталон: wallet.getState, wallet.sendTransfer (wallet/wallet_session.cpp:2459, 10077) | – | платное |
 | Кошелёк: стейкинг, подключение приложений, резервная фраза | wallet/wallet_staking.cpp:1, wallet/wallet_ton_connect.cpp:1 | — | невозможно | нет в TDLib 1.8.61: в TDLib нет кошелька; эталон: wallet.stake (wallet/wallet_session_staking.cpp:151), wallet.exportSecretPhrase (wallet/wallet_session.cpp:3662) | – | платное |
 | Passport: запрос сервиса и согласие | passport/passport_panel_form.cpp:38, core/local_url_handlers.cpp:1918 | — | нет | ссылка уходит в «открыть в браузере» (telegram/deep.rs:100) | L | редкое |
