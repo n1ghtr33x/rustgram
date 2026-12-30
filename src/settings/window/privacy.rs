@@ -38,6 +38,7 @@ impl Rustgram {
     pub fn load_privacy(&mut self, cx: &mut Context<Self>) {
         self.load_guests(cx);
         self.load_options(&OPTIONS, cx);
+        self.load_passkeys(cx);
         let Some(client) = self.td.as_ref().map(|td| td.client) else {
             self.demo_privacy(cx);
             return;
@@ -325,6 +326,7 @@ impl Rustgram {
                 settings.rules.insert(Private::Unpaid, access(Who::Nobody));
                 settings.password = Some(types::PasswordState {
                     has_password: true,
+                    login_email_address_pattern: "a***@example.com".into(),
                     ..Default::default()
                 });
                 settings.idle = HashMap::from([(Idle::Session, 180), (Idle::Account, 365), (Idle::Messages, 0)]);
@@ -471,6 +473,8 @@ impl Rustgram {
                 }))
                 .into_any_element(),
         );
+        body.extend(self.login_email_row(settings.password.as_ref(), cx));
+        body.extend(self.passkeys_row(|this, window, cx| this.turn_to(Page::Passkeys, window, cx), cx));
         let code = if self.layout.lock.is_some() { t("own_on") } else { t("own_off_2") };
         body.push(
             row("privacy-code", t("lng_settings_passcode_title"), code.into())
@@ -526,6 +530,7 @@ impl Rustgram {
                 }))
                 .into_any_element(),
         );
+        body.push(self.delete_account_row(cx));
         if let Some(on) = settings.read_date {
             body.push(gap().into_any_element());
             body.push(

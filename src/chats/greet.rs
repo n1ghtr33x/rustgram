@@ -203,8 +203,9 @@ impl Rustgram {
 
     pub fn on_terms(&mut self, update: types::UpdateTermsOfService, cx: &mut Context<Self>) {
         if self.dialog.is_none() {
-            let text = update.terms_of_service.text.text;
-            self.dialog = Some(Dialog::Terms { id: update.terms_of_service_id, text });
+            let (id, terms) = (update.terms_of_service_id, update.terms_of_service);
+            let what = crate::app::safety::What::Terms { id, text: terms.text.text, age: terms.min_user_age, agreed: false };
+            self.dialog = Some(Dialog::Safety(Box::new(self.safety_new(what, Vec::new()))));
             cx.notify();
         }
     }

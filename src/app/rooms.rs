@@ -1109,6 +1109,7 @@ impl Rustgram {
             | Update::UnconfirmedSession(_)
             | Update::ServiceNotification(_)
             | Update::TermsOfService(_)
+            | Update::SuggestedActions(_)
             | Update::FreezeState(_)
             | Update::SpeedLimitNotification(_) => None,
             update => Some(update),

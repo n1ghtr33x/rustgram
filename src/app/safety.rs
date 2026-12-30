@@ -241,11 +241,15 @@ impl Rustgram {
     /// The open box, the top one or one under it. How the boxes of the window
     /// hold it is up to them.
     pub fn safety_box(&mut self) -> Option<&mut Safety> {
-        // wave12-safety-hooks.patch gives the boxes of the window this kind.
-        None
+        self.open_box(|dialog| match dialog {
+            crate::kit::boxes::Dialog::Safety(safety) => Some(&mut **safety),
+            _ => None,
+        })
     }
 
-    fn safety_show(&mut self, _: Safety, _: &mut Window, _: &mut Context<Self>) {}
+    fn safety_show(&mut self, safety: Safety, window: &mut Window, cx: &mut Context<Self>) {
+        self.ask(crate::kit::boxes::Dialog::Safety(Box::new(safety)), window, cx);
+    }
 
     pub fn safety_ask(&mut self, what: What, window: &mut Window, cx: &mut Context<Self>) {
         self.safety_put(what, true, window, cx);
@@ -311,7 +315,12 @@ impl Rustgram {
     }
 
     /// The box is over if it is still there, and with `text` the window tells.
-    fn safety_done(&mut self, _: u64, text: &str, _: &mut Window, cx: &mut Context<Self>) {
+    fn safety_done(&mut self, number: u64, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_box(
+            |dialog| matches!(dialog, crate::kit::boxes::Dialog::Safety(safety) if safety.number == number),
+            window,
+            cx,
+        );
         if !text.is_empty() {
             self.notify_user(text.into(), cx);
         }
