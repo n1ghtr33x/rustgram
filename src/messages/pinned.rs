@@ -350,7 +350,8 @@ impl Rustgram {
     /// The menu of a bar whose place for the list is taken by a button.
     pub fn pins_menu(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let at = self.pins.menu?;
-        let all = menu_item("pins-all", "menu_pin", t("lng_settings_events_pinned"), scale);
+        let all = t("lng_settings_events_pinned");
+        let all = menu_item("pins-all", "menu_pin", all, scale);
         let all = all.on_click(cx.listener(|this, _, window, cx| {
             this.pins.menu = None;
             this.open_pins(window, cx);

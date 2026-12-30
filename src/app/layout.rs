@@ -84,6 +84,8 @@ pub struct Layout {
     pub no_tile_night: bool,
     /// Emoji that were used last, the newest first
     pub recent: Vec<String>,
+    /// The brushes of the photo editor, as `Brushes::line` writes them down
+    pub brushes: String,
     /// The passcode as `lock.rs` writes it down
     pub lock: Option<String>,
     /// Minutes without a touch before it is asked for
@@ -256,6 +258,7 @@ impl Layout {
                 ("recent_emoji", value) => {
                     layout.recent = value.split_whitespace().map(String::from).collect();
                 }
+                ("brushes", value) => layout.brushes = value.into(),
                 ("window", value) => {
                     let numbers = value.split_whitespace().map(|n| n.parse::<f32>().ok());
                     let numbers: Option<Vec<f32>> = numbers.collect();
@@ -338,6 +341,10 @@ impl Layout {
         let recent = match self.recent.is_empty() {
             true => String::new(),
             false => format!("recent_emoji = {}\n", self.recent.join(" ")),
+        };
+        let recent = match self.brushes.is_empty() {
+            true => recent,
+            false => format!("{recent}brushes = {}\n", self.brushes),
         };
         let lock = self.lock.as_ref().map(|lock| format!("passcode = {lock}\n")).unwrap_or_default();
         let after = self.lock_after.map(|n| format!("passcode_after = {n}\n")).unwrap_or_default();

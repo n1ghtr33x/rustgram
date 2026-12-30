@@ -79,7 +79,7 @@ impl Rustgram {
             .bg(c("historyScrollBarBg").opacity(0.))
             .border_l_1()
             .border_color(c("shadowFg"))
-            .on_drag_move(cx.listener(|this, event, _, cx| this.files_held(event, cx)));
+            .on_drag_move(cx.listener(|this, event, _, cx| this.files_held(false, event, cx)));
         let Some(chat) = self.selected.and_then(|id| self.chat(id)) else {
             // The wallpaper of all chats is behind it, as in a chat.
             return base.items_center().justify_center().children(self.wall_layer(0, &self.layout)).child(
@@ -570,6 +570,16 @@ impl Rustgram {
                     let picture = media.and_then(|(media, hidden)| {
                         crate::messages::thumb::square(media, hidden, &self.files, 32.)
                     });
+                    // _photoEditMedia: the photo in the bar opens in the editor.
+                    let photo = editing && message.may_swap() && message.media.as_ref().is_some_and(|media| media.clip.is_none());
+                    let picture = picture.map(|picture| match photo {
+                        true => div().size(px(32.)).child(
+                            picture.id("edit-photo").cursor_pointer().on_click(
+                                cx.listener(|this, _, window, cx| this.attach_edited(window, cx)),
+                            ),
+                        ),
+                        false => picture,
+                    });
                     reply_bar(message, self.own_emoji(Some(message)), picture, editing, scale, cx)
                         .into_any_element()
                 })
@@ -624,9 +634,12 @@ impl Rustgram {
                 })
                 .when(foot.is_none(), |el| {
                     el.children(self.speaker_button(id, cx))
-                        .child(button("chat_input_attach", 44.).id("attach").on_click(
-                        cx.listener(|this, _, window, cx| this.pick_photos(window, cx)),
-                    ))
+                        .child(
+                            button("chat_input_attach", 44.)
+                                .id("attach")
+                                .on_hover(cx.listener(|this, over, _, cx| this.attach_under(false, *over, cx)))
+                                .on_click(cx.listener(|this, _, window, cx| this.pick_photos(window, cx))),
+                        )
                         .child(
                             div()
                                 .id("composer-field")
@@ -771,6 +784,7 @@ impl Rustgram {
         }))
         .children(self.passing_menu(scale, cx))
         .children(self.pins_menu(scale, cx))
-        .child(self.dropping_layer(scale, window, cx))
+        .children(self.attach_menu(scale, window, cx))
+        .child(self.dropping_layer(Some(window), scale, cx))
     }
 }

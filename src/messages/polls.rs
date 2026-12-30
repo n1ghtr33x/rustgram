@@ -4,7 +4,8 @@ use crate::{
     kit::anim,
     kit::boxes::{Dialog, checkbox},
     kit::input::{InputEvent, TextInput},
-    messages::fireworks::Fireworks,
+    kit::lang::{t, tn},
+    messages::{fireworks::Fireworks, tasks},
     telegram::model::{Poll, PollChoice},
     kit::theme::c,
     ui::Rustgram,
@@ -21,6 +22,10 @@ const OPTIONS: usize = 12;
 const QUESTION: usize = 255;
 const OPTION: usize = 100;
 const EXPLANATION: usize = 200;
+/// todoListItemsLimit, todoListTitleLimit and todoListItemTextLimit
+const TASKS: usize = 30;
+const TITLE: usize = 32;
+const TASK: usize = 64;
 
 /// A poll that is being written.
 #[derive(Clone)]
@@ -35,6 +40,9 @@ pub struct Making {
     pub quiz: bool,
     /// The right answer of a quiz
     right: Option<usize>,
+    /// A checklist and not a poll: whether others may add tasks to it, and
+    /// tick them. EditTodoListBox
+    pub list: Option<(bool, bool)>,
 }
 
 /// How an answer of a poll is drawn: its number, how much of its line is
@@ -159,6 +167,20 @@ fn check(
     })
 }
 
+/// The title and the tasks of a checklist, or what is wrong with them.
+fn check_list(title: &str, tasks: &[String]) -> Result<(String, Vec<String>), &'static str> {
+    let long = |text: &str, limit| text.chars().count() > limit;
+    let title = title.trim().to_string();
+    let tasks: Vec<String> = tasks.iter().map(|text| text.trim().to_string()).filter(|text| !text.is_empty()).collect();
+    match () {
+        _ if title.is_empty() => Err("lng_todo_choose_title"),
+        _ if tasks.is_empty() => Err("lng_todo_choose_tasks"),
+        _ if long(&title, TITLE) => Err("own_todo_title_long"),
+        _ if tasks.iter().any(|task| long(task, TASK)) => Err("own_todo_task_long"),
+        _ => Ok((title, tasks)),
+    }
+}
+
 impl Rustgram {
     fn making(&mut self) -> Option<&mut Making> {
         match &mut self.dialog {
@@ -200,10 +222,14 @@ impl Rustgram {
     /// Keeps an empty line for one more option.
     fn grow_poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(making) = self.making() else { return };
-        let full = making.options.len() >= OPTIONS;
+        let (most, hint) = match making.list {
+            Some(_) => (TASKS, t("lng_todo_create_list_add")),
+            None => (OPTIONS, "Добавить вариант..."),
+        };
+        let full = making.options.len() >= most;
         let last = making.options.last().cloned();
         if !full && last.is_some_and(|last| !last.read(cx).text().is_empty()) {
-            let field = self.poll_field("Добавить вариант...", window, cx);
+            let field = self.poll_field(hint, window, cx);
             if let Some(making) = self.making() {
                 making.options.push(field);
             }
@@ -224,6 +250,23 @@ impl Rustgram {
             multiple: false,
             quiz: false,
             right: None,
+            list: None,
+        };
+        self.ask(Dialog::Poll(making), window, cx);
+    }
+
+    /// The box for a new checklist, which is the one of a poll with other words.
+    pub fn ask_tasks(&mut self, chat: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let making = Making {
+            chat,
+            question: self.poll_field(t("lng_todo_create_title_placeholder"), window, cx),
+            options: vec![self.poll_field(t("lng_todo_create_list_add"), window, cx)],
+            explanation: self.poll_field("", window, cx),
+            anonymous: true,
+            multiple: false,
+            quiz: false,
+            right: None,
+            list: Some((true, true)),
         };
         self.ask(Dialog::Poll(making), window, cx);
     }
@@ -308,6 +351,30 @@ impl Rustgram {
                 .text_color(c("windowActiveTextFg"))
                 .child(text)
         };
+        let settings = match making.list {
+            Some((add, mark)) => {
+                let count = making.options.iter().filter(|option| !option.read(cx).text().trim().is_empty()).count();
+                let left = match TASKS.saturating_sub(count) {
+                    0 => t("lng_todo_create_maximum").into(),
+                    left => tn("lng_todo_create_limit", left as i64, &[]),
+                };
+                div()
+                    .child(div().mt(px(12.)).text_color(c("windowSubTextFg")).child(left))
+                    .child(head(t("lng_todo_create_settings")))
+                    .child(choice("tasks-add", t("lng_todo_create_allow_add"), add, |making| {
+                        making.list = making.list.map(|(add, mark)| (!add, mark))
+                    }))
+                    .child(choice("tasks-mark", t("lng_todo_create_allow_mark"), mark, |making| {
+                        making.list = making.list.map(|(add, mark)| (add, !mark))
+                    }))
+            }
+            None => div()
+                .child(head("Настройки"))
+                .children(secret)
+                .children(many)
+                .child(test)
+                .when(quiz, |el| el.child(line(&making.explanation).mt(px(16.)))),
+        };
         let all = div()
             .id("poll-box")
             // The bar is at the edge of the box.
@@ -316,13 +383,13 @@ impl Rustgram {
             .max_h(px(420.))
             .overflow_y_scroll()
             .child(line(&making.question))
-            .child(head(if quiz { "Ответы, отметьте правильный" } else { "Варианты ответа" }))
+            .child(head(match making.list {
+                Some(_) => t("lng_todo_create_list"),
+                None if quiz => "Ответы, отметьте правильный",
+                None => "Варианты ответа",
+            }))
             .children(options)
-            .child(head("Настройки"))
-            .children(secret)
-            .children(many)
-            .child(test)
-            .when(quiz, |el| el.child(line(&making.explanation).mt(px(16.))));
+            .child(settings);
         div().child(crate::kit::scroll::scrolled("poll-scroll", all, |bar| bar.solid().edges()))
     }
 
@@ -330,6 +397,15 @@ impl Rustgram {
         let Some(Dialog::Poll(making)) = self.dialog.clone() else { return };
         let text = |field: &Entity<TextInput>| field.read(cx).text().to_string();
         let options: Vec<String> = making.options.iter().map(text).collect();
+        if let Some(rights) = making.list {
+            return match check_list(&text(&making.question), &options) {
+                Ok(ready) => {
+                    self.close_dialog(window, cx);
+                    self.send_tasks(making.chat, ready, rights, cx)
+                }
+                Err(mistake) => self.notify_user(t(mistake).into(), cx),
+            };
+        }
         let quiz = making.quiz.then_some(making.right);
         let ready =
             match check(&text(&making.question), &options, quiz, &text(&making.explanation)) {
@@ -386,6 +462,40 @@ impl Rustgram {
         self.post(chat, vec![content], None, cx);
     }
 
+    fn send_tasks(
+        &mut self,
+        chat: i64,
+        (title, list): (String, Vec<String>),
+        (add, mark): (bool, bool),
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected != Some(chat) || !self.can_write() {
+            return;
+        }
+        let list = std::iter::zip(1.., list);
+        if self.td.is_none() {
+            let list = list.map(|(id, text)| tasks::Task { id, text, done: false }).collect();
+            self.add_demo_message(chat, String::new(), None, None, None);
+            if let Some(chat) = self.chat_mut(chat)
+                && let Some(last) = chat.messages.last_mut()
+            {
+                last.tasks = Some(tasks::Tasks { title, list, mine: true, shared: mark, grows: true });
+                chat.last = Some(last.clone());
+            }
+            self.rebuild();
+            return cx.notify();
+        }
+        let plain = |text| types::FormattedText { text, entities: Vec::new() };
+        let checklist = types::InputChecklist {
+            title: plain(title),
+            tasks: list.map(|(id, text)| types::InputChecklistTask { id, text: plain(text) }).collect(),
+            others_can_add_tasks: add,
+            others_can_mark_tasks_as_done: mark,
+        };
+        let content = InputMessageContent::InputMessageChecklist(types::InputMessageChecklist { checklist });
+        self.post(chat, vec![content], None, cx);
+    }
+
     pub fn end_poll(&mut self, chat: i64, message: i64, cx: &mut Context<Self>) {
         if let Some(client) = self.td.as_ref().map(|td| td.client) {
             let request = functions::stop_poll(chat, message, client);
@@ -412,6 +522,16 @@ impl Rustgram {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_checklist_needs_a_title_and_a_task() {
+        let tasks = ["", " Купить хлеб "].map(String::from);
+        assert_eq!(check_list(" Дом ", &tasks), Ok(("Дом".into(), vec!["Купить хлеб".into()])));
+        assert_eq!(check_list(" ", &tasks), Err("lng_todo_choose_title"));
+        assert_eq!(check_list("Дом", &tasks[..1]), Err("lng_todo_choose_tasks"));
+        assert_eq!(check_list(&"а".repeat(33), &tasks), Err("own_todo_title_long"));
+        assert_eq!(check_list("Дом", &["а".repeat(65)]), Err("own_todo_task_long"));
+    }
 
     #[test]
     fn empty_options_do_not_move_the_right_answer() {

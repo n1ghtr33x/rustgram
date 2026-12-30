@@ -7,9 +7,9 @@ use crate::{
     ui::Rustgram,
 };
 use gpui::{
-    Bounds, Context, Div, DragMoveEvent, ExternalPaths, FontWeight, Pixels, Point, Window, div, prelude::*, px,
+    Bounds, Context, Div, DragMoveEvent, ExternalPaths, FontWeight, Pixels, Point, Window, canvas, div, prelude::*, px,
 };
-use std::{fs, path::PathBuf};
+use std::{cell::Cell, fs, path::PathBuf, rc::Rc};
 
 /// dragMargin above and below, and dragPadding beside, above and below
 const MARGIN: f32 = 10.;
@@ -39,8 +39,8 @@ pub struct Dropping {
     held: Option<Held>,
     shown: bool,
     at: Point<Pixels>,
-    /// The chat with its bars
-    room: Bounds<Pixels>,
+    /// The chat with its bars, or the box
+    room: Rc<Cell<Bounds<Pixels>>>,
 }
 
 /// ComputeMimeDataState. A folder cannot be sent.
@@ -68,14 +68,22 @@ fn upper(full: f32) -> f32 {
 }
 
 impl Rustgram {
-    /// Files are moved over the open chat.
-    pub fn files_held(&mut self, event: &DragMoveEvent<ExternalPaths>, cx: &mut Context<Self>) {
-        let free = self.can_write() && self.photos.is_empty() && self.dialog.is_none() && self.viewer.is_none();
+    /// Files are moved over the open chat, or over the box with those that are
+    /// about to be sent.
+    pub fn files_held(&mut self, boxed: bool, event: &DragMoveEvent<ExternalPaths>, cx: &mut Context<Self>) {
+        if boxed == self.photos.is_empty() {
+            return;
+        }
+        let free = self.can_write()
+            && self.dialog.is_none()
+            && self.viewer.is_none()
+            && self.editor_focus(cx).is_none();
         let dropping = &mut *self.bar.shown.dropping.borrow_mut();
         if !std::mem::replace(&mut dropping.known, true) {
             dropping.held = free.then(|| told(event.drag(cx).paths())).flatten();
         }
-        (dropping.room, dropping.at) = (event.bounds, event.event.position);
+        dropping.room.set(event.bounds);
+        dropping.at = event.event.position;
         let was = std::mem::replace(
             &mut dropping.shown,
             dropping.held.is_some() && event.bounds.contains(&event.event.position),
@@ -85,37 +93,56 @@ impl Rustgram {
         }
     }
 
+    /// Where the box is that takes more files
+    pub fn dropping_room(&self) -> impl IntoElement + use<> {
+        let room = self.bar.shown.dropping.borrow().room.clone();
+        canvas(move |bounds, _, _| room.set(bounds), |_, _, _, _| {}).absolute().size_full()
+    }
+
     /// The places over the chat. They come and go in boxDuration, and the one
-    /// under the mouse takes the colour of what answers.
-    pub fn dropping_layer(&self, scale: f32, window: &Window, cx: &mut Context<Self>) -> Div {
+    /// under the mouse takes the colour of what answers. The box, which has no
+    /// window at hand, has only one place, for the way that is chosen in it:
+    /// SendFilesBox::setupDragArea.
+    pub fn dropping_layer(&self, window: Option<&Window>, scale: f32, cx: &mut Context<Self>) -> Div {
         let dropping = &mut *self.bar.shown.dropping.borrow_mut();
+        let boxed = window.is_none();
         // `--drag`: the mouse over the chat holds two photos.
         if self.td.is_none() && std::env::args().any(|arg| arg == "--drag") {
-            let spot = self.list.viewport_bounds();
-            let top = px(crate::ui::TITLE);
-            let room = gpui::size(spot.size.width, window.viewport_size().height - top);
-            dropping.room = Bounds::new(gpui::point(spot.left(), top), room);
-            dropping.at = window.mouse_position();
-            (dropping.held, dropping.shown) = (Some(Held::Photos), dropping.room.contains(&dropping.at));
-            window.request_animation_frame();
+            if let Some(window) = window {
+                if self.photos.is_empty() {
+                    let spot = self.list.viewport_bounds();
+                    let top = px(crate::ui::TITLE);
+                    let room = gpui::size(spot.size.width, window.viewport_size().height - top);
+                    dropping.room.set(Bounds::new(gpui::point(spot.left(), top), room));
+                }
+                dropping.at = window.mouse_position();
+                window.request_animation_frame();
+            }
+            (dropping.held, dropping.shown) = (Some(Held::Photos), dropping.room.get().contains(&dropping.at));
         } else if !cx.has_active_drag() {
             (dropping.known, dropping.shown) = (false, false);
         }
+        if boxed == self.photos.is_empty() {
+            return div();
+        }
         // The places are always there, so that they can come from nothing.
         let held = dropping.held.unwrap_or(Held::Files);
-        let (shown, at, room) = (dropping.shown, dropping.at - dropping.room.origin, dropping.room.size);
+        let room = dropping.room.get();
+        let (shown, at, room) = (dropping.shown, dropping.at - room.origin, room.size);
         let full = room.height.as_f32() - 2. * MARGIN;
-        let first = if held == Held::Files { full } else { upper(full) };
+        let plain = held == Held::Files || boxed && self.as_files;
+        let first = if plain { full } else if boxed { 0. } else { upper(full) };
         let words = match held {
-            Held::Files => [("lng_drag_files_here", "lng_drag_to_send_files"); 2],
-            Held::Photos => [
+            _ if boxed && !plain => [("lng_drag_images_here", "lng_drag_to_send_quick"); 2],
+            Held::Photos if !plain => [
                 ("lng_drag_images_here", "lng_drag_to_send_no_compression"),
                 ("lng_drag_photos_here", "lng_drag_to_send_quick"),
             ],
-            Held::Media => [
+            Held::Media if !plain => [
                 ("lng_drag_files_here", "lng_drag_to_send_files"),
                 ("lng_drag_media_here", "lng_drag_to_send_media"),
             ],
+            _ => [("lng_drag_files_here", "lng_drag_to_send_files"); 2],
         };
         let places = [(MARGIN, first, true), (MARGIN + first, full - first, false)];
         let areas = places
@@ -157,7 +184,9 @@ impl Rustgram {
                         let sources = paths.paths().iter().cloned().map(Source::File).collect();
                         this.attach(sources, window, cx);
                         // The box that opens has the same choice in it.
-                        this.as_files = files;
+                        if !boxed {
+                            this.as_files = files;
+                        }
                         cx.notify();
                     }));
                 let name = if files { "local_storage_documents" } else { "local_storage_photos" };
@@ -172,9 +201,9 @@ impl Rustgram {
                     el.opacity(seen)
                         .text_color(color)
                         .when(height >= LEAST, |el| el.child(icon(name, color, scale).mb(px(4.))))
-                        // dragFont and dragSubfont
-                        .child(line(HEIGHT - 26., 27., t(text)))
-                        .child(line(26., 19., t(more)))
+                        // dragFont and dragSubfont; the box has no room for the first
+                        .child(line(HEIGHT - 26., if boxed { 22. } else { 27. }, t(text)))
+                        .child(line(26., if boxed { 16. } else { 19. }, t(more)))
                 })
             });
         div().absolute().inset_0().children(areas)

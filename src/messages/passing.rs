@@ -241,8 +241,9 @@ impl Rustgram {
                     .on_click(cx.listener(move |this, _, _, cx| this.passing_set(nameless, bare, cx)))
             }));
         }
+        let (other, remove) = (t("lng_forward_action_change_recipient"), t("lng_forward_action_remove"));
         items.push(
-            menu_item("passing-other", "chat_input_replace", t("lng_forward_action_change_recipient"), scale).on_click(
+            menu_item("passing-other", "chat_input_replace", other, scale).on_click(
                 cx.listener(|this, _, window, cx| {
                     if let Some(waiting) = this.passing_take() {
                         this.ask_forward(waiting.parcel, window, cx);
@@ -251,7 +252,7 @@ impl Rustgram {
                 }),
             ),
         );
-        let remove = menu_item("passing-remove", "menu_delete", t("lng_forward_action_remove"), scale);
+        let remove = menu_item("passing-remove", "menu_delete", remove, scale);
         items.push(remove.text_color(c("attentionButtonFg")).on_click(cx.listener(|this, _, _, cx| {
             this.passing_drop();
             cx.notify();
@@ -382,7 +383,8 @@ impl Rustgram {
                 .child(comment.clone())
         });
         let menu = self.passing.mark.map(|(id, at)| {
-            let choose = menu_item("passing-mark", "menu_select", t("lng_bot_choose_chat"), scale);
+            let choose = t("lng_bot_choose_chat");
+            let choose = menu_item("passing-mark", "menu_select", choose, scale);
             let choose = choose.on_click(cx.listener(move |this, _, _, cx| {
                 this.passing.mark = None;
                 if let Some(Dialog::Forward { to, .. }) = &mut this.dialog {

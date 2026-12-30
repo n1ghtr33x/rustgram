@@ -4,6 +4,7 @@ use crate::{
     kit::boxes::Dialog,
     kit::emoji,
     kit::icons::icon,
+    kit::lang::{t, tf},
     telegram::model::Message,
     kit::theme::c,
     ui::{RowContext, Rustgram},
@@ -66,7 +67,7 @@ impl Tasks {
 /// The tasks in a bubble. The time goes into the last line.
 pub fn view(message: &Message, tasks: &Tasks, accent: Hsla, dim: Hsla, context: &RowContext) -> Div {
     let (chat, id, scale) = (context.chat, message.id, context.scale);
-    let may = tasks.mine && context.chosen.is_none();
+    let may = context.chosen.is_none();
     let rows = tasks.list.iter().map(|task| {
         let (view, number, done) = (context.view.clone(), task.id, task.done);
         div()
@@ -138,7 +139,23 @@ impl Rustgram {
         cx.notify();
     }
 
+    /// TodoList::toggleCompletion: why the user may not tick the tasks
+    fn tick_refused(&self, chat: i64, message: i64) -> Option<String> {
+        let message = self.message(chat, message)?;
+        let tasks = message.tasks.as_ref().filter(|tasks| !tasks.mine)?;
+        Some(match message.origin {
+            Some(_) => t("lng_todo_mark_forwarded").into(),
+            None if !tasks.shared && !message.out => {
+                tf("lng_todo_mark_restricted", &[("user", &self.chat_name(message.sender_id))])
+            }
+            None => tf("lng_todo_mark_premium", &[("link", t("lng_todo_premium_link"))]),
+        })
+    }
+
     fn tick(&mut self, chat: i64, message: i64, task: i32, cx: &mut Context<Self>) {
+        if let Some(why) = self.tick_refused(chat, message) {
+            return self.notify_user(why, cx);
+        }
         let client = self.td.as_ref().map(|td| td.client);
         let Some(tasks) = self.message_mut(chat, message).and_then(|m| m.tasks.as_mut()) else {
             return;
