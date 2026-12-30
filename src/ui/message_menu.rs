@@ -98,6 +98,42 @@ impl Rustgram {
     }
 }
 
+impl Rustgram {
+    /// The menu of the message that the chat has gone to and still marks, or
+    /// it closes: PopupAtHighlightedMessage. It opens beside the bubble.
+    /// ponytail: how large a menu is, is known only when it is drawn, so its
+    /// width is guessed, and it never opens above the bubble.
+    pub fn key_marked_menu(&mut self, cx: &mut Context<Self>) -> bool {
+        const WIDTH: f32 = 230.;
+        // historyFastShareLeft and historyMessageMenuVerticalSkip
+        const BESIDE: f32 = 13.;
+        const BELOW: f32 = 9.;
+        if self.menu.take().is_some() {
+            cx.notify();
+            return true;
+        }
+        let (Some(chat), Some((id, start))) = (self.selected, self.flash) else { return false };
+        if crate::messages::history::marked(start, self.bar.shown.part.is_some()).0 == 0. {
+            return false;
+        }
+        let shown = &self.bar.shown;
+        let body = shown.bodies.borrow().get(&id).or(shown.parts.borrow().get(&id)).copied();
+        let (Some(body), Some(message)) = (body, self.message(chat, id).cloned()) else { return false };
+        let view = self.list.viewport_bounds();
+        let left = (body.left() - px(BESIDE + WIDTH)).max(px(0.));
+        let right = body.right() + px(BESIDE);
+        let (fits_left, fits_right) = (left > view.left(), right + px(WIDTH) <= view.right());
+        let top = body.top().max(view.top());
+        let at = match (fits_left, fits_right) {
+            (true, right) if !right || message.out => gpui::point(left, top),
+            (_, true) => gpui::point(right, top),
+            _ => gpui::point(body.center().x - px(WIDTH / 2.), body.bottom() + px(BELOW)),
+        };
+        self.open_menu(at, message, None, cx);
+        true
+    }
+}
+
 /// The context menu of a message.
 pub fn message_menu(
     menu: &Menu,
@@ -183,7 +219,11 @@ pub fn message_menu(
         items.push(menu_item("reply", "menu_reply", words, scale).on_click(cx.listener(
             move |this, _, window, cx| {
                 this.menu = None;
-                this.start_reply(message.clone(), window, cx);
+                // HistoryWidget::replyToMessage: with Ctrl in another chat
+                match window.modifiers().control {
+                    true => this.passing_answer(message.clone(), window, cx),
+                    false => this.start_reply(message.clone(), window, cx),
+                }
             },
         )));
     }

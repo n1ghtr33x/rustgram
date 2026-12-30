@@ -4,6 +4,7 @@ pub mod about;
 pub mod article;
 pub mod attaching;
 pub mod batch;
+pub mod chips;
 pub mod code;
 pub mod corner;
 pub mod dates;

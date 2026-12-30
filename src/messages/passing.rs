@@ -33,6 +33,13 @@ pub struct Waiting {
 pub struct Passing {
     /// By chat and topic or post, like the texts of `chats/drafts.rs`
     pub waiting: HashMap<(i64, i64), Waiting>,
+    /// Messages of other chats that the next text answers, with their chats
+    /// ponytail: only a text answers them; a photo or a sticker leaves the
+    /// answer waiting, because `telegram/td/sending.rs` knows only messages
+    /// of the chat itself.
+    pub away: HashMap<(i64, i64), (i64, Message)>,
+    /// Whether the box asks where to answer, and passes nothing on
+    pub answers: bool,
     /// Where the menu of the bar is open
     pub menu: Option<Point<Pixels>>,
     /// In the box: the folder whose chats are shown, what is written to go
@@ -150,6 +157,23 @@ impl Rustgram {
         Some(waiting).filter(|waiting| !waiting.parcel.messages.is_empty())
     }
 
+    /// ShowReplyToChatBox: asks for the chat where a message is answered.
+    pub fn passing_answer(&mut self, message: Message, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(from) = self.selected else { return };
+        self.ask_forward(Parcel { from, messages: vec![message], nameless: false, may_hide: false }, window, cx);
+        self.passing.answers = true;
+    }
+
+    /// The message of another chat that is answered in the open one
+    pub fn passing_away(&self) -> Option<&Message> {
+        let key = self.passing_key().filter(|_| self.reply_to.is_none())?;
+        self.passing.away.get(&key).map(|(_, message)| message)
+    }
+
+    pub fn passing_away_take(&mut self) -> Option<(i64, Message)> {
+        self.passing_key().and_then(|key| self.passing.away.remove(&key))
+    }
+
     /// Telegram did not take them: they wait again, unless others do by now.
     pub fn passing_back(&mut self, chat: i64, root: i64, waiting: Waiting) {
         self.passing.waiting.entry((chat, root)).or_insert(waiting);
@@ -197,10 +221,13 @@ impl Rustgram {
                 && self.send_menu.is_none()
                 && self.commands_open.is_none()
                 && !self.panel.open;
-            if !free || !self.passing_waits() {
+            if free && self.passing_away().is_some() {
+                self.passing_away_take();
+            } else if free && self.passing_waits() {
+                self.passing_drop();
+            } else {
                 return false;
             }
-            self.passing_drop();
         }
         cx.notify();
         true
@@ -318,7 +345,7 @@ impl Rustgram {
         .detach();
         (self.passing.folder, self.passing.bare) = (ALL, false);
         (self.passing.comment, self.passing.mark, self.passing.menu) = (Some(comment), None, None);
-        self.passing.ways = None;
+        (self.passing.ways, self.passing.answers) = (None, false);
     }
 
     /// Whether a part of the chat has to be chosen for what is passed on: a
@@ -357,7 +384,8 @@ impl Rustgram {
             return;
         }
         self.chosen_done();
-        if to == self.me {
+        let answers = self.passing.answers;
+        if to == self.me && !answers {
             self.passing.bare = bare;
             return self.forward(parcel, vec![to], Written::default(), cx);
         }
@@ -368,7 +396,14 @@ impl Rustgram {
         }
         let bare = bare && parcel.nameless;
         let put = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-            this.passing.waiting.insert((to, topic as i64), Waiting { parcel, bare });
+            match parcel.messages.first() {
+                Some(message) if answers => {
+                    this.cancel_edit(cx);
+                    this.reply_to = None;
+                    this.passing.away.insert((to, topic as i64), (parcel.from, message.clone()));
+                }
+                _ => drop(this.passing.waiting.insert((to, topic as i64), Waiting { parcel, bare })),
+            }
             if this.letters.is_ours(to) {
                 // chooseMonoforumSublist: they wait for whom they go to.
                 return this.ask_talks(to, window, cx);
@@ -403,7 +438,7 @@ impl Rustgram {
 
     /// The right button marks a chat, so that more of them can follow.
     pub fn passing_mark(&mut self, id: i64, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let forum = self.passing_parts(id);
+        let forum = self.passing_parts(id) || self.passing.answers;
         if matches!(&self.dialog, Some(Dialog::Forward { to, .. }) if !forum && !to.contains(&id)) {
             self.passing.mark = Some((id, at));
             cx.notify();
@@ -425,6 +460,21 @@ impl Rustgram {
         let row = div().id("passing-tabs").flex().overflow_x_scroll().mx(px(-24.)).px(px(15.));
         let row = row.border_b_1().border_color(c("shadowFg")).children(tabs);
         (self.folders.len() > 1).then(|| row.into_any_element())
+    }
+
+    /// Ctrl+Tab in the box goes round and round through its folders, which are
+    /// away while something is looked for. Returns whether the box is there.
+    pub fn passing_step(&mut self, forward: bool, cx: &mut Context<Self>) -> bool {
+        let Some(Dialog::Forward { find, .. }) = &self.dialog else { return false };
+        let count = self.folders.len();
+        if count > 1 && find.read(cx).text().trim().is_empty() {
+            let now = self.folders.iter().position(|folder| folder.id == self.passing.folder).unwrap_or(0);
+            self.passing.folder = self.folders[(now + if forward { 1 } else { count - 1 }) % count].id;
+            let picker = &mut cx.global_mut::<crate::app::keys::Keys>().picker;
+            (picker.at, picker.scroll) = (None, Default::default());
+            cx.notify();
+        }
+        true
     }
 
     /// Below the list: the comment, once a chat is marked, and the menu of a row.

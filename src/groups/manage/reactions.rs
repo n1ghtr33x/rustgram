@@ -6,7 +6,7 @@ use crate::{
     kit::{emoji, toggles::radio},
     kit::lang::{tf, tn},
     people::contacts::toggle as turn,
-    settings::window::{gap, head, note, note_link, slider, toggle},
+    settings::window::{gap, head, note, note_link, slider_of, toggle},
     stickers::{
         custom::custom_cell,
         panel::{EMOJI_COLUMNS, EmojiRow},
@@ -291,7 +291,7 @@ impl Rustgram {
             div().text_color(c(color)).child(at.to_string())
         };
         let words = tn("lng_manage_peer_reactions_max_slider", most as i64, &[]);
-        let line = slider("reactions-most", (most - 1) as f32 / (MOST - 1) as f32, cx.listener(|this, (part, _): &(f32, bool), _, cx| {
+        let line = slider_of("reactions-most", (most - 1) as f32 / (MOST - 1) as f32, MOST as usize - 1, cx.listener(|this, (part, _): &(f32, bool), _, cx| {
             let most = 1 + (part * (MOST - 1) as f32).round() as i32;
             this.reactions_change(|now| now.most = most, cx)
         }));

@@ -4,7 +4,7 @@
 
 use crate::kit::lang::t;
 use crate::{
-    kit::{anim, emoji::{self, Prepared}, particles},
+    kit::{anim, emoji::{self, Prepared}, input::words::{paragraph, sign}, particles},
     messages::{code, history::Places},
     kit::{icons::icon, tooltip::tip_where},
     ui::{FONT, Rustgram},
@@ -107,6 +107,32 @@ pub struct Entity {
     pub kind: Kind,
 }
 
+/// How much a step of the mouse takes: TextSelectType.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+enum Unit {
+    #[default]
+    Letters,
+    Words,
+    Paragraphs,
+}
+
+impl Unit {
+    /// What is taken with an offset: String::adjustSelection.
+    fn around(self, text: &str, entities: &[Entity], at: usize) -> Range<usize> {
+        match self {
+            Self::Letters => at..at,
+            Self::Words => word(text, at),
+            // Full selection of monospace entity
+            Self::Paragraphs => entities
+                .iter()
+                .filter(|entity| matches!(entity.kind, Kind::Code | Kind::Pre(_)) && entity.range.contains(&at))
+                .map(|entity| entity.range.clone())
+                .find(|range| text.get(range.clone()).is_some())
+                .unwrap_or_else(|| paragraph(text, at)),
+        }
+    }
+}
+
 /// The selection and what else depends on the mouse, shared with the rows of the chat.
 #[derive(Default)]
 pub struct Selecting {
@@ -116,12 +142,16 @@ pub struct Selecting {
     head: usize,
     pressed: bool,
     moved: bool,
-    /// What a double click took; dragging on never makes it smaller
+    /// What the press took; dragging on never makes it smaller
     word: Range<usize>,
+    unit: Unit,
     /// The spoilers that have been opened, and when
     revealed: HashMap<Secret, Instant>,
     /// Folded quotes that have been opened, by message and place
     opened: HashSet<((i64, i64), usize)>,
+    /// The middle button has gone down on a text, and not only up: a chat
+    /// keeps its press to scroll by itself.
+    middle: bool,
     /// The link under the last right click
     link: Option<((i64, i64), Link)>,
 }
@@ -153,13 +183,27 @@ impl Selecting {
     }
 
     /// Selects as far as `caret`. Returns whether that is something new.
-    fn reach(&mut self, caret: usize) -> bool {
-        let ends = extend(&self.word, caret);
+    fn reach(&mut self, text: &str, entities: &[Entity], caret: usize) -> bool {
+        let ends = extend(&self.word, &self.unit.around(text, entities, caret));
         if (self.anchor, self.head) == ends {
             return false;
         }
         (self.anchor, self.head) = ends;
         self.moved = true;
+        true
+    }
+
+    /// An arrow, Home or End with Shift moves the end that was dragged:
+    /// KeyboardTextSelection::extend. Returns whether anything is selected.
+    pub fn stretch(&mut self, text: &str, key: &str, by_word: bool) -> bool {
+        if self.pressed || text.get(self.range()).is_none_or(str::is_empty) {
+            return false;
+        }
+        self.head = match key {
+            "home" => 0,
+            "end" => text.len(),
+            _ => step(text, self.head, key == "right", by_word),
+        };
         true
     }
 
@@ -536,9 +580,21 @@ fn within(mouse: Point<Pixels>, view: Bounds<Pixels>) -> Point<Pixels> {
     point(mouse.x, mouse.y.min(view.bottom() - px(1.)).max(view.top()))
 }
 
+fn part(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
+/// One sign further or back, or over what parts words and then a word.
+fn step(text: &str, at: usize, forward: bool, by_word: bool) -> usize {
+    match (forward, by_word) {
+        (_, false) => sign(text, at, forward),
+        (true, true) => text.len() - text[at..].trim_start_matches(|ch| !part(ch)).trim_start_matches(part).len(),
+        (false, true) => text[..at].trim_end_matches(|ch| !part(ch)).trim_end_matches(part).len(),
+    }
+}
+
 /// The word around an offset.
 fn word(text: &str, at: usize) -> Range<usize> {
-    let part = |ch: char| ch.is_alphanumeric() || ch == '_';
     let (before, after) = text.split_at(at);
     let start = before.char_indices().rev().take_while(|(_, ch)| part(*ch)).last().map_or(at, |(i, _)| i);
     let end = after.char_indices().find(|(_, ch)| !part(*ch)).map_or(text.len(), |(i, _)| at + i);
@@ -553,9 +609,9 @@ fn word(text: &str, at: usize) -> Range<usize> {
     )
 }
 
-/// The ends of a selection dragged to `caret` from a word, or from an empty one.
-fn extend(word: &Range<usize>, caret: usize) -> (usize, usize) {
-    if caret < word.start { (word.end, caret) } else { (word.start, caret.max(word.end)) }
+/// The ends of a selection dragged from one word to another, or to an empty one.
+fn extend(word: &Range<usize>, to: &Range<usize>) -> (usize, usize) {
+    if to.start < word.start { (word.end, to.start) } else { (word.start, to.end.max(word.end)) }
 }
 
 fn link_at(entities: &[Entity], at: usize) -> Option<&Link> {
@@ -723,9 +779,11 @@ pub fn draw(
         // The opacity counts for what is inside of an element.
         div().absolute().inset_0().opacity(veil).child(canvas(|_, _, _| (), paint).size_full())
     });
+    let (text, entities): (Rc<str>, _) = (text.into(), Rc::new(entities.to_vec()));
     let front = canvas(
         {
             let (laid, selected) = (laid.clone(), selected.clone());
+            let (text, entities) = (text.clone(), entities.clone());
             move |bounds, window: &mut Window, _| {
                 if let Some((part, places)) = &quoted {
                     *places.borrow_mut() = laid.iter().flat_map(|laid| laid.cover(part)).collect();
@@ -734,15 +792,13 @@ pub fn draw(
                 let mut state = selected.borrow_mut();
                 if state.pressed && state.moved && state.key == key {
                     let (caret, _) = find(&laid, within(window.mouse_position(), window.content_mask().bounds));
-                    state.reach(caret);
+                    state.reach(&text, &entities, caret);
                 }
                 window.insert_hitbox(bounds, HitboxBehavior::Normal)
             }
         },
         {
             let (selected, view) = (selected.clone(), view.clone());
-            let text: Rc<str> = text.into();
-            let entities = Rc::new(entities.to_vec());
             let long = long.to_vec();
             move |_, hitbox: gpui::Hitbox, window, _| {
                 paint_emoji(&laid, if hidden { &secrets } else { &[] }, &pictures, window);
@@ -754,7 +810,8 @@ pub fn draw(
                 let active = |mouse: Point<Pixels>, laid: &[Laid], entities: &[Entity]| {
                     find(laid, mouse).1.is_some_and(|at| has_action(entities, at, hidden))
                 };
-                let over = hitbox.is_hovered(window) && active(mouse, &laid, &entities);
+                // With Alt the text is there to be selected: LookupLink is not asked.
+                let over = hitbox.is_hovered(window) && !window.modifiers().alt && active(mouse, &laid, &entities);
                 let cursor = if over { CursorStyle::PointingHand } else { CursorStyle::IBeam };
                 window.set_cursor_style(cursor, &hitbox);
 
@@ -784,26 +841,28 @@ pub fn draw(
                                 .and_then(|at| link_at(&entities, at))
                                 .map(|link| (key, link.clone()));
                         }
+                        state.middle = event.button == MouseButton::Middle;
                         if event.button != MouseButton::Left {
                             return;
                         }
                         state.key = key;
                         state.pressed = true;
-                        state.moved = event.click_count > 1;
-                        (state.anchor, state.head) = if event.click_count > 1 {
-                            let word = if event.click_count > 2 {
-                                0..text.len()
-                            } else {
-                                word(&text, hit.unwrap_or(caret))
-                            };
+                        // MouseTextSelectType: with Alt it takes words from
+                        // the first press, and that is no click on a link.
+                        state.unit = match event.click_count {
+                            0 | 1 if event.modifiers.alt => Unit::Words,
+                            0 | 1 => Unit::Letters,
+                            2 => Unit::Words,
+                            _ => Unit::Paragraphs,
+                        };
+                        state.moved = state.unit != Unit::Letters;
+                        if event.click_count > 1 {
                             // Otherwise a double click would answer the message.
                             cx.stop_propagation();
-                            state.word = word.clone();
-                            (word.start, word.end)
-                        } else {
-                            state.word = caret..caret;
-                            (caret, caret)
-                        };
+                        }
+                        let at = if state.moved { hit.unwrap_or(caret) } else { caret };
+                        state.word = state.unit.around(&text, &entities, at);
+                        (state.anchor, state.head) = (state.word.start, state.word.end);
                         drop(state);
                         let _ = view.update(cx, |this, cx| {
                             this.composer.update(cx, |input, cx| input.deselect(cx));
@@ -813,7 +872,7 @@ pub fn draw(
                 });
                 window.on_mouse_event({
                     let (hitbox, laid, entities) = (hitbox.clone(), laid.clone(), entities.clone());
-                    let selected = selected.clone();
+                    let (selected, text) = (selected.clone(), text.clone());
                     let view = window.content_mask().bounds;
                     move |event: &MouseMoveEvent, phase, window: &mut Window, _: &mut App| {
                         if phase != DispatchPhase::Bubble {
@@ -826,7 +885,7 @@ pub fn draw(
                                 return;
                             }
                             let (caret, _) = find(&laid, within(event.position, view));
-                            if state.reach(caret) {
+                            if state.reach(&text, &entities, caret) {
                                 window.refresh();
                             }
                         } else {
@@ -845,7 +904,19 @@ pub fn draw(
                     let text = text.clone();
                     let long = long.clone();
                     move |event: &MouseUpEvent, phase, window: &mut Window, cx: &mut App| {
-                        if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
+                        if phase != DispatchPhase::Bubble {
+                            return;
+                        }
+                        // isActivation: the middle button opens links too.
+                        let middle = event.button == MouseButton::Middle && hitbox.is_hovered(window);
+                        if middle && std::mem::take(&mut selected.borrow_mut().middle) {
+                            let at = find(&laid, event.position).1.filter(|_| !hidden);
+                            let link = at.and_then(|at| link_at(&entities, at)).cloned();
+                            if let Some(link) = link {
+                                let _ = view.update(cx, |this, cx| this.follow(link, window, cx));
+                            }
+                        }
+                        if event.button != MouseButton::Left {
                             return;
                         }
                         let mut state = selected.borrow_mut();
@@ -981,12 +1052,49 @@ mod tests {
 
     #[test]
     fn dragging_moves_one_end() {
-        assert_eq!(extend(&(5..5), 9), (5, 9));
-        assert_eq!(extend(&(5..5), 7), (5, 7));
-        assert_eq!(extend(&(5..5), 2), (5, 2));
+        let extend = |word: Range<usize>, at: usize| extend(&word, &(at..at));
+        assert_eq!(extend(5..5, 9), (5, 9));
+        assert_eq!(extend(5..5, 7), (5, 7));
+        assert_eq!(extend(5..5, 2), (5, 2));
         // The word stays whole.
-        assert_eq!(extend(&(5..8), 6), (5, 8));
-        assert_eq!(extend(&(5..8), 2), (8, 2));
+        assert_eq!(extend(5..8, 6), (5, 8));
+        assert_eq!(extend(5..8, 2), (8, 2));
+    }
+
+    #[test]
+    fn words_and_paragraphs_are_taken_whole() {
+        let text = "one two\nthree four\nfn main()";
+        let code = [entity(19..28, Kind::Code)];
+        let dragged = |unit: Unit, from: usize, to: usize| {
+            let mut state = Selecting { unit, word: unit.around(text, &code, from), ..Selecting::default() };
+            state.reach(text, &code, to);
+            &text[state.range()]
+        };
+        assert_eq!(dragged(Unit::Letters, 1, 5), "ne t");
+        assert_eq!(dragged(Unit::Words, 1, 5), "one two");
+        assert_eq!(dragged(Unit::Words, 10, 5), "two\nthree");
+        assert_eq!(dragged(Unit::Paragraphs, 10, 10), "three four");
+        assert_eq!(dragged(Unit::Paragraphs, 10, 2), "one two\nthree four");
+        assert_eq!(dragged(Unit::Paragraphs, 24, 24), "fn main()");
+    }
+
+    #[test]
+    fn the_arrows_move_the_end_that_was_dragged() {
+        let text = "Да, мир! 👨‍👩‍👧 ок";
+        let mut state = Selecting { anchor: 6, head: 0, ..Selecting::default() };
+        let mut go = |key: &str, by_word: bool| {
+            assert!(state.stretch(text, key, by_word));
+            text[state.range()].to_string()
+        };
+        assert_eq!(go("right", false), "а, ");
+        assert_eq!(go("end", false), "мир! 👨‍👩‍👧 ок");
+        assert_eq!(go("left", true), "мир! 👨‍👩‍👧 ");
+        assert_eq!(go("left", false), "мир! 👨‍👩‍👧");
+        // A sign made of several is one step.
+        assert_eq!(go("left", false), "мир! ");
+        assert_eq!(go("left", true).as_str(), "");
+        // Nothing is selected any more, so the keys are those of the field.
+        assert!(!state.stretch(text, "right", false));
     }
 
     #[test]

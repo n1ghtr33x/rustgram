@@ -458,6 +458,12 @@ impl Rustgram {
                     this.open_chat_menu(id, event.position, cx)
                 }))
                     .child(photo.absolute().left(px(10.)).top(px(8.)))
+                    // The middle button, as Ctrl: showInNewWindow
+                    .on_aux_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        if event.is_middle_click() {
+                            this.room_ask_chat(id, window, cx);
+                        }
+                    }))
                     .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                         if event.modifiers().control {
                             return this.room_ask_chat(id, window, cx);

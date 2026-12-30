@@ -12,8 +12,8 @@ use crate::{
     ui::{Row, Rustgram},
 };
 use gpui::{
-    AnyElement, Context, Div, Focusable, FontWeight, MouseButton, Window, div,
-    prelude::*, px,
+    AnyElement, Context, Div, Focusable, FontWeight, MouseButton, ScrollHandle, Window, div,
+    point, prelude::*, px,
 };
 use std::{ops::Range, time::Duration};
 use tdlib_rs::functions;
@@ -50,6 +50,7 @@ pub struct Finder {
     listed: bool,
     loading: bool,
     failed: bool,
+    scroll: ScrollHandle,
     /// Changes with every search, so that late answers are dropped
     number: u64,
 }
@@ -85,6 +86,12 @@ pub fn marks(text: &str, query: &str) -> Vec<Range<usize>> {
     found.sort_by_key(|range| range.start);
     found.dedup();
     found
+}
+
+/// Every place of a text that has the query as it is written.
+pub fn parts(text: &str, query: &str) -> Vec<Range<usize>> {
+    let ((low, from), query) = (lower(text), lower(query).0);
+    low.match_indices(&query).map(|(at, _)| from[at]..from[at + query.len()]).collect()
 }
 
 /// Whether all words of the query are in the text.
@@ -222,7 +229,9 @@ impl Rustgram {
             })
         });
         let topic = saved.or_else(|| self.topic(chat));
-        let (kind, sender) = (self.finder.filters.kind(), self.finder.filters.sender());
+        // PinnedWidget::searchInPinned
+        let pinned = self.pins_open().then_some(tdlib_rs::enums::SearchMessagesFilter::Pinned);
+        let (kind, sender) = (pinned.or_else(|| self.finder.filters.kind()), self.finder.filters.sender());
         let (tag, part) = (self.finder.tag.clone(), self.tag_part());
         let secret = self.chat(chat).is_some_and(|chat| chat.secret.is_some());
         cx.spawn(async move |this, cx| {
@@ -288,6 +297,19 @@ impl Rustgram {
         } else if !self.finder.next.is_empty() && !self.finder.loading {
             self.find_page(Some(to), cx);
         }
+    }
+
+    /// A page up or down in what was found. Returns whether it is shown.
+    pub fn found_page(&self, key: &str, cx: &mut Context<Self>) -> bool {
+        let finder = &self.finder;
+        if !finder.listed || finder.found.is_empty() {
+            return false;
+        }
+        let (now, page) = (finder.scroll.offset().y, finder.scroll.bounds().size.height);
+        let to = if key == "pageup" { now + page } else { now - page };
+        finder.scroll.set_offset(point(px(0.), to.clamp(-finder.scroll.max_offset().y, px(0.))));
+        cx.notify();
+        true
     }
 
     /// Takes the place of the top bar while the user searches.
@@ -414,44 +436,41 @@ impl Rustgram {
         });
         let rows: Vec<AnyElement> = rows.collect();
         let more = !finder.next.is_empty();
-        Some(
-            div().absolute().top_0().left_0().right_0().child(crate::kit::scroll::scrolled(
-                "found-list-scroll",
-                div()
-                    .id("found-list")
-                    .occlude()
-                    .max_h(px(364.))
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .bg(c("windowBg"))
-                    .border_b_1()
-                    .border_color(c("shadowFg"))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .children(rows)
-                    .when(more, |el| {
-                        el.child(
-                            div()
-                                .id("found-more")
-                                .flex_none()
-                                .h(px(40.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .text_color(c("windowActiveTextFg"))
-                                .child(if finder.loading { t("lng_community_chat_loading") } else { t("lng_view_button_full_article") })
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    if !this.finder.loading {
-                                        this.find_page(None, cx);
-                                        cx.notify();
-                                    }
-                                })),
-                        )
-                    }),
-                |bar| bar.solid(),
-            )),
-        )
+        let list = div()
+            .id("found-list")
+            .track_scroll(&finder.scroll)
+            .occlude()
+            .max_h(px(364.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .bg(c("windowBg"))
+            .border_b_1()
+            .border_color(c("shadowFg"))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .children(rows)
+            .when(more, |el| {
+                el.child(
+                    div()
+                        .id("found-more")
+                        .flex_none()
+                        .h(px(40.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .text_color(c("windowActiveTextFg"))
+                        .child(if finder.loading { t("lng_community_chat_loading") } else { t("lng_view_button_full_article") })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if !this.finder.loading {
+                                this.find_page(None, cx);
+                                cx.notify();
+                            }
+                        })),
+                )
+            });
+        let bar = crate::kit::scroll::bar(&finder.scroll).solid();
+        Some(div().absolute().top_0().left_0().right_0().child(list).child(bar))
     }
 }
 

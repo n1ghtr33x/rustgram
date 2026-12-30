@@ -1236,10 +1236,7 @@ impl Rustgram {
         } else {
             let look = if self.mute_silent((forum, Some(id))) { "menu_silent" } else { "menu_mute" };
             let words = t("own_mute_notifications");
-            items.push(
-                menu_item("topic-mute", look, words, scale)
-                    .on_click(cx.listener(move |this, _, _, cx| this.mute_open((forum, Some(id)), at, cx))),
-            );
+            items.push(self.mute_item(menu_item("topic-mute", look, words, scale), (forum, Some(id)), at, scale, cx));
         }
         let mut add = |key, icon, label, act: fn(&mut Self, i64, i32, &mut Context<Self>)| {
             items.push(menu_item(key, icon, label, scale).on_click(cx.listener(

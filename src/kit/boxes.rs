@@ -1079,7 +1079,8 @@ impl Rustgram {
                     },
                 );
                 let action = if to.is_empty() { "" } else { t("lng_context_forward_msg") };
-                (t("lng_forward_choose"), body, action, "lightButtonFg")
+                let title = if self.passing.answers { t("lng_reply_in_another_chat") } else { t("lng_forward_choose") };
+                (title, body, action, "lightButtonFg")
             }
             Dialog::Topic { chat, find } => {
                 let chat = *chat;

@@ -783,7 +783,11 @@ pub fn bubble(
                 .child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(via))
                 .on_click(move |_, window, cx| {
                     let _ = view.update(cx, |this, cx| {
-                        if this.can_write() {
+                        // HistoryMessageVia: with Ctrl it is the profile of the bot.
+                        if window.modifiers().control {
+                            let link = format!("tg://resolve?domain={}&profile", bot.trim_matches(['@', ' ']));
+                            this.open_telegram_link(link, false, window, cx);
+                        } else if this.can_write() {
                             this.composer.update(cx, |field, cx| field.set(&bot, cx));
                             window.focus(&this.composer.focus_handle(cx), cx);
                         }

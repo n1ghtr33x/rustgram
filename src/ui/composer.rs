@@ -131,6 +131,7 @@ impl Rustgram {
             self.cancel_edit(cx);
             self.reply_to = Some(message);
             self.quoted = None;
+            self.passing_away_take();
             window.focus(&self.composer.focus_handle(cx), cx);
             cx.notify();
         }
@@ -221,6 +222,7 @@ impl Rustgram {
             let letter = self.composed(text, reply_to.map(|message| message.id));
             self.send_letter(id, letter, cx);
         } else {
+            let reply_to = reply_to.or_else(|| self.passing_away_take().map(|(_, message)| message));
             for part in self.letter(text).words() {
                 self.add_demo_message(id, part, None, None, reply_to.clone());
             }
@@ -255,7 +257,9 @@ pub fn reply_bar(
     let words = veiled_text(&message.covered(), own);
     field_bar(name, title, words, picture, scale, cx, |this, cx| {
         this.cancel_edit(cx);
-        this.reply_to = None;
+        if this.reply_to.take().is_none() {
+            this.passing_away_take();
+        }
         cx.notify();
     })
 }

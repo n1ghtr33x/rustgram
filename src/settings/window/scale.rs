@@ -49,9 +49,10 @@ impl Rustgram {
             .flex()
             .items_center()
             .gap(px(8.))
-            .child(slider(
+            .child(slider_of(
                 "settings-scale-line",
                 part(shown, most),
+                ((most - whole::LEAST) / whole::STEP) as usize,
                 cx.listener(move |this, (at, done): &(f32, bool), _, cx| {
                     let to = percent(*at, most);
                     if let Some(settings) = &mut this.settings {

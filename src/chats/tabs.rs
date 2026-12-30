@@ -7,7 +7,7 @@ use crate::{
     app::rooms::Kind as Room,
     kit::{anim, emoji, icons::icon, lang::t, theme::c},
     telegram::model::{Chat, ChatKind, Message},
-    ui::{Row, RowContext, Rustgram, badge, menu_item, plate, popup, strip_tab},
+    ui::{Row, RowContext, Rustgram, badge, menu_item, menu_more, plate, popup, strip_tab},
 };
 use gpui::{
     AnyElement, ClickEvent, Context, Div, Hsla, MouseButton, MouseDownEvent, Pixels, Point, ScrollHandle,
@@ -382,10 +382,13 @@ impl Rustgram {
         }
         let words = t("lng_filters_tabs_subtitle");
         let item = menu_item("tabs-look", "menu_customize", words, scale);
-        Some(item.on_click(cx.listener(move |this, _, _, cx| {
-            this.forums.tabs.menu = Some((at, true));
-            cx.notify();
-        })))
+        Some(menu_more(item, scale, cx, move |this, _| this.forums.tabs.menu = Some((at, true))))
+    }
+
+    pub fn tabs_look_back(&mut self) -> bool {
+        let at = self.chat_menu.map(|(_, at)| at);
+        let menu = self.forums.tabs.menu.as_mut().filter(|menu| menu.1 && Some(menu.0) == at);
+        menu.map(|menu| menu.1 = false).is_some()
     }
 
     /// fillAppearanceMenu

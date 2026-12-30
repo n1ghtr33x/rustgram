@@ -61,7 +61,8 @@ pub fn menu_shown(window: &Window, cx: &App) -> bool {
 pub fn key_stop(button: Stateful<Div>, over: &'static str) -> Stateful<Div> {
     button
         .tab_index(0)
-        .focus_visible(move |s| s.bg(c(over)))
+        .focus_visible(move |s| s.bg(c(over)).text_bg(gpui::transparent_black()))
+        .child(crate::kit::scroll::stop_mark())
         .on_any_mouse_down(|_, window, _| window.prevent_default())
 }
 
@@ -80,6 +81,7 @@ pub fn step_focus(forward: bool, within: &FocusHandle, window: &mut Window, cx: 
             window.focus_prev(cx);
         }
         if within.contains_focused(window, cx) && !within.is_focused(window) {
+            crate::kit::scroll::show_stop(window);
             return past;
         }
         past = true;
@@ -218,6 +220,42 @@ pub fn menu_stop(entry: Stateful<Div>) -> Stateful<Div> {
     if anim::shield().is_some() { entry } else { key_stop(entry, "windowBgOver") }
 }
 
+/// An entry that opens another menu, with the arrow of such ones: a click does
+/// it, or the arrow to the right as showSubmenuFromKeyboard. `menu_back` leads
+/// out of that menu again.
+pub fn menu_more(
+    entry: Stateful<Div>,
+    scale: f32,
+    cx: &mut Context<Rustgram>,
+    open: impl Fn(&mut Rustgram, &mut Context<Rustgram>) + 'static,
+) -> Stateful<Div> {
+    let open = std::rc::Rc::new(cx.listener(move |this, _: &(), window, cx| {
+        open(this, cx);
+        if window.last_input_was_keyboard() {
+            // The keys are at its first entry, which the next frame draws.
+            cx.on_next_frame(window, |_, window, cx| {
+                cx.on_next_frame(window, |this, window, cx| {
+                    this.menu_key("down", window, cx);
+                });
+                cx.notify();
+            });
+        }
+        cx.notify();
+    }));
+    let press = open.clone();
+    entry
+        .pr(px(40.))
+        // defaultMenuArrow, where Action::paint puts it
+        .child(icon("menu_submenu_arrow", c("windowBoldFg"), scale).absolute().right(px(17.)).top(px(8.)))
+        .on_click(move |_, window, cx| open(&(), window, cx))
+        .on_key_down(move |event, window, cx| {
+            if event.keystroke.key == "right" && !event.keystroke.modifiers.modified() {
+                cx.stop_propagation();
+                press(&(), window, cx);
+            }
+        })
+}
+
 /// A tab of chatsFiltersTabs, with its ripple and the line under the chosen
 /// one, which stands `margin` inside
 pub fn strip_tab(strip: &'static str, number: u64, chosen: bool, margin: f32) -> Stateful<Div> {
@@ -251,8 +289,7 @@ pub fn popup_of(
     }
     let focus = MENU_FOCUS.with_borrow(|focus| focus.clone()).filter(|_| !leaving);
     // A menu of the original is a window of its own and may be higher than
-    // this one; here it scrolls.
-    // ponytail: the arrows do not scroll it, the wheel does.
+    // this one; here it scrolls, with the arrows too: `show_stop`.
     let list = div().id("menu-list").max_h(px(MENU_ROOM.get() - 10.)).overflow_y_scroll().children(items);
     let body = div()
         // The focus is for the arrows; a click must not bring it here,
@@ -282,15 +319,24 @@ impl Rustgram {
     pub fn menu_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let menu = menu_focus(cx);
         let inside = menu.contains_focused(window, cx);
+        // Whether the strip of reactions had the keys until now
+        let left = crate::messages::reactions::strip_led();
+        if self.strip_key(key, false, cx) {
+            return true;
+        }
         match key {
             "up" | "down" => {
                 if !inside {
-                    // The focus comes back when the menu is gone.
-                    let before = window.focused(cx);
+                    // The focus comes back when the menu is gone. After the
+                    // menu that this one was opened from it is known already.
+                    let before = cx.global_mut::<Keys>().before_menu.take().or_else(|| window.focused(cx));
                     cx.global_mut::<Keys>().before_menu = before;
                     window.focus(&menu, cx);
                 }
-                step_focus(key == "down", &menu, window, cx);
+                // The strip stands between the two ends of the menu.
+                if step_focus(key == "down", &menu, window, cx) && !left && self.strip_key(key, true, cx) {
+                    window.focus(&menu, cx);
+                }
                 let entry = window.focused(cx);
                 cx.global_mut::<Keys>().menu_entry = entry;
                 cx.notify();
@@ -298,9 +344,15 @@ impl Rustgram {
             // The entry with the focus is pressed by GPUI itself when the
             // key goes up.
             "enter" | "space" if inside => return false,
+            "left" if self.menu_back() => cx.notify(),
             _ => {}
         }
         true
+    }
+
+    /// Out of a menu that another one has opened, back into that one
+    pub fn menu_back(&mut self) -> bool {
+        self.mute_back() || self.tabs_look_back()
     }
 
     /// Gives the focus back after a menu that the arrows went into is gone.

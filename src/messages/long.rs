@@ -7,6 +7,7 @@ use crate::{
         rich::{Entity, Kind},
     },
     telegram::{
+        model::Message,
         requests::thread_of,
         written::{Written, markdown},
     },
@@ -109,6 +110,8 @@ pub struct Letter {
     parts: Vec<(Range<usize>, Option<types::LinkPreviewOptions>)>,
     answered: Option<i64>,
     quoted: Option<Quoted>,
+    /// A message of another chat that they answer instead
+    away: Option<(i64, Message)>,
 }
 
 impl Letter {
@@ -128,10 +131,19 @@ impl Letter {
             let mut text = self.text.part(&part).write();
             markdown(&mut text, client).await;
             let content = types::InputMessageText { text, link_preview_options, clear_draft: false };
+            let away = self.away.as_ref().map(|(chat_id, message)| {
+                InputMessageReplyTo::ExternalMessage(types::InputMessageReplyToExternalMessage {
+                    chat_id: *chat_id,
+                    message_id: message.id,
+                    quote: None,
+                    checklist_task_id: 0,
+                })
+            });
             let answer = self.answered.map(|message_id| {
                 let quote = self.quoted.as_ref().map(Quoted::write);
                 InputMessageReplyTo::Message(types::InputMessageReplyToMessage { message_id, quote, checklist_task_id: 0 })
             });
+            let answer = answer.or(away);
             let content = InputMessageContent::InputMessageText(content);
             functions::send_message(chat, topic.clone(), answer, options.clone(), content, client).await?;
             self.parts.remove(0);
@@ -159,7 +171,7 @@ impl Rustgram {
     /// A text without links that the composer knows something of
     pub fn letter(&self, text: Written) -> Letter {
         let parts = ranges(&text, self.text_limit(false)).into_iter().map(|part| (part, None)).collect();
-        Letter { text, parts, answered: None, quoted: None }
+        Letter { text, parts, answered: None, quoted: None, away: None }
     }
 
     /// What was in the composer, with the choices that were made for it
@@ -169,6 +181,7 @@ impl Rustgram {
             *options = self.link_options(&letter.text.text[part.clone()]);
         }
         (letter.answered, letter.quoted) = (answered, answered.and_then(|id| self.take_quoted(id)));
+        letter.away = if answered.is_none() { self.passing_away_take() } else { None };
         letter
     }
 
@@ -193,6 +206,9 @@ impl Rustgram {
             self.give_back(chat, root, &left, letter.answered.unwrap_or(0), cx);
         } else if !letter.text.text.is_empty() {
             return;
+        }
+        if let Some(away) = letter.away {
+            self.passing.away.entry((chat, root)).or_insert(away);
         }
         self.answer_back(chat, root, letter.answered, letter.quoted, cx);
     }

@@ -464,12 +464,25 @@ impl Rustgram {
         self.post(chat, vec![content], None, cx);
     }
 
-    /// Opens the chat with a person, which may not exist yet.
-    pub fn write_to(&mut self, user: i64, window: &mut Window, cx: &mut Context<Self>) {
+    fn chat_with(&self, user: i64) -> Option<i64> {
         let known = self.chats.iter().find(|chat| {
             chat.peer == user && chat.kind == model::ChatKind::Private && chat.secret.is_none()
         });
-        if let Some(id) = known.map(|chat| chat.id) {
+        known.map(|chat| chat.id)
+    }
+
+    /// The same in a window of its own. A chat that is not there yet is opened
+    /// here.
+    pub fn write_to_apart(&mut self, user: i64, window: &mut Window, cx: &mut Context<Self>) {
+        match self.chat_with(user) {
+            Some(id) => self.room_ask_chat(id, window, cx),
+            None => self.write_to(user, window, cx),
+        }
+    }
+
+    /// Opens the chat with a person, which may not exist yet.
+    pub fn write_to(&mut self, user: i64, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.chat_with(user) {
             self.open(id, window, cx);
             return;
         }

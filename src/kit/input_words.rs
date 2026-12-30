@@ -77,6 +77,14 @@ pub fn after(text: &str, at: usize) -> usize {
     line.end - rest[word..].trim_start_matches(char::is_whitespace).len()
 }
 
+/// One sign further from a place, or one back.
+pub fn sign(text: &str, at: usize, forward: bool) -> usize {
+    match forward {
+        true => at + text[at..].graphemes(true).next().map_or(0, str::len),
+        false => at - text[..at].graphemes(true).next_back().map_or(0, str::len),
+    }
+}
+
 /// The word that a double click at a place takes.
 pub fn word(text: &str, at: usize) -> Range<usize> {
     let line = paragraph(text, at);

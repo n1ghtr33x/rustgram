@@ -1029,7 +1029,7 @@ impl Rustgram {
                         self.viewer_wake(cx);
                         self.viewer_skip(if key == "left" { -5. } else { 5. });
                     }
-                    ("f", _) => self.viewer_full(window, cx),
+                    ("f", _) if held => self.viewer_full(window, cx),
                     _ => {}
                 }
             }
@@ -1050,7 +1050,7 @@ impl Rustgram {
             }
             "h" => self.viewer_flip(false, cx),
             "v" => self.viewer_flip(true, cx),
-            "f" => self.viewer_full(window, cx),
+            "f" if event.keystroke.modifiers.control => self.viewer_full(window, cx),
             "f11" => crate::app::hidden::toggle_fullscreen(window),
             "0" if event.keystroke.modifiers.control => self.viewer_zoom(0, None, window, cx),
             _ => {}

@@ -10,7 +10,8 @@ use crate::{
     ui::{Rustgram, avatar},
 };
 use gpui::{
-    AnyElement, Context, Div, Focusable, FontWeight, ScrollHandle, Stateful, Window, div, img, prelude::*, px,
+    Anchor, AnyElement, Context, Div, Focusable, FontWeight, ScrollHandle, Stateful, Window, anchored, deferred, div,
+    img, point, prelude::*, px,
 };
 use std::{cell::RefCell, collections::HashMap, ops::Range, time::Instant};
 use tdlib_rs::{
@@ -35,6 +36,18 @@ fn moved(pick: usize, step: isize, count: usize, row: usize) -> usize {
         (false, step) if step < -1 => (count - 1) / row * row,
         (false, -1) => count - 1,
         _ => 0,
+    }
+}
+
+/// SuggestionsWidget::handleKeyEvent: the arrows go round through the emoji,
+/// and a step before the first one picks none. Nothing for a key that is left
+/// to the field.
+fn turned(pick: usize, step: isize, count: usize) -> Option<usize> {
+    match (pick < count, step > 0) {
+        (false, false) => None,
+        (false, true) => Some(0),
+        (true, true) => Some((pick + 1) % count),
+        (true, false) => Some(pick.checked_sub(1).unwrap_or(NONE)),
     }
 }
 
@@ -417,6 +430,9 @@ impl Rustgram {
         if count == 0 {
             return false;
         }
+        if self.hints_emoji() && step != 0 {
+            return self.move_hint_emoji(step, cx);
+        }
         if self.hints_stickers() {
             let row = self.hints_row();
             let step = step * row as isize;
@@ -437,14 +453,29 @@ impl Rustgram {
         matches!(self.hints.found.first(), Some(Hint::Sticker(_)))
     }
 
+    fn hints_emoji(&self) -> bool {
+        matches!(self.hints.found.first(), Some(Hint::Emoji { .. }))
+    }
+
+    fn move_hint_emoji(&mut self, step: isize, cx: &mut Context<Self>) -> bool {
+        let Some(pick) = turned(self.hints.pick, step, self.hints.found.len()) else { return false };
+        self.hints.pick = pick;
+        self.hints.scroll.scroll_to_item(pick);
+        cx.notify();
+        true
+    }
+
     /// How many stickers stand in a row
     fn hints_row(&self) -> usize {
         let width = self.list.viewport_bounds().size.width.as_f32();
         (((width - 2. * PADDING) / STICKER) as usize).max(1)
     }
 
-    /// The left and the right arrow, which only stickers want
+    /// The left and the right arrow, which only stickers and emoji want
     pub fn move_hint_beside(&mut self, step: isize, cx: &mut Context<Self>) -> bool {
+        if self.hints_emoji() {
+            return self.move_hint_emoji(step, cx);
+        }
         if !self.hints_stickers() {
             return false;
         }
@@ -455,6 +486,11 @@ impl Rustgram {
 
     /// Takes the chosen suggestion. With `write` a command is only written down.
     pub fn take_hint(&mut self, write: bool, cx: &mut Context<Self>) -> bool {
+        self.take_hint_as(write, false, cx)
+    }
+
+    /// With `named` somebody is called by the name and not by the username.
+    fn take_hint_as(&mut self, write: bool, named: bool, cx: &mut Context<Self>) -> bool {
         let Some(hint) = self.hints.found.get(self.hints.pick).cloned() else { return false };
         if let Hint::Sticker(sticker) = hint {
             self.close_hints();
@@ -487,7 +523,7 @@ impl Rustgram {
             Hint::Tag(tag) => (format!("#{tag}"), None),
             Hint::Person(id) => {
                 let Some(person) = self.people.get(&id) else { return false };
-                if person.username.is_empty() {
+                if person.username.is_empty() || named {
                     let first = if person.first.is_empty() { &person.name } else { &person.first };
                     (first.clone(), Some(id))
                 } else {
@@ -533,6 +569,83 @@ impl Rustgram {
             }))
     }
 
+    /// The emoji beside one another over the word: SuggestionsWidget and
+    /// SuggestionsController::updateGeometry.
+    fn hints_strip(
+        &self,
+        found: &[Hint],
+        pick: usize,
+        seen: Option<f32>,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        // emojiSuggestionSize, emojiColorsPadding at both ends,
+        // emojiSuggestionsScrolledWidth and kMaxNonScrolledEmoji
+        const SIDE: f32 = 40.;
+        const ENDS: f32 = 8.;
+        const SCROLLED: f32 = 240.;
+        const MOST: usize = 7;
+        // Emoji::GetSizeLarge, and `padding` of defaultInnerDropdown
+        const LARGE: f32 = 24.;
+        const ABOVE: f32 = 10.;
+        let spot = self.composer.read(cx).spot(self.hints.part.start)?;
+        let cells = found.iter().enumerate().filter_map(|(at, hint)| {
+            let Hint::Emoji { symbol, word } = hint else { return None };
+            let picture = match emoji::isolated(symbol).as_deref() {
+                Some([index]) => emoji::picture(*index, LARGE, scale).into_any_element(),
+                _ => emoji::text(symbol),
+            };
+            let cell = div()
+                .id(("hint", at))
+                .flex_none()
+                .size(px(SIDE))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8.)) // emojiPanRadius
+                .cursor_pointer()
+                .when(at == pick, |el| el.bg(c("windowBgOver")))
+                .child(picture)
+                .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                    if this.hints.pick != at && this.hints.found.len() > at {
+                        this.hints.pick = at;
+                        cx.notify();
+                    }
+                }))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.hints.pick = at;
+                    this.take_hint(false, cx);
+                    window.focus(&this.composer.focus_handle(cx), cx);
+                }));
+            Some(crate::kit::tooltip::tip(cell, word.clone()))
+        });
+        let wide = if found.len() > MOST { SCROLLED } else { found.len() as f32 * SIDE };
+        let strip = div()
+            .id("hints")
+            .h(px(SIDE))
+            .w(px(wide + 2. * ENDS))
+            .px(px(ENDS))
+            .flex()
+            .overflow_x_scroll()
+            .track_scroll(&self.hints.scroll)
+            .children(cells);
+        let plate = div()
+            .occlude()
+            .rounded(px(8.))
+            .overflow_hidden()
+            .bg(c("menuBg"))
+            .shadow(crate::kit::shadow::menu())
+            .child(strip)
+            .children(seen.and_then(|_| anim::with_seen(seen, anim::shield)));
+        let shown = || {
+            anim::show_as("hints-in", anim::FADE_WRAP_DURATION, anim::linear, plate, |el, t| el.opacity(t))
+                .into_any_element()
+        };
+        let plate = anim::with_seen(seen, shown);
+        let at = spot - point(px(SIDE / 2.), px(ABOVE));
+        Some(deferred(anchored().anchor(Anchor::BottomLeft).position(at).snap_to_window().child(plate)).into_any_element())
+    }
+
     /// The list above the field.
     pub fn render_hints(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let hints = &self.hints;
@@ -543,6 +656,9 @@ impl Rustgram {
             window.request_animation_frame();
         }
         let (found, pick) = current.or(last.map(|(last, _)| last))?;
+        if let Some(Hint::Emoji { .. }) = found.first() {
+            return self.hints_strip(&found, pick, seen, window.scale_factor(), cx);
+        }
         let mut rows = Vec::new();
         for (at, hint) in found.iter().enumerate() {
             let face_of = |id: i64| {
@@ -557,7 +673,8 @@ impl Rustgram {
                 Hint::Command { bot, name, about } => {
                     (bot.map(face_of), self.command_of(*bot, name), about.clone())
                 }
-                Hint::Emoji { symbol, word } => (None, symbol.clone(), word.clone()),
+                // They have a strip of their own.
+                Hint::Emoji { .. } => continue,
                 Hint::Tag(tag) => (None, format!("#{tag}"), String::new()),
                 Hint::Person(id) => {
                     let person = self.people.get(id).cloned().unwrap_or_default();
@@ -598,7 +715,7 @@ impl Rustgram {
                 )
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.hints.pick = at;
-                    this.take_hint(false, cx);
+                    this.take_hint_as(false, window.modifiers().control, cx);
                     window.focus(&this.composer.focus_handle(cx), cx);
                 }));
             rows.push(row);
@@ -632,7 +749,14 @@ impl Rustgram {
 
 #[cfg(test)]
 mod tests {
-    use super::{NONE, asked, fits, moved};
+    use super::{NONE, asked, fits, moved, turned};
+
+    #[test]
+    fn the_arrows_go_round_through_the_emoji() {
+        assert_eq!([turned(0, 1, 3), turned(2, 1, 3), turned(NONE, 1, 3)], [Some(1), Some(0), Some(0)]);
+        // Before the first one there is none, and then the arrow is the field's.
+        assert_eq!([turned(1, -1, 3), turned(0, -1, 3), turned(NONE, -1, 3)], [Some(0), Some(NONE), None]);
+    }
 
     #[test]
     fn the_arrows_go_through_the_stickers_in_rows() {
