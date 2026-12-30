@@ -167,12 +167,14 @@ impl Rustgram {
     }
 
     /// Whether the topics of a chat are tabs, as Telegram tells it of the
-    /// group or of the bot
+    /// group or of the bot. The list of the topics closes when they become
+    /// tabs: closeAndShowHistory.
     pub fn on_tabs(&mut self, chat: i64, tabs: bool) {
         match tabs {
-            true => self.forums.tabs.chats.insert(chat),
-            false => self.forums.tabs.chats.remove(&chat),
-        };
+            true if self.forums.tabs.chats.insert(chat) => self.forums.open = self.forums.open.filter(|open| *open != chat),
+            true => {}
+            false => _ = self.forums.tabs.chats.remove(&chat),
+        }
     }
 
     /// saveViewAsMessages: the group opens this way from now on.
