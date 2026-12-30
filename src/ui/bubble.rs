@@ -34,6 +34,10 @@ pub struct RowMore {
     pub pair: Option<[Face; 2]>,
     /// Where the rows write down the places of their bubbles
     pub bodies: Rc<RefCell<HashMap<i64, Bounds<Pixels>>>>,
+    /// The messages that fly to their places
+    pub flights: crate::messages::sending::Flights,
+    /// The deleted ones that fall to dust
+    pub dusty: std::collections::HashSet<i64>,
 }
 
 /// The colour of a chosen message on that of its bubble. The palettes of
@@ -295,7 +299,11 @@ pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut
     let (body, body_width, inside) = match &message.media {
         Some(media) if media.kind == MediaKind::Sticker => {
             let size = fit(media.width, media.height, STICKER_MAX, STICKER_MAX);
-            let body = veiled(picture(message.id, media, context, size, [0.; 4]), SMALL);
+            let body = match more.flights.get(&message.id) {
+                // It is drawn on its way to here.
+                Some(flight) => div().relative().w(px(size.0)).h(px(size.1)).child(flight.note()),
+                None => veiled(picture(message.id, media, context, size, [0.; 4]), SMALL),
+            };
             // A click shows the set it is from.
             let (view, id) = (context.view.clone(), message.id);
             let whole = media.label.contains("тикер") && context.chosen.is_none();
@@ -726,7 +734,9 @@ pub fn bubble(
         .when(!message.text.is_empty(), |el| {
             let key = (context.chat, message.id);
             // One spare pixel so that rounding never adds a line break.
-            el.child(div().h(px(text_height)).mr(px(-1.)).text_color(date_fg).child(rich::draw(
+            let flight = more.flights.get(&message.id).map(|flight| flight.note());
+            let words = div().relative().h(px(text_height)).mr(px(-1.)).text_color(date_fg).children(flight);
+            el.child(words.child(rich::draw(
                 key,
                 &message.text,
                 &message.entities,

@@ -65,6 +65,10 @@ pub struct Shown {
     pub bodies: Rc<RefCell<HashMap<i64, Bounds<Pixels>>>>,
     /// The button of reactions beside the message under the mouse
     pub corner: RefCell<crate::messages::corner::Corner>,
+    /// What has just been sent and flies to its place
+    pub sending: crate::messages::sending::Sending,
+    /// What the deleted messages have become
+    pub dusts: RefCell<crate::messages::dust::Dusts>,
     /// How far the choosing of messages has come in
     pub choosing: Cell<Option<anim::Run>>,
     /// How many messages the bar of the chosen ones has counted last
