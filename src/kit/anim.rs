@@ -289,17 +289,30 @@ fn look_left(at: Point<Pixels>, window: &Window) -> Option<(Bounds<Pixels>, Arc<
 }
 
 /// PanelAnimation of Telegram Desktop: a panel that opens from its corner at
-/// `at`, where the pointer is. `seen` holds the share of its time that has
-/// passed and how solid it is while it leaves: whoever animates the body
-/// writes both. The body brings neither a background nor a shadow.
-pub fn unfold(body: impl IntoElement, at: Point<Pixels>, seen: Rc<Cell<(f32, f32)>>, bg: Hsla) -> Unfold {
-    let leaves = SEEN.get().is_some() && !STILL.load(Ordering::Relaxed);
+/// `at`, where the pointer is, in showDuration, and fades away as a ghost does.
+/// The body brings neither a background nor a shadow.
+pub fn unfold<E>(id: impl Into<ElementId>, body: E, at: Point<Pixels>, bg: Hsla) -> Unfold
+where
+    E: IntoElement + Styled + 'static,
+{
+    let leaving = SEEN.get().is_some();
+    let seen = Rc::new(Cell::new((1., 1.)));
+    let body = show_as(id, FADE_WRAP_DURATION, linear, body, {
+        let seen = seen.clone();
+        move |el, t| {
+            let (time, fade) = if leaving { (1., t) } else { (t, 1.) };
+            seen.set((time, fade));
+            el.opacity(unfolded_alpha(time) * fade)
+        }
+    });
+    let leaves = leaving && !STILL.load(Ordering::Relaxed);
     Unfold { body: body.into_any_element(), at, seen, bg, leaves, picture: None }
 }
 
 pub struct Unfold {
     body: AnyElement,
     at: Point<Pixels>,
+    /// The share of its time that has passed, and how solid it is while it leaves
     seen: Rc<Cell<(f32, f32)>>,
     bg: Hsla,
     /// Whether it fades away as a picture, and that picture in its place

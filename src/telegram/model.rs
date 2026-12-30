@@ -161,6 +161,12 @@ pub struct StickerItem {
     pub width: f32,
     pub height: f32,
     pub emoji: String,
+    /// The set it is from, or zero
+    pub set: i64,
+    /// The file with the effect of a Premium sticker, or zero
+    pub effect: i32,
+    /// The number of a custom emoji, or zero
+    pub custom: i64,
 }
 
 impl StickerItem {
@@ -335,7 +341,7 @@ pub struct Message {
     pub reply: Option<Reply>,
     /// `text` is the caption when there is a picture or card.
     pub media: Option<Media>,
-    /// The moving picture of a single emoji
+    /// The moving picture of a single emoji, or the effect of a Premium sticker
     pub lively: Option<Media>,
     pub card: Option<Card>,
     /// Links and formatting of `text`
@@ -898,6 +904,9 @@ pub fn demo_stickers() -> Vec<StickerItem> {
             width: 512.,
             height: 512.,
             emoji: "😺".into(),
+            set: 1,
+            effect: if file == 4 { 3 } else { 0 },
+            custom: 0,
         })
         .to_vec()
 }

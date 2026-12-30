@@ -187,7 +187,7 @@ impl Rustgram {
         self.drop_boxes();
         self.settings = None;
         self.files = Rc::default();
-        self.panel.clear_stickers();
+        self.panel.renew();
         self.login = Some(Login::Connecting);
 
         let mut rx = listen(client);

@@ -51,6 +51,8 @@ pub struct Sections {
     /// The chat, whose profile is beside it or over it, and what is open there
     pub profile: Turn<(Option<i64>, i64, Option<Section>)>,
     pub settings: Turn<Page>,
+    /// A profile was over the chat then.
+    pub hides: bool,
     /// Something lay over the columns, or over the settings, when they were
     /// drawn last: the picture of the window has it too.
     pub covered: (bool, bool),
@@ -209,7 +211,8 @@ impl Rustgram {
     /// What stands in the place of the chat, with the section that it has
     /// taken the place of while that one leaves.
     pub fn sections_draw(&self, section: impl IntoElement) -> Div {
-        let whole = div().size_full().flex().bg(c("chatBg")).child(section);
+        // Beside a column it does not grow over it.
+        let whole = div().size_full().min_w_0().flex().bg(c("chatBg")).child(section);
         match &self.sections.main.slide {
             Some(slide) => slide.draw(None, whole),
             None => whole,
@@ -348,9 +351,7 @@ impl Rustgram {
             self.load_bot(id, cx);
             self.want_greeting(id, cx);
             self.want_wall(id, cx);
-            if self.panel.open {
-                self.show_group_set(cx);
-            }
+            self.panel_follows(cx);
             if self.profile.is_some() && self.columns(window).1 >= BESIDE {
                 self.open_profile(id, cx);
             }

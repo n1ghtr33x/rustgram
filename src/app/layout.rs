@@ -370,6 +370,7 @@ impl Layout {
                 (name, value) if crate::media::player_bar::read(name, value) => {}
                 (name, value) if crate::media::options::read(name, value) => {}
                 (name, value) if crate::media::save::read(name, value) => {}
+                (name, value) if crate::stickers::options::read(name, value) => {}
                 (name, value) => {
                     for (flag, on) in layout.flags() {
                         if flag == name {
@@ -448,6 +449,7 @@ impl Layout {
             back.as_ref().map(|back| format!("{name} = {}\n", back.text())).unwrap_or_default()
         };
         let player = crate::media::player_bar::lines() + &crate::media::options::lines() + &crate::media::save::lines();
+        let player = player + &crate::stickers::options::lines();
         let [day, night] = &self.backdrop;
         let back = back("wallpaper_day", day) + &back("wallpaper_night", night);
         format!("{width}chats_collapsed = {collapsed}\n{window}{quiet}{language}{devices}{size}{theme}{back}{recent}{mutes}{action}{look}{lock}{after}{player}{flags}")
@@ -580,14 +582,19 @@ impl Rustgram {
 
     /// Widths of the chat list and of everything to the right of it.
     pub fn columns(&self, window: &Window) -> (f32, f32) {
+        self.columns_for(self.profile.is_some() || self.panel_wanted(), window)
+    }
+
+    /// The same with or without something beside the chat
+    pub fn columns_for(&self, third: bool, window: &Window) -> (f32, f32) {
         let total = window.viewport_size().width.as_f32();
         let body = total - folders_width();
         if is_single(window) {
             return (body, body);
         }
         let mut left = self.layout.left(total);
-        // shrinkDialogsAndThirdColumns: the list makes room for a profile.
-        if self.profile.is_some() && body >= LEAST + MAIN + NARROW {
+        // shrinkDialogsAndThirdColumns: the list makes room for a profile or the panel.
+        if third && body >= LEAST + MAIN + NARROW {
             left = left.min(body - MAIN - NARROW);
         }
         (left, body - left)

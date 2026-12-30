@@ -15,7 +15,7 @@ use std::{collections::HashMap, sync::Arc};
 use tdlib_rs::{
     enums::{
         DiceStickers, PaidMedia, ChatList, SearchMessagesFilter, InputFile, InputMessageContent, MessageContent, MessageReplyTo, MessageSender,
-        StickerFormat, ThumbnailFormat,
+        StickerFormat, StickerFullType, ThumbnailFormat,
         UserStatus,
     }, types,
 };
@@ -58,6 +58,15 @@ pub fn sticker_items(stickers: &[types::Sticker]) -> Vec<StickerItem> {
             width: sticker.width as f32,
             height: sticker.height as f32,
             emoji: sticker.emoji.clone(),
+            set: sticker.set_id,
+            effect: match &sticker.full_type {
+                StickerFullType::Regular(kind) => kind.premium_animation.as_ref().map_or(0, |file| file.id),
+                _ => 0,
+            },
+            custom: match &sticker.full_type {
+                StickerFullType::CustomEmoji(kind) => kind.custom_emoji_id,
+                _ => 0,
+            },
         }
     };
     stickers.iter().map(item).collect()
@@ -89,8 +98,16 @@ pub fn blurred(mini: &Option<types::Minithumbnail>) -> Option<Arc<gpui::Image>> 
     Some(Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Jpeg, bytes)))
 }
 
-/// The moving picture of a message that is a single emoji.
+/// The moving picture of a message that is a single emoji, or the effect of a
+/// Premium sticker.
 pub fn lively(content: &MessageContent) -> Option<(Media, &types::File)> {
+    if let MessageContent::MessageSticker(m) = content
+        && let StickerFullType::Regular(types::StickerFullTypeRegular { premium_animation: Some(effect) }) =
+            &m.sticker.full_type
+    {
+        let media = sticker_items(std::slice::from_ref(&m.sticker)).remove(0).media();
+        return Some((Media { file: effect.id, motion: Some(effect.id), ..media }, effect));
+    }
     let MessageContent::MessageAnimatedEmoji(m) = content else { return None };
     let sticker = m.animated_emoji.sticker.as_ref()?;
     let media = sticker_items(std::slice::from_ref(sticker)).remove(0).media();

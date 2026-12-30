@@ -1,71 +1,16 @@
 //! Files: asking for them, their progress and what to do once they have come.
 
-use super::*;
 use crate::{media::download_bar, ui::Rustgram};
 use gpui::{Context};
 use std::rc::Rc;
 use tdlib_rs::{
     enums::{
-        File, StickerSet, StickerSets, StickerType, Stickers,
+        File,
     },
     functions, types,
 };
 
 impl Rustgram {
-    /// Loads recent stickers and the installed sets, once.
-    pub fn load_stickers(&mut self, cx: &mut Context<Self>) {
-        let Some(td) = &mut self.td else { return };
-        if std::mem::replace(&mut td.stickers_asked, true) {
-            return;
-        }
-        let client = td.client;
-        cx.spawn(async move |this, cx| {
-            if let Ok(Stickers::Stickers(kept)) = functions::get_favorite_stickers(client).await {
-                let _ = this.update(cx, |this, cx| {
-                    this.panel.add_stickers("Избранные".into(), &sticker_items(&kept.stickers));
-                    cx.notify();
-                });
-            }
-            if let Ok(Stickers::Stickers(recent)) =
-                functions::get_recent_stickers(false, client).await
-            {
-                let _ = this.update(cx, |this, cx| {
-                    this.panel.add_stickers("Недавние".into(), &sticker_items(&recent.stickers));
-                    cx.notify();
-                });
-            }
-            let sets = match functions::get_installed_sticker_sets(StickerType::Regular, client).await {
-                Ok(StickerSets::StickerSets(sets)) => sets.sets,
-                Err(error) => {
-                    eprintln!("TDLib: {} {}", error.code, error.message);
-                    // Try again the next time the panel opens.
-                    let _ = this.update(cx, |this, _| {
-                        this.panel.clear_stickers();
-                        if let Some(td) = &mut this.td {
-                            td.stickers_asked = false;
-                        }
-                    });
-                    return;
-                }
-            };
-            for info in sets {
-                let Ok(StickerSet::StickerSet(set)) =
-                    functions::get_sticker_set(info.id, client).await
-                else {
-                    continue;
-                };
-                let shown = this.update(cx, |this, cx| {
-                    this.panel.add_stickers(set.title.clone(), &sticker_items(&set.stickers));
-                    cx.notify();
-                });
-                if shown.is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
-    }
-
     /// Downloads files that are about to be shown, each at most once.
     pub fn want_files(&mut self, ids: &[i32], cx: &mut Context<Self>) {
         for &id in ids {

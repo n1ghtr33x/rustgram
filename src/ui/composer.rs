@@ -4,6 +4,7 @@ use super::*;
 use crate::{
     kit::emoji,
     kit::icons::icon,
+    kit::lang::t,
     telegram::model::{
         self, ChatKind, Message, StickerItem,
     },
@@ -25,11 +26,20 @@ impl Rustgram {
 
     pub fn send_sticker(&mut self, sticker: &StickerItem, cx: &mut Context<Self>) {
         let Some(id) = self.selected.filter(|_| self.can_write()) else { return };
+        if sticker.effect != 0 && !self.may_have_status() {
+            return self.notify_user(t("lng_premium_summary_about_premium_stickers").into(), cx);
+        }
         let reply_to = self.reply_to.take();
         if self.td.is_some() {
             self.post_sticker(id, sticker, reply_to.map(|m| m.id), cx);
         } else {
             self.add_demo_message(id, String::new(), Some(sticker.media()), None, reply_to);
+            if let Some(message) = self.chat_mut(id).and_then(|chat| chat.messages.last_mut()).filter(|_| sticker.effect != 0) {
+                let (file, message) = (sticker.effect, message);
+                message.lively = Some(crate::telegram::model::Media { file, motion: Some(file), ..sticker.media() });
+                let number = message.id;
+                self.sticker_effect(id, number, cx);
+            }
         }
         self.passing_go(id, cx);
         cx.notify();

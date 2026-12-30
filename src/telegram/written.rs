@@ -32,6 +32,11 @@ impl Written {
         Self { text, entities }
     }
 
+    /// A custom emoji, where `emoji` is what others see in its place
+    pub fn custom(emoji: &str, id: i64) -> Self {
+        Self { text: emoji.into(), entities: vec![Entity { range: 0..emoji.len(), kind: Kind::Custom(id) }] }
+    }
+
     pub fn read(text: &types::FormattedText) -> Self {
         Self::new(text.text.clone(), &crate::telegram::requests::entities(text))
     }

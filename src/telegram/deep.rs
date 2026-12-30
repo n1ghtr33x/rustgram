@@ -185,9 +185,7 @@ impl Rustgram {
             }
             Place::Contacts => self.ask_contacts(window, cx),
             Place::Calls => self.ask_calls(window, cx),
-            Place::Group { channel } => {
-                self.ask_manage(0, crate::groups::manage::Page::Create { channel }, window, cx)
-            }
+            Place::Group { channel } => self.ask_making(channel, window, cx),
             Place::Me => self.open_profile(self.me, cx),
             Place::Language(pack) => {
                 // Lang::CloudManager::switchWithWarning
@@ -228,9 +226,7 @@ impl Rustgram {
                 return self.ask(Dialog::UseProxy(proxy), window, cx);
             }
             "join" | "joinchat" => {
-                let link = either(said("invite"));
-                let dialog = Dialog::Join { link, title: "Походы по выходным".into(), members: 128, request: false };
-                return self.ask(dialog, window, cx);
+                return self.demo_invite(either(said("invite")), window, cx);
             }
             "setlanguage" => Kind::LanguagePack(types::InternalLinkTypeLanguagePack { language_pack_id: either(said("lang")) }),
             "bg" => Kind::Background(types::InternalLinkTypeBackground { background_name: either(said("slug")) }),

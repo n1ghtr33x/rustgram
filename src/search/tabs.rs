@@ -5,14 +5,14 @@
 use crate::{
     chats::rows::photo_of,
     kit::{
-        anim, emoji,
+        emoji,
         icons::icon,
         lang::t,
         theme::c,
     },
     search::filters::Kind,
     telegram::model::{Chat, ChatKind},
-    ui::Rustgram,
+    ui::{Rustgram, strip_tab},
 };
 use gpui::{Context, Div, FontWeight, MouseButton, Stateful, Window, div, prelude::*, px};
 use tdlib_rs::{enums, functions};
@@ -137,28 +137,8 @@ impl Rustgram {
         let now = self.search_tab();
         let tabs = Tab::ALL.into_iter().enumerate().map(|(at, tab)| {
             let on = tab == now;
-            div()
-                .id(("search-tab", at))
-                .relative()
-                .flex_none()
-                .h(px(33.))
-                .px(px(9.))
-                .flex()
-                .items_center()
-                .cursor_pointer()
-                .whitespace_nowrap()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(c(if on { "lightButtonFg" } else { "windowSubTextFg" }))
-                .child(anim::ripple_of("ripple", anim::Shape::Rect, if on { "lightButtonBgOver" } else { "windowBgOver" }))
+            strip_tab("search-tabs", at as u64, on, 9.)
                 .child(tab.label())
-                .child(
-                    anim::tab_line("search-tabs", at as u64, on, "lightButtonFg")
-                        .absolute()
-                        .left(px(9.))
-                        .right(px(9.))
-                        .bottom_0()
-                        .h(px(3.)),
-                )
                 // The search field keeps the focus, or the search would end.
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .on_click(cx.listener(move |this, _, window, cx| this.search_to(tab, window, cx)))

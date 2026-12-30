@@ -142,7 +142,13 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) {
         let Some(client) = self.td.as_ref().map(|td| td.client) else { return };
-        let options = self.how_for(chat).options();
+        let mut options = self.how_for(chat).options();
+        if crate::stickers::options::options().dynamic
+            && matches!(contents[..], [InputMessageContent::InputMessageSticker(_)])
+        {
+            // The set of the sticker goes to the top, if it is installed.
+            options.get_or_insert_default().update_order_of_installed_sticker_sets = true;
+        }
         let reply_to = reply_to.map(|message_id| {
             InputMessageReplyTo::Message(types::InputMessageReplyToMessage {
                 message_id,
@@ -289,7 +295,7 @@ impl Rustgram {
         revoke: bool,
         cx: &mut Context<Self>,
     ) {
-        self.chosen = Default::default();
+        self.chosen_done();
         cx.notify();
         if let Some(td) = &self.td {
             let request = functions::delete_messages(chat, ids, revoke, td.client);
@@ -306,6 +312,7 @@ impl Rustgram {
             self.reply_to = None;
         }
         self.depart(chat, &ids, cx);
+        self.media_gone(chat, &ids);
         if let Some(chat) = self.chat_mut(chat) {
             chat.messages.retain(|m| !ids.contains(&m.id));
             chat.last = chat.messages.last().cloned();

@@ -3,6 +3,7 @@
 use super::*;
 use crate::{
     media::attach::Attachment,
+    stickers::footer::Part,
     kit::boxes::Dialog,
     app::layout::Layout,
     telegram::model::{
@@ -74,6 +75,13 @@ impl Rustgram {
         self.selected = open.or(self.chats.first().map(|chat| chat.id));
         self.panel.clear_stickers();
         self.panel.add_stickers("Недавние".into(), &model::demo_stickers());
+        for (id, title, _) in crate::stickers::sets::SETS {
+            self.panel.add_part(Part::made_up(id, title, true), &model::demo_stickers());
+        }
+        for (id, title, mine) in [(101, "Ракеты 🚀", true), (102, "Котики", true), (141, "Весёлые лисы", false)] {
+            let many = crate::stickers::panel_find::made_up_custom().into_iter().cycle().take(11);
+            self.panel.add_pack(Part::made_up(id, title, mine), many.collect());
+        }
         let gif = model::demo_media(MediaKind::Gif);
         let square = Media { width: 400., height: 400., ..gif.clone() };
         self.panel.set_gifs(&[gif.clone(), square, gif]);
@@ -103,12 +111,10 @@ impl Rustgram {
             self.dialog = Some(Dialog::SendText(crate::telegram::written::Written::new(text, &[])));
         }
         // `--strangers` shows what is offered with unknown people and sign-ins.
-        if std::env::args().any(|arg| arg == "--strangers") {
+        if let Some(which) = std::env::args().find(|arg| arg.starts_with("--strangers")) {
             if let Some(chat) = self.selected.and_then(|id| self.chat_mut(id)) {
-                chat.offer = Some(match chat.kind {
-                    ChatKind::Private => crate::people::strangers::Offer::Person { block: true },
-                    _ => crate::people::strangers::Offer::Group,
-                });
+                let which = which.split('=').nth(1).unwrap_or_default();
+                chat.offer = Some(crate::people::strangers::Offer::demo(chat.kind, which));
             }
             let place = "Pixel 9, Германия".to_string();
             self.entrance = Some(crate::people::strangers::Entrance { id: 1, place });
@@ -302,6 +308,7 @@ impl Rustgram {
         }
         self.add_demo_hidden();
         self.add_demo_pins();
+        self.add_demo_shared();
     }
 
     /// A chat with words, a photo and a hidden photo that are pinned:
@@ -336,6 +343,54 @@ impl Rustgram {
         gone.status = "аккаунт удалён".into();
         gone.place(model::ALL, 1, false);
         self.chats.push(gone);
+    }
+
+    /// A chat where much has been sent over a year: `--demo=9220` opens it.
+    fn add_demo_shared(&mut self) {
+        const CHAT: i64 = 9220;
+        let mut chat = model::Chat::new(CHAT, ChatKind::Private, "Общие медиа");
+        (chat.loaded, chat.complete, chat.start) = (true, true, 0);
+        chat.status = "был(а) недавно".into();
+        chat.place(model::ALL, 1, false);
+        let page = |title: &str, text: &str| crate::messages::previews::Page {
+            url: "https://www.rust-lang.org/".into(),
+            site: "Rust".into(),
+            title: title.into(),
+            text: text.into(),
+            picture: Some(model::demo_media(MediaKind::Photo)),
+            large: false,
+            film: false,
+            above: false,
+            instant: false,
+        };
+        chat.messages = (1..=72)
+            .map(|id| {
+                let mut message = Message {
+                    id,
+                    sender_id: CHAT,
+                    sender: chat.title.clone(),
+                    date: model::now() - (72 - id) * 4 * 86400,
+                    ..Message::default()
+                };
+                match id % 8 {
+                    1 => message.media = Some(model::demo_media(MediaKind::Video)),
+                    2 => message.media = Some(model::demo_media(MediaKind::Gif)),
+                    3 => {
+                        message.text = "https://www.rust-lang.org/".into();
+                        message.page = Some(page("Rust Programming Language", "Язык для надёжных и быстрых программ."));
+                    }
+                    4 => message.text = format!("Заметка {id} про сборку: docs.rs/gpui и ещё пара слов о том, что там внутри"),
+                    5 => {
+                        let kind = CardKind::Document { name: format!("Отчёт {id}.pdf") };
+                        message.card = Some(model::Card { file: 9, size: 21959, kind });
+                    }
+                    _ => message.media = Some(model::demo_media(MediaKind::Photo)),
+                }
+                message
+            })
+            .collect();
+        chat.last = chat.messages.last().cloned();
+        self.chats.push(chat);
     }
 
     /// Where a hidden text is told of in one line, and emoji that are hidden:

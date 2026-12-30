@@ -75,7 +75,7 @@ const PHOTO_MIN: f32 = 100.; // minPhotoSize
 const STATE: f32 = 24.; // historySendStateSpace
 pub const PLAY: f32 = 44.; // msgFileLayout.thumbSize
 /// Room for a profile next to the chat: columnMinimalWidthMain and Third
-const BESIDE: f32 = 380. + NARROW;
+pub const BESIDE: f32 = 380. + NARROW;
 
 pub enum Row {
     Day(String),
@@ -535,7 +535,7 @@ impl Rustgram {
         })
         .detach();
         cx.subscribe(&search, |this, _, _, cx| this.find_everywhere(cx)).detach();
-        let panel_find = cx.new(|cx| TextInput::new("Поиск", cx));
+        let panel_find = cx.new(|cx| TextInput::new(crate::kit::lang::t("lng_dlg_filter"), cx));
         cx.subscribe(&panel_find, |this, _, _, cx| this.find_in_panel(cx)).detach();
         cx.observe_window_activation(window, |this, window, cx| {
             // The button may come up over another window.

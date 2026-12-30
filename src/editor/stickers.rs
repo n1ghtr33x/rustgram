@@ -36,14 +36,20 @@ const SIDE: f32 = 512.;
 /// change of the scene, so it is kept no larger than this.
 const LARGEST: u32 = 1280;
 
+#[derive(Clone, Copy, PartialEq)]
+enum Tab {
+    Stickers,
+    Masks,
+    Emoji,
+}
+
 /// What can be put on the photo
 pub struct Picker {
     asked: bool,
-    /// Emoji are shown, and not stickers.
-    emoji: bool,
-    stickers: Rc<Vec<StickerRow>>,
+    tab: Tab,
+    /// The stickers and the masks
+    stickers: [(Rc<Vec<StickerRow>>, ListState); 2],
     faces: Rc<Vec<EmojiRow>>,
-    sticker_list: ListState,
     face_list: ListState,
 }
 
@@ -52,20 +58,20 @@ impl Default for Picker {
         let list = || ListState::new(0, ListAlignment::Top, px(200.));
         Self {
             asked: false,
-            emoji: false,
-            stickers: Rc::default(),
+            tab: Tab::Stickers,
+            stickers: [(Rc::default(), list()), (Rc::default(), list())],
             faces: Rc::default(),
-            sticker_list: list(),
             face_list: list(),
         }
     }
 }
 
 impl Picker {
-    fn add(&mut self, title: String, stickers: &[StickerItem]) {
-        let before = self.stickers.len();
-        add_rows(Rc::make_mut(&mut self.stickers), title, stickers);
-        self.sticker_list.splice(before..before, self.stickers.len() - before);
+    fn add(&mut self, tab: Tab, title: String, stickers: &[StickerItem]) {
+        let (rows, list) = &mut self.stickers[tab as usize];
+        let before = rows.len();
+        add_rows(Rc::make_mut(rows), title, stickers);
+        list.splice(before..before, rows.len() - before);
     }
 }
 
@@ -111,30 +117,35 @@ impl Editor {
         self.picker.face_list.reset(faces.len());
         self.picker.faces = Rc::new(faces);
         let Some(client) = owner.read(cx).client() else {
-            return self.picker.add(t("lng_recent_stickers").into(), &demo_stickers());
+            self.picker.add(Tab::Masks, "Котики".into(), &demo_stickers()[..2]);
+            return self.picker.add(Tab::Stickers, t("lng_recent_stickers").into(), &demo_stickers());
         };
-        // ponytail: the same as `Rustgram::load_stickers`, because the rows of
+        // ponytail: the same as `Rustgram::panel_load`, because the rows of
         // the panel in the chat are closed to other modules.
         cx.spawn(async move |this, cx| {
-            let mut add = |title: String, stickers: &[_]| {
+            let mut add = |tab: Tab, title: String, stickers: &[_]| {
                 let items = sticker_items(stickers);
                 this.update(cx, |this, cx| {
-                    this.picker.add(title, &items);
+                    this.picker.add(tab, title, &items);
                     cx.notify();
                 })
             };
             if let Ok(Stickers::Stickers(kept)) = functions::get_favorite_stickers(client).await {
-                add(t("lng_mac_touchbar_favorite_stickers").into(), &kept.stickers)?;
+                add(Tab::Stickers, t("lng_mac_touchbar_favorite_stickers").into(), &kept.stickers)?;
             }
-            if let Ok(Stickers::Stickers(recent)) = functions::get_recent_stickers(false, client).await {
-                add(t("lng_recent_stickers").into(), &recent.stickers)?;
-            }
-            let Ok(StickerSets::StickerSets(sets)) = functions::get_installed_sticker_sets(StickerType::Regular, client).await else {
-                return this.update(cx, |this, _| this.picker = Picker::default());
-            };
-            for info in sets.sets {
-                if let Ok(StickerSet::StickerSet(set)) = functions::get_sticker_set(info.id, client).await {
-                    add(set.title.clone(), &set.stickers)?;
+            for (tab, kind) in [(Tab::Stickers, StickerType::Regular), (Tab::Masks, StickerType::Mask)] {
+                let recent = functions::get_recent_stickers(tab == Tab::Masks, client).await;
+                if let Ok(Stickers::Stickers(recent)) = recent {
+                    add(tab, t("lng_recent_stickers").into(), &recent.stickers)?;
+                }
+                let sets = functions::get_installed_sticker_sets(kind, client).await;
+                let Ok(StickerSets::StickerSets(sets)) = sets else {
+                    return this.update(cx, |this, _| this.picker = Picker::default());
+                };
+                for info in sets.sets {
+                    if let Ok(StickerSet::StickerSet(set)) = functions::get_sticker_set(info.id, client).await {
+                        add(tab, set.title.clone(), &set.stickers)?;
+                    }
                 }
             }
             Ok(())
@@ -249,23 +260,23 @@ impl Editor {
     /// The panel with stickers and emoji: mediaviewEmojiPan
     pub(super) fn picker_rows(&self, scale: f32, room: f32, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
         let picker = &self.picker;
-        let tab = |emoji: bool, id: &'static str, label: &'static str, cx: &mut Context<Self>| {
-            let active = picker.emoji == emoji;
-            let line = anim::tab_line("editor-picker", emoji as u64, active, "mediaviewTextLinkFg");
+        let tab = |tab: Tab, id: &'static str, label: &'static str, cx: &mut Context<Self>| {
+            let (own, active) = (tab, picker.tab == tab);
+            let line = anim::tab_line("editor-picker", own as u64, active, "mediaviewTextLinkFg");
             let line = line.absolute().left_0().right_0().bottom_0().h(px(3.));
             let tab = div().id(id).flex_1().h(px(TABS)).flex().justify_center().pt(px(12.)).cursor_pointer();
             let tab = tab.font_weight(FontWeight::SEMIBOLD);
             let tab = tab.text_color(c(if active { "mediaviewTextLinkFg" } else { "groupCallMemberNotJoinedStatus" }));
             tab.child(div().relative().h_full().child(label).child(line)).on_click(cx.listener(move |this, _, _, cx| {
-                this.picker.emoji = emoji;
+                this.picker.tab = own;
                 cx.notify();
             }))
         };
         let this = cx.weak_entity();
-        let (state, rows) = if picker.emoji {
+        let (state, rows) = if picker.tab == Tab::Emoji {
             let faces = picker.faces.clone();
             let rows = list(picker.face_list.clone(), move |at, _, _| match faces.get(at) {
-                None => div().into_any_element(),
+                None | Some(EmojiRow::Set(_) | EmojiRow::Custom(_)) => div().into_any_element(),
                 Some(EmojiRow::Header(name)) => header(name).into_any_element(),
                 Some(EmojiRow::Cells(cells)) => {
                     let cells = cells.iter().map(|&index| {
@@ -280,9 +291,10 @@ impl Editor {
             });
             (&picker.face_list, rows)
         } else {
-            let stickers = picker.stickers.clone();
+            let (stickers, state) = &picker.stickers[picker.tab as usize];
+            let stickers = stickers.clone();
             let owner = self.owner.clone();
-            let rows = list(picker.sticker_list.clone(), move |at, _, cx| {
+            let rows = list(state.clone(), move |at, _, cx| {
                 let Some(app) = owner.upgrade() else { return div().into_any_element() };
                 let (files, motions) = (app.read(cx).files.clone(), app.read(cx).motions.clone());
                 want(stickers.get(at), &files, &owner, cx);
@@ -309,13 +321,14 @@ impl Editor {
                     }
                 }
             });
-            (&picker.sticker_list, rows)
+            (state, rows)
         };
         let bar = crate::kit::scroll::list_bar(state).emoji().outside(11.);
         let rows = div().size_full().child(rows.size_full()).child(bar);
         let tabs = div().flex_none().flex().border_b_1().border_color(c("groupCallMenuBgOver"));
-        let tabs = tabs.child(tab(false, "editor-tab-stickers", t("lng_switch_stickers"), cx));
-        let tabs = tabs.child(tab(true, "editor-tab-emoji", t("lng_switch_emoji"), cx));
+        let tabs = tabs.child(tab(Tab::Stickers, "editor-tab-stickers", t("lng_switch_stickers"), cx));
+        let tabs = tabs.child(tab(Tab::Masks, "editor-tab-masks", t("lng_switch_masks"), cx));
+        let tabs = tabs.child(tab(Tab::Emoji, "editor-tab-emoji", t("lng_switch_emoji"), cx));
         let body = div().id("editor-picker").w(px(WIDTH)).h(px(room.clamp(HEIGHT / 2., HEIGHT))).flex().flex_col();
         let body = body.on_scroll(|_, _, cx| cx.stop_propagation());
         vec![body.child(tabs).child(div().flex_1().min_h_0().pl(px(14.)).pr(px(11.)).child(rows))]

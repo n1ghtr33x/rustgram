@@ -324,15 +324,20 @@ pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut
                 None => veiled(picture(message.id, media, context, size, [0.; 4]), SMALL),
             };
             // A click shows the set it is from.
-            let (view, id) = (context.view.clone(), message.id);
+            let (view, chat, id) = (context.view.clone(), context.chat, message.id);
             let whole = media.label.contains("тикер") && context.chosen.is_none();
             let body = div().relative().child(body.id(("sticker-body", id as u64)).when(whole, |el| {
                 el.cursor_pointer().on_click(move |event, window, cx| {
                     if event.click_count() == 1 {
-                        let _ = view.update(cx, |this, cx| this.show_set(id, window, cx));
+                        let _ = view.update(cx, |this, cx| {
+                            if !this.sticker_effect(chat, id, cx) {
+                                this.show_set(id, window, cx);
+                            }
+                        });
                     }
                 })
             }));
+            let body = body.children(crate::messages::taps::premium_effect(message, size, context));
             (unwrapped(message, body, size.0, sent, room, context, window), size.0, false)
         }
         Some(media) if media.kind == MediaKind::Circle => {
@@ -444,7 +449,7 @@ pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut
 
 /// The emoji of a message that is nothing else and is shown large.
 pub fn lone_emoji(message: &Message) -> Option<Vec<u16>> {
-    emoji::isolated(&message.text).filter(|_| !message.hides())
+    emoji::isolated(&message.text).filter(|_| crate::stickers::options::options().large && !message.hides())
 }
 
 /// Whether a message is shown without a bubble.

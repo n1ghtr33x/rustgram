@@ -1246,6 +1246,7 @@ impl Rustgram {
             // does, and F3 goes through what was found.
             "enter" if finder => self.search_inside(cx),
             "up" if composer => return self.key_edit_last(window, cx),
+            _ if focused(&self.panel.find) || (root && self.panel.picked.is_some()) => return self.panel_key(key, window, cx),
             _ if search || (root && self.selected.is_none()) => {
                 return self.list_key(key, search, window, cx);
             }

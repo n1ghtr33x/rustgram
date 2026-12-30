@@ -737,13 +737,8 @@ impl Rustgram {
                                 this.section_forward();
                                 this.open(info.chat_id, window, cx);
                             } else {
-                                let dialog = Dialog::Join {
-                                    link,
-                                    title: info.title,
-                                    members: info.member_count,
-                                    request: info.creates_join_request,
-                                };
-                                this.ask(dialog, window, cx);
+                                let invite = crate::people::invite::Invite::new(link, info);
+                                this.ask_invite(invite, window, cx);
                             }
                         }
                         Err(_) => this.notify_user("Приглашение недействительно".into(), cx),

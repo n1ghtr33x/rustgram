@@ -214,17 +214,17 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Мои наборы: список, порядок, архив, удаление | settings/sections/settings_stickers.cpp:582; settings/sections/settings_sticker_packs.cpp:1289 | stickers/sets.rs:313; stickers/sets.rs:424 | частично | Порядок только пунктами «выше/ниже»; нет перетаскивания, выделения нескольких (эталон :1281), копирования ссылки (:1266), поиска по наборам (:947) | M | повседневное |
+| Мои наборы: список, порядок, архив, удаление | settings/sections/settings_stickers.cpp:582; settings/sections/settings_sticker_packs.cpp:1289 | stickers/sets.rs:672, stickers/sets.rs:864, stickers/sets.rs:1036 | есть | – | – | повседневное |
 | Популярные наборы | settings/sections/settings_stickers.cpp:601 | stickers/sets.rs:148 | есть | – | – | редкое |
 | Архив наборов | settings/sections/settings_stickers.cpp:611 | stickers/sets.rs:154 | есть | – | – | редкое |
 | Созданные мной наборы: создать, дополнить, переименовать, удалить | settings/sections/settings_stickers.cpp:405 | stickers/sets.rs:347; stickers/sets.rs:439 | есть | – | – | редкое |
-| Наборы кастомных эмодзи: установленные, популярные, архив | settings/sections/settings_stickers.cpp:617 | — | нет | Страница работает только с обычными стикерами (stickers/sets.rs:143) | M | платное |
-| Подсказка стикеров по эмодзи: все, мои, никакие | settings/sections/settings_stickers.cpp:540 | — | нет | Выбор из трёх вариантов | S | повседневное |
-| Зацикливать анимированные стикеры | settings/sections/settings_stickers.cpp:556 | — | нет | Выключатель | S | вид |
-| Динамический порядок наборов | settings/sections/settings_stickers.cpp:569 | — | нет | Выключатель: использованный набор поднимается наверх | S | редкое |
-| Крупные эмодзи | settings/sections/settings_stickers.cpp:726 | ui/pictures.rs:315 | частично | Всегда включены, выключателя нет | S | вид |
-| Автозамена эмодзи (например, «:)» на картинку) | settings/sections/settings_stickers.cpp:738 | — | нет | Замена при наборе и выключатель | S | повседневное |
-| Подсказки эмодзи при наборе | settings/sections/settings_stickers.cpp:750 | messages/hints.rs:53 | частично | Подсказки после «:» есть, выключателя нет | S | повседневное |
+| Наборы кастомных эмодзи: установленные, популярные, архив | settings/sections/settings_stickers.cpp:617 | stickers/sets.rs:47, stickers/sets.rs:672 | есть | – | – | платное |
+| Подсказка стикеров по эмодзи: все, мои, никакие | settings/sections/settings_stickers.cpp:540 | stickers/options.rs:12, messages/hints.rs:256 | есть | – | – | повседневное |
+| Зацикливать анимированные стикеры | settings/sections/settings_stickers.cpp:556 | media/motion.rs:504, stickers/options.rs:28 | есть | – | – | вид |
+| Динамический порядок наборов | settings/sections/settings_stickers.cpp:569 | telegram/td/sending.rs:150, stickers/options.rs:30 | есть | – | – | редкое |
+| Крупные эмодзи | settings/sections/settings_stickers.cpp:726 | ui/bubble.rs:451, stickers/options.rs:94 | есть | – | – | вид |
+| Автозамена эмодзи (например, «:)» на картинку) | settings/sections/settings_stickers.cpp:738 | kit/input_replaces.rs:19, stickers/options.rs:95 | есть | – | – | повседневное |
+| Подсказки эмодзи при наборе | settings/sections/settings_stickers.cpp:750 | messages/hints.rs:121, stickers/options.rs:96 | есть | – | – | повседневное |
 | Подсказки анимированных эмодзи | settings/sections/settings_stickers.cpp:762 | — | нет | Выключатель и сами подсказки кастомных эмодзи | S | платное |
 | Очистить недавние стикеры | settings/sections/settings_sticker_packs.cpp:886 | chats/tidy.rs:224 | есть | – | – | редкое |
 

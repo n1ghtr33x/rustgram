@@ -124,6 +124,7 @@ msgOutServiceFg: #e08a6d;
 historyOutIconFg: #d97757;
 msgFileInBg: #c6613f;
 msgFileOutBg: #c6613f;
+msgFile1Bg: #c6613f;
 historyFileInIconFg: #ffffff;
 historyFileOutIconFg: #ffffff;
 historyFileThumbIconFg: #ffffff;

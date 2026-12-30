@@ -46,7 +46,14 @@ pub fn role(status: Option<&Status>) -> String {
     }
 }
 
-pub async fn add_people(chat: i64, people: Vec<i64>, client: i32) -> Result<Vec<i64>, types::Error> {
+/// Adds people and returns those who could not be. In a small group `past`
+/// messages are shown to them.
+pub async fn add_people(
+    chat: i64,
+    people: Vec<i64>,
+    past: i32,
+    client: i32,
+) -> Result<Vec<i64>, types::Error> {
     if people.is_empty() {
         return Ok(Vec::new());
     }
@@ -58,7 +65,7 @@ pub async fn add_people(chat: i64, people: Vec<i64>, client: i32) -> Result<Vec<
     } else {
         for id in people {
             let FailedToAddMembers::FailedToAddMembers(left) =
-                functions::add_chat_member(chat, id, 100, client).await?;
+                functions::add_chat_member(chat, id, past, client).await?;
             failed.extend(left.failed_to_add_members);
         }
     }
@@ -165,37 +172,6 @@ impl Rustgram {
                 cx.notify();
             }),
         ))
-    }
-
-    pub fn tell_failed(&mut self, failed: &[i64], cx: &mut Context<Self>) {
-        if !failed.is_empty() {
-            let names: Vec<String> = failed.iter().map(|id| self.chat_name(*id)).collect();
-            let names = names.join(", ");
-            let text = format!("Не удалось добавить: {names}. Отправьте им пригласительную ссылку");
-            self.notify_user(text, cx);
-        }
-    }
-
-    pub fn add(&mut self, chat: i64, people: Vec<i64>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(client) = self.td.as_ref().map(|td| td.client) else {
-            if let Some(known) = self.known.get_mut(&chat) {
-                let member = |id| (id, Status::Member(Default::default()));
-                known.statuses.extend(people.into_iter().map(member));
-            }
-            self.show_members(chat);
-            self.close_dialog(window, cx);
-            return self.notify_user("Участники добавлены".into(), cx);
-        };
-        let view = cx.weak_entity();
-        let mut app = cx.to_async();
-        self.act("", None, window, cx, async move {
-            let failed = add_people(chat, people, client).await?;
-            let _ = view.update(&mut app, |this, cx| match failed.is_empty() {
-                true => this.notify_user("Участники добавлены".into(), cx),
-                false => this.tell_failed(&failed, cx),
-            });
-            Ok(chat)
-        });
     }
 
     pub fn set_member(
