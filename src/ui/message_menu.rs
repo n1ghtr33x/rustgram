@@ -5,15 +5,14 @@ use crate::{
     kit::boxes::Dialog,
     kit::lang::t,
     messages::forward::Parcel,
-    messages::interact::{self},
+    messages::reactions,
     telegram::model::{
         self, CardKind, ChatKind, MediaKind,
     },
     messages::rich::Link,
     kit::theme::c,
 };
-use gpui::{
-    AnyElement, ClipboardItem, Context, };
+use gpui::{AnyElement, ClipboardItem, Context, div};
 use std::path::PathBuf;
 
 impl Rustgram {
@@ -66,6 +65,8 @@ impl Rustgram {
             || menu.seen != Default::default()
             || self.message_file(&menu.message).is_some();
         if useful {
+            self.reactions_for_menu(&menu, cx);
+            self.want_reacted(&menu, cx);
             self.menu = Some(menu);
             cx.notify();
         }
@@ -83,7 +84,11 @@ pub fn message_menu(
     cx: &mut Context<Rustgram>,
 ) -> AnyElement {
     let message = &menu.message;
-    let close = cx.listener(|this: &mut Rustgram, _: &gpui::MouseDownEvent, _, cx| {
+    let close = cx.listener(|this: &mut Rustgram, event: &gpui::MouseDownEvent, _, cx| {
+        // The strip of reactions is a part of the menu that lies beside it.
+        if reactions::on_strip(event.position) {
+            return;
+        }
         this.menu = None;
         cx.notify();
     });
@@ -93,11 +98,6 @@ pub fn message_menu(
     // The sender chooses the name, so only films may be opened from here.
     let film = file.clone().filter(|path| crate::media::video::is_video(path));
     let mut items = Vec::new();
-    if !menu.offered.is_empty() {
-        let strip =
-            interact::reaction_strip(message.id, &menu.offered, &message.reactions, scale, cx);
-        items.push(strip);
-    }
     if let Some(picked) = menu.picked.clone().filter(|_| !menu.kept) {
         let item = menu_item("copy-picked", "menu_copy", "Копировать выделенное", scale);
         items.push(item.on_click(cx.listener(move |this, _, _, cx| {
@@ -202,7 +202,7 @@ pub fn message_menu(
             cx.notify();
         })));
     }
-    items.extend(crate::messages::about::entries(menu, kind, scale, cx));
+    items.extend(crate::messages::about::entries(menu, scale, cx));
     if menu.may_pin {
         let (id, pinned) = (message.id, message.pinned);
         let (name, label) =
@@ -316,6 +316,13 @@ pub fn message_menu(
             },
         )));
     }
-    items.extend(crate::messages::seen::entry(menu, scale, cx));
-    popup(menu.at, items, close)
+    let reacted = crate::messages::reacted::entry(menu, scale, cx).filter(|_| kind == ChatKind::Group);
+    items.extend(reacted.or_else(|| crate::messages::seen::entry(menu, scale, cx)));
+    if menu.offered.is_empty() {
+        return popup(menu.at, items, close);
+    }
+    let at = reactions::menu_corner(menu, items.len());
+    let ([top, bottom], strip) = reactions::strip(menu, cx);
+    let items = [top].into_iter().chain(items.into_iter().map(menu_stop)).chain([bottom]);
+    div().child(popup_of(at, items.collect(), close)).child(strip).into_any_element()
 }

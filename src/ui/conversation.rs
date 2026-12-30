@@ -160,7 +160,9 @@ impl Rustgram {
         if moving {
             window.request_animation_frame();
         }
+        crate::messages::reactions::note_window(window);
         let more = Rc::new(RowMore {
+            pair: self.reaction_pair(chat),
             part: shown.part.clone(),
             places: shown.places.clone(),
             choosing,
@@ -496,6 +498,7 @@ impl Rustgram {
                 .child(settle)
                 .child(self.chosen_sweeper(covered, cx))
                 .children(self.faces_layer(cx))
+                .child(self.corner_layer(cx))
                 .child(self.dates_layer(cx)),
                 {
                     let (x, y) = self.glide.from;
@@ -518,6 +521,7 @@ impl Rustgram {
                         })
                     }))
                 })
+                .children(self.corner_menu(scale, cx))
                 .children(self.corner_buttons(away, scale, cx).filter(|_| !self.panel.open && !self.record_covers()))
                 .children(inline)
                 .children(hints)

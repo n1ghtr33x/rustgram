@@ -6,6 +6,7 @@ use crate::{
     kit::icons::icon,
     messages::history::{Places, Quote, quoted_part},
     messages::interact::{self, COMMENTS},
+    messages::reactions::{self, Face, Ground},
     telegram::model::{
         self, CardKind, ChatKind, Media, MediaKind, Message,
         Reply, fit,
@@ -29,6 +30,8 @@ pub struct RowMore {
     pub places: Places,
     /// How far the choosing of messages has come in, from 0 to 1
     pub choosing: f32,
+    /// In a chat with one person: that person and the user, for reactions
+    pub pair: Option<[Face; 2]>,
     /// Where the rows write down the places of their bubbles
     pub bodies: Rc<RefCell<HashMap<i64, Bounds<Pixels>>>>,
 }
@@ -321,7 +324,7 @@ pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut
             let body = veiled(body, SMALL);
             (unwrapped(message, body, body_width, sent, room, context, window), body_width, false)
         }
-        _ => bubble(message, album, first, last, sent, room, wide, fold, context, window),
+        _ => bubble(message, album, first, last, sent, room, wide, fold, more, context, window),
     };
     let accent = c("windowActiveTextFg");
     let bodies = more.bodies.clone();
@@ -344,10 +347,10 @@ pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut
             .inset_0(),
         )
         .when(!inside && !message.reactions.is_empty(), |el| {
-            let laid = interact::lay_chips(&message.reactions, room.min(BUBBLE_MAX), &width_of);
-            el.child(
-                interact::chips(message, &laid, laid.width + 1., true, accent, context).mt(px(4.)),
-            )
+            let pair = more.pair.as_ref();
+            let laid = reactions::lay_chips(&message.reactions, pair, room.min(BUBBLE_MAX), &width_of);
+            let chips = reactions::chips(message, &laid, pair, laid.width + 1., Ground::Wall, context);
+            el.child(chips.mt(px(4.)))
         })
         .when_some(message.comments.filter(|_| alone_or_round(message, &alone)), |el, count| {
             let bar = interact::comments_bar(message, count, accent, context);
@@ -428,6 +431,7 @@ pub fn bubble(
     room: f32,
     wide: f32,
     fold: Option<Fold>,
+    more: &RowMore,
     context: &RowContext,
     window: &Window,
 ) -> (Div, f32, bool) {
@@ -524,7 +528,8 @@ pub fn bubble(
         long = text.long;
     }
     let width_of = |text: &str, weight| measure(text, 4000., weight, window).0;
-    let laid = interact::lay_chips(&message.reactions, max, &width_of);
+    let pair = more.pair.as_ref();
+    let laid = reactions::lay_chips(&message.reactions, pair, max, &width_of);
     let mut chips_height = 0.;
     if reacted {
         let (widest, height) = fit_time(laid.width, laid.last, 1, info, max);
@@ -750,8 +755,9 @@ pub fn bubble(
         // The time stands below it.
         .children(below.map(|page| page.mt(px(5.)).mb(px(if reacted { 0. } else { 17. }))))
         .when(reacted, |el| {
-            let chips = interact::chips(message, &laid, text_width + 1., false, accent, context);
-            el.child(div().mt(px(6.)).h(px(chips_height)).child(chips))
+            let ground = Ground::Bubble { out, chosen, bg };
+            let chips = reactions::chips(message, &laid, pair, text_width + 1. + reactions::INSET, ground, context);
+            el.child(div().mt(px(5.)).ml(px(-reactions::INSET)).h(px(chips_height)).child(chips))
         })
         .when(bar.is_some(), |el| el.child(div().h(px(8.))))
         .children(bar);

@@ -86,6 +86,7 @@ impl Rustgram {
             CustomEmoji { emoji: "🚀".into(), media: Some(model::demo_stickers()[2].media()) },
         );
         self.add_demo_transfer();
+        self.add_demo_effects();
         self.rebuild();
         self.load_pins(cx);
         self.typing.show(12, "Лена Соколова");
@@ -158,6 +159,91 @@ impl Rustgram {
         chat.last = chat.messages.last().cloned();
         self.chats.push(chat);
         self.progress = Rc::new([(FILE, (3 << 20, 8 << 20))].into());
+    }
+
+    /// A chat for what moves in messages: reactions, spoilers, a poll and the
+    /// button of a bot. `--demo=9200` opens it.
+    fn add_demo_effects(&mut self) {
+        use crate::messages::rich::{Entity, Kind};
+        use model::{Button, ButtonLook, Poll, PollChoice, Press, Reaction, ReactionKind};
+        const CHAT: i64 = 9200;
+        let mut chat = model::Chat::new(CHAT, ChatKind::Private, "Витрина эффектов");
+        (chat.loaded, chat.complete, chat.start) = (true, true, 0);
+        chat.status = "был(а) недавно".into();
+        chat.place(model::ALL, 1, false);
+        let reaction = |emoji: &str, count, chosen| Reaction { kind: ReactionKind::Emoji(emoji.into()), count, chosen };
+        let covered = |text: &str, part: &str| {
+            let start = text.find(part).unwrap_or(0);
+            (text.to_string(), vec![Entity { range: start..start + part.len(), kind: Kind::Spoiler }])
+        };
+        let veiled = Media { veiled: true, ..model::demo_media(MediaKind::Photo) };
+        let long = covered(
+            "В новом сезоне убийцей оказался дворецкий, а сад он подстриг заранее, чтобы спрятать следы. Досмотри сам!",
+            "убийцей оказался дворецкий, а сад он подстриг заранее, чтобы спрятать следы",
+        );
+        let short = covered("Пароль от вайфая: 12345678", "12345678");
+        let choice = |text: &str, votes, percent| PollChoice { text: text.into(), votes, percent, chosen: false };
+        let poll = Poll {
+            question: "Когда встречаемся?".into(),
+            options: vec![choice("В пятницу", 6, 60), choice("В субботу", 3, 30), choice("В другой раз", 1, 10)],
+            total: 10,
+            anonymous: false,
+            closed: false,
+            multiple: false,
+            quiz: None,
+        };
+        let button = Button { text: "Спросить бота".into(), look: ButtonLook::Usual, press: Press::Callback("ask".into()) };
+        let messages = vec![
+            Message { poll: Some(poll), ..Message::default() },
+            Message { media: Some(veiled.clone()), ..Message::default() },
+            Message { media: Some(veiled), text: "Подпись под спойлером".into(), out: true, ..Message::default() },
+            Message { text: long.0, entities: long.1, ..Message::default() },
+            Message { text: short.0, entities: short.1, out: true, ..Message::default() },
+            Message { text: "Нажми на кнопку".into(), buttons: vec![vec![button]], ..Message::default() },
+            Message {
+                text: "Тут две реакции, твоя и моя".into(),
+                reactions: vec![reaction("❤", 2, true), reaction("🔥", 1, false)],
+                ..Message::default()
+            },
+            Message { text: "Поставь реакцию".into(), ..Message::default() },
+            Message { text: "Это сообщение можно удалить".into(), out: true, ..Message::default() },
+        ];
+        for (i, message) in messages.into_iter().enumerate() {
+            chat.messages.push(Message {
+                id: i as i64 + 1,
+                sender_id: if message.out { self.me } else { CHAT },
+                sender: if message.out { "Вы".into() } else { chat.title.clone() },
+                date: model::now() - 7200 + i as i64 * 600,
+                ..message
+            });
+        }
+        chat.last = chat.messages.last().cloned();
+        self.chats.push(chat);
+
+        // A group: who has reacted, and what stands beside a name.
+        const GROUP: i64 = 9201;
+        let mut group = model::Chat::new(GROUP, ChatKind::Group, "Кто есть кто");
+        (group.loaded, group.complete, group.start) = (true, true, 0);
+        group.status = "5 участников".into();
+        group.place(model::ALL, 1, false);
+        let said = |id: i64, sender_id: i64, sender: &str, text: &str, reactions: Vec<Reaction>| Message {
+            id,
+            sender_id,
+            sender: sender.into(),
+            text: text.into(),
+            reactions,
+            out: sender_id == 1,
+            date: model::now() - 7200 + id * 60,
+            ..Message::default()
+        };
+        group.messages = vec![
+            said(1, 21, "Кирилл", "Я владелец этой группы", vec![reaction("👍", 7, false), reaction("🔥", 3, true)]),
+            said(2, 33, "Лена Соколова", "А я тут за порядком слежу", vec![reaction("❤", 2, false)]),
+            said(3, 47, "Марат", "Просто читаю", vec![reaction("😁", 1, false)]),
+            said(4, 1, "Вы", "И я тоже", vec![reaction("👏", 2, false)]),
+        ];
+        group.last = group.messages.last().cloned();
+        self.chats.push(group);
     }
 
     /// What a message with a file looks like without an account

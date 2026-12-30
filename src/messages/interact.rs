@@ -1,5 +1,5 @@
-//! The parts of a message that answer to clicks: buttons of bots, reactions,
-//! polls and the way to the comments. Also what their clicks and links do.
+//! The parts of a message that answer to clicks: buttons of bots, polls and
+//! the way to the comments. Also what their clicks and links do.
 
 use crate::{
     kit::boxes::Dialog,
@@ -12,22 +12,19 @@ use crate::{
     bots::webapp::{From, Launch},
 };
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Bounds, ClipboardItem, Context, Corners, Div,
-    FontWeight, Hsla, MouseButton, PathBuilder, Pixels, Point, RenderImage, Stateful, Window,
-    canvas, deferred, div, img, point, prelude::*, px, size,
+    Animation, AnimationExt, AnyElement, Bounds, ClipboardItem, Context, Div,
+    FontWeight, Hsla, PathBuilder, Pixels, Point, Stateful, Window,
+    canvas, div, point, prelude::*, px,
 };
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::time::Duration;
+
+pub use crate::messages::reactions::Burst;
 
 const BUTTON: f32 = 36.; // msgBotKbButton.height
 const BUTTON_SKIP: f32 = 4.;
 const SPINNER: f32 = 14.;
-const CHIP: f32 = 26.;
-const CHIP_SKIP: f32 = 4.; // reactionInlineBetween
-/// Height of the way to the comments.
-pub const COMMENTS: f32 = 38.;
+/// historyCommentsButtonHeight
+pub const COMMENTS: f32 = 40.;
 
 /// An address that may be handed to the browser. Other programs are never
 /// started from messages.
@@ -199,6 +196,18 @@ impl Rustgram {
 
     /// Adds the user's reaction, or takes it back.
     pub fn react(&mut self, chat: i64, message: i64, kind: ReactionKind, cx: &mut Context<Self>) {
+        self.react_from(chat, message, kind, None, cx);
+    }
+
+    /// The same for one that was chosen at `from` and flies from there.
+    pub fn react_from(
+        &mut self,
+        chat: i64,
+        message: i64,
+        kind: ReactionKind,
+        from: Option<Bounds<Pixels>>,
+        cx: &mut Context<Self>,
+    ) {
         self.menu = None;
         if kind == ReactionKind::Paid {
             self.notify_user("Платные реакции пока не поддерживаются".into(), cx);
@@ -208,13 +217,7 @@ impl Rustgram {
             m.reactions.iter().any(|reaction| reaction.kind == kind && reaction.chosen)
         });
         let Some(chosen) = found else { return };
-        self.burst = (!chosen).then(|| Burst {
-            chat,
-            message,
-            kind: kind.clone(),
-            start: Instant::now(),
-            around: None,
-        });
+        self.burst = (!chosen).then(|| Burst::new(chat, message, kind.clone(), from));
         if let (false, ReactionKind::Emoji(emoji)) = (chosen, &kind) {
             self.load_burst(emoji.clone(), cx);
         }
@@ -374,80 +377,6 @@ impl Rustgram {
 }
 
 /// Without Premium a message has one reaction of a person.
-/// A reaction that the user has just chosen.
-#[derive(Clone)]
-pub struct Burst {
-    pub chat: i64,
-    pub message: i64,
-    pub kind: ReactionKind,
-    pub start: Instant,
-    /// Telegram's animation around it, once it is known
-    pub around: Option<i32>,
-}
-
-/// How long small copies fly from a reaction, and how many
-const FLIGHT: u64 = 900;
-const COPIES: usize = 7;
-/// The side of Telegram's animation around a reaction
-const AROUND: f32 = 100.;
-
-/// Where a copy is at `t` from 0 to 1, from the middle of the reaction, and its size.
-fn flight(copy: usize, t: f32) -> (f32, f32, f32) {
-    let side = copy as f32 / (COPIES - 1) as f32 * 2. - 1.;
-    let high = 34. + 22. * ((copy * 5 % COPIES) as f32 / COPIES as f32);
-    // Up quickly, then down like a thrown ball
-    let y = -4. * high * t * (1. - t) + 14. * t * t;
-    (side * 46. * t, y, 13. * (1. - t * t * t))
-}
-
-impl Burst {
-    fn draw(&self, picture: Option<Arc<RenderImage>>, context: &RowContext) -> Option<AnyElement> {
-        // The centre of the emoji in its chip
-        let at = |side: f32| div().absolute().left(px(16. - side / 2.)).top(px((CHIP - side) / 2.)).size(px(side));
-        let side = AROUND * context.scale;
-        let playing = self.around.and_then(|file| {
-            context.motions.once(file, context.files.get(&file)?, (side, side))
-        });
-        if let Some(frame) = playing {
-            return Some(deferred(at(AROUND).child(img(frame).size_full())).into_any_element());
-        }
-        let picture = picture.filter(|_| self.around.is_none())?;
-        fountain(self.start, picture, CHIP, 1.).map(|copies| {
-            at(CHIP).child(copies).into_any_element()
-        })
-    }
-}
-
-/// Copies of a picture that fly from the middle of a square place with this side.
-pub fn fountain(
-    start: Instant,
-    picture: Arc<RenderImage>,
-    place_side: f32,
-    times: f32,
-) -> Option<AnyElement> {
-    {
-        if start.elapsed() >= crate::kit::anim::span(FLIGHT) {
-            return None;
-        }
-        let copies = canvas(
-            |_, _, _| (),
-            move |bounds, _, window, _| {
-                let t = start.elapsed().as_secs_f32() / crate::kit::anim::span(FLIGHT).as_secs_f32();
-                let center = bounds.center();
-                for (x, y, side) in (0..COPIES).map(|copy| flight(copy, t.min(1.))) {
-                    let (x, y, side) = (x * times, y * times, side * times);
-                    let half = point(px(side / 2.), px(side / 2.));
-                    let place = Bounds::new(center + point(px(x), px(y)) - half, size(px(side), px(side)));
-                    let _ = window.paint_image(place, place, Corners::default(), picture.clone(), 0, false);
-                }
-                window.request_animation_frame();
-            },
-        );
-        let place = div().absolute().left_0().top_0().size(px(place_side));
-        Some(deferred(place.child(copies.size_full())).into_any_element())
-    }
-}
-
 fn toggle_reaction(reactions: &mut Vec<Reaction>, kind: ReactionKind) {
     let chosen = reactions.iter().any(|r| r.kind == kind && r.chosen);
     for reaction in reactions.iter_mut().filter(|r| r.chosen) {
@@ -515,6 +444,14 @@ fn arc(turn: f32) -> impl IntoElement {
     .size_full()
 }
 
+/// How much of a message lies under its bubble: the buttons, and one line of
+/// reactions to what has no bubble.
+pub fn below(message: &Message) -> f32 {
+    let alone = crate::ui::alone_or_round(message, &emoji::isolated(&message.text));
+    let chips = if alone && !message.reactions.is_empty() { 26. } else { 0. };
+    message.buttons.len() as f32 * (BUTTON + BUTTON_SKIP) + chips
+}
+
 pub fn inline_keyboard(message: &Message, width: f32, context: &RowContext) -> Div {
     let (chat, id, scale) = (context.chat, message.id, context.scale);
     let rows = message.buttons.iter().enumerate().map(|(y, row)| {
@@ -575,107 +512,6 @@ pub fn inline_keyboard(message: &Message, width: f32, context: &RowContext) -> D
         }))
     });
     div().w(px(width)).mt(px(BUTTON_SKIP)).flex().flex_col().gap(px(BUTTON_SKIP)).children(rows)
-}
-
-/// How reactions share the lines: the width of each, and the height and the
-/// width of the last line of all.
-pub struct Chips {
-    widths: Vec<f32>,
-    pub width: f32,
-    pub last: f32,
-    pub height: f32,
-}
-
-pub fn lay_chips(reactions: &[Reaction], max: f32, measure: Measure) -> Chips {
-    let mut chips = Chips { widths: Vec::new(), width: 0., last: 0., height: 0. };
-    for reaction in reactions {
-        let count = measure(&short_count(reaction.count), FontWeight::SEMIBOLD);
-        let width = 7. + 18. + 4. + count + 9.;
-        if chips.last > 0. && chips.last + CHIP_SKIP + width <= max {
-            chips.last += CHIP_SKIP + width;
-        } else {
-            chips.last = width;
-            chips.height += CHIP + if chips.height > 0. { CHIP_SKIP } else { 0. };
-        }
-        chips.width = chips.width.max(chips.last);
-        chips.widths.push(width);
-    }
-    chips
-}
-
-/// The reactions to a message. `plain` when they lie outside of the bubble.
-pub fn chips(
-    message: &Message,
-    laid: &Chips,
-    max: f32,
-    plain: bool,
-    accent: Hsla,
-    context: &RowContext,
-) -> Div {
-    let (chat, id) = (context.chat, message.id);
-    let items = message.reactions.iter().zip(&laid.widths).enumerate().map(|(i, (reaction, width))| {
-        let (kind, view) = (reaction.kind.clone(), context.view.clone());
-        let (bg, fg) = match (reaction.chosen, plain) {
-            (true, _) => (c("msgFileInBg"), c("historyFileInIconFg")),
-            (false, true) => (crate::kit::backdrop::service_bg(), c("msgServiceFg")),
-            (false, false) => (accent.opacity(0.15), accent),
-        };
-        let symbol = match &reaction.kind {
-            ReactionKind::Emoji(emoji) => emoji.clone(),
-            ReactionKind::Custom(id) => {
-                context.custom.get(id).map_or("❔".into(), |custom| custom.emoji.clone())
-            }
-            ReactionKind::Paid => "⭐".into(),
-        };
-        let own = match &reaction.kind {
-            ReactionKind::Custom(id) => context.custom_picture(*id, 18.),
-            _ => None,
-        };
-        let burst = context.burst.as_ref().filter(|burst| {
-            (burst.chat, burst.message) == (chat, id) && burst.kind == reaction.kind
-        });
-        let sparks = burst.and_then(|burst| {
-            let picture = match &reaction.kind {
-                ReactionKind::Custom(id) => context.custom_frame(*id),
-                _ => None,
-            };
-            let usual = || {
-                let found = emoji::isolated(&symbol)?;
-                Some(emoji::sprite(found[0], 18., context.scale))
-            };
-            burst.draw(picture.or_else(usual), context)
-        });
-        div()
-            .id(("reaction", (id as u64).wrapping_mul(1000) + i as u64))
-            .flex_none()
-            .w(px(*width))
-            .h(px(CHIP))
-            .rounded(px(CHIP / 2.))
-            .pl(px(7.))
-            .flex()
-            .items_center()
-            .gap(px(4.))
-            .cursor_pointer()
-            .bg(bg)
-            .text_color(fg)
-            .font_weight(FontWeight::SEMIBOLD)
-            .hover(|s| s.opacity(0.85))
-            .child(match emoji::isolated(&symbol) {
-                _ if own.is_some() => div().children(own).into_any_element(),
-                Some(found) => emoji::picture(found[0], 18., context.scale).into_any_element(),
-                None => div().w(px(18.)).child(symbol).into_any_element(),
-            })
-            .child(short_count(reaction.count))
-            .when(reaction.count >= 1000, |el| crate::kit::tooltip::tip_at_rest(el, reaction.count.to_string()))
-            .relative()
-            .children(sparks)
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                let kind = kind.clone();
-                let _ = view.update(cx, |this, cx| this.react(chat, id, kind, cx));
-            })
-    });
-    div().w(px(max)).flex().flex_wrap().gap(px(CHIP_SKIP)).children(items)
 }
 
 /// The way from a post to its comments, at the bottom of the bubble.
@@ -858,51 +694,6 @@ pub fn poll_view(
         })
 }
 
-/// The reactions offered above the menu of a message.
-pub fn reaction_strip(
-    message: i64,
-    offered: &[String],
-    chosen: &[Reaction],
-    scale: f32,
-    cx: &mut Context<Rustgram>,
-) -> Stateful<Div> {
-    let items: Vec<_> = offered
-        .iter()
-        .filter_map(|symbol| Some((symbol.clone(), emoji::isolated(symbol)?[0])))
-        .enumerate()
-        .map(|(i, (symbol, picture))| {
-            let kind = ReactionKind::Emoji(symbol);
-            let mine = chosen.iter().any(|r| r.chosen && r.kind == kind);
-            div()
-                .id(("offer", i))
-                .size(px(32.)) // reactStripSize
-                .rounded(px(16.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .when(mine, |el| el.bg(c("windowBgActive")))
-                .hover(|s| s.bg(c("windowBgOver")))
-                .child(emoji::picture(picture, 24., scale))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(chat) = this.selected {
-                        this.react(chat, message, kind.clone(), cx);
-                    }
-                }))
-        })
-        .collect();
-    div()
-        .id("offers")
-        .px(px(6.))
-        .pb(px(5.))
-        .mb(px(5.))
-        .flex()
-        .border_b_1()
-        .border_color(c("shadowFg"))
-        .on_mouse_down(MouseButton::Left, |_, _, cx: &mut App| cx.stop_propagation())
-        .children(items)
-}
-
 /// The day of the last visit is no use for a post; its place is taken by this.
 pub fn story_time(date: i64) -> String {
     let age = (model::now() - date).max(0) / 60;
@@ -967,13 +758,5 @@ mod tests {
         assert_eq!((reactions[1].count, reactions[1].chosen), (1, true));
         toggle_reaction(&mut reactions, kind("🔥"));
         assert_eq!(reactions.len(), 1);
-    }
-
-    #[test]
-    fn reactions_wrap() {
-        let measure = |_: &str, _: FontWeight| 7.;
-        let reaction = Reaction { kind: ReactionKind::Paid, count: 1, chosen: false };
-        let laid = lay_chips(&vec![reaction; 3], 100., &measure);
-        assert_eq!((laid.width, laid.last, laid.height), (94., 45., 56.));
     }
 }

@@ -63,6 +63,8 @@ pub struct Shown {
     returns: Vec<i64>,
     /// Where the bubbles of the messages that are drawn lie
     pub bodies: Rc<RefCell<HashMap<i64, Bounds<Pixels>>>>,
+    /// The button of reactions beside the message under the mouse
+    pub corner: RefCell<crate::messages::corner::Corner>,
     /// How far the choosing of messages has come in
     pub choosing: Cell<Option<anim::Run>>,
     /// How many messages the bar of the chosen ones has counted last
