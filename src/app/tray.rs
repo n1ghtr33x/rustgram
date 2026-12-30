@@ -1,21 +1,28 @@
 //! An ordinary Windows program: the icon near the clock, which stays when the
 //! window is closed, the start together with Windows, and a single copy.
 
-use crate::{app::accounts::Shell, app::hidden, app::outside, ui::Rustgram};
+use crate::{
+    app::accounts::{Ask, Shell},
+    app::counter::{self, Badge},
+    app::{hidden, lock, outside},
+    kit::lang::{t, tn},
+    ui::Rustgram,
+};
 use futures::{StreamExt, channel::mpsc};
 use gpui::{AnyElement, Context, Window, prelude::*};
 use std::{
     os::windows::ffi::OsStrExt,
     sync::{
-        OnceLock,
+        Mutex, OnceLock,
         atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use windows::{
     Win32::{
         Foundation::{ERROR_SUCCESS, HWND, LPARAM, LRESULT, POINT, WAIT_ABANDONED, WAIT_OBJECT_0, WPARAM},
         System::{
+            Com::{COINIT_APARTMENTTHREADED, CoInitializeEx},
             DataExchange::COPYDATASTRUCT,
             LibraryLoader::GetModuleHandleW,
             Registry::{
@@ -24,9 +31,9 @@ use windows::{
             },
             Threading::{CreateMutexW, WaitForSingleObject},
         },
-        UI::{Shell::*, WindowsAndMessaging::*},
+        UI::{Input::KeyboardAndMouse::GetDoubleClickTime, Shell::*, WindowsAndMessaging::*},
     },
-    core::{PCWSTR, w},
+    core::{HSTRING, PCWSTR, w},
 };
 
 /// Given to the copy that Windows starts by itself
@@ -50,17 +57,43 @@ const LINK: usize = 0x5247_4C31;
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Event {
     Open,
+    Hide,
     /// `outside` has a new link.
     Link,
+    /// Another account in front
+    Account(u32),
     Quiet,
     Quit,
+}
+
+/// What the thread of the icon knows about the program, which it cannot ask
+#[derive(Clone, Debug, PartialEq)]
+struct Known {
+    badge: Badge,
+    quiet: bool,
+    /// The main window, and whether it has a button on the taskbar
+    window: isize,
+    visible: bool,
+    /// The accounts to choose from, if there are several
+    accounts: Vec<(u32, String)>,
+}
+
+impl Known {
+    const NOTHING: Self = Self {
+        badge: Badge { count: 0, muted: false },
+        quiet: false,
+        window: 0,
+        visible: false,
+        accounts: Vec::new(),
+    };
 }
 
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 /// Whether there is an icon that can bring the window back
 static ADDED: AtomicBool = AtomicBool::new(false);
-static QUIET: AtomicBool = AtomicBool::new(false);
-static UNREAD: AtomicU32 = AtomicU32::new(0);
+static KNOWN: Mutex<Known> = Mutex::new(Known::NOTHING);
+/// Whether the user has the main window in front, and since when not
+static FRONT: Mutex<(bool, Option<Instant>)> = Mutex::new((false, None));
 static EVENTS: OnceLock<mpsc::UnboundedSender<Event>> = OnceLock::new();
 static RESTARTED: AtomicU32 = AtomicU32::new(0);
 /// The window was opened without showing it, and GPUI still has to place it.
@@ -140,33 +173,24 @@ pub fn finish_other() -> bool {
     !pass(FINISH, None)
 }
 
+/// Core::TrayIconToolTip
 fn tip(unread: u32) -> String {
-    if unread == 0 { "Rustgram".into() } else { format!("Rustgram: непрочитанных {unread}") }
+    if unread == 0 { "Rustgram".into() } else { format!("Rustgram ({unread})") }
 }
 
-fn icon_data(window: HWND) -> NOTIFYICONDATAW {
-    let unread = UNREAD.load(Ordering::Relaxed);
+fn icon_data(window: HWND, unread: u32, icon: Option<HICON>) -> NOTIFYICONDATAW {
     let mut data = NOTIFYICONDATAW {
         cbSize: size_of::<NOTIFYICONDATAW>() as u32,
         hWnd: window,
         uID: 1,
         uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
         uCallbackMessage: TOUCHED,
+        hIcon: icon.unwrap_or_default(),
         ..Default::default()
     };
     let text = tip(unread);
     for (to, from) in data.szTip.iter_mut().zip(text.encode_utf16().take(127)) {
         *to = from;
-    }
-    // SAFETY: both icons are inside the program, see build.rs.
-    unsafe {
-        let side = GetSystemMetrics(SM_CXSMICON);
-        let id = PCWSTR(if unread > 0 { 2 } else { 1 } as _);
-        if let Ok(module) = GetModuleHandleW(None)
-            && let Ok(icon) = LoadImageW(Some(module.into()), id, IMAGE_ICON, side, side, LR_SHARED)
-        {
-            data.hIcon = HICON(icon.0);
-        }
     }
     data
 }
@@ -177,19 +201,52 @@ fn tell(event: Event) {
     }
 }
 
+/// isActiveForTrayMenu: whether the window is in front, or was until the click
+/// on the icon.
+fn is_in_front() -> bool {
+    let (now, until) = *FRONT.lock().unwrap();
+    now || until.is_some_and(|until| until.elapsed() < Duration::from_millis(500))
+}
+
+/// Core::Tray::rebuildMenu and TrayAccountsMenu::Fill: what the rows of the
+/// menu say and do. A line is between those that are apart.
+fn rows(front: bool, locked: bool, known: &Known) -> Vec<Option<(Event, String)>> {
+    let first = match front {
+        true => (Event::Hide, t("lng_minimize_to_tray")),
+        false => (Event::Open, t("own_tray_open")),
+    };
+    let mut rows = vec![Some((first.0, first.1.to_string()))];
+    if !locked {
+        let words = match known.quiet {
+            true => "lng_enable_notifications_from_tray",
+            false => "lng_disable_notifications_from_tray",
+        };
+        rows.push(Some((Event::Quiet, t(words).into())));
+    }
+    rows.push(Some((Event::Quit, t("own_tray_quit").into())));
+    if !locked && known.accounts.len() > 1 {
+        rows.push(None);
+        rows.extend(known.accounts.iter().map(|(number, name)| {
+            // kMaxLength; one `&` would only underline a letter.
+            let short: String = name.chars().take(30).collect();
+            let dots = if short.len() < name.len() { "..." } else { "" };
+            Some((Event::Account(*number), format!("{}{dots}", short.trim_end()).replace('&', "&&")))
+        }));
+    }
+    rows
+}
+
 fn menu(window: HWND) {
+    let rows = rows(is_in_front(), lock::on(), &KNOWN.lock().unwrap());
     // SAFETY: the menu lives until the end of the function.
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
-        let quiet = if QUIET.load(Ordering::Relaxed) {
-            w!("Включить уведомления")
-        } else {
-            w!("Отключить уведомления")
-        };
-        let _ = AppendMenuW(menu, MF_STRING, 1, w!("Открыть Rustgram"));
-        let _ = AppendMenuW(menu, MF_STRING, 2, quiet);
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        let _ = AppendMenuW(menu, MF_STRING, 3, w!("Выйти"));
+        for (at, row) in rows.iter().enumerate() {
+            let _ = match row {
+                Some((_, words)) => AppendMenuW(menu, MF_STRING, at + 1, &HSTRING::from(words)),
+                None => AppendMenuW(menu, MF_SEPARATOR, 0, None),
+            };
+        }
         let _ = SetMenuDefaultItem(menu, 1, 0);
         let mut at = POINT::default();
         let _ = GetCursorPos(&mut at);
@@ -199,19 +256,30 @@ fn menu(window: HWND) {
         let chosen = TrackPopupMenu(menu, flags, at.x, at.y, None, window, None);
         let _ = PostMessageW(Some(window), WM_NULL, WPARAM(0), LPARAM(0));
         let _ = DestroyMenu(menu);
-        match chosen.0 {
-            1 => tell(Event::Open),
-            2 => tell(Event::Quiet),
-            3 => tell(Event::Quit),
-            _ => {}
+        let chosen = (chosen.0 as usize).checked_sub(1).and_then(|at| rows.get(at)?.as_ref());
+        if let Some((event, _)) = chosen {
+            tell(*event);
         }
+    }
+}
+
+/// A click on the icon shows the window, and the next one hides it. The second
+/// half of a double click does nothing.
+fn click() {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    // SAFETY: a plain question.
+    let double = Duration::from_millis(unsafe { GetDoubleClickTime() }.into());
+    let mut last = LAST.lock().unwrap();
+    if last.is_none_or(|last| last.elapsed() >= double) {
+        *last = Some(Instant::now());
+        tell(if is_in_front() { Event::Hide } else { Event::Open });
     }
 }
 
 extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match message {
         TOUCHED => match l.0 as u32 & 0xFFFF {
-            WM_LBUTTONUP => tell(Event::Open),
+            WM_LBUTTONUP => click(),
             WM_RBUTTONUP => menu(window),
             _ => {}
         },
@@ -225,7 +293,10 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
             tell(Event::Link);
             return LRESULT(1);
         }
-        REFRESH => drop(notify_icon(NIM_MODIFY, window)),
+        REFRESH => {
+            notify_icon(NIM_MODIFY, window);
+            count_on_button();
+        }
         _ if message == RESTARTED.load(Ordering::Relaxed) => add(window),
         // SAFETY: the same arguments.
         _ => return unsafe { DefWindowProcW(window, message, w, l) },
@@ -236,8 +307,32 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
 /// Adds, changes or removes the icon. Checks put nothing near the clock, and
 /// Windows would remember an icon even if it were a hidden one.
 fn notify_icon(what: NOTIFY_ICON_MESSAGE, window: HWND) -> bool {
-    // SAFETY: the data is complete.
-    hidden::on() || unsafe { Shell_NotifyIconW(what, &icon_data(window)) }.as_bool()
+    if hidden::on() {
+        return true;
+    }
+    let badge = KNOWN.lock().unwrap().badge;
+    let icon = if what == NIM_DELETE { None } else { counter::small_icon(badge) };
+    // SAFETY: the data is complete, and Windows has its own copy of the icon.
+    unsafe {
+        let done = Shell_NotifyIconW(what, &icon_data(window, badge.count, icon)).as_bool();
+        if let Some(icon) = icon {
+            let _ = DestroyIcon(icon);
+        }
+        done
+    }
+}
+
+/// The number over the button of the taskbar. A new button has none, so it is
+/// told again when the window comes back.
+fn count_on_button() {
+    let Known { badge, window, visible, .. } = *KNOWN.lock().unwrap();
+    if !visible || hidden::on() {
+        return;
+    }
+    let about = if badge.count > 0 { tn("lng_unread_bar", badge.count.into(), &[]) } else { String::new() };
+    if let Err(error) = counter::over_button(HWND(window as *mut _), badge, &about) {
+        eprintln!("taskbar: {error}");
+    }
 }
 
 fn add(window: HWND) {
@@ -249,6 +344,8 @@ fn run() -> windows::core::Result<()> {
     let class_name = names().1;
     // SAFETY: the class and both windows belong to this thread.
     unsafe {
+        // For the taskbar
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let module = GetModuleHandleW(None)?;
         let class = WNDCLASSW {
             lpfnWndProc: Some(on_message),
@@ -316,6 +413,35 @@ pub fn show(window: &Window, cx: &gpui::App) {
         }
     })
     .detach();
+}
+
+/// Leaves only the icon near the clock.
+fn hide(window: &Window, cx: &gpui::App) {
+    let Some(handle) = hidden::handle(window) else { return };
+    // GPUI must not be busy.
+    cx.spawn(async move |_| {
+        // SAFETY: a window that is gone is an error, nothing more.
+        unsafe {
+            let _ = ShowWindow(HWND(handle as *mut _), SW_HIDE);
+        }
+    })
+    .detach();
+}
+
+/// MainWindow::updateTitle: the open chat with how much is unread there, whose
+/// account it is if there are several, and how much is unread at all
+fn title(chat: Option<(String, i32)>, user: &str, unread: u32) -> String {
+    let all = if unread > 0 { format!(" ({unread})") } else { String::new() };
+    let Some((name, own)) = chat else {
+        return format!("{}{all}", if user.is_empty() { "Rustgram" } else { user });
+    };
+    let own = if own > 0 { format!("({own}) ") } else { String::new() };
+    let middle = match (user, all.as_str()) {
+        ("", "") => String::new(),
+        ("", _) => " –".into(),
+        (user, _) => format!(" @ {user}"),
+    };
+    format!("{own}{name}{middle}{all}")
 }
 
 fn command() -> Option<String> {
@@ -402,6 +528,11 @@ impl Shell {
             while let Some(event) = events.next().await {
                 let done = this.update_in(cx, |shell, window, cx| match event {
                     Event::Open => show(window, cx),
+                    Event::Hide => hide(window, cx),
+                    Event::Account(number) => {
+                        show(window, cx);
+                        shell.view().update(cx, |_, cx| cx.emit(Ask::Show(number)));
+                    }
                     Event::Link => {
                         show(window, cx);
                         shell.follow_outside(window, cx);
@@ -415,19 +546,32 @@ impl Shell {
             }
         })
         .detach();
+        cx.observe_window_activation(window, |_, window, _| {
+            let mut front = FRONT.lock().unwrap();
+            let active = window.is_window_active();
+            // A window that is hidden is told about it too.
+            *front = (active, if active { None } else { Some(Instant::now()) });
+        })
+        .detach();
         // Nothing is drawn while the window is hidden, so this cannot be done there.
         cx.spawn_in(window, async move |this, cx| {
+            let mut titled = String::new();
             loop {
-                let count = this.update_in(cx, |this, window, cx| {
+                let known = this.update_in(cx, |this, window, cx| {
                     // The user may have signed in or typed the passcode.
                     this.follow_outside(window, cx);
-                    let unread = this.views().map(|view| view.read(cx).unread_chats()).sum();
-                    (unread, this.view().read(cx).layout.quiet)
+                    let known = this.tray_known(window, cx);
+                    let title = this.tray_title(&known, cx);
+                    if titled != title {
+                        window.set_window_title(&title);
+                        titled = title;
+                    }
+                    known
                 });
-                let Ok((unread, quiet)) = count else { break };
-                QUIET.store(quiet, Ordering::Relaxed);
+                let Ok(known) = known else { break };
                 let window = WINDOW.load(Ordering::Relaxed);
-                if window != 0 && UNREAD.swap(unread, Ordering::Relaxed) != unread {
+                if window != 0 && *KNOWN.lock().unwrap() != known {
+                    *KNOWN.lock().unwrap() = known;
                     // SAFETY: the window lives as long as the program.
                     unsafe {
                         let window = Some(HWND(window as *mut _));
@@ -445,12 +589,48 @@ impl Shell {
         .detach();
     }
 
+    fn tray_known(&self, window: &Window, cx: &gpui::App) -> Known {
+        let views: Vec<&Rustgram> = self.views().map(|view| view.read(cx)).collect();
+        let signed = views.iter().filter(|view| view.login.is_none() && view.me != 0);
+        let count = views.iter().map(|view| view.unread_chats()).sum();
+        Known {
+            badge: Badge { count, muted: views.iter().all(|view| view.unread_counted(false) == 0) },
+            quiet: self.view().read(cx).layout.quiet,
+            window: hidden::handle(window).unwrap_or(0),
+            visible: is_visible(window),
+            accounts: signed.map(|view| (view.number, view.brief_name())).collect(),
+        }
+    }
+
+    fn tray_title(&self, known: &Known, cx: &gpui::App) -> String {
+        let view = self.view();
+        let (this, layout) = (view.read(cx), &view.read(cx).layout);
+        let open = !lock::on() && this.login.is_none();
+        let chat = if open && !layout.no_title_chat { this.tray_chat() } else { None };
+        let user = if open && !layout.no_title_account && known.accounts.len() > 1 { this.brief_name() } else { String::new() };
+        title(chat, &user, if layout.no_title_count { 0 } else { known.badge.count })
+    }
 }
 
 impl Rustgram {
+    /// The open chat or topic for the title of the window
+    fn tray_chat(&self) -> Option<(String, i32)> {
+        let chat = self.chat(self.selected?)?;
+        let topic = self.thread.as_ref().and_then(|thread| self.forums.topic(thread.chat, thread.topic?));
+        Some(match topic {
+            Some(topic) => (topic.name.clone(), 0),
+            None if chat.id == self.me => (t("lng_saved_messages").into(), chat.unread),
+            None => (chat.title.clone(), chat.unread),
+        })
+    }
+
     /// The number of what is unread, as the user wants it counted
     pub fn unread_chats(&self) -> u32 {
-        let (muted, messages) = (self.layout.count_muted, self.layout.count_messages);
+        self.unread_counted(self.layout.count_muted)
+    }
+
+    fn unread_counted(&self, muted: bool) -> u32 {
+        let messages = self.layout.count_messages;
         let main = |chat: &&crate::telegram::model::Chat| chat.lists.contains_key(&crate::telegram::model::ALL);
         let chats = self.chats.iter().filter(main).filter(|chat| chat.is_unread() && (muted || !chat.muted));
         // A chat that was only marked as unread counts for one.
@@ -475,16 +655,7 @@ impl Rustgram {
         if self.layout.no_tray || !ADDED.load(Ordering::Relaxed) {
             return true;
         }
-        if let Some(handle) = hidden::handle(window) {
-            // GPUI must not be busy.
-            cx.spawn(async move |_, _| {
-                // SAFETY: a window that is gone is an error, nothing more.
-                unsafe {
-                    let _ = ShowWindow(HWND(handle as *mut _), SW_HIDE);
-                }
-            })
-            .detach();
-        }
+        hide(window, cx);
         false
     }
 
@@ -539,6 +710,29 @@ impl Rustgram {
             )
             .into_any_element(),
             gap().into_any_element(),
+            head(t("lng_settings_window_system")).into_any_element(),
+            toggle("title-chat", t("lng_settings_title_chat_name"), !layout.no_title_chat)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.change_layout(|layout| layout.no_title_chat = !layout.no_title_chat, cx)
+                }))
+                .into_any_element(),
+        ]);
+        if self.peers.borrow().len() > 1 {
+            let row = toggle("title-account", t("lng_settings_title_account_name"), !layout.no_title_account);
+            page.push(
+                row.on_click(cx.listener(|this, _, _, cx| {
+                    this.change_layout(|layout| layout.no_title_account = !layout.no_title_account, cx)
+                }))
+                .into_any_element(),
+            );
+        }
+        page.extend([
+            toggle("title-unread", t("lng_settings_title_total_count"), !layout.no_title_count)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.change_layout(|layout| layout.no_title_count = !layout.no_title_count, cx)
+                }))
+                .into_any_element(),
+            gap().into_any_element(),
         ]);
         page.extend(self.links_rows(cx));
         page
@@ -592,9 +786,37 @@ mod tests {
     }
 
     #[test]
+    fn the_menu_knows_what_is_there() {
+        let name = "Анна & Борис, у которых очень длинное имя";
+        let accounts = vec![(1, "Первый".to_string()), (4, name.to_string())];
+        let known = Known { accounts, quiet: true, ..Known::NOTHING };
+        let does = |front, locked, known: &Known| {
+            rows(front, locked, known).into_iter().map(|row| row.map(|(event, _)| event)).collect::<Vec<_>>()
+        };
+        let (quiet, quit) = (Some(Event::Quiet), Some(Event::Quit));
+        let accounts = [None, Some(Event::Account(1)), Some(Event::Account(4))];
+        assert_eq!(does(false, false, &known), [&[Some(Event::Open), quiet, quit][..], &accounts].concat());
+        assert_eq!(does(true, true, &known), [Some(Event::Hide), quit]);
+        assert_eq!(does(false, false, &Known::NOTHING), [Some(Event::Open), quiet, quit]);
+        let last = rows(false, false, &known).pop().unwrap().unwrap().1;
+        assert_eq!(last, "Анна && Борис, у которых очень...");
+    }
+
+    #[test]
+    fn the_title_names_the_chat() {
+        let chat = |unread| Some(("Паша".to_string(), unread));
+        assert_eq!(title(None, "", 0), "Rustgram");
+        assert_eq!(title(None, "", 7), "Rustgram (7)");
+        assert_eq!(title(None, "Анна", 7), "Анна (7)");
+        assert_eq!(title(chat(0), "", 0), "Паша");
+        assert_eq!(title(chat(2), "", 7), "(2) Паша – (7)");
+        assert_eq!(title(chat(2), "Анна", 7), "(2) Паша @ Анна (7)");
+    }
+
+    #[test]
     fn the_tip_counts_chats() {
         assert_eq!(tip(0), "Rustgram");
-        assert!(tip(7).ends_with(" 7"));
+        assert_eq!(tip(7), "Rustgram (7)");
         assert!(tip(u32::MAX).encode_utf16().count() < 128);
     }
 }

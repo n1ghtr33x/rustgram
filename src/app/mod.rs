@@ -1,6 +1,7 @@
 //! The program itself: accounts, signing in, the tray, the lock, notifications.
 
 pub mod accounts;
+mod counter;
 pub mod entry;
 pub mod hidden;
 pub mod keys;
