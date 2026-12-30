@@ -6,6 +6,7 @@ use super::*;
 use crate::{
     kit::{
         boxes::{Dialog, label},
+        icons::icon,
         lang::{self, Pack, t, tf},
         lang_pack::{self, OWN},
         theme::c,
@@ -13,7 +14,7 @@ use crate::{
     messages::interact::web_address,
     settings::account::explain,
 };
-use gpui::{AnyElement, Div, HighlightStyle, InteractiveText, PathPromptOptions, StyledText, div, px};
+use gpui::{AnyElement, ClipboardItem, Div, HighlightStyle, InteractiveText, PathPromptOptions, Stateful, StyledText, div, px};
 use std::sync::atomic::{AtomicU64, Ordering};
 use tdlib_rs::{enums, functions, types};
 
@@ -147,8 +148,28 @@ impl Rustgram {
         .detach();
     }
 
+    /// Rows::share
+    fn interface_share(&self, code: &str, scale: f32, cx: &mut Context<Self>) -> Stateful<Div> {
+        let link = format!("https://t.me/setlanguage/{code}");
+        let button = div()
+            .id("share")
+            .flex_none()
+            .size(px(36.))
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .hover(|s| s.bg(c("windowBgRipple")))
+            .child(icon("menu_share", c("menuIconFg"), scale));
+        crate::ui::key_stop(button, "windowBgRipple").on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            crate::app::hidden::copy(cx, ClipboardItem::new_string(link.clone()));
+            this.notify_user(t("lng_username_copied").into(), cx);
+        }))
+    }
+
     /// LanguageBox
-    pub fn interface_page(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub fn interface_page(&self, scale: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let query = self.narrowed(cx);
         let packs = self.settings.as_ref().map(|settings| settings.packs.clone()).unwrap_or_default();
         let now = lang::code();
@@ -166,7 +187,8 @@ impl Rustgram {
                     .py(px(6.))
                     .justify_start()
                     .child(radio("radio", tongue.code == now))
-                    .child(words)
+                    .child(words.flex_1())
+                    .child(self.interface_share(&tongue.code, scale, cx))
                     .on_click(cx.listener(move |this, _, _, cx| this.interface_choose(tongue.clone(), cx)))
                     .into_any_element()
             })
