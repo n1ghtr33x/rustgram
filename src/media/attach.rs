@@ -297,7 +297,7 @@ impl Rustgram {
     /// ponytail: the dialog of GPUI has no filter for photos and videos.
     pub fn pick_files(&mut self, files: Option<bool>, window: &mut Window, cx: &mut Context<Self>) {
         // chooseAttach
-        if self.editing.as_ref().is_some_and(|message| !message.may_swap()) {
+        if self.story.is_none() && self.editing.as_ref().is_some_and(|message| !message.may_swap()) {
             return self.notify_user(t("lng_edit_caption_attach").into(), cx);
         }
         let picked = cx.prompt_for_paths(PathPromptOptions {
@@ -362,10 +362,12 @@ impl Rustgram {
 
     fn attach_to(&mut self, mut sources: Vec<Source>, edit: bool, window: &mut Window, cx: &mut Context<Self>) {
         // Nothing gets under the editor.
-        if sources.is_empty() || !self.can_write() || self.editor_focus(cx).is_some() {
+        let may = if self.story.is_some() { self.story_answers() } else { self.can_write() };
+        if sources.is_empty() || !may || self.editor_focus(cx).is_some() {
             return;
         }
-        let swap = self.editing.as_ref().is_some_and(crate::telegram::model::Message::may_swap);
+        let edited = self.editing.as_ref().filter(|_| self.story.is_none());
+        let swap = edited.is_some_and(crate::telegram::model::Message::may_swap);
         if swap {
             // The new file takes the place of the old one, and the words stay.
             // So does the spoiler, until it is changed in the box.

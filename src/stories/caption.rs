@@ -43,6 +43,28 @@ fn cut(text: &str, fits: impl Fn(&str) -> bool) -> usize {
     text[..ends[count.saturating_sub(1)]].trim_end().len()
 }
 
+/// Whether an address of Telegram leads to a chat or one of its messages, and
+/// not to a box, a mini app or another story
+fn leads_to_chat(url: &str) -> bool {
+    let rest = url.trim().split("://").last().unwrap_or_default();
+    let Some((host, path)) = rest.split_once('/') else { return false };
+    if !["t.me", "telegram.me", "telegram.dog"].contains(&host) || path.contains("startapp") {
+        return false;
+    }
+    let mut parts = path.split(['?', '#']).next().unwrap_or_default().split('/').filter(|part| !part.is_empty());
+    let Some(name) = parts.next() else { return false };
+    let number = |part: Option<&str>| part.is_none_or(|part| part.chars().all(|c| c.is_ascii_digit()));
+    const OTHERS: [&str; 24] = [
+        "joinchat", "addstickers", "addemoji", "addlist", "addtheme", "share", "msg", "proxy", "socks", "setlanguage",
+        "bg", "nft", "giftcode", "boost", "invoice", "contact", "login", "confirmphone", "iv", "m", "s", "k", "a", "call",
+    ];
+    match name {
+        "c" => parts.next().is_some(),
+        name if name.starts_with(['+', '$']) || OTHERS.contains(&name) => false,
+        _ => number(parts.next()),
+    }
+}
+
 /// The words of the made-up stories. One is longer than the window.
 pub fn demo(id: i32) -> Written {
     let entity = |text: &str, part: &str, kind| {
@@ -97,7 +119,7 @@ impl Rustgram {
     /// `side` is the photo's: updateStoryOutline and paintStoryOutline. It is
     /// white on a cover with a colour.
     pub fn story_circle(&self, chat: i64, side: f32, tinted: bool) -> Option<Canvas<()>> {
-        let stories = self.stories.iter().find(|stories| stories.chat == chat)?;
+        let stories = self.stories_of(chat)?;
         Some(ring(Ring {
             count: stories.ids.len(),
             new: stories.news(),
@@ -128,6 +150,7 @@ impl Rustgram {
             // What the link leads to may be under the story already, and then
             // nothing changes there.
             Link::User(_) | Link::Tag(_) => self.close_story(window, cx),
+            Link::Url(url) | Link::Hidden(url) if leads_to_chat(url) => self.close_story(window, cx),
             Link::Mention(name) => {
                 let Some(client) = self.client() else { return false };
                 let name = name.trim_start_matches('@').to_string();
@@ -316,6 +339,16 @@ impl Rustgram {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn some_links_lead_to_a_chat() {
+        for url in ["https://t.me/durov", "t.me/durov/12", "https://t.me/c/123/4", "http://telegram.me/chat/1/5?single"] {
+            assert!(leads_to_chat(url), "{url}");
+        }
+        for url in ["https://t.me/durov/s/3", "t.me/+abc", "https://t.me/addstickers/Cats", "https://example.com/durov", "t.me/bot/app"] {
+            assert!(!leads_to_chat(url), "{url}");
+        }
+    }
 
     #[test]
     fn a_long_caption_is_cut_at_a_letter() {

@@ -1,13 +1,13 @@
 //! The parts of a message that answer to clicks: buttons of bots, polls and
 //! the way to the comments. Also what their clicks and links do.
 
-use crate::kit::lang::{say, t, word};
+use crate::kit::lang::{t, word};
 use crate::{
     kit::boxes::Dialog,
     kit::emoji,
     kit::icons::icon,
     kit::lang::tf,
-    telegram::model::{self, Button, ButtonLook, Message, Poll, Press, Reaction, ReactionKind},
+    telegram::model::{Button, ButtonLook, Message, Poll, Press, Reaction, ReactionKind},
     messages::reactions::{self, Face},
     messages::rich::Link,
     kit::theme::c,
@@ -805,16 +805,6 @@ pub fn poll_view(
         } else {
             div().mt(px(4.)).text_color(dim).child(total).into_any_element()
         })
-}
-
-/// The day of the last visit is no use for a post; its place is taken by this.
-pub fn story_time(date: i64) -> String {
-    let age = (model::now() - date).max(0) / 60;
-    match age {
-        0 => t("lng_mediaview_just_now").into(),
-        1..60 => say("own_ago", &[("age", &age), ("value", &(word(age as i32, "own_word_minutes_past")))]),
-        _ => model::date_time(date),
-    }
 }
 
 #[cfg(test)]

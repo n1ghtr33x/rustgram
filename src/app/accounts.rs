@@ -606,6 +606,11 @@ impl Rustgram {
     /// Another account comes in front.
     pub fn step_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_viewer(window, cx);
+        // The boxes over a story go with it.
+        if self.story.is_some() {
+            self.editor_forget();
+            self.drop_boxes();
+        }
         self.close_story(window, cx);
         self.stop_playing(cx);
         self.play_nothing_later();

@@ -626,6 +626,9 @@ impl Rustgram {
     }
 
     pub fn send_gif_with(&mut self, gif: &Media, caption: Written, cx: &mut Context<Self>) {
+        if self.story.is_some() {
+            return self.story_gif(gif, caption, cx);
+        }
         let Some(id) = self.selected.filter(|_| self.can_write()) else { return };
         let Some(file) = gif.motion else { return };
         let reply_to = self.reply_to.take();

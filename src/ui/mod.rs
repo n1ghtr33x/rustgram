@@ -242,6 +242,7 @@ pub struct Rustgram {
     /// The usernames of the user
     pub names: crate::people::names::Names,
     pub albums: crate::stories::albums::Albums,
+    pub tales: crate::stories::hidden::Tales,
     /// The reaction of a double click, once Telegram has told it
     pub quick: Option<model::ReactionKind>,
     pub reactions: crate::settings::window::Reactions,
@@ -505,9 +506,10 @@ impl Rustgram {
         });
         cx.subscribe(&find_input, |this, _, _, cx| this.find(cx)).detach();
         let story_reply = cx.new(|cx| {
-            TextInput::new(t("own_reply"), cx).multiline()
+            TextInput::new(t("lng_story_reply_ph"), cx).multiline().rich()
         });
         cx.subscribe_in(&story_reply, window, |this, _, event, window, cx| match event {
+            InputEvent::PastedFiles => this.paste_photos(window, cx),
             InputEvent::Submitted => this.answer_story(window, cx),
             _ => cx.notify(),
         })
@@ -588,6 +590,7 @@ impl Rustgram {
             hushed: Default::default(),
             names: Default::default(),
             albums: Default::default(),
+            tales: Default::default(),
             quick: None,
             reactions: Default::default(),
             suggesting: false,

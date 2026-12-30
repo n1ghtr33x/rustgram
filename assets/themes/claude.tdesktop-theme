@@ -307,3 +307,6 @@ msgFileThumbLinkInFg: #e08a6d;
 msgFileThumbLinkInFgSelected: #e08a6d;
 msgFileThumbLinkOutFg: #e08a6d;
 msgFileThumbLinkOutFgSelected: #e08a6d;
+// The answers and the viewers of a story
+groupCallActiveFg: #d97757;
+groupCallMembersBgRipple: windowBgRipple;

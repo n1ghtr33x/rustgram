@@ -7,7 +7,6 @@ use crate::{
     kit::emoji,
     kit::input::TextInput,
     telegram::model::{Card, CardKind, Message},
-    telegram::requests::reaction_text,
     kit::theme::c,
     ui::{Menu, Rustgram, avatar, menu_item},
 };
@@ -18,7 +17,7 @@ use tdlib_rs::{
     enums::{
         Chats, InputFile, MessageLink, MessageSender, MessageSenders, ReportChatResult,
         ReportStoryResult,
-        Stickers, StoryInteractionType, StoryInteractions,
+        Stickers,
     },
     functions, types,
 };
@@ -287,48 +286,6 @@ impl Rustgram {
                     Err(error) => eprintln!("TDLib: {} {}", error.code, error.message),
                 }
             }
-            let _ = this.update(cx, |this, cx| this.fill_crowd(message, groups, cx));
-        })
-        .detach();
-    }
-
-    /// Who has seen the user's own story
-    pub fn ask_viewers(&mut self, story: i32, window: &mut Window, cx: &mut Context<Self>) {
-        let message = story as i64;
-        let none = t("own_nobody_yet_a_day");
-        let mut crowd = Crowd { title: t("own_who_viewed"), none, message, groups: None, reacted: false };
-        let client = self.td.as_ref().map(|td| td.client);
-        if client.is_none() {
-            let people = vec![(3, "❤".to_string()), (13, String::new())];
-            crowd.groups = Some(vec![Group { name: String::new(), people, more: 0 }]);
-        }
-        self.ask(Dialog::Crowd(crowd), window, cx);
-        let Some(client) = client else { return };
-        cx.spawn(async move |this, cx| {
-            let asked = functions::get_story_interactions(
-                story, String::new(), false, false, true, String::new(), PAGE, client,
-            );
-            let groups = match asked.await {
-                Ok(StoryInteractions::StoryInteractions(found)) => {
-                    let word = |kind: &StoryInteractionType| match kind {
-                        StoryInteractionType::View(view) => {
-                            view.chosen_reaction_type.as_ref().map(reaction_text).unwrap_or_default()
-                        }
-                        _ => "↪".into(),
-                    };
-                    let people: Vec<_> = found
-                        .interactions
-                        .iter()
-                        .map(|one| (who(&one.actor_id), word(&one.r#type)))
-                        .collect();
-                    let more = (found.total_count - people.len() as i32).max(0);
-                    vec![Group { name: String::new(), people, more }]
-                }
-                Err(error) => {
-                    eprintln!("TDLib: {} {}", error.code, error.message);
-                    Vec::new()
-                }
-            };
             let _ = this.update(cx, |this, cx| this.fill_crowd(message, groups, cx));
         })
         .detach();

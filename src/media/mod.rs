@@ -26,7 +26,7 @@ mod round_float;
 mod system_media;
 pub mod video;
 pub mod viewer;
-mod viewer_film;
+pub mod viewer_film;
 mod viewer_list;
 mod viewer_menu;
 mod viewer_place;

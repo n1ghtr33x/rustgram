@@ -261,6 +261,8 @@ impl Rustgram {
         let how = self.how_for(to);
         let Request { ids, options, copy, bare } = request(&parcel, bare, how);
         let Parcel { from, messages, .. } = parcel;
+        // A story that is passed on is no message yet.
+        let story = messages.first().filter(|message| message.id == 0).and_then(|message| message.story);
         let name = self.chat_name(to);
         let Some(client) = self.client() else {
             self.forward_in_demo(messages, to, topic.is_some(), copy, bare);
@@ -286,6 +288,13 @@ impl Rustgram {
                     let options = how.options();
                     functions::send_message(to, topic.clone(), reply_to, options, content, client).await?;
                     written = None;
+                }
+                if let Some((story_poster_chat_id, story_id)) = story {
+                    let story = types::InputMessageStory { story_poster_chat_id, story_id };
+                    let content = InputMessageContent::InputMessageStory(story);
+                    let sent = functions::send_message(to, topic, None, options, content, client).await?;
+                    let tdlib_rs::enums::Message::Message(sent) = sent;
+                    return Ok(Messages::Messages(types::Messages { total_count: 1, messages: vec![Some(sent)] }));
                 }
                 functions::forward_messages(to, topic, from, ids, options, copy, bare, client).await
             }
