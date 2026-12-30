@@ -88,8 +88,8 @@
 | Личные чаты, группы, каналы: включить и выключить | settings/sections/settings_notifications.cpp:1197; settings/sections/settings_notifications_type.cpp:685 | settings/window/notifications.rs:123 | есть | – | – | повседневное |
 | Звук для каждого типа чатов | settings/sections/settings_notifications_type.cpp:693 | settings/window/notifications.rs:141; settings/tunes.rs:92 | есть | – | – | повседневное |
 | Свои звуки: выбор, загрузка, прослушивание | boxes/ringtones_box.cpp:117 | settings/tunes.rs:92; settings/tunes.rs:175; settings/tunes.rs:152 | частично | Нет удаления загруженного звука (эталон :199, в TDLib removeSavedNotificationSound) | S | редкое |
-| Исключения: список чатов со своими настройками | settings/sections/settings_notifications_type.cpp:731 | media/downloads.rs:366 | частично | Один общий список без деления по типам; нельзя добавить исключение из настроек (эталон :731), не показано, что именно изменено (эталон :351–360) | M | повседневное |
-| Удалить все исключения | settings/sections/settings_notifications_type.cpp:739 | media/downloads.rs:348; media/downloads.rs:417 | есть | – | – | редкое |
+| Исключения: список чатов со своими настройками | settings/sections/settings_notifications_type.cpp:731 | media/downloads.rs:423 | частично | Один общий список без деления по типам; нельзя добавить исключение из настроек (эталон :731), не показано, что именно изменено (эталон :351–360) | M | повседневное |
+| Удалить все исключения | settings/sections/settings_notifications_type.cpp:739 | media/downloads.rs:405; media/downloads.rs:474 | есть | – | – | редкое |
 | Реакции: от кого уведомлять | settings/sections/settings_notifications_reactions.cpp:181 | settings/window/notifications.rs:158; chats/greet.rs:217 | есть | – | – | редкое |
 | Реакции: показывать отправителя и текст | settings/sections/settings_notifications_reactions.cpp:218 | — | нет | Выключатель show_preview в ReactionNotificationSettings | S | редкое |
 | Голоса в опросах: от кого уведомлять | settings/sections/settings_notifications_reactions.cpp:166 | — | невозможно | нет в TDLib 1.8.61: в TDLib нет такого поля: в reactionNotificationSettings только реакции на сообщения и истории (api.tl:3054); эталон: poll_votes_notify_from (api/api_reactions_notify_settings.cpp:133) | – | редкое |
@@ -251,12 +251,12 @@
 | Пробовать IPv6 | boxes/connection_box.cpp:1366 | — | нет | Выключатель (опция prefer_ipv6) | S | редкое |
 | Использовать системные настройки прокси | boxes/connection_box.cpp:1384 | — | нет | Чтение прокси Windows | M | редкое |
 | Автопереключение между прокси | boxes/connection_box.cpp:1398 | — | нет | Выключатель и срок ожидания | M | редкое |
-| Путь сохранения: по умолчанию, временная или своя папка | settings/sections/settings_advanced.cpp:155; boxes/download_path_box.cpp:33 | media/save.rs:127, :204; media/boxes.rs:341; settings/window/storage.rs:116 | есть | – | – | повседневное |
-| Спрашивать путь для каждого файла | settings/sections/settings_advanced.cpp:192 | media/save.rs:210; media/downloads.rs:94; settings/window/storage.rs:122 | есть | – | – | повседневное |
-| Память: размер загруженного и «очистить всё» | settings/sections/settings_local_storage.cpp:1478; settings/sections/settings_local_storage.cpp:1673 | media/cache.rs:439, :509; settings/window/storage.rs:130 | есть | – | – | повседневное |
-| Лимиты кэша: общий размер, медиа, срок хранения | settings/sections/settings_local_storage.cpp:2057; settings/sections/settings_local_storage.cpp:2085 | media/cache.rs:145, :477, :595 | есть | – | – | редкое |
-| Загрузки: список скачанных файлов | settings/sections/settings_advanced.cpp:179 | media/downloads.rs:171; settings/window/storage.rs:136 | есть | – | – | повседневное |
-| Автозагрузка медиа | settings/sections/settings_advanced.cpp:222; boxes/auto_download_box.cpp:229 | media/options.rs:49; media/boxes.rs:290; settings/window/storage.rs:147 | есть | – | – | повседневное |
+| Путь сохранения: по умолчанию, временная или своя папка | settings/sections/settings_advanced.cpp:155; boxes/download_path_box.cpp:33 | media/save.rs:158, :252; media/boxes.rs:341; settings/window/storage.rs:116 | есть | – | – | повседневное |
+| Спрашивать путь для каждого файла | settings/sections/settings_advanced.cpp:192 | media/save.rs:258; media/downloads.rs:126; settings/window/storage.rs:122 | есть | – | – | повседневное |
+| Память: размер загруженного и «очистить всё» | settings/sections/settings_local_storage.cpp:1478; settings/sections/settings_local_storage.cpp:1673 | media/cache.rs:446, :521; settings/window/storage.rs:130 | есть | – | – | повседневное |
+| Лимиты кэша: общий размер, медиа, срок хранения | settings/sections/settings_local_storage.cpp:2057; settings/sections/settings_local_storage.cpp:2085 | media/cache.rs:147, :489, :607 | есть | пока пользователь не сдвинул предел, его нет и ничего само не удаляется; в эталоне пределы действуют сразу | – | редкое |
+| Загрузки: список скачанных файлов | settings/sections/settings_advanced.cpp:179 | media/downloads.rs:232; settings/window/storage.rs:136 | есть | – | – | повседневное |
+| Автозагрузка медиа | settings/sections/settings_advanced.cpp:222; boxes/auto_download_box.cpp:229 | media/options.rs:49; media/boxes.rs:290; settings/window/storage.rs:147 | частично | нет «Исключений»: в эталоне отдельному чату можно всегда или никогда не загружать (lng_media_auto_exceptions, boxes/auto_download_box.cpp:270) | M | повседневное |
 | Статистика трафика | settings/sections/settings_local_storage.cpp:1076 | — | не применимо | В эталоне такой функции нет (в lang.strings нет ключей), есть только диаграмма места на диске | – | редкое |
 
 ## 12. Система, окно, производительность, обновления
@@ -275,7 +275,7 @@
 | Восстанавливать открытые окна | settings/sections/settings_advanced.cpp:784 | — | нет | Отдельных окон чатов нет, восстанавливается только место главного окна (app/layout.rs:244) | S | редкое |
 | Пункт «Отправить» в проводнике Windows | settings/sections/settings_advanced.cpp:807 | — | нет | Ярлык в папке SendTo и приём файлов из командной строки | S | редкое |
 | Пункты только для macOS и Linux | settings/sections/settings_advanced.cpp:604; settings/sections/settings_advanced.cpp:643 | — | не применимо | Предупреждение перед выходом, круглый значок, системные замены текста собраны под Q_OS_MACOS | – | редкое |
-| Энергосбережение: что анимировать | settings/settings_power_saving.cpp:146; settings/sections/settings_main.cpp:448 | media/power.rs:103, :115, :238; settings/window/storage.rs:134 | есть | пунктов «звонки» и «фото профиля» нет: там ничего не движется | – | вид |
+| Энергосбережение: что анимировать | settings/settings_power_saving.cpp:146; settings/sections/settings_main.cpp:448 | media/power.rs:107, :128, :251; settings/window/storage.rs:134 | есть | пунктов «звонки» и «фото профиля» нет: там ничего не движется | – | вид |
 | Экономить при низком заряде батареи | settings/settings_power_saving.cpp:77 | — | нет | Слежение за режимом экономии Windows | S | редкое |
 | Аппаратное декодирование видео | settings/sections/settings_advanced.cpp:952 | — | нет | Выключателя нет; видео декодирует Media Foundation (media/video.rs) | S | редкое |
 | Графический бэкенд ANGLE и OpenGL для медиа | settings/sections/settings_advanced.cpp:853; settings/sections/settings_advanced.cpp:904 | — | не применимо | Настройки Qt; GPUI рисует через свой бэкенд DirectX | – | редкое |
