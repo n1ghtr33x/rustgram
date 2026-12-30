@@ -1,6 +1,7 @@
 //! One message: the bubble with its quote, text and time.
 
 use crate::kit::lang::t;
+use crate::stars::post;
 use super::*;
 use crate::{
     chats::{rows::veiled_text, tabs},
@@ -528,6 +529,8 @@ pub fn bubble(
     window: &Window,
 ) -> (Div, f32, bool) {
     let RowContext { kind, scale, view, .. } = context;
+    let sold = message.paid.as_ref().map(|paid| paid.album(message)).unwrap_or_default();
+    let album = if sold.is_empty() { album } else { &sold };
     let scale = *scale;
     let out = sent.is_some();
     let right = out && !context.wide;
@@ -584,9 +587,10 @@ pub fn bubble(
     });
     let picture = |id, media: &Media, context: &RowContext, size: (f32, f32), radii| {
         let shown = match album {
-            [] => picture(id, media, context, size, radii),
+            [] => picture(id, media, context, size, radii).children(post::cover(message, message.id, context)),
             album => crate::media::album::mosaic(message, album, size.0, radii, context),
         };
+        let shown = shown.children(post::price_tag(message));
         shown.when(chosen && album.is_empty(), |el| el.child(veil(radii)))
     };
     if let Some((media, w, h)) = photo

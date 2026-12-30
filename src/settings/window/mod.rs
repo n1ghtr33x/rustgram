@@ -95,6 +95,8 @@ pub enum Page {
     Palette,
     /// The key combinations
     Shortcuts,
+    /// The stars of the user, or the Toncoins
+    Stars { ton: bool },
     /// The search over all the others
     Search,
 }
@@ -133,13 +135,15 @@ impl Page {
             Self::TranslateTo => t("own_translate_to"),
             Self::TranslateSkip => t("lng_translate_settings_choose"),
             Self::Shortcuts => t("lng_settings_shortcuts"),
+            Self::Stars { ton: false } => t("lng_settings_credits"),
+            Self::Stars { ton: true } => t("lng_settings_currency"),
             Self::Search => t("lng_dlg_filter"),
         }
     }
 
     /// The page that a row with this name leads to
     fn titled(label: &str) -> Option<Self> {
-        const NAMED: [Page; 27] = [
+        const NAMED: [Page; 29] = [
             Page::Account,
             Page::Notifications,
             Page::Apart,
@@ -167,6 +171,8 @@ impl Page {
             Page::TranslateTo,
             Page::TranslateSkip,
             Page::Shortcuts,
+            Page::Stars { ton: false },
+            Page::Stars { ton: true },
         ];
         let rules = PRIVATE[..ROWS].iter().copied().chain([Private::Peer]).map(Self::Rule);
         NAMED.into_iter().chain(rules).find(|page| page.title() == label)
@@ -427,6 +433,7 @@ impl Rustgram {
             Page::Quick => self.load_quick(cx),
             Page::Language => self.load_spelling(cx),
             Page::Palette => self.load_narrow(window, cx),
+            Page::Stars { ton } => self.star_open_page(ton, cx),
             Page::Interface => {
                 self.load_interface(cx);
                 self.load_narrow(window, cx);

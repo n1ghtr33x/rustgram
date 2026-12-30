@@ -80,6 +80,7 @@ impl Rustgram {
             Update::User(u) => {
                 let user = u.user;
                 self.attaching.note_price(user.id, user.paid_message_star_count);
+                self.stars.note_user(&user);
                 crate::kit::theme::paint(user.id, user.accent_color_id);
                 crate::people::tints::wear(user.id, user.profile_accent_color_id);
                 if user.id == self.me {
@@ -165,6 +166,7 @@ impl Rustgram {
             Update::Supergroup(u) => {
                 let group = u.supergroup;
                 let id = requests::supergroup(group.id);
+                self.stars.note_group(id, &group);
                 self.badges.entry(id).or_default().update(group.verification_status.as_ref(), false);
                 self.letters.note_group(
                     id,
@@ -208,7 +210,10 @@ impl Rustgram {
             Update::AnimatedEmojiMessageClicked(u) => {
                 self.show_tap(u.chat_id, u.message_id, Some(u.sticker.sticker), cx)
             }
-            Update::DirectMessagesChatTopic(u) => self.on_talk(u.topic),
+            Update::DirectMessagesChatTopic(u) => {
+                self.stars.note_talk(&u.topic);
+                self.on_talk(u.topic)
+            }
             Update::ContactCloseBirthdays(u) => {
                 // Yesterday and tomorrow come too.
                 let (_, month, day) = crate::telegram::model::civil(crate::telegram::model::day(crate::telegram::model::now()));
@@ -451,6 +456,7 @@ impl Rustgram {
             Update::SupergroupFullInfo(u) => {
                 let linked = u.supergroup_full_info.linked_chat_id;
                 self.linked.insert(CHANNELS - u.supergroup_id, linked);
+                self.stars.note_full(CHANNELS - u.supergroup_id, &u.supergroup_full_info);
                 let letters = u.supergroup_full_info.direct_messages_chat_id;
                 self.letters.note_channel(CHANNELS - u.supergroup_id, letters);
                 if u.supergroup_full_info.can_get_statistics {
@@ -674,7 +680,7 @@ impl Rustgram {
                 let what = if u.is_upload { t("lng_sr_chat_sending") } else { t("lng_sr_message_downloading") };
                 self.notify_user(say("own_is_slower_only_premium", &[("what", &what)]), cx);
             }
-            _ => {}
+            update => self.star_update(update, cx),
         }
         false
     }

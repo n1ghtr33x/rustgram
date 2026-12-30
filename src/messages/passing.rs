@@ -64,7 +64,7 @@ pub fn request(parcel: &Parcel, bare: bool, how: How) -> Request {
     ids.sort_unstable();
     ids.dedup();
     // An effect belongs to what is written.
-    let options = How { effect: 0, ..how }.options();
+    let options = How { effect: 0, ..how }.times(ids.len()).options();
     Request { ids, options, copy: parcel.nameless || bare, bare }
 }
 
@@ -160,6 +160,10 @@ impl Rustgram {
         // In slow mode it waits on, and nothing of it is lost.
         if let Some(text) = self.slow_refusal(chat, true, &self.passing_shown()).filter(|_| self.passing_waits()) {
             return self.notify_user(text, cx);
+        }
+        let count = self.passing_shown().len();
+        if count > 0 && !self.star_may_send(&[chat], count, cx, move |this, _, cx| this.passing_go(chat, cx)) {
+            return;
         }
         if let Some(waiting) = self.passing_take() {
             self.forward_to(waiting, chat, self.topic(chat), None, None, cx);
@@ -395,6 +399,10 @@ impl Rustgram {
         if let Some(text) = to.iter().find_map(|chat| self.slow_refusal(*chat, words, &passed)) {
             return self.notify_user(text, cx);
         }
+        let count = passed.len() + self.pieces(&comment);
+        if !self.star_may_send(&to, count, cx, move |this, window, cx| this.passing_submit(how, window, cx)) {
+            return;
+        }
         self.how = how;
         self.forward(parcel, to, comment, cx);
         self.how = How::default();
@@ -573,7 +581,7 @@ mod tests {
         // TDLib would keep the captions, and the names with them, without `copy`.
         assert_eq!([told(true, true), told(false, true)], [(true, true); 2]);
         // The time and the quiet go along, the effect does not.
-        let how = How { quiet: Some(true), at: Some(100), effect: 3 };
+        let how = How { quiet: Some(true), at: Some(100), effect: 3, stars: 0 };
         let options = request(&parcel(false), false, how).options.unwrap();
         assert!(options.disable_notification && options.scheduling_state.is_some());
         assert_eq!(options.effect_id, 0);

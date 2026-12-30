@@ -15,7 +15,7 @@ use base64::{Engine, prelude::BASE64_STANDARD};
 use std::{collections::HashMap, sync::Arc};
 use tdlib_rs::{
     enums::{
-        DiceStickers, PaidMedia, ChatList, SearchMessagesFilter, InputFile, InputMessageContent, MessageContent, MessageReplyTo, MessageSender,
+        DiceStickers, ChatList, SearchMessagesFilter, InputFile, InputMessageContent, MessageContent, MessageReplyTo, MessageSender,
         StickerFormat, StickerFullType, ThumbnailFormat,
         UserStatus,
     }, types,
@@ -278,31 +278,10 @@ pub fn any_media(content: &MessageContent) -> Option<(Media, Vec<&types::File>)>
             let (media, file) = photo_media(&m.game.photo.sizes, &m.game.photo.minithumbnail)?;
             Some((media, vec![file]))
         }
-        MessageContent::MessagePaidMedia(m) => {
-            let first = match m.media.first()? {
-                PaidMedia::Photo(first) => first,
-                PaidMedia::Video(first) => return Some(video_media(&first.video)),
-                // Until it is paid for there is only a blurred picture.
-                PaidMedia::Preview(first) => {
-                    let preview = blurred(&first.minithumbnail)?;
-                    let media = Media {
-                        kind: MediaKind::Photo,
-                        label: t("own_paid_post").into(),
-                        file: 0,
-                        full: 0,
-                        thumb: 0,
-                        motion: None,
-                        clip: None,
-                        width: first.width.max(1) as f32,
-                        height: first.height.max(1) as f32,
-                        preview: Some(preview),
-                        veiled: false,
-                    };
-                    return Some((media, Vec::new()));
-                }
-                PaidMedia::Unsupported => return None,
-            };
-            let (media, file) = photo_media(&first.photo.sizes, &first.photo.minithumbnail)?;
+        MessageContent::MessagePaidMedia(m) => crate::stars::post::first(m),
+        MessageContent::MessageInvoice(m) => {
+            let photo = m.product_info.photo.as_ref()?;
+            let (media, file) = photo_media(&photo.sizes, &photo.minithumbnail)?;
             Some((media, vec![file]))
         }
         MessageContent::MessageVideoNote(m) => {
@@ -513,9 +492,7 @@ pub fn content_text(content: &MessageContent) -> String {
         MessageContent::MessageInviteVideoChatParticipants(_) => t("own_an_invitation_to_a").into(),
         MessageContent::MessageInvoice(m) => {
             let about = &m.product_info.description.text;
-            let paid = if m.receipt_message_id != 0 { t("own_paid_2") } else { "" };
-            let price = crate::bots::pay::price(m.total_amount, &m.currency);
-            [m.product_info.title.as_str(), about, &format!("{paid}{price}")]
+            [m.product_info.title.as_str(), about, &crate::stars::post::invoice_state(m)]
                 .into_iter()
                 .filter(|line| !line.is_empty())
                 .collect::<Vec<_>>()
@@ -592,6 +569,10 @@ pub fn fill(message: &mut Message, content: &MessageContent) {
         message.card = Some(card);
         message.text.clear();
     }
+    message.paid = match content {
+        MessageContent::MessagePaidMedia(m) => Some(crate::stars::post::Paid::read(m)),
+        _ => None,
+    };
     message.page = crate::messages::previews::page(content).map(|(page, _)| page);
     message.poll = None;
     message.story = None;
@@ -734,7 +715,8 @@ pub fn convert(m: &types::Message, chats: &[Chat], people: &HashMap<i64, Person>
                 range: 0..invoice.product_info.title.len(),
                 kind: crate::messages::rich::Kind::Bold,
             });
-            if invoice.receipt_message_id == 0 && message.buttons.is_empty() {
+            crate::stars::post::name_receipt(invoice, &mut message.buttons);
+            if message.buttons.is_empty() {
                 let price = crate::bots::pay::price(invoice.total_amount, &invoice.currency);
                 message.buttons.push(vec![crate::telegram::model::Button {
                     text: say("own_pay_2", &[("price", &price)]),
@@ -837,7 +819,7 @@ mod tests {
         };
         let paid = MessageContent::MessagePaidMedia(types::MessagePaidMedia {
             caption: photo.caption,
-            media: vec![PaidMedia::Preview(preview)],
+            media: vec![tdlib_rs::enums::PaidMedia::Preview(preview)],
             ..Default::default()
         });
         let mut message = Message::default();

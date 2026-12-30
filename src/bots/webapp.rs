@@ -104,7 +104,8 @@ pub struct Place {
 
 /// What a mini app waits for while a box is open.
 pub enum Pending {
-    Invoice(String),
+    /// The name of an invoice, and how its box ends when it is closed now
+    Invoice(String, &'static str),
     /// A message of the bot, for a chat that the user chooses
     Message,
 }
@@ -465,6 +466,7 @@ impl Rustgram {
                 self.request(cx, functions::close_web_app(id, client));
             }
             if !crate::app::lock::on() {
+                self.stars.verify = None;
                 self.notify_user(t("own_page_failed").into(), cx);
             }
             return;
@@ -501,6 +503,7 @@ impl Rustgram {
                 Err(error) => {
                     eprintln!("web: {error:#}");
                     let _ = this.update(cx, |this, cx| {
+                        this.stars.verify = None;
                         this.notify_user(t("own_page_failed").into(), cx);
                         if let (true, Some(client)) = (id != 0, this.client_id()) {
                             this.request(cx, functions::close_web_app(id, client));
@@ -558,6 +561,9 @@ impl Rustgram {
             }
             // The window that it was opened from may be gone already.
             AsyncApp::update(cx, |cx| panel::close(panel_window, cx));
+            if kind == Kind::Check && !crate::app::lock::on() {
+                let _ = this.update(cx, |this, _| this.stars.verify = None);
+            }
         })
         .detach();
     }
@@ -567,6 +573,7 @@ impl Rustgram {
     pub fn forget_web(&mut self, cx: &mut Context<Self>) {
         self.close_all_web(cx);
         self.trusted_bots.clear();
+        self.stars.verify = None;
         self.drop_web_data();
     }
 
@@ -637,8 +644,8 @@ impl Rustgram {
             Some(Pending::Message) => {
                 self.answer_app("prepared_message_failed", json!({ "error": "USER_DECLINED" }))
             }
-            Some(Pending::Invoice(slug)) => {
-                self.answer_app("invoice_closed", json!({ "slug": slug, "status": "cancelled" }))
+            Some(Pending::Invoice(slug, status)) => {
+                self.answer_app("invoice_closed", json!({ "slug": slug, "status": status }))
             }
             None => {}
         }

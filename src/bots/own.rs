@@ -150,25 +150,20 @@ impl Rustgram {
             let title = title.child(t("lng_manage_peer_bot_public_links"));
             div().pb(px(10.)).child(title).child(div().mx(px(-22.)).children(rows))
         });
-        let photo = div()
-            .id("own-photo")
-            .py(px(4.))
-            .cursor_pointer()
-            .text_color(c("windowActiveTextFg"))
-            .hover(|el| el.underline())
-            .child(t("lng_profile_set_photo_for"))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.close_dialog(window, cx);
-                this.pick_picture(bot, window, cx);
-            }));
+        let line = |id, words| {
+            let line = div().id(id).py(px(4.)).cursor_pointer().text_color(c("windowActiveTextFg"));
+            line.hover(|el| el.underline()).child(t(words))
+        };
+        let photo = line("own-photo", "lng_profile_set_photo_for").on_click(cx.listener(move |this, _, window, cx| {
+            this.close_dialog(window, cx);
+            this.pick_picture(bot, window, cx);
+        }));
+        let money = line("own-money", "lng_manage_peer_bot_balance").on_click(cx.listener(move |this, _, window, cx| {
+            this.close_dialog(window, cx);
+            this.star_open_earn(bot, window, cx);
+        }));
         let link = |id, words, more: &'static str| {
-            div()
-                .id(id)
-                .py(px(4.))
-                .cursor_pointer()
-                .text_color(c("windowActiveTextFg"))
-                .hover(|el| el.underline())
-                .child(t(words))
+            line(id, words)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     // toggleBotManager
                     let name = this.td.as_ref().and_then(|td| td.usernames.get(&bot)).cloned();
@@ -186,7 +181,7 @@ impl Rustgram {
             link("own-settings", "lng_manage_peer_bot_edit_settings", ""),
         ];
         let all = div().id("own-all").max_h(px(350.)).overflow_y_scroll().px(px(24.));
-        let all = all.children(rows).children(names).child(photo).children(links);
+        let all = all.children(rows).children(names).child(photo).child(money).children(links);
         let body = div().mx(px(-24.)).child(scroll::scrolled("own-scroll", all, |bar| bar.solid().edges()));
         (t("lng_edit_bot_title"), body, t("lng_settings_save"))
     }
