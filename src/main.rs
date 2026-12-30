@@ -190,10 +190,12 @@ fn main() {
                         app.show_demo_call(video, cx);
                     }
                     });
-                    // `--notify` shows notifications about the made-up chats.
-                    if std::env::args().any(|arg| arg == "--notify") {
+                    // `--notify` shows notifications about the made-up chats,
+                    // `--notify=more` the rarer kinds of them.
+                    let more = std::env::args().any(|arg| arg == "--notify=more");
+                    if more || std::env::args().any(|arg| arg == "--notify") {
                         for view in shell.views().cloned().collect::<Vec<_>>().into_iter().rev() {
-                            view.update(cx, |app, cx| app.show_demo_toasts(cx));
+                            view.update(cx, |app, cx| app.show_demo_toasts(more, cx));
                         }
                     }
                 } else {

@@ -50,5 +50,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_links_about" = "Ссылки на чаты и каналы из браузера откроются здесь. Если выключить, их снова будет открывать прежняя программа.";
 "own_links_elsewhere" = "Сейчас Windows открывает эти ссылки другой программой. Чтобы они открывались здесь, выберите Rustgram в параметрах Windows, в разделе «Приложения по умолчанию».";
 "own_links_failed" = "Не удалось изменить настройки Windows";
+"own_note_read" = "Прочитано";
 "own_tray_open" = "Открыть Rustgram";
 "own_tray_quit" = "Выйти";

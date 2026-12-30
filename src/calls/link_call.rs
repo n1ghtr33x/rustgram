@@ -6,7 +6,7 @@ use crate::{
     kit::boxes::Dialog,
     calls::call::Tune,
     kit::emoji,
-    calls::group_call::Info,
+    calls::group_call::{Info, sender},
     kit::icons::icon,
     kit::input::TextInput,
     telegram::model::{self, ChatKind, plural},
@@ -62,13 +62,6 @@ pub struct Invited {
 /// Whether a message is an invitation that has to ring
 fn rings(call: &types::MessageGroupCall, out: bool, age: i64) -> bool {
     !out && age < PATIENCE && !call.is_active && !call.was_missed && call.duration == 0
-}
-
-fn sender(id: &MessageSender) -> i64 {
-    match id {
-        MessageSender::User(user) => user.user_id,
-        MessageSender::Chat(chat) => chat.chat_id,
-    }
 }
 
 fn people(count: i32) -> String {

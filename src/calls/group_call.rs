@@ -161,7 +161,7 @@ impl Member {
     }
 }
 
-fn sender(id: &MessageSender) -> i64 {
+pub fn sender(id: &MessageSender) -> i64 {
     match id {
         MessageSender::User(user) => user.user_id,
         MessageSender::Chat(chat) => chat.chat_id,
