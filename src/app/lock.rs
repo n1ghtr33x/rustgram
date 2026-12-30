@@ -1,12 +1,12 @@
 //! The passcode of this computer: a page in front of all accounts. It keeps
 //! others from looking at the chats, but the files on the disk stay as they are.
 
-use crate::kit::lang::{say, t};
+use crate::kit::lang::{say, t, tf};
 use crate::{
     settings::account::Step,
     app::accounts::Shell,
     kit::input::{InputEvent, TextInput},
-    settings::window::{choice, gap, head, note, plain_row},
+    settings::window::{Wheel, choice, gap, head, note, plain_row},
     kit::theme::c,
     ui::{Rustgram, active_button, title_bar},
     bots::webapp::Kind,
@@ -25,6 +25,8 @@ use tdlib_rs::functions;
 const ROUNDS: u32 = 600_000;
 /// Minutes without a touch; zero means never.
 const USUAL: u32 = 60;
+/// kDefaultCustom of auto_lock_box.cpp
+const FIRST: u32 = 10 * 60;
 pub const WAITS: [(u32, &str); 5] =
     [(1, "own_1_minute"), (5, "own_5_minutes"), (60, "own_1_hour"), (300, "own_5_hours"), (0, "lng_local_storage_limit_never")];
 
@@ -408,6 +410,23 @@ impl Rustgram {
                     .into_any_element(),
             );
         }
+        // AutoLockBox: a time of one's own is the last choice.
+        let own = WAITS.iter().all(|(minutes, _)| *minutes != now);
+        let mut label = t("own_lock_after_own").to_string();
+        if own {
+            let [hours, minutes] = [now / 60, now % 60].map(|part| part.to_string());
+            let parts = [("hours_count", hours.as_str()), ("minutes_count", minutes.as_str())];
+            label += &format!(": {}", tf("lng_passcode_autolock_hours_minutes", &parts));
+        }
+        page.push(
+            choice("code-after-own", label, own)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let at = if own { now } else { FIRST } as usize;
+                    let wheels = [Wheel::new(24, at / 60), Wheel::new(60, at % 60)];
+                    this.ask_form(Step::Away { wheels }, window, cx)
+                }))
+                .into_any_element(),
+        );
         page
     }
 }

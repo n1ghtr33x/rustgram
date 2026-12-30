@@ -318,8 +318,8 @@ impl Rustgram {
     }
 
     fn ask_number(&mut self, cx: &mut Context<Self>) {
-        let words = t("own_telegram_does_not_always");
-        self.show_entry(Want::Phone, words.into(), 0, cx);
+        // The page takes its words itself: the language can change under it.
+        self.show_entry(Want::Phone, String::new(), 0, cx);
     }
 
     /// Telegram's steps on the way in. Returns whether it was one of them.

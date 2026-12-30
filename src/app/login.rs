@@ -535,7 +535,11 @@ impl Rustgram {
                         way("by-qr", t("lng_phone_to_qr")).on_click(cx.listener(|this, _, _, cx| this.enter_by_qr(cx))),
                     )
                 });
-                step.children(heading(entry.want.title(), entry.words.clone()))
+                let words = match entry.want {
+                    Want::Phone => t("own_telegram_does_not_always").into(),
+                    _ => entry.words.clone(),
+                };
+                step.children(heading(entry.want.title(), words))
                     .child(input)
                     .children(again)
                     .children(problem)
@@ -690,8 +694,8 @@ impl Rustgram {
         let next = anim::follow("intro-next", [f32::from(u8::from(label.is_some()))], anim::SLIDE_DURATION, next, move |el, [shown]| {
             el.top(px(next_top + 266. + 200. * (1. - shown))).opacity(shown)
         });
-        // introBackButton and, in the place of the settings, the proxy: they
-        // stand under the cover while it is there.
+        // introBackButton and introSettingsButton: they stand under the cover
+        // while it is there.
         let controls = COVER * cover_shown;
         let back = (!covered(&page)).then(|| {
             div()
@@ -708,11 +712,11 @@ impl Rustgram {
                 .child(icon("box_button_back", c("menuIconFg"), scale))
                 .on_click(cx.listener(|this, _, _, cx| this.intro_back(cx)))
         });
-        let proxy = (!covered(&page)).then(|| {
+        let settings = (!covered(&page)).then(|| {
             // introSettingsSkip
             div().absolute().right(px(10.)).top(px(controls + 10.)).child(
-                button("login-proxy", t("lng_proxy_settings").to_uppercase(), "lightButtonFg")
-                    .on_click(cx.listener(|this, _, window, cx| this.ask_proxies(window, cx))),
+                button("login-settings", t("lng_menu_settings").to_uppercase(), "lightButtonFg")
+                    .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
             )
         });
         div()
@@ -726,7 +730,7 @@ impl Rustgram {
             .children(steps)
             .child(next)
             .children(back.map(|back| key_stop(back, "windowBgOver")))
-            .children(proxy)
+            .children(settings)
     }
 
     pub fn render_login(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
