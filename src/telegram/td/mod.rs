@@ -7,12 +7,14 @@ use crate::{
     telegram::requests,
     ui::Rustgram,
 };
-use futures::{StreamExt, channel::mpsc};
-use gpui::{Context, prelude::*};
-use std::{collections::{HashMap, HashSet}, fs, path::{Path, PathBuf}, rc::Rc, sync::Mutex, thread};
+use futures::{FutureExt, StreamExt, channel::mpsc};
+use gpui::{AsyncApp, Context, Entity, WeakEntity, Window, prelude::*};
+use std::{
+    collections::{HashMap, HashSet}, fs, panic::AssertUnwindSafe, path::{Path, PathBuf}, rc::Rc, sync::Mutex, thread,
+};
 use tdlib_rs::{
     enums::{
-        AuthorizationState, Update,
+        AuthorizationState, Update, Updates,
     },
     functions, types,
 };
@@ -84,10 +86,10 @@ pub fn folder(account: u32) -> PathBuf {
     })
 }
 
-/// The updates of one client. TDLib gives the updates of all of them, and the
-/// answers to all requests, to a single thread.
+/// The updates of one client, for every window that listens to it. TDLib gives
+/// the updates of all clients, and the answers to all requests, to a single thread.
 pub fn listen(client: i32) -> mpsc::UnboundedReceiver<Update> {
-    static CLIENTS: Mutex<Option<HashMap<i32, mpsc::UnboundedSender<Update>>>> = Mutex::new(None);
+    static CLIENTS: Mutex<Option<HashMap<i32, Vec<mpsc::UnboundedSender<Update>>>>> = Mutex::new(None);
     let (sender, updates) = mpsc::unbounded();
     let mut clients = CLIENTS.lock().unwrap();
     if clients.is_none() {
@@ -99,7 +101,10 @@ pub fn listen(client: i32) -> mpsc::UnboundedReceiver<Update> {
                 if let Some((update, id)) = received {
                     let over = matches!(&update, Update::AuthorizationState(update)
                         if update.authorization_state == AuthorizationState::Closed);
-                    let gone = clients.get(&id).is_some_and(|to| to.unbounded_send(update).is_err());
+                    let gone = clients.get_mut(&id).is_some_and(|all| {
+                        all.retain(|to| to.unbounded_send(update.clone()).is_ok());
+                        all.is_empty()
+                    });
                     if over || gone {
                         clients.remove(&id);
                     }
@@ -112,8 +117,42 @@ pub fn listen(client: i32) -> mpsc::UnboundedReceiver<Update> {
             }
         });
     }
-    clients.get_or_insert_default().insert(client, sender);
+    clients.get_or_insert_default().entry(client).or_default().push(sender);
     updates
+}
+
+impl Td {
+    fn new(client: i32, config: Config) -> Self {
+        Self {
+            client,
+            groups: HashMap::new(),
+            custom_asked: HashSet::new(),
+            config,
+            notify: HashMap::new(),
+            usual: [false; 3],
+            usernames: HashMap::new(),
+            lists: HashSet::new(),
+            faces: HashSet::new(),
+            photos: HashMap::new(),
+            wanted: HashSet::new(),
+            stickers_asked: false,
+            to_play: HashMap::new(),
+        }
+    }
+}
+
+/// Everything a client tells, until it or the window is no more
+async fn follow(view: &WeakEntity<Rustgram>, rx: &mut mpsc::UnboundedReceiver<Update>, cx: &mut AsyncApp) {
+    while let Some(update) = rx.next().await {
+        // Take everything that is already waiting to draw once.
+        let mut batch = vec![update];
+        while let Ok(update) = rx.try_recv() {
+            batch.push(update);
+        }
+        if view.update(cx, |this, cx| this.hear(batch, cx)).is_err() {
+            break;
+        }
+    }
 }
 
 impl Config {
@@ -159,22 +198,7 @@ impl Rustgram {
 
     fn start(&mut self, config: Config, cx: &mut Context<Self>) {
         let client = tdlib_rs::create_client();
-        self.td =
-            Some(Td {
-                client,
-                groups: HashMap::new(),
-                custom_asked: HashSet::new(),
-                config,
-                notify: HashMap::new(),
-                usual: [false; 3],
-                usernames: HashMap::new(),
-                lists: HashSet::new(),
-                faces: HashSet::new(),
-                photos: HashMap::new(),
-                wanted: HashSet::new(),
-                stickers_asked: false,
-                to_play: HashMap::new(),
-            });
+        self.td = Some(Td::new(client, config));
         self.chats.clear();
         self.folders = vec![all_chats()];
         self.folder = ALL;
@@ -197,29 +221,76 @@ impl Rustgram {
             let _ = this.update(cx, |_, cx| cx.notify());
         })
         .detach();
-        cx.spawn(async move |this, cx| {
-            while let Some(update) = rx.next().await {
-                // Take everything that is already waiting to draw once.
-                let mut batch = vec![update];
-                while let Ok(update) = rx.try_recv() {
-                    batch.push(update);
-                }
-                let result = this.update(cx, |this, cx| {
-                    let mut changed = false;
-                    for update in batch {
-                        changed |= this.on_update(update, cx);
-                    }
-                    if changed {
+        cx.spawn(async move |this, cx| follow(&this, &mut rx, cx).await).detach();
+    }
+
+    /// Another window with the account of `main`: it listens to the same
+    /// client, asks for what was told before it came and then shows its chat.
+    /// What is told meanwhile waits and comes after that, in its order.
+    pub fn share_client(&mut self, main: &Entity<Self>, window: &mut Window, cx: &mut Context<Self>) {
+        let td = main.read(cx).td.as_ref().map(|td| (td.client, td.config.clone()));
+        let Some((client, config)) = td else {
+            let layout = self.layout.clone();
+            self.show_demo(None, window, cx);
+            layout.apply();
+            (self.layout, self.selected, self.dialog) = (layout, None, None);
+            self.know(main.read(cx));
+            self.rebuild();
+            return self.room_show(window, cx);
+        };
+        self.td = Some(Td::new(client, config));
+        {
+            // What no update tells
+            let main = main.read(cx);
+            (self.me, self.folders) = (main.me, main.folders.clone());
+            (self.files, self.maps, self.custom) = (main.files.clone(), main.maps.clone(), main.custom.clone());
+        }
+        let (main, mut rx) = (main.downgrade(), listen(client));
+        cx.spawn_in(window, async move |this, cx| {
+            // tdlib-rs panics if it does not understand one of the updates.
+            let state = AssertUnwindSafe(functions::get_current_state(client)).catch_unwind().await;
+            let shown = this.update_in(cx, |this, window, cx| {
+                match (state, main.upgrade()) {
+                    (Ok(Ok(Updates::Updates(state))), _) => this.hear(state.updates, cx),
+                    (_, Some(main)) => {
+                        this.know(main.read(cx));
                         this.refresh();
                     }
-                    cx.notify();
-                });
-                if result.is_err() {
-                    break;
+                    _ => {}
                 }
+                this.load_recent(cx);
+                this.room_show(window, cx);
+            });
+            if shown.is_ok() {
+                follow(&this, &mut rx, cx).await;
             }
         })
         .detach();
+    }
+
+    /// Takes over what another window knows about the same account.
+    fn know(&mut self, main: &Self) {
+        (self.me, self.folders) = (main.me, main.folders.clone());
+        (self.chats, self.people) = (main.chats.clone(), main.people.clone());
+        (self.stories, self.badges) = (main.stories.clone(), main.badges.clone());
+        if let (Some(td), Some(main)) = (&mut self.td, &main.td) {
+            (td.groups, td.usernames) = (main.groups.clone(), main.usernames.clone());
+            (td.notify, td.usual) = (main.notify.clone(), main.usual);
+        }
+    }
+
+    /// What Telegram has told, all at once, so that it is drawn once.
+    fn hear(&mut self, updates: Vec<Update>, cx: &mut Context<Self>) {
+        let mut changed = false;
+        for update in updates {
+            if let Some(update) = self.room_hears(update, cx) {
+                changed |= self.on_update(update, cx);
+            }
+        }
+        if changed {
+            self.refresh();
+        }
+        cx.notify();
     }
 
     /// Runs a request whose only interesting outcome is an error.
@@ -315,6 +386,29 @@ mod tests {
                     assert_eq!(update.authorization_state, AuthorizationState::WaitTdlibParameters);
                     break;
                 }
+            }
+        });
+    }
+
+    /// Offline: a window that comes later asks for what the first one was told,
+    /// and from then on both are told the same.
+    #[test]
+    fn two_windows_hear_one_client() {
+        let state = |update: &Update| match update {
+            Update::AuthorizationState(update) => Some(update.authorization_state.clone()),
+            _ => None,
+        };
+        let client = tdlib_rs::create_client();
+        let mut first = listen(client);
+        futures::executor::block_on(async {
+            functions::set_log_verbosity_level(0, client).await.unwrap();
+            while state(&first.next().await.unwrap()) != Some(AuthorizationState::WaitTdlibParameters) {}
+            let mut second = listen(client);
+            let Updates::Updates(now) = functions::get_current_state(client).await.unwrap();
+            assert!(now.updates.iter().any(|update| state(update) == Some(AuthorizationState::WaitTdlibParameters)));
+            functions::close(client).await.unwrap();
+            for updates in [&mut first, &mut second] {
+                while state(&updates.next().await.unwrap()) != Some(AuthorizationState::Closed) {}
             }
         });
     }

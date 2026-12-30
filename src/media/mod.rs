@@ -10,6 +10,7 @@ pub mod download_bar;
 pub mod downloads;
 pub mod motion;
 pub mod options;
+pub mod pip;
 pub mod playback;
 pub mod player;
 pub mod player_bar;

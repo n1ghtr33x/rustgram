@@ -12,6 +12,7 @@ pub mod login;
 pub mod notify;
 pub mod outside;
 pub mod protocol;
+pub mod rooms;
 pub mod switcher;
 mod system_notes;
 pub mod tray;

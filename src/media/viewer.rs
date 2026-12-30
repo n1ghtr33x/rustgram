@@ -21,12 +21,12 @@ use crate::{
 use gpui::{
     AnyElement, Context, Div, Focusable, FontWeight, Hsla, KeyDownEvent, KeyUpEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PinchEvent, Pixels, Point,
-    RenderImage, Rgba, ScrollDelta, ScrollEvent, Stateful, TouchPhase, Window, div, img,
+    RenderImage, Rgba, ScrollDelta, ScrollEvent, Stateful, TouchPhase, Window, WindowId, div, img,
     prelude::*, px,
 };
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -71,8 +71,8 @@ const LARGEST: f32 = 4096.;
 const MOST_POINTS: u64 = 12_032 * 9_024;
 
 thread_local! {
-    /// Whether the window is kept out of screenshots now
-    static KEPT: Cell<bool> = const { Cell::new(false) };
+    /// The windows that are kept out of screenshots now
+    static KEPT: RefCell<HashSet<WindowId>> = RefCell::default();
     /// Quarter turns against the clock by chat and message. They last until
     /// the program ends, as in Telegram Desktop.
     static TURNS: RefCell<HashMap<(i64, i64), u8>> = RefCell::default();
@@ -252,8 +252,7 @@ impl Viewer {
     }
 
     pub(super) fn turns(&self) -> u8 {
-        let key = (self.shot().chat, self.shot().message);
-        TURNS.with_borrow(|turns| turns.get(&key).copied().unwrap_or(0))
+        turns_of(self.shot().chat, self.shot().message)
     }
 
     /// What a made picture of the shown one is made for now.
@@ -375,15 +374,26 @@ fn hide_pointer(window: &Window) {
     }
 }
 
+/// How a picture is turned, by quarters against the clock
+pub(super) fn turns_of(chat: i64, message: i64) -> u8 {
+    TURNS.with_borrow(|turns| turns.get(&(chat, message)).copied().unwrap_or(0))
+}
+
+/// Whether a window is kept out of screenshots
+pub(super) fn is_kept(window: &Window) -> bool {
+    KEPT.with_borrow(|kept| kept.contains(&window.window_handle().window_id()))
+}
+
 /// Keeps the window out of screenshots and recordings, or lets it into them
 /// again (applyScreenshotProtection). It is asked with every picture that is
 /// drawn, so that nothing is seen before it is kept, or after it was let go.
-fn keep_from_capture(window: &Window, on: bool) {
+pub(super) fn keep_from_capture(window: &Window, on: bool) {
     use windows::Win32::{
         Foundation::HWND,
         UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE},
     };
-    if KEPT.replace(on) == on {
+    let id = window.window_handle().window_id();
+    if !KEPT.with_borrow_mut(|kept| if on { kept.insert(id) } else { kept.remove(&id) }) {
         return;
     }
     let Some(handle) = crate::app::hidden::handle(window) else { return };
@@ -525,6 +535,9 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) {
         let Some(at) = shots.iter().position(|shot| shot.message == message) else { return };
+        if self.pip_instead(&shots[at], window, cx) {
+            return;
+        }
         let restore = !window.is_fullscreen();
         if restore {
             crate::app::hidden::toggle_fullscreen(window);
@@ -616,7 +629,10 @@ impl Rustgram {
         let shot = viewer.shot().clone();
         let goes_on =
             self.playing.borrow().as_ref().is_some_and(|p| p.plays(shot.chat, shot.message));
-        if !goes_on {
+        if goes_on {
+            // It has come back from the small window.
+            self.pip_close(cx);
+        } else {
             self.stop_film(cx);
         }
         match shot.media.clip {

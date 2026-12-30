@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 impl Render for Rustgram {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.room_step(window, cx);
         self.columns_step(window);
         self.follow_search(window, cx);
         self.follow_keys(window, cx);
@@ -34,9 +35,11 @@ impl Render for Rustgram {
             cx.defer_in(window, |this, window, cx| this.close_viewer(window, cx));
         }
         let single = is_single(window);
+        // Whether there is a list of chats beside the chat
+        let listed = !single && !self.windows.is_alone();
         let (left_end, mut main) = self.columns(window);
         let mut left = left_end;
-        if !single {
+        if listed {
             let state = u8::from(self.layout.collapsed);
             let moving;
             // mainwidget.cpp: universalDuration along easeOutCirc
@@ -86,7 +89,7 @@ impl Render for Rustgram {
                 .min_h_0()
                 .flex()
                 .when(folders_aside(), |el| el.child(self.folders(scale, cx)))
-                .when(!single, |el| el.child(self.list_column(left, left_end, false, scale, cx)))
+                .when(listed, |el| el.child(self.list_column(left, left_end, false, scale, cx)))
                 .child(
                     div()
                         .flex_1()
@@ -133,7 +136,7 @@ impl Render for Rustgram {
                                 }),
                         ),
                 )
-                .when(!single, |el| el.relative().child(self.edge(left, cx)))
+                .when(listed, |el| el.relative().child(self.edge(left, cx)))
                 .into_any_element(),
         };
         let composes = self.can_write() && !self.may_start();
@@ -330,10 +333,12 @@ impl Render for Rustgram {
                 let sources = paths.paths().iter().cloned().map(Source::File).collect();
                 this.attach(sources, window, cx);
             }))
+            // What a click opens belongs to this window.
+            .capture_any_mouse_down(|_, window, cx| Keys::turn_to(window, cx))
             // The button for recording may be released anywhere.
-            .on_mouse_move(cx.listener(|this, event, _, cx| {
+            .on_mouse_move(cx.listener(|this, event, window, cx| {
                 this.move_record(event, cx);
-                this.move_edge(event, cx);
+                this.move_edge(event, window, cx);
             }))
             .capture_any_mouse_up(cx.listener(|this, _, _, cx| {
                 this.release_record(cx);
