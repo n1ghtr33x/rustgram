@@ -291,8 +291,12 @@ pub fn make(asked: &Making, window: isize) -> Result<Made, Trouble> {
     // gives is copied before it is freed, once.
     unsafe {
         let said = (library.make)(HWND(window as *mut _), &site, &user, &kinds, &said(&client), &options, &mut made);
-        let Some(got) = made.as_ref().filter(|_| said.is_ok()) else { return Err(trouble(said)) };
-        let object = BASE64_STANDARD.encode(part(got.pbAttestationObject, got.cbAttestationObject));
+        if said.is_err() || made.is_null() {
+            return Err(trouble(said));
+        }
+        // An older Windows gives less than the whole structure, so there is no
+        // reference to it. All have the fields of the first version.
+        let object = BASE64_STANDARD.encode(part((*made).pbAttestationObject, (*made).cbAttestationObject));
         (library.free_made)(made);
         match object.is_empty() {
             true => Err(Trouble::Failed),
@@ -328,12 +332,14 @@ pub fn enter(asked: &Entering, window: isize) -> Result<Entered, Trouble> {
     // SAFETY: as in `make`
     unsafe {
         let said = (library.get)(HWND(window as *mut _), PCWSTR(site.as_ptr()), &said(&client), &options, &mut got);
-        let Some(key) = got.as_ref().filter(|_| said.is_ok()) else { return Err(trouble(said)) };
+        if said.is_err() || got.is_null() {
+            return Err(trouble(said));
+        }
         let entered = Entered::new(client, [
-            part(key.Credential.pbId, key.Credential.cbId),
-            part(key.pbAuthenticatorData, key.cbAuthenticatorData),
-            part(key.pbSignature, key.cbSignature),
-            part(key.pbUserId, key.cbUserId),
+            part((*got).Credential.pbId, (*got).Credential.cbId),
+            part((*got).pbAuthenticatorData, (*got).cbAuthenticatorData),
+            part((*got).pbSignature, (*got).cbSignature),
+            part((*got).pbUserId, (*got).cbUserId),
         ]);
         (library.free_got)(got);
         entered.ok_or(Trouble::Failed)

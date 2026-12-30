@@ -623,13 +623,10 @@ impl Layout {
         format!("{width}chats_collapsed = {collapsed}\n{window}{quiet}{language}{devices}{size}{theme}{back}{recent}{mutes}{action}{look}{lock}{after}{player}{flags}")
     }
 
-    pub fn save(&self) {
-        if self.kept
-            && !self.second
-            && let Err(error) = write_whole(&Self::path(), self.text())
-        {
-            eprintln!("layout.txt: {error}");
-        }
+    /// Whether the disk has what there is to keep
+    pub fn save(&self) -> bool {
+        let done = if self.kept && !self.second { write_whole(&Self::path(), self.text()) } else { Ok(()) };
+        done.inspect_err(|error| eprintln!("layout.txt: {error}")).is_ok()
     }
 
     /// Puts a new window where the last one was.

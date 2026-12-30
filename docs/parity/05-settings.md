@@ -162,7 +162,7 @@
 | Заблокировать сейчас: клавиши и кнопка | settings/sections/settings_local_passcode.cpp:1403; settings/sections/settings_shortcuts.cpp:65 | ui/chat_list.rs:529, 605 (lock-now); app/keys.rs:993-996 | есть | – | S | вид |
 | Автоблокировка при бездействии | settings/sections/settings_local_passcode.cpp:1536; boxes/auto_lock_box.cpp:37 | app/lock.rs:773; settings/account.rs:103 | есть | – | – | редкое |
 | Разблокировка через Windows Hello | settings/sections/settings_local_passcode.cpp:1672 | app/lock.rs:236; app/hello.rs:56 | есть | Живьём не проверено: настоящее окно Windows вызывать было нельзя | – | редкое |
-| Шифрование локальных данных код-паролем | storage/storage_domain.cpp:492 | app/vault.rs:123; app/lock.rs:578; telegram/td/signing.rs:49 | частично | Включается отдельным вопросом. Скачанные файлы не шифрует сам TDLib, сообщения шифруются при следующем запуске; на настоящей базе не проверено | S | редкое |
+| Шифрование локальных данных код-паролем | storage/storage_domain.cpp:492 | app/vault.rs:123; app/lock.rs:578; telegram/td/signing.rs:49 | частично | Включается отдельным вопросом. Скачанные файлы не шифрует сам TDLib; на настоящей базе не проверено | S | редкое |
 | Забыли код: выход из аккаунтов | window/window_lock_widgets.cpp:126 | app/lock.rs:311 | есть | – | – | редкое |
 | Автоудаление в новых чатах: выкл, день, неделя, месяц | settings/sections/settings_global_ttl.cpp:307 | settings/window/privacy.rs:494; settings/window/mod.rs:262 | есть | – | – | редкое |
 | Автоудаление: свой срок | settings/sections/settings_global_ttl.cpp:393 | settings/window/timer.rs:78 | есть | – | – | редкое |

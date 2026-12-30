@@ -1430,7 +1430,8 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_stop_encrypting" = "Stop encrypting";
 "own_stop_encrypting_sure" = "The chats on this disk will be readable without the passcode.";
 "own_the_chats_are_encrypted" = "The chats are encrypted";
-"own_restart_to_encrypt" = "The messages that are already on the disk will be encrypted at the next start of the program. Restart it now?";
+"own_the_rest_is_encrypted_later" = "Not all accounts could be encrypted now. The program will try again at the next start.";
+"own_some_chats_are_still_encrypted" = "Some chats on this disk are still encrypted. Enter the last passcode.";
 "own_the_chats_are_not_encrypted" = "The chats on this disk are no longer encrypted";
 "own_wait_until_it_is_done" = "Wait until the last change is done";
 "own_sign_in_everywhere_first" = "First sign in to every account";
@@ -1440,4 +1441,4 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_these_words_stand" = "These words stand in for the Terms of Service in the example. ";
 "own_encrypting" = "Encrypting the chats";
 "own_delete_the_chats_here" = "Delete the chats from this computer";
-"own_without_the_code_nobody" = "These chats are encrypted, and without the code nobody can open them. You can delete them from this computer and sign in again. Secret chats will be gone, the others are still in Telegram. End the old sessions on another device: Settings > Devices.";
+"own_without_the_code_nobody" = "These chats are encrypted, and without the code nobody can open them. You can delete them from this computer, with all files that Telegram has downloaded, and sign in again. Secret chats will be gone, the others are still in Telegram. End the old sessions on another device: Settings > Devices.";

@@ -79,7 +79,8 @@ fn path() -> PathBuf {
 
 /// Whether the bases are encrypted
 pub fn there() -> bool {
-    !outside::is_demo() && path().exists()
+    // A disk that does not answer has not said that there is none.
+    !outside::is_demo() && !matches!(path().try_exists(), Ok(false))
 }
 
 pub fn door() -> Door {
@@ -95,7 +96,9 @@ pub fn door() -> Door {
 pub struct Claim;
 
 pub fn claim() -> Option<Claim> {
-    (!BUSY.swap(true, Ordering::SeqCst)).then_some(Claim)
+    // `then_some` would make one even if it is refused, and its end would let
+    // the next one in.
+    (!BUSY.swap(true, Ordering::SeqCst)).then(|| Claim)
 }
 
 impl Drop for Claim {
@@ -113,13 +116,14 @@ pub enum Step {
     Keep,
     /// The base of a client gets the key, or loses it
     Set(i32, bool),
-    /// The file goes.
+    /// The file steps aside: `drop_file`
     Drop,
 }
 
-/// A base without a key opens with one and is encrypted by that, but not the
-/// other way round. So the file is there before the first base has the key,
-/// and goes after the last one has lost it.
+/// A base opens with its own key only, and one that has none with an empty
+/// one only: TdDb::as_db_key. So the file is there before the first base has
+/// the key and goes after the last one has lost it, and `Rustgram::open_base`
+/// tries both.
 pub fn plan(on: bool, clients: &[i32]) -> Vec<Step> {
     let bases = clients.iter().map(|client| Step::Set(*client, on));
     match on {
@@ -138,8 +142,10 @@ pub fn keep(code: &str) -> io::Result<Key> {
         None if there() => return Err(io::ErrorKind::AlreadyExists.into()),
         None => Key::new()?,
     };
-    keep_in(&path(), &key, code)?;
+    // First, so that a base that opens as soon as the file is there finds it.
+    // Without the file nobody asks for it.
     now().key = Some(key.clone());
+    keep_in(&path(), &key, code)?;
     Ok(key)
 }
 
@@ -158,31 +164,46 @@ pub fn leave(leaving: bool) {
     now().leaving = leaving;
 }
 
-/// The bases are plain, and nobody needs the key any more.
+/// The bases are plain, as TDLib says. It says so too if it could not write
+/// one of them, Binlog::do_reindex, so the file only steps aside until all of
+/// them have opened without the key: `forget`. The key stays known till the
+/// program ends, for the same reason.
 pub fn drop_file() -> io::Result<()> {
-    drop_in(&path())?;
-    *now() = Now { key: None, leaving: false };
+    aside(&path())?;
+    now().leaving = false;
     Ok(())
 }
 
-/// Without the passcode: everything that TDLib has kept here goes, and the
-/// key after it. The accounts have to sign in anew.
-pub fn wipe(accounts: &[u32]) -> io::Result<()> {
-    let folders: Vec<PathBuf> = accounts.iter().map(|number| td::folder(*number)).collect();
-    wipe_in(&folders, &path())?;
-    *now() = Now { key: None, leaving: false };
-    Ok(())
+fn aside(path: &Path) -> io::Result<()> {
+    gone(fs::remove_file(path.with_extension("new")))?;
+    gone(fs::rename(path, path.with_extension("old")))
 }
 
-fn wipe_in(folders: &[PathBuf], path: &Path) -> io::Result<()> {
-    for folder in folders {
-        gone(fs::remove_dir_all(folder))?;
+/// A base wants a key although there is no file. If that has only stepped
+/// aside, it is back now, and the passcode is asked for again.
+pub fn come_back() -> bool {
+    key().is_none() && !there() && back_in(&path())
+}
+
+fn back_in(path: &Path) -> bool {
+    fs::rename(path.with_extension("old"), path).is_ok()
+}
+
+/// All bases have opened without the key.
+pub fn forget() {
+    if there() {
+        return;
     }
-    drop_in(path)
+    now().key = None;
+    if let Err(error) = gone(fs::remove_file(path().with_extension("old"))) {
+        eprintln!("the old file of the key: {error}");
+    }
 }
 
-fn drop_in(path: &Path) -> io::Result<()> {
-    gone(fs::remove_file(path))
+/// Without the passcode: everything that TDLib has kept here of accounts whose
+/// bases are not open goes. They have to sign in anew.
+pub fn wipe(accounts: &[u32]) -> io::Result<()> {
+    accounts.iter().try_for_each(|number| gone(fs::remove_dir_all(td::folder(*number))))
 }
 
 /// What is not there does not have to go.
@@ -297,22 +318,20 @@ mod tests {
         let text = fs::read_to_string(&path).unwrap();
         assert!(unwrap(&text, "two").as_ref() == Some(&key) && unwrap(&text, "one").is_none());
         assert!(!path.with_extension("new").exists());
-        // Without the code all goes, the key last. A second time nothing is wrong.
-        let account = folder.join("account");
-        fs::create_dir_all(account.join("db")).unwrap();
-        fs::write(account.join("db").join("td.binlog"), "x").unwrap();
-        for _ in 0..2 {
-            wipe_in(&[account.clone(), folder.join("never")], &path).unwrap();
-            assert!(!account.exists() && !path.exists());
-        }
+        // Turned off, it steps aside and can come back, but only once.
+        aside(&path).unwrap();
+        aside(&path).unwrap();
+        assert!(!path.exists() && back_in(&path) && !back_in(&path));
+        assert!(unwrap(&fs::read_to_string(&path).unwrap(), "two").as_ref() == Some(&key));
         fs::remove_dir_all(folder).unwrap();
     }
 
-    /// What the disk has: the file by the key in it, and for every base the
-    /// key that it is encrypted with.
+    /// What the disk has: the file by the key in it, the one that has stepped
+    /// aside, and for every base the key that it is encrypted with.
     #[derive(Clone)]
     struct Disk {
         file: Option<u8>,
+        old: Option<u8>,
         bases: Vec<Option<u8>>,
     }
 
@@ -321,14 +340,16 @@ mod tests {
             match step {
                 Step::Keep => self.file = Some(key),
                 Step::Set(client, on) => self.bases[client as usize] = on.then_some(key),
-                Step::Drop => self.file = None,
+                Step::Drop => (self.file, self.old) = (None, self.file),
             }
         }
 
-        /// The next start, as Binlog::init opens a base: a plain one opens
-        /// with any key and gets it, an encrypted one with its own only.
+        /// The next start, as Binlog::init opens a base: with its own key
+        /// only, and an empty one is a key too. `open_base` tries that of the
+        /// file and the empty one, then the file that has stepped aside.
         fn starts(&self) -> bool {
-            self.bases.iter().all(|base| base.is_none() || *base == self.file)
+            let file = self.file.or(self.old);
+            self.bases.iter().all(|base| *base == file || base.is_none())
         }
     }
 
@@ -338,7 +359,7 @@ mod tests {
         for (on, before) in [(true, None), (false, Some(KEY))] {
             // One of the bases may be as plain as a cut has left it before.
             for odd in [before, None] {
-                let mut disk = Disk { file: before, bases: vec![odd, before, before] };
+                let mut disk = Disk { file: before, old: None, bases: vec![odd, before, before] };
                 assert!(disk.starts());
                 let steps = plan(on, &[0, 1, 2]);
                 for (i, step) in steps.iter().enumerate() {
@@ -352,19 +373,23 @@ mod tests {
                     }
                 }
                 assert!(disk.file.is_some() == on && disk.bases.iter().all(|base| base.is_some() == on));
+                // TDLib has said that a base is plain, and it is not.
+                disk.bases[2] = Some(KEY);
+                assert!(disk.starts());
             }
         }
         // An account that is not signed in is in no plan, and opens with the
         // file as well; without it only what never had a key does.
-        let alone = Disk { file: Some(KEY), bases: vec![None] };
+        let alone = Disk { file: Some(KEY), old: None, bases: vec![None] };
         assert!(alone.starts() && plan(true, &[]) == [Step::Keep]);
-        assert!(!Disk { file: None, bases: vec![Some(KEY)] }.starts());
+        assert!(!Disk { file: None, old: None, bases: vec![Some(KEY)] }.starts());
     }
 
     #[test]
     fn one_plan_at_a_time() {
         let first = claim();
-        assert!(first.is_some() && claim().is_none());
+        // Whoever is refused does not let the next one in.
+        assert!(first.is_some() && claim().is_none() && claim().is_none());
         drop(first);
         assert!(claim().is_some());
     }

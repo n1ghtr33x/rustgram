@@ -299,7 +299,7 @@
 | Выход из аккаунтов со страницы блокировки | window/window_lock_widgets.cpp:126 | app/lock.rs:311 | есть | – | – | редкое |
 | Под блокировкой закрываются медиа, уведомления, окна ботов; звонок не прерывается | core/application.cpp:1432 | app/lock.rs:167; app/lock.rs:514 | есть | – | – | повседневное |
 | Разблокировка через Windows Hello | window/window_lock_widgets.cpp:187; settings/sections/settings_local_passcode.cpp:1619 | app/lock.rs:236; app/hello.rs:56 | есть | Живьём не проверено: настоящее окно Windows вызывать было нельзя | – | редкое |
-| Код-пароль шифрует данные на диске | storage/storage_domain.cpp:914 | app/vault.rs:123; app/lock.rs:578; telegram/td/signing.rs:49 | частично | Включается отдельным вопросом. Скачанные файлы не шифрует сам TDLib, сообщения шифруются при следующем запуске; на настоящей базе не проверено | S | повседневное |
+| Код-пароль шифрует данные на диске | storage/storage_domain.cpp:914 | app/vault.rs:123; app/lock.rs:578; telegram/td/signing.rs:49 | частично | Включается отдельным вопросом. Скачанные файлы не шифрует сам TDLib; на настоящей базе не проверено | S | повседневное |
 | Оценка надёжности кода при вводе | ui/widgets/passcode_strength_meter.cpp:80 | – | нет | Нет подсказки | S | вид |
 
 ## Сомнения

@@ -25,7 +25,7 @@ use tdlib_rs::{
 };
 
 /// How long a button that ends something is not pressed by the click before
-const GRACE: Duration = Duration::from_millis(500);
+pub const GRACE: Duration = Duration::from_millis(500);
 /// In the example every account has these.
 const PASSWORD: &str = "demo";
 const CODE: &str = "12345";
@@ -65,7 +65,6 @@ pub enum What {
     /// The passcode while they are encrypted: a new one, or none
     NewCode,
     NoCode,
-    Restart,
 }
 
 /// An open box
@@ -102,6 +101,8 @@ pub struct State {
     pub passkey_busy: bool,
     /// The base waits for the passcode: `vault::Door::Shut`
     pub shut: bool,
+    /// The base has opened without the key, and has not got one since
+    pub plain: bool,
     /// Whether the chats of the example are encrypted, as it says
     pub encrypted: bool,
 }
@@ -226,7 +227,6 @@ impl What {
             Self::Terms { .. } => t("lng_terms_decline"),
             Self::Sorry { new: false } => t("lng_terms_back"),
             Self::KeepCloud => t("lng_box_no"),
-            Self::Restart => t("lng_settings_restart_later"),
             _ => t("lng_cancel"),
         }
     }
@@ -396,6 +396,8 @@ impl Rustgram {
             }
             What::Remember { done: true } => self.safety_done(number, "", window, cx),
             What::Reset { sure: false } => self.safety_ask(What::Reset { sure: true }, window, cx),
+            // The password was right after all, and this account is signed in.
+            What::Reset { .. } if !matches!(self.login, Some(Login::Password { .. })) => self.close_dialog(window, cx),
             What::Reset { .. } => {
                 let ask = |client| functions::delete_account("Forgot password".into(), String::new(), client);
                 self.safety_reset(number, ask, window, cx)
@@ -527,10 +529,6 @@ impl Rustgram {
             What::Crypt(on) => self.crypt(on, false, text, number, window, cx),
             What::NoCode => self.crypt(false, true, text, number, window, cx),
             What::NewCode => self.crypt_code(text, texts[1].clone(), number, window, cx),
-            What::Restart => {
-                self.close_dialog(window, cx);
-                cx.emit(crate::app::accounts::Ask::Restart);
-            }
         }
     }
 
@@ -918,7 +916,6 @@ impl Rustgram {
             What::NoCode => {
                 (t("own_turn_the_passcode_off"), words("own_stop_encrypting_sure"), t("own_turn_off"), bad)
             }
-            What::Restart => (t("own_the_chats_are_encrypted"), words("own_restart_to_encrypt"), t("lng_settings_restart_now"), usual),
         };
         let wrong = safety.error.is_some();
         let fields = safety.fields.iter().enumerate().map(|(i, input)| field(input).wrong(wrong && i == safety.wrong));
