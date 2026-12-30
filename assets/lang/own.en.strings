@@ -89,14 +89,12 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_found" = "Found";
 "own_manage_admin" = "Admin";
 "own_manage_dismiss_all" = "Dismiss all";
-"own_manage_erase_all" = "Delete all messages";
 "own_manage_everybody_in" = "Everybody has been added.";
 "own_manage_everybody_out" = "All requests are dismissed.";
 "own_manage_joined" = "Joined by this link";
 "own_manage_let_all" = "Add all";
 "own_manage_let_in_by" = "added by {user}";
 "own_manage_link_name_long" = "The name of a link has at most 32 characters.";
-"own_manage_remove_from_channel" = "Remove from channel";
 "own_manage_title_long" = "A title has at most 16 characters.";
 "own_manage_uses_wrong" = "Enter a number from 1 to {count}.";
 "own_manage_name_on_sale" = "This name is for sale on fragment.com.";

@@ -1083,8 +1083,7 @@ impl Rustgram {
                 // DeleteMessagesBox: they have no title.
                 let titled = matches!(
                     sure,
-                    Sure::Erase { .. }
-                        | Sure::DropChat { .. }
+                    Sure::DropChat { .. }
                         | Sure::DropTopic { .. }
                         | Sure::DropSticker { .. }
                         | Sure::Everybody { .. }

@@ -11,7 +11,7 @@ use crate::{
     ui::Rustgram,
 };
 use gpui::{
-    Context, Div, Entity, Window, div, prelude::*, px,
+    Context, Div, Entity, Pixels, Point, Window, div, prelude::*, px,
 };
 use std::{collections::HashMap, rc::Rc};
 use tdlib_rs::{
@@ -121,6 +121,9 @@ const DAY: i32 = 86400;
 #[derive(Default)]
 pub struct Known {
     ready: bool,
+    /// The question that this is the answer to. A later one is never replaced
+    /// by the answer to an earlier one.
+    number: u64,
     about: String,
     pub slow: i32,
     signs: bool,
@@ -143,6 +146,8 @@ pub struct Known {
     /// How many boosts lift the restrictions from who gave them, or zero
     boosts: i32,
     pub statuses: HashMap<i64, Status>,
+    /// Who has made somebody an admin, or restricted them, and when
+    pub made: HashMap<i64, (i64, i64)>,
     /// How many custom reactions its level allows a channel
     customs: i32,
     pub extra: Extra,
@@ -176,6 +181,16 @@ pub enum Page {
     Moderate,
     /// The name of a topic
     Topic(Option<i32>),
+}
+
+impl Page {
+    /// Whom the page is about
+    fn person(self) -> Option<i64> {
+        match self {
+            Self::Admin(id) | Self::Limit(id) => Some(id),
+            _ => None,
+        }
+    }
 }
 
 type Answer = dyn Fn(&mut Rustgram, bool, &mut Window, &mut Context<Rustgram>);
@@ -215,8 +230,6 @@ pub struct Manage {
     rights: Rights,
     /// How long a restriction lasts, or a Unix time when it ends, or zero
     until: i64,
-    /// Who has made somebody what they are, and when
-    by: Option<(i64, i64)>,
     /// The flags that are shown one by one
     unfolded: Vec<&'static str>,
     boosts: i32,
@@ -246,9 +259,8 @@ pub struct Manage {
 pub enum Sure {
     /// Hiding when the user was seen, which hides it of others too
     HideSeen(crate::settings::window::Access),
-    /// Deleting everything a member has written
-    Erase { chat: i64, user: i64 },
-    Dismiss { chat: i64, user: i64 },
+    /// Removing a member
+    Kick { chat: i64, user: i64 },
     /// Letting somebody who was removed or restricted come and write again
     Unban { chat: i64, user: i64 },
     DropChat { chat: i64 },
@@ -361,6 +373,7 @@ async fn read_known(chat: i64, me: i64, owner: bool, client: i32) -> (Known, Opt
         (known.about, primary, found) = (info.description, info.invite_link, info.members);
     }
     known.statuses = users(&found).collect();
+    known.made = found.iter().filter_map(made_member).collect();
     if let Ok(enums::ChatMember::ChatMember(own)) = functions::get_chat_member(chat, user(me), client).await {
         known.statuses.insert(me, own.status);
     }
@@ -383,7 +396,20 @@ async fn read_known(chat: i64, me: i64, owner: bool, client: i32) -> (Known, Opt
     (known, public)
 }
 
+impl Known {
+    /// Whether the answer to the question `number` comes too late
+    fn newer(&self, number: u64) -> bool {
+        self.ready && self.number > number
+    }
+}
+
 impl Rustgram {
+    /// A number for a question or a box, which nothing else in the app has
+    pub fn next_number(&mut self) -> u64 {
+        self.manage_number += 1;
+        self.manage_number
+    }
+
     pub fn manage(&mut self) -> Option<&mut Manage> {
         self.open_box(|dialog| match dialog {
             Dialog::Manage(manage) => Some(manage),
@@ -435,29 +461,13 @@ impl Rustgram {
         }
         let known = self.known.get(&chat);
         let title = self.chat(chat).map(|chat| chat.title.clone()).unwrap_or_default();
-        let status = |id| known.and_then(|known| known.statuses.get(&id)).cloned();
         let mut permissions = known.map(|known| known.permissions.clone()).unwrap_or_default();
         let channel = self.is_channel(chat);
-        let mut rights = first_rights(channel);
-        let (mut until, mut custom) = (0, String::new());
         let (mut boosts, mut slow) = known.map_or((0, 0), |known| (known.boosts, known.slow));
-        match page {
-            Page::Permissions => {
-                if let Some(rights) = kept.rights.take() {
-                    (permissions, boosts, slow) = rights;
-                }
-            }
-            Page::Admin(id) => {
-                if let Some(Status::Administrator(admin)) = status(id) {
-                    (rights, custom) = (admin.rights, admin.custom_title);
-                }
-            }
-            Page::Limit(id) => {
-                if let Some(Status::Restricted(limit)) = status(id) {
-                    (permissions, until) = (limit.permissions, limit.restricted_until_date as i64);
-                }
-            }
-            _ => {}
+        if page == Page::Permissions
+            && let Some(rights) = kept.rights.take()
+        {
+            (permissions, boosts, slow) = rights;
         }
         let own_name = known.map(|known| known.own_name.clone()).unwrap_or_default();
         let about = known.map(|known| known.about.clone()).unwrap_or_default();
@@ -470,10 +480,7 @@ impl Rustgram {
             }
             Page::NewGroup => ((t("lng_dlg_new_group_name"), format!("{title} Chat")), none()),
             Page::Kind => (("", own_name), none()),
-            Page::Admin(id) => {
-                let owner = matches!(status(id), Some(Status::Creator(_)));
-                ((t(if owner { "lng_owner_badge" } else { "lng_admin_badge" }), custom), none())
-            }
+            Page::Admin(_) => ((t("lng_admin_badge"), String::new()), none()),
             Page::Crew(_) | Page::Choose(_) => ((t("lng_dlg_filter"), String::new()), none()),
             Page::EditLink => {
                 ((t("lng_group_invite_label_header"), String::new()), (t("lng_group_invite_custom_limit"), String::new()))
@@ -497,7 +504,7 @@ impl Rustgram {
         };
         let first = field(first, window, cx);
         let second = field(second, window, cx);
-        self.manage_number += 1;
+        let number = self.next_number();
         let manage = Manage {
             chat,
             page,
@@ -505,9 +512,8 @@ impl Rustgram {
             first,
             second,
             permissions,
-            rights,
-            until,
-            by: None,
+            rights: Rights::default(),
+            until: 0,
             unfolded: Vec::new(),
             boosts,
             slow,
@@ -524,7 +530,7 @@ impl Rustgram {
             error: None,
             busy: false,
             high: pages::high(window),
-            number: self.manage_number,
+            number,
         };
         self.ask(Dialog::Manage(manage), window, cx);
         if chat != 0 && !self.known.get(&chat).is_some_and(|known| known.ready) {
@@ -533,6 +539,73 @@ impl Rustgram {
         if matches!(page, Page::Crew(_) | Page::Choose(_)) {
             self.load_crew(cx);
         }
+        if let Some(id) = page.person() {
+            self.fill_person(cx);
+            self.load_person(chat, id, cx);
+        }
+    }
+
+    /// Shows in the box about somebody what they are.
+    fn fill_person(&mut self, cx: &mut Context<Self>) {
+        let Some((chat, id)) = self.manage().and_then(|manage| Some((manage.chat, manage.page.person()?))) else { return };
+        let known = self.known.get(&chat);
+        let small = self.td.is_some() && chat >= CHANNELS;
+        let mut rights = first_rights(self.is_channel(chat), small);
+        let mut permissions = known.map(|known| known.permissions.clone()).unwrap_or_default();
+        let (mut until, mut title) = (0, String::new());
+        match known.and_then(|known| known.statuses.get(&id)).cloned() {
+            Some(Status::Administrator(admin)) => (rights, title) = (admin.rights, admin.custom_title),
+            Some(Status::Restricted(limit)) => {
+                (permissions, until) = (limit.permissions, limit.restricted_until_date as i64);
+            }
+            _ => {}
+        }
+        let Some(manage) = self.manage() else { return };
+        (manage.rights, manage.permissions, manage.until) = (rights, permissions, until);
+        manage.first.clone().update(cx, |field, cx| field.set(&title, cx));
+    }
+
+    /// Asks what somebody is in a chat by now, and who has made them that. A
+    /// box about them waits for it: what is saved starts from what they are.
+    pub fn load_person(&mut self, chat: i64, id: i64, cx: &mut Context<Self>) {
+        let Some(client) = self.client() else { return };
+        let of = |manage: &&mut Manage| manage.chat == chat && manage.page.person() == Some(id);
+        let number = self.manage().filter(of).map(|manage| {
+            manage.busy = true;
+            manage.number
+        });
+        cx.spawn(async move |this, cx| {
+            let found = functions::get_chat_member(chat, user(id), client).await;
+            let _ = this.update(cx, |this, cx| {
+                match found {
+                    Ok(enums::ChatMember::ChatMember(member)) => {
+                        let known = this.known.entry(chat).or_default();
+                        known.statuses.insert(id, member.status);
+                        known.made.insert(id, (member.inviter_user_id, member.joined_chat_date as i64));
+                        if let Some(manage) = number.and_then(|number| this.manage_of(number)) {
+                            manage.busy = false;
+                            this.fill_person(cx);
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("TDLib: {} {}", error.code, error.message);
+                        // The box goes on waiting: nothing can be saved in it.
+                        if let Some(manage) = number.and_then(|number| this.manage_of(number)) {
+                            manage.error = Some(explain(&error.message));
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Opens the menu of a member, which tells what they are by now.
+    pub fn open_member_menu(&mut self, chat: i64, id: i64, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.member_menu = Some((chat, id, at));
+        self.load_person(chat, id, cx);
+        cx.notify();
     }
 
     /// Asks something in the box, which stays as it is under the question.
@@ -583,24 +656,38 @@ impl Rustgram {
         let me = self.me;
         let Some(client) = self.client() else {
             self.make_up_known(chat);
-            return self.put_known(chat, None, cx);
+            return self.put_known(chat, 0, None, cx);
         };
         let owner = self.chat(chat).is_some_and(|chat| chat.power.owner);
+        let number = self.next_number();
         cx.spawn(async move |this, cx| {
             let known = read_known(chat, me, owner, client).await;
-            let _ = this.update(cx, |this, cx| this.put_known(chat, Some(known), cx));
+            let _ = this.update(cx, |this, cx| this.put_known(chat, number, Some(known), cx));
         })
         .detach();
     }
 
-    /// Keeps what Telegram has told, and shows it where a box waits for it.
-    fn put_known(&mut self, chat: i64, found: Option<(Known, Option<String>)>, cx: &mut Context<Self>) {
+    /// Keeps what Telegram has told as an answer to the question `number`, and
+    /// shows it where a box waits for it.
+    fn put_known(&mut self, chat: i64, number: u64, found: Option<(Known, Option<String>)>, cx: &mut Context<Self>) {
         let mut first = true;
         if let Some((mut known, public)) = found {
-            first = !self.known.get(&chat).is_some_and(|known| known.ready);
-            if let Some(manage) = self.manage().filter(|manage| manage.chat == chat) {
-                known.statuses.extend(manage.crew.statuses());
+            let old = self.known.remove(&chat).unwrap_or_default();
+            if old.newer(number) {
+                self.known.insert(chat, old);
+                return;
             }
+            (first, known.number) = (!old.ready, number);
+            // Not everybody is in the answer: those who are looked at stay.
+            let mut seen = Vec::new();
+            if let Some(manage) = self.manage().filter(|manage| manage.chat == chat) {
+                seen = manage.crew.statuses();
+                seen.extend(manage.page.person().and_then(|id| Some((id, old.statuses.get(&id)?.clone()))));
+            }
+            for (id, status) in seen {
+                known.statuses.entry(id).or_insert(status);
+            }
+            known.made = old.made.into_iter().chain(known.made).collect();
             if let (Some(td), Some(name)) = (&mut self.td, public) {
                 match name.is_empty() {
                     true => drop(td.usernames.remove(&chat)),
@@ -631,6 +718,9 @@ impl Rustgram {
                     field.update(cx, |field, cx| field.set(&text, cx));
                 }
             }
+        }
+        if first {
+            self.fill_person(cx);
         }
         cx.notify();
     }
@@ -788,6 +878,7 @@ impl Rustgram {
             let result = work.await;
             // The next page shows what there is now, and this one too if only a
             // part of the work was done.
+            let Ok(asked) = this.update(cx, |this, _| this.next_number()) else { return };
             let known = match (result.as_ref().ok().or(Some(&chat).filter(|chat| **chat != 0)), client) {
                 (Some(id), Some(client)) => Some(read_known(*id, me, owner, client).await),
                 _ => None,
@@ -795,7 +886,7 @@ impl Rustgram {
             let _ = this.update_in(cx, |this, window, cx| {
                 match result {
                     Ok(id) => {
-                        this.put_known(id, known, cx);
+                        this.put_known(id, asked, known, cx);
                         if this.manage_of(number).is_some() {
                             this.manage_next(id, next, window, cx);
                         }
@@ -807,7 +898,7 @@ impl Rustgram {
                         }
                     }
                     Err(error) => {
-                        this.put_known(chat, known, cx);
+                        this.put_known(chat, asked, known, cx);
                         this.manage_refused(number, error, cx);
                     }
                 }
@@ -956,6 +1047,14 @@ mod tests {
         assert!(role(None).is_empty() && !is_member(&Status::Left) && is_member(&member));
         assert_eq!(Power::of(&member), Power::default());
         assert!(Power::of(&owner).owner);
+    }
+
+    #[test]
+    fn an_earlier_question_does_not_undo_a_later_answer() {
+        let known = |ready, number| Known { ready, number, ..Known::default() };
+        assert!(known(true, 5).newer(4) && !known(true, 5).newer(6));
+        // Only a part of it is known: people from the profile
+        assert!(!known(false, 5).newer(4));
     }
 
     #[test]

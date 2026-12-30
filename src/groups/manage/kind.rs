@@ -480,6 +480,11 @@ impl Rustgram {
         request: impl Future<Output = Result<(), types::Error>> + 'static,
         cx: &mut Context<Self>,
     ) {
+        // What was asked for before the change does not tell of it.
+        let number = self.next_number();
+        if let Some(known) = self.known.get_mut(&chat) {
+            known.number = number;
+        }
         cx.spawn(async move |this, cx| {
             let Err(error) = request.await else { return };
             eprintln!("TDLib: {} {}", error.code, error.message);

@@ -10,13 +10,8 @@ impl Rustgram {
     /// The title, the question, its choice and the main button
     pub fn sure_words(&self, sure: &Sure) -> (&'static str, String, &'static str) {
         match sure {
-            Sure::Erase { chat, user } => {
-                let (name, place) = (self.chat_name(*user), self.chat_name(*chat));
-                let text = format!("{name}: удалить все сообщения из «{place}» у всех? Вернуть их не получится.");
-                ("Удаление сообщений", text, "Удалить")
-            }
-            Sure::Dismiss { user, .. } => {
-                let text = tf("lng_profile_sure_remove_admin", &[("user", &self.name_seen(*user))]);
+            Sure::Kick { chat, user } => {
+                let text = self.kick_words(*chat, *user).unwrap_or_else(|| t("lng_error_cant_ban_admin").into());
                 ("", text, t("lng_box_remove"))
             }
             Sure::Unban { user, .. } => {
@@ -178,19 +173,12 @@ impl Rustgram {
                     }
                 }
             },
-            Sure::Dismiss { chat, user } => {
-                let status = Status::Member(Default::default());
-                self.set_member(chat, user, status, None, window, cx);
+            Sure::Kick { chat, user } => {
+                self.set_member(chat, user, Status::Banned(Default::default()), None, window, cx)
             }
             Sure::Unban { chat, user: id } => {
                 let known = self.known.get_mut(&chat).and_then(|known| known.statuses.get_mut(&id));
-                // Who was removed does not come back by that.
-                let left = match known.as_deref() {
-                    Some(Status::Banned(_)) => true,
-                    Some(Status::Restricted(limit)) => !limit.is_member,
-                    _ => false,
-                };
-                let status = if left { Status::Left } else { Status::Member(Default::default()) };
+                let status = freed(known.as_deref());
                 let Some(client) = client else {
                     if let Some(known) = known {
                         *known = status;
@@ -201,15 +189,6 @@ impl Rustgram {
                     functions::set_chat_member_status(chat, user(id), status, client).await?;
                     Ok(chat)
                 });
-            }
-            Sure::Erase { chat, user: id } => {
-                if let Some(client) = client {
-                    let request = functions::delete_chat_messages_by_sender(chat, user(id), client);
-                    self.attempt("Не удалось удалить", cx, request);
-                } else if let Some(chat) = self.chat_mut(chat) {
-                    chat.messages.retain(|message| message.sender_id != id);
-                    self.rebuild();
-                }
             }
             Sure::DropChat { chat } => {
                 if let Some(client) = client {

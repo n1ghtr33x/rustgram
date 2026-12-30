@@ -319,6 +319,7 @@ impl Rustgram {
                 if let Some(known) = this.known.get_mut(&chat) {
                     let status = |one: &Fellow| Some((one.id, one.status.clone()?));
                     known.statuses.extend(people.iter().filter_map(status));
+                    known.made.extend(people.iter().filter(|one| one.status.is_some()).map(|one| (one.id, (one.by, one.date))));
                 }
                 let Some(manage) = this.manage() else { return };
                 let crew = &mut manage.crew;
@@ -404,10 +405,9 @@ impl Rustgram {
         let id = one.id;
         let Some(chat) = self.manage().map(|manage| manage.chat) else { return };
         let status = self.known.get(&chat).and_then(|known| known.statuses.get(&id)).cloned();
-        let by = (!choose).then_some((one.by, one.date));
         match role {
             Role::Admins if !matches!(status, Some(Status::Creator(_))) => {
-                self.manage_person(Page::Admin(id), by, window, cx)
+                self.manage_person(Page::Admin(id), window, cx)
             }
             Role::Exceptions => match status {
                 Some(Status::Creator(_)) => self.notify_user(t("lng_error_cant_ban_admin").into(), cx),
@@ -417,10 +417,10 @@ impl Rustgram {
                 Some(Status::Administrator(_)) => {
                     let words = t("lng_sure_ban_admin").into();
                     self.manage_quest("", words, t("lng_box_yes"), cx, move |this, _, window, cx| {
-                        this.manage_person(Page::Limit(id), None, window, cx)
+                        this.manage_person(Page::Limit(id), window, cx)
                     })
                 }
-                _ => self.manage_person(Page::Limit(id), by, window, cx),
+                _ => self.manage_person(Page::Limit(id), window, cx),
             },
             Role::Removed if choose => self.manage_kick(id, cx),
             _ => {
@@ -490,14 +490,11 @@ impl Rustgram {
                 _ => None,
             };
             let taken = taken.filter(|_| !choose && editable).map(|label| {
-                let view = cx.weak_entity();
+                let (view, free) = (cx.weak_entity(), freed(one.status.as_ref()));
                 row_link(label, move |_, window, cx| {
                     let _ = view.update(cx, |this, cx| match role {
                         Role::Admins => this.manage_dismiss(id, cx),
-                        _ => {
-                            let free = if role == Role::Removed { Status::Left } else { Status::Member(Default::default()) };
-                            this.set_member(chat, id, free, Some(Page::Crew(role)), window, cx)
-                        }
+                        _ => this.set_member(chat, id, free.clone(), Some(Page::Crew(role)), window, cx),
                     });
                 })
             });
@@ -507,8 +504,7 @@ impl Rustgram {
                 .children(taken)
                 .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    this.member_menu = Some((chat, id, event.position));
-                    cx.notify();
+                    this.open_member_menu(chat, id, event.position, cx);
                 }))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.crew_press(role, choose, pressed.clone(), window, cx)

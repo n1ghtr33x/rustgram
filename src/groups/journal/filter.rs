@@ -218,7 +218,7 @@ impl Rustgram {
             (journal.kinds.clone(), &journal.unfolded),
             |_| None,
             |this| this.journal().map(|journal| (&mut journal.kinds, &mut journal.unfolded)),
-            |_, _| {},
+            (|key| key, |_, _| {}),
             cx,
         );
         let count = journal.admins.len();

@@ -2,20 +2,12 @@
 
 use super::*;
 use crate::{
-    kit::{boxes::Dialog, lang::t},
+    kit::{boxes::Dialog, emoji, lang::t},
     telegram::td::CHANNELS,
     ui::{Rustgram, menu_item, popup},
 };
-use gpui::{
-    AnyElement, Context, Window, };
-use tdlib_rs::{
-    enums::{
-        ChatMemberStatus as Status,
-        FailedToAddMembers, MessageSender,
-    },
-    functions,
-    types::{self},
-};
+use gpui::AnyElement;
+use tdlib_rs::enums::FailedToAddMembers;
 
 pub fn is_member(status: &Status) -> bool {
     match status {
@@ -108,8 +100,10 @@ impl Rustgram {
     pub fn render_member_menu(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (chat, member, at) = self.member_menu?;
         let power = self.chat(chat)?.power;
-        let status = self.known.get(&chat).and_then(|known| known.statuses.get(&member));
+        let known = self.known.get(&chat);
+        let status = known.and_then(|known| known.statuses.get(&member));
         let channel = self.is_channel(chat);
+        let large = self.td.is_none() || chat < CHANNELS;
         let mut items = Vec::new();
         let mut item = |id: &'static str, icon, label: &'static str, press: Press| {
             items.push(menu_item(id, icon, t(label), scale).on_click(cx.listener(move |this, _, window, cx| {
@@ -127,53 +121,63 @@ impl Rustgram {
                 this.open_profile(member, cx)
             }),
         );
-        let editable = match status {
+        // canRestrictParticipant
+        let free = match status {
             Some(Status::Creator(_)) => false,
             Some(Status::Administrator(admin)) => admin.can_be_edited,
             _ => true,
-        } && member != self.me;
+        } && member != self.me && power.ban;
         let admin = matches!(status, Some(Status::Administrator(_)));
         let removed = matches!(status, Some(Status::Banned(_)));
-        if editable && power.promote && !removed {
+        if removed && free && !channel && large {
+            if power.invite || known.is_some_and(|known| known.permissions.can_invite_users) {
+                item("member-back", "menu_invite", "lng_context_add_to_group", Box::new(move |this, window, cx| {
+                    this.take_back(chat, member, window, cx)
+                }));
+            }
+            item("member-forget", "menu_delete", "lng_profile_delete_removed", Box::new(move |this, window, cx| {
+                this.set_member(chat, member, Status::Left, None, window, cx)
+            }));
+        }
+        if !removed && power.promote && self.may_edit_admin(chat, member) {
             let label = if admin { "lng_context_edit_permissions" } else { "lng_context_promote_admin" };
             let icon = if admin { "menu_admin" } else { "menu_admin_promote" };
             item("member-admin", icon, label, Box::new(move |this, window, cx| {
                 this.member_page(chat, Page::Admin(member), window, cx)
             }));
         }
-        if editable && power.ban && !admin && !channel && !removed {
+        if !removed && free && !channel && (large || power.owner) {
             item("member-limit", "menu_permissions", "lng_context_restrict_user", Box::new(move |this, window, cx| {
                 this.member_page(chat, Page::Limit(member), window, cx)
             }));
         }
-        let person = self.people.get(&member).is_some_and(|person| !person.bot);
-        let large = self.td.is_none() || chat < CHANNELS;
-        if power.owner && person && member != self.me && large && !removed {
-            let label = if channel { "lng_rights_transfer_channel" } else { "lng_rights_transfer_group" };
-            item("member-give", "menu_admin", label, Box::new(move |this, window, cx| {
-                this.ask_form(crate::settings::account::Step::Give { chat, user: member }, window, cx)
+        if !removed && free {
+            let label = if channel { "lng_profile_kick" } else { "lng_context_remove_from_group" };
+            item("member-ban", "menu_remove", label, Box::new(move |this, window, cx| match this.manage().is_some() {
+                true => this.manage_kick(member, cx),
+                false => this.ask(Dialog::Sure(Sure::Kick { chat, user: member }), window, cx),
             }));
         }
-        if editable && admin && power.promote {
-            item("member-dismiss", "menu_remove", "lng_rights_dismiss_admin", Box::new(move |this, window, cx| {
-                this.ask(Dialog::Sure(Sure::Dismiss { chat, user: member }), window, cx)
-            }));
-        }
-        if editable && power.erase && !channel && large {
-            item("member-erase", "menu_delete", "own_manage_erase_all", Box::new(move |this, window, cx| {
-                this.ask(Dialog::Sure(Sure::Erase { chat, user: member }), window, cx)
-            }));
-        }
-        if editable && power.ban {
-            let label = match (removed, channel) {
-                (true, _) => "lng_profile_delete_removed",
-                (_, true) => "own_manage_remove_from_channel",
-                _ => "lng_context_remove_from_group",
-            };
-            item("member-ban", "menu_block", label, Box::new(move |this, window, cx| match removed {
-                true => this.set_member(chat, member, Status::Left, None, window, cx),
-                false => this.manage_ban(chat, member, None, window, cx),
-            }));
+        // addInfoAction
+        if let Some((words, _, by)) = self.made_words(chat, member, "**") {
+            let line = div().absolute().left_0().right_0().top(px(-6.)).h(px(1.)).bg(c("menuSeparatorFg"));
+            let info = div()
+                .id("member-made")
+                .relative()
+                .mt(px(11.))
+                .px(px(17.))
+                .py(px(8.))
+                .max_w(px(260.))
+                .whitespace_normal()
+                .cursor_pointer()
+                .hover(|s| s.bg(c("windowBgOver")))
+                .child(line)
+                .child(emoji::rich(&words));
+            items.push(info.on_click(cx.listener(move |this, _, window, cx| {
+                this.member_menu = None;
+                this.close_boxes(window, cx);
+                this.open_profile(by, cx);
+            })));
         }
         Some(popup(
             at,
@@ -185,11 +189,26 @@ impl Rustgram {
         ))
     }
 
+    /// ParticipantsBoxController::unkickParticipant: somebody who was removed
+    /// is a member again. The list stays.
+    fn take_back(&mut self, chat: i64, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(client) = self.client() else {
+            return self.set_member(chat, id, Status::Member(Default::default()), None, window, cx);
+        };
+        let next = self.manage().map(|manage| manage.page);
+        self.act("", next, window, cx, async move {
+            match add_people(chat, vec![id], 0, client).await?.is_empty() {
+                true => Ok(chat),
+                false => Err(types::Error { code: 403, message: "USER_PRIVACY_RESTRICTED".into() }),
+            }
+        });
+    }
+
     /// What somebody may do, from their menu. A list that is open comes back
     /// after it.
     fn member_page(&mut self, chat: i64, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         match self.manage().is_some() {
-            true => self.manage_person(page, None, window, cx),
+            true => self.manage_person(page, window, cx),
             false => self.ask_manage(chat, page, window, cx),
         }
     }
@@ -214,14 +233,32 @@ impl Rustgram {
             self.show_members(chat);
             return self.manage_next(chat, next, window, cx);
         };
-        self.act("", next, window, cx, async move {
-            // A small group can remove people as it is: ChatParticipants::kick.
-            let plain = matches!(status, Status::Left | Status::Member(_) | Status::Banned(_));
-            let chat = if plain { chat } else { lift(chat, client).await? };
-            functions::set_chat_member_status(chat, user(id), status, client).await?;
-            Ok(chat)
-        });
+        self.act("", next, window, cx, put_status(chat, id, status, client));
     }
+}
+
+/// Whether a small group has to be raised before somebody can be this in it.
+/// It can remove people as it is, and make admins with the usual rights:
+/// ChatParticipants::kick and SaveAdminCallback.
+fn raises(status: &Status) -> bool {
+    match status {
+        Status::Administrator(admin) => !admin.custom_title.is_empty() || !small_rights(&admin.rights),
+        Status::Restricted(_) => true,
+        _ => false,
+    }
+}
+
+/// Makes somebody what `status` tells, and returns the chat.
+pub async fn put_status(chat: i64, id: i64, status: Status, client: i32) -> Result<i64, types::Error> {
+    let chat = if raises(&status) { lift(chat, client).await? } else { chat };
+    functions::set_chat_member_status(chat, user(id), status, client).await?;
+    Ok(chat)
+}
+
+/// Who has made a member what they are, and when
+pub fn made_member(member: &types::ChatMember) -> Option<(i64, (i64, i64))> {
+    let MessageSender::User(user) = &member.member_id else { return None };
+    Some((user.user_id, (member.inviter_user_id, member.joined_chat_date as i64)))
 }
 
 /// The people among members, without channels

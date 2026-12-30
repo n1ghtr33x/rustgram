@@ -146,6 +146,6 @@ impl Rustgram {
 }
 
 fn first_admin(channel: bool) -> ChatMemberStatusAdministrator {
-    let rights = crate::groups::manage::first_rights(channel);
+    let rights = crate::groups::manage::first_rights(channel, false);
     ChatMemberStatusAdministrator { can_be_edited: true, rights, ..Default::default() }
 }
