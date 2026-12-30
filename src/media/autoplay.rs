@@ -65,7 +65,6 @@ pub fn small(chat: i64, message: i64) {
 
 /// The picture of a film at this moment, once it plays by itself. `drawn` is
 /// its size in screen pixels.
-#[allow(dead_code)] // ui/pictures.rs calls it once both branches are merged.
 pub fn frame(message: i64, media: &Media, context: &RowContext, drawn: (f32, f32)) -> Option<Arc<RenderImage>> {
     let clip = media.clip.filter(|_| media.kind == MediaKind::Video)?;
     let key = (context.chat, message);

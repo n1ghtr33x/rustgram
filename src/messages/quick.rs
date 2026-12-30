@@ -78,7 +78,7 @@ impl Rustgram {
         div().flex().flex_wrap().children(cells)
     }
 
-    fn choose_quick(&mut self, kind: ReactionKind, cx: &mut Context<Self>) {
+    pub fn choose_quick(&mut self, kind: ReactionKind, cx: &mut Context<Self>) {
         self.quick = Some(kind.clone());
         cx.notify();
         if let Some(client) = self.client() {

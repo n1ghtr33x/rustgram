@@ -3,7 +3,7 @@
 //! Every offset counts bytes of the original text. Emoji stand-ins keep them valid.
 
 use crate::{
-    kit::emoji::{self, Prepared},
+    kit::{anim, emoji::{self, Prepared}, particles},
     messages::{code, history::Places},
     kit::icons::icon,
     ui::{FONT, Rustgram},
@@ -16,13 +16,15 @@ use gpui::{
 };
 use std::{
     cell::RefCell,
-    collections::HashSet,
+    collections::{HashMap, HashSet},
+    hash::{DefaultHasher, Hash, Hasher},
     ops::Range,
     rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicU32, Ordering},
     },
+    time::Instant,
 };
 
 const LINE: f32 = 18.;
@@ -115,8 +117,8 @@ pub struct Selecting {
     moved: bool,
     /// What a double click took; dragging on never makes it smaller
     word: Range<usize>,
-    /// Messages whose spoilers have been opened
-    revealed: HashSet<(i64, i64)>,
+    /// The spoilers that have been opened, and when
+    revealed: HashMap<Secret, Instant>,
     /// Folded quotes that have been opened, by message and place
     opened: HashSet<((i64, i64), usize)>,
     /// The link under the last right click
@@ -124,6 +126,16 @@ pub struct Selecting {
 }
 
 pub type Selected = Rc<RefCell<Selecting>>;
+
+/// What a message hides: another text or another photo in it is another
+/// secret, so what comes with an edit is closed again.
+pub type Secret = ((i64, i64), u64);
+
+pub fn secret(key: (i64, i64), what: impl Hash) -> Secret {
+    let mut print = DefaultHasher::new();
+    what.hash(&mut print);
+    (key, print.finish())
+}
 
 impl Selecting {
     fn range(&self) -> Range<usize> {
@@ -167,12 +179,14 @@ impl Selecting {
         self.key
     }
 
-    pub fn is_revealed(&self, key: (i64, i64)) -> bool {
-        self.revealed.contains(&key)
+    pub fn reveal(&mut self, secret: Secret) {
+        self.revealed.entry(secret).or_insert_with(Instant::now);
     }
 
-    pub fn reveal(&mut self, key: (i64, i64)) {
-        self.revealed.insert(key);
+    /// How much of the particles over a spoiler is left: they fade in
+    /// fadeWrapDuration, and what is under them comes up as they do.
+    pub fn veil(&self, secret: Secret) -> f32 {
+        self.revealed.get(&secret).map_or(1., |since| 1. - anim::progress(*since, 200))
     }
 
     pub fn is_open(&self, key: (i64, i64), quote: usize) -> bool {
@@ -258,7 +272,8 @@ fn runs(
     entities: &[Entity],
     look: &Look,
     shape: &Shape,
-    hidden: bool,
+    // How much of the particles is over the spoilers
+    veil: f32,
 ) -> Vec<TextRun> {
     let len = prepared.text.len();
     let mut cuts = vec![0, len];
@@ -294,7 +309,7 @@ fn runs(
                 None => look.text,
             };
         }
-        let mut covered = false;
+        let mut covered = 0.;
         let here = entities
             .iter()
             .filter(|entity| entity.range.start <= start + from && entity.range.end >= start + to);
@@ -307,7 +322,7 @@ fn runs(
                     run.strikethrough =
                         Some(StrikethroughStyle { thickness: px(1.), color: Some(run.color) })
                 }
-                Kind::Spoiler => covered = hidden,
+                Kind::Spoiler => covered = veil,
                 Kind::Code => {
                     run.font.family = MONO.into();
                     run.color = look.mono;
@@ -319,9 +334,14 @@ fn runs(
         if prepared.emoji.iter().any(|(range, _)| range.contains(&from)) {
             run.font = gpui::font(emoji::FAMILY);
         }
-        if covered {
-            run.color = look.text.opacity(0.);
+        if covered == 1. {
             (run.underline, run.strikethrough) = (None, None);
+        }
+        if covered > 0. {
+            let clear = move |color: Hsla| color.opacity(1. - covered);
+            run.color = run.color.opacity(1. - covered);
+            run.underline = run.underline.map(|line| UnderlineStyle { color: line.color.map(clear), ..line });
+            run.strikethrough = run.strikethrough.map(|line| StrikethroughStyle { color: line.color.map(clear), ..line });
         }
         run
     };
@@ -337,7 +357,7 @@ pub fn field_runs(prepared: &Prepared, entities: &[Entity], look: &Look) -> Vec<
             _ => entity.clone(),
         })
         .collect();
-    let mut runs = runs(prepared, 0, &shown, look, &Shape::Plain, false);
+    let mut runs = runs(prepared, 0, &shown, look, &Shape::Plain, 0.);
     let mut at = 0;
     for run in &mut runs {
         let plate = entities.iter().any(|entity| {
@@ -377,7 +397,7 @@ pub fn measure(
     for (i, (range, shape)) in blocks.iter().enumerate() {
         let side = if *shape == Shape::Plain { 0. } else { QUOTE_LEFT + QUOTE_RIGHT };
         let prepared = emoji::prepare(&text[range.clone()]);
-        let runs = runs(&prepared, range.start, entities, &look, shape, false);
+        let runs = runs(&prepared, range.start, entities, &look, shape, 0.);
         let lines = window
             .text_system()
             .shape_text(prepared.text.clone().into(), px(text_size()), &runs, Some(px(max - side)), None)
@@ -565,13 +585,16 @@ pub fn draw(
     selected: &Selected,
     view: &WeakEntity<Rustgram>,
 ) -> Div {
-    let hidden = entities.iter().any(|entity| entity.kind == Kind::Spoiler)
-        && !selected.borrow().revealed.contains(&key);
+    let secrets: Vec<Range<usize>> =
+        entities.iter().filter(|entity| entity.kind == Kind::Spoiler).map(|entity| entity.range.clone()).collect();
+    let own = secret(key, (text, &secrets));
+    let veil = if secrets.is_empty() { 0. } else { selected.borrow().veil(own) };
+    let hidden = veil == 1.;
     let mut laid = Vec::new();
     let mut parts: Vec<AnyElement> = Vec::new();
     for (i, (range, shape)) in blocks(text, entities).into_iter().enumerate() {
         let prepared = emoji::prepare(&text[range.clone()]);
-        let runs = runs(&prepared, range.start, entities, &look, &shape, hidden);
+        let runs = runs(&prepared, range.start, entities, &look, &shape, veil);
         let styled = StyledText::new(prepared.text).with_runs(runs);
         let folds = shape == Shape::Quote(true) && long.contains(&range.start);
         let closed = folds && !selected.borrow().is_open(key, range.start);
@@ -631,7 +654,7 @@ pub fn draw(
                             .child(div().min_w_0().truncate().child(label))
                             .child(icon("chat_mini_copy", look.bar, scale))
                             .on_click(move |_, _, cx| {
-                                let _ = view.update(cx, |this, cx| this.copy_text(code.clone(), cx));
+                                let _ = view.update(cx, |this, cx| this.copy_code(key, code.clone(), cx));
                             }),
                     )
                     .child(styled)
@@ -660,6 +683,18 @@ pub fn draw(
             },
         )
     };
+    // The colour of the particles is the one that the element around has for
+    // its words, as spoilerFg is that of the time.
+    let mist = (veil > 0.).then(|| {
+        let (laid, secrets) = (laid.clone(), secrets.clone());
+        let paint = move |bounds: Bounds<Pixels>, _, window: &mut Window, cx: &mut App| {
+            let places: Vec<_> = secrets.iter().flat_map(|part| laid.iter().flat_map(|laid| laid.cover(part))).collect();
+            let color = window.text_style().color;
+            particles::cover(&places, bounds.origin, Default::default(), Some(color), window, cx);
+        };
+        // The opacity counts for what is inside of an element.
+        div().absolute().inset_0().opacity(veil).child(canvas(|_, _, _| (), paint).size_full())
+    });
     let front = canvas(
         {
             let (laid, selected) = (laid.clone(), selected.clone());
@@ -682,18 +717,9 @@ pub fn draw(
             let entities = Rc::new(entities.to_vec());
             let long = long.to_vec();
             move |_, hitbox: gpui::Hitbox, window, _| {
-                let covered: Vec<Range<usize>> = entities
-                    .iter()
-                    .filter(|entity| hidden && entity.kind == Kind::Spoiler)
-                    .map(|entity| entity.range.clone())
-                    .collect();
-                paint_emoji(&laid, &covered, &pictures, window);
-                for bounds in covered.iter().flat_map(|part| laid.iter().flat_map(|l| l.cover(part))) {
-                    let inner = Bounds::new(
-                        bounds.origin + point(px(0.), px(2.)),
-                        size(bounds.size.width, bounds.size.height - px(4.)),
-                    );
-                    window.paint_quad(fill(inner, look.text.opacity(0.45)).corner_radii(px(3.)));
+                paint_emoji(&laid, if hidden { &secrets } else { &[] }, &pictures, window);
+                if veil > 0. && !hidden {
+                    window.request_animation_frame();
                 }
 
                 let mouse = window.mouse_position();
@@ -807,7 +833,7 @@ pub fn draw(
                             entities.iter().find(|e| e.kind == *kind && e.range.contains(&at))
                         };
                         if hidden && within(&Kind::Spoiler).is_some() {
-                            state.revealed.insert(key);
+                            state.reveal(own);
                             window.refresh();
                             return;
                         }
@@ -816,7 +842,7 @@ pub fn draw(
                             let _ = view.update(cx, |this, cx| this.follow(link, window, cx));
                         } else if let Some(code) = within(&Kind::Code) {
                             let code = text.get(code.range.clone()).unwrap_or_default().to_string();
-                            let _ = view.update(cx, |this, cx| this.copy_text(code, cx));
+                            let _ = view.update(cx, |this, cx| this.copy_code(key, code, cx));
                         } else if let Some(start) = laid
                             .iter()
                             .map(|laid| &laid.range)
@@ -839,6 +865,7 @@ pub fn draw(
         .line_height(px(line_height()))
         .child(behind.absolute().inset_0())
         .children(parts)
+        .children(mist)
         .child(front.absolute().inset_0())
 }
 
@@ -902,7 +929,8 @@ mod tests {
         let entities = [entity(0..4, Kind::Bold), entity(2..9, Kind::Spoiler), entity(3..99, Kind::Italic)];
         let prepared = emoji::prepare(text);
         for hidden in [false, true] {
-            let runs = runs(&prepared, 0, &entities, &look, &Shape::Plain, hidden);
+            let veil = if hidden { 1. } else { 0. };
+            let runs = runs(&prepared, 0, &entities, &look, &Shape::Plain, veil);
             assert_eq!(runs.iter().map(|run| run.len).sum::<usize>(), text.len());
             assert_eq!(runs.iter().any(|run| run.color.a == 0.), hidden);
             assert_eq!(runs[0].font.weight, FontWeight::SEMIBOLD);
@@ -928,6 +956,17 @@ mod tests {
         // The word stays whole.
         assert_eq!(extend(&(5..8), 6), (5, 8));
         assert_eq!(extend(&(5..8), 2), (8, 2));
+    }
+
+    #[test]
+    fn an_edit_closes_a_spoiler() {
+        let mut state = Selecting::default();
+        let hidden = |text: &'static str, range: Range<usize>| secret((1, 2), (text, [range]));
+        state.reveal(hidden("да нет", 3..6));
+        assert!(state.veil(hidden("да нет", 3..6)) <= 1. && state.revealed.contains_key(&hidden("да нет", 3..6)));
+        for other in [hidden("да или", 3..6), hidden("да нет", 0..6), secret((1, 3), ("да нет", [3..6])), secret((1, 2), 7)] {
+            assert_eq!(state.veil(other), 1.);
+        }
     }
 
     #[test]

@@ -1,0 +1,865 @@
+//! Reactions: what stands under a message, the strip over its menu, and the
+//! way of a chosen one to its place.
+
+use crate::{
+    kit::{anim, emoji, icons::icon, theme::c},
+    messages::interact::short_count,
+    telegram::model::{Chat, ChatKind, Message, Reaction, ReactionKind},
+    ui::{Menu, RowContext, Rustgram, avatar, custom_picture},
+};
+use gpui::{
+    AnyElement, Bounds, Context, Corners, Div, FontWeight, Hsla, Img, Pixels, Point, RenderImage,
+    ScrollHandle, Size, Stateful, Window, canvas, deferred, div, img, point, prelude::*, px, size,
+};
+use std::{
+    cell::{Cell, RefCell},
+    path::PathBuf,
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tdlib_rs::{
+    enums::{AvailableReactions, EmojiReaction, ReactionType},
+    functions,
+};
+
+/// reactionInlineSize, and reactionInlinePadding (5, 2, 7, 2) around it
+const INLINE: f32 = 18.;
+const CHIP: f32 = 22.;
+const LEFT: f32 = 5.;
+const RIGHT: f32 = 7.;
+const SKIP: f32 = 3.; // reactionInlineSkip
+const BETWEEN: f32 = 4.; // reactionInlineBetween
+/// reactionInlineInBubbleLeft: how far they stand out of the text of a bubble
+pub const INSET: f32 = 3.;
+/// reactionInlineUserpics: size and shift
+const FACE: f32 = 20.;
+const FACE_SHIFT: f32 = 7.;
+
+/// kFlyDuration, and how high the way goes over both of its ends: reactionFlyUp
+const FLY: u64 = 300;
+const FLY_UP: f32 = 50.;
+/// The side of the picture of an emoji that flies: it is as large as the
+/// chosen one of the strip.
+const FLYING: f32 = 32.;
+/// reactionInlineImage twice: the side of the animation around a reaction
+const AROUND: f32 = 64.;
+
+/// A person beside a reaction
+#[derive(Clone)]
+pub struct Face {
+    pub id: i64,
+    pub name: String,
+    pub photo: Option<PathBuf>,
+}
+
+/// InlineListDataFromMessage: in a chat with one person it is known whose
+/// every reaction is, and their photos stand in place of the count. `pair` is
+/// that person and the user.
+fn whose<'a>(reaction: &Reaction, pair: Option<&'a [Face; 2]>) -> Vec<&'a Face> {
+    let Some([other, me]) = pair else { return Vec::new() };
+    let other = (!reaction.chosen || reaction.count > 1).then_some(other);
+    other.into_iter().chain(reaction.chosen.then_some(me)).collect()
+}
+
+type Measure<'a> = &'a dyn Fn(&str, FontWeight) -> f32;
+
+/// How reactions share the lines: the width of each, and the height and the
+/// width of the last line of all.
+pub struct Chips {
+    widths: Vec<f32>,
+    pub width: f32,
+    pub last: f32,
+    pub height: f32,
+}
+
+pub fn lay_chips(reactions: &[Reaction], pair: Option<&[Face; 2]>, max: f32, measure: Measure) -> Chips {
+    let mut chips = Chips { widths: Vec::new(), width: 0., last: 0., height: 0. };
+    for reaction in reactions {
+        let width = LEFT + INLINE + match whose(reaction, pair).len() {
+            0 => SKIP + measure(&short_count(reaction.count), FontWeight::SEMIBOLD) + RIGHT,
+            // reactionInlineUserpicsPadding is 1 on every side.
+            faces => 2. + FACE + (faces - 1) as f32 * (FACE - FACE_SHIFT),
+        };
+        if chips.last > 0. && chips.last + BETWEEN + width <= max {
+            chips.last += BETWEEN + width;
+        } else {
+            chips.last = width;
+            chips.height += CHIP + if chips.height > 0. { BETWEEN } else { 0. };
+        }
+        chips.width = chips.width.max(chips.last);
+        chips.widths.push(width);
+    }
+    chips
+}
+
+/// What the reactions lie on
+#[derive(Clone, Copy)]
+pub enum Ground {
+    /// The bubble of a message: whether it is the user's, whether it is chosen,
+    /// and its colour
+    Bubble { out: bool, chosen: bool, bg: Hsla },
+    Wall,
+}
+
+impl Ground {
+    /// InlineList::paint: the colour of a reaction and of its words.
+    fn colors(self, mine: bool) -> (Hsla, Hsla) {
+        let Self::Bubble { out, chosen, .. } = self else {
+            let (bg, fg) = (crate::kit::backdrop::service_bg(), c("msgServiceFg"));
+            // AdaptChosenServiceFg
+            return if mine { (fg, Hsla { a: bg.a.max(192. / 255.), ..bg }) } else { (bg, fg) };
+        };
+        let (bg, icon, text) = match (out, chosen) {
+            (false, false) => ("msgFileInBg", "historyFileInIconFg", "msgInServiceFg"),
+            (false, true) => ("msgFileInBgSelected", "historyFileInIconFgSelected", "msgInServiceFgSelected"),
+            (true, false) => ("msgFileOutBg", "historyFileOutIconFg", "msgOutServiceFg"),
+            (true, true) => ("msgFileOutBgSelected", "historyFileOutIconFgSelected", "msgOutServiceFgSelected"),
+        };
+        if mine {
+            return (c(bg), c(icon));
+        }
+        // kInNonChosenOpacity and kOutNonChosenOpacity
+        (c(bg).opacity(if out { 0.18 } else { 0.12 }), c(text))
+    }
+}
+
+/// The reactions to a message.
+pub fn chips(
+    message: &Message,
+    laid: &Chips,
+    pair: Option<&[Face; 2]>,
+    max: f32,
+    ground: Ground,
+    context: &RowContext,
+) -> Div {
+    let (chat, id) = (context.chat, message.id);
+    let items = message.reactions.iter().zip(&laid.widths).enumerate().map(|(i, (reaction, width))| {
+        let (kind, view) = (reaction.kind.clone(), context.view.clone());
+        let burst = context.burst.as_ref().filter(|burst| {
+            (burst.chat, burst.message) == (chat, id) && burst.kind == reaction.kind
+        });
+        let flown = burst.map_or(1., Burst::flown);
+        // One that nobody has given yet comes up only while its picture flies.
+        let first = flown < 1. && reaction.count - i32::from(reaction.chosen) < 1;
+        let (bg, fg) = ground.colors(reaction.chosen && (flown >= 1. || first));
+        let symbol = match &reaction.kind {
+            ReactionKind::Emoji(emoji) => emoji.clone(),
+            ReactionKind::Custom(id) => {
+                context.custom.get(id).map_or("❔".into(), |custom| custom.emoji.clone())
+            }
+            ReactionKind::Paid => "⭐".into(),
+        };
+        let own = match &reaction.kind {
+            ReactionKind::Custom(id) => context.custom_picture(*id, INLINE),
+            _ => None,
+        };
+        let sparks = burst.and_then(|burst| {
+            let picture = match &reaction.kind {
+                ReactionKind::Custom(id) => context.custom_frame(*id),
+                _ => None,
+            };
+            let usual = || Some(emoji::sprite(emoji::isolated(&symbol)?[0], FLYING, context.scale));
+            burst.draw(picture.or_else(usual), context)
+        });
+        let shown = match emoji::isolated(&symbol) {
+            _ if first => div().size(px(INLINE)).into_any_element(),
+            _ if own.is_some() => div().children(own).into_any_element(),
+            Some(found) => emoji::picture(found[0], INLINE, context.scale).into_any_element(),
+            None => div().w(px(INLINE)).child(symbol).into_any_element(),
+        };
+        let faces = whose(reaction, pair);
+        // The first photo lies on the second, with a ring of the colour that
+        // is under both.
+        let ring = match ground {
+            Ground::Bubble { bg: under, .. } => anim::mix(under, Hsla { a: 1., ..bg }, bg.a),
+            Ground::Wall => bg,
+        };
+        let beside = if faces.is_empty() {
+            div().ml(px(SKIP)).child(short_count(reaction.count))
+        } else {
+            let two = faces.len() > 1;
+            div().relative().h(px(FACE)).children(faces.iter().enumerate().rev().map(|(at, face)| {
+                div()
+                    .absolute()
+                    .left(px(at as f32 * (FACE - FACE_SHIFT)))
+                    .top(px(-1.))
+                    .p(px(1.))
+                    .rounded_full()
+                    .when(two && at == 0, |el| el.bg(ring))
+                    .child(avatar(face.id, &face.name, face.photo.as_ref(), FACE))
+            }))
+        };
+        div()
+            .id(("reaction", (id as u64).wrapping_mul(1000) + i as u64))
+            .relative()
+            .flex_none()
+            .w(px(*width))
+            .h(px(CHIP))
+            .cursor_pointer()
+            .text_color(fg)
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(
+                div()
+                    .h_full()
+                    .w(px(if first { CHIP + (width - CHIP) * flown } else { *width }))
+                    .when(first, |el| el.opacity(flown))
+                    .overflow_hidden()
+                    .rounded(px(CHIP / 2.))
+                    .bg(bg)
+                    .pl(px(LEFT))
+                    .flex()
+                    .items_center()
+                    .child(shown)
+                    .child(beside),
+            )
+            .when(reaction.count >= 1000, |el| crate::kit::tooltip::tip_at_rest(el, reaction.count.to_string()))
+            .children(sparks)
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                let kind = kind.clone();
+                let _ = view.update(cx, |this, cx| this.react(chat, id, kind, cx));
+            })
+    });
+    div().w(px(max)).flex().flex_wrap().gap(px(BETWEEN)).children(items)
+}
+
+/// A reaction that the user has just chosen.
+#[derive(Clone)]
+pub struct Burst {
+    pub chat: i64,
+    pub message: i64,
+    pub kind: ReactionKind,
+    start: Instant,
+    /// Telegram's animation around it, once it is known
+    pub around: Option<i32>,
+    /// Where in the window it was chosen, if it flies from there
+    from: Option<Bounds<Pixels>>,
+    /// Whether the animation around it has begun after the flight
+    landed: Rc<Cell<bool>>,
+}
+
+/// ComputeFlyParabola: how far something that flies from the height 0 to `to`
+/// is at the share `t` of its way. It goes `up` over the higher of both.
+pub fn parabola(to: f32, up: f32, t: f32) -> f32 {
+    let top = to.min(0.) - up;
+    let (a, b) = if to == 0. {
+        (-4. * top, 4. * top)
+    } else {
+        let ratio = top / to;
+        let root = (ratio * (ratio - 1.)).sqrt();
+        let middle = if to > 0. { ratio + root } else { ratio - root };
+        let a = to / (1. - 2. * middle);
+        (a, to - a)
+    };
+    a * t * t + b * t
+}
+
+/// One of the small copies that fly from a reaction: its share of
+/// kMiniCopiesDurationMax, how large it is, how high it goes, and its end.
+struct Copy {
+    lasts: f32,
+    large: f32,
+    up: f32,
+    to: (f32, f32),
+}
+
+/// kMiniCopies and kMiniCopiesDurationMax
+const COPIES: u32 = 7;
+const COPIES_LAST: f32 = 1400.;
+
+impl Copy {
+    /// ReactionFlyAnimation::generateMiniCopies, with the same random numbers
+    /// for the same reaction in all of its frames.
+    fn new(copy: u32, seed: u32) -> Self {
+        let between = |from: f32, to: f32, n: u32| {
+            let mut x = seed.wrapping_mul(31).wrapping_add(copy * 5 + n).wrapping_mul(0x9E37_79B9);
+            x = (x ^ (x >> 15)).wrapping_mul(0x85EB_CA6B);
+            x ^= x >> 13;
+            from + (to - from) * (x % 16384) as f32 / 16383.
+        };
+        // reactionInlineImage and a half of it
+        const SIZE: f32 = 48.;
+        let large = between(0.6, 0.9, 0);
+        Self {
+            lasts: between(700., COPIES_LAST, 1) / COPIES_LAST,
+            large,
+            up: between(SIZE / 4., SIZE - large * INLINE / 2., 2),
+            to: (between(-SIZE, SIZE, 3), between(SIZE * 0.75, SIZE, 4)),
+        }
+    }
+
+    /// ReactionFlyAnimation::paintMiniCopies: where it is and how large.
+    fn at(&self, t: f32) -> Option<(f32, f32, f32)> {
+        if t >= self.lasts {
+            return None;
+        }
+        // kMiniCopiesScaleInDuration and kMiniCopiesScaleOutDuration
+        const TURN: f32 = 200. / COPIES_LAST;
+        let grown = (t / TURN).min((self.lasts - t) / TURN).min(1.);
+        let way = t / self.lasts;
+        Some((self.to.0 * way, parabola(self.to.1, self.up, way), self.large * grown))
+    }
+}
+
+impl Burst {
+    pub fn new(chat: i64, message: i64, kind: ReactionKind, from: Option<Bounds<Pixels>>) -> Self {
+        Self { chat, message, kind, start: Instant::now(), around: None, from, landed: Rc::default() }
+    }
+
+    /// Which share of the way to its place it has flown
+    fn flown(&self) -> f32 {
+        self.from.map_or(1., |_| anim::progress(self.start, FLY))
+    }
+
+    fn draw(&self, picture: Option<Arc<RenderImage>>, context: &RowContext) -> Option<AnyElement> {
+        let place = |side: f32| {
+            let skip = (INLINE - side) / 2.;
+            div().absolute().left(px(LEFT + skip)).top(px((CHIP - side) / 2.)).size(px(side))
+        };
+        let t = self.flown();
+        if let (true, Some(from)) = (t < 1., self.from) {
+            let picture = picture?;
+            let fly = move |to: Bounds<Pixels>, _: (), window: &mut Window, _: &mut gpui::App| {
+                let part = |from: Pixels, to: Pixels| from + (to - from) * t;
+                let top = parabola((to.top() - from.top()).as_f32(), FLY_UP, t);
+                let at = point(part(from.left(), to.left()), from.top() + px(top));
+                let side = size(part(from.size.width, to.size.width), part(from.size.height, to.size.height));
+                let place = Bounds::new(at, side);
+                let _ = window.paint_image(place, place, Corners::default(), picture.clone(), 0, false);
+                window.request_animation_frame();
+            };
+            let flying = place(INLINE).child(canvas(|_, _, _| (), fly).size_full());
+            // Over the menu it was chosen in, which is fading away.
+            return Some(deferred(flying).with_priority(3).into_any_element());
+        }
+        if let Some(file) = self.around {
+            if self.from.is_some() && !self.landed.replace(true) {
+                context.motions.restart(file);
+            }
+            let side = AROUND * context.scale;
+            let frame = context.motions.once(file, context.files.get(&file)?, (side, side))?;
+            return Some(deferred(place(AROUND).child(img(frame).size_full())).into_any_element());
+        }
+        let wait = if self.from.is_some() { FLY } else { 0 };
+        copies(self.start, wait, self.message as u32, picture?, INLINE, 1.)
+            .map(|copies| place(INLINE).child(copies).into_any_element())
+    }
+}
+
+/// Copies of a picture that fly from the middle of a square place with this
+/// side, `wait` milliseconds after `start`.
+fn copies(
+    start: Instant,
+    wait: u64,
+    seed: u32,
+    picture: Arc<RenderImage>,
+    place_side: f32,
+    times: f32,
+) -> Option<AnyElement> {
+    if crate::media::power::saves(crate::media::power::CHAT_EFFECTS) {
+        return None;
+    }
+    let whole = wait as f32 + COPIES_LAST;
+    let t = (anim::progress(start, whole as u64) * whole - wait as f32) / COPIES_LAST;
+    if t >= 1. {
+        return None;
+    }
+    let paint = move |bounds: Bounds<Pixels>, _: (), window: &mut Window, _: &mut gpui::App| {
+        for (x, y, large) in (0..COPIES).filter_map(|copy| Copy::new(copy, seed).at(t.max(0.))) {
+            let side = px(INLINE * large * times);
+            let center = bounds.center() + point(px(x * times), px(y * times));
+            let place = Bounds::centered_at(center, size(side, side));
+            let _ = window.paint_image(place, place, Corners::default(), picture.clone(), 0, false);
+        }
+        window.request_animation_frame();
+    };
+    let place = div().absolute().left_0().top_0().size(px(place_side));
+    Some(deferred(place.child(canvas(|_, _, _| (), paint).size_full())).into_any_element())
+}
+
+/// The same for an emoji that is tapped or comes with a message.
+pub fn fountain(start: Instant, picture: Arc<RenderImage>, place_side: f32, times: f32) -> Option<AnyElement> {
+    copies(start, 0, 1, picture, place_side, times)
+}
+
+impl Rustgram {
+    /// The two people of a chat with one person. In the chat with oneself a
+    /// reaction is a tag and has no author.
+    pub fn reaction_pair(&self, chat: &Chat) -> Option<[Face; 2]> {
+        if chat.kind != ChatKind::Private || chat.peer == self.me {
+            return None;
+        }
+        let me = self.people.get(&self.me).cloned().unwrap_or_default();
+        Some([
+            Face { id: chat.peer, name: chat.title.clone(), photo: chat.photo.clone() },
+            Face { id: self.me, name: me.name, photo: self.files.get(&me.photo).cloned() },
+        ])
+    }
+
+    /// The picture of a reaction that can be chosen: Telegram's animation of
+    /// its appearing, or the one for the mouse `over` it, and then the emoji.
+    pub fn reaction_icon(&self, kind: &ReactionKind, side: f32, over: bool, scale: f32) -> Option<Img> {
+        let motions = self.motions.of(crate::media::power::EMOJI_REACTIONS);
+        let symbol = match kind {
+            ReactionKind::Custom(id) => {
+                return custom_picture(*id, side, scale, &self.custom, &self.files, &motions);
+            }
+            ReactionKind::Paid => "⭐",
+            ReactionKind::Emoji(emoji) => emoji,
+        };
+        let motion = self.effects.icons.get(symbol).and_then(|files| {
+            let (file, large) = (files[usize::from(over)], FLYING * scale);
+            motions.once(file, self.files.get(&file)?, (large, large))
+        });
+        let picture = motion.or_else(|| Some(emoji::sprite(emoji::isolated(symbol)?[0], FLYING, scale)));
+        Some(img(picture?).flex_none().size(px(side)))
+    }
+
+    /// Learns the animations of reactions that are about to be shown, and
+    /// lets them begin.
+    fn want_reaction_icons(&mut self, kinds: &[ReactionKind], cx: &mut Context<Self>) {
+        let Some(client) = self.client() else { return };
+        for kind in kinds {
+            let ReactionKind::Emoji(emoji) = kind else { continue };
+            if let Some(files) = self.effects.icons.get(emoji) {
+                self.motions.restart(files[0]);
+                continue;
+            }
+            let emoji = emoji.clone();
+            cx.spawn(async move |this, cx| {
+                let found = functions::get_emoji_reaction(emoji.clone(), client).await;
+                let Ok(EmojiReaction::EmojiReaction(found)) = found else { return };
+                let files = [found.appear_animation.sticker, found.select_animation.sticker];
+                let _ = this.update(cx, |this, cx| {
+                    let ids = [files[0].id, files[1].id];
+                    Rc::make_mut(&mut this.effects.icons).insert(emoji, ids);
+                    files.iter().for_each(|file| this.fetch(file, cx));
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// Finds out which reactions a message may be given, and hands them to `then`.
+    pub fn want_reactions(
+        &mut self,
+        chat: i64,
+        message: i64,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Vec<ReactionKind>, &mut Context<Self>) + 'static,
+    ) {
+        let Some(client) = self.client() else {
+            let secret = self.chat(chat).is_some_and(|chat| chat.secret.is_some());
+            let told = self.message(chat, message).is_none_or(|message| message.service.is_some());
+            let all = MADE_UP.split(' ').filter(|_| !secret && !told);
+            let kinds = self.reactions_ready(all.map(|emoji| ReactionKind::Emoji(emoji.into())).collect(), cx);
+            return then(self, kinds, cx);
+        };
+        cx.spawn(async move |this, cx| {
+            let kinds = allowed(chat, message, client).await;
+            let _ = this.update(cx, |this, cx| {
+                let kinds = this.reactions_ready(kinds, cx);
+                then(this, kinds, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Gets the pictures of what a message may be given.
+    /// LookupPossibleReactions: the favourite one comes first.
+    fn reactions_ready(&mut self, mut kinds: Vec<ReactionKind>, cx: &mut Context<Self>) -> Vec<ReactionKind> {
+        let own = kinds.iter().filter(|kind| matches!(kind, ReactionKind::Custom(_)));
+        let own = own.map(|kind| Reaction { kind: kind.clone(), count: 0, chosen: false });
+        self.want_custom(&own.collect::<Vec<_>>(), cx);
+        let quick = self.quick_reaction();
+        kinds.sort_by_key(|kind| *kind != quick);
+        self.want_reaction_icons(&kinds[..kinds.len().min(FEWEST + 1)], cx);
+        kinds
+    }
+
+    /// What the message may be given whose menu opens now. Returns it as emoji.
+    pub fn reactions_known(&mut self, message: i64, kinds: Vec<ReactionKind>, cx: &mut Context<Self>) -> Vec<String> {
+        let kinds = self.reactions_ready(kinds, cx);
+        let name = |kind: &ReactionKind| match kind {
+            ReactionKind::Emoji(emoji) => emoji.clone(),
+            _ => "❔".into(),
+        };
+        let names = kinds.iter().map(name).collect();
+        lay_strip(message, kinds);
+        names
+    }
+}
+
+/// Which reactions Telegram lets a message have, none when it does not tell.
+pub async fn allowed(chat: i64, message: i64, client: i32) -> Vec<ReactionKind> {
+    let found = functions::get_message_available_reactions(chat, message, 8, client).await;
+    let Ok(AvailableReactions::AvailableReactions(found)) = found else { return Vec::new() };
+    let mut kinds: Vec<ReactionKind> = Vec::new();
+    for one in found.top_reactions.into_iter().chain(found.recent_reactions).chain(found.popular_reactions) {
+        let kind = match one.r#type {
+            _ if one.needs_premium => continue,
+            ReactionType::Emoji(emoji) => ReactionKind::Emoji(emoji.emoji),
+            ReactionType::CustomEmoji(custom) => ReactionKind::Custom(custom.custom_emoji_id),
+            ReactionType::Paid => continue,
+        };
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+    }
+    kinds
+}
+
+/// The reactions of the demonstration, in the order of Telegram
+const MADE_UP: &str = "❤ 👍 👎 🔥 🥰 👏 😁 🤔 🤯 😱 🤬 😢 🎉 🤩 🤮 💩 🙏 👌 🕊 🤡 🥱 🥴 😍 🐳 🌚 🌭 💯 🤣 ⚡ 🍌 🏆 💔 🤨 😐 🍓 🍾 💋 😈 😴 😭 🤓 👻 👀 🎃 🙈 😇 😨 🤝 ✍ 🤗 🫡 🎅 🎄 ☃ 💅 🤪 🗿 🆒 💘 🙉 🦄 😘 💊 🙊 😎 👾 🤷 😡";
+
+/// reactStripHeight, reactStripSize, reactStripImage and reactStripSkip
+const STRIP_HIGH: f32 = 40.;
+const CELL: f32 = 32.;
+const IMAGE: f32 = 26.;
+const STRIP_SKIP: f32 = 7.;
+/// reactStripExtend: how much the strip stands out of the menu to the left,
+/// upwards and to the right
+const EXTEND: (f32, f32, f32) = (21., 49., 39.);
+/// kMinNonTransparentColumns
+const FEWEST: usize = 7;
+/// kHoverScale and kHoverScaleDuration
+pub const OVER: f32 = 1.24;
+pub const OVER_LASTS: u64 = 200;
+/// kExpandDuration, kScaleDuration and kExpandDelay
+const EXPAND: f32 = 300.;
+const EXPAND_SCALE: f32 = 120.;
+const EXPAND_DELAY: u64 = 40;
+/// emojiPanMinHeight, which the opened strip does not grow over
+const PANEL_HIGH: f32 = 278.;
+
+/// The strip of reactions over the menu of a message. A window has one menu
+/// at a time.
+#[derive(Default)]
+struct Strip {
+    message: i64,
+    kinds: Vec<ReactionKind>,
+    scale: f32,
+    /// The size of the window
+    window: Size<Pixels>,
+    /// Where the menu and the strip were drawn last
+    menu: Bounds<Pixels>,
+    pill: Bounds<Pixels>,
+    /// The icon under the mouse
+    over: Option<usize>,
+    /// When it was asked to open wide
+    open: Option<Instant>,
+    scroll: ScrollHandle,
+}
+
+impl Strip {
+    /// The milliseconds of its opening that have passed
+    fn opened(&self) -> f32 {
+        const WHOLE: f32 = EXPAND + EXPAND_SCALE;
+        self.open.map_or(0., |open| anim::progress(open, WHOLE as u64) * WHOLE)
+    }
+}
+
+thread_local! {
+    static STRIP: RefCell<Strip> = RefCell::default();
+}
+
+/// Puts the strip of another message in place of the last one.
+fn lay_strip(message: i64, kinds: Vec<ReactionKind>) {
+    STRIP.with_borrow_mut(|strip| {
+        *strip = Strip { message, kinds, scale: strip.scale, window: strip.window, ..Strip::default() }
+    });
+}
+
+/// Takes note of the size of the window and of its pixels.
+pub fn note_window(window: &Window) {
+    let scale = window.scale_factor();
+    let before = STRIP.with_borrow_mut(|strip| {
+        strip.window = window.viewport_size();
+        std::mem::replace(&mut strip.scale, scale)
+    });
+    if before != scale {
+        // Their pictures are cut before the strip is opened wide.
+        std::thread::spawn(move || {
+            for index in MADE_UP.split(' ').filter_map(|emoji| Some(emoji::isolated(emoji)?[0])) {
+                emoji::sprite(index, FLYING, scale);
+            }
+        });
+    }
+}
+
+/// How many pixels of the window make one of the styles.
+pub fn pixels() -> f32 {
+    STRIP.with_borrow(|strip| strip.scale)
+}
+
+/// Whether a point is on the strip, so that a click there is not beside the menu.
+pub fn on_strip(at: Point<Pixels>) -> bool {
+    STRIP.with_borrow(|strip| !strip.kinds.is_empty() && strip.pill.contains(&at))
+}
+
+/// Moves the corner of a menu so that there is room for the strip over it.
+fn room_above(at: Point<Pixels>, high: f32, window: Size<Pixels>) -> Point<Pixels> {
+    let least = crate::ui::TITLE + 8. + EXTEND.1;
+    let (y, whole) = (at.y.as_f32(), window.height.as_f32());
+    // The menu stands over the pointer when it has no room below.
+    let y = if y + high > whole && y - high < least { whole - high - 8. } else { y };
+    point(at.x, px(y.max(least)))
+}
+
+/// How the strip lies over its menu: AdjustMenuGeometryForSelector and
+/// Selector::initGeometry. The columns, and the whole strip while it is closed.
+fn strip_place(menu: Bounds<Pixels>, count: usize, window: Size<Pixels>) -> (usize, Bounds<Pixels>) {
+    let wanted = menu.size.width.as_f32() + EXTEND.0 + EXTEND.2;
+    let columns = (((wanted - 2. * STRIP_SKIP) / CELL).ceil() as usize).max(FEWEST).min(count);
+    let wide = 2. * STRIP_SKIP + columns as f32 * CELL;
+    let right = (menu.right().as_f32() + EXTEND.2).min(window.width.as_f32() - 4.);
+    let left = (right - wide).max(4.);
+    let top = (menu.top().as_f32() - EXTEND.1).max(4.);
+    (columns, Bounds::new(point(px(left), px(top)), size(px(wide), px(STRIP_HIGH))))
+}
+
+impl Rustgram {
+    /// The menu of a message opens: which reactions are over it.
+    pub fn reactions_for_menu(&mut self, menu: &Menu, cx: &mut Context<Self>) {
+        let message = menu.message.id;
+        if menu.offered.is_empty() {
+            return lay_strip(message, Vec::new());
+        }
+        // Telegram has been asked before the menu: `reactions_known`.
+        let Some(chat) = self.selected.filter(|_| self.client().is_none()) else { return };
+        self.want_reactions(chat, message, cx, move |_, kinds, _| lay_strip(message, kinds));
+    }
+
+    /// The strip itself, `t` of the way to its full width.
+    fn strip_view(&self, strip: &Strip, t: f32, cx: &mut Context<Self>) -> Option<(AnyElement, Bounds<Pixels>)> {
+        let (chat, message, scale, kinds) = (self.selected?, strip.message, strip.scale, &strip.kinds);
+        if kinds.is_empty() {
+            return None;
+        }
+        let (columns, closed) = strip_place(strip.menu, kinds.len(), strip.window);
+        // The last cell of the line opens the rest.
+        let more = kinds.len() > columns;
+        let line = if more { columns - 1 } else { columns };
+        let (whole, ms) = (strip.open.is_some(), strip.opened());
+        // Selector::minimalHeight; it reaches at least the end of the menu.
+        let rows = kinds.len().div_ceil(columns) as f32;
+        let full = (4. + (rows * CELL).min(PANEL_HIGH) + STRIP_SKIP)
+            .max((strip.menu.bottom() - closed.top()).as_f32());
+        let high = STRIP_HIGH + (full - STRIP_HIGH) * anim::ease_out_circ(ms / EXPAND);
+        let wide = closed.size.width.as_f32();
+        // Selector::countAppearedWidth
+        let least = 2. * STRIP_SKIP + CELL;
+        let seen = least + (wide - least) * t;
+
+        let cell = |(i, kind): (usize, &ReactionKind)| {
+            let on = strip.over == Some(i);
+            let picture = self.reaction_icon(kind, IMAGE, on, scale);
+            // The rows that open come up when there is room for them.
+            let from = EXPAND * ((i / columns) as f32 * CELL / full).min(1.);
+            let grown = if i < line { 1. } else { ((ms - from) / EXPAND_SCALE).clamp(0., 1.) };
+            let picture = anim::follow(("react-over", i), [f32::from(on)], OVER_LASTS, div(), move |el, [t]| {
+                let side = IMAGE * grown * (1. + (OVER - 1.) * anim::sine_in_out(t));
+                el.flex_none().children(picture.map(|picture| picture.size(px(side))))
+            });
+            let at = Rc::new(Cell::new(Bounds::default()));
+            let (note, kind, over) = (at.clone(), kind.clone(), kind.clone());
+            div()
+                .id(("react", i))
+                .relative()
+                .flex_none()
+                .size(px(CELL))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .child(canvas(move |bounds, _, _| note.set(bounds), |_, _, _, _| {}).absolute().inset_0())
+                .child(picture)
+                .on_hover(cx.listener(move |this, on: &bool, _, cx| {
+                    STRIP.with_borrow_mut(|strip| match on {
+                        true => strip.over = Some(i),
+                        false if strip.over == Some(i) => strip.over = None,
+                        false => {}
+                    });
+                    this.reaction_over(&over, *on, cx);
+                }))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let side = px(IMAGE * OVER);
+                    let from = Bounds::centered_at(at.get().center(), size(side, side));
+                    this.react_from(chat, message, kind.clone(), Some(from), cx);
+                }))
+        };
+        let shown = if whole { kinds.len() } else { line };
+        let cells: Vec<Stateful<Div>> = kinds.iter().take(shown).enumerate().map(cell).collect();
+        // Selector::paintFadingExpandIcon: it gives its place to a reaction.
+        let faded = ms / (EXPAND + EXPAND_SCALE);
+        let sign = (more && faded < 1.).then(|| {
+            div()
+                .id("react-more")
+                .absolute()
+                .left(px(line as f32 * CELL))
+                .top_0()
+                .size(px(CELL))
+                .opacity(1. - faded)
+                .cursor_pointer()
+                .child(icon("chat_reactions_round_big", c("windowBgRipple"), scale).absolute().left(px(4.)).top(px(4.)))
+                .child(icon("chat_reactions_expand_panel", c("windowSubTextFg"), scale).absolute().left(px(4.)).top(px(4.)))
+                .on_click(cx.listener(|_, _, _, cx| {
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(Duration::from_millis(EXPAND_DELAY)).await;
+                        STRIP.with_borrow_mut(|strip| strip.open = strip.open.or_else(|| Some(Instant::now())));
+                        let _ = this.update(cx, |_, cx| cx.notify());
+                    })
+                    .detach();
+                }))
+        });
+        let grid = div().relative().w(px(columns as f32 * CELL)).flex().flex_wrap().children(cells).children(sign);
+        let list = div()
+            .id("react-list")
+            .absolute()
+            .left(px(STRIP_SKIP))
+            .top(px(4.))
+            .bottom(px(if whole { STRIP_SKIP * ms.min(EXPAND) / EXPAND } else { 0. }))
+            .w(px(wide - STRIP_SKIP))
+            .when(whole, |el| el.overflow_y_scroll().track_scroll(&strip.scroll))
+            .child(grid);
+        // Selector::paintBubble: the drops between the strip and the menu.
+        let drops = (!whole).then(|| {
+            let left = seen - 21. - 20f32.min((seen - 21.) / 2.); // reactStripBubbleRight
+            [("chat_reactions_bubble_shadow", "windowShadowFg"), ("chat_reactions_bubble", "emojiPanBg")]
+                .map(|(name, color)| icon(name, c(color), scale).absolute().left(px(left)).top(px(high)))
+        });
+        let pill = div()
+            .occlude()
+            .relative()
+            .size_full()
+            .rounded(px(STRIP_HIGH / 2.))
+            .bg(c("emojiPanBg"))
+            .shadow(crate::kit::shadow::menu())
+            .child(div().size_full().relative().overflow_hidden().child(list))
+            .children(drops.into_iter().flatten())
+            .children(anim::shield());
+        Some((pill.into_any_element(), Bounds::new(closed.origin, size(px(seen), px(high)))))
+    }
+
+    /// The mouse has come to a reaction that can be chosen, or has left it.
+    pub fn reaction_over(&mut self, kind: &ReactionKind, on: bool, cx: &mut Context<Self>) {
+        if let (true, ReactionKind::Emoji(emoji)) = (on, kind)
+            && let Some(files) = self.effects.icons.get(emoji)
+        {
+            self.motions.restart(files[1]);
+        }
+        cx.notify();
+    }
+}
+
+/// The strip over the menu of a message, and two lines without height for the
+/// top and the bottom of that menu, which tell where it is.
+pub fn strip(menu: &Menu, cx: &mut Context<Rustgram>) -> ([Stateful<Div>; 2], AnyElement) {
+    // The menu is never so narrow that the shortest strip does not fit it.
+    let least = 2. * STRIP_SKIP + FEWEST as f32 * CELL - EXTEND.0 - EXTEND.2;
+    let lines = ["react-top", "react-bottom"].map(|name| {
+        let note = move |line: Bounds<Pixels>, _: &mut Window, _: &mut gpui::App| {
+            STRIP.with_borrow_mut(|strip| match name {
+                // scrollPadding of the menu
+                "react-top" => strip.menu = Bounds::new(line.origin - point(px(0.), px(5.)), line.size),
+                _ => strip.menu.size.height = line.top() + px(5.) - strip.menu.top(),
+            })
+        };
+        div().id(name).w_full().min_w(px(least)).h_0().child(canvas(note, |_, _, _, _| {}).size_full())
+    });
+    let (view, leaving) = (cx.weak_entity(), anim::shield().is_some());
+    let shown = Rc::new(Cell::new(1.));
+    let width = shown.clone();
+    let pill = canvas(
+        move |_, window, cx| {
+            // The mouse may come to one of its icons while it is laid out.
+            let strip = STRIP.take();
+            let draw = |this: &mut Rustgram, cx: &mut Context<Rustgram>| {
+                anim::with_seen(leaving.then_some(1.), || this.strip_view(&strip, width.get(), cx))
+            };
+            let drawn = view.update(cx, draw).ok().flatten();
+            let place = drawn.as_ref().map_or(Bounds::default(), |(_, place)| *place);
+            if strip.open.is_some() && strip.opened() < EXPAND + EXPAND_SCALE {
+                window.request_animation_frame();
+            }
+            STRIP.set(Strip { pill: place, ..strip });
+            let (mut pill, _) = drawn?;
+            pill.prepaint_as_root(place.origin, place.size.into(), window, cx);
+            Some(pill)
+        },
+        |_, pill: Option<AnyElement>, window, cx| {
+            if let Some(mut pill) = pill {
+                pill.paint(window, cx);
+            }
+        },
+    );
+    let name = gpui::SharedString::from(format!("strip-{}-{}", menu.at.x.as_f32(), menu.at.y.as_f32()));
+    // Selector::updateShowState: it opens along with the menu, in showDuration
+    // of defaultPopupMenu, and as its width and its height do.
+    let pill = anim::show_as(name, 200, anim::linear, div().child(pill.size_0()), move |el, t| {
+        shown.set(if leaving { 1. } else { anim::ease_out_circ(t / 0.9) });
+        el.opacity(if leaving { t } else { anim::unfolded_alpha(t) })
+    });
+    (lines, deferred(pill).with_priority(2).into_any_element())
+}
+
+/// The corner at which the menu of a message opens.
+pub fn menu_corner(menu: &Menu, entries: usize) -> Point<Pixels> {
+    if menu.offered.is_empty() {
+        return menu.at;
+    }
+    // An entry is 34 high, and scrollPadding is 5 above and below them.
+    STRIP.with_borrow(|strip| room_above(menu.at, entries as f32 * 34. + 10., strip.window))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reactions_wrap() {
+        let measure = |_: &str, _: FontWeight| 7.;
+        let reaction = Reaction { kind: ReactionKind::Paid, count: 1, chosen: false };
+        let laid = lay_chips(&vec![reaction.clone(); 3], None, 100., &measure);
+        assert_eq!((laid.width, laid.last, laid.height), (84., 40., 48.));
+        // With one person it is known who has reacted.
+        let face = |id| Face { id, name: String::new(), photo: None };
+        let pair = [face(3), face(1)];
+        assert_eq!(whose(&reaction, Some(&pair)).iter().map(|face| face.id).collect::<Vec<_>>(), [3]);
+        let both = Reaction { count: 2, chosen: true, ..reaction };
+        assert_eq!(whose(&both, Some(&pair)).len(), 2);
+        assert_eq!(lay_chips(&[both], Some(&pair), 100., &measure).width, 58.);
+    }
+
+    #[test]
+    fn a_reaction_flies_over_both_ends_of_its_way() {
+        for to in [-120f32, 0., 80.] {
+            assert!(parabola(to, 50., 0.).abs() < 0.01);
+            assert!((parabola(to, 50., 1.) - to).abs() < 0.01, "{to}");
+            let top = (0..=100).map(|i| parabola(to, 50., i as f32 / 100.)).fold(f32::MAX, f32::min);
+            assert!((top - (to.min(0.) - 50.)).abs() < 1., "{to}: {top}");
+        }
+        for copy in 0..COPIES {
+            let copy = Copy::new(copy, 7);
+            assert!((0.5..=1.).contains(&copy.lasts) && copy.at(1.).is_none());
+            assert!(copy.at(0.25).is_some_and(|(_, _, large)| (0.6..=0.9).contains(&large)));
+        }
+    }
+
+    #[test]
+    fn the_strip_stands_over_its_menu() {
+        let window = size(px(1000.), px(700.));
+        let menu = Bounds::new(point(px(300.), px(200.)), size(px(200.), px(300.)));
+        let (columns, place) = strip_place(menu, 60, window);
+        assert_eq!((columns, place.size.width, place.right()), (8, px(270.), px(539.)));
+        assert_eq!(place.top(), px(151.));
+        // Fewer reactions than fit make it shorter, and the window keeps it.
+        assert_eq!(strip_place(menu, 5, window).1.size.width, px(174.));
+        let edge = Bounds::new(point(px(790.), px(200.)), menu.size);
+        assert_eq!(strip_place(edge, 60, window).1.right(), px(996.));
+        // A menu leaves room for it above itself.
+        let at = |y: f32, high: f32| room_above(point(px(5.), px(y)), high, window).y;
+        assert_eq!((at(300., 200.), at(30., 200.), at(600., 200.), at(400., 500.)), (px(300.), px(81.), px(600.), px(192.)));
+    }
+}

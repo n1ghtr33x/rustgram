@@ -247,7 +247,7 @@ fn draw(tap: &Tap, message: &Message, context: &RowContext) -> Option<AnyElement
         // Only copies of the emoji in the demonstration
         let index = *emoji::isolated(&message.text)?.first()?;
         let sprite = emoji::sprite(index, 40., context.scale);
-        let copies = crate::messages::interact::fountain(tap.start, sprite, 72., 2.6)?;
+        let copies = crate::messages::reactions::fountain(tap.start, sprite, 72., 2.6)?;
         return Some(div().absolute().top_0().left_0().size(px(72.)).child(copies).into_any_element());
     };
     let side = SIDE * context.scale;

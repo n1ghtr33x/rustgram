@@ -2,7 +2,7 @@
 //! a small emoji beside its time that plays it again.
 
 use crate::{
-    kit::emoji, messages::interact,
+    kit::emoji, messages::reactions,
     telegram::model::{ChatKind, Message},
     kit::theme::c,
     ui::{RowContext, Rustgram},
@@ -45,6 +45,11 @@ pub struct Effects {
     pub chosen: i64,
     pub showing: Option<Showing>,
     pub tap: Option<crate::messages::taps::Tap>,
+    /// The animations of reactions that can be chosen: how each appears, and
+    /// what it does under the mouse
+    pub icons: Rc<HashMap<String, [i32; 2]>>,
+    /// Who has reacted to the message whose menu is open or was the last
+    pub reacted: Option<crate::messages::reacted::Reacted>,
 }
 
 fn read(effect: types::MessageEffect) -> Effect {
@@ -207,7 +212,7 @@ fn picture(showing: &Showing, effect: &Effect, index: u16, context: &RowContext)
     let Some(file) = &effect.file else {
         // Only copies of the emoji in the demonstration
         let sprite = emoji::sprite(index, 40., context.scale);
-        return interact::fountain(showing.start, sprite, MARK, 2.6);
+        return reactions::fountain(showing.start, sprite, MARK, 2.6);
     };
     let side = SIDE * context.scale;
     let frame = context.motions.once(file.id, context.files.get(&file.id)?, (side, side))?;

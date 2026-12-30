@@ -88,7 +88,6 @@ fn loaded(going: &[Going], progress: &Progress) -> (i64, i64) {
 }
 
 /// `--demo` shows the bar with this file, which `add_demo_transfer` has on its way.
-#[allow(dead_code)] // ui/demo.rs calls it once both branches are merged.
 pub fn make_up(chat: i64, file: i32) {
     add(Going { file, chat, message: 1, name: "Горы зимой.mp4".into(), size: 0, done: false, to: None });
 }
@@ -123,7 +122,6 @@ impl Rustgram {
 
     /// The bar under the list of chats, which only has a height while
     /// something that was asked for is on its way.
-    #[allow(dead_code)] // ui/chat_list.rs calls it once both branches are merged.
     pub fn download_bar(&self, narrow: bool, scale: f32, cx: &mut Context<Self>) -> AnyElement {
         let (going, born) = BAR.with_borrow(|bar| (bar.going.clone(), bar.born));
         let finished = going.iter().all(|one| one.done);

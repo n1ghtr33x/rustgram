@@ -12,7 +12,7 @@ use crate::telegram::written::Written;
 use gpui::{Context, Focusable};
 use tdlib_rs::{
     enums::{
-        AvailableReactions, ReactionType, MessageProperties, MessageContent, MessageReplyTo, MessageSender, Messages,
+        MessageProperties, MessageContent, MessageReplyTo, MessageSender, Messages,
     },
     functions, types,
 };
@@ -174,13 +174,6 @@ impl Rustgram {
         .detach();
     }
 
-    /// ponytail: what an edited message has got new is loaded as in the open
-    /// chat; `on_update` knows its chat and could say so.
-    pub fn fetch_content(&mut self, content: &MessageContent, cx: &mut Context<Self>) {
-        let open = self.selected.and_then(|id| self.chat(id));
-        self.fetch_content_in(open.map_or(ChatKind::Private, |chat| chat.kind), content, cx);
-    }
-
     pub fn fetch_content_in(&mut self, chat: ChatKind, content: &MessageContent, cx: &mut Context<Self>) {
         self.want_map(content, cx);
         if let MessageContent::MessageStory(m) = content {
@@ -316,23 +309,13 @@ impl Rustgram {
                 }
                 Err(_) => None,
             };
-            let offered = match functions::get_message_available_reactions(chat, id, 8, client).await {
-                Ok(AvailableReactions::AvailableReactions(found)) => found
-                    .top_reactions
-                    .into_iter()
-                    .filter(|reaction| !reaction.needs_premium)
-                    .filter_map(|reaction| match reaction.r#type {
-                        ReactionType::Emoji(emoji) => Some(emoji.emoji),
-                        _ => None,
-                    })
-                    .take(7)
-                    .collect(),
-                Err(_) => Vec::new(),
-            };
+            let kinds = crate::messages::reactions::allowed(chat, id, client).await;
             let _ = this.update(cx, |this, cx| {
-                if this.selected != Some(chat) {
+                // The menu and its strip belong to the account in front.
+                if !this.shown || this.selected != Some(chat) {
                     return;
                 }
+                let offered = this.reactions_known(id, kinds, cx);
                 let mut menu = Menu {
                     at,
                     message,

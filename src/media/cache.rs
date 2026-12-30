@@ -202,7 +202,6 @@ pub(super) fn read(name: &str, value: &str) -> bool {
 }
 
 /// What is asked before the chosen parts are cleared
-#[allow(dead_code)] // kit/boxes.rs calls it once both branches are merged.
 pub fn question() -> String {
     let (chosen, sizes) = CACHE.with_borrow(|cache| (cache.chosen, cache.sizes.unwrap_or_default()));
     let parts = || (0..PARTS).filter(|part| chosen[*part] && sizes[*part] > 0);

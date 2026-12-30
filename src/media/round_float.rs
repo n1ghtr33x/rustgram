@@ -235,7 +235,6 @@ impl Rustgram {
 
     /// The circle itself. It is a child of the window after everything that
     /// has messages, because it has to know which of them have been drawn.
-    #[allow(dead_code)] // ui/frame.rs calls it once both branches are merged.
     pub fn round_float(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let view = cx.entity().downgrade();
         canvas(

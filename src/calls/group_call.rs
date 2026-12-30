@@ -5,6 +5,7 @@ use crate::{
     calls::call_video::Picture,
     calls::call_view::Films,
     calls::call::Helper,
+    calls::loudness::{self, Heard, Own},
     telegram::model::{self, ChatKind},
     ui::Rustgram,
 };
@@ -12,11 +13,14 @@ use futures::{StreamExt as _, channel::mpsc};
 use gpui::{Context, Pixels, Point, RenderImage};
 use serde_json::{Value, json};
 use std::{
+    cell::RefCell,
+    collections::HashMap,
+    rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicI32, Ordering::Relaxed},
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tdlib_rs::{
     enums::{self, GroupCallVideoQuality, InputGroupCall, MessageSender},
@@ -233,6 +237,11 @@ pub struct Group {
     pub films: Arc<Films>,
     pub shown: [Option<Arc<RenderImage>>; 2],
     pub watching: Option<Film>,
+    /// Whether the list stands beside the film in a wide window
+    pub column: bool,
+    /// The voices of the members, and the own one in the button of the microphone
+    pub heard: HashMap<i64, Rc<RefCell<Heard>>>,
+    pub own: Rc<RefCell<Own>>,
     /// The user wants to see no film.
     blind: bool,
     /// The menu of somebody, and the one of the call
@@ -392,6 +401,33 @@ impl Rustgram {
         cx.notify();
     }
 
+    /// How loud some voices are now, by the numbers of their sound; the user is
+    /// number zero.
+    fn hear_room(&mut self, levels: &serde_json::Map<String, Value>, cx: &mut Context<Self>) {
+        let Some(group) = &mut self.group else { return };
+        let now = Instant::now();
+        for (source, level) in levels {
+            let (Ok(source), Some(level)) = (source.parse::<i32>(), level.as_f64()) else { continue };
+            let own = source == 0;
+            let level = if own && group.muted { 0. } else { level as f32 };
+            if own {
+                group.own.borrow_mut().hear(level);
+            }
+            let theirs = |m: &&Member| if own { m.me } else { [m.source, m.screen_source].contains(&source) };
+            let Some(member) = group.members.iter().find(theirs) else { continue };
+            if level >= loudness::SPEAKS {
+                group.heard.entry(member.id).or_insert_with(|| Rc::new(RefCell::new(Heard::new(now))));
+            }
+            if let Some(heard) = group.heard.get(&member.id) {
+                heard.borrow_mut().hear(level, now);
+            }
+        }
+        // Without animations nothing shows how loud somebody is.
+        if !group.small && !crate::kit::anim::STILL.load(Relaxed) {
+            cx.notify();
+        }
+    }
+
     /// Watches what somebody shows, unless the user does not want to.
     fn choose_film(&mut self, cx: &mut Context<Self>) {
         let Some(group) = &self.group else { return };
@@ -494,6 +530,9 @@ impl Rustgram {
             films: Default::default(),
             shown: Default::default(),
             watching: None,
+            column: true,
+            heard: HashMap::new(),
+            own: Rc::new(RefCell::new(Own::new())),
             blind: false,
             menu: None,
             more: None,
@@ -512,6 +551,7 @@ impl Rustgram {
         let Some(group) = &mut self.group else { return };
         (group.number, group.connected, group.asking) = (number, false, 0);
         group.helper = None;
+        group.own.borrow_mut().hear(0.);
         cx.notify();
         if demo {
             self.pretend_room(number, cx);
@@ -627,6 +667,8 @@ impl Rustgram {
                 let _ = functions::set_group_call_participant_is_speaking(room, source, on, client).await;
             })
             .detach();
+        } else if let Some(levels) = event["levels"].as_object() {
+            self.hear_room(levels, cx);
         } else if event.get("clock").is_some() {
             let stream = self.rooms.get(&room).is_some_and(|info| info.stream);
             self.ask_for_helper(cx, async move {
@@ -1155,6 +1197,7 @@ impl Rustgram {
                             let member = Member {
                                 id: *id,
                                 me: *id == me,
+                                source: if *id == me { 0 } else { i as i32 + 1 },
                                 order: format!("{}", 9 - i),
                                 volume: 10_000,
                                 muted: i != 0,
@@ -1174,11 +1217,19 @@ impl Rustgram {
                             this.hear_word(room, word, cx);
                         }
                     }
-                    if step % 20 == 5
+                    if step % 60 == 5
                         && let Some(group) = &mut this.group
                         && let Some(first) = group.members.first_mut().filter(|first| !first.muted)
                     {
                         first.speaking = !first.speaking;
+                    }
+                    if step % 2 == 0
+                        && let Some(group) = &this.group
+                    {
+                        let voice = |on: bool| if on { 0.3 + 0.7 * (step as f32 * 0.4).sin().abs() } else { 0. };
+                        let first = group.members.first().is_some_and(|first| first.speaking);
+                        let levels = json!({ "1": voice(first), "0": voice(!group.muted) });
+                        this.hear_room(levels.as_object().unwrap(), cx);
                     }
                     let Some(group) = &this.group else { return false };
                     if group.watching.is_some() {

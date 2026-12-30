@@ -118,6 +118,10 @@ impl Rustgram {
 
     pub fn send(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.selected else { return };
+        // The field is not there before the slide is over: updateControlsVisibility.
+        if self.sections.main.moves() {
+            return;
+        }
         if let Some(message) = self.editing.clone() {
             let text = self.composer.read(cx).written().trim();
             // Only a caption may be empty.
@@ -197,7 +201,7 @@ pub fn reply_bar(
             line()
                 .top(px(6. + LINE))
                 .text_color(c("historyComposeAreaFg"))
-                .child(emoji::text_with(&message.preview(), own)),
+                .child(emoji::text_with(&message.covered(), own)),
         )
         .child(
             // historyReplyCancel

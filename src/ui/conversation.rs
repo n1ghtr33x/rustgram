@@ -38,7 +38,14 @@ fn history_row(
     };
     let shown = message_row(row, row_cx, more, window);
     if let Some(start) = row_cx.leaving.get(&message.id) {
+        let shown = match more.dusty.contains(&message.id) {
+            true => div().w_full().opacity(0.).child(shown).into_any_element(),
+            false => shown,
+        };
         return anim::shrink(shown, width, *start).into_any_element();
+    }
+    if let Some(flight) = more.flights.get(&message.id) {
+        return crate::messages::sending::fly(flight.clone(), message, shown, row_cx, width).into_any_element();
     }
     match row_cx.fresh.get(&message.id).filter(|start| anim::revealing(**start)) {
         Some(start) => anim::reveal(shown, width, *start).into_any_element(),
@@ -160,7 +167,14 @@ impl Rustgram {
         if moving {
             window.request_animation_frame();
         }
+        crate::messages::reactions::note_window(window);
+        let written = !self.composer.read(cx).text().is_empty();
         let more = Rc::new(RowMore {
+            marks: if kind == ChatKind::Group { self.name_marks(id, cx) } else { Default::default() },
+            counts: shown.counts.clone(),
+            flights: self.flights_now(written),
+            dusty: self.dust_gone(window),
+            pair: self.reaction_pair(chat),
             part: shown.part.clone(),
             places: shown.places.clone(),
             choosing,
@@ -253,7 +267,7 @@ impl Rustgram {
         };
         let single = is_single(window);
         let editing = self.editing.is_some();
-        let has_text = editing || !self.composer.read(cx).text().is_empty();
+        let has_text = editing || written;
         let button = |name, w: f32| {
             div()
                 .relative()
@@ -483,9 +497,7 @@ impl Rustgram {
                 .on_mouse_move(cx.listener(|this, _, _, cx| this.dates_keep(cx)))
                 .overflow_hidden()
                 .children(self.wall_layer(id, &self.layout))
-                .child(anim::show(
-                ("chat-in", self.glide.number),
-                anim::USUAL,
+                .child(
                 div().relative().size_full().child(guide).child({
                     let spots = self.bar.shown.spots.clone();
                     list(self.list.clone(), move |ix, window, _| {
@@ -494,14 +506,13 @@ impl Rustgram {
                     .size_full()
                 })
                 .child(settle)
+                .child(self.bar.shown.sending.presses())
+                .child(self.dust_layer(cx))
                 .child(self.chosen_sweeper(covered, cx))
                 .children(self.faces_layer(cx))
+                .child(self.corner_layer(cx))
                 .child(self.dates_layer(cx)),
-                {
-                    let (x, y) = self.glide.from;
-                    move |el, t| el.opacity(t).left(px(x * (1. - t))).top(px(y * (1. - t)))
-                },
-                ))
+                )
                 .child(crate::kit::scroll::list_bar(&self.list).history().moved(cx.listener(|this, _, _, cx| {
                     this.on_scroll(this.list.logical_scroll_top().item_ix, cx)
                 })))
@@ -518,6 +529,7 @@ impl Rustgram {
                         })
                     }))
                 })
+                .children(self.corner_menu(scale, cx))
                 .children(self.corner_buttons(away, scale, cx).filter(|_| !self.panel.open && !self.record_covers()))
                 .children(inline)
                 .children(hints)
@@ -558,7 +570,10 @@ impl Rustgram {
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 match this.part_source() {
-                                    Some(chat) => this.open_peer(chat, window, cx),
+                                    Some(chat) => {
+                                        this.section_forward();
+                                        this.open_peer(chat, window, cx)
+                                    }
                                     None if this.talk_missing() => this.ask_talks(id, window, cx),
                                     None => action(this, id, cx),
                                 }
@@ -618,6 +633,7 @@ impl Rustgram {
                                         cx.stop_propagation();
                                     }
                                 }))
+                                .when(written && !editing, |el| el.child(self.bar.shown.sending.field()))
                                 .child(self.composer.clone()),
                         )
                         .children(bot_app.filter(|_| !has_text).map(|text| {
@@ -718,7 +734,7 @@ impl Rustgram {
             window,
             cx,
         ))
-        .children(self.reply_keyboard(scale, cx).filter(|_| foot.is_none()).map(|keys| {
+        .children(self.reply_keyboard(width, window, cx).filter(|_| foot.is_none()).map(|keys| {
             anim::show(("keys-in", id as u64), anim::USUAL, keys, |el, t| el.max_h(px(224. * t)))
         }))
     }

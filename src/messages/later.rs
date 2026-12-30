@@ -357,7 +357,7 @@ impl Rustgram {
                     .px(px(24.))
                     .py(px(9.))
                     .child(div().text_color(c("windowSubTextFg")).child(when))
-                    .child(div().line_clamp(3).child(emoji::text(&message.preview())))
+                    .child(div().line_clamp(3).child(emoji::text(&message.covered())))
                     .child(
                         div()
                             .mt(px(5.))

@@ -267,7 +267,7 @@ impl Rustgram {
                 scale,
                 &self.custom,
                 &self.files,
-                &self.motions,
+                &self.motions.of(crate::media::power::EMOJI_CHAT),
             );
             // dialogsTextPaletteArchive: unread ones are bold links, and the
             // colour of its links is dialogsArchiveFg.
@@ -429,11 +429,13 @@ impl Rustgram {
             self.open_forum(chat, window, cx);
             return;
         };
+        let way = self.sections.next;
         cx.spawn_in(window, async move |this, cx| {
             let found = functions::get_message(chat, message, client).await;
             let _ = this.update_in(cx, |this, window, cx| match found {
                 Ok(enums::Message::Message(m)) => {
                     let topic = requests::thread_of(&m.topic_id).max(GENERAL as i64);
+                    this.sections.next = way;
                     this.open_topic(chat, topic as i32, message, window, cx)
                 }
                 Err(_) => this.open_forum(chat, window, cx),
@@ -789,7 +791,7 @@ impl Rustgram {
             scale,
             &self.custom,
             &self.files,
-            &self.motions,
+            &self.motions.of(crate::media::power::EMOJI_CHAT),
         );
         let picture = topic_icon(topic, own, &self.custom, active).absolute().top(px(7.));
         let mark = |name, color, top: f32| {
@@ -1009,6 +1011,7 @@ impl Rustgram {
 
     pub fn forget_topic(&mut self, chat: i64, id: i32, cx: &mut Context<Self>) {
         self.forums.forget(chat, id);
+        self.sections.forget_topic(chat, id);
         if self.thread.as_ref().is_some_and(|t| t.chat == chat && t.topic == Some(id)) {
             self.leave_chat(cx);
         }

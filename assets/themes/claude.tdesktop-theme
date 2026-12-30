@@ -48,6 +48,7 @@ boxDividerBg: #1a1918;
 introBg: #262624;
 introTitleFg: #faf9f5;
 introDescriptionFg: #a6a49b;
+contactsBgOver: #3a3a37;
 contactsStatusFg: #a6a49b;
 contactsStatusFgOnline: #e08a6d;
 
@@ -98,6 +99,7 @@ historyComposeIconFg: #a6a49b;
 historySendIconFg: #d97757;
 historyReplyBg: #30302e;
 historyReplyIconFg: #d97757;
+msgInReplyBarColor: #d97757;
 historyReplyCancelFg: #a6a49b;
 historyScrollBarBg: #dedcd133;
 msgServiceBg: #141413cc;
@@ -112,6 +114,8 @@ msgInBgSelected: #d9775766;
 historyTextInFg: #faf9f5;
 historyTextOutFg: #faf9f5;
 msgInDateFg: #a6a49b;
+msgInServiceFg: #e08a6d;
+msgInServiceFgSelected: #e08a6d;
 msgOutDateFg: #a6a49b;
 msgOutServiceFg: #e08a6d;
 historyOutIconFg: #d97757;
@@ -212,6 +216,17 @@ groupCallMenuBgOver: #3a3a37;
 groupCallMenuBgRipple: #454541;
 mediaviewMenuBgOver: #454541;
 mediaviewTextLinkFg: #e08a6d;
+// The ring of the stories and the microphone of a group call
+groupCallLive1: #6fae73;
+groupCallLive2: #a9ad5c;
+groupCallMuted1: #d97757;
+groupCallMuted2: #e6a45f;
+groupCallForceMuted1: #c08a5e;
+groupCallForceMuted2: #b0687a;
+groupCallForceMuted3: #d5645a;
+// The voices of a group call
+groupCallMemberActiveStatus: #6fae73;
+groupCallMemberInactiveStatus: #d97757;
 // The field under a story
 groupCallMembersBg: historyComposeAreaBg;
 groupCallMembersFg: historyComposeAreaFg;

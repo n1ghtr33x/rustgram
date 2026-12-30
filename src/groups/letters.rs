@@ -106,6 +106,7 @@ impl Rustgram {
     pub fn write_channel(&mut self, channel: i64, window: &mut Window, cx: &mut Context<Self>) {
         self.chat_menu = None;
         if let Some(chat) = self.letters.to(channel) {
+            self.section_forward();
             self.open_far(chat, window, cx);
         }
     }

@@ -6,16 +6,25 @@ use crate::{
     kit::emoji,
     kit::icons::icon,
     kit::input::TextInput,
-    messages::interact::story_time,
-    telegram::model::{self, Media, MediaKind},
+    kit::lang::t,
+    messages::{interact::story_time, rich::Kind},
+    stories::{
+        beside::{self, FIELD_TOP, Near, Over, RADIUS},
+        ring::{Ring, ring},
+    },
+    telegram::{model::{self, Media, MediaKind}, written::Written},
     kit::theme::c,
-    ui::{Rustgram, avatar},
+    ui::{Rustgram, avatar, menu_shown, rounded_avatar},
 };
 use gpui::{
-    AnyElement, Context, Div, Focusable, FontWeight, KeyDownEvent, MouseButton, ObjectFit,
-    Stateful, Window, div, img, linear_color_stop, linear_gradient, prelude::*, px,
+    AnyElement, ClickEvent, Context, Div, Focusable, FontWeight, KeyDownEvent, MouseButton, ObjectFit,
+    Stateful, Window, div, img, prelude::*, px,
 };
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 const PHOTO_TIME: Duration = Duration::from_secs(5);
 const TICK: Duration = Duration::from_millis(33);
@@ -35,6 +44,11 @@ impl Stories {
         self.ids.last().is_some_and(|last| *last > self.read)
     }
 
+    /// How many have not been watched
+    pub fn news(&self) -> usize {
+        self.ids.iter().filter(|id| **id > self.read).count()
+    }
+
     /// The first one that has not been watched, or the very first.
     fn start(&self) -> usize {
         self.ids.iter().position(|id| *id > self.read).unwrap_or(0)
@@ -47,7 +61,7 @@ pub struct Story {
     pub date: i64,
     /// Nothing when this kind is not supported
     pub media: Option<Media>,
-    pub caption: String,
+    pub caption: Written,
     pub liked: bool,
     pub can_reply: bool,
     /// Who may see it, if the user may change that
@@ -61,9 +75,21 @@ pub struct Story {
 #[derive(Clone)]
 pub struct Watching {
     /// People and their stories, as of the start
-    all: Vec<Stories>,
-    who: usize,
-    at: usize,
+    pub all: Vec<Stories>,
+    pub who: usize,
+    pub at: usize,
+    /// Which story of each of them is shown when it is their turn (shownId)
+    pub last: Vec<usize>,
+    /// What is known of the stories around this one, by chat and number
+    pub near: Rc<HashMap<(i64, i32), Near>>,
+    /// What the mouse is over beside the story
+    pub over: Option<Over>,
+    /// The whole caption lies over the story.
+    pub full: bool,
+    /// The click in the whole caption is for a link and does not fold it.
+    pub followed: bool,
+    /// Which watching this is: answers to an earlier one are dropped.
+    pub number: u64,
     story: Option<Story>,
     /// How long the current photo has been shown
     spent: Duration,
@@ -71,7 +97,14 @@ pub struct Watching {
     /// The film has begun; when it is gone, it is over.
     began: bool,
     restore: bool,
+    /// What was open under the stories: a link in a caption changes it.
+    beneath: Beneath,
+    /// There is a box over the story.
+    boxed: bool,
 }
+
+/// The chat, the profile and what is looked for
+type Beneath = (Option<i64>, Option<i64>, String);
 
 /// Stories are played like messages, under numbers that no message has.
 fn message(id: i32) -> i64 {
@@ -79,13 +112,49 @@ fn message(id: i32) -> i64 {
 }
 
 impl Watching {
-    fn now(&self) -> (i64, i32) {
+    pub fn new(number: u64, all: Vec<Stories>, who: usize, at: usize) -> Self {
+        Self {
+            last: all.iter().map(Stories::start).collect(),
+            all,
+            who,
+            at,
+            near: Rc::default(),
+            over: None,
+            full: false,
+            followed: false,
+            number,
+            story: None,
+            spent: Duration::ZERO,
+            paused: false,
+            began: false,
+            restore: false,
+            beneath: Default::default(),
+            boxed: false,
+        }
+    }
+
+    pub fn now(&self) -> (i64, i32) {
         let stories = &self.all[self.who];
         (stories.chat, stories.ids[self.at])
     }
 
     pub fn caption(&self) -> Option<String> {
-        self.story.as_ref().map(|story| story.caption.clone())
+        self.story.as_ref().map(|story| story.caption.text.clone())
+    }
+
+    /// The caption with its formatting. As in Telegram Desktop quotes are
+    /// plain text here (StripQuoteEntities).
+    pub fn words(&self) -> Written {
+        let Some(story) = &self.story else { return Written::default() };
+        let mut words = story.caption.clone();
+        words.entities.retain(|entity| !matches!(entity.kind, Kind::Quote(_)));
+        words
+    }
+
+    /// The key under which the text of the story is marked and played
+    pub fn message(&self) -> (i64, i64) {
+        let (chat, id) = self.now();
+        (chat, message(id))
     }
 
     pub fn kept(&mut self, id: i32, keep: bool) {
@@ -102,25 +171,42 @@ impl Watching {
     }
 }
 
-/// The place of the story `step` further, going on to other people.
-fn step(all: &[Stories], who: usize, at: usize, step: isize) -> Option<(usize, usize)> {
+/// The place of the story `step` further, going on to other people. `last` is
+/// where each of them is.
+fn step(all: &[Stories], last: &[usize], who: usize, at: usize, step: isize) -> Option<(usize, usize)> {
     if let Some(at) = at.checked_add_signed(step).filter(|at| *at < all[who].ids.len()) {
         return Some((who, at));
     }
     let who = who.checked_add_signed(step).filter(|who| *who < all.len())?;
-    Some((who, all[who].start()))
+    Some((who, last[who]))
+}
+
+/// What a story is when no account is there
+pub fn demo_story(chat: i64, id: i32, me: i64) -> Story {
+    let kind = if id % 2 == 0 { MediaKind::Video } else { MediaKind::Photo };
+    let own = chat == me;
+    Story {
+        date: model::now() - 60 * id as i64,
+        media: Some(model::demo_media(kind)),
+        caption: crate::stories::caption::demo(id),
+        liked: false,
+        can_reply: true,
+        audience: own.then(|| crate::stories::post::audience(crate::stories::post::Who::Contacts, None)),
+        kept: own.then_some(id % 2 == 0),
+        edit: own.then_some(true),
+    }
 }
 
 /// What a message with a story shows of it: a still picture, opened by a click.
 pub struct Shared {
     media: Option<Media>,
-    text: String,
+    text: Written,
 }
 
 impl Shared {
     fn new(story: Option<&tdlib_rs::types::Story>) -> Self {
         let Some(story) = story else {
-            return Self { media: None, text: "История больше недоступна".into() };
+            return Self { media: None, text: String::from("История больше недоступна").into() };
         };
         let media = crate::telegram::requests::story_media(&story.content).map(|media| Media {
             kind: MediaKind::Photo,
@@ -129,8 +215,8 @@ impl Shared {
             ..media
         });
         let text = match media.is_some() {
-            true => story.caption.text.clone(),
-            false => "Пересланная история".into(),
+            true => Written::read(&story.caption),
+            false => String::from("Пересланная история").into(),
         };
         Self { media, text }
     }
@@ -156,6 +242,7 @@ impl Rustgram {
             };
             let shared = Shared::new(story);
             let _ = this.update(cx, |this, cx| {
+                this.story_emoji(&shared.text, cx);
                 this.shared.insert(key, shared);
                 this.put_shared_story(key, cx);
                 this.refresh();
@@ -172,7 +259,7 @@ impl Rustgram {
         for chat in &mut self.chats {
             for message in chat.messages.iter_mut().chain(chat.last.as_mut()) {
                 if message.story == Some(key) {
-                    (message.media, message.text) = (media.clone(), text.clone());
+                    (message.media, message.text, message.entities) = (media.clone(), text.text.clone(), text.entities.clone());
                     if let Some(name) = owner.clone() {
                         message.origin = Some(model::Origin { id: key.0, name });
                     }
@@ -230,20 +317,12 @@ impl Rustgram {
         if !window.is_fullscreen() {
             crate::app::hidden::toggle_fullscreen(window);
         }
-        self.story = Some(Watching {
-            all,
-            who,
-            at,
-            story: None,
-            spent: Duration::ZERO,
-            paused: false,
-            began: false,
-            restore,
-        });
-        window.focus(&self.viewer_focus, cx);
-        self.show_story(cx);
         self.story_number += 1;
         let number = self.story_number;
+        let beneath = self.story_beneath(cx);
+        self.story = Some(Watching { restore, beneath, ..Watching::new(number, all, who, at) });
+        window.focus(&self.viewer_focus, cx);
+        self.show_story(cx);
         cx.spawn_in(window, async move |this, cx| {
             let mut last = Instant::now();
             loop {
@@ -274,10 +353,16 @@ impl Rustgram {
         cx.notify();
     }
 
+    fn story_beneath(&self, cx: &Context<Self>) -> Beneath {
+        let profile = self.profile.as_ref().map(|profile| profile.peer);
+        (self.selected, profile, self.search.read(cx).text().to_string())
+    }
+
     /// Asks for the current story.
     fn show_story(&mut self, cx: &mut Context<Self>) {
         let Some(watching) = &mut self.story else { return };
-        watching.story = None;
+        watching.last[watching.who] = watching.at;
+        (watching.story, watching.full) = (None, false);
         watching.spent = Duration::ZERO;
         (watching.paused, watching.began) = (false, false);
         let (chat, id) = watching.now();
@@ -286,20 +371,10 @@ impl Rustgram {
         if self.td.is_some() {
             self.load_story(chat, id, cx);
         } else {
-            let kind = if id % 2 == 0 { MediaKind::Video } else { MediaKind::Photo };
-            let story = Story {
-                date: model::now() - 60 * id as i64,
-                media: Some(model::demo_media(kind)),
-                caption: if id % 2 == 0 { "Проверяю видео 🎬".into() } else { "Закат 🌅".into() },
-                liked: false,
-                can_reply: true,
-                audience: (chat == self.me)
-                    .then(|| crate::stories::post::audience(crate::stories::post::Who::Contacts, None)),
-                kept: (chat == self.me).then_some(id % 2 == 0),
-                edit: (chat == self.me).then_some(true),
-            };
+            let story = demo_story(chat, id, self.me);
             self.story_loaded(chat, id, story, cx);
         }
+        self.story_near(cx);
         cx.notify();
     }
 
@@ -308,7 +383,7 @@ impl Rustgram {
         if watching.now() != (chat, id) {
             return;
         }
-        let media = story.media.clone();
+        let (media, caption) = (story.media.clone(), story.caption.clone());
         watching.story = Some(story);
         // Watched from now on.
         if let Some(stories) = self.stories.iter_mut().find(|s| s.chat == chat) {
@@ -323,30 +398,58 @@ impl Rustgram {
                 None => self.want_files(&[media.file], cx),
             }
         }
+        self.story_emoji(&caption, cx);
         cx.notify();
     }
 
-    fn leaf_story(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn go_story(&mut self, who: usize, at: usize, cx: &mut Context<Self>) {
         let Some(watching) = &mut self.story else { return };
         let (chat, id) = watching.now();
-        match step(&watching.all, watching.who, watching.at, by) {
-            Some((who, at)) => {
-                (watching.who, watching.at) = (who, at);
-                self.leave_story(chat, id, cx);
-                self.show_story(cx);
-            }
+        if who != watching.who {
+            // Somebody else's story is under the mouse now.
+            watching.over = watching.over.filter(|over| matches!(over, Over::Arrow(_)));
+        }
+        (watching.who, watching.at) = (who, at);
+        self.leave_story(chat, id, cx);
+        self.show_story(cx);
+    }
+
+    pub fn leaf_story(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(watching) = &self.story else { return };
+        match step(&watching.all, &watching.last, watching.who, watching.at, by) {
+            Some((who, at)) => self.go_story(who, at, cx),
             // After the last one there is nothing more to see.
             None if by > 0 => self.close_story(window, cx),
             None => self.show_story(cx),
         }
     }
 
+    /// updatePlayingAllowed: whether something else than the story has the user.
+    fn story_waits(&self, window: &Window, cx: &Context<Self>) -> bool {
+        // Nobody ever has a hidden check in front.
+        let away = !self.active && !crate::app::hidden::on();
+        let calls = self.call.as_ref().is_some_and(|call| !call.small)
+            || self.group.as_ref().is_some_and(|group| !group.small)
+            || self.invited.is_some();
+        away || calls || self.dialog.is_some() || menu_shown(window, cx)
+    }
+
     /// Moves the time on. False when nothing is watched any more.
     fn tick_story(&mut self, passed: Duration, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let writing = self.story_reply.read(cx).focus_handle(cx).is_focused(window);
+        // A link in the caption has opened something under the story.
+        let beneath = self.story_beneath(cx);
+        if self.story.as_ref().is_some_and(|watching| watching.beneath != beneath) {
+            self.close_story(window, cx);
+        }
+        let (waits, boxed) = (self.story_waits(window, cx), self.dialog.is_some());
         let Some(watching) = &mut self.story else { return false };
+        if std::mem::replace(&mut watching.boxed, boxed) && !boxed {
+            // The box has given the focus to the field of the chat below.
+            window.focus(&self.viewer_focus, cx);
+        }
         let Some(story) = &watching.story else { return true };
-        let still = watching.paused || writing;
+        let still = watching.paused || watching.full || writing || waits;
         let (chat, id) = watching.now();
         let over = match &story.media {
             Some(media) if media.clip.is_some() => {
@@ -383,12 +486,14 @@ impl Rustgram {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.story.is_none() {
+        // A box or a menu over the story has the keys.
+        if self.story.is_none() || self.dialog.is_some() || menu_shown(window, cx) {
             return false;
         }
         let writing = self.story_reply.read(cx).focus_handle(cx).is_focused(window);
         match event.keystroke.key.as_str() {
             "escape" if writing => window.focus(&self.viewer_focus, cx),
+            "escape" if self.story.as_ref().is_some_and(|watching| watching.full) => self.story_unfold(false, cx),
             "escape" => self.close_story(window, cx),
             _ if writing => return false,
             "left" => self.leaf_story(-1, window, cx),
@@ -444,24 +549,71 @@ impl Rustgram {
         }
     }
 
-    /// A photo with a ring that tells whether there is something new.
+    /// The photo of a chat in its row with the ring of its stories: in the row
+    /// the ring is where the edge of the photo of 46 would be, and the photo
+    /// is smaller (dialogs_row.cpp).
     pub fn ringed(&self, chat: i64, size: f32, back: gpui::Hsla) -> Div {
-        let (title, photo) = self
-            .chat(chat)
-            .map(|chat| (chat.title.clone(), chat.photo.clone()))
-            .unwrap_or_default();
-        let unread = self.story_state(chat).unwrap_or(false);
-        let (line, color) =
-            if unread { (2., c("windowBgActive")) } else { (1., c("windowSubTextFg")) };
+        let known = self.chat(chat);
+        let (title, photo) = known.map(|chat| (chat.title.clone(), chat.photo.clone())).unwrap_or_default();
+        // Groups with topics have rounded squares.
+        let corners = known.is_some_and(|chat| chat.forum).then_some(46. * 0.3);
+        let active = self.selected == Some(chat);
+        let stories = self.stories.iter().find(|stories| stories.chat == chat);
+        let line = ring(Ring {
+            count: stories.map_or(0, |stories| stories.ids.len()),
+            new: stories.map_or(0, Stories::news),
+            fresh: (2., 23.),
+            seen: (1., 23.),
+            corners,
+            open: 1.,
+            seen_fg: c(if active { "dialogsUnreadBgMutedActive" } else { "dialogsUnreadBgMuted" }),
+            plain: active.then(|| c("dialogsUnreadBgMutedActive")),
+        });
         div()
+            .relative()
             .flex_none()
             .size(px(size))
+            .bg(back)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(rounded_avatar(chat, &title, photo.as_ref(), 40., corners.map_or(20., |round| round * 40. / 46.)))
+            .child(line)
+    }
+
+    /// A photo of `photo` px in the strip of the stories, with its ring, on a
+    /// ground of `size` px. It goes from the small strip to the large one with
+    /// `ratio`: dialogsStories and dialogsStoriesFull.
+    pub fn story_photo(&self, stories: &Stories, photo: f32, ratio: f32, back: gpui::Hsla) -> Div {
+        let mix = |from: f32, to: f32| from + (to - from) * ratio;
+        let chat = stories.chat;
+        let known = self.chat(chat);
+        let (title, picture) = known.map(|chat| (chat.title.clone(), chat.photo.clone())).unwrap_or_default();
+        let unread = stories.unread();
+        // lineTwice and lineReadTwice
+        let (line, seen) = (mix(1.5, 2.), mix(0., 1.));
+        let round = ring(Ring {
+            // The small ones have no parts.
+            count: if ratio > 0. { stories.ids.len() } else { 1 },
+            new: stories.news(),
+            fresh: (line, photo / 2. + 1.5 * line),
+            seen: (seen, photo / 2. + line + seen / 2.),
+            corners: None,
+            open: ratio,
+            seen_fg: c("dialogsUnreadBgMuted").opacity(ratio),
+            plain: None,
+        });
+        div()
+            .flex_none()
+            .size(px(photo + 2. * mix(4.5, 4.)))
             .rounded_full()
             .bg(back)
-            .border(px(line))
-            .border_color(color)
-            .p(px(4. - line))
-            .child(avatar(chat, &title, photo.as_ref(), size - 8.))
+            .flex()
+            .items_center()
+            .justify_center()
+            // The small ones are pale once they were seen.
+            .child(avatar(chat, &title, picture.as_ref(), photo).opacity(if unread { 1. } else { mix(0.6, 1.) }))
+            .child(round)
     }
 
     /// How wide the small photos in the search field are together: left,
@@ -483,30 +635,9 @@ impl Rustgram {
             return None;
         }
         let width = self.stories_small_width();
+        // The ground shows between the photo, its ring and the next photo.
         let photos = self.stories.iter().take(count).enumerate().map(|(at, stories)| {
-            let id = stories.chat;
-            let (title, photo) = self
-                .chat(id)
-                .map(|chat| (chat.title.clone(), chat.photo.clone()))
-                .unwrap_or_default();
-            let unread = stories.unread();
-            // The ground shows between the photo, its ring and the next photo.
-            div()
-                .absolute()
-                .left(px(8. + at as f32 * 16. - 4.5))
-                .top(px(4. - 4.5))
-                .size(px(30.))
-                .rounded_full()
-                .bg(back)
-                .p(px(1.5))
-                .child(
-                    div()
-                        .size_full()
-                        .rounded_full()
-                        .when(unread, |el| el.border(px(1.5)).border_color(c("windowBgActive"))) // lineTwice
-                        .p(px(if unread { 1.5 } else { 3. }))
-                        .child(avatar(id, &title, photo.as_ref(), 21.).when(!unread, |el| el.opacity(0.6))),
-                )
+            self.story_photo(stories, 21., 0., back).absolute().left(px(8. + at as f32 * 16. - 4.5)).top(px(4. - 4.5))
         });
         // The first one lies on top.
         let mut photos: Vec<Div> = photos.collect();
@@ -536,7 +667,7 @@ impl Rustgram {
         let items = self.stories.iter().map(|stories| {
             let id = stories.chat;
             let title = self.chat(id).map(|chat| chat.title.clone()).unwrap_or_default();
-            let title = if id == self.me { "Моя история".to_string() } else { title };
+            let title = if id == self.me { t("lng_stories_my_name").to_string() } else { title };
             let name = title.split_whitespace().next().unwrap_or_default().to_string();
             div()
                 .id(("story", id as u64))
@@ -548,7 +679,7 @@ impl Rustgram {
                 .flex_col()
                 .items_center()
                 .cursor_pointer()
-                .child(self.ringed(id, 50., c("dialogsBg")))
+                .child(self.story_photo(stories, 42., 1., c("dialogsBg")).relative())
                 .child(
                     div()
                         .mt(px(1.))
@@ -556,7 +687,7 @@ impl Rustgram {
                         .truncate()
                         .text_size(px(11.))
                         .line_height(px(15.))
-                        .text_color(c(if stories.unread() { "dialogsNameFg" } else { "dialogsTextFg" }))
+                        .text_color(c(if stories.unread() { "dialogsNameFg" } else { "windowSubTextFg" }))
                         .child(emoji::text(&name)),
                 )
                 .on_click(cx.listener(move |this, _, window, cx| this.watch(id, window, cx)))
@@ -591,7 +722,7 @@ impl Rustgram {
                     .child("Добавить"),
             )
             .on_click(cx.listener(|this, _, window, cx| this.new_story(window, cx)));
-        let new = crate::kit::tooltip::tip(new, crate::kit::lang::t("lng_story_add_button"));
+        let new = crate::kit::tooltip::tip(new, t("lng_story_add_button"));
         Some(
             div()
                 .id("stories")
@@ -610,10 +741,8 @@ impl Rustgram {
         let scale = window.scale_factor();
         let view = window.viewport_size();
         let (vw, vh) = (view.width.as_f32(), view.height.as_f32());
-        // storiesMaxSize 540x960, with the field below
-        let h = (vh - 90.).min(960.).min(vw * 16. / 9.).max(200.);
-        let w = (h * 9. / 16.).round();
-        let (left, top) = ((vw - w) / 2., ((vh - h - 60.) / 2.).max(8.));
+        let place = beside::place(vw, vh);
+        let beside::Place { left, top, w, h, outside } = place;
         let (chat, id) = watching.now();
         let stories = &watching.all[watching.who];
         let mine = self.people.get(&chat).filter(|_| chat == self.me);
@@ -629,7 +758,10 @@ impl Rustgram {
         let player = playing.as_mut().filter(|p| p.plays(chat, message(id)));
         let (frame, progress) = match player {
             Some(player) => {
-                player.resize((w * scale, h * scale));
+                // As large as the story, whose edges cut off the rest
+                let (wide, high) = media.map_or((w, h), |media| (media.width.max(1.), media.height.max(1.)));
+                let ratio = (w / wide).max(h / high) * scale;
+                player.resize((wide * ratio, high * ratio));
                 (player.shown.clone(), player.progress())
             }
             None => (None, watching.spent.as_secs_f32() / PHOTO_TIME.as_secs_f32()),
@@ -640,8 +772,9 @@ impl Rustgram {
             let file = media.clip.map_or(media.file, |clip| clip.file);
             self.progress.get(&file).filter(|_| !self.files.contains_key(&file))
         });
-        let layer = |image: gpui::Img, fit| {
-            image.absolute().left_0().top_0().size_full().rounded(px(8.)).object_fit(fit)
+        // StoryCropRect
+        let layer = |image: gpui::Img| {
+            image.absolute().left_0().top_0().size_full().rounded(px(RADIUS)).object_fit(ObjectFit::Cover)
         };
         let note = match story {
             Some(Story { media: None, .. }) => Some("Эту историю пока нельзя показать".to_string()),
@@ -653,7 +786,7 @@ impl Rustgram {
         // A long album is shown in parts, or the bars would vanish.
         let first = watching.at / 60 * 60;
         let count = stories.ids.len().min(first + 60) - first;
-        let bars = div().absolute().left(px(8.)).right(px(8.)).top(px(7.)).flex().gap(px(if count > 40 { 1. } else { 4. })).children(
+        let bars = div().absolute().left(px(8.)).right(px(8.)).top(px(if outside { 47. } else { 7. })).flex().gap(px(if count > 40 { 1. } else { 4. })).children(
             (first..first + count).map(|i| {
                 let part = match i.cmp(&watching.at) {
                     std::cmp::Ordering::Less => 1.,
@@ -666,15 +799,6 @@ impl Rustgram {
                 )
             }),
         );
-        let shade = |up: bool| {
-            let (dark, clear) = (gpui::black().opacity(0.55), gpui::black().opacity(0.));
-            let (from, to) = if up { (dark, clear) } else { (clear, dark) };
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .bg(linear_gradient(180., linear_color_stop(from, 0.), linear_color_stop(to, 1.)))
-        };
         let control = |id: &'static str, name: &'static str| {
             div()
                 .id(id)
@@ -687,8 +811,11 @@ impl Rustgram {
                 .hover(|s| s.opacity(1.))
                 .child(icon(name, c("mediaviewControlFg"), scale))
         };
-        let zone = |id: &'static str| div().id(id).absolute().top(px(60.)).bottom(px(0.));
-        let caption = story.map(|story| story.caption.clone()).filter(|text| !text.is_empty());
+        // storiesHeaderMargin and the photo of the header
+        let head = if outside { 0. } else { 59. };
+        let zone = |id: &'static str| div().id(id).absolute().top(px(head)).bottom(px(0.));
+        let writing = self.story_reply.read(cx).focus_handle(cx).is_focused(window);
+        let [shades, words] = self.story_words(watching, (w, h, head), writing, window, cx);
         let paused = watching.paused;
         let page = div()
             .absolute()
@@ -696,17 +823,16 @@ impl Rustgram {
             .top(px(top))
             .w(px(w))
             .h(px(h))
-            .rounded(px(8.)) // storiesRadius
+            .rounded(px(RADIUS))
             .overflow_hidden()
             .bg(c("mediaviewVideoBg"))
             .children(
                 media
                     .and_then(|media| media.preview.clone())
-                    .map(|preview| layer(img(preview), ObjectFit::Cover)),
+                    .map(|preview| layer(img(preview))),
             )
-            .children(picture.map(|picture| layer(picture, ObjectFit::Contain)))
-            .child(shade(true).top_0().h(px(100.)))
-            .when(caption.is_some(), |el| el.child(shade(false).bottom_0().h(px(140.))))
+            .children(picture.map(layer))
+            .child(shades)
             .children(note.map(|note| {
                 div().absolute().inset_0().flex().items_center().justify_center().child(
                     div()
@@ -729,6 +855,13 @@ impl Rustgram {
                     .w(px(w * 2. / 3.))
                     .on_click(cx.listener(|this, _, window, cx| this.leaf_story(1, window, cx))),
             )
+            .child(words);
+        let header = div()
+            .absolute()
+            .left(px(left))
+            .top(px(if outside { top - 59. } else { top }))
+            .w(px(w))
+            .h(px(59.))
             .child(bars)
             .child(
                 // storiesHeaderMargin and the positions in it
@@ -736,7 +869,7 @@ impl Rustgram {
                     .id("story-owner")
                     .absolute()
                     .left(px(12.))
-                    .top(px(17.))
+                    .top(px(if outside { 2. } else { 17. }))
                     .right(px(130.))
                     .flex()
                     .gap(px(10.))
@@ -766,7 +899,7 @@ impl Rustgram {
                 div()
                     .absolute()
                     .right(px(4.))
-                    .top(px(12.))
+                    .top(px(if outside { 0. } else { 12. }))
                     .flex()
                     .child(
                         control(
@@ -818,17 +951,7 @@ impl Rustgram {
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_mute_player(cx))),
                         )
                     }),
-            )
-            .children(caption.map(|text| {
-                div()
-                    .absolute()
-                    .left(px(14.))
-                    .right(px(14.))
-                    .bottom(px(12.))
-                    .max_h(px(h * 0.4))
-                    .overflow_hidden()
-                    .child(emoji::text(&text))
-            }));
+            );
         let liked = story.is_some_and(|story| story.liked);
         let own = chat == self.me;
         let field = |input: gpui::Entity<TextInput>| {
@@ -844,7 +967,8 @@ impl Rustgram {
                 .child(div().max_h(px(90.)).overflow_hidden().child(input))
         };
         let can_reply = story.is_some_and(|story| story.can_reply) && !own;
-        let sides = (vw - w) / 2. >= 70.;
+        // Below the story: storiesFieldMargin, and no narrower than storiesControlsMinWidth
+        let (bar_w, bar_top) = (w.max(280.), top + h + FIELD_TOP);
         Some(
             div()
                 .id("story-view")
@@ -864,41 +988,32 @@ impl Rustgram {
                         }
                     }),
                 )
+                .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                    // The space bar is a click too, and only pauses.
+                    if !event.is_keyboard() {
+                        this.story_click_out(event.position(), window, cx)
+                    }
+                }))
+                .children([false, true].map(|right| self.story_side(right, &place, window, cx)).into_iter().flatten())
                 .child(page)
-                .when(sides, |el| {
-                    el.child(
-                        control("story-left", "mediaview_prev")
-                            .absolute()
-                            .left(px(left - 64.))
-                            .top(px(top + h / 2. - 24.))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.leaf_story(-1, window, cx)
-                            })),
-                    )
-                    .child(
-                        control("story-right", "mediaview_next")
-                            .absolute()
-                            .left(px(left + w + 16.))
-                            .top(px(top + h / 2. - 24.))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.leaf_story(1, window, cx)
-                            })),
-                    )
-                })
+                .child(header)
+                .children([false, true].map(|right| self.story_arrow(right, &place, vh, scale, cx)).into_iter().flatten())
                 .children(story.filter(|_| own).map(|story| {
                     self.own_story_bar(id, story.kept, story.edit, cx)
                         .absolute()
                         .left_0()
                         .right_0()
-                        .top(px(top + h + 8.))
+                        .top(px(bar_top))
+                        .id("story-own")
+                        .on_click(|_, _, cx| cx.stop_propagation())
                 }))
                 .when(!own && story.is_some(), |el| {
                     el.child(
                         div()
                             .absolute()
-                            .left(px(left))
-                            .w(px(w))
-                            .top(px(top + h + 8.))
+                            .left(px((vw - bar_w) / 2.))
+                            .w(px(bar_w))
+                            .top(px(bar_top))
                             .flex()
                             .items_center()
                             .gap(px(8.))
@@ -944,12 +1059,17 @@ mod tests {
     fn stories_go_on_to_the_next_person() {
         let stories = |chat, read, ids: &[i32]| Stories { chat, order: 1, read, ids: ids.to_vec() };
         let all = [stories(1, 0, &[1, 2]), stories(2, 4, &[3, 4, 5])];
-        assert_eq!(step(&all, 0, 0, 1), Some((0, 1)));
+        let mut last: Vec<usize> = all.iter().map(Stories::start).collect();
+        let step = |last: &[usize], who, at, by| step(&all, last, who, at, by);
+        assert_eq!(step(&last, 0, 0, 1), Some((0, 1)));
         // On to the first new story of the next person
-        assert_eq!(step(&all, 0, 1, 1), Some((1, 2)));
-        assert_eq!(step(&all, 1, 2, 1), None);
-        assert_eq!(step(&all, 1, 0, -1), Some((0, 0)));
-        assert_eq!(step(&all, 0, 0, -1), None);
+        assert_eq!(step(&last, 0, 1, 1), Some((1, 2)));
+        assert_eq!(step(&last, 1, 2, 1), None);
+        assert_eq!(step(&last, 0, 0, -1), None);
+        // And back to the one that was shown last
+        last[0] = 1;
+        assert_eq!(step(&last, 1, 0, -1), Some((0, 1)));
+        assert_eq!((all[0].news(), all[1].news()), (2, 1));
         assert!(all[1].unread() && !stories(1, 2, &[1, 2]).unread());
     }
 }

@@ -256,6 +256,7 @@ impl Rustgram {
     pub fn open_linked(&mut self, chat: i64, window: &mut Window, cx: &mut Context<Self>) {
         self.chat_menu = None;
         if let Some(linked) = self.linked_to(chat) {
+            self.section_forward();
             self.open_far(linked, window, cx);
         }
     }
@@ -266,11 +267,15 @@ impl Rustgram {
             self.open_peer(linked, window, cx);
             return;
         };
+        let way = self.sections.next;
         cx.spawn_in(window, async move |this, cx| {
             let known = functions::get_chat(linked, client).await.is_ok();
             let here = known && wait_for_chat(&this, linked, cx).await;
             let _ = this.update_in(cx, |this, window, cx| match here {
-                true => this.open_peer(linked, window, cx),
+                true => {
+                    this.sections.next = way;
+                    this.open_peer(linked, window, cx)
+                }
                 false => this.notify_user("Этот чат недоступен".into(), cx),
             });
         })
@@ -578,8 +583,10 @@ impl Rustgram {
             match functions::join_chat_by_invite_link(link, client).await {
                 Ok(enums::Chat::Chat(chat)) => {
                     if wait_for_chat(&this, chat.id, cx).await {
-                        let _ = this
-                            .update_in(cx, |this, window, cx| this.open(chat.id, window, cx));
+                        let _ = this.update_in(cx, |this, window, cx| {
+                            this.section_forward();
+                            this.open(chat.id, window, cx)
+                        });
                     }
                 }
                 Err(error) => {
@@ -623,6 +630,7 @@ impl Rustgram {
                 _ => {
                     let id = chat.id;
                     let open = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                        this.section_forward();
                         this.open(id, window, cx);
                         this.start_param = start.clone().map(|start| (id, start));
                     };
@@ -686,6 +694,7 @@ impl Rustgram {
                     }
                     let _ = this.update_in(cx, |this, window, cx| {
                         let forum = this.chat(chat).is_some_and(|chat| chat.forum);
+                        this.section_forward();
                         match (message, forum) {
                             (0, true) if topic != 0 => {
                                 this.open_topic(chat, topic as i32, 0, window, cx)
@@ -728,6 +737,7 @@ impl Rustgram {
                     let _ = this.update_in(cx, |this, window, cx| match info {
                         Ok(enums::ChatInviteLinkInfo::ChatInviteLinkInfo(info)) => {
                             if info.chat_id != 0 && this.chat(info.chat_id).is_some() {
+                                this.section_forward();
                                 this.open(info.chat_id, window, cx);
                             } else {
                                 let dialog = Dialog::Join {
@@ -783,6 +793,7 @@ impl Rustgram {
                     complete: true,
                     loading: false,
                 };
+                self.section_forward();
                 self.enter_thread(thread, window, cx);
             }
             return;
@@ -823,6 +834,7 @@ impl Rustgram {
                     this.insert(message, cx);
                 }
                 let enter = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                    this.section_forward();
                     this.enter_thread(thread.clone(), window, cx);
                     this.load_thread(0, cx);
                 };
@@ -880,6 +892,13 @@ impl Rustgram {
             let found = functions::get_story(chat, id, false, client).await;
             let story = match found {
                 Ok(enums::Story::Story(story)) => {
+                    // Who has gone on meanwhile has not seen it.
+                    let here = this.update(cx, |this, _| {
+                        this.story.as_ref().is_some_and(|watching| watching.now() == (chat, id))
+                    });
+                    if !here.unwrap_or(false) {
+                        return;
+                    }
                     let _ = functions::open_story(chat, id, client).await;
                     Story {
                         date: story.date as i64,
@@ -891,7 +910,7 @@ impl Rustgram {
                             .then_some(story.is_posted_to_chat_page),
                         edit: story.can_be_edited.then_some(story.caption.entities.is_empty()),
                         media: story_media(&story.content),
-                        caption: story.caption.text,
+                        caption: crate::telegram::written::Written::read(&story.caption),
                         liked: story.chosen_reaction_type.is_some(),
                         can_reply: story.can_be_replied,
                     }
@@ -901,7 +920,7 @@ impl Rustgram {
                     Story {
                         date: crate::telegram::model::now(),
                         media: None,
-                        caption: String::new(),
+                        caption: Default::default(),
                         liked: false,
                         can_reply: false,
                         audience: None,

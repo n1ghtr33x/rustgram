@@ -3,7 +3,7 @@
 pub mod album;
 pub mod attach;
 pub mod autoplay;
-mod blobs;
+pub mod blobs;
 pub mod boxes;
 pub mod cache;
 pub mod download_bar;

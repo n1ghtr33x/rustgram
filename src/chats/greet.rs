@@ -135,7 +135,7 @@ impl Rustgram {
             let (w, h) = fit(item.width, item.height, SIDE, SIDE);
             let moving = self.files.get(&item.file).filter(|_| item.animated);
             let frame = moving
-                .and_then(|path| self.motions.show(item.file, path, (w * scale, h * scale)))
+                .and_then(|path| self.motions.of(crate::media::power::STICKERS_CHAT).show(item.file, path, (w * scale, h * scale)))
                 .map(img);
             let still = || self.files.get(&item.thumbnail).map(|path| img(path.clone()));
             Some(frame.or_else(still)?.w(px(w)).h(px(h)))

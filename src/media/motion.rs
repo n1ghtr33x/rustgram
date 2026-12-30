@@ -529,7 +529,6 @@ pub struct Motions(Rc<RefCell<HashMap<Key, Player>>>, u32);
 
 impl Motions {
     /// For stickers of a kind of `power.rs`, which may have to stand still.
-    #[allow(dead_code)] // The places that draw them name it once all branches are merged.
     pub fn of(&self, kind: u32) -> Self {
         Self(self.0.clone(), kind)
     }

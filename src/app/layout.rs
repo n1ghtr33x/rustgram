@@ -3,13 +3,14 @@
 
 use crate::{
     kit::theme::{Theme, Themes},
+    people::profile::NARROW,
     ui::{FOLDERS, Rustgram},
 };
 use gpui::{
     App, Bounds, Context, CursorStyle, Div, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, PlatformDisplay,
     Stateful, Window, WindowBounds, WindowOptions, div, point, prelude::*, px, size,
 };
-use std::{fs, path::PathBuf, rc::Rc, sync::atomic::Ordering, time::Duration};
+use std::{cell::Cell, fs, path::PathBuf, rc::Rc, sync::atomic::Ordering, time::Duration};
 
 /// A photo of 46 with 10 on both sides
 pub const COLLAPSED: f32 = 66.;
@@ -89,9 +90,35 @@ pub struct Layout {
     moves: u64,
 }
 
+thread_local! {
+    /// Whether the folders have a column of their own in the frame that is
+    /// being drawn, or is seen
+    static ASIDE: Cell<bool> = const { Cell::new(true) };
+}
+
+/// How a window `total` wide is divided: whether there is room for only one
+/// column, and whether the folders, if there are any, have theirs beside it.
+/// Otherwise they are tabs above the chats: enoughSpaceForFilters, where the
+/// least width of a window is that of a chat.
+fn divided(total: f32, folders: bool) -> (bool, bool) {
+    let aside = folders && total >= FOLDERS + MAIN;
+    (total - if aside { FOLDERS } else { 0. } < LEAST + MAIN, aside)
+}
+
 /// Whether there is room for only one column: the chats, a chat or a profile.
 pub fn is_single(window: &Window) -> bool {
-    window.viewport_size().width.as_f32() < FOLDERS + LEAST + MAIN
+    divided(window.viewport_size().width.as_f32(), folders_aside()).0
+}
+
+/// Whether the folders have a column of their own. Without it the list of the
+/// chats has the button of the main menu.
+pub fn folders_aside() -> bool {
+    ASIDE.get()
+}
+
+/// How wide the column of the folders is
+pub fn folders_width() -> f32 {
+    if folders_aside() { FOLDERS } else { 0. }
 }
 
 impl Layout {
@@ -349,9 +376,10 @@ impl Layout {
         if self.collapsed {
             return COLLAPSED;
         }
+        let total = total - folders_width();
         // dialogsWidthRatio 5/14
-        let width = self.width.unwrap_or((total - FOLDERS) * 5. / 14.);
-        width.clamp(LEAST, MOST.min(total - FOLDERS - MAIN).max(LEAST)).round()
+        let width = self.width.unwrap_or(total * 5. / 14.);
+        width.clamp(LEAST, MOST.min(total - MAIN).max(LEAST)).round()
     }
 
     /// The edge has been dragged so far that the list would be `width` wide.
@@ -436,14 +464,24 @@ impl Rustgram {
         true
     }
 
+    /// Divides the window for the next frame.
+    pub fn columns_step(&self, window: &Window) {
+        ASIDE.set(divided(window.viewport_size().width.as_f32(), self.folders.len() > 1).1);
+    }
+
     /// Widths of the chat list and of everything to the right of it.
     pub fn columns(&self, window: &Window) -> (f32, f32) {
         let total = window.viewport_size().width.as_f32();
+        let body = total - folders_width();
         if is_single(window) {
-            return (total, total);
+            return (body, body);
         }
-        let left = self.layout.left(total);
-        (left, total - FOLDERS - left)
+        let mut left = self.layout.left(total);
+        // shrinkDialogsAndThirdColumns: the list makes room for a profile.
+        if self.profile.is_some() && body >= LEAST + MAIN + NARROW {
+            left = left.min(body - MAIN - NARROW);
+        }
+        (left, body - left)
     }
 
     pub fn toggle_chats(&mut self, cx: &mut Context<Self>) {
@@ -469,7 +507,7 @@ impl Rustgram {
             return;
         }
         let before = self.layout.clone();
-        self.layout.drag(event.position.x.as_f32() - FOLDERS);
+        self.layout.drag(event.position.x.as_f32() - folders_width());
         if self.layout != before {
             cx.notify();
         }
@@ -489,7 +527,7 @@ impl Rustgram {
             .id("chats-edge")
             .occlude()
             .absolute()
-            .left(px(FOLDERS + left - 4.))
+            .left(px(folders_width() + left - 4.))
             .top_0()
             .bottom_0()
             .w(px(8.))
@@ -523,6 +561,21 @@ mod tests {
         // The chat keeps its least width.
         assert_eq!(layout.left(FOLDERS + 700.), 320.);
         assert_eq!(layout.left(FOLDERS + LEAST + MAIN), LEAST);
+    }
+
+    #[test]
+    fn a_window_is_divided_by_its_width() {
+        // One column or two, and whether the folders have one more
+        for (total, with, without) in [
+            (451., (true, false), (true, false)),
+            (452., (true, true), (true, false)),
+            (639., (true, true), (true, false)),
+            (640., (true, true), (false, false)),
+            (711., (true, true), (false, false)),
+            (712., (false, true), (false, false)),
+        ] {
+            assert_eq!((divided(total, true), divided(total, false)), (with, without), "{total}");
+        }
     }
 
     #[test]

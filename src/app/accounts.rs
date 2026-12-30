@@ -192,7 +192,13 @@ impl Shell {
         })
         .detach();
         // The settings of this computer are the same for all of them.
+        let mut unread = (0, false);
         cx.observe(&view, move |shell, view, cx| {
+            // The button of the main menu tells of the other accounts.
+            let now = view.read(cx).unread_sign();
+            if std::mem::replace(&mut unread, now) != now && shell.shown != number {
+                shell.view().update(cx, |_, cx| cx.notify());
+            }
             if shell.shown != number || shell.accounts.len() < 2 {
                 return;
             }
@@ -244,6 +250,7 @@ impl Shell {
                     self.accounts[at].view.update(cx, |this, cx| {
                         this.close_viewer(window, cx);
                         this.close_story(window, cx);
+                        this.section_forward();
                         this.show_message(chat, message, window, cx);
                     });
                 }
@@ -499,11 +506,13 @@ impl Rustgram {
         self.close_viewer(window, cx);
         self.close_story(window, cx);
         self.stop_playing(cx);
+        self.dust_forget(cx);
         self.drawer = false;
         self.panel.open = false;
         (self.menu, self.chat_menu, self.folder_menu) = (None, None, None);
         (self.member_menu, self.send_menu, self.profile_menu) = (None, None, None);
         self.filter_menu = None;
+        self.sections.leave(window);
         self.shown = false;
         self.set_active(false, cx);
     }

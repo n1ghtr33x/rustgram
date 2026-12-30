@@ -1,5 +1,5 @@
-//! The parts of a message that answer to clicks: buttons of bots, reactions,
-//! polls and the way to the comments. Also what their clicks and links do.
+//! The parts of a message that answer to clicks: buttons of bots, polls and
+//! the way to the comments. Also what their clicks and links do.
 
 use crate::{
     kit::boxes::Dialog,
@@ -8,26 +8,27 @@ use crate::{
     telegram::model::{self, Button, ButtonLook, Message, Poll, Press, Reaction, ReactionKind, plural},
     messages::rich::Link,
     kit::theme::c,
-    ui::{RowContext, Rustgram, menu_stop, popup_of},
+    messages::polls::Counts,
+    kit::anim::{STILL, span},
+    ui::{RowContext, Rustgram, measure, menu_stop, popup_of},
     bots::webapp::{From, Launch},
 };
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Bounds, ClipboardItem, Context, Corners, Div,
-    FontWeight, Hsla, MouseButton, PathBuilder, Pixels, Point, RenderImage, Stateful, Window,
-    canvas, deferred, div, img, point, prelude::*, px, size,
+    Animation, AnimationExt, AnyElement, Bounds, ClipboardItem, Context, Div,
+    FontWeight, Hsla, Pixels, Point, Stateful, Window,
+    canvas, div, linear_color_stop, linear_gradient, prelude::*, px,
 };
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::sync::atomic::Ordering;
+
+pub use crate::messages::reactions::Burst;
 
 const BUTTON: f32 = 36.; // msgBotKbButton.height
 const BUTTON_SKIP: f32 = 4.;
-const SPINNER: f32 = 14.;
-const CHIP: f32 = 26.;
-const CHIP_SKIP: f32 = 4.; // reactionInlineBetween
-/// Height of the way to the comments.
-pub const COMMENTS: f32 = 38.;
+/// bubbleRadiusLarge and bubbleRadiusSmall
+const LARGE: f32 = 16.;
+const SMALL: f32 = 6.;
+/// historyCommentsButtonHeight
+pub const COMMENTS: f32 = 40.;
 
 /// An address that may be handed to the browser. Other programs are never
 /// started from messages.
@@ -88,6 +89,9 @@ impl Rustgram {
 
     /// A click on a link in a message.
     pub fn follow(&mut self, link: Link, window: &mut Window, cx: &mut Context<Self>) {
+        if self.story.is_some() && self.story_link(&link, window, cx) {
+            return;
+        }
         match link {
             Link::Url(url) | Link::Hidden(url) if is_telegram(&url) => {
                 self.open_telegram_link(url, window, cx)
@@ -199,6 +203,18 @@ impl Rustgram {
 
     /// Adds the user's reaction, or takes it back.
     pub fn react(&mut self, chat: i64, message: i64, kind: ReactionKind, cx: &mut Context<Self>) {
+        self.react_from(chat, message, kind, None, cx);
+    }
+
+    /// The same for one that was chosen at `from` and flies from there.
+    pub fn react_from(
+        &mut self,
+        chat: i64,
+        message: i64,
+        kind: ReactionKind,
+        from: Option<Bounds<Pixels>>,
+        cx: &mut Context<Self>,
+    ) {
         self.menu = None;
         if kind == ReactionKind::Paid {
             self.notify_user("Платные реакции пока не поддерживаются".into(), cx);
@@ -208,13 +224,7 @@ impl Rustgram {
             m.reactions.iter().any(|reaction| reaction.kind == kind && reaction.chosen)
         });
         let Some(chosen) = found else { return };
-        self.burst = (!chosen).then(|| Burst {
-            chat,
-            message,
-            kind: kind.clone(),
-            start: Instant::now(),
-            around: None,
-        });
+        self.burst = (!chosen).then(|| Burst::new(chat, message, kind.clone(), from));
         if let (false, ReactionKind::Emoji(emoji)) = (chosen, &kind) {
             self.load_burst(emoji.clone(), cx);
         }
@@ -265,22 +275,39 @@ impl Rustgram {
         cx.notify();
     }
 
-    /// The buttons that a bot offers instead of typing.
-    pub fn reply_keyboard(&self, scale: f32, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    /// The buttons that a bot offers instead of typing: BotKeyboard. `wide`
+    /// is the width of the chat.
+    pub fn reply_keyboard(&self, wide: f32, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        const FONT: f32 = 15.; // botKbStyle
         let chat = self.selected.and_then(|id| self.chat(id))?;
         let keyboard = chat.keyboard.as_ref().filter(|_| self.keyboard_open)?;
         let (id, message) = (chat.id, keyboard.message);
+        let words = |button: &Button| measure(&button.text, 4000., FontWeight::SEMIBOLD, window).0 * FONT / 13.;
+        // ReplyKeyboard::isEnoughSpace: four and more words in a row that do
+        // not fit make all of the buttons small.
+        let fits = keyboard.rows.iter().filter(|row| row.len() > 3).all(|row| {
+            row.iter().map(words).sum::<f32>() + row.len() as f32 * 30. - 10. <= wide - 24.
+        });
+        // botKbButton and botKbTinyButton: height, margin and padding
+        let (high, gap, pad) = if fits { (38., 10., 10.) } else { (25., 4., 3.) };
+        let last = keyboard.rows.len().saturating_sub(1);
         let rows = keyboard.rows.iter().enumerate().map(|(y, row)| {
-            div().flex().gap(px(8.)).children(row.iter().enumerate().map(|(x, button)| {
+            div().flex_none().flex().gap(px(gap)).children(row.iter().enumerate().map(|(x, button)| {
                 let press = button.press.clone();
+                // kBotKeyboardRounding: only the corners of the whole are large.
+                let (top, bottom) = (y == 0, y == last);
+                let (left, right) = (x == 0, x + 1 == row.len());
+                let round = |outer: bool| px(if outer { LARGE } else { SMALL });
                 div()
                     .id(("key", y * 100 + x))
                     .flex_1()
                     .min_w_0()
-                    .min_h(px(36.)) // botKbButton
-                    .px(px(8.))
-                    .py(px(8.))
-                    .rounded(px(6.))
+                    .h(px(high))
+                    .px(px(pad))
+                    .rounded_tl(round(top && left))
+                    .rounded_tr(round(top && right))
+                    .rounded_bl(round(bottom && left))
+                    .rounded_br(round(bottom && right))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -291,30 +318,36 @@ impl Rustgram {
                         ButtonLook::Danger => c("botKbDangerBg"),
                         ButtonLook::Success => c("botKbSuccessBg"),
                     })
-                    .hover(|s| s.bg(c("botKbDownBg")))
                     .relative()
-                    .child(crate::kit::anim::ripple_of("ripple", crate::kit::anim::Shape::Rounded(6.), "botKbDownBg"))
-                    .text_color(c("botKbColor"))
+                    .child(crate::kit::anim::ripple_of("ripple", crate::kit::anim::Shape::Rounded(SMALL), "botKbDownBg"))
+                    .text_size(px(FONT))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(match button.look {
+                        ButtonLook::Usual => c("botKbColor"),
+                        _ => gpui::white(),
+                    })
                     .child(div().min_w_0().truncate().child(emoji::text(&button.text)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.press_button(id, message, press.clone(), window, cx)
                     }))
             }))
         });
-        let _ = scale;
         Some(
             div()
                 .id("keyboard")
                 .flex_none()
-                .max_h(px(224.))
+                // computeMaxFieldHeight without the field of one line
+                .max_h(px(224. - 46.))
                 .overflow_y_scroll()
                 .bg(c("historyComposeAreaBg"))
                 .border_t_1()
                 .border_color(c("shadowFg"))
-                .p(px(8.))
+                .pl(px(10.))
+                .pr(px(14.)) // botKbScroll
+                .py(px(6.))
                 .flex()
                 .flex_col()
-                .gap(px(8.))
+                .gap(px(gap))
                 .children(rows),
         )
     }
@@ -374,80 +407,6 @@ impl Rustgram {
 }
 
 /// Without Premium a message has one reaction of a person.
-/// A reaction that the user has just chosen.
-#[derive(Clone)]
-pub struct Burst {
-    pub chat: i64,
-    pub message: i64,
-    pub kind: ReactionKind,
-    pub start: Instant,
-    /// Telegram's animation around it, once it is known
-    pub around: Option<i32>,
-}
-
-/// How long small copies fly from a reaction, and how many
-const FLIGHT: u64 = 900;
-const COPIES: usize = 7;
-/// The side of Telegram's animation around a reaction
-const AROUND: f32 = 100.;
-
-/// Where a copy is at `t` from 0 to 1, from the middle of the reaction, and its size.
-fn flight(copy: usize, t: f32) -> (f32, f32, f32) {
-    let side = copy as f32 / (COPIES - 1) as f32 * 2. - 1.;
-    let high = 34. + 22. * ((copy * 5 % COPIES) as f32 / COPIES as f32);
-    // Up quickly, then down like a thrown ball
-    let y = -4. * high * t * (1. - t) + 14. * t * t;
-    (side * 46. * t, y, 13. * (1. - t * t * t))
-}
-
-impl Burst {
-    fn draw(&self, picture: Option<Arc<RenderImage>>, context: &RowContext) -> Option<AnyElement> {
-        // The centre of the emoji in its chip
-        let at = |side: f32| div().absolute().left(px(16. - side / 2.)).top(px((CHIP - side) / 2.)).size(px(side));
-        let side = AROUND * context.scale;
-        let playing = self.around.and_then(|file| {
-            context.motions.once(file, context.files.get(&file)?, (side, side))
-        });
-        if let Some(frame) = playing {
-            return Some(deferred(at(AROUND).child(img(frame).size_full())).into_any_element());
-        }
-        let picture = picture.filter(|_| self.around.is_none())?;
-        fountain(self.start, picture, CHIP, 1.).map(|copies| {
-            at(CHIP).child(copies).into_any_element()
-        })
-    }
-}
-
-/// Copies of a picture that fly from the middle of a square place with this side.
-pub fn fountain(
-    start: Instant,
-    picture: Arc<RenderImage>,
-    place_side: f32,
-    times: f32,
-) -> Option<AnyElement> {
-    {
-        if start.elapsed() >= crate::kit::anim::span(FLIGHT) {
-            return None;
-        }
-        let copies = canvas(
-            |_, _, _| (),
-            move |bounds, _, window, _| {
-                let t = start.elapsed().as_secs_f32() / crate::kit::anim::span(FLIGHT).as_secs_f32();
-                let center = bounds.center();
-                for (x, y, side) in (0..COPIES).map(|copy| flight(copy, t.min(1.))) {
-                    let (x, y, side) = (x * times, y * times, side * times);
-                    let half = point(px(side / 2.), px(side / 2.));
-                    let place = Bounds::new(center + point(px(x), px(y)) - half, size(px(side), px(side)));
-                    let _ = window.paint_image(place, place, Corners::default(), picture.clone(), 0, false);
-                }
-                window.request_animation_frame();
-            },
-        );
-        let place = div().absolute().left_0().top_0().size(px(place_side));
-        Some(deferred(place.child(copies.size_full())).into_any_element())
-    }
-}
-
 fn toggle_reaction(reactions: &mut Vec<Reaction>, kind: ReactionKind) {
     let chosen = reactions.iter().any(|r| r.kind == kind && r.chosen);
     for reaction in reactions.iter_mut().filter(|r| r.chosen) {
@@ -480,39 +439,48 @@ pub fn keyboard_width(message: &Message, measure: Measure) -> f32 {
     message.buttons.iter().map(row).fold(0f32, f32::max)
 }
 
-/// Turns at the right edge of a button until the bot answers.
-fn spinner() -> impl IntoElement {
+/// KeyboardStyle::paintButtonLoading: until the bot answers, a light runs over
+/// the button and along its edges, from the left of all the buttons to their
+/// right. `wide` is their width. Without animations there is a clock.
+fn loading(wide: f32, scale: f32) -> AnyElement {
+    if STILL.load(Ordering::Relaxed) {
+        // historySendingInvertedIcon with msgBotKbIconPadding
+        let clock = icon("dialogs_dialogs_sending", c("historySendingInvertedIconFg"), scale);
+        return clock.absolute().right(px(4.)).bottom(px(4.)).into_any_element();
+    }
+    // The light shows as much as the plate of the button does.
+    let light = |most: f32| c("premiumButtonFg").opacity(most * crate::kit::backdrop::service_bg().a);
+    let half = |from: Hsla, to: Hsla| {
+        div().flex_1().h_full().bg(linear_gradient(90., linear_color_stop(from, 0.), linear_color_stop(to, 1.)))
+    };
+    let run = move |id: &'static str, most: f32| {
+        let (edge, middle) = (light(0.), light(most));
+        let body = div().absolute().top_0().bottom_0().w(px(wide)).flex();
+        body.child(half(edge, middle)).child(half(middle, edge)).with_animation(
+            id,
+            Animation::new(span(1100)).repeat(),
+            move |el, t| el.left(px(wide * (2. * t - 1.))),
+        )
+    };
+    let line = || div().absolute().left(px(SMALL)).right(px(SMALL)).h(px(1.)).overflow_hidden();
     div()
         .absolute()
-        .right(px(4.))
-        .top(px((BUTTON - SPINNER) / 2. - 1.))
-        .size(px(SPINNER))
-        .with_animation(
-            "bot-answer",
-            Animation::new(Duration::from_millis(900)).repeat(),
-            |el, turn| el.child(arc(turn)),
-        )
+        .inset(px(-1.)) // the border of the button
+        .rounded(px(8.))
+        .overflow_hidden()
+        .child(run("bot-answer", 0.5)) // kMaxGlareOpaque
+        .child(div().absolute().inset_0().rounded(px(8.)).border_1().border_color(light(0.5))) // kBgOutlineAlpha
+        .child(line().top_0().child(run("bot-answer-top", 0.8))) // kFgOutlineAlpha
+        .child(line().bottom_0().child(run("bot-answer-bottom", 0.8)))
+        .into_any_element()
 }
 
-/// Three quarters of a circle, turned by a part of a full turn.
-fn arc(turn: f32) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let center = bounds.center();
-            let radius = bounds.size.width / 2. - px(1.);
-            let mut path = PathBuilder::stroke(px(2.));
-            for step in 0..=24 {
-                let angle = (turn + 0.75 * step as f32 / 24.) * std::f32::consts::TAU;
-                let at = point(center.x + radius * angle.sin(), center.y - radius * angle.cos());
-                if step == 0 { path.move_to(at) } else { path.line_to(at) }
-            }
-            if let Ok(path) = path.build() {
-                window.paint_path(path, c("msgServiceFg"));
-            }
-        },
-    )
-    .size_full()
+/// How much of a message lies under its bubble: the buttons, and one line of
+/// reactions to what has no bubble.
+pub fn below(message: &Message) -> f32 {
+    let alone = crate::ui::alone_or_round(message, &crate::ui::lone_emoji(message));
+    let chips = if alone && !message.reactions.is_empty() { 26. } else { 0. };
+    message.buttons.len() as f32 * (BUTTON + BUTTON_SKIP) + chips
 }
 
 pub fn inline_keyboard(message: &Message, width: f32, context: &RowContext) -> Div {
@@ -551,13 +519,11 @@ pub fn inline_keyboard(message: &Message, width: f32, context: &RowContext) -> D
                 .hover(|s| s.opacity(0.85))
                 .active(|s| s.opacity(0.6))
                 .border_1()
-                .border_color(if waiting { c("windowBgActive") } else { gpui::black().opacity(0.) })
+                .border_color(gpui::black().opacity(0.))
                 .child(crate::kit::anim::ripple_of("ripple", crate::kit::anim::Shape::Rounded(8.), "msgBotKbRippleBg"))
                 .child(
                     div()
                         .min_w_0()
-                        // The loading must not cover the text.
-                        .when(waiting, |el| el.px(px(11.)))
                         .truncate()
                         .child(emoji::text(&button.text)),
                 )
@@ -565,7 +531,7 @@ pub fn inline_keyboard(message: &Message, width: f32, context: &RowContext) -> D
                     // msgBotKbIconPadding
                     icon(name, c("msgBotKbIconFg"), scale).absolute().right(px(4.)).top(px(4.))
                 }))
-                .when(waiting, |el| el.child(spinner()))
+                .when(waiting, |el| el.child(loading(width, scale)))
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     let press = press.clone();
@@ -575,107 +541,6 @@ pub fn inline_keyboard(message: &Message, width: f32, context: &RowContext) -> D
         }))
     });
     div().w(px(width)).mt(px(BUTTON_SKIP)).flex().flex_col().gap(px(BUTTON_SKIP)).children(rows)
-}
-
-/// How reactions share the lines: the width of each, and the height and the
-/// width of the last line of all.
-pub struct Chips {
-    widths: Vec<f32>,
-    pub width: f32,
-    pub last: f32,
-    pub height: f32,
-}
-
-pub fn lay_chips(reactions: &[Reaction], max: f32, measure: Measure) -> Chips {
-    let mut chips = Chips { widths: Vec::new(), width: 0., last: 0., height: 0. };
-    for reaction in reactions {
-        let count = measure(&short_count(reaction.count), FontWeight::SEMIBOLD);
-        let width = 7. + 18. + 4. + count + 9.;
-        if chips.last > 0. && chips.last + CHIP_SKIP + width <= max {
-            chips.last += CHIP_SKIP + width;
-        } else {
-            chips.last = width;
-            chips.height += CHIP + if chips.height > 0. { CHIP_SKIP } else { 0. };
-        }
-        chips.width = chips.width.max(chips.last);
-        chips.widths.push(width);
-    }
-    chips
-}
-
-/// The reactions to a message. `plain` when they lie outside of the bubble.
-pub fn chips(
-    message: &Message,
-    laid: &Chips,
-    max: f32,
-    plain: bool,
-    accent: Hsla,
-    context: &RowContext,
-) -> Div {
-    let (chat, id) = (context.chat, message.id);
-    let items = message.reactions.iter().zip(&laid.widths).enumerate().map(|(i, (reaction, width))| {
-        let (kind, view) = (reaction.kind.clone(), context.view.clone());
-        let (bg, fg) = match (reaction.chosen, plain) {
-            (true, _) => (c("msgFileInBg"), c("historyFileInIconFg")),
-            (false, true) => (crate::kit::backdrop::service_bg(), c("msgServiceFg")),
-            (false, false) => (accent.opacity(0.15), accent),
-        };
-        let symbol = match &reaction.kind {
-            ReactionKind::Emoji(emoji) => emoji.clone(),
-            ReactionKind::Custom(id) => {
-                context.custom.get(id).map_or("❔".into(), |custom| custom.emoji.clone())
-            }
-            ReactionKind::Paid => "⭐".into(),
-        };
-        let own = match &reaction.kind {
-            ReactionKind::Custom(id) => context.custom_picture(*id, 18.),
-            _ => None,
-        };
-        let burst = context.burst.as_ref().filter(|burst| {
-            (burst.chat, burst.message) == (chat, id) && burst.kind == reaction.kind
-        });
-        let sparks = burst.and_then(|burst| {
-            let picture = match &reaction.kind {
-                ReactionKind::Custom(id) => context.custom_frame(*id),
-                _ => None,
-            };
-            let usual = || {
-                let found = emoji::isolated(&symbol)?;
-                Some(emoji::sprite(found[0], 18., context.scale))
-            };
-            burst.draw(picture.or_else(usual), context)
-        });
-        div()
-            .id(("reaction", (id as u64).wrapping_mul(1000) + i as u64))
-            .flex_none()
-            .w(px(*width))
-            .h(px(CHIP))
-            .rounded(px(CHIP / 2.))
-            .pl(px(7.))
-            .flex()
-            .items_center()
-            .gap(px(4.))
-            .cursor_pointer()
-            .bg(bg)
-            .text_color(fg)
-            .font_weight(FontWeight::SEMIBOLD)
-            .hover(|s| s.opacity(0.85))
-            .child(match emoji::isolated(&symbol) {
-                _ if own.is_some() => div().children(own).into_any_element(),
-                Some(found) => emoji::picture(found[0], 18., context.scale).into_any_element(),
-                None => div().w(px(18.)).child(symbol).into_any_element(),
-            })
-            .child(short_count(reaction.count))
-            .when(reaction.count >= 1000, |el| crate::kit::tooltip::tip_at_rest(el, reaction.count.to_string()))
-            .relative()
-            .children(sparks)
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                let kind = kind.clone();
-                let _ = view.update(cx, |this, cx| this.react(chat, id, kind, cx));
-            })
-    });
-    div().w(px(max)).flex().flex_wrap().gap(px(CHIP_SKIP)).children(items)
 }
 
 /// The way from a post to its comments, at the bottom of the bubble.
@@ -718,6 +583,7 @@ pub fn poll_view(
     (out, selected): (bool, bool),
     accent: Hsla,
     dim: Hsla,
+    counts: &Counts,
     context: &RowContext,
 ) -> Div {
     // msgFileBg, and historyPollChoiceRight with historyPollChosen upon it
@@ -729,6 +595,9 @@ pub fn poll_view(
     };
     let (chat, id, scale) = (context.chat, message.id, context.scale);
     let results = poll.shows_results();
+    let (now, moves) = counts.borrow_mut().entry(message.id).or_default().step(poll);
+    // How much of the results has come in
+    let come = now.first().map_or(0., |now| now.shown);
     let picks = context.picks.get(&(chat, id));
     let kind = match (poll.closed, poll.quiz.is_some(), poll.anonymous) {
         (true, ..) => "Итоги опроса",
@@ -737,7 +606,7 @@ pub fn poll_view(
         (false, false, true) => "Анонимный опрос",
         (false, false, false) => "Опрос",
     };
-    let options = poll.options.iter().enumerate().map(|(i, option)| {
+    let options = poll.options.iter().zip(now).enumerate().map(|(i, (option, now))| {
         let view = context.view.clone();
         let picked = picks.is_some_and(|picks| picks.contains(&i));
         // Only quizzes know right from wrong.
@@ -761,12 +630,14 @@ pub fn poll_view(
             .relative()
             .pl(px(38.))
             .pt(px(8.))
-            .pb(px(if results { 12. } else { 10. }))
-            .when(!results, |el| {
-                el.cursor_pointer().child(
+            .pb(px(10. + 2. * come))
+            .when(!results, |el| el.cursor_pointer())
+            .when(come < 1., |el| {
+                el.child(
                     // historyPollRadio
                     div()
                         .absolute()
+                        .opacity(1. - come)
                         .left(px(2.))
                         .top(px(8.))
                         .size(px(18.))
@@ -782,9 +653,10 @@ pub fn poll_view(
                         }),
                 )
             })
-            .when(results, |el| {
+            .when(come > 0., |el| {
                 el.child(
                     div()
+                        .opacity(come)
                         .absolute()
                         .left_0()
                         .top(px(8.))
@@ -792,21 +664,31 @@ pub fn poll_view(
                         .flex()
                         .justify_end()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(format!("{}%", option.percent)),
+                        .child(format!("{}%", now.percent as i32)),
                 )
                 .child(
-                    div().absolute().left(px(38.)).right(px(4.)).bottom(px(3.)).h(px(4.)).child(
-                        div()
-                            .h_full()
-                            .min_w(px(4.)) // historyPollFillingMin
-                            .w(gpui::relative(option.percent as f32 / 100.))
-                            .rounded(px(2.))
-                            .bg(color),
-                    ),
+                    div()
+                        .opacity(come)
+                        .absolute()
+                        .left(px(38.))
+                        .right(px(4.))
+                        .bottom(px(3.))
+                        .h(px(4.))
+                        .rounded(px(2.))
+                        .bg(color.opacity(0.15)) // historyPollFillingBgOpacity
+                        .child(
+                            div()
+                                .h_full()
+                                .min_w(px(4.)) // historyPollFillingMin
+                                .w(gpui::relative(now.line))
+                                .rounded(px(2.))
+                                .bg(color),
+                        ),
                 )
             })
             .children(mark.map(|name| {
                 div()
+                    .opacity(come)
                     .absolute()
                     .left(px(20.))
                     .bottom(px(-2.))
@@ -839,6 +721,9 @@ pub fn poll_view(
         .child(div().font_weight(FontWeight::SEMIBOLD).child(emoji::text(&poll.question)))
         .child(div().mt(px(2.)).text_color(dim).child(kind))
         .children(options)
+        .when(moves, |el| {
+            el.child(canvas(|_, _, _| (), |_, _, window, _| window.request_animation_frame()).absolute().size_0())
+        })
         .child(if poll.multiple && !results {
             div()
                 .id(("vote", id as u64))
@@ -856,51 +741,6 @@ pub fn poll_view(
         } else {
             div().mt(px(4.)).text_color(dim).child(total).into_any_element()
         })
-}
-
-/// The reactions offered above the menu of a message.
-pub fn reaction_strip(
-    message: i64,
-    offered: &[String],
-    chosen: &[Reaction],
-    scale: f32,
-    cx: &mut Context<Rustgram>,
-) -> Stateful<Div> {
-    let items: Vec<_> = offered
-        .iter()
-        .filter_map(|symbol| Some((symbol.clone(), emoji::isolated(symbol)?[0])))
-        .enumerate()
-        .map(|(i, (symbol, picture))| {
-            let kind = ReactionKind::Emoji(symbol);
-            let mine = chosen.iter().any(|r| r.chosen && r.kind == kind);
-            div()
-                .id(("offer", i))
-                .size(px(32.)) // reactStripSize
-                .rounded(px(16.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .when(mine, |el| el.bg(c("windowBgActive")))
-                .hover(|s| s.bg(c("windowBgOver")))
-                .child(emoji::picture(picture, 24., scale))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(chat) = this.selected {
-                        this.react(chat, message, kind.clone(), cx);
-                    }
-                }))
-        })
-        .collect();
-    div()
-        .id("offers")
-        .px(px(6.))
-        .pb(px(5.))
-        .mb(px(5.))
-        .flex()
-        .border_b_1()
-        .border_color(c("shadowFg"))
-        .on_mouse_down(MouseButton::Left, |_, _, cx: &mut App| cx.stop_propagation())
-        .children(items)
 }
 
 /// The day of the last visit is no use for a post; its place is taken by this.
@@ -967,13 +807,5 @@ mod tests {
         assert_eq!((reactions[1].count, reactions[1].chosen), (1, true));
         toggle_reaction(&mut reactions, kind("🔥"));
         assert_eq!(reactions.len(), 1);
-    }
-
-    #[test]
-    fn reactions_wrap() {
-        let measure = |_: &str, _: FontWeight| 7.;
-        let reaction = Reaction { kind: ReactionKind::Paid, count: 1, chosen: false };
-        let laid = lay_chips(&vec![reaction; 3], 100., &measure);
-        assert_eq!((laid.width, laid.last, laid.height), (94., 45., 56.));
     }
 }
