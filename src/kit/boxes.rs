@@ -784,6 +784,8 @@ impl Rustgram {
                 .border_color(c("activeLineFg"))
                 .child(input.clone())
         };
+        // The questions that Telegram Desktop asks without a title have an
+        // empty one here.
         let (title, body, action, color) = match dialog {
             Dialog::Delete { chat, messages, revoke, choice } => {
                 let one = messages.len() == 1;
@@ -812,8 +814,7 @@ impl Rustgram {
                         },
                     )))
                 });
-                let head = if one { "Удаление сообщения" } else { "Удаление сообщений" };
-                (head, body, "Удалить", "attentionButtonFg")
+                ("", body, "Удалить", "attentionButtonFg")
             }
             Dialog::Erase { chat, remove, revoke, choice } => {
                 let title = self.chat_name(*chat);
@@ -853,7 +854,7 @@ impl Rustgram {
                      Ваш микрофон сначала будет выключен.",
                     self.chat_name(*chat)
                 );
-                (self.room_word(*chat), text(note), "Начать", "lightButtonFg")
+                ("", text(note), "Начать", "lightButtonFg")
             }
             Dialog::LinkCall(step) => self.link_call_box(step, scale, cx),
             Dialog::EndRoom { chat: 0, .. } => (
@@ -970,10 +971,10 @@ impl Rustgram {
                         },
                     ))
                 }));
-                ("Закрепление", body, "Закрепить", "lightButtonFg")
+                ("", body, "Закрепить", "lightButtonFg")
             }
             Dialog::Unpin { .. } => (
-                "Открепление",
+                "",
                 text("Открепить это сообщение?".into()),
                 "Открепить",
                 "lightButtonFg",
@@ -1001,14 +1002,26 @@ impl Rustgram {
             }
             Dialog::Sure(sure) => {
                 let (title, _, action) = self.sure_words(sure);
-                // Reading is asked about with the usual button: MakeConfirmBox.
-                let reads = matches!(sure, crate::groups::manage::Sure::ReadAll { .. });
+                use crate::groups::manage::Sure;
+                // The others are plain questions there, MakeConfirmBox and
+                // DeleteMessagesBox: they have no title.
+                let titled = matches!(
+                    sure,
+                    Sure::Erase { .. }
+                        | Sure::DropChat { .. }
+                        | Sure::DropTopic { .. }
+                        | Sure::DropSticker { .. }
+                        | Sure::Everybody { .. }
+                );
+                let title = if titled { title } else { "" };
+                // Reading is asked about with the usual button.
+                let reads = matches!(sure, Sure::ReadAll { .. });
                 let color = if reads { "lightButtonFg" } else { "attentionButtonFg" };
                 (title, self.sure_box(sure, scale, cx), action, color)
             }
             Dialog::Secret(ask) => self.secret_box(*ask, cx),
             Dialog::StopPoll { .. } => (
-                "Остановка опроса",
+                "",
                 text("Остановить опрос? Голосовать в нём больше никто не сможет.".into()),
                 "Остановить",
                 "attentionButtonFg",
@@ -1046,11 +1059,11 @@ impl Rustgram {
                     .child(url.clone());
                 let body = text("Открыть эту ссылку в браузере?".into())
                     .child(crate::kit::scroll::scrolled("address-scroll", address, |bar| bar.solid().edges()));
-                ("Ссылка", body, "Открыть", "lightButtonFg")
+                ("", body, "Открыть", "lightButtonFg")
             }
-            Dialog::Alert(message) => ("Сообщение от бота", text(message.clone()), "", "lightButtonFg"),
+            Dialog::Alert(message) => ("", text(message.clone()), "", "lightButtonFg"),
             Dialog::Phone { bot } => (
-                "Ваш номер",
+                "",
                 text(format!("Отправить свой номер телефона в чат «{}»?", name(*bot))),
                 "Отправить",
                 "lightButtonFg",
@@ -1069,7 +1082,7 @@ impl Rustgram {
                 let name = self.folders.iter().find(|folder| folder.id == *id);
                 let name = name.map(|folder| folder.name.clone()).unwrap_or_default();
                 let note = format!("Удалить папку «{name}»? Чаты из неё останутся.");
-                ("Удаление папки", text(note), "Удалить", "attentionButtonFg")
+                ("", text(note), "Удалить", "attentionButtonFg")
             }
             Dialog::Story(post) => {
                 ("Новая история", self.story_box(post, scale, cx), "Опубликовать", "lightButtonFg")
@@ -1077,11 +1090,11 @@ impl Rustgram {
             Dialog::EndSession { id } => {
                 let what = if id.is_some() { "этот сеанс" } else { "все сеансы, кроме этого" };
                 let note = format!("Завершить {what}? На тех устройствах придётся войти заново.");
-                ("Завершение сеанса", text(note), "Завершить", "attentionButtonFg")
+                ("", text(note), "Завершить", "attentionButtonFg")
             }
             Dialog::LogOut => {
                 let note = "Выйти из аккаунта в этой программе? Чтобы вернуться, придётся войти заново.";
-                ("Выход", text(note.into()), "Выйти", "attentionButtonFg")
+                ("", text(note.into()), "Выйти", "attentionButtonFg")
             }
             Dialog::ResetNotifications => {
                 let note = "Включить уведомления для всех чатов, групп и каналов и убрать все исключения? \
@@ -1203,12 +1216,12 @@ impl Rustgram {
                 ("Название набора", div().child(line), "Сохранить", "lightButtonFg")
             }
             Dialog::Look { chat } => ("Оформление чата", self.look_box(*chat, cx), "", "lightButtonFg"),
-            Dialog::Notice(words) => ("Telegram", text(words.clone()), "", "lightButtonFg"),
+            Dialog::Notice(words) => ("", text(words.clone()), "", "lightButtonFg"),
             // ToggleNightModeWithConfirmation
             Dialog::AutoNight(_) => {
                 use crate::kit::lang::t;
                 let words = text(t("lng_settings_auto_night_warning").into());
-                ("Telegram", words, t("lng_settings_auto_night_disable"), "lightButtonFg")
+                ("", words, t("lng_settings_auto_night_disable"), "lightButtonFg")
             }
             // ColorsPalette::selectCustom
             Dialog::Accent(editor) => {
@@ -1267,7 +1280,7 @@ impl Rustgram {
             Dialog::ShowScreen => ("Что показать", self.share_box(cx), "", "lightButtonFg"),
             Dialog::App(launch) if matches!(launch.from, crate::bots::webapp::From::Game { .. }) => {
                 let note = "Открыть игру? Это веб-страница, её автор может узнать ваше имя и ID.";
-                ("Игра", text(note.into()), "Играть", "lightButtonFg")
+                ("", text(note.into()), "Играть", "lightButtonFg")
             }
             Dialog::App(launch) => {
                 let note = format!(
@@ -1282,7 +1295,7 @@ impl Rustgram {
             }
             Dialog::DeleteStory { .. } => {
                 let note = "Удалить эту историю? Вернуть её не получится.";
-                ("Удаление истории", text(note.into()), "Удалить", "attentionButtonFg")
+                ("", text(note.into()), "Удалить", "attentionButtonFg")
             }
             Dialog::ToFolder { chat } => {
                 ("Папки чата", self.folder_picker(*chat, scale, cx), "", "lightButtonFg")
@@ -1297,18 +1310,18 @@ impl Rustgram {
             Dialog::ResetKeys => {
                 use crate::kit::lang::t;
                 let words = text(t("lng_shortcuts_reset_sure").into());
-                (t("lng_settings_shortcuts"), words, t("lng_shortcuts_reset"), "lightButtonFg")
+                ("", words, t("lng_shortcuts_reset"), "lightButtonFg")
             }
             // HistoryWidget::escape
             Dialog::CancelEdit => {
                 use crate::kit::lang::t;
                 let words = text(t("lng_cancel_edit_post_sure").into());
-                ("Telegram", words, t("lng_cancel_edit_post_yes"), "lightButtonFg")
+                ("", words, t("lng_cancel_edit_post_yes"), "lightButtonFg")
             }
             // showDiscardBox of history_view_voice_record_bar.cpp
             Dialog::Discard(asked) => {
                 use crate::kit::lang::t;
-                ("Telegram", text(t(asked.words).into()), t("lng_record_lock_discard"), "attentionButtonFg")
+                ("", text(t(asked.words).into()), t("lng_record_lock_discard"), "attentionButtonFg")
             }
         };
         let cancel = if action.is_empty() { "Закрыть" } else { "Отмена" };
@@ -1329,20 +1342,29 @@ impl Rustgram {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             // The gallery is as high as boxMaxListHeight where the window has the room.
             .when(wallpaper, |el| el.max_h_full().flex().flex_col())
-            .child(
-                div()
-                    .flex_none()
-                    .h(px(48.)) // boxTitleHeight
-                    .pl(px(24.))
-                    .pt(px(13.))
-                    .text_size(px(16.))
-                    .line_height(px(22.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(c("boxTitleFg"))
-                    .child(title),
-            )
-            // boxPadding under a title: nothing above, 8 below
-            .child(if wallpaper { body } else { div().px(px(24.)).pb(px(8.)).child(body) })
+            .when(!title.is_empty(), |el| {
+                el.child(
+                    div()
+                        .flex_none()
+                        .h(px(48.)) // boxTitleHeight
+                        .pl(px(24.))
+                        .pt(px(13.))
+                        .text_size(px(16.))
+                        .line_height(px(22.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(c("boxTitleFg"))
+                        .child(title),
+                )
+            })
+            // boxPadding under a title: nothing above, 8 below. Without one
+            // it has 14 above, and boxTopMargin over that.
+            .child(match wallpaper {
+                true => body,
+                false => {
+                    let body = div().px(px(24.)).pb(px(8.)).child(body);
+                    body.when(title.is_empty(), |el| el.pt(px(14. + 8.)))
+                }
+            })
             .child(
                 div()
                     .flex_none()
