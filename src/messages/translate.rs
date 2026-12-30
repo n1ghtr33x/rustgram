@@ -188,7 +188,7 @@ impl Rustgram {
         let way = translation.way.as_ref();
         let choosing = way.filter(|way| way.choosing);
         let from = way.and_then(|way| way.from.as_ref()).map(|from| {
-            let words = format!("{}: {}", t("lng_translate_box_original"), tongue::name(from));
+            let words = format!("{}: {}", t("own_translate_original"), tongue::name(from));
             div().mb(px(4.)).text_color(c("windowSubTextFg")).font_weight(FontWeight::SEMIBOLD).child(words)
         });
         // The language it goes into, and another one instead
