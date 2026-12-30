@@ -1098,6 +1098,8 @@ impl Rustgram {
     }
 
     /// GroupCall::pushToTalk: while the space bar is held, the user is heard.
+    /// Telegram Desktop promises it in every video chat, by the tip of the
+    /// microphone, though its panel listens to the key in broadcasts only.
     /// Returns whether the key was meant for the call. The server is told
     /// nothing, as in Telegram Desktop: the user stays muted for it.
     pub fn room_talk(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {

@@ -410,6 +410,8 @@ impl Rustgram {
             if !self.clear_dialog_query(cx) {
                 self.close_dialog(window, cx);
             }
+        } else if self.call_covers() {
+            // calls_panel.cpp: a call goes on, and what is behind it stays.
         } else if self.settings.is_some() {
             // That of an exception of the notifications
             match self.chat_menu.take() {

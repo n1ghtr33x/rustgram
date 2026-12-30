@@ -657,7 +657,10 @@ impl Rustgram {
             return false;
         }
         if self.layout.no_tray || !ADDED.load(Ordering::Relaxed) {
-            return true;
+            // The accounts go with the window, and with them what they still
+            // have to do at the end: on_app_quit asks only those that live.
+            self.quit(window, cx);
+            return false;
         }
         hide(window, cx);
         false

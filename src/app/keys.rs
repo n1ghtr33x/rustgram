@@ -971,10 +971,14 @@ impl Rustgram {
     }
 
     /// Something lies over the chats and takes their commands: isLayerShown.
+    /// Whether the panel of a call lies over the window.
+    pub fn call_covers(&self) -> bool {
+        self.call.as_ref().is_some_and(|call| !call.small) || self.group.as_ref().is_some_and(|group| !group.small)
+    }
+
     pub fn keys_covered(&self, cx: &App) -> bool {
         self.dialog.is_some()
-            || self.call.as_ref().is_some_and(|call| !call.small)
-            || self.group.as_ref().is_some_and(|group| !group.small)
+            || self.call_covers()
             || self.settings.is_some()
             || !self.photos.is_empty()
             || !self.articles.is_empty()

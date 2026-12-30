@@ -18,7 +18,7 @@ use futures::{StreamExt as _, channel::mpsc};
 use gpui::{
     AnyElement, AnyWindowHandle, App, Bounds, Context, Entity, Focusable, FontWeight,
     KeyDownEvent, PlatformDisplay, Render, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowKind, WindowOptions, div, point, prelude::*, px, size,
+    WindowKind, WindowOptions, div, linear_color_stop, linear_gradient, point, prelude::*, px, size,
 };
 use std::{
     cell::RefCell,
@@ -1210,6 +1210,10 @@ impl Rustgram {
             ReactionKind::Custom(id) => ("❤".to_string(), Some(id)),
             ReactionKind::Paid => ("⭐".to_string(), None),
         };
+        // NativeManager::doShowNotification: Windows is not told of it at all.
+        if self.layout.place.system && (self.layout.no_names || crate::app::lock::on()) {
+            return;
+        }
         let note = self.note_about(chat, message, true);
         let text = match show && !self.layout.no_preview {
             true => reacted_to(message, &sign),
@@ -1442,9 +1446,7 @@ impl Popup {
             ChatKind::Channel => Some("dialogs_dialogs_channel"),
         };
         let view = cx.entity();
-        let may_read = self.reply.is_none() && !note.hides && !crate::app::lock::on();
-        let may_reply = may_read && note.answers();
-        let (main, read) = (self.main.clone(), note.clone());
+        let may_reply = self.reply.is_none() && note.answers() && !crate::app::lock::on();
         div()
             .id("note")
             .relative()
@@ -1512,6 +1514,34 @@ impl Popup {
                             .child(emoji::text_with(&note.text, own)),
                     ),
             )
+            // prepareActionsCache: the words fade out before the button.
+            .when(may_reply, |el| {
+                let bg = c("notificationBg");
+                let fade = linear_gradient(90., linear_color_stop(bg.opacity(0.), 0.), linear_color_stop(bg, 1.));
+                let reply = div()
+                    .id("reply")
+                    .h(px(34.)) // defaultBoxButton
+                    .px(px(15.))
+                    .rounded(px(6.))
+                    .flex()
+                    .items_center()
+                    .text_size(px(14.))
+                    .text_color(c("lightButtonFg"))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .hover(|s| s.bg(c("lightButtonBgOver")))
+                    .child(t("lng_notification_reply").to_uppercase())
+                    .when(self.hovered, |el| {
+                        el.on_click(move |_, window, cx| {
+                            cx.stop_propagation();
+                            Self::start_reply(&view, window, cx);
+                        })
+                    });
+                let solid = div().h_full().pr(px(8.)).pb(px(8.)).flex().items_end().bg(bg).child(reply);
+                let actions = div().absolute().right_0().top(px(24.)).bottom_0().flex();
+                let actions = actions.child(div().w(px(40.)).h_full().bg(fade)).child(solid); // notifyFadeRight
+                let shown = [self.hovered as u8 as f32];
+                el.child(anim::follow("actions", shown, ACTIONS, actions, |el, [t]| el.opacity(t)))
+            })
             .child(
                 div()
                     .id("close")
@@ -1528,40 +1558,6 @@ impl Popup {
                         close(cx);
                     }),
             )
-            .when(may_read, |el| {
-                let button = |id: &'static str, words: &'static str| {
-                    div()
-                        .id(id)
-                        .h(px(28.))
-                        .px(px(10.))
-                        .rounded(px(6.))
-                        .flex()
-                        .items_center()
-                        .bg(c("notificationBg"))
-                        .text_color(c("lightButtonFg"))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .hover(|s| s.bg(c("lightButtonBgOver")))
-                        .child(words)
-                };
-                let read = button("read", t("own_note_read")).when(self.hovered, |el| {
-                    el.on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        let _ = main.update(cx, |main, cx| main.read_toast(id, &read, cx));
-                    })
-                });
-                let reply = may_reply.then(|| {
-                    button("reply", t("lng_notification_reply")).when(self.hovered, |el| {
-                        el.on_click(move |_, window, cx| {
-                            cx.stop_propagation();
-                            Self::start_reply(&view, window, cx);
-                        })
-                    })
-                });
-                let both = div().absolute().right(px(8.)).bottom(px(8.)).rounded(px(6.)).bg(c("notificationBg"));
-                let both = both.flex().gap(px(2.)).child(read).children(reply);
-                let shown = [self.hovered as u8 as f32];
-                el.child(anim::follow("actions", shown, ACTIONS, both, |el, [t]| el.opacity(t)))
-            })
             .into_any_element()
     }
 }

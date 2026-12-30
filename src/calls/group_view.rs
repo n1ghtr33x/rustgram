@@ -392,10 +392,12 @@ impl Rustgram {
                 let fg = if group.connected { "windowFgActive" } else { "windowBoldFg" };
                 let microphone = icon(microphone, c(fg), scale);
                 let circle = loudness::button(&group.own, group.connected, tone, microphone);
-                el.child(
-                    call_button("room-mute", circle, label)
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_room_microphone(cx))),
-                )
+                let button = call_button("room-mute", circle, label)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_room_microphone(cx)));
+                el.child(match group.silent() && !group.forbidden() {
+                    true => crate::kit::tooltip::tip(button, t("lng_group_call_unmute_sub")),
+                    false => button,
+                })
             })
             .child(
                 round("room-leave", "calls_call_discard", "callHangupBg", "Выйти")
