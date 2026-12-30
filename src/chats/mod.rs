@@ -2,6 +2,7 @@
 
 pub mod chat_menu;
 pub mod archive;
+pub mod carry;
 pub mod choose;
 pub mod drafts;
 pub mod export;

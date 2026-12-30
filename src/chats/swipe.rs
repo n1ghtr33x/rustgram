@@ -624,11 +624,12 @@ impl Rustgram {
                                 let held = event.pressed_button == Some(MouseButton::Left);
                                 this.pins_move(event.position.y, held, cx);
                                 this.choice_drag(event.position.y, held, cx);
+                                this.carry_move(event.position, held, cx);
                                 // The photo has to be under the pointer all the time.
                                 let left = this.chat_list.scroll.bounds().left();
-                                if event.position.x - left >= px(68.) || this.chat_list.moving.dragging() {
-                                    this.chat_list.hold = None;
-                                }
+                                let photo = event.position.x - left < px(68.);
+                                let under = this.row_under(event.position).filter(|_| photo);
+                                this.chat_list.hold.take_if(|hold| under != Some(hold.chat));
                             }
                         });
                     }
@@ -642,6 +643,7 @@ impl Rustgram {
                                 if list {
                                     this.pins_forget();
                                     this.choice_forget();
+                                    this.carry_forget();
                                     (this.chat_list.hold, this.chat_list.spent) = (None, false);
                                     this.chat_list.pressed = None;
                                 }
@@ -655,6 +657,7 @@ impl Rustgram {
                             MouseButton::Left => {
                                 this.pins_release(cx);
                                 this.choice_release(cx);
+                                this.carry_release(cx);
                                 this.chat_list.hold = None;
                             }
                             MouseButton::Middle => this.quick_fade(cx),

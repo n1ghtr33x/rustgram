@@ -5,7 +5,7 @@
 use super::*;
 use crate::{
     app::keys::Keys,
-    chats::{list::Menu as ListMenu, rows::Special},
+    chats::{list::Menu as ListMenu, rows::{Special, photo_of}},
     kit::{
         backdrop::{self, Lines},
         emoji,
@@ -42,6 +42,7 @@ pub struct Preview {
 
 /// A press on the photo of a chat, which shows the preview when it lasts
 pub struct Hold {
+    pub chat: i64,
     _task: Task<()>,
 }
 
@@ -79,7 +80,7 @@ impl Rustgram {
             cx.background_executor().timer(HOLD).await;
             let _ = this.update(cx, |this, cx| this.preview_show(id, at, cx));
         });
-        self.chat_list.hold = Some(Hold { _task: task });
+        self.chat_list.hold = Some(Hold { chat: id, _task: task });
     }
 
     /// The keys ask for the chat that the arrows are at, or else for the one
@@ -313,13 +314,6 @@ impl Rustgram {
             Some(doing) => doing,
             None => crate::people::strangers::with_online(&chat.status, chat.present),
         };
-        let photo = match special.and_then(|special| special.photo(40., scale)) {
-            Some(photo) => photo,
-            None => {
-                let round = if chat.forum { 40. * 0.3 } else { 20. };
-                rounded_avatar(id, &chat.title, chat.photo.as_ref(), 40., round)
-            }
-        };
         let name = div()
             .flex()
             .font_weight(FontWeight::SEMIBOLD)
@@ -338,7 +332,7 @@ impl Rustgram {
             .border_b_1()
             .border_color(c("shadowFg"))
             .cursor_pointer()
-            .child(photo)
+            .child(photo_of(chat, self.me, 40., scale))
             .child(
                 div().flex_1().min_w_0().child(name).when(id != self.me, |el| {
                     let color = c(if lively { "windowActiveTextFg" } else { "windowSubTextFg" });

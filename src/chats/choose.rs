@@ -87,6 +87,10 @@ pub struct Choice {
 }
 
 impl Choice {
+    pub fn sweeps(&self) -> bool {
+        self.sweep.is_some()
+    }
+
     fn holds(&self, id: i64) -> bool {
         match self.sweep.as_ref().filter(|sweep| sweep.ids.contains(&id)) {
             Some(sweep) => sweep.on,
@@ -172,7 +176,7 @@ impl Rustgram {
     }
 
     /// The chosen chats, from the top of the list
-    fn choice_chats(&self) -> Vec<&Chat> {
+    pub fn choice_chats(&self) -> Vec<&Chat> {
         let ids = &self.chat_list.choice.ids;
         self.chats_in(self.folder, "").into_iter().filter(|chat| ids.contains(&chat.id)).collect()
     }

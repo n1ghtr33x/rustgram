@@ -4,7 +4,7 @@
 
 use crate::{
     app::keys::Keys,
-    chats::{archive, choose::Choice, moving::{Drawn, Moving}, quick::Press, swipe::Swipe},
+    chats::{archive, carry::Carry, choose::Choice, moving::{Drawn, Moving}, quick::Press, swipe::Swipe},
     groups::manage::Sure,
     kit::anim,
     kit::boxes::Dialog,
@@ -92,6 +92,7 @@ pub struct ListState {
     /// photo that leads there
     pub preview: Option<Preview>,
     pub hold: Option<Hold>,
+    pub carry: Carry,
     /// The press that is being let go has done something already and is no
     /// click any more.
     pub spent: bool,
@@ -204,7 +205,7 @@ impl Rustgram {
         (list.moving, list.swipe, list.unfold) = Default::default();
         list.stories_open = false;
         (list.archive_menu, list.preview, list.hold) = (None, None, None);
-        list.choice = Choice::default();
+        (list.choice, list.carry) = Default::default();
         list.rows.take();
     }
 
@@ -268,7 +269,7 @@ impl Rustgram {
         if top > 62. && !self.chat_list.moving.gliding() {
             self.chat_list.stories_open = false;
         }
-        moves |= self.stories_step(window, cx) | self.swipe_step() | self.quick_step();
+        moves |= self.stories_step(window, cx) | self.swipe_step() | self.quick_step() | self.carry_step();
         self.plate_step();
         if moves {
             window.request_animation_frame();

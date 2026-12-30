@@ -120,13 +120,17 @@ impl Folding {
 
 /// How far a row stands from its place while it comes there
 #[derive(Clone, Copy)]
-struct Shift {
+pub struct Shift {
     from: f32,
     start: Instant,
 }
 
 impl Shift {
-    fn now(&self) -> f32 {
+    pub fn begin(from: f32) -> Self {
+        Self { from, start: Instant::now() }
+    }
+
+    pub fn now(&self) -> f32 {
         self.from * (1. - anim::sine_in_out(anim::progress(self.start, SHIFT)))
     }
 }
@@ -168,7 +172,7 @@ fn cross(dragged: f32, height: f32) -> f32 {
 /// Lets the row `id`, which is `by` away from its place, change places with
 /// those that it has come to. Returns the ones that made way and how far each
 /// stands from its new place now; `by` counts from the new place of the row.
-fn give_way(order: &mut [(i64, f32)], id: i64, by: &mut f32) -> Vec<(i64, f32)> {
+pub fn give_way(order: &mut [(i64, f32)], id: i64, by: &mut f32) -> Vec<(i64, f32)> {
     let mut passed = Vec::new();
     let Some(mut at) = order.iter().position(|(other, _)| *other == id) else { return passed };
     let own = order[at].1;

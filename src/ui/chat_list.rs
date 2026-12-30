@@ -174,7 +174,8 @@ impl Rustgram {
     pub fn folder_button(&self, folder: &Folder, scale: f32, cx: &mut Context<Self>) -> Stateful<Div> {
         let id = folder.id;
         // The archive belongs to the usual list.
-        let active = self.folder == id || (self.folder == ARCHIVE && id == ALL);
+        let lit = self.folder_lit();
+        let active = lit == id || (lit == ARCHIVE && id == ALL);
         let (fg, icon_fg, bg) = if active {
             (c("sideBarTextFgActive"), c("sideBarIconFgActive"), c("sideBarBgActive"))
         } else {
@@ -220,7 +221,11 @@ impl Rustgram {
                         .child(badge(text, c(badge_bg), c("sideBarBadgeFg"), 17.).w(px(width))),
                 )
             })
-            .on_click(cx.listener(move |this, _, window, cx| this.show_folder(id, window, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if !this.chat_list.spent {
+                    this.show_folder(id, window, cx);
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
@@ -256,8 +261,9 @@ impl Rustgram {
     }
 
     pub fn folders(&self, scale: f32, cx: &mut Context<Self>) -> Div {
+        let folders = self.folders_now().into_iter();
         let buttons: Vec<_> =
-            self.folders.iter().map(|folder| self.folder_button(folder, scale, cx)).collect();
+            folders.map(|folder| self.folder_place(folder.id, false, self.folder_button(folder, scale, cx), cx)).collect();
         // openFiltersSettings
         let setup = div()
             .id("edit-folders")
@@ -354,17 +360,18 @@ impl Rustgram {
 
     /// The folders above the chats in a narrow window: chatsFiltersTabs.
     pub fn folder_tabs(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let lit = self.folder_lit();
         let tabs: Vec<_> = self
-            .folders
-            .iter()
+            .folders_now()
+            .into_iter()
             .map(|folder| {
                 let id = folder.id;
-                let active = self.folder == id || (self.folder == ARCHIVE && id == ALL);
+                let active = lit == id || (lit == ARCHIVE && id == ALL);
                 let (unread, muted) = self.unread_in(id);
                 let fg = if active { "lightButtonFg" } else { "windowSubTextFg" };
                 let bg = if muted { "dialogsUnreadBgMuted" } else { "dialogsUnreadBg" };
                 let name = if id == ALL { "Все" } else { &folder.name };
-                div()
+                let tab = div()
                     .id(("tab", id as u64))
                     .relative()
                     .flex_none()
@@ -392,6 +399,9 @@ impl Rustgram {
                             .h(px(3.)),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.chat_list.spent {
+                            return;
+                        }
                         this.folder = id;
                         this.forums.open = None;
                         cx.notify();
@@ -401,7 +411,8 @@ impl Rustgram {
                         cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
                             this.open_folder_menu(id, event.position, cx)
                         }),
-                    )
+                    );
+                self.folder_place(id, true, tab, cx)
             })
             .collect();
         div()
@@ -737,6 +748,7 @@ impl Rustgram {
             .child(self.choice_bar(narrow, if aside || !narrow { TOP_BAR } else { TOP_BAR + 35. }, scale, cx))
             .child(self.download_bar(narrow, scale, cx))
             .children(self.archive_menu(scale, cx))
+            .children(self.carried(scale))
     }
 
     /// dialogsCancelSearch: the cross at the end of the search field, which
@@ -899,6 +911,7 @@ impl Rustgram {
                     this.open_chat_menu(id, event.position, cx)
                 }),
             );
+        let row = self.takes_files(id, row, cx);
         if !plain {
             return row;
         }
@@ -911,6 +924,7 @@ impl Rustgram {
                 MouseButton::Left,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
                     if this.choosing() {
+                        this.carry_press(id, event.position);
                         return this.choice_press(id);
                     } else if event.modifiers.alt {
                         return this.preview_show(id, event.position, cx);
@@ -923,6 +937,7 @@ impl Rustgram {
                     if pinned {
                         this.pins_press(id, event.position.y);
                     }
+                    this.carry_press(id, event.position);
                 }),
             )
     }
@@ -1233,17 +1248,9 @@ impl Rustgram {
         } else {
             row.hover(|s| s.bg(c("dialogsBgOver")))
         };
-        let photo = match (special.and_then(|special| special.photo(46., scale)), ring) {
-            (Some(photo), _) => photo.absolute().left(px(10.)).top(px(8.)),
-            (None, Some(ring)) => ring.absolute().left(px(8.)).top(px(6.)),
-            (None, None) => {
-                // Groups with topics have rounded squares.
-                let round = if chat.forum { 46. * 0.3 } else { 23. };
-                rounded_avatar(id, &chat.title, chat.photo.as_ref(), 46., round)
-                    .absolute()
-                    .left(px(10.))
-                    .top(px(8.))
-            }
+        let photo = match ring.filter(|_| special.is_none_or(|special| special.photo(46., scale).is_none())) {
+            Some(ring) => ring.absolute().left(px(8.)).top(px(6.)),
+            None => rows::photo_of(chat, self.me, 46., scale).absolute().left(px(10.)).top(px(8.)),
         };
         // PaintNarrowCounter: in the corner of the photo, in place of its sign
         let counted = narrow && chat.is_unread();

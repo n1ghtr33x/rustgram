@@ -372,6 +372,10 @@ impl Rustgram {
 
     /// Whether there was anything to clear.
     pub fn clear_search(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.carry_forget() {
+            cx.notify();
+            return true;
+        }
         // cancelSelection: Esc gives up the chosen chats before anything else.
         if self.choice_clear(cx) {
             return true;
