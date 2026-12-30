@@ -127,7 +127,7 @@ impl Rustgram {
                 chat.last = chat.messages.last().cloned();
             }
             self.refresh();
-            self.link = Some((crate::kit::lang::t("lng_connecting"), Instant::now()));
+            self.link = Some(("lng_connecting", Instant::now()));
         }
         // `--touchpad` takes the wheel for two fingers.
         self.chat_list.touchpad = std::env::args().any(|arg| arg == "--touchpad");

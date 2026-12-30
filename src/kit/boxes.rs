@@ -434,8 +434,29 @@ impl Rustgram {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<TextInput> {
-        let field =
-            cx.new(|cx| TextInput::new(hint, cx));
+        self.box_input(TextInput::new, hint, text, window, cx)
+    }
+
+    /// The same for what nobody may read over the shoulder: Ui::PasswordInput
+    pub fn box_secret(
+        &self,
+        hint: &'static str,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<TextInput> {
+        self.box_input(|hint, cx| TextInput::new(hint, cx).masked(), hint, text, window, cx)
+    }
+
+    fn box_input(
+        &self,
+        new: impl FnOnce(&'static str, &mut Context<TextInput>) -> TextInput,
+        hint: &'static str,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<TextInput> {
+        let field = cx.new(|cx| new(hint, cx));
         field.update(cx, |field, cx| field.set(text, cx));
         cx.subscribe_in(&field, window, |this, _, event, window, cx| {
             if matches!(event, InputEvent::Submitted) {

@@ -6,7 +6,10 @@ use super::proxies::{Kind, made};
 use crate::{kit::lang::t, ui::Rustgram};
 use futures::future::{join, select_ok};
 use gpui::Context;
-use std::time::{Duration, Instant};
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
 use tdlib_rs::{
     enums::{AddedProxies, Seconds},
     functions, types,
@@ -47,27 +50,65 @@ fn named(servers: &str) -> Option<types::Proxy> {
     made(kind, server.trim_start_matches('[').trim_end_matches(']'), port, ("", ""), "").ok()
 }
 
-/// The proxy that Windows has been told to use. The settings are only read.
+/// What Windows says about a proxy
+#[derive(Debug, PartialEq)]
+enum System {
+    Off,
+    On(types::Proxy),
+    /// It could not be read or understood: then nothing may be changed, or
+    /// the user would go straight to the net without knowing it.
+    Unknown,
+}
+
+/// That the settings of Windows are not understood is said once, not with every break.
+static SAID: AtomicBool = AtomicBool::new(false);
+
+/// `ProxyEnable`, `ProxyServer` and `AutoConfigURL`. A value that is not there
+/// is zero or empty, and nothing if it could not be read.
 /// ponytail: a setup script (PAC) is not run, only an address that is written
 /// down counts; WinHttpGetProxyForUrl if somebody needs the script.
-pub fn of_windows() -> Option<types::Proxy> {
+fn understood(on: Option<u32>, servers: Option<&str>, script: Option<&str>) -> System {
+    match (on, servers, script) {
+        (Some(0), _, Some("")) => System::Off,
+        (Some(on), Some(servers), _) if on != 0 => named(servers).map_or(System::Unknown, System::On),
+        _ => System::Unknown,
+    }
+}
+
+/// The proxy that Windows has been told to use. The settings are only read.
+fn of_windows() -> System {
     use windows::{
-        Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW},
-        core::w,
+        Win32::{
+            Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS},
+            System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW},
+        },
+        core::{PCWSTR, w},
     };
     let key = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings");
     let (mut on, mut size) = (0u32, 4u32);
-    let mut text = [0u16; 1024];
-    let mut long = size_of_val(&text) as u32;
-    // SAFETY: the sizes are those of the places that are written to.
-    unsafe {
-        let to = Some((&raw mut on).cast());
-        RegGetValueW(HKEY_CURRENT_USER, key, w!("ProxyEnable"), RRF_RT_REG_DWORD, None, to, Some(&mut size)).ok().ok()?;
+    let to = Some((&raw mut on).cast());
+    // SAFETY: the size is that of the place that is written to.
+    let read = unsafe { RegGetValueW(HKEY_CURRENT_USER, key, w!("ProxyEnable"), RRF_RT_REG_DWORD, None, to, Some(&mut size)) };
+    let on = match read {
+        ERROR_SUCCESS => Some(on),
+        ERROR_FILE_NOT_FOUND => Some(0),
+        _ => None,
+    };
+    let text = |name: PCWSTR| {
+        let mut text = [0u16; 1024];
+        let mut long = size_of_val(&text) as u32;
         let to = Some(text.as_mut_ptr().cast());
-        RegGetValueW(HKEY_CURRENT_USER, key, w!("ProxyServer"), RRF_RT_REG_SZ, None, to, Some(&mut long)).ok().ok()?;
-    }
-    let text = String::from_utf16_lossy(&text[..(long as usize / 2).min(text.len())]);
-    named(text.trim_end_matches('\0')).filter(|_| on != 0)
+        // SAFETY: the same.
+        match unsafe { RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_SZ, None, to, Some(&mut long)) } {
+            ERROR_SUCCESS => {
+                let text = String::from_utf16_lossy(&text[..(long as usize / 2).min(text.len())]);
+                Some(text.trim_end_matches('\0').trim().to_string())
+            }
+            ERROR_FILE_NOT_FOUND => Some(String::new()),
+            _ => None,
+        }
+    };
+    understood(on, text(w!("ProxyServer")).as_deref(), text(w!("AutoConfigURL")).as_deref())
 }
 
 async fn list(client: i32) -> Option<Vec<types::AddedProxy>> {
@@ -76,26 +117,58 @@ async fn list(client: i32) -> Option<Vec<types::AddedProxy>> {
 }
 
 impl Rustgram {
-    /// «Use system proxy settings»: the proxy of Windows is on, or none if
-    /// Windows has none. Asked anew whenever the connection breaks.
-    pub fn proxy_of_windows(&mut self, cx: &mut Context<Self>) {
-        let Some(client) = self.client().filter(|_| self.layout.proxy_system) else { return };
+    /// «Use system proxy settings»: the proxy of Windows is on in every
+    /// account, or none if Windows has none. Asked anew whenever the connection
+    /// breaks. `chosen` is right after the choice, and then the user is told
+    /// what came of it.
+    pub fn proxy_of_windows(&mut self, chosen: bool, cx: &mut Context<Self>) {
+        if !self.layout.proxy_system {
+            return;
+        }
         cx.spawn(async move |this, cx| {
             let wanted = cx.background_executor().spawn(async { of_windows() }).await;
-            let Some(list) = list(client).await else { return };
-            let on = list.iter().find(|added| added.is_enabled);
-            let done = match (wanted, on) {
-                (Some(wanted), Some(on)) if on.proxy == wanted => return,
-                (Some(wanted), _) => match list.iter().find(|added| added.proxy == wanted) {
-                    Some(added) => functions::enable_proxy(added.id, client).await,
-                    None => functions::add_proxy(wanted, true, client).await.map(drop),
-                },
-                (None, Some(_)) => functions::disable_proxy(client).await,
-                (None, None) => return,
-            };
-            if let Err(error) = done {
-                // Neither the address nor the key is said here.
-                eprintln!("TDLib: the proxy of Windows, {}", error.code);
+            let clients = this.update(cx, |this, cx| {
+                // The user may have chosen something else meanwhile, here and below.
+                if !this.layout.proxy_system {
+                    return Vec::new();
+                }
+                match wanted {
+                    System::Unknown if chosen || (this.shown && !SAID.load(Ordering::Relaxed)) => {
+                        SAID.store(true, Ordering::Relaxed);
+                        this.notify_user(t("own_proxy_system_unknown").into(), cx);
+                    }
+                    System::Off if chosen => this.notify_user(t("own_proxy_no_system").into(), cx),
+                    _ => {}
+                }
+                if wanted == System::Unknown {
+                    return Vec::new();
+                }
+                SAID.store(false, Ordering::Relaxed);
+                let others = this.room_others(cx);
+                let mut clients: Vec<i32> = others.iter().filter_map(|view| view.read(cx).client()).chain(this.client()).collect();
+                clients.sort_unstable();
+                clients.dedup();
+                clients
+            });
+            for client in clients.unwrap_or_default() {
+                let Some(list) = list(client).await else { continue };
+                if !this.update(cx, |this, _| this.layout.proxy_system).unwrap_or(false) {
+                    return;
+                }
+                let on = list.iter().find(|added| added.is_enabled);
+                let done = match (&wanted, on) {
+                    (System::On(wanted), Some(on)) if on.proxy == *wanted => continue,
+                    (System::On(wanted), _) => match list.iter().find(|added| added.proxy == *wanted) {
+                        Some(added) => functions::enable_proxy(added.id, client).await,
+                        None => functions::add_proxy(wanted.clone(), true, client).await.map(drop),
+                    },
+                    (System::Off, Some(_)) => functions::disable_proxy(client).await,
+                    _ => continue,
+                };
+                if let Err(error) = done {
+                    // Neither the address nor the key is said here.
+                    eprintln!("TDLib: the proxy of Windows, {}", error.code);
+                }
             }
             let _ = this.update(cx, |this, cx| this.load_proxies(cx));
         })
@@ -106,7 +179,7 @@ impl Rustgram {
     /// other proxies are checked meanwhile, and when the time is over the
     /// first one that has answered is turned on.
     pub fn proxy_broken(&mut self, since: Instant, cx: &mut Context<Self>) {
-        self.proxy_of_windows(cx);
+        self.proxy_of_windows(false, cx);
         let Some(client) = self.client().filter(|_| self.layout.proxy_switch) else { return };
         let still = move |this: &mut Self| {
             let lost = this.link.is_some_and(|(_, at)| at == since);
@@ -114,33 +187,44 @@ impl Rustgram {
             (lost && this.layout.proxy_switch && !this.layout.proxy_system).then(|| Duration::from_secs(wait.into()))
         };
         cx.spawn(async move |this, cx| {
+            let on = |list: &[types::AddedProxy]| {
+                list.iter().find(|added| added.is_enabled).map(|added| (added.id, added.proxy.clone()))
+            };
+            let mut from = 0;
             while let Ok(Some(wait)) = this.update(cx, |this, _| still(this)) {
                 let timer = cx.background_executor().timer(wait);
-                let list = list(client).await.unwrap_or_default();
+                let asked = list(client).await.unwrap_or_default();
                 // Without a proxy there is nothing to be switched.
-                if !list.iter().any(|added| added.is_enabled) {
-                    return;
-                }
+                let Some(broken) = on(&asked) else { return };
                 let check = |added: types::AddedProxy| {
                     Box::pin(async move {
                         functions::ping_proxy(Some(added.proxy), client).await.map(|Seconds::Seconds(_)| added.id)
                     })
                 };
-                let checks: Vec<_> = others(list).into_iter().map(check).collect();
+                let checks: Vec<_> = others(asked, from).into_iter().map(check).collect();
+                from += CHECKS;
                 if checks.is_empty() {
                     return;
                 }
                 let (found, _) = join(select_ok(checks), timer).await;
+                let Ok((id, _)) = found else { continue };
+                // What the user has chosen meanwhile stays, and gets the whole
+                // time for itself: ProxyRotationManager::settingsChanged.
+                let now = list(client).await.unwrap_or_default();
+                if on(&now) != Some(broken) || !now.iter().any(|added| added.id == id) {
+                    continue;
+                }
                 if !this.update(cx, |this, _| still(this).is_some()).unwrap_or(false) {
                     return;
                 }
-                if let Ok((id, _)) = found {
-                    let _ = functions::enable_proxy(id, client).await;
-                    let _ = this.update(cx, |this, cx| {
-                        this.notify_user(t("own_proxy_switched").into(), cx);
-                        this.load_proxies(cx);
-                    });
-                }
+                let done = functions::enable_proxy(id, client).await;
+                let _ = this.update(cx, |this, cx| {
+                    match done {
+                        Ok(_) => this.notify_user(t("own_proxy_switched").into(), cx),
+                        Err(error) => eprintln!("TDLib: another proxy, {}", error.code),
+                    }
+                    this.load_proxies(cx);
+                });
             }
         })
         .detach();
@@ -148,11 +232,16 @@ impl Rustgram {
 }
 
 /// The proxies that may stand in for the one that is on: those that have
-/// worked last go first.
-fn others(mut list: Vec<types::AddedProxy>) -> Vec<types::AddedProxy> {
+/// worked last go first. Of a long list each round takes the next ones, and
+/// after the last the first again: ProxyRotationManager::startNextCheck.
+fn others(mut list: Vec<types::AddedProxy>, from: usize) -> Vec<types::AddedProxy> {
     list.retain(|added| !added.is_enabled);
     list.sort_by_key(|added| std::cmp::Reverse(added.last_used_date));
-    list.truncate(CHECKS);
+    if list.len() > CHECKS {
+        let from = from % list.len();
+        list.rotate_left(from);
+        list.truncate(CHECKS);
+    }
     list
 }
 
@@ -174,6 +263,24 @@ mod tests {
         }
     }
 
+    /// Only a plain «no» of Windows turns a proxy off.
+    #[test]
+    fn what_is_not_understood_is_not_taken_for_off() {
+        let off = |on, servers, script| understood(on, servers, script) == System::Off;
+        assert!(off(Some(0), Some(""), Some("")) && off(Some(0), Some("a:1"), Some("")) && off(Some(0), None, Some("")));
+        assert!(matches!(understood(Some(1), Some("a:1"), Some("http://pac")), System::On(proxy) if proxy.server == "a"));
+        for (on, servers, script) in [
+            (None, Some(""), Some("")),
+            (Some(0), Some(""), Some("http://a/proxy.pac")),
+            (Some(0), Some(""), None),
+            (Some(1), Some(""), Some("")),
+            (Some(1), Some("a b c"), Some("")),
+            (Some(1), None, Some("")),
+        ] {
+            assert_eq!(understood(on, servers, script), System::Unknown, "{on:?} {servers:?} {script:?}");
+        }
+    }
+
     #[test]
     fn only_links_to_proxies_are_taken_from_a_text() {
         let text = "Мои: https://t.me/proxy?server=a&port=1&secret=ee\n\ntg://socks?server=b&port=2 https://t.me/durov \
@@ -187,7 +294,13 @@ mod tests {
     fn the_one_that_worked_last_is_tried_first() {
         let proxy = made(Kind::Http, "a", "1", ("", ""), "").unwrap();
         let added = |id, last_used_date, is_enabled| types::AddedProxy { id, last_used_date, is_enabled, proxy: proxy.clone() };
-        let order = others(vec![added(1, 5, false), added(2, 9, true), added(3, 7, false), added(4, 0, false)]);
-        assert_eq!(order.iter().map(|added| added.id).collect::<Vec<_>>(), [3, 1, 4]);
+        let ids = |list: Vec<types::AddedProxy>| list.iter().map(|added| added.id).collect::<Vec<_>>();
+        let few = || vec![added(1, 5, false), added(2, 9, true), added(3, 7, false), added(4, 0, false)];
+        assert_eq!((ids(others(few(), 0)), ids(others(few(), CHECKS))), (vec![3, 1, 4], vec![3, 1, 4]));
+        // Every one of a long list has its turn.
+        let many = || (1..=23).map(|id| added(id, 0, false)).collect::<Vec<_>>();
+        assert_eq!(ids(others(many(), 0)), (1..=10).collect::<Vec<_>>());
+        assert_eq!(ids(others(many(), CHECKS)), (11..=20).collect::<Vec<_>>());
+        assert_eq!(ids(others(many(), 2 * CHECKS)), [21, 22, 23, 1, 2, 3, 4, 5, 6, 7]);
     }
 }

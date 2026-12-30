@@ -1381,3 +1381,4 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_palette_more#many" = "И ещё {count} цветов: их найдёт поиск.";
 "own_palette_more#other" = "И ещё {count} цвета: их найдёт поиск.";
 "own_palette_demo" = "В примере файл не сохраняется";
+"own_proxy_system_unknown" = "Настройки прокси Windows не удалось понять: соединение осталось прежним";

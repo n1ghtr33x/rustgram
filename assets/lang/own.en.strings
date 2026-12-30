@@ -1387,3 +1387,4 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_palette_more#many" = "And {count} more colors: use the search.";
 "own_palette_more#other" = "And {count} more colors: use the search.";
 "own_palette_demo" = "No file is saved in the example";
+"own_proxy_system_unknown" = "The proxy settings of Windows are not understood: the connection stays as it was";

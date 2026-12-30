@@ -72,6 +72,14 @@ pub struct Proxies {
     ipv6: bool,
 }
 
+impl Proxies {
+    /// Whether that number still stands for the same proxy. It may have been
+    /// edited while the old one was asked.
+    fn has(&self, asked: &types::AddedProxy) -> bool {
+        self.list.iter().flatten().any(|added| added.id == asked.id && added.proxy == asked.proxy)
+    }
+}
+
 /// supportsShare: Telegram has no links to HTTP proxies.
 fn shares(proxy: &types::Proxy) -> bool {
     Kind::of(&proxy.r#type) != Kind::Http
@@ -151,7 +159,7 @@ impl Rustgram {
         }
         self.ask(Dialog::Proxies(proxies), window, cx);
         self.load_proxies(cx);
-        self.proxy_of_windows(cx);
+        self.proxy_of_windows(false, cx);
         let Some(client) = self.client() else { return };
         cx.spawn(async move |this, cx| {
             let found = functions::get_option("prefer_ipv6".into(), client).await;
@@ -185,10 +193,10 @@ impl Rustgram {
                 return;
             }
             for added in found {
-                let ping = functions::ping_proxy(Some(added.proxy), client).await;
+                let ping = functions::ping_proxy(Some(added.proxy.clone()), client).await;
                 let time = ping.ok().map(|Seconds::Seconds(time)| time.seconds);
                 let _ = this.update(cx, |this, cx| {
-                    if let Some(proxies) = this.proxies() {
+                    if let Some(proxies) = this.proxies().filter(|proxies| proxies.has(&added)) {
                         proxies.pings.insert(added.id, time);
                         cx.notify();
                     }
@@ -389,7 +397,7 @@ impl Rustgram {
             server: self.box_field(t("lng_proxy_box_server"), &server, window, cx),
             port: self.box_field(t("lng_connection_port_ph"), &port, window, cx),
             user: self.box_field(t("own_name_if_needed"), &user, window, cx),
-            password: self.box_field(t("own_password_if_needed"), &password, window, cx),
+            password: self.box_secret(t("own_password_if_needed"), &password, window, cx),
             secret: self.box_field(t("lng_connection_proxy_secret_ph"), &secret, window, cx),
         };
         window.focus(&gpui::Focusable::focus_handle(&edit.server, cx), cx);
@@ -568,10 +576,7 @@ impl Rustgram {
                     .child(div().min_w_0().child(t("lng_proxy_use_system_settings")))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.proxy_system(true, cx);
-                        this.proxy_of_windows(cx);
-                        if proxy_ways::of_windows().is_none() {
-                            this.notify_user(t("own_proxy_no_system").into(), cx);
-                        }
+                        this.proxy_of_windows(true, cx);
                     })),
             )
             .children(rows);
@@ -635,6 +640,16 @@ impl Rustgram {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_counts_only_for_the_proxy_that_was_asked() {
+        let of = |server| made(Kind::Http, server, "1", ("", ""), "").unwrap();
+        let added = |id, server| types::AddedProxy { id, last_used_date: 0, is_enabled: false, proxy: of(server) };
+        let mut proxies = Proxies { list: Some(vec![added(1, "a"), added(2, "b")]), ..Proxies::default() };
+        assert!(proxies.has(&added(1, "a")) && !proxies.has(&added(1, "b")) && !proxies.has(&added(3, "a")));
+        proxies.list = Some(vec![added(1, "c")]);
+        assert!(!proxies.has(&added(1, "a")));
+    }
 
     #[test]
     fn proxies_are_checked_before_saving() {

@@ -995,10 +995,11 @@ impl Rustgram {
 
     pub fn on_connection(&mut self, state: &tdlib_rs::enums::ConnectionState, cx: &mut Context<Self>) {
         use tdlib_rs::enums::ConnectionState as State;
+        // Keys, for the language may change before the words are drawn.
         let words = match state {
-            State::WaitingForNetwork => Some(t("own_connection_waiting")),
-            State::ConnectingToProxy | State::Connecting => Some(t("lng_connecting")),
-            State::Updating => Some(t("own_connection_updating")),
+            State::WaitingForNetwork => Some("own_connection_waiting"),
+            State::ConnectingToProxy | State::Connecting => Some("lng_connecting"),
+            State::Updating => Some("own_connection_updating"),
             State::Ready => None,
         };
         if matches!(state, State::Ready | State::ConnectingToProxy) {
@@ -1052,7 +1053,8 @@ impl Rustgram {
     fn connection_plate(&self, narrow: bool, scale: f32, cx: &mut Context<Self>) -> AnyElement {
         let (words, connecting) = self.chat_list.plate.unwrap_or_default();
         let proxy = self.chat_list.proxy;
-        let said = connecting && !narrow && (self.chat_list.plate_over || words == t("own_connection_waiting"));
+        let said = connecting && !narrow && (self.chat_list.plate_over || words == "own_connection_waiting");
+        let words = if words.is_empty() { "" } else { t(words) };
         // connectingProxyOn and connectingProxyOff
         let (sign, color) = if proxy { ("proxy_on", "windowBgActive") } else { ("proxy_off", "menuIconFg") };
         let sign = icon(sign, c(color), scale);
