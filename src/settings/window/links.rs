@@ -1,0 +1,162 @@
+//! Links to the pages and the rows of the settings: tg://settings/…,
+//! core/deep_links/deep_links_settings.cpp.
+
+use super::*;
+use crate::kit::boxes::Dialog;
+use tdlib_rs::enums::SettingsSection;
+
+/// The path, the page and the row there. The longest path that a link begins
+/// with counts, and the first one of a row is the one that is copied.
+const LINKS: &[(&str, Page, &str)] = &[
+    ("edit", Page::Account, ""),
+    ("edit/birthday", Page::Account, "account-birthday"),
+    ("edit/change-number", Page::Account, "account-phone"),
+    ("edit/your-color", Page::Account, "account-color"),
+    ("edit/profile-color", Page::Account, "account-color"),
+    ("edit/emoji-status", Page::Account, "account-status"),
+    ("edit/channel", Page::Account, "account-channel"),
+    ("edit/log-out", Page::Account, "account-exit"),
+    ("notifications", Page::Notifications, ""),
+    ("notifications/private-chats", Page::Notifications, "scope-private"),
+    ("notifications/private-chats/sound", Page::Notifications, "tune-private"),
+    ("notifications/groups", Page::Notifications, "scope-groups"),
+    ("notifications/groups/sound", Page::Notifications, "tune-groups"),
+    ("notifications/channels", Page::Notifications, "scope-channels"),
+    ("notifications/channels/sound", Page::Notifications, "tune-channels"),
+    ("notifications/reactions/messages", Page::Notifications, "react-messages"),
+    ("notifications/reactions/stories", Page::Notifications, "react-stories"),
+    ("notifications/reactions", Page::Notifications, "react-messages"),
+    ("notifications/in-app-sounds", Page::Notifications, "notify-sound"),
+    ("notifications/in-app-preview", Page::Notifications, "notify-text"),
+    ("notifications/reset", Page::Apart, "reset-notifications"),
+    ("privacy", Page::Privacy, ""),
+    ("privacy/blocked", Page::Blocked, ""),
+    ("privacy/active-websites", Page::Sites, ""),
+    ("privacy/active-websites/disconnect-all", Page::Sites, "leave-sites"),
+    ("privacy/passcode", Page::Code, ""),
+    ("privacy/passcode/disable", Page::Code, "code-off"),
+    ("privacy/passcode/change", Page::Code, "code-change"),
+    ("privacy/2sv", Page::Password, ""),
+    ("privacy/2sv/change", Page::Password, "password-change"),
+    ("privacy/2sv/disable", Page::Password, "password-drop"),
+    ("privacy/2sv/change-email", Page::Password, "password-email"),
+    ("privacy/auto-delete", Page::Privacy, "default-timer"),
+    ("privacy/phone-number", Page::Rule(Private::Phone), ""),
+    ("privacy/last-seen", Page::Rule(Private::Status), ""),
+    ("privacy/last-seen/hide-read-time", Page::Privacy, "read-date"),
+    ("privacy/profile-photos", Page::Rule(Private::Photo), ""),
+    ("privacy/bio", Page::Rule(Private::Bio), ""),
+    ("privacy/birthday", Page::Rule(Private::Birthday), ""),
+    ("privacy/birthday/add", Page::Account, "account-birthday"),
+    ("privacy/forwards", Page::Rule(Private::Forwards), ""),
+    ("privacy/calls", Page::Rule(Private::Calls), ""),
+    ("privacy/invites", Page::Rule(Private::Invites), ""),
+    ("privacy/self-destruct", Page::Privacy, "account-ttl"),
+    ("privacy/archive-and-mute", Page::Privacy, "hide-unknown"),
+    ("devices", Page::Sessions, ""),
+    ("devices/terminate-sessions", Page::Sessions, "end-sessions"),
+    ("devices/auto-terminate", Page::Sessions, "session-ttl"),
+    ("folders", Page::Folders, ""),
+    ("folders/create", Page::Folders, "settings-new-folder"),
+    ("folders/show-tags", Page::Folders, "folder-tags"),
+    ("data", Page::Data, ""),
+    ("data/storage/clear-cache", Page::Data, "clear-storage"),
+    ("data/proxy", Page::Data, "proxies"),
+    ("appearance", Page::Chats, ""),
+    ("appearance/auto-night-mode", Page::Chats, "auto-night"),
+    ("appearance/animations", Page::Chats, "moving"),
+    ("appearance/stickers-and-emoji", Page::Stickers, ""),
+    ("appearance/stickers-and-emoji/emoji/quick-reaction", Page::Chats, "quick-reaction"),
+    ("power-saving", Page::Chats, "moving"),
+];
+
+/// The link as it was written, without `tg://settings/`
+fn written(section: &SettingsSection) -> String {
+    use SettingsSection as S;
+    let (name, rest) = match section {
+        S::Appearance(section) => ("appearance", section.subsection.as_str()),
+        S::ChatFolders(section) => ("folders", section.subsection.as_str()),
+        S::DataAndStorage(section) => ("data", section.subsection.as_str()),
+        S::Devices(section) => ("devices", section.subsection.as_str()),
+        S::EditProfile(section) => ("edit", section.subsection.as_str()),
+        S::Notifications(section) => ("notifications", section.subsection.as_str()),
+        S::PowerSaving(section) => ("power-saving", section.subsection.as_str()),
+        S::PrivacyAndSecurity(section) => ("privacy", section.subsection.as_str()),
+        _ => ("", ""),
+    };
+    [name, rest].join("/").trim_end_matches('/').into()
+}
+
+/// The page and the row that a path means. What there is no page for leads
+/// to the first one.
+fn meant(path: &str) -> (Page, &'static str) {
+    let begins = |link: &str| path.strip_prefix(link).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    let found = LINKS.iter().filter(|(link, ..)| begins(link)).max_by_key(|(link, ..)| link.len());
+    found.map_or((Page::Main, ""), |(_, page, row)| (*page, *row))
+}
+
+/// The link to a row, or to a page
+pub fn address(page: Page, row: &str) -> Option<String> {
+    let found = LINKS.iter().find(|(_, to, at)| (*to, *at) == (page, row));
+    found.map(|(path, ..)| format!("tg://settings/{path}"))
+}
+
+impl Rustgram {
+    /// Follows a link to a section of the settings.
+    pub fn open_settings_link(
+        &mut self,
+        section: Option<SettingsSection>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(section, Some(SettingsSection::Faq)) {
+            let faq = crate::kit::lang::t("lng_settings_faq_link").to_string();
+            return self.open_article(faq, window, cx);
+        }
+        if self.settings.is_none() {
+            self.open_settings(window, cx);
+        }
+        let (page, row) = section.as_ref().map_or((Page::Main, ""), |section| meant(&written(section)));
+        let page = if matches!(section, Some(SettingsSection::Search)) { Page::Search } else { page };
+        self.turn_to(page, window, cx);
+        light(row);
+        let name = self.people.get(&self.me).map(|me| me.username.clone()).filter(|name| !name.is_empty());
+        if let (Some(SettingsSection::QrCode(_)), Some(name)) = (section, name) {
+            self.ask(Dialog::Qr(format!("https://t.me/{name}")), window, cx);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_link_leads_to_the_nearest_row() {
+        assert_eq!(meant("privacy/2sv/change-email"), (Page::Password, "password-email"));
+        assert_eq!(meant("privacy/calls/never"), (Page::Rule(Private::Calls), ""));
+        assert_eq!(meant("notifications/groups/preview"), (Page::Notifications, "scope-groups"));
+        // Not the beginning of a word
+        assert_eq!(meant("privacy/biography"), (Page::Privacy, ""));
+        assert_eq!(meant(""), (Page::Main, ""));
+        let section = types::SettingsSectionPrivacyAndSecurity { subsection: "last-seen/hide-read-time".into() };
+        assert_eq!(meant(&written(&SettingsSection::PrivacyAndSecurity(section))), (Page::Privacy, "read-date"));
+        let section = types::SettingsSectionDevices::default();
+        assert_eq!(meant(&written(&SettingsSection::Devices(section))), (Page::Sessions, ""));
+        assert_eq!(meant(&written(&SettingsSection::Premium)), (Page::Main, ""));
+        assert_eq!(address(Page::Privacy, "account-ttl").unwrap(), "tg://settings/privacy/self-destruct");
+        assert_eq!(address(Page::Data, "downloads"), None);
+    }
+
+    #[test]
+    fn every_row_of_a_link_is_somewhere() {
+        let sources = crate::app::hidden::sources();
+        let named = |id: &str| {
+            sources.iter().any(|(file, text)| {
+                file != "search.rs" && file != "links.rs" && text.contains(&format!("\"{id}\""))
+            })
+        };
+        let gone: Vec<_> = LINKS.iter().filter(|(_, _, id)| !id.is_empty() && !named(id)).collect();
+        assert!(gone.is_empty(), "no such rows: {gone:?}");
+    }
+}

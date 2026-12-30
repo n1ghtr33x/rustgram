@@ -8,14 +8,16 @@ use crate::{
     kit::emoji,
     kit::icons::icon,
     kit::lang::t,
+    media::viewer::Shot,
     telegram::model::{self, plural},
     kit::theme::c,
-    ui::{Rustgram, TITLE, avatar},
+    ui::{Rustgram, TITLE, avatar, menu_item, popup},
 };
 use gpui::{
-    AnyElement, ClipboardItem, Context, Div, FontWeight, MouseButton, SharedString, Window, canvas,
-    div, px,
+    AnyElement, ClickEvent, ClipboardItem, Context, Div, FontWeight, MouseButton, MouseDownEvent, SharedString,
+    Window, canvas, div, px,
 };
+use tdlib_rs::{enums::ChatPhotos, functions};
 
 /// infoLayerTopBarHeight
 const BAR: f32 = 56.;
@@ -29,46 +31,11 @@ impl Rustgram {
     ) -> Option<Div> {
         let settings = self.settings.as_ref()?;
         let page = settings.page;
-        let title = match page {
-            Page::Main => "Настройки",
-            Page::Account => "Мой аккаунт",
-            Page::Notifications => "Уведомления и звуки",
-            Page::Apart => "Исключения",
-            Page::Downloads => "Загрузки",
-            Page::Privacy => "Конфиденциальность",
-            Page::Rule(private) => private.label(),
-            Page::Blocked => "Чёрный список",
-            Page::Sessions => "Устройства",
-            Page::Sites => "Сайты",
-            Page::Password => "Облачный пароль",
-            Page::Code => "Код-пароль",
-            Page::Chats => "Настройки чатов",
-            Page::Stickers => "Наборы стикеров",
-            Page::Data => "Данные и память",
-            Page::Folders => "Папки с чатами",
-            Page::System => "Система",
-            Page::Shortcuts => t("lng_settings_shortcuts"),
-        };
-        let body = match page {
-            Page::Main => self.main_page(scale, cx),
-            Page::Account => self.account_page(settings, cx),
-            Page::Notifications => self.notifications_page(settings, cx),
-            Page::Apart => self.apart_page(settings, cx),
-            Page::Downloads => self.downloads_page(settings, scale, cx),
-            Page::Privacy => self.privacy_page(settings, cx),
-            Page::Rule(private) => self.rule_page(settings, private, cx),
-            Page::Blocked => self.blocked_page(settings, cx),
-            Page::Sessions => self.sessions_page(settings, cx),
-            Page::Sites => self.sites_page(settings, cx),
-            Page::Password => self.password_page(settings, cx),
-            Page::Code => self.code_page(cx),
-            Page::Chats => self.chats_page(scale, cx),
-            Page::Stickers => self.stickers_page(cx),
-            Page::Data => self.data_page(settings, cx),
-            Page::Folders => self.folders_page(scale, cx),
-            Page::System => self.system_page(settings.autostart, cx),
-            Page::Shortcuts => self.shortcuts_page(scale, cx),
-        };
+        let scroll = settings.scrolls.get(&page).cloned().unwrap_or_default();
+        begin_page(&scroll);
+        let body = self.settings_body(page, settings, scale, cx);
+        let field = (page == Page::Search).then(|| self.search_field(settings, scale, cx)).flatten();
+        let field_height = if field.is_some() { search::FIELD } else { 0. };
         // infoLayerTopBarBack, infoLayerTopBarClose
         let button = |id: &'static str, name: &'static str| {
             div()
@@ -92,8 +59,7 @@ impl Rustgram {
         let top = (high / 24.).clamp(20., 40.);
         let room = high - 2. * top;
         // infoLayerTopBarHeight, the page, and boxRadius under it
-        let full = BAR + settings.layer.content.get() + 8.;
-        let scroll = settings.scrolls.get(&page).cloned().unwrap_or_default();
+        let full = BAR + field_height + settings.layer.content.get() + 8.;
         let passed = -scroll.offset().y.as_f32();
         // scrollTillBottom: the layer goes on to the edge of the window until
         // the end of the page is near.
@@ -119,8 +85,19 @@ impl Rustgram {
                     .truncate()
                     .text_size(px(16.)) // boxTitleFont
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(title),
+                    .child(page.title()),
             )
+            .when(page == Page::Main, |el| {
+                el.child(button("settings-search", "top_bar_search").on_click(cx.listener(
+                    |this, _, window, cx| this.turn_to(Page::Search, window, cx),
+                )))
+                .child(button("settings-menu", "title_menu_dots").on_click(cx.listener(
+                    |this, event: &ClickEvent, _, cx| {
+                        let menu = Some((event.position(), Menu::Main));
+                        this.change_settings(|settings| settings.menu = menu, cx)
+                    },
+                )))
+            })
             .child(button("settings-close", "info_close").on_click(cx.listener(
                 |this, _, window, cx| this.close_settings(window, cx),
             )))
@@ -141,11 +118,7 @@ impl Rustgram {
             |_, _, _, _| (),
         );
         let list = div()
-            // Tab and the arrows stay among the rows of the page; a click
-            // gives this focus nothing.
             .id(SharedString::from(format!("settings-{page:?}")))
-            .track_focus(&crate::ui::page_focus(cx))
-            .on_any_mouse_down(|_, window, _| window.prevent_default())
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&scroll)
@@ -161,7 +134,17 @@ impl Rustgram {
             // The page can be scrolled as far as when the layer is not so high.
             .child(div().h(px(more)))
             .child(crate::kit::scroll::bar(&scroll));
-        let body = div().size_full().flex().flex_col().child(bar).child(div().flex_1().min_h_0().child(list));
+        let body = div()
+            // Tab and the arrows stay among the rows of the page; a click
+            // gives this focus nothing.
+            .track_focus(&crate::ui::page_focus(cx))
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(bar)
+            .children(field)
+            .child(div().flex_1().min_h_0().child(list));
         let body = match &self.sections.settings.slide {
             Some(slide) => slide.draw((!whole).then(|| settings.layer.before.get()), body),
             None => body,
@@ -175,6 +158,7 @@ impl Rustgram {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(body)
             .child(self.swipe_area("settings", Goal::Back, true, cx))
+            .children(self.settings_menu(settings, scale, cx))
             .child(
                 canvas(move |area, _, _| layer.shown.set(area.size.height.as_f32()), |_, _, _, _| ())
                     .absolute()
@@ -208,6 +192,126 @@ impl Rustgram {
         )
     }
 
+    pub fn settings_body(
+        &self,
+        page: Page,
+        settings: &Settings,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        match page {
+            Page::Main => self.main_page(scale, cx),
+            Page::Account => self.account_page(settings, cx),
+            Page::Notifications => self.notifications_page(settings, cx),
+            Page::Apart => self.apart_page(settings, cx),
+            Page::Downloads => self.downloads_page(settings, scale, cx),
+            Page::Privacy => self.privacy_page(settings, cx),
+            Page::Rule(private) => self.rule_page(settings, private, cx),
+            Page::Blocked => self.blocked_page(settings, cx),
+            Page::Sessions => self.sessions_page(settings, cx),
+            Page::Sites => self.sites_page(settings, cx),
+            Page::Password => self.password_page(settings, cx),
+            Page::Code => self.code_page(cx),
+            Page::Chats => self.chats_page(scale, cx),
+            Page::Stickers => self.stickers_page(cx),
+            Page::Data => self.data_page(settings, cx),
+            Page::Folders => self.folders_page(scale, cx),
+            Page::System => self.system_page(settings.autostart, cx),
+            Page::Shortcuts => self.shortcuts_page(scale, cx),
+            Page::Search => self.search_page(scale, cx),
+        }
+    }
+
+    /// The menu under the three dots of settings_main.cpp, and the small ones
+    /// of the right button
+    fn settings_menu(&self, settings: &Settings, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (at, menu) = settings.menu.clone()?;
+        let shut = |this: &mut Self| _ = this.settings.as_mut().and_then(|settings| settings.menu.take());
+        let mut items = Vec::new();
+        match menu {
+            Menu::Main => {
+                // A test takes every name in such a call for the name of an icon.
+                let (add, edit, leave) =
+                    (t("lng_menu_add_account"), t("lng_settings_information"), t("lng_settings_logout"));
+                items.push(menu_item("settings-add", "menu_add", add, scale).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        shut(this);
+                        cx.emit(crate::app::accounts::Ask::Add);
+                        cx.notify();
+                    },
+                )));
+                items.push(menu_item("settings-edit", "menu_edit", edit, scale).on_click(cx.listener(
+                    |this, _, window, cx| this.turn_to(Page::Account, window, cx),
+                )));
+                items.push(
+                    menu_item("settings-leave", "menu_leave", leave, scale)
+                        .text_color(c("attentionButtonFg"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            shut(this);
+                            this.ask(Dialog::LogOut, window, cx)
+                        })),
+                );
+            }
+            Menu::Copy(label, text) => {
+                items.push(menu_item("settings-copy", "menu_copy", label, scale).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        shut(this);
+                        this.copy_text(text.clone(), cx)
+                    },
+                )));
+            }
+            Menu::Found { link, recent } => {
+                let (copy, forget) = (t("lng_context_copy_link"), t("lng_recent_remove"));
+                items.extend(link.map(|link| {
+                    menu_item("found-copy", "menu_link", copy, scale).on_click(cx.listener(move |this, _, _, cx| {
+                        shut(this);
+                        crate::app::hidden::copy(cx, ClipboardItem::new_string(link.clone()));
+                        this.notify_user(t("lng_channel_public_link_copied").into(), cx);
+                    }))
+                }));
+                items.extend(recent.map(|id| {
+                    menu_item("found-forget", "menu_delete", forget, scale).on_click(cx.listener(move |this, _, _, cx| {
+                        shut(this);
+                        this.change_layout(|layout| layout.recent_settings.retain(|other| *other != *id), cx);
+                    }))
+                }));
+            }
+        }
+        let close = cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+            shut(this);
+            cx.notify();
+        });
+        Some(popup(at, items, close))
+    }
+
+    /// The photos of one's own profile over the whole window
+    fn view_own_photos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(client) = self.client() else { return };
+        let (me, title) = (self.me, self.brief_name());
+        cx.spawn_in(window, async move |this, cx| {
+            let found = functions::get_user_profile_photos(me, 0, 50, client).await;
+            let Ok(ChatPhotos::ChatPhotos(found)) = found else { return };
+            let shot = |(at, photo): (usize, &tdlib_rs::types::ChatPhoto)| {
+                Some(Shot {
+                    vanishes: false,
+                    chat: me,
+                    message: -(at as i64) - 1,
+                    title: title.clone(),
+                    date: photo.added_date as i64,
+                    caption: String::new(),
+                    media: crate::telegram::td::photo_media(&photo.sizes, &photo.minithumbnail)?.0,
+                })
+            };
+            let shots: Vec<Shot> = found.photos.iter().enumerate().filter_map(shot).collect();
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Some(first) = shots.first().map(|shot| shot.message) {
+                    this.view(shots, first, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     pub fn main_page(&self, scale: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let me = self.people.get(&self.me).cloned().unwrap_or_default();
         // Cover of settings_main.cpp
@@ -218,12 +322,30 @@ impl Rustgram {
             None => (t("lng_settings_username_add").to_string(), ""),
         };
         let copied = link.clone();
+        let [copy_name, copy_phone] = [
+            Menu::Copy(t("lng_profile_copy_fullname"), me.name.clone()),
+            Menu::Copy(t("lng_profile_copy_phone"), format!("+{}", me.phone)),
+        ]
+        .map(|menu| {
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                let menu = Some((event.position, menu.clone()));
+                this.change_settings(|settings| settings.menu = menu, cx)
+            })
+        });
         let face = div()
             .relative()
             .flex_none()
             .h(px(8. + 72. + 16.))
             .child(
-                avatar(self.me, &me.name, self.files.get(&me.photo), 72.).absolute().left(px(22.)).top(px(8.)),
+                avatar(self.me, &me.name, self.files.get(&me.photo), 72.)
+                    .id("settings-photo")
+                    .absolute()
+                    .left(px(22.))
+                    .top(px(8.))
+                    .when(me.photo != 0, |el| {
+                        el.cursor_pointer()
+                            .on_click(cx.listener(|this, _, window, cx| this.view_own_photos(window, cx)))
+                    }),
             )
             .child(
                 line(12.)
@@ -231,9 +353,14 @@ impl Rustgram {
                     .line_height(px(21.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c("windowBoldFg"))
-                    .child(emoji::text(&me.name)),
+                    .child(emoji::text(&me.name))
+                    .on_mouse_down(MouseButton::Right, copy_name),
             )
-            .when(!me.phone.is_empty(), |el| el.child(line(37.).child(format!("+{}", me.phone))))
+            .when(!me.phone.is_empty(), |el| {
+                el.child(
+                    line(37.).child(format!("+{}", me.phone)).on_mouse_down(MouseButton::Right, copy_phone),
+                )
+            })
             .child(
                 line(58.)
                     .id("settings-username")
@@ -287,7 +414,7 @@ impl Rustgram {
             link("settings-privacy", "menu_lock", "Конфиденциальность", String::new(), Page::Privacy),
             link("settings-chats", "menu_chats", "Настройки чатов", String::new(), Page::Chats),
             link("settings-folders", "menu_add_to_folder", "Папки с чатами", folders, Page::Folders),
-            link("settings-stickers", "menu_stickers", "Стикеры", String::new(), Page::Stickers),
+            link("settings-stickers", "menu_stickers", "Наборы стикеров", String::new(), Page::Stickers),
             link("settings-data", "menu_storage", "Данные и память", String::new(), Page::Data),
             link("settings-system", "menu_settings", "Система", String::new(), Page::System),
             link("settings-shortcuts", "menu_shortcut", t("lng_settings_shortcuts"), String::new(), Page::Shortcuts),

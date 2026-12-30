@@ -2,11 +2,12 @@
 
 use crate::{
     kit::input::TextInput,
+    kit::lang::t,
     telegram::model::plural,
     ui::Rustgram,
 };
 use gpui::{
-    Context, Entity, ScrollHandle, Window, prelude::*,
+    Context, Entity, Pixels, Point, ScrollHandle, SharedString, Window, prelude::*,
 };
 use std::{cell::Cell, collections::HashMap, rc::Rc};
 use tdlib_rs::{
@@ -16,10 +17,12 @@ use tdlib_rs::{
 };
 
 mod account_page;
+mod links;
 mod main_page;
 mod notifications;
 mod privacy;
 mod rows;
+mod search;
 mod shortcuts;
 mod storage;
 mod themes;
@@ -59,9 +62,59 @@ pub enum Page {
     System,
     /// The key combinations
     Shortcuts,
+    /// The search over all the others
+    Search,
 }
 
 impl Page {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Main => "Настройки",
+            Self::Account => "Мой аккаунт",
+            Self::Notifications => "Уведомления и звуки",
+            Self::Apart => "Исключения",
+            Self::Downloads => "Загрузки",
+            Self::Privacy => "Конфиденциальность",
+            Self::Rule(private) => private.label(),
+            Self::Blocked => "Чёрный список",
+            Self::Sessions => "Устройства",
+            Self::Sites => "Сайты",
+            Self::Password => "Облачный пароль",
+            Self::Code => "Код-пароль",
+            Self::Chats => "Настройки чатов",
+            Self::Stickers => "Наборы стикеров",
+            Self::Data => "Данные и память",
+            Self::Folders => "Папки с чатами",
+            Self::System => "Система",
+            Self::Shortcuts => t("lng_settings_shortcuts"),
+            Self::Search => t("lng_dlg_filter"),
+        }
+    }
+
+    /// The page that a row with this name leads to
+    fn titled(label: &str) -> Option<Self> {
+        const NAMED: [Page; 16] = [
+            Page::Account,
+            Page::Notifications,
+            Page::Apart,
+            Page::Downloads,
+            Page::Privacy,
+            Page::Blocked,
+            Page::Sessions,
+            Page::Sites,
+            Page::Password,
+            Page::Code,
+            Page::Chats,
+            Page::Stickers,
+            Page::Data,
+            Page::Folders,
+            Page::System,
+            Page::Shortcuts,
+        ];
+        let rules = PRIVATE.into_iter().map(Self::Rule);
+        NAMED.into_iter().chain(rules).find(|page| page.title() == label)
+    }
+
     /// The page that one step back leads to
     pub fn up(self) -> Option<Self> {
         match self {
@@ -262,6 +315,23 @@ pub struct Settings {
     pub offers: Vec<types::RecommendedChatFolder>,
     /// Sites where Telegram was used to sign in
     sites: Option<Vec<types::ConnectedWebsite>>,
+    /// The field of the search, the page that it has led to, and the
+    /// questions about Telegram that are found along with the settings
+    find: Option<Entity<TextInput>>,
+    searched: Option<Page>,
+    faq: Option<Vec<search::Finding>>,
+    menu: Option<(Point<Pixels>, Menu)>,
+}
+
+/// A menu over the settings
+#[derive(Clone)]
+enum Menu {
+    /// Under the three dots
+    Main,
+    /// One thing to copy: what the entry says, and the text
+    Copy(&'static str, String),
+    /// Of something that was found: its link, and what to forget
+    Found { link: Option<String>, recent: Option<SharedString> },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -338,7 +408,15 @@ impl Rustgram {
 
     /// One page back, or out of the settings.
     pub fn settings_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(page) = self.settings.as_ref().map(|settings| settings.page) else { return };
+        let Some(settings) = &mut self.settings else { return };
+        // Esc closes a menu first.
+        if settings.menu.take().is_some() {
+            return cx.notify();
+        }
+        let page = settings.page;
+        if settings.searched.take_if(|found| *found == page).is_some() {
+            return self.turn_to(Page::Search, window, cx);
+        }
         match page.up() {
             Some(page) => self.turn_to(page, window, cx),
             None => self.close_settings(window, cx),
@@ -354,6 +432,7 @@ impl Rustgram {
         settings.scrolls.entry(page).or_default();
         settings.layer.before.set(settings.layer.shown.get());
         settings.page = page;
+        settings.menu = None;
         window.focus(&self.root_focus, cx);
         match page {
             Page::Account => self.load_account(window, cx),
@@ -368,6 +447,13 @@ impl Rustgram {
             Page::Stickers => self.load_sets(cx),
             Page::Folders => self.load_offers(cx),
             Page::System => self.load_system(cx),
+            Page::Search => self.load_settings_search(window, cx),
+            // A link and the search come here past the page with the choices.
+            _ if self.settings.as_ref().is_some_and(|settings| settings.rules.is_empty())
+                && std::iter::successors(page.up(), |page| page.up()).any(|page| page == Page::Privacy) =>
+            {
+                self.load_privacy(cx)
+            }
             _ => {}
         }
         cx.notify();

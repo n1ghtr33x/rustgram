@@ -80,6 +80,8 @@ pub struct Layout {
     pub no_tile_night: bool,
     /// Emoji that were used last, the newest first
     pub recent: Vec<String>,
+    /// The rows of the settings that a search has led to, the last one first
+    pub recent_settings: Vec<String>,
     /// The passcode as `lock.rs` writes it down
     pub lock: Option<String>,
     /// Minutes without a touch before it is asked for
@@ -249,6 +251,9 @@ impl Layout {
                 ("recent_emoji", value) => {
                     layout.recent = value.split_whitespace().map(String::from).collect();
                 }
+                ("recent_settings", value) => {
+                    layout.recent_settings = value.split_whitespace().map(String::from).collect();
+                }
                 ("window", value) => {
                     let numbers = value.split_whitespace().map(|n| n.parse::<f32>().ok());
                     let numbers: Option<Vec<f32>> = numbers.collect();
@@ -326,10 +331,11 @@ impl Layout {
             .filter(|(_, on)| **on)
             .map(|(name, _)| format!("{name} = true\n"))
             .collect();
-        let recent = match self.recent.is_empty() {
+        let list = |name, words: &[String]| match words.is_empty() {
             true => String::new(),
-            false => format!("recent_emoji = {}\n", self.recent.join(" ")),
+            false => format!("{name} = {}\n", words.join(" ")),
         };
+        let recent = list("recent_emoji", &self.recent) + &list("recent_settings", &self.recent_settings);
         let lock = self.lock.as_ref().map(|lock| format!("passcode = {lock}\n")).unwrap_or_default();
         let after = self.lock_after.map(|n| format!("passcode_after = {n}\n")).unwrap_or_default();
         let collapsed = self.collapsed;
@@ -621,6 +627,9 @@ mod tests {
         let layout = Layout { archive_folded: true, ..Layout::default() };
         assert_eq!(Layout::parse(&layout.text()), layout);
         assert!(Layout::parse("archive_folded = true").archive_folded);
+        let recent_settings = vec!["proxies".to_string(), "privacy-Phone".to_string()];
+        let layout = Layout { recent_settings, ..Layout::default() };
+        assert_eq!(Layout::parse(&layout.text()), layout);
         for quick_action in crate::chats::quick::Quick::ALL {
             let layout = Layout { quick_action, ..Layout::default() };
             assert_eq!(Layout::parse(&layout.text()), layout);

@@ -24,7 +24,7 @@ enum Place {
     Letters(i64),
     Text(Written),
     Article(String),
-    Settings,
+    Settings(Option<enums::SettingsSection>),
     Saved,
     Contacts,
     Calls,
@@ -91,7 +91,7 @@ async fn place(kind: Kind, client: i32) -> Result<Place, types::Error> {
         }
         Kind::MessageDraft(link) => Place::Text(Written::read(&link.text)),
         Kind::InstantView(link) => Place::Article(link.url),
-        Kind::Settings(_) => Place::Settings,
+        Kind::Settings(link) => Place::Settings(link.section),
         Kind::SavedMessages => Place::Saved,
         Kind::ContactsPage(_) | Kind::NewPrivateChat => Place::Contacts,
         Kind::CallsPage(_) => Place::Calls,
@@ -162,7 +162,7 @@ impl Rustgram {
             },
             Place::Text(text) => self.ask(Dialog::SendText(text), window, cx),
             Place::Article(url) => self.open_article(url, window, cx),
-            Place::Settings => self.open_settings(window, cx),
+            Place::Settings(section) => self.open_settings_link(section, window, cx),
             Place::Saved => {
                 self.section_forward();
                 self.write_to(self.me, window, cx)
