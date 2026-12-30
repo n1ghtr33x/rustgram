@@ -274,13 +274,13 @@
 | Добавить SOCKS5, HTTP или MTProto | boxes/connection_box.cpp:1873 | settings/proxies.rs:235; settings/proxies.rs:65 | есть | – | – | повседневное |
 | Включить, выключить, удалить прокси | boxes/connection_box.cpp:1377; boxes/connection_box.cpp:1239 | settings/proxies.rs:191; settings/proxies.rs:208 | есть | – | – | повседневное |
 | Прокси доступен ещё до входа в аккаунт | window/window_connecting_widget.cpp:132 | app/login.rs:248 | есть | – | – | повседневное |
-| Изменить сохранённый прокси | boxes/connection_box.cpp:1213 | – | нет | Только удалить и добавить заново | S | редкое |
+| Изменить сохранённый прокси | boxes/connection_box.cpp:1213 | settings/proxies.rs:383; settings/proxies.rs:410 | есть | – | – | редкое |
 | Вернуть только что удалённый | boxes/connection_box.cpp:1235 | – | нет | Удаление сразу | S | редкое |
-| Поделиться прокси: ссылка, QR, весь список | boxes/connection_box.cpp:1227; boxes/connection_box.cpp:262; boxes/connection_box.cpp:1493 | – | нет | Нет | S | редкое |
-| Добавить прокси из буфера обмена | boxes/connection_box.cpp:1328 | – | нет | Нет | S | редкое |
-| Системные настройки прокси | boxes/connection_box.cpp:1384 | – | нет | У TDLib такого режима нет, настройки Windows надо читать самим | M | редкое |
-| Автопереключение между прокси | boxes/connection_box.cpp:1398 | – | нет | Нет | M | редкое |
-| Пробовать IPv6 | boxes/connection_box.cpp:1366 | – | нет | Нет переключателя | S | редкое |
+| Поделиться прокси: ссылка, QR, весь список | boxes/connection_box.cpp:1227; boxes/connection_box.cpp:262; boxes/connection_box.cpp:1493 | settings/proxies.rs:255; settings/proxies.rs:274 | есть | – | – | редкое |
+| Добавить прокси из буфера обмена | boxes/connection_box.cpp:1328 | settings/proxies.rs:290 | есть | – | – | редкое |
+| Системные настройки прокси | boxes/connection_box.cpp:1384 | settings/proxies.rs:248; settings/proxy_ways.rs:124 | частично | Читается только явный адрес прокси Windows; сценарий настройки (PAC) не выполняется, тогда соединение остаётся прежним и об этом сказано | S | редкое |
+| Автопереключение между прокси | boxes/connection_box.cpp:1398 | settings/proxy_ways.rs:181 | есть | – | – | редкое |
+| Пробовать IPv6 | boxes/connection_box.cpp:1366 | settings/proxies.rs:346 | есть | – | – | редкое |
 | Ссылка на прокси открывает окно «Подключить» | core/local_url_handlers.cpp:388; core/local_url_handlers.cpp:405; boxes/connection_box.cpp:2510 | telegram/requests.rs:708; kit/boxes.rs:967 | частично | В окне нет проверки доступности и времени ответа | S | редкое |
 | Строка «Тип соединения» (какой транспорт используется) | settings/sections/settings_advanced.cpp:124 | – | невозможно | нет в TDLib 1.8.61: TDLib не сообщает транспорт: есть только ConnectionState (api.tl:9025-9037); эталон: mtp().dctransport() (settings/sections/settings_advanced.cpp:119-130) | – | редкое |
 

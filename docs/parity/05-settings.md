@@ -15,7 +15,7 @@
 | QR-код своего профиля из шапки настроек | settings/sections/settings_main.cpp:228 | settings/window/main_page.rs:386 | есть | – | – | редкое |
 | Меню «⋮» в шапке: добавить аккаунт, изменить данные, выйти | settings/sections/settings_main.cpp:694 | settings/window/main_page.rs:231 | есть | – | – | повседневное |
 | Поиск по настройкам | settings/settings_search.cpp:144 | settings/window/search.rs:300; settings/window/search.rs:469 | есть | – | – | повседневное |
-| Масштаб интерфейса | settings/sections/settings_main.cpp:1054; settings/settings_scale_preview.cpp | settings/window/scale.rs:26; kit/scale.rs:86 | есть | – | – | вид |
+| Масштаб интерфейса | settings/sections/settings_main.cpp:1054; settings/settings_scale_preview.cpp | settings/window/scale.rs:26; kit/scale.rs:138; kit/scale.rs:60 | есть | – | – | вид |
 | Клавиши в настройках | settings/settings_key_navigation.cpp:107 | settings/window/rows.rs:170; ui/frame.rs:583 | есть | – | – | вид |
 | Подсказка «ваш номер ещё актуален?» | settings/sections/settings_main.cpp:862 | — | нет | Плашка по suggestedActionCheckPhoneNumber с ответами «да/нет» | S | редкое |
 | Подсказка «помните облачный пароль?» | settings/sections/settings_main.cpp:979 | — | нет | Плашка по suggestedActionCheckPassword и шаг проверки пароля | S | редкое |
@@ -54,8 +54,8 @@
 |---|---|---|---|---|---|---|
 | Стартовый экран с кнопкой начала | intro/intro_start.cpp:25 | app/login.rs:283-316, 412-426, 511-513, 614, 684; Enter и пробел: ui/frame.rs:532-541 | есть | – | – | вид |
 | Вход по QR-коду | intro/intro_qr.cpp:239 | app/login.rs:151; app/login.rs:59 | есть | – | – | повседневное |
-| Вход по номеру телефона | intro/intro_phone.cpp:91 | app/entry.rs:320; app/login.rs:413 | есть | – | – | повседневное |
-| Ввод кода входа | intro/intro_code.cpp:100 | app/entry.rs:247; app/entry.rs:300 | частично | Таймер «позвоним через…» есть; нет кнопки Fragment (:425), есть только текст | S | повседневное |
+| Вход по номеру телефона | intro/intro_phone.cpp:91 | app/entry.rs:334; app/login.rs:413 | есть | – | – | повседневное |
+| Ввод кода входа | intro/intro_code.cpp:100 | app/entry.rs:261; app/entry.rs:314 | частично | Таймер «позвоним через…» есть; нет кнопки Fragment (:425), есть только текст | S | повседневное |
 | Привязка почты и код из письма при входе | intro/intro_email.cpp:45 | app/entry.rs:84; app/entry.rs:153 | есть | – | – | редкое |
 | Облачный пароль при входе с подсказкой | intro/intro_password_check.cpp:60 | app/login.rs:202; telegram/td/signing.rs:66 | есть | – | – | повседневное |
 | Восстановление пароля по почте при входе | intro/intro_password_check.cpp:79 | settings/account.rs:632; settings/account.rs:475 | есть | – | – | редкое |
@@ -64,11 +64,11 @@
 | Регистрация нового аккаунта | intro/intro_signup.cpp:57 | — | нет | На шаге WaitRegistration показан отказ «создайте аккаунт на телефоне» (app/entry.rs:93); нужны имя, фамилия, фото, registerUser | M | редкое |
 | Условия использования: принять или отклонить | intro/intro_widget.cpp:662 | chats/greet.rs:203; kit/boxes.rs:947 | частично | Есть окно с кнопкой «Принять» при обновлении условий; нет отказа с удалением аккаунта и показа условий при регистрации (:517) | S | редкое |
 | Окно «номер заблокирован» со ссылкой на помощь | boxes/phone_banned_box.cpp:61 | settings/account.rs:321 | частично | Только строка ошибки; нет кнопки письма в поддержку | S | редкое |
-| Настройки с экрана входа: язык, масштаб, тема, прокси | settings/settings_intro.cpp:253; intro/intro_widget.cpp:89 | settings/window/main_page.rs:332; app/login.rs:718 | есть | – | – | редкое |
+| Настройки с экрана входа: язык, масштаб, тема, прокси | settings/settings_intro.cpp:253; intro/intro_widget.cpp:89 | settings/window/main_page.rs:332; app/login.rs:714 | есть | – | – | редкое |
 | Несколько аккаунтов: добавить и переключить | settings/sections/settings_information.cpp:1266; main/main_domain.h:39 | app/accounts.rs:337; app/accounts.rs:533 | есть | Лимит другой: 5 против 3 (6 с Premium) в эталоне | – | повседневное |
 | Счётчик непрочитанного у других аккаунтов | settings/sections/settings_information.cpp:1576 | app/accounts.rs:561 | есть | – | – | повседневное |
-| Порядок аккаунтов перетаскиванием | settings/sections/settings_information.cpp:1111 | app/accounts.rs:99 | есть | – | – | редкое |
-| Меню аккаунта по правой кнопке | settings/sections/settings_information.cpp:920 | app/accounts.rs:653 | есть | – | – | редкое |
+| Порядок аккаунтов перетаскиванием | settings/sections/settings_information.cpp:1111 | app/accounts.rs:104 | есть | – | – | редкое |
+| Меню аккаунта по правой кнопке | settings/sections/settings_information.cpp:920 | app/accounts.rs:687; app/accounts.rs:361 | есть | – | – | редкое |
 | Аккаунт в отдельном окне | settings/sections/settings_information.cpp:920 | app/accounts.rs:652; app/rooms.rs:314 | есть | – | – | редкое |
 | Выход из аккаунта с подтверждением | settings/sections/settings_main.cpp:710; window/window_controller.cpp:595 | settings/window/account_page.rs:156; kit/boxes.rs:826 | есть | – | – | повседневное |
 
@@ -160,7 +160,7 @@
 | Код-пароль: включить, сменить, выключить | settings/sections/settings_local_passcode.cpp:458; settings/sections/settings_local_passcode.cpp:1684 | app/lock.rs:350; app/lock.rs:372 | есть | – | – | повседневное |
 | Экран блокировки с вводом кода | window/window_lock_widgets.cpp:124 | app/lock.rs:252; app/lock.rs:168 | есть | – | – | повседневное |
 | Заблокировать сейчас: клавиши и кнопка | settings/sections/settings_local_passcode.cpp:1403; settings/sections/settings_shortcuts.cpp:65 | ui/chat_list.rs:529, 605 (lock-now); app/keys.rs:993-996 | есть | – | S | вид |
-| Автоблокировка при бездействии | settings/sections/settings_local_passcode.cpp:1536; boxes/auto_lock_box.cpp:37 | app/lock.rs:425; settings/account.rs:103 | есть | – | – | редкое |
+| Автоблокировка при бездействии | settings/sections/settings_local_passcode.cpp:1536; boxes/auto_lock_box.cpp:37 | app/lock.rs:430; settings/account.rs:103 | есть | – | – | редкое |
 | Разблокировка через Windows Hello | settings/sections/settings_local_passcode.cpp:1672 | — | нет | Выключатель и запрос биометрии Windows | M | редкое |
 | Шифрование локальных данных код-паролем | storage/storage_domain.cpp:492 | — | нет | Rustgram прямо не шифрует (app/lock.rs:1); нужен setDatabaseEncryptionKey для каждой базы TDLib | M | редкое |
 | Забыли код: выход из аккаунтов | window/window_lock_widgets.cpp:126 | app/lock.rs:205 | есть | – | – | редкое |
@@ -181,9 +181,9 @@
 | Ночной режим из главного меню | window/window_main_menu.cpp:819 | people/profile.rs:1248; settings/window/themes.rs:138 | есть | – | – | вид |
 | Шрифт интерфейса | settings/sections/settings_chat.cpp:787; settings/sections/settings_chat.cpp:2198-2250; ui/boxes/choose_font_box.cpp:851-960; lib_ui/ui/style/style_core_font.cpp:185-321 (ComputeMetrics) | строка «Семейство шрифтов»: kit/theme/font.rs:223-227; settings/window/main_page.rs:232, 316-318; окно: образец сообщения на фоне чата, поиск, «По умолчанию», «Системный шрифт» и все семейства Windows, каждое своим шрифтом, стрелки и Enter: kit/theme/font.rs:149-369; kit/boxes.rs:167, 343, 458, 680, 1211; семейство меняется сразу, без перезапуска, и в окнах уведомлений: kit/theme/font.rs:33-65, 215-221; ui/mod.rs:59; app/notify.rs:906; семейство, которого в Windows нет, не берётся: kit/theme/font.rs:38-49; main.rs:92 | частично | Подгонки размера под метрики Open Sans нет: размеры текста заданы по месту, общего множителя размера для семейства в GPUI 0.3.0 нет | M | вид |
 | Облачные темы: список, применить, «показать все» | settings/sections/settings_chat.cpp:804; settings/sections/settings_chat.cpp:2075 | — | невозможно | нет в TDLib 1.8.61: «TDLib has no theme support yet» (api.tl:8757), методов облачных тем нет; эталон: account.getThemes (data/data_cloud_themes.cpp:497) | – | редкое |
-| Применение файла .tdesktop-theme или .tdesktop-palette | window/themes/window_theme.cpp:1373; media/view/media_view_overlay_widget.cpp:5745 | settings/window/theme_file.rs:118; kit/theme/own.rs:49 | есть | – | – | редкое |
-| «Оставить изменения?» с возвратом по таймеру | window/themes/window_theme_warning.cpp:33 | settings/window/theme_file.rs:141 | есть | – | – | редкое |
-| Редактор тем: палитра, поиск ключей, импорт и экспорт | settings/sections/settings_chat.cpp:1182; window/themes/window_theme_editor.cpp:755 | settings/window/palette.rs:34; kit/theme/own.rs:245 | частично | Нет описаний цветов и прозрачности в окне цвета; файл сохраняется без фона, только палитрой; список до 80 строк, остальное через поиск | S | редкое |
+| Применение файла .tdesktop-theme или .tdesktop-palette | window/themes/window_theme.cpp:1373; media/view/media_view_overlay_widget.cpp:5745 | settings/window/theme_file.rs:117; kit/theme/own.rs:67 | есть | – | – | редкое |
+| «Оставить изменения?» с возвратом по таймеру | window/themes/window_theme_warning.cpp:33 | settings/window/theme_file.rs:131 | есть | – | – | редкое |
+| Редактор тем: палитра, поиск ключей, импорт и экспорт | settings/sections/settings_chat.cpp:1182; window/themes/window_theme_editor.cpp:755 | settings/window/palette.rs:34; kit/theme/own.rs:293 | частично | Нет описаний цветов и прозрачности в окне цвета; файл сохраняется без фона, только палитрой; список до 80 строк, остальное через поиск | S | редкое |
 | Публикация темы: название, ссылка, фон | window/themes/window_theme_editor_box.cpp:840 | — | невозможно | нет в TDLib 1.8.61: «TDLib has no theme support yet» (api.tl:8757), методов облачных тем нет; эталон: account.createTheme (window/themes/window_theme_editor_box.cpp:542) | – | редкое |
 | Ссылки на темы t.me/addtheme | core/local_url_handlers.cpp:1886 | telegram/deep.rs:111 | невозможно | нет в TDLib 1.8.61: «TDLib has no theme support yet» (api.tl:8757), методов облачных тем нет; по ссылке говорится, что она не поддерживается | – | редкое |
 | Темы отдельных чатов | ui/chat/choose_theme_controller.cpp:245 | chats/wall.rs:318; chats/wall.rs:353 | частично | Символы подарка на узоре темы подарка не рисуются (ui/chat/chat_theme.cpp:125-207); с настоящим клиентом не проверялось, только в примере | S | вид |
@@ -245,18 +245,18 @@
 |---|---|---|---|---|---|---|
 | Прокси: список, добавить SOCKS5, HTTP, MTProto, включить, удалить, проверка | boxes/connection_box.cpp:1296; boxes/connection_box.cpp:2044; boxes/connection_box.cpp:1016 | settings/proxies.rs:125; settings/proxies.rs:235; settings/proxies.rs:275 | есть | – | – | повседневное |
 | Состояние соединения в строке «Тип соединения» | settings/sections/settings_advanced.cpp:123 | settings/window/storage.rs:141 | есть | – | – | повседневное |
-| Прокси: изменить существующий | boxes/connection_box.cpp:1213; boxes/connection_box.cpp:1873 | settings/proxies.rs:375; settings/proxies.rs:402 | есть | – | – | редкое |
-| Прокси: поделиться ссылкой и QR, добавить из буфера, удалить все | boxes/connection_box.cpp:1227; boxes/connection_box.cpp:1328 | settings/proxies.rs:247; settings/proxies.rs:266; settings/proxies.rs:282; settings/proxies.rs:320 | есть | – | – | редкое |
+| Прокси: изменить существующий | boxes/connection_box.cpp:1213; boxes/connection_box.cpp:1873 | settings/proxies.rs:383; settings/proxies.rs:410 | есть | – | – | редкое |
+| Прокси: поделиться ссылкой и QR, добавить из буфера, удалить все | boxes/connection_box.cpp:1227; boxes/connection_box.cpp:1328 | settings/proxies.rs:255; settings/proxies.rs:274; settings/proxies.rs:290; settings/proxies.rs:328 | есть | – | – | редкое |
 | Прокси по ссылке tg://proxy и tg://socks | core/local_url_handlers.cpp:1906 | telegram/requests.rs:708; settings/proxies.rs:219 | есть | – | – | редкое |
-| Пробовать IPv6 | boxes/connection_box.cpp:1366 | settings/proxies.rs:338 | есть | – | – | редкое |
-| Использовать системные настройки прокси | boxes/connection_box.cpp:1384 | settings/proxies.rs:240; settings/proxy_ways.rs:81 | частично | Читается только явный адрес прокси Windows; сценарий настройки (PAC) не выполняется | S | редкое |
-| Автопереключение между прокси | boxes/connection_box.cpp:1398 | settings/proxy_ways.rs:108 | есть | – | – | редкое |
+| Пробовать IPv6 | boxes/connection_box.cpp:1366 | settings/proxies.rs:346 | есть | – | – | редкое |
+| Использовать системные настройки прокси | boxes/connection_box.cpp:1384 | settings/proxies.rs:248; settings/proxy_ways.rs:124 | частично | Читается только явный адрес прокси Windows; сценарий настройки (PAC) не выполняется, тогда соединение остаётся прежним и об этом сказано | S | редкое |
+| Автопереключение между прокси | boxes/connection_box.cpp:1398 | settings/proxy_ways.rs:181 | есть | – | – | редкое |
 | Путь сохранения: по умолчанию, временная или своя папка | settings/sections/settings_advanced.cpp:155; boxes/download_path_box.cpp:33 | media/save.rs:158, :252; media/boxes.rs:341; settings/window/storage.rs:116 | есть | – | – | повседневное |
 | Спрашивать путь для каждого файла | settings/sections/settings_advanced.cpp:192 | media/save.rs:258; media/downloads.rs:126; settings/window/storage.rs:122 | есть | – | – | повседневное |
 | Память: размер загруженного и «очистить всё» | settings/sections/settings_local_storage.cpp:1478; settings/sections/settings_local_storage.cpp:1673 | media/cache.rs:446, :521; settings/window/storage.rs:130 | есть | – | – | повседневное |
 | Лимиты кэша: общий размер, медиа, срок хранения | settings/sections/settings_local_storage.cpp:2057; settings/sections/settings_local_storage.cpp:2085 | media/cache.rs:147, :489, :607 | есть | пока пользователь не сдвинул предел, его нет и ничего само не удаляется; в эталоне пределы действуют сразу | – | редкое |
 | Загрузки: список скачанных файлов | settings/sections/settings_advanced.cpp:179 | media/downloads.rs:232; settings/window/storage.rs:136 | есть | – | – | повседневное |
-| Автозагрузка медиа | settings/sections/settings_advanced.cpp:222; boxes/auto_download_box.cpp:229 | media/options.rs:67; media/boxes.rs:287 | есть | – | – | повседневное |
+| Автозагрузка медиа | settings/sections/settings_advanced.cpp:222; boxes/auto_download_box.cpp:229 | media/options.rs:67; media/boxes.rs:291 | есть | – | – | повседневное |
 | Статистика трафика | settings/sections/settings_local_storage.cpp:1076 | — | не применимо | В эталоне такой функции нет (в lang.strings нет ключей), есть только диаграмма места на диске | – | редкое |
 
 ## 12. Система, окно, производительность, обновления
@@ -273,7 +273,7 @@
 | Запускать вместе с Windows | settings/sections/settings_advanced.cpp:713 | app/tray.rs:461; app/tray.rs:317 | есть | – | – | повседневное |
 | Запускать свёрнутым | settings/sections/settings_advanced.cpp:720 | app/tray.rs:466 | есть | – | – | повседневное |
 | Восстанавливать открытые окна | settings/sections/settings_advanced.cpp:784 | app/tray.rs:714; app/rooms.rs:461 | есть | – | – | редкое |
-| Пункт «Отправить» в проводнике Windows | settings/sections/settings_advanced.cpp:807 | app/tray.rs:774; app/outside.rs:16 | есть | – | – | редкое |
+| Пункт «Отправить» в проводнике Windows | settings/sections/settings_advanced.cpp:807 | app/tray.rs:774; app/outside.rs:17 | есть | – | – | редкое |
 | Пункты только для macOS и Linux | settings/sections/settings_advanced.cpp:604; settings/sections/settings_advanced.cpp:643 | — | не применимо | Предупреждение перед выходом, круглый значок, системные замены текста собраны под Q_OS_MACOS | – | редкое |
 | Энергосбережение: что анимировать | settings/settings_power_saving.cpp:146; settings/sections/settings_main.cpp:448 | media/power.rs:107, :128, :251; settings/window/storage.rs:134 | есть | пунктов «звонки» и «фото профиля» нет: там ничего не движется | – | вид |
 | Экономить при низком заряде батареи | settings/settings_power_saving.cpp:77 | media/power.rs:142 | есть | – | – | редкое |
@@ -304,9 +304,9 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Выбор языка интерфейса | settings/sections/settings_main.cpp:460; boxes/language_box.cpp:1485 | settings/window/interface.rs:172; kit/lang_pack.rs:77 | частично | Слова в src/groups и src/stories ещё зашиты по-русски (их переводит главный после слияния) | S | повседневное |
-| Ссылки на язык tg://setlanguage и «поделиться» | core/local_url_handlers.cpp:1894; lang/lang_cloud_manager.cpp:75 | settings/window/interface.rs:215; settings/window/interface.rs:152 | есть | – | – | редкое |
-| Свой языковой файл | boxes/language_box.cpp:284; settings/settings_codes.cpp:92 | settings/window/interface.rs:325 | есть | – | – | редкое |
+| Выбор языка интерфейса | settings/sections/settings_main.cpp:460; boxes/language_box.cpp:1485 | settings/window/interface.rs:202; settings/window/interface.rs:375; app/restart.rs:28; kit/lang_pack.rs:77 | частично | Слова в src/stories ещё зашиты по-русски | S | повседневное |
+| Ссылки на язык tg://setlanguage и «поделиться» | core/local_url_handlers.cpp:1894; lang/lang_cloud_manager.cpp:75 | settings/window/interface.rs:245; settings/window/interface.rs:182 | есть | – | – | редкое |
+| Свой языковой файл | boxes/language_box.cpp:284; settings/settings_codes.cpp:92 | settings/window/interface.rs:435 | есть | – | – | редкое |
 | Предложение перейти на язык системы на экране входа | intro/intro_widget.cpp:293 | — | нет | Ссылка «Продолжить на русском» | S | редкое |
 | Перевод: показывать кнопку «Перевести» | boxes/language_box.cpp:1580 | settings/window/language.rs:79 | есть | – | – | повседневное |
 | Перевод: выбор языка, на который переводить | boxes/translate_box.cpp:437 | settings/window/language.rs:152 | есть | – | – | повседневное |
@@ -335,5 +335,4 @@
 - **Счётчик на панели задач, значок в трее, заголовок окна, темы отдельных чатов, наборы стикеров**: могут пересекаться с областями других агентов.
 - **Незавершённые попытки входа**: вывод «нет пометки» сделан по коду списка (settings/window/privacy.rs:606–680), на живом аккаунте не проверено.
 - **Чёрный список**: что заблокированные каналы-отправители пропадают, видно по фильтру (settings/window/privacy.rs:70–73). Сколько таких записей встречается на практике, не знаю.
-- **Границы масштаба и поведение ползунков эталона** лежат в lib_ui (не скачан). Числа 100–300 % приведены по памяти.
 - **Лимит аккаунтов**: в Rustgram 5 (app/accounts.rs:20), в эталоне 3 и 6 с Premium (main/main_domain.h:39–40). Отмечено «есть» с пометкой.
