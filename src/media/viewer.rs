@@ -1224,6 +1224,9 @@ impl Rustgram {
         if shot.vanishes {
             return self.notify_user(t("own_vanishing_not_saved").into(), cx);
         }
+        if crate::media::save::asks() {
+            return self.viewer_save_as(cx);
+        }
         let film = shot.media.clip.is_some();
         let of = (viewer.born, shot.chat, shot.message);
         let Some(path) = self.shot_file() else {
