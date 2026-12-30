@@ -5,7 +5,8 @@ use crate::{
     chats::rows::veiled_text,
     kit::emoji,
     kit::icons::icon,
-    kit::lang::t,
+    kit::lang::{t, tn},
+    messages::long::units,
     telegram::model::{
         self, ChatKind, Message, StickerItem,
     },
@@ -159,6 +160,11 @@ impl Rustgram {
                 self.notify_user(t("own_a_message_cant_be").into(), cx);
                 return;
             }
+            let limit = self.text_limit(message.media.is_some() || message.card.is_some());
+            let over = units(&text.text).saturating_sub(limit);
+            if over > 0 {
+                return self.notify_user(tn("lng_edit_limit_reached", over as i64, &[]), cx);
+            }
             self.cancel_edit(cx);
             self.save_edit(id, message, text, cx);
             return;
@@ -170,6 +176,10 @@ impl Rustgram {
         if let Some(text) = self.slow_refusal(id, !silent, &self.passing_shown()) {
             return self.notify_user(text, cx);
         }
+        let long = units(self.composer.read(cx).text().trim()) > self.text_limit(false);
+        if long && self.slow_mode(id) {
+            return self.notify_user(t("lng_slowmode_too_long").into(), cx);
+        }
         if self.topic_first(cx, |this, cx| this.send(cx)) {
             return;
         }
@@ -180,14 +190,19 @@ impl Rustgram {
         self.drafts.reply = 0;
         let passed = self.passing_take();
         if let Some(waiting) = passed {
-            if self.td.is_none() && !silent {
-                self.add_demo_message(id, text.clone(), None, None, reply_to.clone());
+            if self.td.is_none() {
+                for part in self.letter(text.clone()).words() {
+                    self.add_demo_message(id, part, None, None, reply_to.clone());
+                }
             }
             self.passing_send(id, waiting, text, reply_to, cx);
         } else if self.td.is_some() {
-            self.send_text(id, text, reply_to.map(|m| m.id), true, cx);
+            let letter = self.composed(text, reply_to.map(|message| message.id));
+            self.send_letter(id, letter, cx);
         } else {
-            self.add_demo_message(id, text, None, None, reply_to);
+            for part in self.letter(text).words() {
+                self.add_demo_message(id, part, None, None, reply_to.clone());
+            }
             let last = self.chat(id).and_then(|chat| chat.messages.last());
             if let Some((message, effect)) = last.map(|m| (m.id, m.effect)).filter(|_| self.how.at.is_none()) {
                 self.play_effect(id, message, effect, cx);

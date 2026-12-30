@@ -7,14 +7,15 @@ use crate::{
     kit::input::{InputEvent, TextInput},
     messages::passing::{Request, Waiting, request},
     telegram::model::{self, ALL, Chat, ChatKind, Message, Origin},
-    telegram::written::{Written, markdown},
+    messages::long::Letter,
+    telegram::written::Written,
     telegram::requests::thread_of,
     kit::theme::c,
     ui::{Rustgram, avatar},
 };
 use gpui::{Context, Div, Entity, FontWeight, MouseButton, Stateful, Window, div, prelude::*, px};
 use tdlib_rs::{
-    enums::{InputMessageContent, InputMessageReplyTo, MessageOrigin, MessageTopic, Messages},
+    enums::{MessageOrigin, MessageTopic, Messages},
     functions, types,
 };
 
@@ -242,16 +243,12 @@ impl Rustgram {
         // The mark in the box may have brought the names back.
         let bare = std::mem::take(&mut self.passing.bare) && parcel.nameless;
         for to in to {
-            let first = (!comment.text.is_empty()).then(|| types::InputMessageText {
-                text: comment.write(),
-                link_preview_options: None,
-                clear_draft: false,
-            });
-            if first.is_some() && self.td.is_none() {
-                self.add_demo_message(to, comment.clone(), None, None, None);
+            let first = self.letter(comment.clone());
+            if self.td.is_none() {
+                first.words().for_each(|part| self.add_demo_message(to, part, None, None, None));
             }
             let waiting = Waiting { parcel: parcel.clone(), bare };
-            self.forward_to(waiting, to, None, first.map(|text| (text, None)), Some(sent.clone()), cx);
+            self.forward_to(waiting, to, None, Some(first), Some(sent.clone()), cx);
         }
     }
 
@@ -263,7 +260,7 @@ impl Rustgram {
         waiting: Waiting,
         to: i64,
         topic: Option<MessageTopic>,
-        first: Option<(types::InputMessageText, Option<InputMessageReplyTo>)>,
+        mut first: Option<Letter>,
         sent: Option<String>,
         cx: &mut Context<Self>,
     ) {
@@ -283,20 +280,15 @@ impl Rustgram {
         let own = to == self.me;
         let one = ids.len() == 1;
         let root = thread_of(&topic);
-        let mut written = first.as_ref().map(|(text, _)| Written::read(&text.text));
         cx.spawn(async move |this, cx| {
             let result = async {
                 if own {
                     // The notes may never have been opened here.
                     functions::create_private_chat(to, false, client).await?;
                 }
-                if let Some((mut text, reply_to)) = first {
+                if let Some(first) = &mut first {
                     // One after the other: the text has to stand above them.
-                    markdown(&mut text.text, client).await;
-                    let content = InputMessageContent::InputMessageText(text);
-                    let options = how.options();
-                    functions::send_message(to, topic.clone(), reply_to, options, content, client).await?;
-                    written = None;
+                    first.send(to, &topic, &how.options(), client).await?;
                 }
                 functions::forward_messages(to, topic, from, ids, options, copy, bare, client).await
             }
@@ -318,8 +310,8 @@ impl Rustgram {
             let _ = this.update(cx, |this, cx| {
                 if let Some(back) = back {
                     this.passing_back(to, root, back);
-                    if let Some(written) = written {
-                        this.give_back(to, root, &written, 0, cx);
+                    if let Some(first) = first {
+                        this.letter_back(to, root, first, cx);
                     }
                 }
                 if let Some(text) = text {

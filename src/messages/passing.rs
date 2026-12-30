@@ -19,10 +19,7 @@ use crate::{
 };
 use gpui::{AnyElement, Context, Div, Entity, Pixels, Point, Window, div, prelude::*, px};
 use std::collections::HashMap;
-use tdlib_rs::{
-    enums::{InputMessageReplyTo, MessageContent},
-    types,
-};
+use tdlib_rs::{enums::MessageContent, types};
 
 /// What waits above the composer of a chat
 #[derive(Clone)]
@@ -521,19 +518,8 @@ impl Rustgram {
         reply_to: Option<Message>,
         cx: &mut Context<Self>,
     ) {
-        let content = (!text.text.is_empty()).then(|| types::InputMessageText {
-            link_preview_options: self.link_options(&text.text),
-            text: text.write(),
-            clear_draft: false,
-        });
-        let reply_to = reply_to.map(|message| {
-            InputMessageReplyTo::Message(types::InputMessageReplyToMessage {
-                message_id: message.id,
-                quote: self.take_quote(message.id),
-                checklist_task_id: 0,
-            })
-        });
-        self.forward_to(waiting, chat, self.topic(chat), content.map(|content| (content, reply_to)), None, cx);
+        let first = self.composed(text, reply_to.map(|message| message.id));
+        self.forward_to(waiting, chat, self.topic(chat), Some(first), None, cx);
     }
 }
 
