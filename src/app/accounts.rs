@@ -50,6 +50,8 @@ pub enum Ask {
 }
 
 impl EventEmitter<Ask> for Rustgram {}
+    /// The program starts anew, for a language that is written down already
+    Restart,
 
 /// The accounts of this computer by their numbers, and the one that is shown.
 #[derive(Clone, Debug, PartialEq)]
@@ -294,7 +296,7 @@ impl Shell {
         if self.lock.is_some() {
             match ask {
                 Ask::Open { .. } => return crate::app::tray::show(window, cx),
-                Ask::Show(_) | Ask::Move(..) | Ask::Add | Ask::Call | Ask::Lock => return,
+                Ask::Show(_) | Ask::Move(..) | Ask::Add | Ask::Call | Ask::Lock | Ask::Restart => return,
                 Ask::Window(..) | Ask::Reopen | Ask::CloseOthers => return,
                 Ask::Ready | Ask::Gone | Ask::Leave => {}
             }
@@ -305,6 +307,10 @@ impl Shell {
             Ask::Gone => self.gone(at, window, cx),
             Ask::Show(number) => drop(self.may_show(number, window, cx)),
             Ask::Move(number, to) => {
+            Ask::Restart => self.view().update(cx, |this, cx| match crate::app::restart::start() {
+                Ok(()) => this.quit(window, cx),
+                Err(error) => this.notify_user(say("own_restart_failed", &[("error", &error)]), cx),
+            }),
                 let numbers = self.accounts.iter().map(|account| account.number).collect();
                 let numbers = moved(numbers, number, to);
                 let place = |number: u32| numbers.iter().position(|other| *other == number);

@@ -1,9 +1,12 @@
 //! The language of the interface: the list of LanguageBox of
 //! boxes/language_box.cpp and the question of lang/lang_cloud_manager.cpp,
-//! with the packs of Telegram and a .strings file of the user.
+//! with the packs of Telegram and a .strings file of the user. Until somebody
+//! has signed in the language changes at once; after that the chats are full of
+//! words in the old one, so the program starts anew.
 
 use super::*;
 use crate::{
+    app::{accounts::Ask, login::Login},
     kit::{
         boxes::{Dialog, label},
         icons::icon,
@@ -14,6 +17,7 @@ use crate::{
     messages::interact::web_address,
     settings::account::explain,
 };
+use std::rc::Rc;
 use gpui::{AnyElement, ClipboardItem, Div, HighlightStyle, InteractiveText, PathPromptOptions, Stateful, StyledText, div, px};
 use std::sync::atomic::{AtomicU64, Ordering};
 use tdlib_rs::{enums, functions, types};
@@ -54,6 +58,21 @@ impl Tongue {
             official: info.is_official,
             site: info.translation_url,
         }
+    }
+}
+
+/// A language with its words that is to be on
+#[derive(Clone)]
+pub struct Switch {
+    code: String,
+    pack: Option<Rc<Pack>>,
+}
+
+impl Switch {
+    /// What the program says before it starts anew, in both languages
+    pub fn question(&self) -> String {
+        let key = "lng_sure_save_language";
+        format!("{}\n\n{}", t(key), lang::of(&self.code, self.pack.as_deref(), key))
     }
 }
 
@@ -115,11 +134,22 @@ fn words(strings: Vec<types::LanguagePackString>) -> impl Iterator<Item = (Strin
     })
 }
 
+/// The language that Telegram is told of. It knows nothing of a file of the
+/// user: Instance::cloudLangCode.
+pub fn cloud() -> &'static str {
+    if lang::code() == OWN { "en" } else { lang::code() }
+}
+
 /// Telegram has packs for every program of its own, and these words are of
-/// the one for computers.
-async fn aim(client: i32) {
-    let target = enums::OptionValue::String(types::OptionValueString { value: "tdesktop".into() });
-    let _ = functions::set_option("localization_target".into(), Some(target), client).await;
+/// the one for computers. In the chosen language it writes its own messages
+/// and names the countries.
+pub async fn aim(client: i32) {
+    for (name, value) in [("localization_target", "tdesktop"), ("language_pack_id", cloud())] {
+        let value = enums::OptionValue::String(types::OptionValueString { value: value.into() });
+        if let Err(error) = functions::set_option(name.into(), Some(value), client).await {
+            eprintln!("TDLib: {name}, {}", error.message);
+        }
+    }
 }
 
 impl Rustgram {
@@ -189,7 +219,7 @@ impl Rustgram {
                     .child(radio("radio", tongue.code == now))
                     .child(words.flex_1())
                     .child(self.interface_share(&tongue.code, scale, cx))
-                    .on_click(cx.listener(move |this, _, _, cx| this.interface_choose(tongue.clone(), cx)))
+                    .on_click(cx.listener(move |this, _, window, cx| this.interface_choose(tongue.clone(), false, window, cx)))
                     .into_any_element()
             })
             .collect();
@@ -203,7 +233,7 @@ impl Rustgram {
                 .justify_start()
                 .child(radio("radio", now == OWN))
                 .child(t("own_language_file"))
-                .on_click(cx.listener(|this, _, _, cx| this.interface_file(cx)))
+                .on_click(cx.listener(|this, _, window, cx| this.interface_file(window, cx)))
                 .into_any_element(),
             note(t("own_language_file_about")).into_any_element(),
         ]);
@@ -228,8 +258,9 @@ impl Rustgram {
             let found = functions::get_language_pack_info(code, client).await;
             let found = found.ok().map(|enums::LanguagePackInfo::LanguagePackInfo(info)| Tongue::of_telegram(info));
             let _ = this.update_in(cx, |this, window, cx| {
-                // Another box that was opened meanwhile stays.
-                if this.dialog.is_none() {
+                // Another box that was opened meanwhile stays, and an account
+                // that is no longer shown asks nothing.
+                if this.dialog.is_none() && this.shown {
                     this.interface_question(found.filter(|found| valid(&found.code)), window, cx);
                 }
             });
@@ -269,11 +300,15 @@ impl Rustgram {
         )
     }
 
-    pub fn interface_choose(&mut self, tongue: Tongue, cx: &mut Context<Self>) {
+    /// CloudManager::switchToLanguage. `asked` is after the question of a link.
+    pub fn interface_choose(&mut self, tongue: Tongue, asked: bool, window: &mut Window, cx: &mut Context<Self>) {
         let turn = TURN.fetch_add(1, Ordering::Relaxed) + 1;
         let Tongue { code, plural, base, native, .. } = tongue;
+        if code == lang::code() {
+            return;
+        }
         if own().iter().any(|own| own.code == code) {
-            return self.interface_apply(&code, None, cx);
+            return self.interface_take(Switch { code, pack: None }, asked, window, cx);
         }
         let pack = |mut words: lang::Strings| {
             words.insert("lng_language_name".into(), native);
@@ -282,22 +317,25 @@ impl Rustgram {
         let Some(client) = self.client() else {
             let words = made_up().into_iter().find(|(pack, _)| pack.code == code).map(|(_, words)| words);
             let words = words.unwrap_or_default().iter().map(|(key, value)| (key.to_string(), value.to_string()));
-            let pack = pack(lang_pack::taken(words));
-            return self.interface_apply(&code, Some(pack), cx);
+            let pack = Some(Rc::new(pack(lang_pack::taken(words))));
+            return self.interface_take(Switch { code, pack }, asked, window, cx);
         };
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             aim(client).await;
             let found = functions::get_language_pack_strings(code.clone(), vec![], client).await;
             let found = found.map(|enums::LanguagePackStrings::LanguagePackStrings(all)| {
                 lang_pack::taken(words(all.strings))
             });
-            let _ = this.update(cx, |this, cx| {
-                if TURN.load(Ordering::Relaxed) != turn {
+            let _ = this.update_in(cx, |this, window, cx| {
+                // Another one was chosen meanwhile, or another account is shown.
+                if TURN.load(Ordering::Relaxed) != turn || !this.shown {
                     return;
                 }
                 match found {
                     Ok(words) if words.is_empty() => this.notify_user(t("lng_language_not_found").into(), cx),
-                    Ok(words) => this.interface_apply(&code, Some(pack(words)), cx),
+                    Ok(words) => {
+                        this.interface_take(Switch { code, pack: Some(Rc::new(pack(words))) }, asked, window, cx)
+                    }
                     Err(error) => this.notify_user(explain(&error.message), cx),
                 }
             });
@@ -305,24 +343,94 @@ impl Rustgram {
         .detach();
     }
 
-    fn interface_apply(&mut self, code: &str, pack: Option<Pack>, cx: &mut Context<Self>) {
-        let kept = pack.as_ref().map_or(Ok(()), |pack| lang_pack::keep(&self.layout.folder(), pack));
-        if let Err(error) = kept {
-            return self.notify_user(tf("own_language_not_kept", &[("error", &error.to_string())]), cx);
+    /// Application::canApplyLangPackWithoutRestart: nobody has signed in yet.
+    /// The made-up chats never start anew, or the real ones would be there.
+    fn interface_at_once(&self, cx: &Context<Self>) -> bool {
+        let fresh = |this: &Self| !matches!(this.login, None | Some(Login::Connecting));
+        crate::app::outside::is_demo() || (fresh(self) && self.room_others(cx).iter().all(|view| fresh(view.read(cx))))
+    }
+
+    fn interface_take(&mut self, switch: Switch, asked: bool, window: &mut Window, cx: &mut Context<Self>) {
+        match () {
+            _ if self.interface_at_once(cx) => self.interface_apply(switch, cx),
+            _ if asked => self.interface_restart(switch, window, cx),
+            _ => self.ask(Dialog::Restart(switch), window, cx),
         }
-        lang::choose(code, pack);
-        self.change_layout(|layout| layout.language = code.into(), cx);
-        // Telegram writes its own messages in this language from now on.
-        if let Some(client) = self.client().filter(|_| code != OWN) {
-            let value = enums::OptionValue::String(types::OptionValueString { value: code.into() });
-            self.request(cx, functions::set_option("language_pack_id".into(), Some(value), client));
+    }
+
+    /// Writes the language down for the next start. Says whether it went well.
+    fn interface_keep(&mut self, switch: &Switch, cx: &mut Context<Self>) -> bool {
+        let kept = switch.pack.as_ref().map_or(Ok(()), |pack| lang_pack::keep(&self.layout.folder(), pack));
+        match kept {
+            Ok(()) => self.change_layout(|layout| layout.language = switch.code.clone(), cx),
+            Err(ref error) => self.notify_user(tf("own_language_not_kept", &[("error", &error.to_string())]), cx),
+        }
+        kept.is_ok()
+    }
+
+    /// CloudManager::performSwitchAndRestart. While something is recorded or
+    /// somebody is called nothing changes, and no other copy is started.
+    pub fn interface_restart(&mut self, switch: Switch, window: &mut Window, cx: &mut Context<Self>) {
+        let again = switch.clone();
+        if self.record_first(window, cx, move |this, window, cx| this.interface_restart(again.clone(), window, cx)) {
+            return;
+        }
+        match self.what_goes_on(cx) {
+            (true, _) => self.notify_user(t("own_finish_the_recording_first_2").into(), cx),
+            (_, true) => self.notify_user(t("own_finish_the_call_first").into(), cx),
+            _ if self.interface_keep(&switch, cx) => cx.emit(Ask::Restart),
+            _ => {}
+        }
+    }
+
+    fn interface_apply(&mut self, switch: Switch, cx: &mut Context<Self>) {
+        if !self.interface_keep(&switch, cx) {
+            return;
+        }
+        lang::choose(&switch.code, switch.pack.map(Rc::unwrap_or_clone));
+        self.interface_relabel(cx);
+        for view in self.room_others(cx) {
+            view.update(cx, |view, cx| view.interface_relabel(cx));
         }
         // The other windows are in the same language.
         cx.refresh_windows();
     }
 
+    /// What was made in the language before and is still there: Lang::Updated
+    fn interface_relabel(&mut self, cx: &mut Context<Self>) {
+        self.interface_fields(cx);
+        self.entry_relabel(cx);
+        if let Some(settings) = &self.settings {
+            for (field, words) in [(&settings.find, "lng_dlg_filter"), (&settings.narrow, "lng_participant_filter")] {
+                field.iter().for_each(|field| field.update(cx, |field, _| field.say(t(words))));
+            }
+        }
+        let client = self.client();
+        cx.spawn(async move |this, cx| {
+            if let Some(client) = client {
+                aim(client).await;
+            }
+            let _ = this.update(cx, |this, cx| this.phone_countries(cx));
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The words in the fields that are there as long as the window
+    pub fn interface_fields(&self, cx: &mut Context<Self>) {
+        for (field, words) in [
+            (&self.search, "lng_dlg_filter"),
+            (&self.panel.find, "lng_dlg_filter"),
+            (&self.find_input, "own_search_in_the_chat"),
+            (&self.story_reply, "own_reply"),
+            (&self.caption, "lng_story_caption_ph"),
+        ] {
+            field.update(cx, |field, _| field.say(t(words)));
+        }
+    }
+
     /// The window of Windows for choosing a file: CustomFileFallback
-    fn interface_file(&mut self, cx: &mut Context<Self>) {
+    fn interface_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -330,13 +438,15 @@ impl Rustgram {
             prompt: Some(t("own_language_file").into()),
         });
         let turn = TURN.fetch_add(1, Ordering::Relaxed) + 1;
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(files))) = picked.await else { return };
             let Some(file) = files.into_iter().next() else { return };
             let pack = cx.background_spawn(async move { lang_pack::open(&file) }).await;
-            let _ = this.update(cx, |this, cx| match pack {
-                _ if TURN.load(Ordering::Relaxed) != turn => {}
-                Some(pack) => this.interface_apply(OWN, Some(pack), cx),
+            let _ = this.update_in(cx, |this, window, cx| match pack {
+                _ if TURN.load(Ordering::Relaxed) != turn || !this.shown => {}
+                Some(pack) => {
+                    this.interface_take(Switch { code: OWN.into(), pack: Some(Rc::new(pack)) }, false, window, cx)
+                }
                 None => this.notify_user(t("own_language_file_bad").into(), cx),
             });
         })

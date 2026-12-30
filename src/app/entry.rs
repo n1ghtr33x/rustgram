@@ -10,7 +10,10 @@ use crate::{
     ui::Rustgram,
 };
 use gpui::{AppContext, Context, Entity, FocusHandle, Focusable, Window};
-use std::time::{Duration, Instant};
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 use tdlib_rs::{
     enums::{AuthenticationCodeType, AuthorizationState, EmailAddressAuthentication},
     functions, types,
@@ -32,7 +35,8 @@ pub struct Entry {
     /// The cells of a code whose length is known, in the place of the field,
     /// and their focus
     pub code: Option<(Code, FocusHandle)>,
-    pub words: String,
+    /// What the step says, in the language that is on when it is drawn
+    pub words: Rc<dyn Fn() -> String>,
     pub error: Option<String>,
     pub busy: bool,
     /// The country of a number
@@ -221,7 +225,7 @@ impl Want {
 impl Rustgram {
     /// A step that asks for something. With `digits` it is a code of that
     /// length, typed into cells.
-    fn show_entry(&mut self, want: Want, words: String, digits: usize, cx: &mut Context<Self>) {
+    fn show_entry(&mut self, want: Want, words: impl Fn() -> String + 'static, digits: usize, cx: &mut Context<Self>) {
         let code = (digits > 0).then(|| (Code::new(digits), cx.focus_handle().tab_stop(true)));
         let field = cx.new(|cx| TextInput::new(want.hint(), cx));
         cx.subscribe(&field, |this, _, event, cx| match event {
@@ -238,9 +242,19 @@ impl Rustgram {
         .detach();
         let phone = (want == Want::Phone).then(|| self.phone_fields(cx));
         let robot = Robot::Silent(true);
-        self.login = Some(Login::Entry(Entry { want, field, code, words, error: None, busy: false, phone, robot }));
+        self.login = Some(Login::Entry(Entry { want, field, code, words: Rc::new(words), error: None, busy: false, phone, robot }));
         self.phone_typed(cx);
         cx.notify();
+    }
+
+    /// The fields of the step speak another language from now on.
+    pub fn entry_relabel(&mut self, cx: &mut Context<Self>) {
+        let (field, words) = match &self.login {
+            Some(Login::Entry(entry)) => (&entry.field, entry.want.hint()),
+            Some(Login::Password { input, .. }) => (input, t("lng_connection_password_ph")),
+            _ => return,
+        };
+        field.update(cx, |field, _| field.say(words));
     }
 
     /// What the robot does, and its call when the time comes: sendCall.
@@ -318,8 +332,7 @@ impl Rustgram {
     }
 
     fn ask_number(&mut self, cx: &mut Context<Self>) {
-        // The page takes its words itself: the language can change under it.
-        self.show_entry(Want::Phone, String::new(), 0, cx);
+        self.show_entry(Want::Phone, || t("own_telegram_does_not_always").into(), 0, cx);
     }
 
     /// Telegram's steps on the way in. Returns whether it was one of them.
@@ -328,19 +341,20 @@ impl Rustgram {
             AuthorizationState::WaitPhoneNumber if self.by_phone => self.ask_number(cx),
             AuthorizationState::WaitCode(state) => {
                 let info = &state.code_info;
-                let words = format!("+{}. {}", info.phone_number, describe(&info.r#type));
+                let (number, kind) = (info.phone_number.clone(), info.r#type.clone());
+                let words = move || format!("+{number}. {}", describe(&kind));
                 self.show_entry(Want::Code, words, code_length(&info.r#type), cx);
                 self.entry_robot(Robot::of(info), cx);
             }
             AuthorizationState::WaitEmailAddress(_) => self.show_entry(
                 Want::Email,
-                t("own_telegram_asks_you_to").into(),
+                || t("own_telegram_asks_you_to").into(),
                 0,
                 cx,
             ),
             AuthorizationState::WaitEmailCode(state) => {
-                let (to, digits) = (&state.code_info.email_address_pattern, state.code_info.length.max(0) as usize);
-                self.show_entry(Want::EmailCode, say("own_we_have_sent_the", &[("to", &to)]), digits, cx);
+                let (to, digits) = (state.code_info.email_address_pattern.clone(), state.code_info.length.max(0) as usize);
+                self.show_entry(Want::EmailCode, move || say("own_we_have_sent_the", &[("to", &to)]), digits, cx);
             }
             AuthorizationState::WaitRegistration(_) => {
                 self.ask_number(cx);
@@ -403,7 +417,8 @@ impl Rustgram {
         let Some(client) = self.td.as_ref().map(|td| td.client) else {
             match want {
                 Want::Phone => {
-                    let words = say("own_in_the_example_the", &[("unwrap_or_default", &phone.unwrap_or_default())]);
+                    let phone = phone.unwrap_or_default();
+                    let words = move || say("own_in_the_example_the", &[("unwrap_or_default", &phone)]);
                     self.show_entry(Want::Code, words, 5, cx);
                     self.entry_robot(Robot::Waits(Instant::now() + Duration::from_secs(65)), cx);
                 }

@@ -19,7 +19,7 @@ mod ui;
 
 use crate::kit::lang::t;
 use crate::{
-    app::{accounts, hidden, layout, login, outside, tray},
+    app::{accounts, hidden, layout, login, outside, restart, tray},
     calls::call_helper,
     kit::{emoji, input},
     media::attach,
@@ -58,6 +58,7 @@ fn main() {
     if said(tray::QUIT) {
         std::process::exit(if tray::finish_other() { 0 } else { 1 });
     }
+    restart::wait();
     if log::set_logger(&Warnings).is_ok() {
         log::set_max_level(log::LevelFilter::Warn);
     }

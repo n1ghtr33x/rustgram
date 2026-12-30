@@ -535,11 +535,7 @@ impl Rustgram {
                         way("by-qr", t("lng_phone_to_qr")).on_click(cx.listener(|this, _, _, cx| this.enter_by_qr(cx))),
                     )
                 });
-                let words = match entry.want {
-                    Want::Phone => t("own_telegram_does_not_always").into(),
-                    _ => entry.words.clone(),
-                };
-                step.children(heading(entry.want.title(), words))
+                step.children(heading(entry.want.title(), (entry.words)()))
                     .child(input)
                     .children(again)
                     .children(problem)
