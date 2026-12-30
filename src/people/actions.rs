@@ -270,7 +270,11 @@ impl Rustgram {
                 if let Some(chat) = spam {
                     // Before the rest: the chat can be reported this way while
                     // the bar above it offers that.
-                    functions::report_chat(chat, String::new(), Vec::new(), String::new(), client).await?;
+                    let report = functions::report_chat(chat, String::new(), Vec::new(), String::new(), client);
+                    // Whoever is not reported is blocked all the same.
+                    if let Err(error) = report.await {
+                        eprintln!("TDLib: {} {}", error.code, error.message);
+                    }
                 }
                 functions::set_message_sender_block_list(sender, Some(enums::BlockList::Main), client).await
             });
