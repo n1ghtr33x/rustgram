@@ -143,6 +143,14 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) {
         let Some(client) = self.td.as_ref().map(|td| td.client) else { return };
+        if requests::thread_of(&topic) == crate::chats::forum::DRAFT as i64 {
+            // The topic is made with what is sent first.
+            self.topic_first(cx, move |this, cx| {
+                let topic = this.topic(chat);
+                this.post_to(chat, topic, contents, reply_to, marks, cx)
+            });
+            return;
+        }
         let mut options = self.how_for(chat).options();
         if crate::stickers::options::options().dynamic
             && matches!(contents[..], [InputMessageContent::InputMessageSticker(_)])
@@ -196,8 +204,8 @@ impl Rustgram {
                     if let Some(text) = written {
                         this.give_back(chat, root, &text, answered.unwrap_or(0), cx);
                     }
-                    this.answer_again(chat, root, answered, quoted);
-                    this.not_sent(&error, cx)
+                    this.answer_back(chat, root, answered, quoted);
+                    this.tell_not_sent(chat, &error, cx)
                 });
             }
         })
@@ -216,28 +224,10 @@ impl Rustgram {
         cx.spawn(async move |this, cx| {
             let done = functions::resend_messages(chat, vec![message], None, 0, client).await;
             if let Err(error) = done {
-                let _ = this.update(cx, |this, cx| this.not_sent(&error, cx));
+                let _ = this.update(cx, |this, cx| this.tell_not_sent(chat, &error, cx));
             }
         })
         .detach();
-    }
-
-    /// An answer that was refused is still an answer to that message, unless
-    /// the user has begun something else.
-    fn answer_again(&mut self, chat: i64, root: i64, answered: Option<i64>, quoted: Option<crate::messages::quotes::Quoted>) {
-        let place = self.thread.as_ref().map_or(0, |thread| thread.root);
-        let open = self.selected == Some(chat) && place == root;
-        let other = self.reply_to.as_ref().is_some_and(|message| Some(message.id) != answered);
-        if !open || other || self.editing.is_some() {
-            return;
-        }
-        self.reply_to = answered.and_then(|id| self.message_mut(chat, id).cloned());
-        self.quoted = quoted;
-    }
-
-    pub fn not_sent(&mut self, error: &types::Error, cx: &mut Context<Self>) {
-        eprintln!("TDLib: {} {}", error.code, error.message);
-        self.notify_user(say("own_could_not_send", &[("message", &error.message)]), cx);
     }
 
     pub fn save_edit(&mut self, chat: i64, message: Message, text: Written, cx: &mut Context<Self>) {

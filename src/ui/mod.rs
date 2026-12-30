@@ -800,6 +800,9 @@ impl Rustgram {
             let read = self.open_topic_info().map_or(chat.read_outbox, |topic| topic.read_outbox);
             let after = if self.thread.is_none() { self.bar.after } else { 0 };
             let unread = crate::messages::unread::first_unread(&messages, after);
+            // computeIsAttachToPrevious: messages of two topics stand apart.
+            let whole = chat.forum && self.thread.is_none();
+            let attached = |a: &Message, b: &Message| attached(a, b) && (!whole || a.thread == b.thread);
             let mut next = 0;
             while let Some(&message) = messages.get(next) {
                 let i = next;

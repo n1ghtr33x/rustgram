@@ -1,16 +1,19 @@
 //! Links that share a folder of chats: making them and following them.
 
-use crate::kit::lang::{say, word};
+use crate::kit::lang::{say, tn, word};
 use crate::{
+    chats::secret::Ask,
     kit::boxes::Dialog,
     kit::emoji,
     kit::icons::icon,
+    kit::input::TextInput,
     kit::lang::t,
-    settings::window::toggle_named,
+    settings::window::{Glyph, toggle_named},
+    telegram::written::Written,
     kit::theme::c,
-    ui::Rustgram,
+    ui::{Rustgram, menu_item, popup},
 };
-use gpui::{Context, Div, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, Div, Entity, Focusable, MouseButton, Pixels, Point, Window, div, prelude::*, px};
 use tdlib_rs::{
     enums::{ChatFolderInviteLinkInfo, ChatFolderInviteLinks},
     functions, types,
@@ -20,10 +23,22 @@ use tdlib_rs::{
 #[derive(Clone)]
 pub struct Links {
     folder: i32,
-    /// With how many chats each has. Nothing until Telegram has answered
-    links: Option<Vec<(String, usize)>>,
+    /// Nothing until Telegram has answered
+    links: Option<Vec<types::ChatFolderInviteLink>>,
     busy: bool,
+    /// The link whose menu is open, and where
+    menu: Option<(String, Point<Pixels>)>,
 }
+
+/// A link that is asked about: its new name, or whether it goes away
+pub struct Change {
+    links: Links,
+    link: String,
+    name: Option<Entity<TextInput>>,
+}
+
+/// kMaxLinkTitleLength
+const LONGEST: usize = 32;
 
 /// Somebody else's folder
 #[derive(Clone)]
@@ -42,12 +57,18 @@ fn chats(count: usize) -> String {
     format!("{count} {}", word(count as i32, "own_word_chats"))
 }
 
+/// A link of the example
+fn made_up(number: usize, chat_ids: Vec<i64>) -> types::ChatFolderInviteLink {
+    let invite_link = format!("https://t.me/addlist/primer{number}");
+    types::ChatFolderInviteLink { invite_link, name: String::new(), chat_ids }
+}
+
 impl Rustgram {
     fn folder_links(&mut self, folder: i32) -> Option<&mut Links> {
-        match &mut self.dialog {
-            Some(Dialog::FolderLinks(links)) if links.folder == folder => Some(links),
+        self.open_box(|dialog| match dialog {
+            Dialog::FolderLinks(links) if links.folder == folder => Some(links),
             _ => None,
-        }
+        })
     }
 
     fn link_failed(&mut self, error: types::Error, cx: &mut Context<Self>) {
@@ -63,9 +84,9 @@ impl Rustgram {
     }
 
     pub fn ask_folder_links(&mut self, folder: i32, window: &mut Window, cx: &mut Context<Self>) {
-        let mut links = Links { folder, links: None, busy: false };
+        let mut links = Links { folder, links: None, busy: false, menu: None };
         if self.td.is_none() {
-            links.links = Some(vec![("https://t.me/addlist/primer".into(), 2)]);
+            links.links = Some(vec![made_up(1, vec![1, 2])]);
         }
         self.ask(Dialog::FolderLinks(links), window, cx);
         self.load_folder_links(folder, cx);
@@ -85,9 +106,7 @@ impl Rustgram {
                 };
                 if let Some(links) = this.folder_links(folder) {
                     links.busy = false;
-                    links.links = Some(
-                        found.into_iter().map(|one| (one.invite_link, one.chat_ids.len())).collect(),
-                    );
+                    links.links = Some(found);
                 }
                 cx.notify();
             });
@@ -101,7 +120,7 @@ impl Rustgram {
         let Some(links) = self.folder_links(folder) else { return };
         let Some(client) = client else {
             if let Some(all) = &mut links.links {
-                all.push((format!("https://t.me/addlist/primer{}", all.len() + 1), chosen.len()));
+                all.push(made_up(all.len() + 1, chosen));
             }
             cx.notify();
             return;
@@ -120,15 +139,60 @@ impl Rustgram {
         .detach();
     }
 
-    fn drop_folder_link(&mut self, folder: i32, link: String, cx: &mut Context<Self>) {
-        let client = self.td.as_ref().map(|td| td.client);
-        if let Some(all) = self.folder_links(folder).and_then(|links| links.links.as_mut()) {
-            all.retain(|(other, _)| *other != link);
+    /// ChatFilterLinkBox, or DeleteLinkBox without a name
+    fn folder_link_change(&mut self, folder: i32, link: String, named: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(links) = self.folder_links(folder).cloned() else { return };
+        let old = links.links.iter().flatten().find(|one| one.invite_link == link).map(|one| one.name.clone());
+        let old = old.unwrap_or_default();
+        let name = named.then(|| self.box_field(t("lng_group_invite_label_header"), &old, window, cx));
+        let field = name.as_ref().map(|name| name.focus_handle(cx));
+        self.chat_list.shared.change = Some(Change { links, link, name });
+        self.ask(Dialog::Secret(Ask::FolderLink { named }), window, cx);
+        if let Some(field) = field {
+            window.focus(&field, cx);
         }
-        cx.notify();
-        let Some(client) = client else { return };
+    }
+
+    /// The title of the box, what is in it, its button and the colour of that
+    pub fn folder_link_box(&self) -> (&'static str, Div, &'static str, &'static str) {
+        match self.chat_list.shared.change.as_ref().and_then(|change| change.name.clone()) {
+            Some(name) => {
+                let line = div().pb(px(6.)).border_b_2().border_color(c("activeLineFg")).child(name);
+                (t("lng_group_invite_edit_title"), div().child(line), t("lng_settings_save"), "lightButtonFg")
+            }
+            None => {
+                let words = crate::kit::boxes::label(t("lng_filters_link_delete_sure"));
+                ("", words, t("lng_box_delete"), "attentionButtonFg")
+            }
+        }
+    }
+
+    pub fn folder_link_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Change { mut links, link, name }) = self.chat_list.shared.change.take() else { return };
+        let name = name.map(|name| name.read(cx).text().trim().chars().take(LONGEST).collect::<String>());
+        let folder = links.folder;
+        let mut chats = Vec::new();
+        if let Some(all) = &mut links.links {
+            match &name {
+                Some(name) => {
+                    for one in all.iter_mut().filter(|one| one.invite_link == link) {
+                        one.name = name.clone();
+                        chats = one.chat_ids.clone();
+                    }
+                }
+                None => all.retain(|one| one.invite_link != link),
+            }
+        }
+        // The answer has closed the list too.
+        self.ask(Dialog::FolderLinks(links), window, cx);
+        let Some(client) = self.client() else { return };
         cx.spawn(async move |this, cx| {
-            let done = functions::delete_chat_folder_invite_link(folder, link, client).await;
+            let done = match name {
+                Some(name) => {
+                    functions::edit_chat_folder_invite_link(folder, link, name, chats, client).await.map(drop)
+                }
+                None => functions::delete_chat_folder_invite_link(folder, link, client).await,
+            };
             let _ = this.update(cx, |this, cx| {
                 if let Err(error) = done {
                     this.link_failed(error, cx);
@@ -150,8 +214,11 @@ impl Rustgram {
         let rows: Vec<_> = all
             .iter()
             .enumerate()
-            .map(|(at, (link, count))| {
-                let (copied, shown, dropped) = (link.clone(), link.clone(), link.clone());
+            .map(|(at, one)| {
+                let link = &one.invite_link;
+                let (copied, dots, pressed) = (link.clone(), link.clone(), link.clone());
+                // LinkRow::generateName
+                let name = if one.name.is_empty() { link.replace("https://", "") } else { one.name.clone() };
                 div()
                     .id(("folder-link", at))
                     .flex()
@@ -165,32 +232,33 @@ impl Rustgram {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(div().truncate().child(link.replace("https://", "")))
-                            .child(div().text_color(dim).child(chats(*count))),
+                            .child(div().truncate().child(emoji::text(&name)))
+                            .child(
+                                div()
+                                    .text_color(dim)
+                                    .child(tn("lng_filters_chats_count", one.chat_ids.len() as i64, &[])),
+                            ),
                     )
                     .child(
                         div()
-                            .id(("folder-link-qr", at))
+                            .id(("folder-link-dots", at))
                             .flex_none()
-                            .p(px(4.))
-                            .rounded(px(4.))
-                            .hover(|s| s.bg(c("windowBgRipple")))
-                            .child(icon("menu_qr_code", c("menuIconFg"), self.chat_list.scale))
-                            .on_click(cx.listener(move |this, _, window, cx| {
+                            .w(px(36.))
+                            .h(px(40.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(Glyph("info_edit_dotsmini", "dialogsMenuIconFg", 1.))
+                            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                                 cx.stop_propagation();
-                                this.ask(Dialog::Qr(shown.clone()), window, cx);
+                                this.folder_link_menu(folder, dots.clone(), event.position(), cx);
                             })),
                     )
-                    .child(
-                        div()
-                            .id(("folder-link-drop", at))
-                            .flex_none()
-                            .text_color(c("attentionButtonFg"))
-                            .child(t("lng_box_delete"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.drop_folder_link(folder, dropped.clone(), cx);
-                            })),
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                            this.folder_link_menu(folder, pressed.clone(), event.position, cx)
+                        }),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| this.copy_text(copied.clone(), cx)))
             })
@@ -220,7 +288,53 @@ impl Rustgram {
             .child(icon("menu_add", c("lightButtonFg"), self.chat_list.scale))
             .child(t("lng_filters_link_create"))
             .on_click(cx.listener(move |this, _, window, cx| this.folder_link_ask(folder, window, cx)));
-        (body.when(!links.busy, |el| el.child(new)).child(list), "")
+        let menu = self.folder_link_acts(links, cx);
+        (body.when(!links.busy, |el| el.child(new)).child(list).children(menu), "")
+    }
+
+    fn folder_link_menu(&mut self, folder: i32, link: String, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if let Some(links) = self.folder_links(folder) {
+            links.menu = Some((link, at));
+        }
+        cx.notify();
+    }
+
+    /// LinksController::createRowContextMenu
+    fn folder_link_acts(&self, links: &Links, cx: &mut Context<Self>) -> Option<AnyElement> {
+        type Press = fn(&mut Rustgram, i32, String, &mut Window, &mut Context<Rustgram>);
+        let acts: [(_, _, _, Press); 5] = [
+            ("copy", "menu_copy", "lng_group_invite_context_copy", |this, _, link, _, cx| this.copy_text(link, cx)),
+            ("share", "menu_share", "lng_group_invite_context_share", |this, _, link, window, cx| {
+                this.ask(Dialog::SendText(Written::new(link, &[])), window, cx)
+            }),
+            ("qr", "menu_qr_code", "lng_group_invite_context_qr", |this, _, link, window, cx| {
+                this.ask(Dialog::Qr(link), window, cx)
+            }),
+            ("name", "menu_edit", "lng_filters_link_name_it", |this, folder, link, window, cx| {
+                this.folder_link_change(folder, link, true, window, cx)
+            }),
+            ("drop", "menu_delete", "lng_group_invite_context_delete", |this, folder, link, window, cx| {
+                this.folder_link_change(folder, link, false, window, cx)
+            }),
+        ];
+        let (folder, (link, at)) = (links.folder, links.menu.clone()?);
+        let items = acts.map(|(id, icon, label, press)| {
+            let link = link.clone();
+            menu_item(id, icon, t(label), self.chat_list.scale).on_click(cx.listener(move |this, _, window, cx| {
+                if let Some(links) = this.folder_links(folder) {
+                    links.menu = None;
+                }
+                press(this, folder, link.clone(), window, cx);
+                cx.notify();
+            }))
+        });
+        let close = cx.listener(move |this, _, _, cx| {
+            if let Some(links) = this.folder_links(folder) {
+                links.menu = None;
+            }
+            cx.notify();
+        });
+        Some(popup(at, items.into(), close))
     }
 
     /// Shows what is behind a link before anything is joined.

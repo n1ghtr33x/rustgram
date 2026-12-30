@@ -237,7 +237,9 @@ pub fn cell(
                                 .child(t("own_press_to_view")),
                         )
                     })
-                    .on_click(playback::viewing(context, message)),
+                    .on_click(playback::viewing(context, message))
+                    // HistoryInner::prepareDrag: a photo is pulled to another chat.
+                    .map(|el| crate::chats::carry::pulls(el, std::rc::Rc::new([message].into()), context)),
             )
         })
         .children(media.clip.filter(|_| !veiled).map(|clip| playback::overlay(message, media.kind, clip, context, (w, h))))

@@ -412,6 +412,7 @@ impl Rustgram {
         let topic = self.topic(chat);
         let options = self.how_for(chat).options();
         let reply = self.reply_to.take();
+        let (answered, quoted) = (reply.as_ref().map(|message| message.id), self.quoted.clone());
         self.close_inline();
         self.composer.update(cx, |field, cx| field.take(cx));
         window.focus(&self.composer.focus_handle(cx), cx);
@@ -436,13 +437,19 @@ impl Rustgram {
                 checklist_task_id: 0,
             })
         });
-        self.attempt(t("own_the_message_was_not"), cx, async move {
-            functions::send_inline_query_result_message(
+        let root = crate::telegram::requests::thread_of(&topic);
+        cx.spawn(async move |this, cx| {
+            let sent = functions::send_inline_query_result_message(
                 chat, topic, reply, options, id, result, false, client,
-            )
-            .await
-            .map(|_| ())
-        });
+            );
+            if let Err(error) = sent.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.answer_back(chat, root, answered, quoted);
+                    this.tell_not_sent(chat, &error, cx)
+                });
+            }
+        })
+        .detach();
     }
 
     /// A button of a bot that begins a question, here or in another chat

@@ -288,7 +288,7 @@ impl Rustgram {
                             false => this.open_saved(id, window, cx),
                         }
                     }));
-            rows.push(if part.pinned { self.movable_topic(row, (self.me, id), name, 320., cx) } else { row });
+            rows.push(if part.pinned { self.movable_topic(row, (self.me, id), name, 320., false, cx) } else { row });
         }
         div().child(
             crate::kit::scroll::scrolled(

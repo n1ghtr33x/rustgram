@@ -17,11 +17,12 @@ use crate::{
 use gpui::{Context, Div, FontWeight, MouseButton, Stateful, Window, div, prelude::*, px};
 use tdlib_rs::{enums, functions};
 
-/// Suggestions::Tab. The mini apps have none yet.
+/// Suggestions::Tab
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Tab {
     Chats,
     Channels,
+    Apps,
     Posts,
     Media(Kind),
     /// Not a tab but the way to the list of them, which has a page of its own
@@ -29,9 +30,10 @@ pub enum Tab {
 }
 
 impl Tab {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::Chats,
         Self::Channels,
+        Self::Apps,
         Self::Posts,
         Self::Media(Kind::Photo),
         Self::Media(Kind::Video),
@@ -46,6 +48,7 @@ impl Tab {
         t(match self {
             Self::Chats | Self::Media(Kind::Any) => "lng_recent_chats",
             Self::Channels => "lng_recent_channels",
+            Self::Apps => "lng_recent_apps",
             Self::Posts => "lng_recent_posts",
             Self::Downloads => "lng_all_downloads",
             Self::Media(Kind::Photo) => "lng_all_photos",
@@ -64,6 +67,7 @@ impl Rustgram {
         let global = &self.global;
         match global.filters.kind {
             _ if global.channels => Tab::Channels,
+            _ if global.apps => Tab::Apps,
             _ if global.posts => Tab::Posts,
             Kind::Any => Tab::Chats,
             kind => Tab::Media(kind),
@@ -84,7 +88,7 @@ impl Rustgram {
     pub fn found_chats(&self, cx: &Context<Self>) -> Vec<&Chat> {
         let global = &self.global;
         // Only messages have a kind and a time, and are inside of a chat.
-        if global.posts || global.inside.is_some() || global.filters.active() {
+        if global.posts || global.apps || global.inside.is_some() || global.filters.active() {
             return Vec::new();
         }
         let query = self.search.read(cx).text().trim();
@@ -108,10 +112,12 @@ impl Rustgram {
             return self.open_downloads(window, cx);
         }
         let global = &mut self.global;
-        (global.channels, global.posts) = (tab == Tab::Channels, tab == Tab::Posts);
+        (global.channels, global.posts, global.apps) = (tab == Tab::Channels, tab == Tab::Posts, tab == Tab::Apps);
         global.filters.kind = if let Tab::Media(kind) = tab { kind } else { Kind::Any };
-        if tab == Tab::Channels {
-            self.load_advised(cx);
+        match tab {
+            Tab::Channels => self.load_advised(cx),
+            Tab::Apps => self.load_apps(cx),
+            _ => {}
         }
         self.chat_list.scroll.set_offset(Default::default());
         self.search_everywhere(cx);
@@ -124,7 +130,7 @@ impl Rustgram {
         let elsewhere = self.search_elsewhere();
         if elsewhere {
             let global = &mut self.global;
-            (global.channels, global.posts, global.inside) = (false, false, None);
+            (global.channels, global.posts, global.apps, global.inside) = (false, false, false, None);
             global.filters.kind = Kind::Any;
             self.search_everywhere(cx);
             cx.notify();
@@ -160,7 +166,8 @@ impl Rustgram {
     /// The search goes on in one chat only: searchInChat.
     pub fn search_in_chat(&mut self, chat: i64, window: &mut Window, cx: &mut Context<Self>) {
         self.recent = self.recent.closed();
-        (self.global.channels, self.global.posts, self.global.inside) = (false, false, Some(chat));
+        let global = &mut self.global;
+        (global.channels, global.posts, global.apps, global.inside) = (false, false, false, Some(chat));
         self.global.filters = Default::default();
         self.chat_list.scroll.set_offset(Default::default());
         self.search_everywhere(cx);

@@ -117,13 +117,28 @@ fn told(text: &str) -> Option<String> {
     }
 }
 
+/// Whether what is looked for begins the own name of a language, or the one
+/// that it has in the language of the interface: Row::filtered.
+pub fn found(query: &str, code: &str) -> bool {
+    const ENGLISH: u32 = 0x1001; // LOCALE_SENGLISHLANGUAGENAME
+    let known = crate::kit::lang::maybe(&format!("cloud_lng_language_{code}"));
+    let known = known.map_or_else(|| called(code, ENGLISH), String::from);
+    let query = query.trim().to_lowercase();
+    [name(code), known].iter().any(|name| name.to_lowercase().starts_with(&query))
+}
+
 /// What the people who speak it call a language
 pub fn name(code: &str) -> String {
     const NATIVE: u32 = 4; // LOCALE_SNATIVELANGUAGENAME
+    called(code, NATIVE)
+}
+
+/// What Windows calls a language
+fn called(code: &str, kind: u32) -> String {
     let locale: Vec<u16> = code.encode_utf16().chain([0]).collect();
     let mut data = [0u16; 86];
     // SAFETY: the name ends with a zero, and the length is that of the array.
-    let length = unsafe { GetLocaleInfoEx(locale.as_ptr(), NATIVE, data.as_mut_ptr(), data.len() as i32) };
+    let length = unsafe { GetLocaleInfoEx(locale.as_ptr(), kind, data.as_mut_ptr(), data.len() as i32) };
     let name = String::from_utf16_lossy(&data[..(length.max(1) - 1) as usize]);
     let mut letters = name.chars();
     match letters.next() {
@@ -158,6 +173,8 @@ mod tests {
     fn every_language_has_a_name() {
         assert_eq!(name("ru"), "Русский");
         assert_eq!(name("en"), "English");
+        // It is found by the beginning of its own name or of the other one.
+        assert!(found(" НЕМ", "de") && found("deu", "de") && found("", "de") && !found("мец", "de"));
         for code in ALL {
             assert!(!name(code).is_empty() && name(code) != code, "{code}");
         }

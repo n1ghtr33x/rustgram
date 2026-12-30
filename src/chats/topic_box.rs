@@ -2,7 +2,7 @@
 
 use crate::{
     chats::{
-        forum::{Topic, topic_icon},
+        forum::{DRAFT, Topic, topic_icon},
         secret::Ask,
     },
     kit::{anim, boxes::Dialog, input::TextInput, lang::t, theme::c},
@@ -10,7 +10,7 @@ use crate::{
     ui::Rustgram,
 };
 use gpui::{Context, Div, Entity, Focusable, Window, div, prelude::*, px};
-use tdlib_rs::{enums, functions, types};
+use tdlib_rs::{enums, functions};
 
 /// ForumTopicColorIds
 const COLORS: [i32; 6] = [0x6FB9F0, 0xFFD67E, 0xCB86DB, 0x8EEE98, 0xFF93B2, 0xFB6F5F];
@@ -28,7 +28,7 @@ pub struct Edit {
 
 /// ChooseNextColorId
 // ponytail: they go in turn, where Telegram takes them at random.
-fn next_color(now: i32) -> i32 {
+pub(super) fn next_color(now: i32) -> i32 {
     let at = COLORS.iter().position(|color| *color == now).map_or(0, |at| at + 1);
     COLORS[at % COLORS.len()]
 }
@@ -83,7 +83,7 @@ impl Rustgram {
             topic_icon(&Topic::looks(&name, edit.color, emoji), own, &self.custom, false, 26.)
         };
         // Only the bubble of a new topic takes another colour.
-        let colors = edit.id.is_none() && edit.emoji == 0;
+        let colors = edit.id.is_none_or(|id| id == DRAFT) && edit.emoji == 0;
         let icon = div()
             .id("topic-color")
             .flex_none()
@@ -157,8 +157,7 @@ impl Rustgram {
         }
     }
 
-    // ponytail: the topic is made at once and is opened empty. Telegram makes
-    // it with the first message, which the composer would have to know of.
+    /// A new topic is a draft until its first message: `topic_first`.
     pub fn topic_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(edit) = self.forums.edit.take() else { return };
         let name = edit.name.read(cx).text().trim().to_string();
@@ -166,29 +165,23 @@ impl Rustgram {
             return self.topic_box_open(edit, window, cx);
         }
         let Edit { chat, id, color, emoji, .. } = edit;
+        let Some(id) = id.filter(|id| *id != DRAFT) else {
+            self.put_draft(chat, DRAFT as i64, None);
+            self.forums.draft = Some((chat, Topic::draft(&name, color, emoji)));
+            cx.notify();
+            return self.open_topic(chat, DRAFT, 0, window, cx);
+        };
         let Some(client) = self.client() else {
-            let id = self.forums.make_up(chat, id, name, color);
+            self.forums.make_up(chat, Some(id), name, color);
             if let Some(topic) = self.forums.topic_mut(chat, id) {
                 topic.emoji = emoji;
             }
             return self.open_topic(chat, id, 0, window, cx);
         };
-        cx.spawn_in(window, async move |this, cx| {
-            let done = match id {
-                Some(id) => functions::edit_forum_topic(chat, id, name, true, emoji, client).await.map(|_| id),
-                None => {
-                    let icon = types::ForumTopicIcon { color, custom_emoji_id: emoji };
-                    let made = functions::create_forum_topic(chat, name, false, icon, client).await;
-                    made.map(|enums::ForumTopicInfo::ForumTopicInfo(made)| made.forum_topic_id)
-                }
-            };
-            let _ = this.update_in(cx, |this, window, cx| match done {
-                Ok(topic) => {
-                    this.refresh_topic(chat, topic, cx);
-                    if id.is_none() {
-                        this.open_topic(chat, topic, 0, window, cx);
-                    }
-                }
+        cx.spawn(async move |this, cx| {
+            let done = functions::edit_forum_topic(chat, id, name, true, emoji, client).await;
+            let _ = this.update(cx, |this, cx| match done {
+                Ok(_) => this.refresh_topic(chat, id, cx),
                 Err(error) if error.message == "TOPIC_NOT_MODIFIED" => {}
                 Err(error) => this.notify_user(format!("{}: {}", t("own_topic_failed"), error.message), cx),
             });

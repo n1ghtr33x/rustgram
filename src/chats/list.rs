@@ -99,6 +99,8 @@ pub struct ListState {
     pub preview: Option<Preview>,
     pub hold: Option<Hold>,
     pub carry: Carry,
+    /// The moving picture where there are no chats
+    pub picture: crate::search::picture::Once,
     /// The press that is being let go has done something already and is no
     /// click any more.
     pub spent: bool,
@@ -219,9 +221,11 @@ impl Rustgram {
     pub fn chats_follow_list(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.chat_list.scale = window.scale_factor();
         self.chat_list.focused = self.search.focus_handle(cx).is_focused(window);
-        self.chat_list.narrow = !crate::app::layout::is_single(window) && self.layout.collapsed;
+        let narrow = !crate::app::layout::is_single(window) && self.layout.collapsed;
+        self.chat_list.narrow = narrow || self.topics_beside(narrow, cx).is_some();
         self.forum_rows_preload(cx);
         self.shared_follow(cx);
+        self.folders_let_go(cx);
         let folder = self.folder;
         let account = self.client();
         if std::mem::replace(&mut self.chat_list.account, account) != account {
@@ -362,16 +366,17 @@ impl Rustgram {
     }
 
     /// What an empty list says, in a block of dialogsEmptyHeight.
-    pub fn chats_empty(&self, cx: &mut Context<Self>) -> Div {
+    pub fn chats_empty(&self, scale: f32, cx: &mut Context<Self>) -> Div {
         let folder = self.folder;
         let block = div().px(px(10.)).flex().flex_col().items_center().justify_center().text_center();
         if folder == ALL {
-            // dialogEmptyButtonLabel and dialogEmptyButton, without the moving picture
+            // normalBoxLottieSize, dialogEmptyButtonLabel and dialogEmptyButton
+            let picture = self.own_picture(&self.chat_list.picture, "no_chats", 120., scale);
             let new = active_button("empty-new", t("lng_no_conversations_button"))
                 .mt(px(12.)) // dialogEmptyButtonSkip
                 .on_click(cx.listener(|this, _, window, cx| this.ask_contacts(window, cx)));
             let words = div().font_weight(FontWeight::SEMIBOLD).text_color(c("windowFg"));
-            return block.pt(px(40.)).child(words.child(t("lng_no_conversations"))).child(new);
+            return block.pt(px(40.)).children(picture.map(|el| el.mb(px(8.)))).child(words.child(t("lng_no_conversations"))).child(new);
         }
         let (words, link) = match folder {
             ARCHIVE => (t("lng_no_chats"), None),

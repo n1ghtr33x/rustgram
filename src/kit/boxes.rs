@@ -875,7 +875,19 @@ impl Rustgram {
         if seen.is_some() {
             self.dialog = None;
         }
-        drawn
+        // The boxes under it are laid out too, though nobody sees them, so
+        // that their lists stay where they were scrolled to.
+        let mut covered = Vec::new();
+        for at in 0..self.boxes.under.len() {
+            let under = self.boxes.under[at].0.clone();
+            let top = self.dialog.replace(under);
+            covered.extend(self.render_dialog(scale, cx));
+            self.dialog = top;
+        }
+        match covered.is_empty() {
+            true => drawn,
+            false => Some(div().absolute().inset_0().children(drawn).child(div().hidden().children(covered)).into_any_element()),
+        }
     }
 
     fn render_dialog(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1115,6 +1127,7 @@ impl Rustgram {
             Dialog::Poll(making) => {
                 use crate::kit::lang::t;
                 let (head, action) = match making.list {
+                    Some(_) if making.edits.is_some() => (t("lng_todo_create_title"), t("lng_settings_save")),
                     Some(_) => (t("lng_todo_create_title"), t("lng_todo_create_button")),
                     None => (t("lng_polls_create_title"), t("lng_ai_compose_tone_create")),
                 };

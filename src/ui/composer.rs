@@ -5,7 +5,8 @@ use crate::{
     chats::rows::veiled_text,
     kit::emoji,
     kit::icons::icon,
-    kit::lang::t,
+    kit::lang::{t, tn},
+    messages::long::units,
     telegram::model::{
         self, ChatKind, Message, StickerItem,
     },
@@ -36,6 +37,10 @@ impl Rustgram {
         if sticker.effect != 0 && !self.may_have_status() {
             return self.notify_user(t("lng_premium_summary_about_premium_stickers").into(), cx);
         }
+        let again = sticker.clone();
+        if self.topic_first(cx, move |this, cx| this.send_sticker(&again, cx)) {
+            return;
+        }
         let reply_to = self.reply_to.take();
         if self.td.is_some() {
             self.post_sticker(id, sticker, reply_to.map(|m| m.id), cx);
@@ -55,6 +60,15 @@ impl Rustgram {
     pub fn send_photos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // What is being edited would go as it was before.
         if self.editor_focus(cx).is_some() {
+            return;
+        }
+        let (view, place) = (cx.entity(), window.window_handle());
+        let again = move |_: &mut Self, cx: &mut Context<Self>| {
+            cx.defer(move |cx| {
+                let _ = place.update(cx, |_, window, cx| view.update(cx, |this, cx| this.send_photos(window, cx)));
+            })
+        };
+        if !self.photos.is_empty() && self.topic_first(cx, again) {
             return;
         }
         let photos = std::mem::take(&mut self.photos);
@@ -155,6 +169,11 @@ impl Rustgram {
                 self.notify_user(t("own_a_message_cant_be").into(), cx);
                 return;
             }
+            let limit = self.text_limit(message.media.is_some() || message.card.is_some());
+            let over = units(&text.text).saturating_sub(limit);
+            if over > 0 {
+                return self.notify_user(tn("lng_edit_limit_reached", over as i64, &[]), cx);
+            }
             self.cancel_edit(cx);
             self.save_edit(id, message, text, cx);
             return;
@@ -166,6 +185,13 @@ impl Rustgram {
         if let Some(text) = self.slow_refusal(id, !silent, &self.passing_shown()) {
             return self.notify_user(text, cx);
         }
+        let long = units(self.composer.read(cx).text().trim()) > self.text_limit(false);
+        if long && self.slow_mode(id) {
+            return self.notify_user(t("lng_slowmode_too_long").into(), cx);
+        }
+        if self.topic_first(cx, |this, cx| this.send(cx)) {
+            return;
+        }
         let text = self.composer.read(cx).written().trim();
         self.composer.update(cx, |input, cx| input.take(cx));
         let reply_to = self.reply_to.take();
@@ -173,14 +199,19 @@ impl Rustgram {
         self.drafts.reply = 0;
         let passed = self.passing_take();
         if let Some(waiting) = passed {
-            if self.td.is_none() && !silent {
-                self.add_demo_message(id, text.clone(), None, None, reply_to.clone());
+            if self.td.is_none() {
+                for part in self.letter(text.clone()).words() {
+                    self.add_demo_message(id, part, None, None, reply_to.clone());
+                }
             }
             self.passing_send(id, waiting, text, reply_to, cx);
         } else if self.td.is_some() {
-            self.send_text(id, text, reply_to.map(|m| m.id), true, cx);
+            let letter = self.composed(text, reply_to.map(|message| message.id));
+            self.send_letter(id, letter, cx);
         } else {
-            self.add_demo_message(id, text, None, None, reply_to);
+            for part in self.letter(text).words() {
+                self.add_demo_message(id, part, None, None, reply_to.clone());
+            }
             let last = self.chat(id).and_then(|chat| chat.messages.last());
             if let Some((message, effect)) = last.map(|m| (m.id, m.effect)).filter(|_| self.how.at.is_none()) {
                 self.play_effect(id, message, effect, cx);

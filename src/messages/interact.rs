@@ -430,10 +430,11 @@ impl Rustgram {
     }
 }
 
-/// Without Premium a message has one reaction of a person.
+/// Without Premium a message has one reaction of a person. Only the tags of
+/// «Избранное» are several, and each is taken back by itself.
 fn toggle_reaction(reactions: &mut Vec<Reaction>, kind: ReactionKind) {
     let chosen = reactions.iter().any(|r| r.kind == kind && r.chosen);
-    for reaction in reactions.iter_mut().filter(|r| r.chosen) {
+    for reaction in reactions.iter_mut().filter(|r| r.chosen && (!chosen || r.kind == kind)) {
         reaction.chosen = false;
         reaction.count -= 1;
     }

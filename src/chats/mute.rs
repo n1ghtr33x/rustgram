@@ -2,7 +2,7 @@
 //! whether they sound. menu_mute.cpp
 
 use crate::{
-    chats::secret::Ask,
+    chats::{chat_menu::info_words, secret::Ask},
     kit::{
         boxes::Dialog,
         input::TextInput,
@@ -190,6 +190,19 @@ impl Rustgram {
         // anew is at another place.
         self.chat_list.quiet.menu.filter(|menu| *menu == (thread, at))?;
         let mut items = Vec::new();
+        // ExceptionsController::rowContextMenu: over the settings this is the
+        // menu of an exception, and it has no other to come from.
+        let (id, listed) = (thread.0, self.settings.is_some());
+        if let Some(chat) = self.chat(id).filter(|_| listed) {
+            let (look, words) = info_words(chat.kind);
+            let line = div().absolute().left_0().right_0().bottom(px(-6.)).h(px(1.)).bg(c("menuSeparatorFg"));
+            let item = menu_item("mute-info", look, words, scale).mb(px(11.)).child(line);
+            items.push(item.on_click(cx.listener(move |this, _, window, cx| {
+                this.mute_close();
+                this.close_settings(window, cx);
+                this.open_profile(id, cx);
+            })));
+        }
         let words = t("lng_mute_menu_sound_select");
         items.push(menu_item("mute-tune", "menu_sound_select", words, scale).on_click(cx.listener(
             move |this, _, window, cx| {

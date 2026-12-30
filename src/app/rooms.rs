@@ -910,7 +910,8 @@ impl Rustgram {
 
     /// The window of a chat, or of its topics
     pub fn room_ask_chat(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let forum = self.chat(id).is_some_and(|chat| chat.forum);
+        // One with tabs is a chat with its topics beside it.
+        let forum = self.chat(id).is_some_and(|chat| chat.forum) && !self.forums.tabs.chats.contains(&id);
         self.room_ask(if forum { Kind::Forum(id) } else { Kind::Chat(id) }, window, cx);
     }
 

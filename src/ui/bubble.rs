@@ -3,7 +3,7 @@
 use crate::kit::lang::t;
 use super::*;
 use crate::{
-    chats::rows::veiled_text,
+    chats::{rows::veiled_text, tabs},
     kit::emoji,
     kit::icons::icon,
     kit::tooltip::{date_text, tip_at_rest, tip_where},
@@ -48,6 +48,8 @@ pub struct RowMore {
     pub marks: crate::messages::ranks::Marks,
     /// The polls whose results are on their way
     pub counts: crate::messages::polls::Counts,
+    /// The topics of the messages, where they are named at each of them
+    pub topics: HashMap<i64, crate::chats::forum::Topic>,
 }
 
 impl RowMore {
@@ -360,7 +362,7 @@ pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut
     let width_of = |text: &str, weight| measure(text, 4000., weight, window).0;
     let wide = interact::keyboard_width(message, &width_of).min(room.clamp(182., BUBBLE_MAX));
     let alone = lone_emoji(message);
-    let chosen = context.chosen.as_ref().is_some_and(|ids| ids.contains(&message.id));
+    let chosen = all_chosen(message, album, context);
     // What has no bubble lies under msgSelectOverlay while it is chosen.
     let veiled = |body: Div, round: f32| body.when(chosen, |el| el.child(veil([round; 4])));
     let (body, body_width, inside) = match &message.media {
@@ -406,7 +408,6 @@ pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut
         }
         _ => bubble(message, album, first, last, sent, room, wide, fold, more, context, window),
     };
-    let accent = c("windowActiveTextFg");
     let bodies = more.bodies.clone();
     let id = message.id;
     let content = div()
@@ -431,11 +432,6 @@ pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut
             let laid = reactions::lay_chips(&message.reactions, faces, room.min(BUBBLE_MAX), &width_of);
             let chips = reactions::chips(message, &laid, laid.width + 1., Ground::Wall, context);
             el.child(chips.mt(px(4.)))
-        })
-        .when_some(message.comments.filter(|_| alone_or_round(message, &alone)), |el, count| {
-            let faces = more.repliers(message, album);
-            let bar = interact::comments_bar(message, count, &faces, (accent, c("msgInBg")), context);
-            el.child(bar.w(px(240.)).mt(px(4.)).rounded(px(8.)).bg(c("msgInBg")))
         })
         .when(!message.buttons.is_empty(), |el| {
             el.child(interact::inline_keyboard(message, body_width.max(wide), context))
@@ -501,6 +497,12 @@ pub fn lone_emoji(message: &Message) -> Option<Vec<u16>> {
     emoji::isolated(&message.text).filter(|_| crate::stickers::options::options().large && !message.hides())
 }
 
+/// HistoryInner::computeRenderSelection: an album is chosen when all of it is.
+fn all_chosen(message: &Message, album: &[Message], context: &RowContext) -> bool {
+    let chosen = |part: &Message| context.chosen.as_ref().is_some_and(|ids| ids.contains(&part.id));
+    chosen(message) && album.iter().all(chosen)
+}
+
 /// Whether a message is shown without a bubble.
 pub fn alone_or_round(message: &Message, alone: &Option<Vec<u16>>) -> bool {
     match &message.media {
@@ -534,6 +536,7 @@ pub fn bubble(
     let time = message.stamp();
     let time_width = measure(&time, 200., FontWeight::NORMAL, window).0;
     let name = (first && !out && *kind != ChatKind::Private).then(|| message.sender.clone());
+    let topic = more.topics.get(&message.thread).filter(|_| first);
 
     let radius = |on_author_side: bool, joined: bool, tail: bool| match (on_author_side, joined, tail)
     {
@@ -549,7 +552,7 @@ pub fn bubble(
         radius(right, !last, tail),
         radius(!right, !last, tail),
     ];
-    let chosen = context.chosen.as_ref().is_some_and(|ids| ids.contains(&message.id));
+    let chosen = all_chosen(message, album, context);
     // HistoryInner: a click on the time of a message chooses it.
     let choose = || {
         let (view, id) = (view.clone(), message.id);
@@ -557,12 +560,18 @@ pub fn bubble(
             let _ = view.update(cx, |this, cx| this.choose_message(id, false, cx));
         }
     };
+    // The time also pulls the message out of the chat, with all of its album.
+    let pulled = || {
+        let ids = album.iter().map(|part| part.id).chain([message.id]);
+        std::rc::Rc::new(ids.collect::<BTreeSet<i64>>())
+    };
     let plate = || {
-        time_plate(message, time_width, sent, c("msgDateImgBg"), c("msgDateImgFg"), context)
+        let plate = time_plate(message, time_width, sent, c("msgDateImgBg"), c("msgDateImgFg"), context)
             .right(px(4.)) // msgDateImgDelta
             .bottom(px(4.))
             .id(("stamp-plate", message.id as u64))
-            .on_click(choose())
+            .on_click(choose());
+        crate::chats::carry::pulls(plate, pulled(), context)
     };
     let photo = message.media.as_ref().map(|media| {
         let limit = if media.kind == MediaKind::Gif { GIF_MAX } else { MEDIA_MAX };
@@ -578,7 +587,7 @@ pub fn bubble(
             [] => picture(id, media, context, size, radii),
             album => crate::media::album::mosaic(message, album, size.0, radii, context),
         };
-        shown.when(chosen, |el| el.child(veil(radii)))
+        shown.when(chosen && album.is_empty(), |el| el.child(veil(radii)))
     };
     if let Some((media, w, h)) = photo
         && message.text.is_empty()
@@ -587,6 +596,7 @@ pub fn bubble(
         && message.comments.is_none()
         && message.via.is_empty()
         && name.is_none()
+        && topic.is_none()
     {
         return (picture(message.id, media, context, (w, h), radii).child(plate()), w, false);
     }
@@ -632,6 +642,9 @@ pub fn bubble(
         let sign = if more.marks.has_sign(message.sender_id) { ranks::SIGN } else { 0. };
         let rank = rank.as_ref().map_or(0., |(role, rank)| ranks::room(*role, width_of(rank, FontWeight::NORMAL)));
         text_width = text_width.max((width_of(name, FontWeight::SEMIBOLD) + sign + rank).min(max));
+    }
+    if let Some(topic) = topic {
+        text_width = text_width.max((width_of(&topic.name, FontWeight::NORMAL) + tabs::BUTTON).min(max));
     }
     let origin = message.origin.as_ref().map(|origin| {
         let text = if message.story.is_some() { t("own_story_by") } else { t("own_forwarded_from") };
@@ -694,7 +707,7 @@ pub fn bubble(
         .rounded_bl(px(radii[3]))
         .shadow(vec![gpui::BoxShadow::new(px(0.), px(SHADOW), shade(out, chosen))]);
     let headless =
-        name.is_none() && message.reply.is_none() && origin.is_none() && via.is_none();
+        name.is_none() && topic.is_none() && message.reply.is_none() && origin.is_none() && via.is_none();
     let width = text_width + 22.;
     let accent = c(match (out, chosen) {
         (true, false) => "msgOutServiceFg",
@@ -728,6 +741,7 @@ pub fn bubble(
                 .children(rank.map(|(role, rank)| ranks::pill(role, rank))),
         );
     }
+    bubble = bubble.children(topic.map(|topic| tabs::topic_button(message, topic, accent, context)));
     if let Some((origin, text, width)) = origin {
         let (view, from, chat) = (view.clone(), message.clone(), context.chat);
         // CursorState::Forwarded: the words that have no room in the line
@@ -896,7 +910,8 @@ pub fn bubble(
                     el.child(slot.child(icon("history_pin", date_fg, scale).absolute().left_0().top_0()))
                 })
                 .child(clock.to_string())
-                .on_click(choose()),
+                .on_click(choose())
+                .map(|el| crate::chats::carry::pulls(el, pulled(), context)),
         )
     });
     if let Some(tick) = sent.filter(|_| stamped) {

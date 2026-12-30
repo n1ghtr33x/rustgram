@@ -6,6 +6,7 @@ use crate::{
     kit::{
         boxes::Dialog,
         emoji,
+        input::{InputEvent, TextInput},
         lang::{self, t},
         theme::c,
     },
@@ -13,7 +14,7 @@ use crate::{
     ui::Rustgram,
 };
 use crate::app::layout::Layout;
-use gpui::{ClickEvent, Context, Div, FontWeight, WeakEntity, Window, div, prelude::*, px};
+use gpui::{ClickEvent, Context, Div, Entity, Focusable, FontWeight, WeakEntity, Window, div, prelude::*, px};
 use std::cell::RefCell;
 use tdlib_rs::{enums::FormattedText, functions, types};
 
@@ -76,8 +77,9 @@ struct Way {
     part: bool,
     from: Option<String>,
     to: String,
-    /// The languages are shown to choose from
-    choosing: bool,
+    /// The field over the languages to choose from, while they are shown, and
+    /// what is written in it
+    find: Option<(Entity<TextInput>, String)>,
     view: WeakEntity<Rustgram>,
 }
 
@@ -122,7 +124,7 @@ impl Rustgram {
         let from = tongue::of(&text);
         let to = into(from.as_deref(), target(&self.layout), &skipped(&self.layout));
         let view = cx.weak_entity();
-        let way = Way { chat, message, part, from, to, choosing: false, view };
+        let way = Way { chat, message, part, from, to, find: None, view };
         let kept = self.is_kept(message);
         let translation = Translation { title: t("lng_passport_translation"), original: text, result: None, kept, way: Some(way) };
         self.ask(Dialog::Translation(translation), window, cx);
@@ -163,7 +165,7 @@ impl Rustgram {
     /// Another language, which is taken for the next messages too.
     fn translate_into(&mut self, to: &'static str, cx: &mut Context<Self>) {
         let Some(Dialog::Translation(Translation { way: Some(way), .. })) = &mut self.dialog else { return };
-        (way.to, way.choosing) = (to.into(), false);
+        (way.to, way.find) = (to.into(), None);
         self.layout.translate_to = to.into();
         self.layout.save();
         self.translate_go(cx);
@@ -219,6 +221,27 @@ impl Rustgram {
         .detach();
     }
 
+    /// Shows the languages to choose from, or the text again.
+    fn translate_choose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Dialog::Translation(Translation { way: Some(way), .. })) = &mut self.dialog else { return };
+        cx.notify();
+        if way.find.take().is_some() {
+            return window.focus(&self.dialog_focus, cx);
+        }
+        let field = cx.new(|cx| TextInput::new(t("lng_country_ph"), cx));
+        cx.subscribe(&field, |this, field, event, cx| {
+            if let Some(Dialog::Translation(Translation { way: Some(Way { find: Some((_, query)), .. }), .. })) = &mut this.dialog
+                && matches!(event, InputEvent::Changed)
+            {
+                *query = field.read(cx).text().to_string();
+                cx.notify();
+            }
+        })
+        .detach();
+        window.focus(&field.focus_handle(cx), cx);
+        way.find = Some((field, String::new()));
+    }
+
     pub fn translation_box(&self, translation: &Translation) -> Div {
         let (text, color) = match &translation.result {
             None => (t("own_intro_wait"), "windowSubTextFg"),
@@ -226,7 +249,7 @@ impl Rustgram {
             Some(Err(error)) => (error.as_str(), "attentionButtonFg"),
         };
         let way = translation.way.as_ref();
-        let choosing = way.filter(|way| way.choosing);
+        let choosing = way.and_then(|way| Some((way, way.find.as_ref()?)));
         let from = way.and_then(|way| way.from.as_ref()).map(|from| {
             let words = format!("{}: {}", t("own_translate_original"), tongue::name(from));
             div().mb(px(4.)).text_color(c("windowSubTextFg")).font_weight(FontWeight::SEMIBOLD).child(words)
@@ -245,18 +268,16 @@ impl Rustgram {
                 .hover(|s| s.opacity(0.8))
                 .child(tongue::name(&way.to))
                 .child(t("lng_settings_language"))
-                .on_click(move |_: &ClickEvent, _, cx| {
-                    let _ = view.update(cx, |this, cx| {
-                        if let Some(Dialog::Translation(Translation { way: Some(way), .. })) = &mut this.dialog {
-                            way.choosing = !way.choosing;
-                            cx.notify();
-                        }
-                    });
+                .on_click(move |_: &ClickEvent, window, cx| {
+                    let _ = view.update(cx, |this, cx| this.translate_choose(window, cx));
                 })
         });
-        // ponytail: without the field that filters the languages.
-        let languages = choosing.map(|way| {
-            div().flex().flex_wrap().children(tongue::ALL.map(|code| {
+        let languages = choosing.map(|(way, (_, query))| {
+            let found: Vec<_> = tongue::ALL.into_iter().filter(|code| tongue::found(query, code)).collect();
+            let none = found.is_empty().then(|| {
+                div().w_full().p(px(32.)).flex().justify_center().text_color(c("windowSubTextFg")).child(t("lng_languages_none"))
+            });
+            div().flex().flex_wrap().children(none).children(found.into_iter().map(|code| {
                 let view = way.view.clone();
                 div()
                     .id(code)
@@ -284,6 +305,9 @@ impl Rustgram {
             )
             .child(div().my(px(12.)).h(px(1.)).bg(c("shadowFg")))
             .children(into)
+            .children(choosing.map(|(_, (field, _))| {
+                div().pb(px(6.)).mb(px(8.)).border_b_2().border_color(c("activeLineFg")).child(field.clone())
+            }))
             .child(crate::kit::scroll::scrolled(
                 "translation-scroll",
                 div()

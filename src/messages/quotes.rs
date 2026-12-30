@@ -23,6 +23,10 @@ pub struct Quoted {
 }
 
 impl Quoted {
+    pub fn write(&self) -> types::InputTextQuote {
+        types::InputTextQuote { text: self.part.write(), position: self.position }
+    }
+
     pub fn new(message: &Message, range: Range<usize>) -> Option<Self> {
         if message.service.is_some() || message.poll.is_some() || message.tasks.is_some() {
             return None;
@@ -68,13 +72,25 @@ impl Rustgram {
     }
 
     /// The chosen part, if it belongs to the message that is answered
-    fn take_quoted(&mut self, message: i64) -> Option<Quoted> {
+    pub fn take_quoted(&mut self, message: i64) -> Option<Quoted> {
         self.quoted.take_if(|quoted| quoted.message == message)
     }
 
     pub fn take_quote(&mut self, message: i64) -> Option<types::InputTextQuote> {
-        let quoted = self.take_quoted(message)?;
-        Some(types::InputTextQuote { text: quoted.part.write(), position: quoted.position })
+        self.take_quoted(message).as_ref().map(Quoted::write)
+    }
+
+    /// An answer that was refused is still an answer to that message, unless
+    /// the user has begun something else.
+    pub fn answer_back(&mut self, chat: i64, root: i64, answered: Option<i64>, quoted: Option<Quoted>) {
+        let place = self.thread.as_ref().map_or(0, |thread| thread.root);
+        let open = self.selected == Some(chat) && place == root;
+        let other = self.reply_to.as_ref().is_some_and(|message| Some(message.id) != answered);
+        if !open || other || self.editing.is_some() {
+            return;
+        }
+        self.reply_to = answered.and_then(|id| self.message_mut(chat, id).cloned());
+        self.quoted = quoted;
     }
 
     /// What an answer to a message shows of it in the made-up chats

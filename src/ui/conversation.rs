@@ -11,6 +11,7 @@ use crate::{
     media::record_bar::Face,
     messages::interact::{self},
     app::layout::is_single,
+    chats::tabs::Place,
     telegram::model::{
         ALL, ChatKind,
     },
@@ -22,8 +23,25 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// One row of the open chat as the list draws it.
+/// One row of the open chat as the list draws it. Above a message that begins
+/// another topic there is room for its name when these are told apart:
+/// `messages/floating.rs` draws it there.
 fn history_row(
+    ix: usize,
+    rows: &[Row],
+    row_cx: &RowContext,
+    more: &RowMore,
+    (width, barred): (f32, bool),
+    window: &mut Window,
+) -> AnyElement {
+    let row = bare_row(ix, rows, row_cx, more, width, window);
+    match barred && crate::chats::tabs::topic_begins(rows, ix).is_some() {
+        true => div().w_full().pt(px(crate::messages::floating::ROW)).child(row).into_any_element(),
+        false => row,
+    }
+}
+
+fn bare_row(
     ix: usize,
     rows: &[Row],
     row_cx: &RowContext,
@@ -68,8 +86,12 @@ fn spotted(ix: usize, row: AnyElement, spots: &crate::messages::history::Spots) 
 }
 
 impl Rustgram {
-    pub fn history(&self, width: f32, scale: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    pub fn history(&self, whole: f32, scale: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let answered = self.answered_part();
+        let (top_tabs, bottom_tabs) = (self.topic_tabs(Place::Top, scale, cx), self.topic_tabs(Place::Bottom, scale, cx));
+        let left_tabs = self.topic_tabs(Place::Left, scale, cx);
+        let width = if left_tabs.is_some() { whole - crate::chats::tabs::DOWN - 1. } else { whole };
+        let barred = self.topics_barred();
         let beside = self.panel_wanted() && self.columns(window).1 >= BESIDE;
         let base = div()
             .relative()
@@ -93,7 +115,7 @@ impl Rustgram {
             return self.journal_view(base, context, window, cx);
         }
         let (id, kind, muted) = (chat.id, chat.kind, chat.muted);
-        let says = self.bot_field_hint().unwrap_or_else(|| t("own_write_a_message").into());
+        let says = self.bot_field_hint().or_else(|| self.topic_field_hint()).unwrap_or_else(|| t("own_write_a_message").into());
         self.composer.update(cx, |field, _| field.say(says));
         let (title, status) = match &self.thread {
             // setCustomTitle: it stands alone.
@@ -213,6 +235,7 @@ impl Rustgram {
             places: shown.places.clone(),
             choosing,
             bodies: shown.bodies.clone(),
+            topics: self.rows_topics(),
         });
         let row_cx = Rc::new(RowContext {
             chat: id,
@@ -252,7 +275,7 @@ impl Rustgram {
                 let room = gpui::size(across, gpui::AvailableSpace::MinContent);
                 let quoted = view.read_with(cx, |this, _| this.flight_to_part()).ok().flatten();
                 let part = quoted.and_then(|ix| {
-                    let mut row = history_row(ix, &rows, &row_cx, &more, width, window);
+                    let mut row = history_row(ix, &rows, &row_cx, &more, (width, barred), window);
                     if row.layout_as_root(room, window, cx).height <= bounds.size.height {
                         return None;
                     }
@@ -272,8 +295,9 @@ impl Rustgram {
                 let _ = view.update(cx, |this, cx| {
                     this.bar.shown.spots.borrow_mut().clear();
                     this.bar.shown.bodies.borrow_mut().clear();
+                    this.bar.shown.parts.borrow_mut().clear();
                     let moved = this.flight_step(bounds.size.height.as_f32(), part, &mut |ix| {
-                        let mut row = history_row(ix, &rows, &row_cx, &more, width, window);
+                        let mut row = history_row(ix, &rows, &row_cx, &more, (width, barred), window);
                         row.layout_as_root(room, window, cx).height.as_f32()
                     });
                     if moved {
@@ -507,7 +531,12 @@ impl Rustgram {
             self.panel.open || inline.is_some() || hints.is_some() || found.is_some() || preview.is_some();
         // PinnedWidget has nothing between its top bar and the messages.
         let pins = self.pins_open();
-        base.child(top)
+        // What stands beside the tabs at the left
+        let middle = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
         .children(self.finder_filters(scale, cx))
         .children(self.tag_row(scale, cx))
         .child(anim::fold(
@@ -552,7 +581,7 @@ impl Rustgram {
                 div().relative().size_full().child(guide).child({
                     let spots = self.bar.shown.spots.clone();
                     list(self.list.clone(), move |ix, window, _| {
-                        spotted(ix, history_row(ix, &rows, &row_cx, &more, width, window), &spots)
+                        spotted(ix, history_row(ix, &rows, &row_cx, &more, (width, barred), window), &spots)
                     })
                     .size_full()
                 })
@@ -564,14 +593,17 @@ impl Rustgram {
                 .children(self.faces_layer(cx))
                 .child(self.side_layer(cx))
                 .child(self.corner_layer(cx))
-                .child(self.dates_layer(cx)),
+                .child(self.dates_layer(cx))
+                .children(barred.then(|| self.topics_layer(scale, cx))),
                 )
                 .child(crate::kit::scroll::list_bar(&self.list).history().moved(cx.listener(|this, _, _, cx| {
                     this.on_scroll(this.list.logical_scroll_top().item_ix, cx)
                 })))
                 .children(self.render_greeting(scale, cx))
+                .children(self.render_empty_topic())
                 .children(silent.then(|| self.render_bot_about(id, width, scale, cx)).flatten())
                 .children(self.corner_menu(scale, cx))
+                .children(self.tag_menu(scale, cx))
                 .children(self.corner_buttons(away, scale, cx).filter(|_| !self.panel.open && !self.record_covers()))
                 .children(inline)
                 .children(hints)
@@ -587,7 +619,11 @@ impl Rustgram {
                     anim::show("found-in", anim::QUICK, found, |el, t| el.opacity(t))
                 }))
                 .children(preview),
-        )
+        );
+        base.child(top)
+        .children(top_tabs)
+        .child(div().flex_1().min_h_0().flex().children(left_tabs).child(middle))
+        .children(bottom_tabs)
         .child(anim::fold(
             ("reply-in", self.glide.number),
             49., // historyReplyHeight
@@ -818,7 +854,7 @@ impl Rustgram {
             window,
             cx,
         ))
-        .children(self.reply_keyboard(width, window, cx).filter(|_| foot.is_none()).map(|keys| {
+        .children(self.reply_keyboard(whole, window, cx).filter(|_| foot.is_none()).map(|keys| {
             anim::show(("keys-in", id as u64), anim::USUAL, keys, |el, t| el.max_h(px(224. * t)))
         }))
         .children(self.passing_menu(scale, cx))
@@ -826,5 +862,6 @@ impl Rustgram {
         .children(self.link_menu(scale, cx))
         .children(self.attach_menu(scale, window, cx))
         .child(self.dropping_layer(Some(window), scale, cx))
+        .children(self.offered_hint(cx))
     }
 }

@@ -3,11 +3,12 @@
 use crate::{
     settings::account::Step,
     kit::emoji,
+    kit::lang::t,
     telegram::model::{Message, Reaction, ReactionKind},
     kit::theme::c,
-    ui::Rustgram,
+    ui::{Rustgram, menu_item, popup},
 };
-use gpui::{Context, MouseButton, Stateful, Div, div, prelude::*, px};
+use gpui::{AnyElement, Context, MouseButton, Pixels, Point, Stateful, Div, div, prelude::*, px};
 use tdlib_rs::{
     enums::{ReactionType, SavedMessagesTags},
     functions, types,
@@ -175,6 +176,56 @@ impl Rustgram {
                 .border_color(c("shadowFg"))
                 .children(chips),
         )
+    }
+
+    /// The right button on a reaction of a message. Returns whether it is a
+    /// tag, which has a menu of its own.
+    pub fn tag_ask(&mut self, at: Point<Pixels>, message: i64, kind: ReactionKind, cx: &mut Context<Self>) -> bool {
+        if self.selected != Some(self.me) {
+            return false;
+        }
+        // Their names are in the menu.
+        self.load_tags(cx);
+        self.bar.shown.corner.borrow_mut().tag = Some((at, message, kind));
+        cx.notify();
+        true
+    }
+
+    /// ShowTagMenu
+    pub fn tag_menu(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (at, message, kind) = self.bar.shown.corner.borrow().tag.clone()?;
+        let name = if self.tag_label(&kind).is_empty() { "lng_context_tag_add_name" } else { "lng_context_tag_edit_name" };
+        let (tag, named, gone) = (kind.clone(), kind.clone(), kind);
+        let entry = |key, icon, words| menu_item(key, icon, t(words), scale);
+        let items = vec![
+            entry("tag-find", "menu_tag_filter", "lng_context_filter_by_tag").on_click(cx.listener(
+                move |this, _, window, cx| {
+                    this.close_corner_menu();
+                    this.open_finder(window, cx);
+                    this.finder.tag = Some(tag.clone());
+                    this.search_inside(cx);
+                },
+            )),
+            entry("tag-name", "menu_tag_rename", name).on_click(cx.listener(move |this, _, window, cx| {
+                this.close_corner_menu();
+                this.ask_form(Step::Tag { kind: named.clone() }, window, cx)
+            })),
+            // menuWithIconsAttention
+            entry("tag-drop", "menu_tag_remove", "lng_context_remove_tag")
+                .text_color(c("attentionButtonFg"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.close_corner_menu();
+                    let has = |message: &Message| message.reactions.iter().any(|given| given.kind == gone);
+                    if this.message(this.me, message).is_some_and(has) {
+                        this.react(this.me, message, gone.clone(), cx);
+                    }
+                    cx.notify();
+                })),
+        ];
+        Some(popup(at, items, cx.listener(|this, _, _, cx| {
+            this.close_corner_menu();
+            cx.notify();
+        })))
     }
 
     pub fn tag_label(&self, kind: &ReactionKind) -> String {

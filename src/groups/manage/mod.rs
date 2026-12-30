@@ -1010,16 +1010,18 @@ impl Rustgram {
         });
     }
 
-    fn set_forum(&mut self, chat: i64, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// ToggleTopicsBox: whether the group has topics, and whether they are tabs
+    fn set_forum(&mut self, chat: i64, on: bool, tabs: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(client) = self.client() else {
             if let Some(chat) = self.chat_mut(chat) {
                 chat.forum = on;
             }
+            self.on_tabs(chat, on && tabs);
             return cx.notify();
         };
         self.act(t("own_manage_saved"), Some(Page::Main), window, cx, async move {
             let chat = lift(chat, client).await?;
-            functions::toggle_supergroup_is_forum(CHANNELS - chat, on, false, client).await?;
+            functions::toggle_supergroup_is_forum(CHANNELS - chat, on, tabs, client).await?;
             Ok(chat)
         });
     }

@@ -7,7 +7,7 @@ use crate::{
     groups::manage::{Power, add_people, is_member, name_answer, name_problem},
     kit::{
         field::{field, search},
-        boxes::{Dialog, checkbox, label},
+        boxes::{Dialog, checkbox, label_rich},
         icons::icon,
         input::{InputEvent, TextInput},
         lang::{t, tf, tn},
@@ -603,7 +603,28 @@ impl Rustgram {
         .detach();
     }
 
+    /// The next step may be open already, with a copy of the first one.
+    fn making_pictured(&mut self, name: &Entity<TextInput>, photo: PathBuf, cx: &mut Context<Self>) {
+        let first = self.open_box(|dialog| match dialog {
+            Dialog::Contacts(Contacts::Making(Making::New(new))) if new.name == *name => Some(new),
+            _ => None,
+        });
+        if let Some(first) = first {
+            first.photo = Some(photo.clone());
+        }
+        let second = self.open_box(|dialog| match dialog {
+            Dialog::Contacts(Contacts::Making(Making::People(Adding { new: Some(new), .. }))) if new.name == *name => Some(new),
+            _ => None,
+        });
+        if let Some(second) = second {
+            second.photo = Some(photo);
+        }
+        cx.notify();
+    }
+
     fn making_photo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Making::New(new)) = self.making_page() else { return };
+        let name = new.name.clone();
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -615,14 +636,7 @@ impl Rustgram {
             let Some(path) = paths.into_iter().next() else { return };
             let ready = cx.background_executor().spawn(async move { square(&path) }).await;
             let _ = this.update(cx, |this, cx| match ready {
-                Ok(path) => this.making_change(
-                    |page| {
-                        if let Making::New(new) = page {
-                            new.photo = Some(path);
-                        }
-                    },
-                    cx,
-                ),
+                Ok(path) => this.making_pictured(&name, path, cx),
                 Err(error) => {
                     eprintln!("chat picture: {error:#}");
                     this.notify_user(t("own_a_jpg_png_or").into(), cx);
@@ -671,7 +685,7 @@ impl Rustgram {
                         cx,
                     )
                 }));
-                let body = div().child(label(&words.replace("**", ""))).child(div().mt(px(20.)).child(past));
+                let body = div().child(label_rich(&words)).child(div().mt(px(20.)).child(past));
                 ("", body, t("lng_participant_invite"))
             }
             Making::Public(page) => {
@@ -921,6 +935,6 @@ impl Rustgram {
         let rows = crate::kit::scroll::scrolled("only-link-scroll", rows, |bar| bar.solid().edges());
         let title = if can { "lng_via_link_send" } else { "lng_via_link_cant" };
         let action = if can && !chosen.is_empty() { t("lng_via_link_send") } else { "" };
-        (t(title), div().child(label(&words.replace("**", ""))).child(rows), action)
+        (t(title), div().child(label_rich(&words)).child(rows), action)
     }
 }

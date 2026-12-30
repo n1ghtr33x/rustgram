@@ -243,9 +243,16 @@ impl Rustgram {
                     if !forum && this.known.get(&chat).is_some_and(|known| known.extra.linked != 0) {
                         return this.notify_user(t("lng_forum_topics_no_discussion").replace("**", ""), cx);
                     }
-                    this.set_forum(chat, !forum, window, cx)
+                    this.set_forum(chat, !forum, false, window, cx)
                 },
             )));
+            if forum {
+                // ponytail: a switch and not the two pictures of LayoutButton
+                let tabs = self.forums.tabs.chats.contains(&chat);
+                kinds.push(switch("forum-tabs", "menu_mode_topics", "lng_edit_topics_tabs", tabs).on_click(
+                    cx.listener(move |this, _, window, cx| this.set_forum(chat, true, !tabs, window, cx)),
+                ));
+            }
         }
         let mut signs = None;
         if power.info && channel {

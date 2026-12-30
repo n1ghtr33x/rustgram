@@ -19,10 +19,7 @@ use crate::{
 };
 use gpui::{AnyElement, Context, Div, Entity, Pixels, Point, Window, div, prelude::*, px};
 use std::collections::HashMap;
-use tdlib_rs::{
-    enums::{InputMessageReplyTo, MessageContent},
-    types,
-};
+use tdlib_rs::{enums::MessageContent, types};
 
 /// What waits above the composer of a chat
 #[derive(Clone)]
@@ -115,7 +112,10 @@ fn next(nameless: bool, bare: bool, captions: usize) -> (bool, bool) {
 impl Rustgram {
     fn passing_key(&self) -> Option<(i64, i64)> {
         let chat = self.selected.filter(|_| self.can_write())?;
-        Some((chat, self.thread.as_ref().map_or(0, |thread| thread.root)))
+        // Somebody was chosen among those who write to a channel after the
+        // chat with all of them.
+        let talk = |thread: &&crate::ui::Thread| !(thread.direct && self.passing.waiting.contains_key(&(chat, 0)));
+        Some((chat, self.thread.as_ref().filter(talk).map_or(0, |thread| thread.root)))
     }
 
     /// The messages as they are now: what has been edited since has its new
@@ -324,6 +324,12 @@ impl Rustgram {
         self.passing.ways = None;
     }
 
+    /// Whether a part of the chat has to be chosen for what is passed on: a
+    /// topic, or somebody who writes to the user's channel.
+    pub fn passing_parts(&self, chat: i64) -> bool {
+        self.letters.is_ours(chat) || self.chat(chat).is_some_and(|chat| chat.forum)
+    }
+
     /// A chat in the box was clicked while none was marked: it opens and the
     /// messages wait there. The user's own notes get them at once.
     pub fn passing_choose(&mut self, to: i64, window: &mut Window, cx: &mut Context<Self>) {
@@ -345,7 +351,7 @@ impl Rustgram {
         self.passing_put(chat, topic, window, cx)
     }
 
-    fn passing_put(&mut self, to: i64, topic: i32, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn passing_put(&mut self, to: i64, topic: i32, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Dialog::Forward { parcel, .. }) = &self.dialog else { return };
         let (parcel, bare) = (parcel.clone(), self.passing.bare);
         self.close_boxes(window, cx);
@@ -366,6 +372,10 @@ impl Rustgram {
         let bare = bare && parcel.nameless;
         let put = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             this.passing.waiting.insert((to, topic as i64), Waiting { parcel, bare });
+            if this.letters.is_ours(to) {
+                // chooseMonoforumSublist: they wait for whom they go to.
+                return this.ask_talks(to, window, cx);
+            }
             window.focus(&gpui::Focusable::focus_handle(this.composer.read(cx), cx), cx);
             cx.notify();
         };
@@ -396,7 +406,7 @@ impl Rustgram {
 
     /// The right button marks a chat, so that more of them can follow.
     pub fn passing_mark(&mut self, id: i64, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let forum = self.chat(id).is_some_and(|chat| chat.forum);
+        let forum = self.passing_parts(id);
         if matches!(&self.dialog, Some(Dialog::Forward { to, .. }) if !forum && !to.contains(&id)) {
             self.passing.mark = Some((id, at));
             cx.notify();
@@ -511,19 +521,8 @@ impl Rustgram {
         reply_to: Option<Message>,
         cx: &mut Context<Self>,
     ) {
-        let content = (!text.text.is_empty()).then(|| types::InputMessageText {
-            link_preview_options: self.link_options(&text.text),
-            text: text.write(),
-            clear_draft: false,
-        });
-        let reply_to = reply_to.map(|message| {
-            InputMessageReplyTo::Message(types::InputMessageReplyToMessage {
-                message_id: message.id,
-                quote: self.take_quote(message.id),
-                checklist_task_id: 0,
-            })
-        });
-        self.forward_to(waiting, chat, self.topic(chat), content.map(|content| (content, reply_to)), None, cx);
+        let first = self.composed(text, reply_to.map(|message| message.id));
+        self.forward_to(waiting, chat, self.topic(chat), Some(first), None, cx);
     }
 }
 

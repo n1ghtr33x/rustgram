@@ -207,6 +207,8 @@ struct Note {
     /// It is not said what has been written, or nothing has, so it cannot be
     /// answered or marked as read here: hideMarkAsRead
     hides: bool,
+    /// The user cannot write in the chat, has to wait or would pay
+    mute: bool,
     /// The last notification of Telegram that is in this one
     newest: i32,
     pack: Option<Pack>,
@@ -223,7 +225,7 @@ enum Pack {
 impl Note {
     /// hideReplyButton: what is written in a channel would be a post of it.
     fn answers(&self) -> bool {
-        !self.hides && self.kind != ChatKind::Channel
+        !self.hides && !self.mute && self.kind != ChatKind::Channel
     }
 
     /// Says only that there is something: hideNameAndPhoto
@@ -1132,6 +1134,7 @@ impl Rustgram {
             custom,
             photo: found.and_then(|chat| chat.photo.clone()),
             hides: !show,
+            mute: !self.may_answer(chat),
             newest: 0,
             pack: message.origin.as_ref().map(|_| forwards).or(album),
         }
@@ -1246,6 +1249,7 @@ impl Rustgram {
             custom: Vec::new(),
             photo: None,
             hides: true,
+            mute: false,
             newest: SAMPLE,
             pack: None,
         };
@@ -1669,6 +1673,7 @@ mod tests {
             custom: Vec::new(),
             photo: None,
             hides: false,
+            mute: false,
             newest: id as i32,
             pack,
         };

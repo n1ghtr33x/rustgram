@@ -2,9 +2,9 @@
 
 use crate::{
     telegram::model::{MediaKind, Message},
-    ui::{RowContext, cell},
+    ui::{RowContext, cell, veil},
 };
-use gpui::{Div, MouseButton, div, prelude::*, px};
+use gpui::{Div, MouseButton, canvas, div, prelude::*, px};
 
 /// historyGroupSkip
 const GAP: f32 = 4.;
@@ -190,12 +190,22 @@ pub fn mosaic(whole: &Message, album: &[Message], width: f32, radii: [f32; 4], c
         // Films in the small places stand (fullFeaturedGrouped).
         let picture = cell(message.id, message.media.as_ref()?, context, (w, h), round, true, left && right);
         let (view, whole, part) = (context.view.clone(), whole.clone(), message.clone());
+        // Without its whole album it is chosen alone.
+        let veiled = context.chosen.as_ref().is_some_and(|ids| ids.contains(&part.id));
+        let picture = picture.when(veiled, |el| el.child(veil(round)));
         // PointState::GroupPart: the menu is about this picture.
         let picture = picture.on_mouse_down(MouseButton::Right, move |event, _, cx| {
             cx.stop_propagation();
             let _ = view.update(cx, |this, cx| this.open_menu(event.position, whole.clone(), Some(part.clone()), cx));
         });
-        Some(picture.absolute().left(px(x)).top(px(y)))
+        let (view, id) = (context.view.clone(), message.id);
+        let place = canvas(
+            move |bounds, _, cx| {
+                let _ = view.read_with(cx, |this, _| this.bar.shown.parts.borrow_mut().insert(id, bounds));
+            },
+            |_, _, _, _| {},
+        );
+        Some(picture.child(place.absolute().inset_0()).absolute().left(px(x)).top(px(y)))
     });
     div().relative().flex_none().w(px(width)).h(px(height)).children(pictures)
 }

@@ -44,13 +44,15 @@ impl Render for DragTopic {
 }
 
 impl Rustgram {
-    /// Makes the row of a pinned topic movable.
+    /// Makes the row of a pinned topic movable, or its tab, which stands
+    /// `beside` the others.
     pub fn movable_topic(
         &self,
         row: Stateful<Div>,
         (chat, id): (i64, i64),
         name: String,
         width: f32,
+        beside: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let key = id;
@@ -66,21 +68,21 @@ impl Rustgram {
                 if !event.bounds.contains(&at) {
                     return;
                 }
-                let over = Some((key, at.y > event.bounds.center().y));
+                let middle = event.bounds.center();
+                let over = Some((key, if beside { at.x > middle.x } else { at.y > middle.y }));
                 if this.pin_over != over {
                     this.pin_over = over;
                     cx.notify();
                 }
             }))
             .children(line.map(|(_, after)| {
-                div()
-                    .absolute()
-                    .left(px(8.))
-                    .right(px(8.))
-                    .h(px(2.))
-                    .rounded_full()
-                    .bg(c("windowBgActive"))
-                    .map(|el| if after { el.bottom_0() } else { el.top_0() })
+                let line = div().absolute().rounded_full().bg(c("windowBgActive"));
+                match (beside, after) {
+                    (true, true) => line.top(px(8.)).bottom(px(8.)).w(px(2.)).right_0(),
+                    (true, false) => line.top(px(8.)).bottom(px(8.)).w(px(2.)).left_0(),
+                    (false, true) => line.left(px(8.)).right(px(8.)).h(px(2.)).bottom_0(),
+                    (false, false) => line.left(px(8.)).right(px(8.)).h(px(2.)).top_0(),
+                }
             }))
     }
 

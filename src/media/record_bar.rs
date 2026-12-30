@@ -701,7 +701,17 @@ impl Rustgram {
     fn ask_discard(&mut self, then: Option<Then>, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let holds = self.recordings.held.is_some();
         let Some(current) = self.recordings.current.as_ref().filter(|c| c.leaving.is_none() && !holds) else {
-            return false;
+            // ChatWidget::preventsClose: a topic that waits for its first message
+            let topic = self.thread.as_ref().and_then(|thread| thread.topic);
+            let waits = topic == Some(crate::chats::forum::DRAFT) && self.forums.draft.is_some();
+            let (Some(then), true) = (then, waits) else { return false };
+            let then: Then = Rc::new(move |this, window, cx| {
+                this.forums.draft = None;
+                then(this, window, cx)
+            });
+            let number = self.recordings.number;
+            self.ask(Dialog::Discard(Discard { number, words: "lng_forum_discard_sure", then: Some(then) }), window, cx);
+            return true;
         };
         let words = match (current.heard.is_some(), current.recorder.circle) {
             (false, false) => "lng_record_lock_cancel_sure",

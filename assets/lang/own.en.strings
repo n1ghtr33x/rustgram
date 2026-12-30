@@ -194,7 +194,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_main_page" = "Main Page";
 "own_a_short_description_of" = "A short description of what was found";
 "own_set_up_the_bot" = "Set up the bot";
-"own_the_message_was_not" = "The message was not sent";
 "own_the_bot_has_no" = "The bot has no username";
 "own_open_the_chat_to" = "Open the chat to send this to";
 "own_the_bot_is_searching" = "The bot is searching...";
@@ -374,8 +373,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_not_sent" = "Not sent: {message}";
 "own_could_not_move_the" = "Could not move the folder";
 "own_topics" = "Topics";
-"own_show_as_a_chat" = "Show as a chat";
-"own_show_topics" = "Show topics";
 "own_folders" = "Folders...";
 "own_mute_notifications" = "Mute notifications...";
 "own_message_the_channel" = "Message the channel";
