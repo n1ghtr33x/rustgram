@@ -479,6 +479,29 @@ impl Rustgram {
         true
     }
 
+    fn mouse_step_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A profile that has a column of its own has no part in this.
+        let over = self.profile.as_ref().filter(|_| self.columns(window).1 < BESIDE);
+        let (stacked, chat) = (self.sections.root(), self.selected);
+        let root = stacked.or(chat).or(over.map(|profile| profile.peer));
+        let archived = |id| self.chat(id).is_some_and(|chat| chat.lists.contains_key(&ARCHIVE));
+        let listed = !is_single(window) || chat.is_none() && over.is_none();
+        match behind(
+            over.is_some_and(|profile| profile.section.is_some()),
+            self.forums.open,
+            self.folder == ARCHIVE && listed,
+            stacked.is_some() || over.is_some() && chat.is_some(),
+            root.map(|id| (id, archived(id))),
+        ) {
+            Behind::Forum => self.forums.open = None,
+            Behind::Archive => self.folder = ALL,
+            Behind::Section => drop(self.profile_back()),
+            Behind::Chat if over.is_some() => drop(self.profile_back()),
+            Behind::Chat if chat.is_some() => self.go_back(window, cx),
+            Behind::Chat => {}
+        }
+    }
+
     /// The button of the mouse that leads back, wherever the pointer is:
     /// eventFilter of mainwidget.cpp.
     fn mouse_back(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -499,9 +522,11 @@ impl Rustgram {
                         } else if this.search.focus_handle(cx).is_focused(window) && !this.keys_covered(cx) && this.clear_search(cx) {
                             // cancelSearchByMouseBack
                             cx.notify();
-                        } else if !this.key_step_out(window, cx) && this.forums.open.take().is_none() && this.folder == ARCHIVE {
-                            // handleHistoryBack
-                            this.folder = ALL;
+                        } else if menu_shown(window, cx) || this.keys_covered(cx) {
+                            // closeLayerByBackButton
+                            this.key_escape(window, cx);
+                        } else {
+                            this.mouse_step_back(window, cx);
                         }
                         cx.notify();
                     });
@@ -595,6 +620,30 @@ impl Rustgram {
     }
 }
 
+/// What the button of the mouse leads out of
+#[derive(Debug, PartialEq)]
+enum Behind {
+    Section,
+    Forum,
+    Archive,
+    Chat,
+}
+
+/// handleHistoryBack of mainwidget.cpp. `section` tells of one inside of a
+/// profile, `forum` and `archive` of what the list shows, `stacked` of a chat
+/// under the open one. `root` is the lowest chat, and whether it is archived.
+fn behind(section: bool, forum: Option<i64>, archive: bool, stacked: bool, root: Option<(i64, bool)>) -> Behind {
+    if section {
+        Behind::Section
+    } else if forum.is_some() && !stacked && root.map(|(id, _)| id) != forum {
+        Behind::Forum
+    } else if archive && !root.is_some_and(|(_, archived)| archived) {
+        Behind::Archive
+    } else {
+        Behind::Chat
+    }
+}
+
 pub fn title_bar(window: &Window, scale: f32) -> Div {
     let active = window.is_window_active();
     let (bg, fg) = if active {
@@ -627,4 +676,26 @@ pub fn title_bar(window: &Window, scale: f32) -> Div {
         .child(button("min", WindowControlArea::Min, c("titleButtonBgActiveOver")))
         .child(button("max", WindowControlArea::Max, c("titleButtonBgActiveOver")))
         .child(button("close", WindowControlArea::Close, c("titleButtonCloseBgActiveOver")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_button_of_the_mouse_leads_out_of_the_nearest() {
+        let (usual, kept) = (Some((1, false)), Some((2, true)));
+        assert_eq!(behind(true, Some(3), true, false, usual), Behind::Section);
+        // The list of topics goes before a chat from elsewhere, not before
+        // its own topic, and not while there are chats under the open one.
+        assert_eq!(behind(false, Some(3), false, false, usual), Behind::Forum);
+        assert_eq!(behind(false, Some(3), false, false, None), Behind::Forum);
+        assert_eq!(behind(false, Some(3), false, false, Some((3, false))), Behind::Chat);
+        assert_eq!(behind(false, Some(3), false, true, usual), Behind::Chat);
+        // The archive goes before a chat that is not in it.
+        assert_eq!(behind(false, None, true, false, usual), Behind::Archive);
+        assert_eq!(behind(false, None, true, false, None), Behind::Archive);
+        assert_eq!(behind(false, None, true, true, kept), Behind::Chat);
+        assert_eq!(behind(false, None, false, false, usual), Behind::Chat);
+    }
 }
