@@ -22,7 +22,7 @@ const BIG: f32 = 70.;
 /// An icon in its colour and how many times larger, where the scale of the
 /// screen is not at hand
 #[derive(IntoElement)]
-struct Glyph(&'static str, &'static str, f32);
+pub struct Glyph(pub &'static str, pub &'static str, pub f32);
 
 impl RenderOnce for Glyph {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {

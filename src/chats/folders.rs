@@ -735,7 +735,8 @@ fn line(input: &Entity<TextInput>) -> Div {
         .child(input.clone())
 }
 
-fn row(id: (&'static str, u64)) -> Stateful<Div> {
+/// A row with a photo, a chat or a kind of them, that is chosen from a list
+pub fn row(id: (&'static str, u64)) -> Stateful<Div> {
     div()
         .id(id)
         .flex()

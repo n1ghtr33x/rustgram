@@ -393,9 +393,13 @@ impl Rustgram {
 
     /// What the page shows now: what was found, or what was opened before.
     fn settings_found(&self, scale: f32, cx: &mut Context<Self>) -> Vec<Finding> {
-        let all = self.settings_findings(scale, cx);
         let query = self.settings_query(cx);
-        if words(&query).is_empty() {
+        let empty = words(&query).is_empty();
+        if empty && self.layout.recent_settings.is_empty() {
+            return Vec::new();
+        }
+        let all = self.settings_findings(scale, cx);
+        if empty {
             let opened = |id: &String| all.iter().find(|entry| entry.id == *id).cloned();
             return self.layout.recent_settings.iter().filter_map(opened).collect();
         }

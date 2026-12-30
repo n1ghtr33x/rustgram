@@ -8,6 +8,7 @@ use crate::{
     kit::icons::icon,
     kit::lang::{t, tf, tn},
     kit::theme::c,
+    media::motion,
     media::playback::{Action, countdown, radial},
     media::viewer_film::{Boost, Film},
     media::viewer_list::List,
@@ -394,12 +395,7 @@ fn keep_from_capture(window: &Window, on: bool) {
 
 /// The picture as PNG, for the clipboard.
 fn png(image: &RenderImage) -> Option<Vec<u8>> {
-    let (size, pixels) = (image.size(0), image.as_bytes(0)?.to_vec());
-    let mut picture = image::RgbaImage::from_raw(size.width.0 as u32, size.height.0 as u32, pixels)?;
-    picture.pixels_mut().for_each(|pixel| pixel.0.swap(0, 2));
-    let mut bytes = Vec::new();
-    picture.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).ok()?;
-    Some(bytes)
+    Some(crate::editor::draw::png(&motion::rgba(image)?)).filter(|bytes| !bytes.is_empty())
 }
 
 /// Reads a photo, mirrors and turns it, and makes it no larger than is shown.

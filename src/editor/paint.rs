@@ -6,9 +6,8 @@ use super::{
     BAR, BETWEEN, Editor, Hold, Menu, SKIP,
     frame::{Pt, Rect, View},
     scene::{Align, Body, Face, Item, Line, Look, Seg, Text, Thing, Tool, curve, draw_to},
-    shown,
 };
-use crate::kit::{anim, icons::icon, theme::c};
+use crate::{kit::{anim, icons::icon, theme::c}, media::motion::opaque_bgra};
 use gpui::{
     Bounds, Context, Div, Hsla, LineCap, LineJoin, MouseButton, PathBuilder, PathStyle, Pixels, RenderImage, ScrollDelta, ScrollEvent,
     Rgba, Stateful, StrokeOptions, Window, canvas, div, hsla, linear_color_stop, linear_gradient, point, prelude::*, px, rgb,
@@ -202,7 +201,7 @@ fn ring(scale: f32) -> Arc<RenderImage> {
         let solid = (far + 0.5).min(2. * scale - far + 0.5).clamp(0., 1.);
         image::Rgba([b, g, r, solid * 255.].map(|part| part as u8))
     });
-    shown(picture)
+    opaque_bgra(picture)
 }
 
 impl Editor {

@@ -8,7 +8,7 @@ use super::{
     scene::{Body, Edits, Face, Item, Line, Seg, Shape, Text, Thing, Tool, curve},
     words::{self, Laid, Row, Run},
 };
-use crate::kit::emoji;
+use crate::{kit::emoji, media::motion};
 use anyhow::{Context, Result};
 use base64::Engine;
 use gpui::{AssetSource, DevicePixels, SharedString, SvgRenderer, SvgSize, SvgTextFont, size};
@@ -307,11 +307,8 @@ fn write_text(text: &Text, (w, h): Pt, faint: bool, svg: &mut String) {
 }
 
 /// An emoji as large as the sheets have it
-pub fn emoji_png(index: u16) -> Vec<u8> {
-    let sprite = emoji::sprite(index, 72., 1.);
-    let mut pixels = sprite.as_bytes(0).unwrap_or_default().to_vec();
-    pixels.as_chunks_mut::<4>().0.iter_mut().for_each(|pixel| pixel.swap(0, 2));
-    RgbaImage::from_raw(72, 72, pixels).map(|picture| png(&picture)).unwrap_or_default()
+fn emoji_png(index: u16) -> Vec<u8> {
+    motion::rgba(&emoji::sprite(index, 72., 1.)).map(|picture| png(&picture)).unwrap_or_default()
 }
 
 pub fn png(picture: &RgbaImage) -> Vec<u8> {

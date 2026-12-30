@@ -286,6 +286,25 @@ pub fn button(id: &'static str, label: impl Into<SharedString>, color: &str) -> 
     key_stop(button, bg)
 }
 
+/// The title of a box: boxTitleHeight
+pub fn heading(title: &'static str) -> Div {
+    div()
+        .flex_none()
+        .h(px(48.))
+        .pl(px(24.))
+        .pt(px(13.))
+        .text_size(px(16.))
+        .line_height(px(22.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(c("boxTitleFg"))
+        .child(title)
+}
+
+/// buttonPadding of defaultBox: 6 between the buttons, 10 around them
+pub fn buttons() -> Div {
+    div().flex_none().flex().justify_end().gap(px(6.)).p(px(10.))
+}
+
 /// boxLabel: the text of a box, 14 in lines of 22.
 pub fn label(text: &str) -> Div {
     div().text_size(px(14.)).line_height(px(22.)).child(emoji::text(text))
@@ -591,11 +610,9 @@ impl Rustgram {
                 self.submit_contacts(window, cx);
                 return;
             }
-            Some(Dialog::Idle(_) | Dialog::Speaker { .. } | Dialog::Audience { .. }) => return,
-            Some(Dialog::FolderLinks(_)) => {
-                self.make_folder_link(cx);
-                return;
-            }
+            // A link to a folder needs a choice of chats first, and the button
+            // for it is among the links.
+            Some(Dialog::Idle(_) | Dialog::Speaker { .. } | Dialog::Audience { .. } | Dialog::FolderLinks(_)) => return,
             Some(Dialog::OfferBirthday { .. }) => {
                 self.offer_birthday(window, cx);
                 return;
@@ -1356,18 +1373,7 @@ impl Rustgram {
             // The gallery is as high as boxMaxListHeight where the window has the room.
             .when(wallpaper, |el| el.max_h_full().flex().flex_col())
             .when(!title.is_empty(), |el| {
-                el.child(
-                    div()
-                        .flex_none()
-                        .h(px(48.)) // boxTitleHeight
-                        .pl(px(24.))
-                        .pt(px(13.))
-                        .text_size(px(16.))
-                        .line_height(px(22.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(c("boxTitleFg"))
-                        .child(title),
-                )
+                el.child(heading(title))
             })
             // boxPadding under a title: nothing above, 8 below. Without one
             // it has 14 above, and boxTopMargin over that.
@@ -1379,13 +1385,7 @@ impl Rustgram {
                 }
             })
             .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .justify_end()
-                    // buttonPadding of defaultBox: 6 between the buttons, 10 around them
-                    .gap(px(6.))
-                    .p(px(10.))
+                buttons()
                     .child(
                         button("box-cancel", cancel, "lightButtonFg")
                             .on_click(cx.listener(|this, _, window, cx| this.close_dialog(window, cx))),

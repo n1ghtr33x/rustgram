@@ -95,10 +95,6 @@ impl Rustgram {
         .detach();
     }
 
-    /// Enter in the box with the links. A link needs a choice of chats first,
-    /// and the button for it is among the links.
-    pub fn make_folder_link(&mut self, _: &mut Context<Self>) {}
-
     /// Makes a link with these chats of the folder. The box with its links is open.
     pub fn new_folder_link(&mut self, folder: i32, chosen: Vec<i64>, cx: &mut Context<Self>) {
         let client = self.td.as_ref().map(|td| td.client);

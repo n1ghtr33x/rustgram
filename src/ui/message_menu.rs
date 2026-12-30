@@ -31,7 +31,9 @@ impl Rustgram {
         menu.quoted = range
             .filter(|_| !secret)
             .and_then(|range| crate::messages::quotes::Quoted::new(&menu.message, range));
-        menu.secret = secret;
+        let whole = Some(&menu.message.text).filter(|_| menu.message.service.is_none());
+        menu.foreign = menu.picked.as_ref().or(whole).filter(|_| !secret).cloned();
+        menu.foreign = menu.foreign.filter(|text| crate::messages::translate::is_foreign(text));
         menu.link = self.selecting.borrow().link(key);
         // Here it tells whether it is hidden still.
         if let Some(media) = menu.message.media.as_mut().filter(|media| media.veiled) {
@@ -192,12 +194,8 @@ pub fn message_menu(
             },
         )));
     }
-    let part = menu.picked.clone();
-    let whole = Some(&message.text).filter(|_| message.service.is_none()).cloned();
-    let foreign = part.clone().or(whole).filter(|_| !menu.secret);
-    let foreign = foreign.filter(|text| crate::messages::translate::is_foreign(text));
-    if let Some(text) = foreign {
-        let (id, part) = (message.id, part.is_some());
+    if let Some(text) = menu.foreign.clone() {
+        let (id, part) = (message.id, menu.picked.is_some());
         items.push(menu_item("translate", "menu_translate", "Перевести", scale).on_click(cx.listener(
             move |this, _, window, cx| {
                 this.menu = None;

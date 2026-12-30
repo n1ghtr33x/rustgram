@@ -208,8 +208,9 @@ pub struct Menu {
     /// chosen one. `show_menu` finds it out.
     pub may_choose: bool,
     pub up_to: bool,
-    /// Of a secret chat: the server is not asked to translate it.
-    pub secret: bool,
+    /// The text to translate, if it is in another language. The server is not
+    /// asked to do it in a secret chat.
+    pub foreign: Option<String>,
     /// While messages are chosen: whether this is one of them
     pub choosing: Option<bool>,
     /// Whether the message, or one of those chosen, may not be copied

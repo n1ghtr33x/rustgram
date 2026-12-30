@@ -67,14 +67,8 @@ pub fn keep_short(field: &Entity<TextInput>, most: usize, cx: &mut Context<Rustg
 
 /// How many days a month has. Without a year it can be a leap one.
 fn month_days(month: i32, year: i32) -> Option<i32> {
-    let leap = year == 0 || (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0));
-    Some(match month {
-        2 if leap => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        1..=12 => 31,
-        _ => return None,
-    })
+    let year = if year == 0 { 2000 } else { year as i64 };
+    (1..=12).contains(&month).then(|| crate::messages::dates::shape((year, month as u32)).2 as i32)
 }
 
 fn today() -> types::Birthdate {

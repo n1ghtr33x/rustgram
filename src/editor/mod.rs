@@ -3,7 +3,7 @@
 //! photo_editor_controls.cpp of Telegram Desktop.
 
 mod crop;
-mod draw;
+pub mod draw;
 mod enhance;
 mod frame;
 mod legend;
@@ -19,7 +19,7 @@ pub use scene::{Edits, Scene};
 use crate::{
     app::{hidden, keys},
     kit::{anim, grab, icons::icon, lang::t, theme::c, tooltip::tip},
-    media::attach::{self, Attachment, Source, outgoing},
+    media::{attach::{self, Attachment, Source, outgoing}, motion::opaque_bgra},
     ui::{Rustgram, TITLE, key_stop, menu_item, popup, step_focus},
 };
 use frame::{Drag, Pt, Rect, Turn, View};
@@ -29,7 +29,7 @@ use gpui::{
     Stateful, WeakEntity, Window, anchored, canvas, deferred, div, linear_color_stop, linear_gradient, point,
     prelude::*, px, size,
 };
-use image::{Frame, RgbImage, RgbaImage, imageops};
+use image::{RgbImage, RgbaImage, imageops};
 use paint::Brushes;
 use std::{
     cell::{Cell, RefCell},
@@ -340,11 +340,6 @@ fn at(point: Point<Pixels>) -> Pt {
     (point.x.as_f32(), point.y.as_f32())
 }
 
-/// A picture whose colours go blue, green, red already
-fn shown(picture: RgbaImage) -> Arc<RenderImage> {
-    Arc::new(RenderImage::new(vec![Frame::new(picture)]))
-}
-
 impl Focusable for Editor {
     fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
         self.focus.clone()
@@ -419,7 +414,7 @@ impl Editor {
             let seen = seen?;
             // A quarter of the size: what is blurred has no small things.
             let small = imageops::thumbnail(&seen, seen.width() / 4 + 1, seen.height() / 4 + 1);
-            Some(shown(imageops::fast_blur(&small, 6.)))
+            Some(opaque_bgra(imageops::fast_blur(&small, 6.)))
         });
         let source = self.source.clone();
         let read = cx.background_executor().spawn(async move {
@@ -672,7 +667,7 @@ impl Editor {
         for layer in &mut self.layers {
             let (Some(has), Some(picture)) = (layer.has, &layer.picture) else { continue };
             if layer.shown.as_ref().is_none_or(|(turn, _)| *turn != view.turn) {
-                let new = (view.turn, shown(draw::turned(picture.clone(), view.turn)));
+                let new = (view.turn, opaque_bgra(draw::turned(picture.clone(), view.turn)));
                 if let Some((_, old)) = layer.shown.replace(new) {
                     let _ = window.drop_image(old);
                 }

@@ -2,6 +2,7 @@
 //! people for whom a privacy setting makes an exception.
 
 use crate::{
+    chats::folders::row as person_row,
     media::attach,
     kit::boxes::Dialog,
     kit::emoji,
@@ -11,7 +12,7 @@ use crate::{
     media::record::FilmWriter,
     kit::lang::{t, tf, tn},
     settings::window::{
-        Access, Exceptions, PERIODS, Page, Private, Settings, Wheel, Who, after, danger, gap, head, note, period, row,
+        Access, Exceptions, Glyph, PERIODS, Page, Private, Settings, Wheel, Who, after, danger, gap, head, note, period, row,
         row_link, wheels,
     },
     kit::theme::c,
@@ -1734,16 +1735,7 @@ impl Rustgram {
                     }
                     _ => group.then(|| "все участники".into()),
                 };
-                div()
-                    .id(("except", id as u64))
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .px(px(24.))
-                    .py(px(6.))
-                    .min_h(px(44.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(c("windowBgOver")))
+                person_row(("except", id as u64))
                     .child(avatar(id, &name, photo, 32.))
                     .child(
                         div()
@@ -1775,15 +1767,7 @@ impl Rustgram {
         {
             let mut kind = |id: &'static str, sign, label, about, on: bool, change: fn(&mut Exceptions)| {
                 kinds.push(
-                    div()
-                        .id(id)
-                        .flex()
-                        .items_center()
-                        .gap(px(12.))
-                        .px(px(24.))
-                        .py(px(6.))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(c("windowBgOver")))
+                    person_row((id, 0))
                         .child(
                             div()
                                 .flex_none()
@@ -1883,7 +1867,7 @@ impl Rustgram {
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .child(Sign(sign));
+                .child(Glyph(sign, "activeButtonFg", 1.));
             crate::kit::tooltip::tip(button, tip)
         };
         let line = |top: f32| div().absolute().left(px(22.)).right(px(22.)).top(px(top)).truncate().text_center();
@@ -1938,18 +1922,7 @@ impl Rustgram {
     }
 }
 
-/// An icon on a button of the main colour, where the scale of the screen is
-/// not at hand
-#[derive(IntoElement)]
-struct Sign(&'static str);
-
-impl RenderOnce for Sign {
-    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
-        icon(self.0, c("activeButtonFg"), window.scale_factor())
-    }
-}
-
-/// A box that is marked or not, for the same reason
+/// A box that is marked or not, where the scale of the screen is not at hand
 #[derive(IntoElement)]
 struct Mark(bool);
 

@@ -3,7 +3,7 @@
 
 use crate::{
     kit::anim::{self, Ghost},
-    kit::boxes::{button, label},
+    kit::boxes::{button, buttons, heading, label},
     kit::lang::{t, tf},
     kit::theme::c,
     media::{
@@ -16,7 +16,7 @@ use crate::{
     ui::Rustgram,
 };
 use gpui::{
-    AnyElement, App, Context, Div, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Point, SharedString, Window,
+    AnyElement, App, Context, Div, FocusHandle, KeyDownEvent, MouseButton, Point, SharedString, Window,
     anchored, deferred, div, prelude::*, px,
 };
 use std::{cell::RefCell, time::Instant};
@@ -232,26 +232,10 @@ impl Rustgram {
             .flex()
             .flex_col()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .children((!title.is_empty()).then(|| {
-                div()
-                    .flex_none()
-                    .h(px(48.)) // boxTitleHeight
-                    .pl(px(24.))
-                    .pt(px(13.))
-                    .text_size(px(16.))
-                    .line_height(px(22.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(c("boxTitleFg"))
-                    .child(title)
-            }))
+            .children((!title.is_empty()).then(|| heading(title)))
             .child(div().id("media-box-body").flex_1().min_h_0().overflow_y_scroll().child(body))
             .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .justify_end()
-                    .gap(px(6.))
-                    .p(px(10.))
+                buttons()
                     .children((!matches!(about, About::Cache)).then(|| {
                         button("media-box-cancel", t("lng_cancel"), "lightButtonFg")
                             .on_click(cx.listener(|this, _, window, cx| this.close_media_box(window, cx)))

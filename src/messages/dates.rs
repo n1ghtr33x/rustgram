@@ -34,7 +34,7 @@ fn step((year, month): (i64, u32), by: i64) -> (i64, u32) {
 
 /// The empty places before the first day, the number of that day and how
 /// many days there are.
-fn shape((year, month): (i64, u32)) -> (usize, i64, i64) {
+pub fn shape((year, month): (i64, u32)) -> (usize, i64, i64) {
     let first = model::days(year, month, 1);
     let (next_year, next_month) = step((year, month), 1);
     // 1970-01-01 was a Thursday.

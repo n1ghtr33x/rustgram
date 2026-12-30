@@ -5,6 +5,7 @@
 use super::{Editor, draw, scene::Body};
 use crate::{
     kit::{anim, emoji, lang::t, theme::c},
+    media::motion,
     stickers::{
         panel::{EMOJI_COLUMNS, EmojiRow, INNER, StickerRow, add_rows},
         panel_find::{all_emoji, want},
@@ -80,12 +81,9 @@ fn read_picture(bytes: Vec<u8>) -> Result<RgbaImage> {
     Ok(picture.to_rgba8())
 }
 
-/// A frame of a moving sticker, whose colours go blue first
+/// A frame of a moving sticker, or an emoji
 fn read_frame(frame: &RenderImage) -> Result<RgbaImage> {
-    let size = frame.size(0);
-    let mut pixels = frame.as_bytes(0).unwrap_or_default().to_vec();
-    pixels.as_chunks_mut::<4>().0.iter_mut().for_each(|pixel| pixel.swap(0, 2));
-    RgbaImage::from_raw(size.width.0 as u32, size.height.0 as u32, pixels).ok_or_else(|| anyhow!("no pixels"))
+    motion::rgba(frame).ok_or_else(|| anyhow!("no pixels"))
 }
 
 /// A sticker that has been downloaded
@@ -182,7 +180,7 @@ impl Editor {
 
     fn emoji_put(&mut self, index: u16, cx: &mut Context<Self>) {
         self.menu = None;
-        self.picture_put(0.25, move || Ok(image::load_from_memory(&draw::emoji_png(index))?.to_rgba8()), cx);
+        self.picture_put(0.25, move || read_frame(&emoji::sprite(index, 72., 1.)), cx);
         cx.notify();
     }
 

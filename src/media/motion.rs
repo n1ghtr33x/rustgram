@@ -410,6 +410,14 @@ impl Loop {
     }
 }
 
+/// The way back: the first frame as an ordinary picture
+pub fn rgba(image: &RenderImage) -> Option<RgbaImage> {
+    let (size, pixels) = (image.size(0), image.as_bytes(0)?.to_vec());
+    let mut picture = RgbaImage::from_raw(size.width.0 as u32, size.height.0 as u32, pixels)?;
+    picture.pixels_mut().for_each(|pixel| pixel.0.swap(0, 2));
+    Some(picture)
+}
+
 /// Wraps pixels that are BGRA already.
 pub fn opaque_bgra(image: RgbaImage) -> Arc<RenderImage> {
     Arc::new(RenderImage::new(vec![Frame::new(image)]))

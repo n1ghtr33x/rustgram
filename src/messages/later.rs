@@ -8,6 +8,7 @@ use crate::{
     kit::input::TextInput,
     kit::lang::t,
     messages::dates::{Page, date_name},
+    settings::window::Glyph,
     telegram::model::{self, Message},
     kit::theme::c,
     ui::{Rustgram, menu_item, popup},
@@ -116,17 +117,7 @@ fn turned(at: i64, by: i64, now: i64) -> i64 {
     (at + by).clamp(now + 2 * SOONEST, now + LONGEST)
 }
 
-/// The sign on the day, where the scale of the screen is not at hand
-#[derive(IntoElement)]
-struct Sign;
-
-impl RenderOnce for Sign {
-    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
-        icon("menu_calendar", c("menuIconFg"), window.scale_factor())
-    }
-}
-
-/// The calendar, which wants that scale too
+/// The calendar, where the scale of the screen is not at hand
 #[derive(IntoElement)]
 struct Calendar(WeakEntity<Rustgram>, (i64, u32), i64);
 
@@ -300,7 +291,7 @@ impl Rustgram {
         };
         let day = field(&when.day)
             .flex()
-            .child(div().id("when-calendar").flex_none().cursor_pointer().child(Sign).on_click(cx.listener(
+            .child(div().id("when-calendar").flex_none().cursor_pointer().child(Glyph("menu_calendar", "menuIconFg", 1.)).on_click(cx.listener(
                 |this, _, _, cx| this.when_calendar(cx),
             )))
             .on_scroll(cx.listener(|this, event, _, cx| this.when_wheel(86400, event, cx)));

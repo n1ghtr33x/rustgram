@@ -494,7 +494,8 @@ impl Rustgram {
             let mut shown = choice.shown.borrow_mut();
             shown.0 = count;
             if choice.sweep.is_none() {
-                shown.1 = acts(&self.choice_chats(), self.me, self.folder).into_iter().map(|(act, _)| act).collect();
+                let chosen: Vec<&Chat> = self.chats.iter().filter(|chat| choice.ids.contains(&chat.id)).collect();
+                shown.1 = acts(&chosen, self.me, self.folder).into_iter().map(|(act, _)| act).collect();
             }
         }
         let (count, acts) = self.chat_list.choice.shown.borrow().clone();
