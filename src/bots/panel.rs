@@ -29,6 +29,7 @@ use gpui::{
     WindowControlArea, WindowHandle, WindowOptions, canvas, div, img, prelude::*, px, rgb, size,
 };
 use std::{
+    cell::Cell,
     path::PathBuf,
     rc::{Rc, Weak},
     sync::Arc,
@@ -98,6 +99,9 @@ pub struct Question {
     pub face: Option<PathBuf>,
 }
 
+/// Where the page is, and the scale of the window
+type Room = (Bounds<Pixels>, f32);
+
 pub struct Panel {
     title: String,
     /// The name of the bot, below the page when there is no button
@@ -124,7 +128,7 @@ pub struct Panel {
     picture: Option<Arc<RenderImage>>,
     /// What the colours were at the last drawing
     seen: Option<u32>,
-    place: Rc<std::cell::Cell<Option<(Bounds<Pixels>, f32)>>>,
+    place: Rc<Cell<Option<Room>>>,
 }
 
 /// A colour of the page's own, or one of the theme that goes on with it
@@ -199,12 +203,16 @@ pub async fn open(
                     }
                 })
                 .detach();
+                // Nothing else takes the keys here: Escape is for the
+                // question over the page.
+                let focus = cx.focus_handle();
+                window.focus(&focus, cx);
                 Panel {
                     title,
                     foot,
                     events,
                     page: Weak::new(),
-                    focus: cx.focus_handle(),
+                    focus,
                     loaded: false,
                     back: false,
                     items: Vec::new(),
@@ -437,7 +445,6 @@ impl Panel {
             .flex_1()
             .min_w_0()
             .h(px(40.))
-            .flex_none()
             .rounded(px(6.)) // callRadius
             .overflow_hidden()
             .bg(bg)

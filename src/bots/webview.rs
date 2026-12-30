@@ -14,7 +14,7 @@ use futures::channel::{mpsc::UnboundedSender, oneshot};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
-    path::Path,
+    path::{Path, PathBuf},
     rc::Rc,
 };
 use webview2_com::{
@@ -51,6 +51,9 @@ const LEAVE: u32 = WM_APP + 2;
 const LONGEST: usize = 12 << 20;
 /// So many events may wait for the program. A page that sends more is not heard.
 const WAITING: usize = 256;
+
+/// The address of the made-up page
+const MADE_UP: &str = "rustgram.example";
 
 /// Gives the page the way to talk that it knows from Telegram Desktop.
 const SCRIPT: &str = include_str!("webview.js");
@@ -91,7 +94,8 @@ pub enum Event {
 
 pub enum Page {
     Url(String),
-    /// Made up for looking at the program without an account
+    /// Made up for looking at the program without an account. It gets an
+    /// address that no net knows: only a page with one may ask for the camera.
     Html(&'static str),
 }
 
@@ -125,7 +129,8 @@ struct Inner {
     /// The script tells with this word that the user has touched the page,
     /// and the page does not know it.
     secret: String,
-    made_up: bool,
+    /// The folder of the made-up page
+    made_up: Option<PathBuf>,
     /// Whoever waits for the window to be gone
     _gone: oneshot::Sender<()>,
 }
@@ -169,10 +174,18 @@ impl WebPage {
         data: &Path,
         events: UnboundedSender<Event>,
     ) -> Result<(Self, oneshot::Receiver<()>)> {
-        let made_up = matches!(page, Page::Html(_));
-        if let Page::Url(url) = &page {
-            ensure!(is_safe(url), "not a safe address");
-        }
+        let made_up = match &page {
+            Page::Url(url) => {
+                ensure!(is_safe(url), "not a safe address");
+                None
+            }
+            Page::Html(html) => {
+                let folder = data.join("page");
+                std::fs::create_dir_all(&folder)?;
+                std::fs::write(folder.join("index.html"), html)?;
+                Some(folder)
+            }
+        };
         let mut secret = [0; 24];
         getrandom::fill(&mut secret).map_err(|error| anyhow::anyhow!("no random numbers: {error}"))?;
         let secret = secret.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -297,7 +310,6 @@ impl Inner {
     ) -> windows::core::Result<()> {
         // The handlers find the window by its handle, so that it can go away.
         let hwnd = self.hwnd;
-        let made_up = self.made_up;
         let tell = move |event| {
             if let Some(inner) = find(hwnd) {
                 inner.tell(event);
@@ -361,8 +373,7 @@ impl Inner {
                         args.Uri(&mut url)?;
                         args.IsUserInitiated(&mut clicked)?;
                         let url = take_pwstr(url);
-                        let own = made_up && url.starts_with("data:");
-                        if !own && (!is_safe(&url) || crate::messages::interact::is_telegram(&url)) {
+                        if !is_safe(&url) || crate::messages::interact::is_telegram(&url) {
                             args.SetCancel(true)?;
                             tell(Event::Link(url, clicked.as_bool()));
                         }
@@ -444,14 +455,20 @@ impl Inner {
             self.color(self.back.get());
             self.lay();
             controller.SetIsVisible(true)?;
+            if let Some(folder) = &self.made_up {
+                let (host, folder) = (HSTRING::from(MADE_UP), HSTRING::from(folder.as_os_str()));
+                let view = view.cast::<ICoreWebView2_3>()?;
+                view.SetVirtualHostNameToFolderMapping(&host, &folder, COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY)?;
+            }
+            let start = match page {
+                Page::Url(url) => url,
+                Page::Html(_) => format!("https://{MADE_UP}/index.html"),
+            };
             let ready = view.clone();
             view.AddScriptToExecuteOnDocumentCreated(
                 &HSTRING::from(script(&self.secret)),
                 &AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(
-                    move |_, _| match &page {
-                        Page::Url(url) => ready.Navigate(&HSTRING::from(url)),
-                        Page::Html(html) => ready.NavigateToString(&HSTRING::from(*html)),
-                    },
+                    move |_, _| ready.Navigate(&HSTRING::from(&start)),
                 )),
             )
         }
@@ -503,6 +520,10 @@ impl Inner {
                     }
                     Job::Show(shown) => {
                         let _ = ShowWindow(self.hwnd, if shown { SW_SHOWNA } else { SW_HIDE });
+                        // The keys are for what stands in place of the page.
+                        if !shown && GetActiveWindow() == self.parent {
+                            let _ = SetFocus(Some(self.parent));
+                        }
                     }
                     // Only in the window in front: the focus would bring it there.
                     Job::Focus if GetActiveWindow() == self.parent => {

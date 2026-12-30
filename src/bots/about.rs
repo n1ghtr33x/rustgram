@@ -5,7 +5,7 @@ use crate::{
     kit::{emoji, lang::t, theme::c},
     messages::rich::{self, Entity},
     telegram::{
-        model::{Media, fit},
+        model::Media,
         requests, td,
     },
     ui::Rustgram,
@@ -69,7 +69,8 @@ impl Rustgram {
         };
         let room = (width - 40.).min(WIDE);
         let picture = about.media.as_ref().map(|media| {
-            let (w, h) = fit(media.width, media.height, room, 260.);
+            // As wide as the bubble; a tall one is cut.
+            let (w, h) = (room, (room * media.height / media.width.max(1.)).min(room));
             let moving = media.motion.and_then(|file| self.motions.show(file, self.files.get(&file)?, (w * scale, h * scale)));
             let frame = moving.map(img);
             let frame = frame.or_else(|| self.files.get(&media.file).map(|path| img(path.clone())));
@@ -77,8 +78,11 @@ impl Rustgram {
             div()
                 .w(px(room))
                 .h(px(h))
+                // The picture covers its place and is larger than it.
+                .overflow_hidden()
+                .rounded_t(px(16.))
                 .bg(c("windowBgOver"))
-                .children(frame.map(|el| el.size_full().object_fit(gpui::ObjectFit::Cover)))
+                .children(frame.map(|el| el.size_full().rounded_t(px(16.)).object_fit(gpui::ObjectFit::Cover)))
         });
         // No message has such a number, so its selection is its own.
         let key = (chat, i64::MIN + 1);
@@ -96,10 +100,9 @@ impl Rustgram {
             &cx.weak_entity(),
         );
         let bubble = div()
-            .id("bot-about")
+            .flex_none()
             .max_w(px(room))
-            .max_h_full()
-            .overflow_y_scroll()
+            .overflow_hidden()
             .rounded(px(16.)) // bubbleRadiusLarge
             .bg(c("msgInBg"))
             .text_color(c("historyTextInFg"))
@@ -120,7 +123,9 @@ impl Rustgram {
                         .child(words),
                 )
             });
-        let place = div().absolute().inset_0().p(px(12.)).flex().items_center().justify_center();
-        Some(place.child(bubble).into_any_element())
+        let middle = div().min_h_full().p(px(12.)).flex().flex_col().items_center().justify_center().child(bubble);
+        let list = div().id("bot-about").size_full().overflow_y_scroll().child(middle);
+        let list = crate::kit::scroll::scrolled("bot-about-scroll", list, |bar| bar.history());
+        Some(div().absolute().inset_0().child(list).into_any_element())
     }
 }
