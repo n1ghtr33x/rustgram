@@ -1180,12 +1180,13 @@ impl Rustgram {
                 messages.push((12, model::Message { id, text, album: 7, ..message.clone() }));
             }
         }
+        let own = self.chat(3).filter(|_| more).and_then(|chat| chat.messages.iter().rev().find(|m| m.out)).cloned();
+        if let Some(own) = own {
+            self.toast_reaction(&own, 3, 3, ReactionKind::Emoji("🔥".into()), true, cx);
+        }
         for (at, (chat, message)) in messages.into_iter().enumerate() {
             let note = Note { newest: at as i32 + 1, ..self.note_about(chat, &message, true) };
             self.toast(at as i32 + 1, self.cover_note(note), cx);
-        }
-        if let Some(own) = self.chat(3).filter(|_| more).and_then(|chat| chat.messages.iter().rev().find(|m| m.out)).cloned() {
-            self.toast_reaction(&own, 3, 3, ReactionKind::Emoji("🔥".into()), true, cx);
         }
     }
 
@@ -1456,7 +1457,8 @@ impl Popup {
                         })
                     })
                 });
-                let both = div().absolute().right(px(8.)).bottom(px(8.)).flex().gap(px(2.)).child(read).children(reply);
+                let both = div().absolute().right(px(8.)).bottom(px(8.)).rounded(px(6.)).bg(c("notificationBg"));
+                let both = both.flex().gap(px(2.)).child(read).children(reply);
                 let shown = [self.hovered as u8 as f32];
                 el.child(anim::follow("actions", shown, ACTIONS, both, |el, [t]| el.opacity(t)))
             })

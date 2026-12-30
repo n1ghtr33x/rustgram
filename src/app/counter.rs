@@ -94,7 +94,7 @@ fn digits(text: &str, font: i32) -> Option<(i32, i32, Vec<u8>)> {
             let _ = TextOutW(screen, 0, 0, &wide);
             let _ = GdiFlush();
             let all = std::slice::from_raw_parts(bits as *const u8, (size.cx * size.cy * 4) as usize);
-            let covered = all.chunks_exact(4).map(|pixel| pixel[1]).collect();
+            let covered = all.iter().skip(1).step_by(4).copied().collect();
             SelectObject(screen, old);
             covered
         });
