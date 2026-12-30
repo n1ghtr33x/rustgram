@@ -147,7 +147,7 @@ impl Rustgram {
 
     /// The state of the connection, as setupConnectionType has it: TDLib only
     /// has the transport over TCP.
-    fn connection_type(&self) -> String {
+    pub(super) fn connection_type(&self) -> String {
         match (self.chat_list.proxy, self.link.is_some()) {
             (true, true) => t("lng_connection_proxy_connecting").into(),
             (true, false) => tf("lng_connection_proxy", &[("transport", "TCP")]),

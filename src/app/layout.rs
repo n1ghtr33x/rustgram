@@ -115,6 +115,13 @@ pub struct Layout {
     pub still: bool,
     /// The cross ends the program, and Windows starts it with an open window
     pub no_tray: bool,
+    /// WorkMode and trayIconMonochrome: no icon near the clock, no button on
+    /// the taskbar, and the icon as a plain plane. Without an icon the cross
+    /// may still leave the button.
+    pub no_tray_icon: bool,
+    pub no_button: bool,
+    pub plain_icon: bool,
+    pub to_taskbar: bool,
     pub start_open: bool,
     /// WindowTitleContent: what the title of the window does not name
     pub no_title_chat: bool,
@@ -145,6 +152,8 @@ pub struct Layout {
     pub recent: Vec<String>,
     /// The rows of the settings that a search has led to, the last one first
     pub recent_settings: Vec<String>,
+    /// The accounts that tell nothing: Notifications::System::selectAccounts
+    pub quiet_accounts: Vec<u32>,
     /// The brushes of the photo editor, as `Brushes::line` writes them down
     pub brushes: String,
     /// The language to translate messages into, if one was chosen, those that
@@ -314,7 +323,7 @@ impl Layout {
     }
 
     /// The settings that are only written down when they are on
-    fn flags(&mut self) -> [(&'static str, &mut bool); 44] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 48] {
         let [day, night] = &mut self.themes.files;
         [
             ("use_system_proxy", &mut self.proxy_system),
@@ -350,6 +359,10 @@ impl Layout {
             ("noise_suppression_off", &mut self.noise_stays),
             ("share_sound", &mut self.share_sound),
             ("close_to_tray_off", &mut self.no_tray),
+            ("clock_icon_off", &mut self.no_tray_icon),
+            ("taskbar_button_off", &mut self.no_button),
+            ("clock_icon_plain", &mut self.plain_icon),
+            ("close_to_taskbar", &mut self.to_taskbar),
             ("start_in_tray_off", &mut self.start_open),
             ("caption_chat_off", &mut self.no_title_chat),
             ("caption_account_off", &mut self.no_title_account),
@@ -417,6 +430,9 @@ impl Layout {
                 }
                 ("recent_emoji", value) => {
                     layout.recent = value.split_whitespace().map(String::from).collect();
+                }
+                ("quiet_accounts", value) => {
+                    layout.quiet_accounts = value.split_whitespace().filter_map(|number| number.parse().ok()).collect();
                 }
                 ("recent_settings", value) => {
                     layout.recent_settings = value.split_whitespace().map(String::from).collect();
@@ -555,6 +571,8 @@ impl Layout {
             false => format!("{name} = {}\n", words.join(" ")),
         };
         let recent = list("recent_emoji", &self.recent) + &list("recent_settings", &self.recent_settings);
+        let numbers: Vec<String> = self.quiet_accounts.iter().map(u32::to_string).collect();
+        let recent = recent + &list("quiet_accounts", &numbers);
         let recent = recent + &list("translate_skip", &self.translate_skip) + &list("spell_skip", &self.spell_skip);
         let recent = match self.brushes.is_empty() {
             true => recent,
@@ -929,7 +947,7 @@ mod tests {
             let layout = Layout { folders_look, ..Layout::default() };
             assert_eq!(Layout::parse(&layout.text()), layout);
         }
-        let layout = Layout { scale: Some(150), proxy_wait: Some(30), proxy_switch: true, ..Layout::default() };
+        let layout = Layout { scale: Some(150), proxy_wait: Some(30), proxy_switch: true, quiet_accounts: vec![2, 3], no_button: true, ..Layout::default() };
         assert_eq!(Layout::parse(&layout.text()), layout);
         assert_eq!(Layout::parse("scale = 7"), Layout::default());
         // Russian is the language until another one is named.

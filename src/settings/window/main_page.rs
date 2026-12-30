@@ -94,7 +94,7 @@ impl Rustgram {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(page.title()),
             )
-            .when(page == Page::Main, |el| {
+            .when(page == Page::Main && self.login.is_none(), |el| {
                 el.child(button("settings-search", "top_bar_search").on_click(cx.listener(
                     |this, _, window, cx| this.turn_to(Page::Search, window, cx),
                 )))
@@ -327,7 +327,39 @@ impl Rustgram {
         .detach();
     }
 
+    /// CreateIntroSettings: what can be chosen before signing in
+    fn before_login_page(&self, scale: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let [language, connection, system, faq] =
+            [t("lng_settings_language"), t("lng_settings_connection_type"), t("own_system"), t("lng_settings_faq")];
+        let mut body = vec![
+            page_row("settings-language", "menu_translate", language, self.interface_name(), scale)
+                .on_click(cx.listener(|this, _, window, cx| this.turn_to(Page::Interface, window, cx)))
+                .into_any_element(),
+            page_row("proxies", "menu_network", connection, self.connection_type(), scale)
+                .on_click(cx.listener(|this, _, window, cx| this.ask_proxies(window, cx)))
+                .into_any_element(),
+            page_row("settings-system", "menu_settings", system, String::new(), scale)
+                .on_click(cx.listener(|this, _, window, cx| this.turn_to(Page::System, window, cx)))
+                .into_any_element(),
+            gap().into_any_element(),
+        ];
+        body.extend(self.scale_rows(scale, cx));
+        body.extend([
+            gap().into_any_element(),
+            head(t("lng_settings_themes")).into_any_element(),
+            self.theme_tiles(cx).into_any_element(),
+            gap().into_any_element(),
+            page_row("settings-faq", "menu_faq", faq, String::new(), scale)
+                .on_click(cx.listener(|this, _, window, cx| this.open_faq(window, cx)))
+                .into_any_element(),
+        ]);
+        body
+    }
+
     pub fn main_page(&self, scale: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if self.login.is_some() {
+            return self.before_login_page(scale, cx);
+        }
         let me = self.people.get(&self.me).cloned().unwrap_or_default();
         // Cover of settings_main.cpp
         let line = |top: f32| div().absolute().left(px(112.)).right(px(64.)).top(px(top)).truncate();
@@ -451,7 +483,9 @@ impl Rustgram {
         body.push(gap().into_any_element());
         body.extend(self.scale_rows(scale, cx));
         body.push(gap().into_any_element());
-        body.push(note(format!("Rustgram {}", env!("CARGO_PKG_VERSION"))).pt(px(10.)).into_any_element());
+        body.extend(self.help_rows(scale, cx));
+        body.push(gap().into_any_element());
+        body.push(self.about_line(cx));
         body
     }
 

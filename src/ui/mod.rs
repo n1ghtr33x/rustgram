@@ -442,6 +442,8 @@ pub struct Rustgram {
     pub profile_menu: Option<Point<Pixels>>,
     /// The menu of a whole chat
     pub chat_menu: Option<(i64, Point<Pixels>)>,
+    /// The menu of an account in the main menu
+    pub account_menu: Option<(u32, Point<Pixels>)>,
     pub folder_menu: Option<(i32, Point<Pixels>)>,
     pub dialog: Option<Dialog>,
     pub boxes: crate::kit::boxes::Boxes,
@@ -689,6 +691,7 @@ impl Rustgram {
             profile_menu: None,
             chosen: Default::default(),
             chat_menu: None,
+            account_menu: None,
             folder_menu: None,
             dialog: None,
             boxes: Default::default(),

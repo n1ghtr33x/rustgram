@@ -103,6 +103,8 @@ const LINKS: &[(&str, Page, &str)] = &[
     ("appearance/stickers-and-emoji", Page::Stickers, ""),
     ("appearance/stickers-and-emoji/emoji/quick-reaction", Page::Chats, "quick-reaction"),
     ("power-saving", Page::Chats, "moving"),
+    ("ask-question", Page::Main, "settings-ask"),
+    ("features", Page::Main, "settings-features"),
     ("language", Page::Language, ""),
     ("language/show-button", Page::Language, "translate-show"),
     ("language/do-not-translate", Page::Language, "translate-skip"),
@@ -112,6 +114,8 @@ const LINKS: &[(&str, Page, &str)] = &[
 fn written(section: &SettingsSection) -> String {
     use SettingsSection as S;
     let (name, rest) = match section {
+        S::AskQuestion => ("ask-question", ""),
+        S::Features => ("features", ""),
         S::Appearance(section) => ("appearance", section.subsection.as_str()),
         S::ChatFolders(section) => ("folders", section.subsection.as_str()),
         S::DataAndStorage(section) => ("data", section.subsection.as_str()),
@@ -155,8 +159,7 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) {
         if matches!(section, Some(SettingsSection::Faq)) {
-            let faq = crate::kit::lang::t("lng_settings_faq_link").to_string();
-            return self.open_article(faq, window, cx);
+            return self.open_faq(window, cx);
         }
         if self.settings.is_none() {
             self.open_settings(window, cx);

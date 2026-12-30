@@ -1324,3 +1324,7 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_proxy_switched" = "Прокси не отвечал, включён другой";
 "own_proxy_no_system" = "В Windows прокси не задан: соединение прямое";
 "own_proxy_drop_sure" = "Удалить все прокси? Нажмите ещё раз";
+"own_about_text" = "Неофициальный клиент Telegram для Windows. Написан на Rust: окна рисует GPUI, с серверами Telegram говорит TDLib.";
+"own_about_licence" = "Лицензия GNU GPL версии 3 или новее";
+"own_lock_after_own" = "Другое время";
+"own_support_demo" = "Это пример: поддержку Telegram здесь не спросить";

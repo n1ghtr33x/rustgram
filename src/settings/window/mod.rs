@@ -13,6 +13,7 @@ use gpui::{
 use std::{cell::Cell, collections::HashMap, rc::Rc};
 use tdlib_rs::{enums::OptionValue, types};
 
+mod about;
 mod account_page;
 mod devices;
 mod guests;
@@ -212,6 +213,8 @@ struct Layer {
 pub struct Settings {
     /// Windows starts the program
     pub autostart: bool,
+    /// «Send to» of Explorer knows the program.
+    pub send_to: bool,
     page: Page,
     /// How far the pages on the way here are scrolled
     scrolls: HashMap<Page, ScrollHandle>,
@@ -362,7 +365,9 @@ impl Rustgram {
 
     pub fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings = None;
-        window.focus(&gpui::Focusable::focus_handle(&self.composer, cx), cx);
+        // A page for signing in takes it from there to its own field.
+        let focus = if self.login.is_some() { self.root_focus.clone() } else { gpui::Focusable::focus_handle(&self.composer, cx) };
+        window.focus(&focus, cx);
         cx.notify();
     }
 
@@ -377,7 +382,9 @@ impl Rustgram {
         if settings.searched.take_if(|found| *found == page).is_some() {
             return self.turn_to(Page::Search, window, cx);
         }
-        match page.up() {
+        // Before signing in there is only one page with others behind it.
+        let up = if self.login.is_none() { page.up() } else { (page != Page::Main).then_some(Page::Main) };
+        match up {
             Some(page) => self.turn_to(page, window, cx),
             None => self.close_settings(window, cx),
         }

@@ -99,6 +99,12 @@ pub enum Step {
     Timer { seconds: i32 },
     /// After how long they do
     Period { wheel: Wheel },
+    /// The computer is locked when nobody has touched it for so many hours and minutes.
+    Away { wheels: [Wheel; 2] },
+    /// What this program is
+    About,
+    /// Before a question to the volunteers
+    Support,
     /// The day, the month and the year of one's birth
     Birthday { wheels: [Wheel; 3] },
     /// A kind of chats is turned on or off, though some do not follow it.
@@ -530,6 +536,9 @@ async fn send(step: Step, texts: Vec<String>, me: i64, client: i32) -> Result<Ou
         Step::Timer { .. }
         | Step::Period { .. }
         | Step::Birthday { .. }
+        | Step::Away { .. }
+        | Step::About
+        | Step::Support
         | Step::Scope { .. }
         | Step::ClearAlerts { .. } => {
             Outcome::Done("")
@@ -582,6 +591,9 @@ fn pretend(
         | Step::Timer { .. }
         | Step::Period { .. }
         | Step::Birthday { .. }
+        | Step::Away { .. }
+        | Step::About
+        | Step::Support
         | Step::Scope { .. }
         | Step::ClearAlerts { .. }
         | Step::Session { .. }
@@ -644,6 +656,9 @@ pub fn form_words(form: &Form) -> (&'static str, &'static str, &'static str) {
         Step::DropCode => (t("own_turn_the_passcode_off"), t("own_turn_off"), "attentionButtonFg"),
         Step::DropPublic => (t("lng_edit_privacy_profile_photo_public_remove"), t("lng_box_delete"), "attentionButtonFg"),
         Step::Timer { .. } => (t("lng_settings_ttl_title"), t("lng_sure_enable"), "lightButtonFg"),
+        Step::Away { .. } => (t("lng_passcode_autolock"), t("lng_settings_save"), "lightButtonFg"),
+        Step::About => ("Rustgram", "", "lightButtonFg"),
+        Step::Support => (t("lng_settings_ask_question"), t("lng_settings_ask_ok"), "lightButtonFg"),
         Step::Period { .. } => (t("lng_manage_messages_ttl_title"), t("lng_settings_save"), "lightButtonFg"),
         Step::Birthday { .. } => (t("lng_settings_birthday_title"), t("lng_settings_save"), "lightButtonFg"),
         Step::Scope { .. } => (t("lng_notification_exceptions_title"), t("lng_box_ok"), "lightButtonFg"),
@@ -750,6 +765,7 @@ impl Rustgram {
             Step::Picture { .. } | Step::DropPicture | Step::DropPublic => {}
             Step::Timer { .. } | Step::Period { .. } | Step::Birthday { .. } | Step::Forget { .. } => {}
             Step::Scope { .. } | Step::ClearAlerts { .. } => {}
+            Step::Away { .. } | Step::About | Step::Support => {}
             Step::Session { .. } | Step::Site { .. } | Step::LeaveSite { .. } => {}
             Step::Device => field(t("lng_settings_device_name"), false),
             Step::Phone => field(t("own_new_number_for_example"), false),
@@ -887,6 +903,20 @@ impl Rustgram {
             Step::Period { wheel } => {
                 self.close_dialog(window, cx);
                 return self.ask_timer(PERIODS[wheel.index()], window, cx);
+            }
+            Step::Away { wheels: [hours, minutes] } => {
+                let after = (hours.index() * 60 + minutes.index()) as u32;
+                // TimeInput::showError: no time at all is not saved.
+                if after == 0 {
+                    return;
+                }
+                self.close_dialog(window, cx);
+                return self.change_layout(|layout| layout.lock_after = Some(after), cx);
+            }
+            Step::About => return self.close_dialog(window, cx),
+            Step::Support => {
+                self.close_dialog(window, cx);
+                return self.ask_support(window, cx);
             }
             Step::Birthday { wheels } => {
                 self.close_dialog(window, cx);
@@ -1157,6 +1187,8 @@ impl Rustgram {
             Step::Code { .. } => t("own_digits_and_letters_are")
                 .into(),
             Step::DropCode | Step::Period { .. } | Step::Birthday { .. } => String::new(),
+            Step::Away { .. } | Step::About => String::new(),
+            Step::Support => t("lng_settings_ask_sure").into(),
             Step::Session { .. } | Step::Device | Step::Site { .. } => String::new(),
             Step::LeaveSite { domain, .. } => tf("lng_settings_disconnect_sure", &[("domain", domain)]),
             Step::DropPublic => t("lng_edit_privacy_profile_photo_public_about").into(),
@@ -1191,6 +1223,10 @@ impl Rustgram {
                 Some(wheels(vec![self.wheel(0, 1., wheel, |i| period(PERIODS[i]), cx)]))
             }
             Step::Birthday { wheels } => Some(self.birthday_box(wheels, cx)),
+            Step::Away { wheels: [hours, minutes] } => Some(wheels(vec![
+                self.wheel(0, 0.5, hours, |i| tn("lng_hours_tiny", i as i64, &[]), cx),
+                self.wheel(1, 0.5, minutes, |i| tn("lng_minutes_tiny", i as i64, &[]), cx),
+            ])),
             _ => None,
         };
         let view = match form.step {
@@ -1201,6 +1237,13 @@ impl Rustgram {
                 });
                 Some(row_link(t("lng_notification_exceptions_view"), open).mt(px(16.)))
             }
+            Step::Support => {
+                let faq = cx.listener(|this, _, window, cx| {
+                    this.close_dialog(window, cx);
+                    this.open_faq(window, cx)
+                });
+                Some(row_link(t("lng_settings_faq_button"), faq).mt(px(16.)))
+            }
             _ => None,
         };
         let card = match form.step {
@@ -1208,6 +1251,7 @@ impl Rustgram {
             Step::Site { id } => self.site_card(id),
             _ => None,
         };
+        let about = matches!(form.step, Step::About).then(|| self.about_card(cx));
         type Flip = fn(&mut Step) -> Option<&mut bool>;
         let marks: Vec<(&'static str, String, bool, Flip)> = match &form.step {
             Step::Forget { shipping, payment, sure: false } => vec![
@@ -1258,6 +1302,7 @@ impl Rustgram {
             .children(view)
             .children(marks)
             .children(card)
+            .children(about)
             .children(form.fields.iter().map(|field| {
                 div()
                     .mt(px(10.))
