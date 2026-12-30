@@ -20,7 +20,10 @@ use std::{
     collections::HashMap,
     time::{Duration, Instant},
 };
-use tdlib_rs::{enums::Chats, functions, types};
+use tdlib_rs::{
+    enums::{ChatFolder, Chats},
+    functions, types,
+};
 
 /// Which chats are chosen, and of which folder
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -40,6 +43,8 @@ pub struct Shared {
     /// The chats of the open box, and whether they are taken. Those that can
     /// not be have the reason instead.
     picked: Vec<(i64, Result<bool, &'static str>)>,
+    /// The folder that is asked about before it goes away
+    leaving: i32,
 }
 
 /// chatlist_update_period, which Telegram has set to an hour
@@ -173,14 +178,30 @@ impl Rustgram {
                 false => self.shared_ask(Pick::Leave(id), left, window, cx),
             };
         };
+        self.chat_list.shared.leaving = id;
         cx.spawn_in(window, async move |this, cx| {
-            let found = functions::get_chat_folder_chats_to_leave(id, client).await;
-            let found = found.map_or(Vec::new(), |Chats::Chats(found)| found.chat_ids);
-            let _ = this.update_in(cx, |this, window, cx| match found.is_empty() {
-                true => this.ask(Dialog::DeleteFolder { id }, window, cx),
-                false => {
-                    let left = found.into_iter().map(|chat| (chat, Ok(true))).collect();
-                    this.shared_ask(Pick::Leave(id), left, window, cx)
+            // ExtractSuggestRemoving: all that can be left, and Telegram says
+            // which of them came with the folder.
+            let mut inside = Vec::new();
+            let mut came = Vec::new();
+            if let Ok(ChatFolder::ChatFolder(folder)) = functions::get_chat_folder(id, client).await
+                && folder.is_shareable
+                && let Ok(Chats::Chats(found)) = functions::get_chat_folder_chats_to_leave(id, client).await
+            {
+                inside = [folder.pinned_chat_ids, folder.included_chat_ids].concat();
+                came = found.chat_ids;
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                // Another folder was asked about meanwhile.
+                if std::mem::take(&mut this.chat_list.shared.leaving) != id {
+                    return;
+                }
+                let public = |id: &i64| this.chat(*id).is_some_and(|chat| chat.kind != ChatKind::Private);
+                let mut left: Vec<_> = inside.into_iter().filter(public).map(|id| (id, Ok(came.contains(&id)))).collect();
+                left.sort_by_key(|(_, came)| *came != Ok(true));
+                match left.is_empty() {
+                    true => this.ask(Dialog::DeleteFolder { id }, window, cx),
+                    false => this.shared_ask(Pick::Leave(id), left, window, cx),
                 }
             });
         })

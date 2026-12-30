@@ -7,12 +7,13 @@ use crate::{
     kit::lang::{t, tf},
     search::filters::{Filters, Kind},
     search::finder::{around_marked, matches},
+    search::{Wanted, in_chat},
     telegram::model::{self, ARCHIVE, ChatKind, Mark, Message, plural},
     kit::theme::c,
     ui::{Rustgram, avatar},
 };
-use gpui::{AnyElement, Context, Div, FontWeight, Stateful, div, prelude::*, px};
-use std::time::Duration;
+use gpui::{AnyElement, Context, Div, FontWeight, Stateful, canvas, div, prelude::*, px};
+use std::{cell::Cell, rc::Rc, time::Duration};
 use tdlib_rs::{
     enums::{self, Chats, FoundMessages, Users},
     functions, types,
@@ -28,6 +29,9 @@ pub fn hashtag(query: &str) -> Option<&str> {
     (word.starts_with(['#', '$']) && word.chars().count() > 1).then_some(word)
 }
 
+/// defaultDialogRow, and how many of them are made beyond what is seen
+const ROW: f32 = 62.;
+const SPARE: usize = 5;
 /// searchedBarHeight
 const HEADER: f32 = 28.;
 
@@ -87,6 +91,8 @@ pub struct Global {
     tags: Vec<String>,
     /// Changes with every search, so that late answers are dropped
     pub number: u64,
+    /// Where the messages begin in the list, as it was drawn last
+    top: Rc<Cell<f32>>,
 }
 
 impl Rustgram {
@@ -305,26 +311,18 @@ impl Rustgram {
         let list = global.filters.unarchived.then_some(enums::ChatList::Main);
         let since = global.filters.since(model::now()) as i32;
         let (posts, inside) = (global.posts, global.inside);
+        let secret = inside.and_then(|id| self.chat(id)).is_some_and(|chat| chat.secret.is_some());
         let tag = hashtag(&query).filter(|_| posts).map(String::from);
         cx.spawn(async move |this, cx| {
-            let answer = match tag {
-                _ if inside.is_some() => {
-                    let (chat, from) = (inside.unwrap_or(0), next.parse().unwrap_or(0));
-                    let found =
-                        functions::search_chat_messages(chat, None, query, None, from, 0, PAGE, kind, client).await;
-                    found.map(|enums::FoundChatMessages::FoundChatMessages(page)| {
-                        let next = Some(page.next_from_message_id).filter(|id| *id != 0);
-                        FoundMessages::FoundMessages(types::FoundMessages {
-                            total_count: page.total_count,
-                            messages: page.messages,
-                            next_offset: next.map(|id| id.to_string()).unwrap_or_default(),
-                        })
-                    })
+            let answer = match (inside, tag) {
+                (Some(chat), _) => {
+                    let wanted = Wanted { chat, secret, topic: None, query, sender: None, kind };
+                    in_chat(wanted, next, PAGE, client).await.map(FoundMessages::FoundMessages)
                 }
-                Some(tag) => {
+                (None, Some(tag)) => {
                     functions::search_public_messages_by_tag(tag, next, PAGE, client).await
                 }
-                None if posts => {
+                (None, None) if posts => {
                     // Never for stars
                     functions::search_public_posts(query, next, PAGE, 0, client).await.and_then(
                         |found| {
@@ -341,7 +339,7 @@ impl Rustgram {
                         },
                     )
                 }
-                None => {
+                (None, None) => {
                     functions::search_messages(
                         list, query, next, PAGE, kind, place, since, 0, client,
                     )
@@ -437,7 +435,14 @@ impl Rustgram {
             };
             rows.push(header(label).into_any_element());
         }
-        for (at, hit) in global.messages.iter().enumerate() {
+        // There may be hundreds of them: only those in sight are made.
+        let count = global.messages.len();
+        let scroll = &self.chat_list.scroll;
+        let view = Some(scroll.bounds().size.height.as_f32()).filter(|view| *view > 0.).unwrap_or(1200.);
+        let first = ((-scroll.offset().y.as_f32() - global.top.get()) / ROW).floor().max(0.) as usize;
+        let seen = first.saturating_sub(SPARE).min(count)..(first + (view / ROW) as usize + 2 + SPARE).min(count);
+        let mut hits = Vec::with_capacity(seen.len());
+        for (at, hit) in global.messages.iter().enumerate().take(seen.end).skip(seen.start) {
             // A chat is announced a little later than its messages are found.
             let Some(chat) = self.chat(hit.chat) else { continue };
             let author = hit.author.as_ref().filter(|author| **author != chat.title);
@@ -446,14 +451,26 @@ impl Rustgram {
             let row = found_row(("hit", at as u64), Some(hit.date), &chat.title, author, text);
             let photo = avatar(chat.id, &chat.title, chat.photo.as_ref(), 46.);
             let (chat, id) = (hit.chat, hit.id);
-            rows.push(
+            hits.push(
                 self.found_menu(chat, row, cx)
+                    .absolute()
+                    .top(px(at as f32 * ROW))
                     .child(photo.absolute().left(px(10.)).top(px(8.)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.show_message(chat, id, window, cx)
-                    }))
-                    .into_any_element(),
+                    })),
             );
+        }
+        if count > 0 {
+            let (scroll, top) = (scroll.clone(), global.top.clone());
+            let measure = canvas(
+                move |bounds, _, _| {
+                    top.set((bounds.top() - scroll.bounds().top() - scroll.offset().y).as_f32());
+                },
+                |_, _, _, _| {},
+            );
+            let block = div().relative().flex_none().w_full().h(px(count as f32 * ROW));
+            rows.push(block.child(measure.absolute().size_full()).children(hits).into_any_element());
         }
         if !global.next.is_empty() && !global.messages.is_empty() {
             let loading = global.waiting > 0;
@@ -597,7 +614,7 @@ fn found_row(
         .relative()
         .flex_none()
         .w_full()
-        .h(px(62.))
+        .h(px(ROW))
         .cursor_pointer()
         .hover(|s| s.bg(c("dialogsBgOver")))
         .child(

@@ -136,27 +136,21 @@ impl Rustgram {
 
     /// Sets a rule at once, and takes it back when Telegram does not agree.
     pub fn archive_rule(&mut self, change: impl FnOnce(&mut Rules), cx: &mut Context<Self>) {
-        let Some(old) = self.chat_list.archive.rules.clone() else { return };
-        let mut new = old.clone();
-        change(&mut new);
-        self.archive_ruled(new.clone(), cx);
+        let Some(rules) = &mut self.chat_list.archive.rules else { return };
+        change(rules);
+        let new = rules.clone();
+        cx.notify();
         let Some(client) = self.client() else { return };
         cx.spawn(async move |this, cx| {
             if let Err(error) = functions::set_archive_chat_list_settings(new, client).await {
                 let _ = this.update(cx, |this, cx| {
-                    if this.client() == Some(client) {
-                        this.archive_ruled(old, cx);
-                    }
+                    // Something else may have been changed meanwhile.
+                    this.archive_load(cx);
                     this.notify_user(format!("{}: {}", t("own_settings_failed"), error.message), cx);
                 });
             }
         })
         .detach();
-    }
-
-    fn archive_ruled(&mut self, rules: Rules, cx: &mut Context<Self>) {
-        self.chat_list.archive.rules = Some(rules);
-        cx.notify();
     }
 
     /// The title, the text and the button of a box about the archive

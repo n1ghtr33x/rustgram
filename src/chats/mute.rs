@@ -108,6 +108,11 @@ impl Rustgram {
         cx.notify();
     }
 
+    fn mute_on(&self, (chat, topic): Thread) -> bool {
+        let own = topic.and_then(|id| self.forums.topic(chat, id)?.muted);
+        own.unwrap_or_else(|| self.chat(chat).is_some_and(|chat| chat.muted))
+    }
+
     /// Whether the notifications come without a sound
     pub fn mute_silent(&self, (chat, topic): Thread) -> bool {
         let usual = || self.chat(chat).and_then(|chat| self.scope_sound(chat.kind)) == Some(0);
@@ -229,11 +234,15 @@ impl Rustgram {
                 this.ask(Dialog::Secret(Ask::Mute(Page::Pick(thread))), window, cx);
             },
         )));
-        let words = t("lng_mute_menu_duration_forever");
-        let item = menu_item("mute-forever", "menu_mute", words, scale).text_color(c("attentionButtonFg"));
+        // MuteItem
+        let (name, words, color, seconds) = match self.mute_on(thread) {
+            true => ("menu_unmute", t("lng_mute_menu_duration_unmute"), "boxTextFgGood", 0),
+            false => ("menu_mute", t("lng_mute_menu_duration_forever"), "attentionButtonFg", FOREVER),
+        };
+        let item = menu_item("mute-forever", name, words, scale).text_color(c(color));
         items.push(item.on_click(cx.listener(move |this, _, _, cx| {
             this.mute_close();
-            this.mute_thread(thread, FOREVER, cx);
+            this.mute_thread(thread, seconds, cx);
         })));
         Some(popup(at, items, cx.listener(|this, _, _, cx| {
             this.mute_close();

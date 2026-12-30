@@ -49,7 +49,7 @@ pub struct Topic {
     unread: i32,
     pub read_outbox: i64,
     /// Whether it is muted, unless it follows the group
-    muted: Option<bool>,
+    pub muted: Option<bool>,
     pub(super) settings: types::ChatNotificationSettings,
     last: Option<Message>,
 }
