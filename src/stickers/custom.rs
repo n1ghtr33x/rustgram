@@ -216,6 +216,9 @@ impl Rustgram {
     /// A custom emoji goes into the text. Without Premium one can send them
     /// only to oneself.
     pub fn emoji_put_custom(&mut self, item: &StickerItem, window: &mut Window, cx: &mut Context<Self>) {
+        if self.story.is_some() {
+            return self.story_custom_put(item, cx);
+        }
         if !self.may_have_status() && self.selected != Some(self.me) {
             return self.notify_user(t("lng_animated_emoji_text").replace("**", ""), cx);
         }

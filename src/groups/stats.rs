@@ -578,7 +578,7 @@ impl Rustgram {
 
     /// The main button, which exists only for a post
     pub fn leave_stats(&mut self, stats: &Stats, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(message) = stats.message {
+        if let Some(message) = stats.message.filter(|message| crate::stories::story::number(*message).is_none()) {
             self.section_forward();
             self.show_message(stats.chat, message, window, cx);
         }
@@ -710,6 +710,9 @@ impl Rustgram {
             .when(!people.is_empty(), |el| el.child(title("Самые активные")).children(people))
             .when(!copies.is_empty(), |el| el.child(title("Кто поделился")).children(copies));
         match stats.message {
+            Some(message) if crate::stories::story::number(message).is_some() => {
+                (crate::kit::lang::t("lng_stats_story_title"), div().child(body), "")
+            }
             Some(_) => ("Статистика записи", div().child(body), "К записи"),
             None => ("Статистика", div().child(body), ""),
         }
@@ -881,8 +884,10 @@ impl Rustgram {
 
 /// Where a post was passed on in public
 async fn copies_of(chat: i64, message: i64, client: i32) -> Vec<(i64, i64, i32)> {
-    let found =
-        functions::get_message_public_forwards(chat, message, String::new(), 50, client).await;
+    let found = match crate::stories::story::number(message) {
+        Some(story) => functions::get_story_public_forwards(chat, story, String::new(), 50, client).await,
+        None => functions::get_message_public_forwards(chat, message, String::new(), 50, client).await,
+    };
     let found = match found {
         Ok(enums::PublicForwards::PublicForwards(found)) => found.forwards,
         Err(error) => {
@@ -903,7 +908,30 @@ async fn copies_of(chat: i64, message: i64, client: i32) -> Vec<(i64, i64, i32)>
     copies.collect()
 }
 
+async fn about_story(chat: i64, story: i32, client: i32) -> Result<Parts, types::Error> {
+    let enums::StoryStatistics::StoryStatistics(found) =
+        functions::get_story_statistics(chat, story, true, client).await?;
+    let mut stats = Stats::default();
+    if let Ok(enums::Story::Story(story)) = functions::get_story(chat, story, false, client).await
+        && let Some(info) = story.interaction_info
+    {
+        stats.numbers = vec![
+            ("Просмотры", info.view_count as f64, 0., 0.),
+            ("Пересылки", info.forward_count as f64, 0., 0.),
+            ("Реакции", info.reaction_count as f64, 0., 0.),
+        ];
+    }
+    let charts = vec![
+        ("Взаимодействия", found.story_interaction_graph),
+        ("Реакции", found.story_reaction_graph),
+    ];
+    Ok((stats, charts))
+}
+
 async fn about_post(chat: i64, message: i64, client: i32) -> Result<Parts, types::Error> {
+    if let Some(story) = crate::stories::story::number(message) {
+        return about_story(chat, story, client).await;
+    }
     let enums::MessageStatistics::MessageStatistics(found) =
         functions::get_message_statistics(chat, message, true, client).await?;
     let mut stats = Stats::default();

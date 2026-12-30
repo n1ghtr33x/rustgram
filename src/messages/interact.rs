@@ -5,7 +5,7 @@ use crate::{
     kit::boxes::Dialog,
     kit::emoji,
     kit::icons::icon,
-    telegram::model::{self, Button, ButtonLook, Message, Poll, Press, Reaction, ReactionKind, plural},
+    telegram::model::{Button, ButtonLook, Message, Poll, Press, Reaction, ReactionKind, plural},
     messages::reactions::{self, Face},
     messages::rich::Link,
     kit::theme::c,
@@ -771,16 +771,6 @@ pub fn poll_view(
         } else {
             div().mt(px(4.)).text_color(dim).child(total).into_any_element()
         })
-}
-
-/// The day of the last visit is no use for a post; its place is taken by this.
-pub fn story_time(date: i64) -> String {
-    let age = (model::now() - date).max(0) / 60;
-    match age {
-        0 => "только что".into(),
-        1..60 => format!("{age} {} назад", plural(age as i32, ["минуту", "минуты", "минут"])),
-        _ => model::date_time(date),
-    }
 }
 
 #[cfg(test)]

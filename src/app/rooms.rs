@@ -1092,9 +1092,7 @@ impl Rustgram {
             | Update::ServiceNotification(_)
             | Update::TermsOfService(_)
             | Update::FreezeState(_)
-            | Update::SpeedLimitNotification(_)
-            | Update::StoryPostSucceeded(_)
-            | Update::StoryPostFailed(_) => None,
+            | Update::SpeedLimitNotification(_) => None,
             update => Some(update),
         }
     }

@@ -3,8 +3,9 @@
 //! lookupAreaHandler of media_stories_controller.cpp
 
 use crate::{
+    editor::{Edits, scene::{Body, Item, Thing}},
     kit::{anim, emoji, theme::c},
-    messages::{interact::short_count, rich::Link},
+    messages::{interact::{short_count, web_address}, rich::Link},
     stories::beside::Place,
     telegram::{model::ReactionKind, requests::{reaction_kind, reaction_type}},
     ui::Rustgram,
@@ -116,6 +117,31 @@ impl Area {
         if let What::Reaction { flipped, .. } = &mut self.what {
             *flipped = self.x > 0.5;
         }
+    }
+
+    /// Words on a photo that are an address can be pressed in its story:
+    /// ItemLink. The photo, `baked` large after the editor, lies in the middle.
+    pub fn links(edits: &Edits, baked: (f32, f32)) -> Vec<Self> {
+        let scale = (9. / baked.0).min(16. / baked.1);
+        let (w, h) = edits.turn.size(baked);
+        let middle = edits.crop.map_or((w / 2., h / 2.), |crop| crop.center());
+        let link = |thing: &Thing| {
+            let Body::Text(text) = &thing.body else { return None };
+            let url = web_address(&text.typed)?;
+            let (x, y) = edits.turn.map((thing.center.0 - middle.0, thing.center.1 - middle.1));
+            let angle = thing.angle + 90. * edits.turn.quarters as f32;
+            Some(Self {
+                x: 0.5 + x * scale / 9.,
+                y: 0.5 + y * scale / 16.,
+                w: thing.size.0 * scale / 9.,
+                h: thing.size.1 * scale / 16.,
+                angle: if edits.turn.flip { -angle } else { angle }.rem_euclid(360.),
+                round: 0.02,
+                what: What::Link(url),
+            })
+        };
+        let seen = |area: &Self| (0. ..=1.).contains(&area.x) && (0. ..=1.).contains(&area.y);
+        edits.items.iter().filter_map(Item::thing).filter_map(link).filter(seen).collect()
     }
 
     /// The same for Telegram
@@ -467,6 +493,35 @@ mod tests {
         assert!(x > 0.3 && y > 0.3);
         let [(x, y, _), _] = tails(0., true);
         assert!(x < -0.3 && y > 0.3, "{x} {y}");
+    }
+
+    #[test]
+    fn words_with_an_address_become_a_link() {
+        let text = |typed: &str, center| {
+            let words = crate::editor::scene::Text {
+                text: String::new(),
+                typed: typed.into(),
+                color: 0,
+                size: 10.,
+                look: crate::editor::scene::Look::Opaque,
+                face: crate::editor::scene::Face::Default,
+                align: crate::editor::scene::Align::Center,
+            };
+            Item::Thing(Thing { center, size: (90., 16.), angle: 10., flip: false, faint: false, body: Body::Text(words) })
+        };
+        // A photo of 180 to 160 becomes one of 90 to 160 in the middle of the story.
+        let mut edits = Edits { items: vec![text("example.com", (100., 40.)), text("hello", (100., 40.))], ..Edits::default() };
+        edits.crop = Some(crate::editor::frame::Rect::new(90., 0., 90., 160.));
+        let links = Area::links(&edits, (90., 160.));
+        let [link] = &links[..] else { panic!("{links:?}") };
+        let near = |a: f32, b: f32| (a - b).abs() < 0.001;
+        assert!(near(link.x, 0.5 - 35. / 90.) && near(link.y, 0.25) && near(link.w, 1.) && near(link.h, 0.1));
+        assert_eq!(link.what, What::Link("http://example.com".into()));
+        // Turned once with the clock, it lies on its side, higher and to the right.
+        edits.turn.quarters = 1;
+        let link = &Area::links(&edits, (160., 90.))[0];
+        assert!(link.x > 0.5 && link.y < 0.5 && near(link.angle, 100.));
+        assert!(link.sent().is_some() && Area::reaction(ReactionKind::Paid).sent().is_some());
     }
 
     #[test]

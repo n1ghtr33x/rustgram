@@ -5,10 +5,10 @@
 mod crop;
 pub mod draw;
 mod enhance;
-mod frame;
+pub mod frame;
 mod legend;
 mod paint;
-mod scene;
+pub mod scene;
 mod stickers;
 mod things;
 mod typing;
@@ -57,6 +57,9 @@ const PHOTO: usize = 0;
 /// The part of the photo that is seen under the magnifying glass
 const SHARP: usize = 1;
 const ITEMS: usize = 2;
+
+/// What was done to a photo, to which file, and the steps back from there
+pub type Edited = (PathBuf, Edits, Scene);
 
 /// What the window keeps of the editor
 #[derive(Default)]
@@ -144,7 +147,6 @@ pub struct Editor {
     before: Edits,
     photo: Option<Arc<RgbImage>>,
     /// A photo for a story: only that one is improved with the wheel (_storyPhoto).
-    /// ponytail: always false until stories are made in the editor.
     story: bool,
     /// How much it is improved, the photo after that, and when it was changed
     enhance: u8,
@@ -222,6 +224,26 @@ impl Rustgram {
         let (owner, brushes) = (cx.weak_entity(), Brushes::read(&self.layout.brushes).unwrap_or_default());
         let editor = cx.new(|cx| Editor::new(owner, which, source, before, scene, brushes, cx));
         editor.update(cx, |editor, cx| editor.load(seen, window, cx));
+        window.focus(&editor.focus_handle(cx), cx);
+        self.editor.open = Some(editor);
+        cx.notify();
+    }
+
+    /// Opens the editor for the photo of a new story, with what was done to it
+    /// before.
+    pub fn editor_open_story(
+        &mut self,
+        (source, before, scene): Edited,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let seen = hidden::handle(window).and_then(grab::grab);
+        let (owner, brushes) = (cx.weak_entity(), Brushes::read(&self.layout.brushes).unwrap_or_default());
+        let editor = cx.new(|cx| Editor::new(owner, PathBuf::new(), source, before, scene, brushes, cx));
+        editor.update(cx, |editor, cx| {
+            editor.story = true;
+            editor.load(seen, window, cx)
+        });
         window.focus(&editor.focus_handle(cx), cx);
         self.editor.open = Some(editor);
         cx.notify();
@@ -497,8 +519,11 @@ impl Editor {
             let ready = work.await;
             let _ = this.update_in(cx, |this, window, cx| match ready {
                 Ok(ready) => {
-                    let _ = owner.update(cx, |app, _| {
-                        if let Some(photo) = app.photos.iter_mut().find(|photo| photo.path == which) {
+                    let story = this.story;
+                    let _ = owner.update(cx, |app, cx| {
+                        if story {
+                            app.story_edited(ready, cx);
+                        } else if let Some(photo) = app.photos.iter_mut().find(|photo| photo.path == which) {
                             *photo = ready;
                         }
                     });

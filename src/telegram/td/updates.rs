@@ -568,6 +568,11 @@ impl Rustgram {
             Update::NewCallSignalingData(u) => self.on_call_signal(u.call_id, u.data),
             Update::WebAppMessageSent(u) => self.on_app_message_sent(u.web_app_launch_id, cx),
             Update::ChatActiveStories(u) => self.on_stories(u.active_stories),
+            Update::Story(u) => self.on_story(&u.story, cx),
+            Update::StoryDeleted(u) => self.story_gone(u.story_poster_chat_id, u.story_id, cx),
+            Update::StoryStealthMode(u) => {
+                self.tales.stealth = (u.active_until_date.into(), u.cooldown_until_date.into())
+            }
             Update::MessageContentOpened(u) => {
                 let message = self
                     .chat_mut(u.chat_id)

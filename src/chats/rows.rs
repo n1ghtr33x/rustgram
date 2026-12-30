@@ -373,7 +373,7 @@ impl Rustgram {
     /// SessionController::openPeerStories: the stories of the chat whose photo
     /// has the ring, and of nobody after it. Returns whether there are any.
     pub fn watch_ring(&mut self, chat: i64, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(stories) = self.stories.iter().find(|stories| stories.chat == chat).cloned() else { return false };
+        let Some(stories) = self.stories_of(chat).cloned() else { return false };
         let at = stories.ids.iter().position(|id| *id > stories.read).unwrap_or(0);
         self.watch_all(vec![stories], 0, at, window, cx);
         true

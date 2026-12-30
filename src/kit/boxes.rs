@@ -118,8 +118,6 @@ pub enum Dialog {
     NewStickers(crate::stickers::sticker_maker::Maker),
     /// A new task for a checklist
     Task { chat: i64, message: i64, field: Entity<TextInput> },
-    /// Who may see a story of the user
-    Audience { id: i32, now: tdlib_rs::enums::StoryPrivacySettings },
     Translation(crate::messages::translate::Translation),
     /// Who voted or reacted
     Crowd(crate::messages::about::Crowd),
@@ -136,8 +134,6 @@ pub enum Dialog {
     /// Links of a folder, and somebody else's folder
     FolderLinks(crate::chats::folder_links::Links),
     FolderInvite(crate::chats::folder_links::Invite),
-    /// The caption of a published story, and whether it had no formatting
-    Caption { id: i32, field: Entity<TextInput>, old: String, plain: bool },
     /// In whose name to write
     Speaker { chat: i64 },
     /// After how long something ends by itself
@@ -220,14 +216,18 @@ pub struct Boxes {
 }
 
 impl Boxes {
-    /// What makes two boxes the same one. The steps of a new group, and what
-    /// the list of contacts asks, lie over one another.
+    /// What makes two boxes the same one. The steps of a new group, what the
+    /// list of contacts asks, and who may see a story lie over one another.
     fn kind(dialog: &Dialog) -> impl PartialEq + use<> {
         let step = match dialog {
             Dialog::Contacts(contacts) => Some(contacts.step()),
             _ => None,
         };
-        (std::mem::discriminant(dialog), step)
+        let story = match dialog {
+            Dialog::Story(post) => Some(std::mem::discriminant(&post.task)),
+            _ => None,
+        };
+        (std::mem::discriminant(dialog), step, story)
     }
 
     /// showBox with LayerOption::KeepOther: `new` lies over the open box,
@@ -370,8 +370,7 @@ impl Rustgram {
                 window.focus(&if empty { text } else { url }.focus_handle(cx), cx)
             }
             Dialog::OfferBirthday { date, .. } => window.focus(&date.focus_handle(cx), cx),
-            Dialog::Caption { field, .. }
-            | Dialog::Task { field, .. }
+            Dialog::Task { field, .. }
             | Dialog::Album { field, .. }
             | Dialog::Gif { field, .. }
             | Dialog::SetName { field, .. } => window.focus(&field.focus_handle(cx), cx),
@@ -381,7 +380,10 @@ impl Rustgram {
             Dialog::Font(fonts) => window.focus(&fonts.find().focus_handle(cx), cx),
             Dialog::Contact { first, .. } => window.focus(&first.focus_handle(cx), cx),
             Dialog::NewStickers(maker) => window.focus(&maker.title.focus_handle(cx), cx),
-            Dialog::Story(post) => window.focus(&post.caption.focus_handle(cx), cx),
+            Dialog::Story(post) => {
+                let field = post.is_typed().then(|| post.caption.focus_handle(cx));
+                window.focus(&field.unwrap_or(self.dialog_focus.clone()), cx)
+            }
             Dialog::Manage(manage) => window.focus(&manage.first.focus_handle(cx), cx),
             Dialog::When(when) => window.focus(&when.time.focus_handle(cx), cx),
             Dialog::Poll(making) => window.focus(&making.question.focus_handle(cx), cx),
@@ -638,7 +640,7 @@ impl Rustgram {
             }
             // A link to a folder needs a choice of chats first, and the button
             // for it is among the links.
-            Some(Dialog::Idle(_) | Dialog::Speaker { .. } | Dialog::Audience { .. } | Dialog::FolderLinks(_)) => return,
+            Some(Dialog::Idle(_) | Dialog::Speaker { .. } | Dialog::FolderLinks(_)) => return,
             Some(Dialog::OfferBirthday { .. }) => {
                 self.offer_birthday(window, cx);
                 return;
@@ -668,8 +670,10 @@ impl Rustgram {
         let Some(dialog) = self.dialog.take() else { return };
         // An answer ends what the boxes were about, so those under this one
         // are closed with it. A box that only tells something closes alone,
-        // and what a mini app waits for under it goes on waiting.
-        let tells = matches!(dialog, Dialog::Alert(_) | Dialog::Notice(_) | Dialog::Giveaway(_) | Dialog::Qr(_) | Dialog::Open(_));
+        // and what a mini app waits for under it goes on waiting. So does the
+        // box of a story, when it is chosen who may see it.
+        let tells = matches!(dialog, Dialog::Alert(_) | Dialog::Notice(_) | Dialog::Giveaway(_) | Dialog::Qr(_) | Dialog::Open(_))
+            || self.boxes.under.iter().any(|(under, _)| matches!(under, Dialog::Story(_)));
         if !tells {
             self.web_pending = None;
             self.boxes.under.clear();
@@ -704,12 +708,6 @@ impl Rustgram {
             Dialog::DeleteFolder { id, left } => self.folder_drop_agreed(id, left, window, cx),
             Dialog::Story(post) => self.publish_story(post, cx),
             Dialog::DeleteStory { id } => self.delete_story(id, cx),
-            Dialog::Caption { id, field, old, .. } => {
-                let new = field.read(cx).text().trim().to_string();
-                if new != old {
-                    self.save_caption(id, new, cx);
-                }
-            }
             Dialog::Task { chat, message, field } => {
                 let text = field.read(cx).text().trim().to_string();
                 self.add_task(chat, message, text, cx);
@@ -745,7 +743,7 @@ impl Rustgram {
             Dialog::Crowd(_) | Dialog::Report(_) | Dialog::Proxies(_) => {}
             Dialog::UseProxy(proxy) => self.use_proxy(proxy, cx),
             Dialog::Language { english } => self.change_layout(|layout| layout.english = english, cx),
-            Dialog::Contacts(_) | Dialog::Idle(_) | Dialog::Audience { .. } => {}
+            Dialog::Contacts(_) | Dialog::Idle(_) => {}
             Dialog::Saved | Dialog::Tune(_) => {}
             Dialog::Journal(_) | Dialog::Speaker { .. } => {}
             Dialog::Stats(stats) => self.leave_stats(&stats, window, cx),
@@ -1147,7 +1145,8 @@ impl Rustgram {
                 ("", text(note), "Удалить", "attentionButtonFg")
             }
             Dialog::Story(post) => {
-                ("Новая история", self.story_box(post, scale, cx), "Опубликовать", "lightButtonFg")
+                let (title, action, color) = self.story_titles(post);
+                (title, self.story_box(post, scale, cx), action, color)
             }
             Dialog::EndSession { id } => {
                 let what = if id.is_some() { "этот сеанс" } else { "все сеансы, кроме этого" };
@@ -1191,12 +1190,6 @@ impl Rustgram {
             Dialog::FolderInvite(invite) => {
                 let (body, action) = self.folder_invite_box(invite, cx);
                 ("Папка с чатами", body, action, "lightButtonFg")
-            }
-            Dialog::Caption { field, plain, .. } => {
-                let line = div().pb(px(6.)).border_b_1().border_color(c("shadowFg")).child(field.clone());
-                let lost = "Жирный текст, ссылки и другое оформление подписи пропадут, если её изменить.";
-                let body = div().child(line).when(!*plain, |el| el.child(text(lost.into()).mt(px(12.))));
-                ("Подпись к истории", body, "Сохранить", "lightButtonFg")
             }
             Dialog::NewStickers(maker) => ("Новые стикеры", self.maker_box(maker), "Готово", "lightButtonFg"),
             Dialog::Task { field, .. } => {
@@ -1350,9 +1343,6 @@ impl Rustgram {
                 ("", text(note.into()), "Играть", "lightButtonFg")
             }
             Dialog::Pay(bill) => ("Оплата", self.pay_box(bill, cx), bill.action(), "lightButtonFg"),
-            Dialog::Audience { id, now } => {
-                ("Кто видит историю", self.audience_box(*id, now, cx), "", "lightButtonFg")
-            }
             Dialog::DeleteStory { .. } => {
                 let note = "Удалить эту историю? Вернуть её не получится.";
                 ("", text(note.into()), "Удалить", "attentionButtonFg")

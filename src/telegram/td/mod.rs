@@ -273,6 +273,7 @@ impl Rustgram {
         (self.me, self.folders) = (main.me, main.folders.clone());
         (self.chats, self.people) = (main.chats.clone(), main.people.clone());
         (self.stories, self.badges) = (main.stories.clone(), main.badges.clone());
+        (self.tales.hidden, self.tales.stealth) = (main.tales.hidden.clone(), main.tales.stealth);
         if let (Some(td), Some(main)) = (&mut self.td, &main.td) {
             (td.groups, td.usernames) = (main.groups.clone(), main.usernames.clone());
             (td.notify, td.usual) = (main.notify.clone(), main.usual);

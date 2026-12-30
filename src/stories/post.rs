@@ -9,7 +9,8 @@ use crate::{
         theme::c,
         toggles,
     },
-    media::{attach::outgoing, record::FilmWriter, video},
+    editor::Edited,
+    media::{attach::{Attachment, outgoing}, record::FilmWriter, video},
     messages::forward::finding,
     settings::window::slider,
     stories::{areas::{Area, Carried, QUICK}, menu::Which, story::Stories, uploads::Upload},
@@ -24,6 +25,7 @@ use image::{DynamicImage, ImageDecoder, ImageReader, RgbImage, codecs::jpeg::Jpe
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, SystemTime},
 };
 use tdlib_rs::{
@@ -120,6 +122,9 @@ pub struct Ready {
     /// How long the video was before, and where the part begins
     whole: f64,
     begin: f64,
+    /// What the editor has done to a photo, and the links among that
+    edits: Option<Arc<Edited>>,
+    links: Vec<Area>,
 }
 
 /// What a story consists of
@@ -246,7 +251,7 @@ fn prepare(path: &Path, dir: &Path, begin: f64) -> Result<Ready> {
         let mut image = DynamicImage::from_decoder(decoder)?;
         image.apply_orientation(orientation);
         save(&tall(&image.to_rgb8(), PHOTO), &still)?;
-        return Ok(Ready { source: path.into(), path: still.clone(), still, seconds: None, whole: 0., begin: 0. });
+        return Ok(Ready { source: path.into(), path: still.clone(), still, seconds: None, whole: 0., begin: 0., edits: None, links: Vec::new() });
     }
     let made = dir.join(format!("story-{time}.mp4"));
     // Telegram asks for H.265, but not every computer can write it.
@@ -255,7 +260,7 @@ fn prepare(path: &Path, dir: &Path, begin: f64) -> Result<Ready> {
         convert(path, &made, &still, false, begin)
     })?;
     ensure!(fs::metadata(&made)?.len() <= LARGEST, "the video is too large");
-    Ok(Ready { source: path.into(), path: made, still, seconds: Some(seconds), whole, begin })
+    Ok(Ready { source: path.into(), path: made, still, seconds: Some(seconds), whole, begin, edits: None, links: Vec::new() })
 }
 
 /// Writes a minute of the video from `begin` on anew in the size of a story.
@@ -498,6 +503,40 @@ impl Rustgram {
         cx.notify();
     }
 
+    /// Opens the editor over the box.
+    fn story_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Draft { made: Made::File(ready), .. }) = self.story_draft() else { return };
+        let edited = match &ready.edits {
+            Some(edited) => (**edited).clone(),
+            None => (ready.source.clone(), Default::default(), Default::default()),
+        };
+        self.editor_open_story(edited, window, cx);
+    }
+
+    /// The editor is done: its picture has to become a tall one, too.
+    pub fn story_edited(&mut self, photo: Attachment, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let (path, source) = (photo.path.clone(), photo.original.clone());
+            let edits = photo.edits.clone();
+            let made = cx.background_executor().spawn(async move {
+                let made = prepare(&path, &outgoing(), 0.)?;
+                let (w, h) = image::image_dimensions(&path)?;
+                let links = edits.map(|edits| Area::links(&edits.1, (w as f32, h as f32))).unwrap_or_default();
+                anyhow::Ok(Ready { links, ..made })
+            });
+            let made = made.await;
+            let _ = this.update(cx, |this, cx| {
+                match (made, this.story_draft()) {
+                    (Ok(made), Some(draft)) => draft.made = Made::File(Ready { source, edits: photo.edits, ..made }),
+                    (Err(error), _) => eprintln!("story: {error:#}"),
+                    _ => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// The box for the audience of a story that has been published
     pub fn story_ask_privacy(&mut self, id: i32, now: &StoryPrivacySettings, window: &mut Window, cx: &mut Context<Self>) {
         self.story_ask_plain(Task::Privacy { id, who: Audience::read(now) }, window, cx);
@@ -551,7 +590,12 @@ impl Rustgram {
         cx.notify();
         let Some(client) = self.td.as_ref().map(|td| td.client) else { return self.story_upload_demo(id, cx) };
         let own = draft.chat == self.me;
-        let areas: Vec<_> = draft.widget.iter().filter_map(Area::sent).collect();
+        // Links need Premium.
+        let links = match &draft.made {
+            Made::File(ready) if self.may_have_status() => ready.links.as_slice(),
+            _ => &[],
+        };
+        let areas: Vec<_> = links.iter().chain(&draft.widget).filter_map(Area::sent).collect();
         let areas = (!areas.is_empty()).then_some(types::InputStoryAreas { areas });
         let who = if own { draft.who.settings() } else { Audience { who: Who::Everyone, ..Audience::default() }.settings() };
         cx.spawn(async move |this, cx| {
@@ -788,14 +832,6 @@ impl Rustgram {
             .child(list)
     }
 
-    pub fn audience_box(&self, _: i32, now: &StoryPrivacySettings, cx: &mut Context<Self>) -> Div {
-        self.story_who_rows(&Audience::read(now), cx)
-    }
-
-    pub fn save_caption(&mut self, id: i32, text: String, cx: &mut Context<Self>) {
-        self.story_edit(id, Some(text.into()), None, cx)
-    }
-
     pub fn story_box(&self, post: &Post, scale: f32, cx: &mut Context<Self>) -> Div {
         let text = |words: String| div().text_color(c("windowFg")).child(words);
         match &post.task {
@@ -870,6 +906,12 @@ impl Rustgram {
                     cx.notify();
                 }
             }));
+        let edit = matches!(&draft.made, Made::File(ready) if ready.seconds.is_none()).then(|| {
+            link("story-editor", t("own_story_editor").into())
+                .mt(px(8.))
+                .text_center()
+                .on_click(cx.listener(|this, _, window, cx| this.story_editor(window, cx)))
+        });
         // Which minute of a longer film is taken
         let spare = whole - LONGEST.as_secs_f64();
         let part = (spare > 0.5).then(|| {
@@ -945,6 +987,7 @@ impl Rustgram {
                 .max_h(px(470.))
                 .overflow_y_scroll()
                 .child(div().flex().justify_center().child(still))
+                .children(edit)
                 .child(reactions)
                 .children(part)
                 .child(div().mt(px(12.)).child(words_line(caption)))

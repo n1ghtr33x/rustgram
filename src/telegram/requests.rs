@@ -21,8 +21,8 @@ use std::{
 };
 use tdlib_rs::{
     enums::{
-        self, ButtonStyle, CallbackQueryPayload, ChatType, InlineKeyboardButtonType, InputMessageContent,
-        InputMessageReplyTo, InternalLinkType, KeyboardButtonType, MessageTopic, PollType,
+        self, ButtonStyle, CallbackQueryPayload, ChatType, InlineKeyboardButtonType,
+        InternalLinkType, KeyboardButtonType, MessageTopic, PollType,
         ReactionType, ReplyMarkup, StickerFullType, Stickers, StoryContent, StoryList,
         TextEntityType, UserFullInfo,
     },
@@ -225,16 +225,6 @@ pub fn poll(poll: &types::Poll) -> Poll {
         closed: poll.is_closed,
         multiple,
         quiz,
-    }
-}
-
-/// The reaction as a word in a line
-pub fn reaction_text(kind: &ReactionType) -> String {
-    match kind {
-        ReactionType::Emoji(emoji) => emoji.emoji.clone(),
-        ReactionType::Paid => "⭐".into(),
-        // Its picture would have to be asked for.
-        ReactionType::CustomEmoji(_) => String::new(),
     }
 }
 
@@ -900,10 +890,12 @@ impl Rustgram {
     pub fn load_stories(&self, cx: &mut Context<Self>) {
         let Some(client) = self.client() else { return };
         cx.spawn(async move |_, _| {
-            // An error means that everything has been loaded.
-            for _ in 0..5 {
-                if functions::load_active_stories(StoryList::Main, client).await.is_err() {
-                    break;
+            for list in [StoryList::Main, StoryList::Archive] {
+                // An error means that everything has been loaded.
+                for _ in 0..5 {
+                    if functions::load_active_stories(list.clone(), client).await.is_err() {
+                        break;
+                    }
                 }
             }
         })
@@ -911,14 +903,17 @@ impl Rustgram {
     }
 
     pub fn on_stories(&mut self, active: types::ChatActiveStories) {
-        // Those in the archive stay out of the strip.
-        let main = matches!(active.list, Some(StoryList::Main));
-        self.place_stories(Stories {
+        let stories = Stories {
             chat: active.chat_id,
-            order: if main { active.order } else { 0 },
+            order: if active.list.is_some() { active.order } else { 0 },
             read: active.max_read_story_id,
             ids: active.stories.iter().filter(|s| !s.is_live).map(|s| s.story_id).collect(),
-        });
+        };
+        // Those in the archive stay out of the strip.
+        match active.list {
+            Some(StoryList::Archive) => self.place_hidden(stories),
+            _ => self.place_unhidden(stories),
+        }
     }
 
     pub fn load_story(&mut self, chat: i64, id: i32, cx: &mut Context<Self>) {
@@ -973,43 +968,6 @@ impl Rustgram {
         let Some(client) = self.client() else { return };
         cx.spawn(async move |_, _| {
             let _ = functions::close_story(chat, id, client).await;
-        })
-        .detach();
-    }
-
-    pub fn send_story_like(&mut self, chat: i64, id: i32, liked: bool, cx: &mut Context<Self>) {
-        let Some(client) = self.client() else { return };
-        let heart = liked.then(|| reaction_type(ReactionKind::Emoji("❤".into())));
-        let request = functions::set_story_reaction(chat, id, heart, true, client);
-        self.attempt("Реакция не поставлена", cx, request);
-    }
-
-    pub fn send_story_answer(
-        &mut self,
-        chat: i64,
-        id: i32,
-        text: String,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(client) = self.client() else { return };
-        let content = InputMessageContent::InputMessageText(types::InputMessageText {
-            text: types::FormattedText { text, entities: Vec::new() },
-            link_preview_options: None,
-            clear_draft: false,
-        });
-        let story = InputMessageReplyTo::Story(types::InputMessageReplyToStory {
-            story_poster_chat_id: chat,
-            story_id: id,
-        });
-        let options = self.how_for(chat).options();
-        cx.spawn(async move |this, cx| {
-            let result =
-                functions::send_message(chat, None, Some(story), options, content, client).await;
-            let text = match result {
-                Ok(_) => "Ответ отправлен".to_string(),
-                Err(error) => format!("Не удалось отправить: {}", error.message),
-            };
-            let _ = this.update(cx, |this, cx| this.notify_user(text, cx));
         })
         .detach();
     }

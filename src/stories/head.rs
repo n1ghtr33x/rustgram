@@ -9,6 +9,7 @@ use crate::{
         theme::c,
         tooltip::tip,
     },
+    media::viewer_film,
     stories::{
         about::when,
         beside::Place,
@@ -26,11 +27,6 @@ use std::{cell::Cell, rc::Rc};
 const VOLUME: (f32, f32) = (75., 20.);
 /// How much a step of the wheel changes the volume
 const STEP: f32 = 0.05;
-
-/// How loud films are
-fn volume() -> f64 {
-    1.
-}
 
 /// The bars above the header: how many stories there are and which one is
 /// shown, `progress` of it. storiesSliderMargin, storiesSliderSkip and
@@ -156,7 +152,7 @@ impl Rustgram {
             }));
         let pause = if watching.paused { "player_player_play" } else { "player_player_pause" };
         let top = if outside { 0. } else { 15. };
-        let loud = !self.muted && volume() > 0.;
+        let loud = !self.muted && viewer_film::volume() > 0.;
         let sound = film.then(|| {
             let name = if loud && !silent { "player_player_volume_on" } else { "player_player_volume_off" };
             // The volume comes under the button while the mouse is there.
@@ -207,7 +203,7 @@ impl Rustgram {
 
     /// The volume under its button: storiesVolumeSlider, 3 wide
     fn story_volume(&self, cx: &mut Context<Self>) -> Div {
-        let value = if self.muted { 0. } else { volume() as f32 };
+        let value = if self.muted { 0. } else { viewer_film::volume() as f32 };
         let line = Rc::new(Cell::new(Bounds::<Pixels>::default()));
         let (place, press, drag) = (line.clone(), line.clone(), line);
         // Up is loud.
@@ -253,7 +249,7 @@ impl Rustgram {
             }))
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                 let up = event.delta.pixel_delta(px(20.)).y > px(0.);
-                let value = if this.muted { 0. } else { volume() as f32 };
+                let value = if this.muted { 0. } else { viewer_film::volume() as f32 };
                 this.story_loud((value + if up { STEP } else { -STEP }).clamp(0., 1.), cx);
             }))
     }
@@ -263,8 +259,7 @@ impl Rustgram {
         if self.muted {
             self.toggle_mute_player(cx);
         }
-        // The film gets it with the hooks.
-        let _ = volume;
+        self.viewer_volume(volume, true, cx);
         cx.notify();
     }
 }
