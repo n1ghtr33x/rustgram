@@ -110,8 +110,7 @@ pub fn sine_in_out(t: f32) -> f32 {
 // The other curves of animation_value.cpp. Nothing takes them yet: they are
 // here for the screens that are brought to Telegram Desktop next.
 
-/// anim::halfSine
-#[allow(dead_code)]
+/// anim::halfSine: the row of a message that has fallen to dust
 pub fn half_sine(t: f32) -> f32 {
     (PI * t.clamp(0., 1.) / 2.).sin()
 }
@@ -1192,7 +1191,7 @@ pub struct Grow {
     /// It gives its room back instead.
     leaving: bool,
     /// How long it takes, and along which curve
-    pace: (u64, fn(f32) -> f32),
+    pace: Pace,
 }
 
 impl Grow {
@@ -1221,16 +1220,19 @@ pub fn revealing(start: Instant) -> bool {
     part(start.elapsed(), ITEM_REVEAL_DURATION) < 1.
 }
 
+/// How long something takes, and along which curve
+pub type Pace = (u64, fn(f32) -> f32);
+
 /// The same for a row that goes away. It can no longer be clicked.
-pub fn shrink(child: AnyElement, width: f32, start: Instant) -> Grow {
+pub fn shrink(child: AnyElement, width: f32, start: Instant, pace: Pace) -> Grow {
     let child = div()
         .relative()
         .w_full()
-        .opacity(1. - passed(start, USUAL))
+        .opacity(1. - pace.1(part(start.elapsed(), pace.0)))
         .child(child)
         .child(div().absolute().inset_0().occlude())
         .into_any_element();
-    Grow { child, width, start, leaving: true, pace: (USUAL, ease) }
+    Grow { child, width, start, leaving: true, pace }
 }
 
 impl Element for Grow {

@@ -837,15 +837,30 @@ impl Rustgram {
         }
         self.leaving.extend(gone);
         cx.spawn(async move |this, cx| {
-            let time = anim::span(anim::USUAL) + Duration::from_millis(20);
-            cx.background_executor().timer(time).await;
-            let _ = this.update(cx, |this, cx| {
-                this.leaving.retain(|(_, start)| anim::growing(*start));
-                this.refresh();
-                cx.notify();
-            });
+            let mut rest = anim::span(anim::USUAL);
+            // Only when the window is drawn is it known which of them fall to
+            // dust: the rows of those take longer.
+            while !rest.is_zero() {
+                cx.background_executor().timer(rest + Duration::from_millis(20)).await;
+                let left = this.update(cx, |this, cx| {
+                    let all = std::mem::take(&mut this.leaving).into_iter();
+                    let (left, gone): (Vec<_>, Vec<_>) = all.partition(|leaving| !this.departing(leaving).is_zero());
+                    this.leaving = left;
+                    if !gone.is_empty() {
+                        this.refresh();
+                        cx.notify();
+                    }
+                    this.leaving.iter().map(|leaving| this.departing(leaving)).max()
+                });
+                rest = left.ok().flatten().unwrap_or_default();
+            }
         })
         .detach();
+    }
+
+    /// For how long the row of a message that leaves still closes.
+    fn departing(&self, (message, start): &(Message, Instant)) -> Duration {
+        anim::span(self.dust_closing(message.id)).saturating_sub(start.elapsed())
     }
 
     /// A message that has been sent gets another number.

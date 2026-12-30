@@ -10,7 +10,7 @@ use crate::{
 use gpui::{Bounds, Canvas, Context, Pixels, RenderImage, Window, canvas, point, prelude::*, px, size};
 use image::{Frame, RgbaImage};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::{Arc, atomic::Ordering},
     time::Instant,
 };
@@ -48,8 +48,8 @@ pub struct Dusts {
     taken: HashMap<i64, RgbaImage>,
     /// Since when nothing asks any more whether to delete it
     idle: Option<Instant>,
-    /// The messages that have left already
-    gone: HashSet<i64>,
+    /// The messages that have left already, and how long their rows take to close
+    gone: HashMap<i64, u64>,
     flying: Vec<Dust>,
     drawn: Option<(Arc<RenderImage>, Bounds<Pixels>)>,
     last: Option<Instant>,
@@ -65,6 +65,13 @@ fn hurry(phase: f32) -> f32 {
 /// less DisappearProgress.
 fn left(phase: f32) -> f32 {
     (1. - ((phase - 0.9) / 5.1).clamp(0., 1.)).powi(3)
+}
+
+/// kBaseDuration, kPerPixelDuration and kMaxDuration of
+/// thanos_effect_controller.cpp: how long the rows of messages of this height
+/// take to close.
+fn closing(height: f32) -> u64 {
+    (400. + height * 0.15).clamp(400., 600.) as u64
 }
 
 /// easeInWindow: the left edge begins to fall first.
@@ -162,24 +169,6 @@ fn draw(dusts: &[Dust], room: Bounds<i32>, scale: f32) -> Option<(RgbaImage, gpu
     Some((picture, point(left_edge, top)))
 }
 
-/// A part of a picture, as far as it is there.
-fn cut(all: &RgbaImage, place: Bounds<i32>) -> Option<RgbaImage> {
-    let (left, top) = (place.left().max(0) as u32, place.top().max(0) as u32);
-    let (right, bottom) = (all.width().min(place.right().max(0) as u32), all.height().min(place.bottom().max(0) as u32));
-    if left >= right || top >= bottom {
-        return None;
-    }
-    let part = image::imageops::crop_imm(all, left, top, right - left, bottom - top).to_image();
-    // Windows gives black for what must not be pictured.
-    part.pixels().any(|pixel| pixel.0[..3] != [0; 3]).then_some(part)
-}
-
-fn whole(place: Bounds<Pixels>, scale: f32) -> Bounds<i32> {
-    let of = |v: Pixels| (v.as_f32() * scale).round() as i32;
-    let (from, till) = (place.origin.map(of), place.bottom_right().map(of));
-    Bounds::from_corners(from, till)
-}
-
 impl Rustgram {
     /// Notes what may be deleted next. How it looks is found out when the
     /// window is drawn again: until then it shows no menu and no box over it.
@@ -206,7 +195,7 @@ impl Rustgram {
         let mut places = places.filter(|(_, place)| place.size.height > px(0.)).peekable();
         let Some(all) = places.peek().and_then(|_| grab::grab(hidden::handle(window)?)) else { return };
         let scale = window.scale_factor();
-        shown.dusts.borrow_mut().taken = places.filter_map(|(id, place)| Some((id, cut(&all, whole(place, scale))?))).collect();
+        shown.dusts.borrow_mut().taken = places.filter_map(|(id, place)| Some((id, grab::cut(&all, grab::whole(place, scale))?))).collect();
     }
 
     /// Another chat or another account comes, or the lock: nothing is left
@@ -218,15 +207,21 @@ impl Rustgram {
         }
     }
 
+    /// How long the row of a message that leaves takes to close.
+    pub fn dust_closing(&self, id: i64) -> u64 {
+        self.bar.shown.dusts.borrow().gone.get(&id).copied().unwrap_or(anim::USUAL)
+    }
+
     /// Lets the messages that have just gone fall to dust. Returns all that
-    /// do: their rows only close. The window is being drawn.
-    pub fn dust_gone(&self, window: &mut Window) -> HashSet<i64> {
+    /// do: their rows only close, in the time that is told with them. The
+    /// window is being drawn.
+    pub fn dust_gone(&self, window: &mut Window) -> HashMap<i64, u64> {
         let dusts = &self.bar.shown.dusts;
         let wanted = std::mem::take(&mut dusts.borrow_mut().wanted);
         self.dust_take(&wanted, window);
         let new: Vec<i64> = {
             let dusts = dusts.borrow();
-            self.leaving.iter().map(|(message, _)| message.id).filter(|id| !dusts.gone.contains(id)).collect()
+            self.leaving.iter().map(|(message, _)| message.id).filter(|id| !dusts.gone.contains_key(id)).collect()
         };
         let asks = self.menu.is_some() || matches!(self.dialog, Some(Dialog::Delete { .. }));
         if new.is_empty() {
@@ -248,10 +243,11 @@ impl Rustgram {
         }
         let (bodies, view) = (self.bar.shown.bodies.borrow(), self.list.viewport_bounds());
         let mut dusts = dusts.borrow_mut();
+        let height = new.iter().filter_map(|id| Some(bodies.get(id)?.size.height.as_f32())).sum();
         for id in new {
             let look = dusts.taken.remove(&id);
             if let (Some(look), Some(place)) = (look, bodies.get(&id)) {
-                dusts.gone.insert(id);
+                dusts.gone.insert(id, closing(height));
                 let at = place.intersect(&view).origin;
                 dusts.flying.push(Dust::new(look, at));
             }
@@ -279,7 +275,7 @@ impl Rustgram {
                 dusts.flying.retain(|dust| !dust.over());
                 window.request_animation_frame();
                 let scale = window.scale_factor();
-                let Some((picture, at)) = draw(&dusts.flying, whole(room, scale), scale) else { return };
+                let Some((picture, at)) = draw(&dusts.flying, grab::whole(room, scale), scale) else { return };
                 let sides = size(picture.width(), picture.height()).map(|side| px(side as f32 / scale));
                 let place = Bounds::new(at.map(|v| px(v as f32 / scale)), sides);
                 let image = Arc::new(RenderImage::new(vec![Frame::new(picture)]));
@@ -299,9 +295,9 @@ mod tests {
     fn a_message_falls_from_the_left_and_is_gone_in_the_end() {
         let look = RgbaImage::from_pixel(40, 10, image::Rgba([1, 2, 3, 255]));
         // Of a message at the edge only what is in the window is taken.
-        let part = cut(&look, Bounds::new(point(30, -5), size(20, 10))).unwrap();
+        let part = grab::cut(&look, Bounds::new(point(30, -5), size(20, 10))).unwrap();
         assert_eq!(part.dimensions(), (10, 5));
-        assert!(cut(&RgbaImage::new(40, 10), Bounds::new(point(0, 0), size(9, 9))).is_none());
+        assert!(grab::cut(&RgbaImage::new(40, 10), Bounds::new(point(0, 0), size(9, 9))).is_none());
         let mut dust = Dust::new(look, point(px(0.), px(0.)));
         assert_eq!((dust.particles.len(), dust.grain), (400, 1));
         dust.step(0.1);
@@ -316,5 +312,6 @@ mod tests {
         // A little more than two seconds
         assert!((100..180).contains(&steps.count()));
         assert!(Dust::new(RgbaImage::new(700, 500), point(px(0.), px(0.))).particles.len() <= MOST);
+        assert_eq!([0., 400., 5000.].map(closing), [400, 460, 600]);
     }
 }

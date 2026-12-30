@@ -38,11 +38,11 @@ fn history_row(
     };
     let shown = message_row(row, row_cx, more, window);
     if let Some(start) = row_cx.leaving.get(&message.id) {
-        let shown = match more.dusty.contains(&message.id) {
-            true => div().w_full().opacity(0.).child(shown).into_any_element(),
-            false => shown,
+        let (shown, pace): (_, anim::Pace) = match more.dusty.get(&message.id) {
+            Some(ms) => (div().w_full().opacity(0.).child(shown).into_any_element(), (*ms, anim::half_sine)),
+            None => (shown, (anim::USUAL, anim::ease)),
         };
-        return anim::shrink(shown, width, *start).into_any_element();
+        return anim::shrink(shown, width, *start, pace).into_any_element();
     }
     if let Some(flight) = more.flights.get(&message.id) {
         return crate::messages::sending::fly(flight.clone(), message, shown, row_cx, width).into_any_element();

@@ -37,8 +37,8 @@ pub struct RowMore {
     pub bodies: Rc<RefCell<HashMap<i64, Bounds<Pixels>>>>,
     /// The messages that fly to their places
     pub flights: crate::messages::sending::Flights,
-    /// The deleted ones that fall to dust
-    pub dusty: std::collections::HashSet<i64>,
+    /// The deleted ones that fall to dust, and how long their rows take to close
+    pub dusty: HashMap<i64, u64>,
     /// What stands beside the names
     pub marks: crate::messages::ranks::Marks,
     /// The polls whose results are on their way
