@@ -19,6 +19,12 @@ pub fn layer() -> Vec<BoxShadow> {
     vec![BoxShadow::new(px(0.), px(1.), c("windowShadowFg").opacity(0.25)).blur_radius(px(4.3))]
 }
 
+/// connecting_*_shadow, 77 of 255 under the plate about the connection: 61, 26
+/// and 8 below it, 35 and 8 beside it, 20 above it.
+pub fn plate() -> Vec<BoxShadow> {
+    vec![BoxShadow::new(px(0.), px(1.), c("windowShadowFg").opacity(0.3)).blur_radius(px(1.2))]
+}
+
 /// history_down_shadow under a round button: its own circle, one lower.
 pub fn button() -> Vec<BoxShadow> {
     vec![BoxShadow::new(px(0.), px(1.), c("historyToDownShadow"))]

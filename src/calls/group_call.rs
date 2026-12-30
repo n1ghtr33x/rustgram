@@ -383,7 +383,8 @@ impl Rustgram {
         Some((room, self.rooms.get(&room)?)).filter(|(_, info)| info.active || info.start != 0)
     }
 
-    /// Asks about the call of a chat that is open.
+    /// Asks about the call of a chat. What is asked about is told of from then
+    /// on, such as who speaks there.
     pub fn want_room(&mut self, chat: i64, cx: &mut Context<Self>) {
         let Some(room) = self.chat(chat).map(|chat| chat.room).filter(|room| *room != 0) else { return };
         let Some(client) = self.room_client() else { return };
@@ -396,16 +397,21 @@ impl Rustgram {
     }
 
     pub fn on_chat_room(&mut self, chat: i64, room: i32, cx: &mut Context<Self>) {
-        if let Some(chat) = self.chat_mut(chat) {
-            chat.room = room;
-        }
-        if self.selected == Some(chat) {
+        let calling = self.chat_mut(chat).is_some_and(|chat| {
+            (chat.room, chat.speaking) = (room, chat.speaking && chat.calling);
+            chat.calling
+        });
+        if calling || self.selected == Some(chat) {
             self.want_room(chat, cx);
         }
         cx.notify();
     }
 
     pub fn on_room(&mut self, call: types::GroupCall, cx: &mut Context<Self>) {
+        let speaking = call.is_active && call.recent_speakers.iter().any(|speaker| speaker.is_speaking);
+        if let Some(chat) = self.chats.iter_mut().find(|chat| chat.room == call.id) {
+            chat.speaking = speaking;
+        }
         let mut info = Info::read(&call);
         if let Some(before) = self.rooms.get(&call.id) {
             (info.keys, info.emojis) = (before.keys.clone(), before.emojis.clone());

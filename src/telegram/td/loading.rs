@@ -46,7 +46,9 @@ impl Rustgram {
         }
         if std::mem::replace(&mut chat.loaded, true) {
             let ids = chat.messages.last().map(|m| m.id).into_iter().collect();
-            self.mark_read(id, ids, cx);
+            if self.log_shown().is_none() {
+                self.mark_read(id, ids, cx);
+            }
             return;
         }
         cx.spawn(async move |this, cx| {
@@ -85,7 +87,9 @@ impl Rustgram {
                 // The chat may have been opened again, at what is unread.
                 if first && this.bar.after == 0 {
                     let newest = found.first().map(|m| m.id).into_iter().collect();
-                    this.mark_read(id, newest, cx);
+                    if this.log_shown().is_none() {
+                        this.mark_read(id, newest, cx);
+                    }
                     if this.selected == Some(id) && this.thread.is_none() {
                         this.rebuild();
                     }
@@ -264,6 +268,10 @@ impl Rustgram {
         part: Option<Message>,
         cx: &mut Context<Self>,
     ) {
+        // In the recent actions
+        if message.id < 0 {
+            return self.journal_menu(at, message.id, None, cx);
+        }
         let (message, whole) = match part {
             Some(part) => (part, Some(message)),
             None => (message, None),

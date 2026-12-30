@@ -407,7 +407,7 @@ impl Rustgram {
         } else if self.dialog.is_some() {
             // PeerListBox::keyPressEvent: Esc first empties the field that
             // filters the list.
-            if !self.clear_dialog_query(cx) {
+            if !self.clear_dialog_query(cx) && !self.manage_escape(window, cx) {
                 self.close_dialog(window, cx);
             }
         } else if self.settings.is_some() {
@@ -560,6 +560,7 @@ impl Rustgram {
         match self.selected {
             // The narrow list has no field.
             None => (!self.layout.collapsed || is_single(window)).then(|| self.search.clone()),
+            Some(_) if self.log_shown().is_some() => None,
             // A profile over the chat hides the field too.
             Some(_) => (self.can_write() && !self.may_start() && !self.sections.hides).then(|| self.composer.clone()),
         }

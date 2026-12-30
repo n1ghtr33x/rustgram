@@ -2,8 +2,10 @@
 
 use super::*;
 use crate::{
+    chats::rows::veiled_text,
     kit::emoji,
     kit::icons::icon,
+    kit::tooltip::{date_text, tip_at_rest, tip_where},
     messages::history::{Places, Quote, quoted_part},
     messages::interact::{self, COMMENTS},
     messages::ranks,
@@ -17,10 +19,10 @@ use crate::{
     kit::theme::{c, peer_name},
 };
 use gpui::{
-    AnyElement, App, Bounds, Div, Focusable, FontWeight, Hsla, MouseButton, Pixels, Stateful, TextRun, WeakEntity,
-    Window, canvas, div, point, px,
+    AnyElement, App, Bounds, Div, Focusable, FontWeight, Hsla, MouseButton, Pixels, SharedString, Stateful, TextRun,
+    WeakEntity, Window, canvas, div, point, px,
 };
-use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc};
+use std::{cell::RefCell, collections::{BTreeSet, HashMap}, ops::Range, rc::Rc};
 
 /// What a row is told beside its `RowContext`, which `ui/mod.rs` owns.
 #[derive(Default)]
@@ -58,12 +60,12 @@ impl RowMore {
 /// The colour of a chosen message on that of its bubble. The palettes of
 /// Telegram Desktop have it solid; one that is not lets the bubble through
 /// and not the wallpaper.
-fn over(under: Hsla, top: Hsla) -> Hsla {
+pub fn chosen_bg(under: Hsla, top: Hsla) -> Hsla {
     crate::kit::anim::mix(under, Hsla { a: 1., ..top }, top.a)
 }
 
 /// msgSelectOverlay over the picture of a chosen message, with its corners.
-fn veil([tl, tr, br, bl]: [f32; 4]) -> Div {
+pub fn veil([tl, tr, br, bl]: [f32; 4]) -> Div {
     let veil = div().absolute().inset_0().bg(c("msgSelectOverlay"));
     veil.rounded_tl(px(tl)).rounded_tr(px(tr)).rounded_br(px(br)).rounded_bl(px(bl))
 }
@@ -212,7 +214,7 @@ pub fn quote(reply: &Reply, owner: i64, color: Hsla, bg: Hsla, context: &RowCont
                 .text_color(color)
                 .child(emoji::text(&reply.author)),
         )
-        .child(div().truncate().child(emoji::text_with(&reply.text, own)))
+        .child(div().truncate().child(veiled_text(&reply.text, own)))
         .on_click(move |_, window, cx| {
             let _ = view.update(cx, |this, cx| this.jump_to_answered(owner, original, quoted.clone(), window, cx));
         })
@@ -266,7 +268,10 @@ pub fn service_row(message: &Message, context: &RowContext, window: &mut Window)
                 .id(("service", message.id as u64))
                 .max_w(px((context.width - 48.).clamp(100., 420.)))
                 .text_center()
-                .child(emoji::text(&message.text))
+                .map(|el| match message.entities.is_empty() {
+                    true => el.child(emoji::text(&message.text)),
+                    false => el.child(service_words(message, context)),
+                })
                 .when(target != 0 && context.chosen.is_none(), |el| {
                     el.cursor_pointer().on_click(move |_, window, cx| {
                         let _ = view.update(cx, |this, cx| {
@@ -276,6 +281,48 @@ pub fn service_row(message: &Message, context: &RowContext, window: &mut Window)
                 }),
         ))
         .into_any_element()
+}
+
+/// The words of a service message one by one: so its lines stand in the
+/// middle, and the links in them can be pressed.
+fn service_words(message: &Message, context: &RowContext) -> Div {
+    let text = &message.text;
+    let ends = message.entities.iter().flat_map(|entity| [entity.range.start, entity.range.end]);
+    let spaces = text.match_indices(' ').map(|(at, _)| at + 1);
+    let ends: BTreeSet<usize> = ends.chain(spaces).chain([0, text.len()]).collect();
+    let ends: Vec<usize> = ends.into_iter().collect();
+    let words = ends.windows(2).map(|ends| {
+        let inside = |entity: &&rich::Entity| entity.range.start <= ends[0] && ends[1] <= entity.range.end;
+        let entities = || message.entities.iter().filter(inside);
+        let picture = entities().find_map(|entity| context.frame(entity));
+        let link = entities().find_map(|entity| match &entity.kind {
+            rich::Kind::Link(link) => Some(link.clone()),
+            _ => None,
+        });
+        div()
+            .id(("service-word", ends[0]))
+            .map(|el| match picture {
+                Some(picture) => el.child(gpui::img(picture).size(px(LINE))),
+                None => el.child(emoji::text(&text[ends[0]..ends[1]])),
+            })
+            .when_some(link, |el, link| {
+                let (view, menu, id) = (context.view.clone(), context.view.clone(), message.id);
+                let who = match &link {
+                    rich::Link::User(who) => Some(*who),
+                    _ => None,
+                };
+                el.cursor_pointer()
+                    .hover(|s| s.underline())
+                    .on_click(move |_, window, cx| {
+                        let _ = view.update(cx, |this, cx| this.follow(link.clone(), window, cx));
+                    })
+                    .on_mouse_down(MouseButton::Right, move |event, _, cx| {
+                        cx.stop_propagation();
+                        let _ = menu.update(cx, |this, cx| this.journal_menu(event.position, id, who, cx));
+                    })
+            })
+    });
+    div().flex().flex_wrap().justify_center().children(words)
 }
 
 pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut Window) -> AnyElement {
@@ -415,7 +462,8 @@ pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut
             // A double click answers, as in Telegram Desktop.
             let (view, message) = (view.clone(), message.clone());
             move |event, window, cx| {
-                if event.click_count() == 2 {
+                // What the recent actions tell of cannot be answered.
+                if event.click_count() == 2 && message.id > 0 {
                     let _ = view
                         .update(cx, |this, cx| match this.selected.filter(|_| this.layout.quick) {
                             Some(chat) => this.react_quickly(chat, message.id, cx),
@@ -590,7 +638,7 @@ pub fn bubble(
             + 4.
             + width_of(&origin.name, FontWeight::SEMIBOLD);
         text_width = text_width.max(width.min(max));
-        (origin.clone(), text)
+        (origin.clone(), text, width)
     });
     let via = (!message.via.is_empty() && origin.is_none()).then(|| format!("@{}", message.via));
     if let Some(via) = &via {
@@ -602,6 +650,12 @@ pub fn bubble(
     }
     if let Some(card) = &message.card {
         text_width = text_width.max(playback::card_width(card, max));
+        if let CardKind::Document { thumb: Some(_), .. } = card.kind {
+            // Document::thumbedLinkMaxWidth: the time stands beside the longest of the links.
+            let link = playback::LINKS.map(|key| width_of(&crate::kit::lang::t(key).to_uppercase(), FontWeight::SEMIBOLD));
+            let link = link.into_iter().fold(0., f32::max);
+            text_width = text_width.max((playback::THUMB_TEXT + link + 14. + info).min(max));
+        }
     }
     if message.fact.is_some() {
         text_width = text_width.max(max.min(280.));
@@ -617,12 +671,12 @@ pub fn bubble(
     let (bg, fg, date_fg) = match (out, chosen) {
         (true, false) => (context.bubble.unwrap_or(c("msgOutBg")), c("historyTextOutFg"), c("msgOutDateFg")),
         (true, true) => {
-            let bg = over(c("msgOutBg"), c("msgOutBgSelected"));
+            let bg = chosen_bg(c("msgOutBg"), c("msgOutBgSelected"));
             (bg, c("historyTextOutFgSelected"), c("msgOutDateFgSelected"))
         }
         (false, false) => (c("msgInBg"), c("historyTextInFg"), c("msgInDateFg")),
         (false, true) => {
-            let bg = over(c("msgInBg"), c("msgInBgSelected"));
+            let bg = chosen_bg(c("msgInBg"), c("msgInBgSelected"));
             (bg, c("historyTextInFgSelected"), c("msgInDateFgSelected"))
         }
     };
@@ -673,10 +727,13 @@ pub fn bubble(
                 .children(rank.map(|(role, rank)| ranks::pill(role, rank))),
         );
     }
-    if let Some((origin, text)) = origin {
+    if let Some((origin, text, width)) = origin {
         let (view, from, chat) = (view.clone(), message.clone(), context.chat);
+        // CursorState::Forwarded: the words that have no room in the line
+        let whole = SharedString::from(format!("{text}{}", origin.name));
+        let line = tip_where(div(), move |bounds, _, _, _| (bounds.size.width < px(width)).then(|| whole.clone()));
         bubble = bubble.child(
-            div()
+            line
                 .id(("origin", message.id as u64))
                 .h(px(LINE))
                 .flex()
@@ -744,7 +801,9 @@ pub fn bubble(
         }
     }
     if let Some(card) = &message.card {
-        let row = playback::card_row(message, card, out, text_width, context);
+        let bare = message.text.is_empty() && message.page.is_none() && !reacted && bar.is_none();
+        let large = [headless && radii[0] > SMALL, bare && radii[3] > SMALL];
+        let row = playback::card_row(message, card, (out, chosen), large, text_width, context);
         bubble = bubble.child(row.when(!message.text.is_empty(), |el| el.mb(px(6.))));
     }
     if let Some(poll) = &message.poll {
@@ -821,7 +880,7 @@ pub fn bubble(
     let (counts, clock) = counts(&time, date_fg, scale);
     bubble = bubble.when(stamped, |el| {
         el.child(
-            crate::kit::tooltip::tip_at_rest(div().id(("stamp", message.id as u64)), crate::kit::tooltip::date_text(message.date))
+            tip_at_rest(div().id(("stamp", message.id as u64)), date_text(message))
                 .absolute()
                 .right(px(9. + if out { STATE } else { 0. }))
                 .bottom(px(3. + lift))

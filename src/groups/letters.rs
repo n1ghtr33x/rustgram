@@ -4,6 +4,8 @@
 use crate::{
     kit::boxes::Dialog,
     kit::emoji,
+    kit::lang::t,
+    kit::scroll::scrolled,
     telegram::model::{self, ALL, Chat, ChatKind, Message},
     kit::theme::c,
     ui::{Rustgram, Thread, avatar},
@@ -162,7 +164,7 @@ impl Rustgram {
         let talks = self.letters.talks.get(&chat).map_or(&[][..], |talks| talks);
         if talks.is_empty() {
             let none = self.letters.loaded.contains(&chat) || self.td.is_none();
-            let note = if none { "Каналу пока никто не написал" } else { "Загрузка..." };
+            let note = if none { t("own_nobody_has_written_to") } else { t("lng_contacts_loading") };
             return div().text_color(dim).child(note);
         }
         let row = |(at, talk): (usize, &Talk)| {
@@ -205,14 +207,9 @@ impl Rustgram {
                     this.enter_talk(chat, id, window, cx);
                 }))
         };
-        div().child(
-            div()
-                .id("talks")
-                .mx(px(-24.))
-                .max_h(px(380.))
-                .overflow_y_scroll()
-                .children(talks.iter().enumerate().map(row)),
-        )
+        let rows = talks.iter().enumerate().map(row);
+        let list = div().id("talks").mx(px(-24.)).max_h(px(380.)).overflow_y_scroll().children(rows);
+        div().child(scrolled("talks-scroll", list, |bar| bar.solid().edges()))
     }
 
     pub fn add_demo_letters(&mut self) {

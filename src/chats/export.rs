@@ -78,7 +78,7 @@ fn wanted(message: &Message, take: Take) -> Option<Wanted> {
     let Card { file, kind, .. } = message.card.as_ref()?;
     let (on, folder, name) = match kind {
         CardKind::Voice { .. } => (take.voices, "voices", None),
-        CardKind::Document { name } => (take.files, "files", Some(name.clone())),
+        CardKind::Document { name, .. } => (take.files, "files", Some(name.clone())),
         CardKind::Song { name, .. } => (take.files, "files", Some(name.clone())),
         _ => return None,
     };
@@ -320,7 +320,7 @@ impl<'a> Book<'a> {
         if !hearts.is_empty() {
             let _ = write!(html, "<div class=\"when\">{}</div>", hearts.join(" · "));
         }
-        let edited = if message.edited { "изменено " } else { "" };
+        let edited = if message.edited != 0 { "изменено " } else { "" };
         let time = model::clock(message.date);
         let _ = writeln!(html, "<div class=\"when\">{edited}{time}</div></div>");
     }
@@ -360,10 +360,10 @@ impl<'a> Book<'a> {
             (CardKind::Voice { .. }, Some(file)) => {
                 format!("<audio src=\"{file}\" controls preload=\"none\"></audio>")
             }
-            (CardKind::Document { name } | CardKind::Song { name, .. }, Some(file)) => {
+            (CardKind::Document { name, .. } | CardKind::Song { name, .. }, Some(file)) => {
                 format!("<div>📎 <a href=\"{file}\">{}</a></div>", escape(name))
             }
-            (CardKind::Document { name } | CardKind::Song { name, .. }, None) => {
+            (CardKind::Document { name, .. } | CardKind::Song { name, .. }, None) => {
                 let size = model::file_size(card.size);
                 format!("<div class=\"when\">📎 {}, {size}, не сохранено</div>", escape(name))
             }

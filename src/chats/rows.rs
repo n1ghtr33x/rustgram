@@ -9,8 +9,8 @@ use crate::{
     kit::lang::{t, tn},
     kit::particles,
     kit::theme::c,
-    messages::rich::Kind,
-    telegram::model::{self, Chat, ChatKind, Mark, MediaKind, Message, Promo},
+    messages::rich::{Kind, rects},
+    telegram::model::{self, COVER, Chat, ChatKind, Mark, MediaKind, Message, Promo},
     ui::{LINE, Rustgram, rounded_avatar},
 };
 use gpui::{
@@ -204,7 +204,8 @@ pub fn corner(chat: &Chat, active: bool, scale: f32) -> Option<AnyElement> {
     let middle = (10. + 46. - skip.0 - side / 2., 8. + 46. - skip.1 - side / 2.);
     let shown = [f32::from(top), f32::from(timer.is_some() && !top)];
     let sign = div().absolute().left_0().top_0();
-    let sign = anim::follow(("corner", chat.id as u64), shown, BADGE, sign, move |el, [top, low]| {
+    let (id, speaking) = (chat.id as u64, f32::from(chat.speaking));
+    let sign = anim::follow(("corner", id), shown, BADGE, sign, move |el, [top, low]| {
         let el = el.children(timer.filter(|_| low > 0.).map(|words| timer_badge(words).opacity(low)));
         if top <= 0. {
             return el;
@@ -213,13 +214,19 @@ pub fn corner(chat: &Chat, active: bool, scale: f32) -> Option<AnyElement> {
         // transparent pen of dialogsOnlineBadgeStroke: half of the line
         // takes from the circle, the other half from the photo.
         let (cut, dot) = ((side + 2.) * top, (side - 2.) * top);
-        // SpeakingAnimation::PaintIdle: three bars in the colour of the row
-        let bar = |left: f32| {
-            let bar = div().absolute().left(px(dot / 2. + left)).top(px(dot / 2. - 2.));
-            hole(bar.w(px(2.)).h(px(4.)).rounded(px(1.)).opacity(top))
-        };
+        // SpeakingAnimation: three bars in the colour of the row, which move
+        // while somebody speaks
+        let bars = anim::follow(("speaking", id), [speaking], anim::SPEAKING, div(), move |el, [started]| {
+            let [middle, beside] = anim::speaking_bars(started);
+            let bar = |(left, half): (f32, f32)| {
+                let bar = div().absolute().left(px(dot / 2. + left)).top(px(dot / 2. - half));
+                hole(bar.w(px(2.)).h(px(half * 2.)).rounded(px(1.)).opacity(top))
+            };
+            el.children([(-4., beside), (-1., middle), (2., beside)].map(bar))
+                .when(started > 0., |el| el.child(anim::awake().absolute().size(px(dot))))
+        });
         let dot = div().relative().size(px(dot)).rounded_full().bg(fore);
-        let dot = dot.when(!person, |el| el.children([-4., -1., 2.].map(bar)));
+        let dot = dot.when(!person, |el| el.child(bars));
         let cut = div().absolute().left(px(middle.0 - cut / 2.)).top(px(middle.1 - cut / 2.)).size(px(cut));
         el.child(hole(cut.rounded_full().flex().items_center().justify_center()).child(dot))
     });
@@ -424,13 +431,21 @@ fn merged(mut parts: Vec<Range<usize>>) -> Vec<Range<usize>> {
     parts
 }
 
+/// A text in which `model::covered` has hidden something, in another place
+/// than its message: particles instead of the signs that stand for it.
+pub fn veiled_text(content: &str, own: Vec<emoji::Own>) -> AnyElement {
+    let text = emoji::prepare(content).text;
+    let hidden = text.match_indices(COVER).map(|(at, sign)| at..at + sign.len()).collect();
+    covered_text(content, own, hidden, None)
+}
+
 /// The words of a row. What is hidden has no letters, and particles of their
-/// colour in their place, as inside a chat.
+/// colour, or of that of the text, in their place, as inside a chat.
 pub fn covered_text(
     content: &str,
     own: Vec<emoji::Own>,
     hidden: Vec<Range<usize>>,
-    color: Hsla,
+    color: Option<Hsla>,
 ) -> AnyElement {
     let emoji::Prepared { text, emoji } = emoji::prepare(content);
     let whole = |range: &Range<usize>| {
@@ -480,12 +495,10 @@ pub fn covered_text(
             let place = |range: &Range<usize>| {
                 // Three dots of the cut text are still covered.
                 let end = range.end.min(shown.len());
-                let ends = (layout.position_for_index(range.start), layout.position_for_index(end));
-                let (true, (Some(from), Some(to))) = (range.start < end, ends) else { return None };
-                Some(gpui::Bounds::new(from, size(to.x - from.x, height)))
+                if range.start < end { rects(&layout, range.start..end, layout.bounds().bottom()) } else { Vec::new() }
             };
-            let places: Vec<_> = hidden.iter().filter_map(place).collect();
-            particles::cover(&places, bounds.origin, Default::default(), Some(color), window, cx);
+            let places: Vec<_> = hidden.iter().flat_map(place).collect();
+            particles::cover(&places, bounds.origin, Default::default(), Some(color.unwrap_or(style.color)), window, cx);
         },
     );
     div().relative().child(styled).child(over.absolute().size_0()).into_any_element()
@@ -581,7 +594,7 @@ pub fn demo() -> Vec<Chat> {
     fading.timer = 7 * 86400;
 
     let mut calling = chat(205, ChatKind::Group, "Киноклуб", 370, "Заходите, начинаем");
-    (calling.calling, calling.status) = (true, "8 участников".into());
+    (calling.calling, calling.speaking, calling.status) = (true, true, "8 участников".into());
     calling.messages[0].sender_id = 21;
     calling.messages[0].sender = "Кирилл".into();
 

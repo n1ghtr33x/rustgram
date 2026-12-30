@@ -63,7 +63,7 @@
 | Видео: обложка, длительность, загрузка с прогрессом и отменой, просмотр | history/view/media/history_view_gif.cpp:181 | telegram/td/content.rs:193, media/playback.rs:428 | частично | нет автопроигрывания без звука в ленте (data/data_auto_download.h:29) и воспроизведения до полной загрузки файла | L | повседневное |
 | GIF: играет сам в ленте | history/view/media/history_view_gif.cpp:246 | telegram/td/content.rs:65, telegram/td/content.rs:230, ui/pictures.rs:135 | есть | – | – | повседневное |
 | Альбом фото и видео мозаикой | history/view/media/history_view_media_grouped.cpp:72 | media/album.rs:37, 180, ui/bubble.rs:350 | частично | альбомы файлов и музыки не собираются в один пузырь (album.rs:18); меню о картинке под мышью есть, но выбирается альбом только целиком | M | повседневное |
-| Файл: имя, размер, загрузка и отмена, открыть, показать в папке | history/view/media/history_view_document.cpp:478 | telegram/td/content.rs:403, media/playback.rs:574, media/playback.rs:42 | частично | нет миниатюры у файлов-картинок и видео, отправленных файлом (document.cpp:542) | S | повседневное |
+| Файл: имя, размер, загрузка и отмена, открыть, показать в папке | history/view/media/history_view_document.cpp:478 | telegram/td/content.rs:420, media/playback.rs:905; с миниатюрой 72 и ссылкой под размером: media/playback.rs:1061 | есть | под скачанным файлом с миниатюрой ссылка «Открыть папку с файлом» вместо «Открыть с помощью»: меню программ Windows относится к строке «Меню «Открыть с помощью» для файла» | S | повседневное |
 | Музыка: обложка, «исполнитель – название», длительность, плеер над чатом | history/view/media/history_view_document.cpp:807 | telegram/td/content.rs:411, media/player_bar.rs:716 | есть | – | – | повседневное |
 | Голосовое: волна, перемотка по волне, точка «не прослушано», скорость | history/view/media/history_view_document.cpp:312 | media/playback.rs:264, media/playback.rs:677, media/playback.rs:824, media/player_bar.rs:448, telegram/td/content.rs:385 | есть | – | – | повседневное |
 | Кружок: круг, превью, звук по клику, кольцо прогресса | history/view/media/history_view_gif.cpp:581 | ui/bubble.rs:198, media/playback.rs:509, telegram/td/content.rs:280 | есть | – | – | повседневное |
@@ -214,7 +214,7 @@
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
 | Удалить у себя или у всех (галочка), один или много | boxes/delete_messages_box.cpp:40, :113 | kit/boxes.rs:535, telegram/td/sending.rs:269, messages/batch.rs:37 | есть | – | – | повседневное |
-| Удаление админом с опциями: пожаловаться на спам, удалить всё от автора, забанить | boxes/moderate_messages_box.cpp:454 | groups/manage/members.rs:142, groups/manage/sure.rs:217 | частично | эти действия есть только в меню участника, в окне удаления сообщения их нет | M | редкое |
+| Удаление админом с опциями: пожаловаться на спам, удалить всё от автора, забанить | boxes/moderate_messages_box.cpp:454 | groups/manage/moderate.rs:60, groups/manage/moderate.rs:170, groups/manage/moderate.rs:243 | есть | – | – | редкое |
 | Удалить сообщения за выбранные дни (календарь) | window/window_session_controller.cpp:3152 | messages/dates.rs:246 | есть | – | – | редкое |
 | Пометка в окне удаления про автоудаление и что удалится у собеседника | boxes/delete_messages_box.cpp:219 | kit/boxes.rs:538 | есть | – | – | вид |
 
@@ -226,7 +226,7 @@
 | Панель закреплённого над чатом, клик листает закрепы, номер «#N» | history/view/history_view_pinned_bar.cpp:229 | messages/pinned.rs:409, 533, 351 | есть | – | – | повседневное |
 | Скрыть панель закреплённого | window/window_peer_menu.cpp:4183 | messages/pinned.rs:212 | есть | – | – | повседневное |
 | Раздел «Закреплённые сообщения» лентой (кнопка списка на панели) | history/view/history_view_pinned_section.cpp:141 | messages/pinned.rs:277, 294, 334 | есть | – | – | повседневное |
-| Открепить все | history/view/history_view_pinned_section.cpp:321 | chats/chat_menu.rs:221, groups/manage/sure.rs:175 | есть | – | – | редкое |
+| Открепить все | history/view/history_view_pinned_section.cpp:321 | chats/chat_menu.rs:221, groups/manage/sure.rs:130 | есть | – | – | редкое |
 
 ## Отложенные и «без звука»
 
@@ -289,7 +289,7 @@
 | Подсказка стикеров по набранному эмодзи | chat_helpers/field_autocomplete.cpp:112 | messages/hints.rs:251, 482 | есть | – | – | повседневное |
 | Автозамена смайликов вроде :) на эмодзи (настройка) | chat_helpers/message_field.cpp:600, settings/sections/settings_stickers.cpp:739 | kit/input_replaces.rs:19, kit/input_replaces.rs:59, stickers/options.rs:95 | есть | – | – | повседневное |
 | Кнопка команд бота, кнопка мини-приложения, клавиатура бота под полем | history/history_widget.cpp:346, history/view/controls/history_view_bot_menu_button.cpp:55 | ui/conversation.rs:521, messages/interact.rs:269, messages/interact.rs:323 | есть | – | – | повседневное |
-| Отправка от имени канала или анонимно (кнопка-аватар) | ui/chat/choose_send_as.cpp:172 | groups/journal.rs:724 | есть | – | – | редкое |
+| Отправка от имени канала или анонимно (кнопка-аватар) | ui/chat/choose_send_as.cpp:172 | groups/speakers.rs:99 | есть | – | – | редкое |
 | Медленный режим: таймер на кнопке отправки | history/history_widget.cpp:1416 | ui/conversation.rs:595, chats/recent.rs:272, ui/composer.rs:135 | есть | – | – | редкое |
 | Запись голосового и кружка | history/view/controls/history_view_voice_record_bar.cpp:2525 | media/record_bar.rs:450, media/record_bar.rs:1308, media/record_trim.rs:67, media/record.rs:533, media/record.rs:962 | есть | – | – | повседневное |
 | Диктовка: голос в текст на устройстве | settings/sections/settings_dictation.cpp:141, history/view/controls/history_view_voice_live_text.cpp:236 | — | нет | нужна своя модель распознавания | L | редкое |

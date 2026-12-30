@@ -33,7 +33,7 @@ impl Greeting {
 }
 
 /// Whether there is nothing in the chat at all, and not just nothing loaded.
-fn is_empty(chat: &Chat) -> bool {
+pub fn is_empty(chat: &Chat) -> bool {
     chat.kind == ChatKind::Private
         && chat.secret.is_none()
         && chat.last.is_none()

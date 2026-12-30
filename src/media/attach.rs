@@ -715,13 +715,17 @@ impl Rustgram {
                             .child(title),
                     )
                     .child(
-                        div()
-                            .id("attachments")
-                            .px(px(28.)) // boxPhotoPadding
-                            .max_h(px(380.))
-                            .overflow_y_scroll()
-                            .child(previews)
-                            .children(files.iter().map(|photo| file_row(photo))),
+                        crate::kit::scroll::scrolled(
+                            "attachments-scroll",
+                            div()
+                                .id("attachments")
+                                .px(px(28.)) // boxPhotoPadding
+                                .max_h(px(380.))
+                                .overflow_y_scroll()
+                                .child(previews)
+                                .children(files.iter().map(|photo| file_row(photo))),
+                            |bar| bar.solid().edges(),
+                        ),
                     )
                     .children(choice)
                     .child(

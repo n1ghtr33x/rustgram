@@ -83,8 +83,6 @@ pub enum Dialog {
     Later { chat: i64 },
     /// Who has read a message, and when
     Seen { people: Vec<(i64, i64)> },
-    /// Who has joined through a link, and when
-    Came { people: Vec<(i64, i64)> },
     /// Whose messages to look for in the open chat
     Sender { people: Vec<(i64, String)> },
     /// The calendar for going to a day: the month shown and the day marked
@@ -221,13 +219,18 @@ pub struct Boxes {
 
 impl Boxes {
     /// What makes two boxes the same one. The steps of a new group, and what
-    /// the list of contacts asks, lie over one another.
+    /// the list of contacts asks, lie over one another, and so does what is
+    /// asked about a bot.
     fn kind(dialog: &Dialog) -> impl PartialEq + use<> {
         let step = match dialog {
             Dialog::Contacts(contacts) => Some(contacts.step()),
             _ => None,
         };
-        (std::mem::discriminant(dialog), step)
+        let goal = match dialog {
+            Dialog::Hand(hand) => Some(std::mem::discriminant(&hand.goal)),
+            _ => None,
+        };
+        (std::mem::discriminant(dialog), step, goal)
     }
 
     /// showBox with LayerOption::KeepOther: `new` lies over the open box,
@@ -321,10 +324,20 @@ pub fn label(text: &str) -> Div {
     div().text_size(px(14.)).line_height(px(22.)).child(emoji::text(text))
 }
 
+/// The same for words of a language with bold ones among them
+pub fn label_rich(text: &str) -> Div {
+    div().text_size(px(14.)).line_height(px(22.)).child(emoji::rich(text))
+}
+
 /// defaultBoxCheckbox: the square of 22, and the text of a box 12 from it and
 /// 1 lower. A press on the square spreads a ripple in a circle that is 8
 /// wider on every side.
 pub fn checkbox(id: &'static str, label: String, checked: bool, scale: f32) -> Stateful<Div> {
+    checkbox_of(id, emoji::text(&label), checked, scale)
+}
+
+/// The same with words that are more than words
+pub fn checkbox_of(id: &'static str, label: impl IntoElement, checked: bool, scale: f32) -> Stateful<Div> {
     // rippleBg and rippleBgActive
     let wave = if checked { "lightButtonBgOver" } else { "windowBgOver" };
     let square = div()
@@ -337,11 +350,17 @@ pub fn checkbox(id: &'static str, label: String, checked: bool, scale: f32) -> S
     let row = div().id(id).mt(px(20.)).rounded(px(4.)).flex().items_start().gap(px(12.)).cursor_pointer();
     key_stop(row, "windowBgOver")
         .child(square)
-        .child(div().min_w_0().pt(px(1.)).text_size(px(14.)).line_height(px(20.)).child(emoji::text(&label)))
+        .child(div().min_w_0().pt(px(1.)).text_size(px(14.)).line_height(px(20.)).child(label))
 }
 
 impl Rustgram {
     pub fn ask(&mut self, dialog: Dialog, window: &mut Window, cx: &mut Context<Self>) {
+        // What members have written is deleted together with what to do about them.
+        if let Dialog::Delete { chat, messages, .. } = &dialog
+            && self.manage_moderates(*chat, messages, window, cx)
+        {
+            return;
+        }
         self.menu = None;
         self.profile_menu = None;
         self.chat_menu = None;
@@ -495,6 +514,10 @@ impl Rustgram {
             Some(Dialog::Hand(hand)) => hand.find.clone(),
             Some(Dialog::Except(except)) => except.find.clone(),
             Some(Dialog::Font(fonts)) => fonts.find().clone(),
+            Some(Dialog::Manage(manage)) => match manage.find() {
+                Some(find) => find.clone(),
+                None => return false,
+            },
             Some(Dialog::Contacts(contacts)) => match contacts.find() {
                 Some(find) => find.clone(),
                 None => return false,
@@ -512,7 +535,7 @@ impl Rustgram {
     /// Closes the open box. The box that it lay over is open again.
     pub fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The gallery of wallpapers is behind the one that is tried on.
-        if self.wallpapers_back() {
+        if self.wallpapers_back() || self.manage_answered() {
             return cx.notify();
         }
         self.close_top(window, cx);
@@ -546,7 +569,7 @@ impl Rustgram {
         cx.global_mut::<Keys>().picker = Default::default();
         let (closed, focus) = self.boxes.close(&mut self.dialog);
         // What a mini app waits for ends with its own box, or with the last one.
-        if self.dialog.is_none() || matches!(closed, Some(Dialog::Phone { .. } | Dialog::Pay(_))) {
+        if self.dialog.is_none() || matches!(closed, Some(Dialog::Pay(_))) {
             self.cancel_pending();
         }
         match (&self.dialog, focus) {
@@ -565,7 +588,12 @@ impl Rustgram {
     }
 
     /// The main button of the open box was pressed.
-    fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Dialog::Hand(hand)) = &mut self.dialog
+            && hand.misses()
+        {
+            return cx.notify();
+        }
         match &self.dialog {
             None
             | Some(Dialog::Pick { .. } | Dialog::Topic { .. } | Dialog::SendText(_) | Dialog::ToFolder { .. }) => return,
@@ -573,7 +601,7 @@ impl Rustgram {
             // It has to stay open when a chat refuses the messages.
             Some(Dialog::Forward { .. }) => return self.passing_submit(Default::default(), window, cx),
             Some(Dialog::Later { .. }) => return,
-            Some(Dialog::Seen { .. } | Dialog::Came { .. } | Dialog::Dates { .. } | Dialog::Sender { .. }) => return,
+            Some(Dialog::Seen { .. } | Dialog::Dates { .. } | Dialog::Sender { .. }) => return,
             Some(Dialog::Secret(Ask::Timer { .. } | Ask::Key { .. })) => return,
             Some(Dialog::When(_)) => {
                 self.use_time(window, cx);
@@ -617,7 +645,6 @@ impl Rustgram {
                 return;
             }
             Some(Dialog::Rate(rating)) if rating.stars == 0 => return,
-            Some(Dialog::Hand(hand)) if hand.to.is_empty() => return,
             Some(Dialog::Boosts(boosts)) => {
                 let chat = boosts.chat;
                 self.boost(chat, cx);
@@ -670,8 +697,8 @@ impl Rustgram {
         // are closed with it. A box that only tells something closes alone,
         // and what a mini app waits for under it goes on waiting.
         let tells = matches!(dialog, Dialog::Alert(_) | Dialog::Notice(_) | Dialog::Giveaway(_) | Dialog::Qr(_) | Dialog::Open(_));
-        let pending = if tells { None } else { self.web_pending.take() };
         if !tells {
+            self.web_pending = None;
             self.boxes.under.clear();
         }
         self.close_dialog(window, cx);
@@ -695,12 +722,7 @@ impl Rustgram {
             Dialog::RemoveContact { user } => self.remove_contact(user, cx),
             Dialog::Share { user, to } => self.share_contact(user, to, cx),
             Dialog::Open(url) => self.open_address(&url, cx),
-            Dialog::Phone { bot } => {
-                self.share_contact(self.me, bot, cx);
-                if pending.is_some() {
-                    self.answer_app("phone_requested", serde_json::json!({ "status": "sent" }));
-                }
-            }
+            Dialog::Phone { bot } => self.share_contact(self.me, bot, cx),
             Dialog::App(launch) => self.start_app(launch, window, cx),
             Dialog::Pay(bill) => self.pay(*bill, window, cx),
             Dialog::Hand(hand) => self.hand_over(hand, cx),
@@ -746,7 +768,7 @@ impl Rustgram {
             Dialog::Pick { .. } | Dialog::SendText(_) | Dialog::Qr(_) | Dialog::Alert(_) | Dialog::Notice(_) | Dialog::Look { .. } | Dialog::Talks { .. } => {}
             Dialog::Quick | Dialog::QuickAction | Dialog::Face { .. } => {}
             Dialog::Names | Dialog::OfferBirthday { .. } => {}
-            Dialog::Login(login) => self.do_login(login, cx),
+            Dialog::Login(login) => self.do_login(login, window, cx),
             Dialog::Crowd(_) | Dialog::Report(_) | Dialog::Proxies(_) => {}
             Dialog::UseProxy(proxy) => self.use_proxy(proxy, cx),
             Dialog::Language { english } => self.change_layout(|layout| layout.english = english, cx),
@@ -760,7 +782,7 @@ impl Rustgram {
             Dialog::Terms { id, .. } => self.accept_terms(id, cx),
             Dialog::Devices | Dialog::ShowScreen | Dialog::Later { .. } => {}
             Dialog::When(_) | Dialog::Poll(_) | Dialog::Manage(_) | Dialog::Forward { .. } | Dialog::Topic { .. } => {}
-            Dialog::Seen { .. } | Dialog::Came { .. } | Dialog::Export { .. } | Dialog::Boosts(_) => {}
+            Dialog::Seen { .. } | Dialog::Export { .. } | Dialog::Boosts(_) => {}
             Dialog::Giveaway(_) | Dialog::Status(_) | Dialog::Calls(_) => {}
             Dialog::Color | Dialog::OwnChannel(_) | Dialog::NewStickers(_) => {}
             Dialog::Speech(speech) => {
@@ -1035,7 +1057,6 @@ impl Rustgram {
                 "lightButtonFg",
             ),
             Dialog::When(when) => (when.title(), self.when_box(when, cx), "Готово", "lightButtonFg"),
-            Dialog::Came { people } => ("Кто вступил", self.seen_box(people, cx), "", "lightButtonFg"),
             Dialog::Seen { people } => ("Кто прочитал", self.seen_box(people, cx), "", "lightButtonFg"),
             Dialog::Sender { people } => ("От кого", self.sender_box(people, cx), "", "lightButtonFg"),
             Dialog::Dates { year, month, day, pick } => (
@@ -1062,17 +1083,6 @@ impl Rustgram {
             Dialog::Sure(sure) => {
                 let (title, _, action) = self.sure_words(sure);
                 use crate::groups::manage::Sure;
-                // The others are plain questions there, MakeConfirmBox and
-                // DeleteMessagesBox: they have no title.
-                let titled = matches!(
-                    sure,
-                    Sure::Erase { .. }
-                        | Sure::DropChat { .. }
-                        | Sure::DropTopic { .. }
-                        | Sure::DropSticker { .. }
-                        | Sure::Everybody { .. }
-                );
-                let title = if titled { title } else { "" };
                 // These are asked about with the usual button.
                 use crate::stickers::ask::{Ask, Change};
                 let usual = matches!(
@@ -1217,7 +1227,7 @@ impl Rustgram {
             }
             Dialog::Journal(journal) => {
                 let (body, action) = self.journal_box(journal, cx);
-                ("Недавние действия", body, action, "lightButtonFg")
+                (crate::kit::lang::t("lng_manage_peer_recent_actions"), body, action, "lightButtonFg")
             }
             Dialog::Stats(stats) => {
                 let (title, body, action) = self.stats_box(stats, cx);
@@ -1242,7 +1252,7 @@ impl Rustgram {
             }
             Dialog::Hand(hand) => {
                 let (title, body, action) = self.hand_box(hand, cx);
-                (title, body, action, "lightButtonFg")
+                (title, body, action, hand.color())
             }
             Dialog::Boosts(boosts) => {
                 let (body, action) = self.boosts_box(boosts, cx);
@@ -1254,7 +1264,10 @@ impl Rustgram {
             }
             Dialog::Idle(idle) => (idle.title(), self.idle_box(*idle, cx), "", "lightButtonFg"),
             Dialog::Talks { chat } => ("Сообщения каналу", self.talks_box(*chat, cx), "", "lightButtonFg"),
-            Dialog::Login(login) => ("Вход на сайт", self.login_box(login, scale, cx), "Открыть", "lightButtonFg"),
+            Dialog::Login(login) => {
+                let (title, body, action) = self.login_box(login, scale, cx);
+                (title, body, action, "lightButtonFg")
+            }
             Dialog::Quick => ("Быстрая реакция", self.quick_box(scale, cx), "", "lightButtonFg"),
             Dialog::QuickAction => {
                 let title = crate::kit::lang::t("lng_settings_quick_dialog_action_title");
@@ -1346,16 +1359,10 @@ impl Rustgram {
             }
             Dialog::Devices => ("Звук и камера", self.devices_box(cx), "", "lightButtonFg"),
             Dialog::ShowScreen => ("Что показать", self.share_box(cx), "", "lightButtonFg"),
-            Dialog::App(launch) if matches!(launch.from, crate::bots::webapp::From::Game { .. }) => {
+            // Apps have a box of their own: Dialog::Hand.
+            Dialog::App(_) => {
                 let note = "Открыть игру? Это веб-страница, её автор может узнать ваше имя и ID.";
                 ("", text(note.into()), "Играть", "lightButtonFg")
-            }
-            Dialog::App(launch) => {
-                let note = format!(
-                    "«{}» откроет мини-приложение. Это веб-страница бота, она узнает ваше имя и ID.",
-                    name(launch.bot)
-                );
-                ("Мини-приложение", text(note), "Открыть", "lightButtonFg")
             }
             Dialog::Pay(bill) => ("Оплата", self.pay_box(bill, cx), bill.action(), "lightButtonFg"),
             Dialog::Audience { id, now } => {
@@ -1386,17 +1393,30 @@ impl Rustgram {
                 ("", text(t(asked.words).into()), t("lng_record_lock_discard"), "attentionButtonFg")
             }
         };
-        let cancel = if action.is_empty() { "Закрыть" } else { "Отмена" };
+        let cancel = match dialog {
+            Dialog::Login(login) => Self::login_no(login),
+            _ if action.is_empty() => crate::kit::lang::t("lng_close"),
+            _ => crate::kit::lang::t("lng_cancel"),
+        };
         // boxWideWidth, and nothing around what it shows
         let wallpaper = matches!(dialog, Dialog::Wallpaper(_));
         let passing = matches!(dialog, Dialog::Forward { .. });
+        // Such a box brings its buttons.
+        let details = match dialog {
+            Dialog::Login(login) if login.has_details() => Some(self.login_details(login, scale, cx)),
+            _ => None,
+        };
+        let has_details = details.is_some();
         let frame = div()
             // boxWidth
             .w(px(match dialog {
                 Dialog::Stats(_) => crate::groups::stats::WIDTH,
+                Dialog::Manage(_) | Dialog::Journal(_) => crate::groups::manage::WIDTH,
                 Dialog::Wallpaper(_) => 364.,
+                _ if has_details => 364.,
                 // colorEditWidth
                 Dialog::Accent(_) => 390.,
+                Dialog::Hand(hand) => hand.width(),
                 _ => 320.,
             }))
             .rounded(px(8.)) // boxRadius
@@ -1405,23 +1425,24 @@ impl Rustgram {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             // The gallery is as high as boxMaxListHeight where the window has the room.
             .when(wallpaper, |el| el.max_h_full().flex().flex_col())
-            .when(!title.is_empty(), |el| {
+            .when(!title.is_empty() && !has_details, |el| {
                 el.child(heading(title))
             })
             // boxPadding under a title: nothing above, 8 below. Without one
             // it has 14 above, and boxTopMargin over that.
-            .child(match wallpaper {
-                true => body,
-                false => {
+            .child(match details {
+                Some(details) => details,
+                None if wallpaper => body,
+                None => {
                     let body = div().px(px(24.)).pb(px(8.)).child(body);
                     body.when(title.is_empty(), |el| el.pt(px(14. + 8.)))
                 }
             })
-            .child(
+            .when(!has_details, |el| el.child(
                 buttons()
                     .child(
                         button("box-cancel", cancel, "lightButtonFg")
-                            .on_click(cx.listener(|this, _, window, cx| this.close_dialog(window, cx))),
+                            .on_click(cx.listener(|this, _, window, cx| this.refuse_box(window, cx))),
                     )
                     .when(!action.is_empty(), |el| {
                         el.child(
@@ -1436,7 +1457,7 @@ impl Rustgram {
                                 }),
                         )
                     }),
-            );
+            ));
         // LayerStackWidget shows a box by its picture, which only becomes
         // solid in its place, linearly in boxDuration, and goes the same way.
         let frame = anim::show_as("box-in", anim::BOX_DURATION, anim::linear, frame, |el, t| el.opacity(t));

@@ -51,7 +51,7 @@
 | Открыть архив и вернуться | dialogs/dialogs_widget.cpp:2332 | ui/chat_list.rs:324-328, 484-506 | есть | – | – | повседневное |
 | Свернуть архив в узкую строку и развернуть | window/window_peer_menu.cpp:2125-2134; dialogs/dialogs_inner_widget.cpp:2073-2110; dialogs/ui/dialogs_layout.cpp:1462 | chats/list.rs:268-342; ui/chat_list.rs:563-569; app/layout.rs:30-31, 137 | есть | – | – | повседневное |
 | Убрать архив в главное меню и вернуть в список | window/window_peer_menu.cpp:2135-2152; window/window_main_menu.cpp:487-523 | chats/archive.rs:50; ui/chat_list.rs:505; people/profile.rs:1274 | есть | – | – | редкое |
-| Меню архива: прочитать всё, настройки, «как это работает» | window/window_peer_menu.cpp:2154-2181; menu/menu_mark_as_read.cpp:36, 216-227 | chats/archive.rs:50, 196, 101; groups/manage/sure.rs:87-95, 193-205 | есть | – | – | редкое |
+| Меню архива: прочитать всё, настройки, «как это работает» | window/window_peer_menu.cpp:2154-2181; menu/menu_mark_as_read.cpp:36, 216-227 | chats/archive.rs:50, 196, 101; groups/manage/sure.rs:57, 148 | есть | – | – | редкое |
 | Настройки архива: держать в архиве чаты без звука и чаты из папок, новые от незнакомых | settings/sections/settings_advanced.cpp:1936-1995; settings/sections/settings_privacy_security.cpp:472-497 | chats/archive.rs:133, 158; settings/window/privacy.rs:286-300, 522 | есть | – | – | редкое |
 | Архивировать чат и вернуть, с уведомлением | window/window_peer_menu.cpp:864-896, 4279-4280 | chats/chat_menu.rs:74-83, 299-311 | есть | – | – | повседневное |
 | Пометить прочитанным и непрочитанным | window/window_peer_menu.cpp:743-776 | chats/chat_menu.rs:200-206, 335-359 | есть | – | – | повседневное |
@@ -118,7 +118,7 @@
 | Удаление папки в настройках кнопкой, «Восстановить» до сохранения | settings/sections/settings_folders.cpp:187, 495-500 | settings/window/main_page.rs:347-352, 364 | частично | Удаление только через правую кнопку, сразу и без «Восстановить» | S | редкое |
 | Удалить папку с подтверждением | window/window_filters_menu.cpp:818-824; settings/sections/settings_folders.cpp:495 | chats/folders.rs:199-205, 381-395; kit/boxes.rs:815-816 | есть | – | – | повседневное |
 | Перетащить чат из списка на папку | boxes/choose_filter_box.cpp:715-755; dialogs/dialogs_inner_widget.cpp:2385-2413 | chats/carry.rs:101, 133, 156 | есть | – | – | редкое |
-| Пометить все чаты папки прочитанными, с подтверждением | menu/menu_mark_as_read.cpp:36, 78-86, 197-235 | chats/folders.rs:185-197; chats/list.rs:344-356; groups/manage/sure.rs:87-95, 193-205 | есть | – | – | повседневное |
+| Пометить все чаты папки прочитанными, с подтверждением | menu/menu_mark_as_read.cpp:36, 78-86, 197-235 | chats/folders.rs:185-197; chats/list.rs:344-356; groups/manage/sure.rs:57, 148 | есть | – | – | повседневное |
 | Ссылка на папку: создать, выбрав чаты, с причинами, почему чат нельзя включить | boxes/filters/edit_filter_links.cpp:81-119, 769-806, 1079 | chats/shared.rs:191, 49, 219 | есть | – | – | редкое |
 | Ссылка на папку: копировать, QR, поделиться, дать имя, удалить | boxes/filters/edit_filter_links.cpp:599-631 | chats/folder_links.rs:146 | частично | Есть копирование, QR и удаление; «поделиться» и имени ссылки нет | S | редкое |
 | Список ссылок папки, в том числе из окна правки папки | boxes/filters/edit_filter_box.cpp:1065-1086 | chats/folder_links.rs:63-94, 166-218; chats/folders.rs:164-169 | есть | – | – | редкое |
@@ -179,10 +179,10 @@
 | Темы рядом со списком чатов: чаты сжимаются в узкую колонку | dialogs/dialogs_widget.cpp:4127-4190; dialogs/ui/dialogs_layout.cpp:286 | chats/forum.rs:618-619; ui/chat_list.rs:333-336 | частично | Темы занимают место списка чатов целиком, назад стрелкой; узкой колонки чатов рядом нет | M | вид |
 | Строка темы: значок, название, автор и текст, дата, счётчик, булавка, замок, «без звука» | dialogs/dialogs.style:745-753; dialogs/ui/dialogs_layout.cpp:1318-1425 | chats/forum.rs:623-776 | есть | – | – | вид |
 | Значок темы: цветной пузырь с буквой, свой эмодзи, особый у «Общее» | data/data_forum_icons.cpp:1; boxes/peers/edit_forum_topic_box.cpp:69-125, 209 | chats/forum.rs:171-226 | есть | – | – | вид |
-| Создать тему: название и цвет | boxes/peers/edit_forum_topic_box.cpp:395-456; data/data_forum.cpp:644 | groups/manage/mod.rs:931-960; groups/manage/pages.rs:217-230; chats/forum.rs:567-581 | есть | – | – | повседневное |
+| Создать тему: название и цвет | boxes/peers/edit_forum_topic_box.cpp:395-456; data/data_forum.cpp:644 | chats/topic_box.rs:37, chats/topic_box.rs:162 | есть | – | – | повседневное |
 | Выбрать эмодзи-значок темы при создании и правке | boxes/peers/edit_forum_topic_box.cpp:241-350, 504-517 | chats/topic_box.rs:78, 158 | частично | Можно выбрать только значки, которые предлагает Telegram; любой свой эмодзи (Premium) выбрать нельзя | S | повседневное |
 | Новая тема как черновик: «Почти готово, отправьте сообщение» | history/view/history_view_service_message.cpp:1056 | chats/topic_box.rs:158 | частично | Тема создаётся на сервере сразу по кнопке и открывается; до первого сообщения она пустая, плашки «Почти готово» нет | S | вид |
-| Переименовать тему | window/window_peer_menu.cpp:1311-1325; boxes/peers/edit_forum_topic_box.cpp:402 | chats/forum.rs:835-842; groups/manage/mod.rs:948-951 | есть | – | – | повседневное |
+| Переименовать тему | window/window_peer_menu.cpp:1311-1325; boxes/peers/edit_forum_topic_box.cpp:402 | chats/topic_box.rs:37, chats/topic_box.rs:162 | есть | – | – | повседневное |
 | Закрыть и открыть тему заново | window/window_peer_menu.cpp:540-554; data/data_forum_topic.cpp:475 | chats/forum.rs:827-834, 918-928 | есть | – | – | повседневное |
 | В закрытой теме вместо поля ввода плашка | history/view/history_view_chat_section.cpp:1632 | ui/conversation.rs:79-80; chats/forum.rs:236-239 | есть | – | – | повседневное |
 | Закрепить и открепить тему | window/window_peer_menu.cpp:556-596 | chats/forum.rs:791-798, 894-903 | есть | – | – | повседневное |
@@ -190,10 +190,10 @@
 | Уведомления темы: срок, звук | window/window_peer_menu.cpp:599-610; menu/menu_mute.cpp:102-367 | chats/mute.rs:167, 248, 122; settings/tunes.rs:23 | есть | – | – | повседневное |
 | Пометить тему прочитанной | window/window_peer_menu.cpp:743-776 | chats/forum.rs:823-825, 945-954 | есть | – | – | повседневное |
 | Скопировать ссылку на тему | window/window_peer_menu.cpp:1283-1309 | chats/forum.rs:826; people/looks.rs:167-185 | есть | – | – | повседневное |
-| Удалить тему с подтверждением | window/window_peer_menu.cpp:1264-1281, 2367-2369 | chats/forum.rs:867-875; groups/manage/sure.rs:42-43, 238-248 | есть | – | – | редкое |
+| Удалить тему с подтверждением | window/window_peer_menu.cpp:1264-1281, 2367-2369 | chats/forum.rs:867-875; groups/manage/sure.rs:31, 186 | есть | – | – | редкое |
 | «Показать как сообщения» и «Показать как темы» | window/window_peer_menu.cpp:1792-1868 | chats/chat_menu.rs:46-64; ui/opening.rs:95-122 | частично | Выбор не запоминается в аккаунте (нет toggleChatViewAsTopics): при следующем открытии снова список тем | S | повседневное |
 | В общем виде у сообщения видно, из какой оно темы; ответ пишется «в тему …» | history/history_widget.cpp:8336-8337 | – | нет | В виде «как чат» подписи темы у сообщений не найдено | S | повседневное |
-| Темы вкладками над чатом (вид «вкладки» вместо списка), выбор вида в настройках группы | history/view/history_view_subsection_tabs.cpp:527-676; boxes/peers/toggle_topics_box.cpp:61-62, 186-209 | – | нет | Темы включаются всегда списком: has_forum_tabs = false (groups/manage/mod.rs:924) | L | повседневное |
+| Темы вкладками над чатом (вид «вкладки» вместо списка), выбор вида в настройках группы | history/view/history_view_subsection_tabs.cpp:527-676; boxes/peers/toggle_topics_box.cpp:61-62, 186-209 | – | нет | Темы включаются всегда списком: has_forum_tabs = false (groups/manage/mod.rs:1022) | L | повседневное |
 | Поиск по темам форума | window/window_peer_menu.cpp:1870-1880; dialogs/dialogs_widget.cpp:3415-3468 | chats/forum.rs:515, 521, 537 | есть | – | – | повседневное |
 | Меню форума из шапки списка тем | window/window_peer_menu.cpp:1902-1929 | chats/forum.rs:582-599 | есть | – | – | повседневное |
 | Пустой форум: текст и кнопка «Создать тему» | dialogs/dialogs_inner_widget.cpp:5658, 5667 | chats/forum.rs:797 | есть | – | – | вид |
@@ -255,12 +255,12 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Новая группа: название и участники | boxes/add_contact_box.cpp:524-623, 725-790; window/window_session_controller.cpp:3685 | groups/manage/pages.rs:89-106; groups/manage/mod.rs:826-880 | есть | – | – | повседневное |
-| Фото группы или канала при создании | boxes/add_contact_box.cpp:559-600 | – | нет | Фото ставится уже после, в управлении (groups/manage/pages.rs:342) | S | повседневное |
-| Автоудаление сообщений при создании группы | boxes/add_contact_box.cpp:639 | – | нет | Таймер при создании не задаётся (groups/manage/mod.rs:854, 861: ноль) | S | редкое |
-| Сообщение о тех, кого не удалось добавить | boxes/add_contact_box.cpp:157-277 | groups/manage/mod.rs:855-857, 873; groups/manage/members.rs:170-177 | есть | – | – | редкое |
-| Новый канал: название и описание | boxes/add_contact_box.cpp:573, 591, 847-930 | groups/manage/pages.rs:85-88; groups/manage/mod.rs:859-862 | есть | – | – | повседневное |
-| Канал: шаг «публичный или частный» и ссылка с проверкой | boxes/add_contact_box.cpp:1008-1036, 1199-1212, 1356-1420 | groups/manage/pages.rs:88 | частично | Канал всегда создаётся закрытым; публичная ссылка задаётся потом в управлении | S | повседневное |
+| Новая группа: название и участники | boxes/add_contact_box.cpp:524-623, 725-790; window/window_session_controller.cpp:3685 | people/making.rs:129, people/making.rs:296 | есть | – | – | повседневное |
+| Фото группы или канала при создании | boxes/add_contact_box.cpp:559-600 | people/making.rs:604, people/making.rs:330 | есть | – | – | повседневное |
+| Автоудаление сообщений при создании группы | boxes/add_contact_box.cpp:639 | people/making.rs:711, people/making.rs:315 | есть | – | – | редкое |
+| Сообщение о тех, кого не удалось добавить | boxes/add_contact_box.cpp:157-277 | people/making.rs:548 | есть | – | – | редкое |
+| Новый канал: название и описание | boxes/add_contact_box.cpp:573, 591, 847-930 | people/making.rs:129, people/making.rs:319 | есть | – | – | повседневное |
+| Канал: шаг «публичный или частный» и ссылка с проверкой | boxes/add_contact_box.cpp:1008-1036, 1199-1212, 1356-1420 | people/making.rs:414, people/making.rs:455, people/making.rs:813 | есть | – | – | повседневное |
 | Канал: добавить подписчиков сразу после создания | boxes/add_contact_box.cpp:1097 | – | нет | После создания открывается пустой канал; людей добавляют из управления | S | редкое |
 | Список «мои группы» и «мои каналы» по правой кнопке на пункте меню | window/window_main_menu_helpers.cpp:60 | – | нет | У пунктов меню нет правой кнопки | S | редкое |
 

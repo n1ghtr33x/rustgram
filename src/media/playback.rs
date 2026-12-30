@@ -5,7 +5,7 @@ use crate::{
     kit::icons::icon,
     kit::lang::t,
     kit::radial,
-    telegram::model::{self, Card, CardKind, ChatKind, Clip, MediaKind, Message},
+    telegram::model::{self, Card, CardKind, ChatKind, Clip, Media, MediaKind, Message},
     media::autoplay,
     media::blobs::{self, blobs},
     media::download_bar,
@@ -34,6 +34,12 @@ pub const CIRCLE: f32 = 240.; // maxVideoMessageSize
 /// Height of a voice message or file inside the bubble.
 pub const CARD: f32 = PLAY;
 const CARD_TEXT: f32 = 1. + PLAY + 11.; // msgFileLayout: padding, thumbSize, thumbSkip
+const THUMB: f32 = 72.;
+pub const THUMB_TEXT: f32 = -5. + THUMB + 14.; // msgFileThumbLayout
+/// What a click on the words below a file with a picture does: to load it, to
+/// stop that, and to show where it is
+// ponytail: Telegram Desktop has lng_media_open_with there, with the menu of the programs of Windows.
+pub const LINKS: [&str; 3] = ["lng_media_download", "lng_media_cancel", "lng_context_show_in_folder"];
 
 /// What is being played, shared with the rows of the chat.
 pub type Playing = Rc<RefCell<Option<Player>>>;
@@ -64,10 +70,6 @@ impl Rustgram {
             self.held_by_call = None;
             return;
         }
-        // DocumentSaveClickHandler::Save
-        if action == Action::Reveal && self.is_file_kept(chat, message) {
-            return self.tell_kept(cx);
-        }
         if let Some(path) = self.files.get(&file).cloned() {
             if !path.exists() {
                 self.notify_user("Файл не найден: возможно, его переместили или удалили".into(), cx);
@@ -83,6 +85,11 @@ impl Rustgram {
         } else if action == Action::Play {
             // What is only played goes into no list and to no folder.
             self.download_and(file, Some((chat, message)), cx);
+        } else if action == Action::Load && self.is_file_kept(chat, message) {
+            // allowsMediaDownloadControls: a film of a protected chat is only
+            // looked at, so it goes to no folder. A file that is clicked does,
+            // as in Telegram Desktop.
+            self.download(file, cx);
         } else {
             self.download_listed((chat, message), file, None, cx);
         }
@@ -127,7 +134,9 @@ impl Rustgram {
         let shared = self.profile.iter().filter(|profile| profile.peer == chat).flat_map(|profile| &profile.shared);
         // What the viewer has found beyond the loaded part of the chat
         let viewed = self.viewer.iter().filter(|viewer| viewer.shows(chat, message)).flat_map(|viewer| viewer.list.found.iter());
-        self.message(chat, message).or_else(|| shared.chain(viewed).find(|m| m.id == message))
+        let found = self.message(chat, message).or_else(|| shared.chain(viewed).find(|m| m.id == message));
+        // And what an inline bot has found for the open chat
+        found.or_else(|| self.answer_message(message).filter(|_| self.selected == Some(chat)))
     }
 
     fn track(&self, chat: i64, message: i64) -> Track {
@@ -482,9 +491,10 @@ pub fn overlay(
     let button = match player {
         Some(player) if !player.state.paused => None,
         Some(_) => Some("history_file_play"),
+        // The cross goes with the arc, as in Gif::draw.
+        None if !film && transfer.is_some() => Some("history_file_cancel"),
         None if silent.is_some() || (loaded && !film && !still) => None,
         None if film || loaded => Some("history_file_play"),
-        None if !loaded && transfer.is_some() => Some("history_file_cancel"),
         None => Some("history_file_download"),
     };
     // A part of a film that is not here yet (waitingShown)
@@ -498,17 +508,26 @@ pub fn overlay(
         .absolute()
         .inset_0()
         .children(button.map(|name| {
-            play_circle(name, scale)
+            let way = transfer.filter(|_| !film);
+            let disc = play_circle(name, scale)
                 .left(px((w - PLAY) / 2.))
                 .top(px((h - PLAY) / 2.))
                 .id("play")
                 // RadialAnimation: msgFileRadialLine inside the circle
-                .children(transfer.filter(|_| !film).map(|(done, total)| {
+                .children(way.map(|(done, total)| {
                     let share = done as f32 / total.max(1) as f32;
                     // The middle of the line is msgFileRadialLine inside the circle.
                     radial::radial("radial", share, c("historyFileThumbRadialFg")).absolute().inset(px(1.5))
                 }))
-                .when(film, |el| el.on_click(presser(context, message, clip.file, action)))
+                .when(film, |el| el.on_click(presser(context, message, clip.file, action)));
+            match way {
+                // The circle is as solid as its arc when all is there.
+                Some((done, total)) => {
+                    let seen = f32::from(done < total);
+                    anim::follow("way", [seen], anim::RADIAL_DURATION, disc, |el, [seen]| el.opacity(seen)).into_any_element()
+                }
+                None => disc.into_any_element(),
+            }
         }))
         .when(film, |el| {
             // Whether it plays by itself is found out after it has been drawn.
@@ -867,7 +886,11 @@ pub fn card_width(card: &Card, max: f32) -> f32 {
     let more = match &card.kind {
         // Longer recordings are wider.
         CardKind::Voice { seconds, .. } => (*seconds as f32 / 60.).min(1.) * 100.,
-        CardKind::Document { name } | CardKind::Song { name, .. } => {
+        CardKind::Document { name, thumb } => {
+            let text = if thumb.is_some() { THUMB_TEXT } else { CARD_TEXT };
+            (text + name.chars().count() as f32 * 7.5 - min).clamp(0., 160.)
+        }
+        CardKind::Song { name, .. } => {
             (CARD_TEXT + name.chars().count() as f32 * 7.5 - min).clamp(0., 160.)
         }
         CardKind::Call { .. } => return crate::calls::call::NOTE.min(max),
@@ -882,10 +905,14 @@ pub fn card_width(card: &Card, max: f32) -> f32 {
 pub fn card_row(
     message: &Message,
     card: &Card,
-    out: bool,
+    (out, chosen): (bool, bool),
+    large: [bool; 2],
     width: f32,
     context: &RowContext,
 ) -> Stateful<Div> {
+    if let CardKind::Document { name, thumb: Some(thumb) } = &card.kind {
+        return thumbed_row(message, card, (name, thumb), (out, chosen), large, width, context);
+    }
     let scale = context.scale;
     let playing = context.playing.borrow();
     let player = playing.as_ref().filter(|player| player.plays(context.chat, message.id));
@@ -1005,7 +1032,7 @@ pub fn card_row(
                 }),
         );
     match &card.kind {
-        CardKind::Document { name } | CardKind::Song { name, .. } => row.child(
+        CardKind::Document { name, .. } | CardKind::Song { name, .. } => row.child(
             line().top(px(4.)).truncate().font_weight(FontWeight::SEMIBOLD).child(name.clone()),
         ),
         CardKind::Call { .. } | CardKind::Place { .. } | CardKind::Contact { .. } => row,
@@ -1026,6 +1053,95 @@ pub fn card_row(
             )
         }
     }
+}
+
+/// Document::draw with HistoryDocumentThumbed: a file that has a picture shows
+/// it, and below the name and the size what a click does. `large` tells whether
+/// the corners on the left, above and below, are those of the bubble.
+fn thumbed_row(
+    message: &Message,
+    card: &Card,
+    (name, thumb): (&str, &Media),
+    (out, chosen): (bool, bool),
+    large: [bool; 2],
+    width: f32,
+    context: &RowContext,
+) -> Stateful<Div> {
+    let id = message.id;
+    let loaded = context.files.contains_key(&card.file);
+    let transfer = context.progress.get(&card.file).filter(|_| !loaded);
+    let status = transfer.map_or_else(|| model::file_size(card.size), |(done, total)| model::transferred(*done, *total));
+    let [top, bottom] = large.map(|large| if large { 12. } else { 4. }); // msgFileThumbRadiusLarge, Small
+    let radii = [top, 4., 4., bottom];
+    let press = || presser(context, id, card.file, Action::Reveal);
+    let sign = match transfer {
+        Some(_) => "history_file_cancel",
+        None => "history_file_download",
+    };
+    let circle = (!loaded).then(|| {
+        div()
+            .absolute()
+            .left(px((THUMB - PLAY) / 2.))
+            .top(px((THUMB - PLAY) / 2.))
+            .size(px(PLAY))
+            .rounded_full()
+            .bg(c("msgDateImgBg"))
+            .flex()
+            .items_center()
+            .justify_center()
+            .children(transfer.map(|(done, total)| {
+                let share = *done as f32 / (*total).max(1) as f32;
+                radial::radial(("card-radial", id as u64), share, c("historyFileThumbRadialFg")).absolute().inset(px(1.5))
+            }))
+            .child(icon(sign, c("historyFileThumbIconFg"), context.scale))
+    });
+    let line = |top: f32| div().absolute().left(px(THUMB_TEXT)).w(px(width - THUMB_TEXT)).top(px(top)).truncate();
+    let link = LINKS[if loaded { 2 } else { transfer.is_some() as usize }];
+    let link_fg = c(match (out, chosen) {
+        (true, false) => "msgFileThumbLinkOutFg",
+        (true, true) => "msgFileThumbLinkOutFgSelected",
+        (false, false) => "msgFileThumbLinkInFg",
+        (false, true) => "msgFileThumbLinkInFgSelected",
+    });
+    let (view, chat, file, size) = (context.view.clone(), context.chat, card.file, card.size);
+    let reveal = view.clone();
+    div()
+        .id(("card", id as u64))
+        .relative()
+        .flex_none()
+        .w(px(width))
+        .h(px(THUMB - 4.)) // the padding of the bubble is larger by two on each side
+        .cursor_pointer()
+        .when(!loaded && !message.vanishes, |el| {
+            let seen = canvas(move |_, _, cx| options::seen(&view, chat, file, size, cx), |_, _, _, _| {});
+            el.child(seen.absolute().size_0())
+        })
+        .on_click(press())
+        .child(
+            crate::ui::cell(id, thumb, context, (THUMB, THUMB), radii, true, false)
+                .absolute()
+                .left(px(-5.))
+                .top(px(-2.))
+                .when(chosen, |el| el.child(crate::ui::veil(radii)))
+                .children(circle),
+        )
+        .child(line(3.).font_weight(FontWeight::SEMIBOLD).child(name.to_string()))
+        .child(line(23.).text_color(c(if out { "mediaOutFg" } else { "mediaInFg" })).child(status))
+        .child(
+            line(47.).flex().child(
+                div()
+                    .id("card-link")
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(link_fg)
+                    .hover(|el| el.underline())
+                    .child(t(link).to_uppercase())
+                    // The words do what they say, also for a picture, which a click on the rest shows.
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        let _ = reveal.update(cx, |this, cx| this.press(chat, id, file, Action::Reveal, cx));
+                    }),
+            ),
+        )
 }
 
 /// PaintWaveform of history_view_document.cpp: the bar that the playing has

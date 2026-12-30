@@ -254,18 +254,13 @@ impl Rustgram {
         self.quoted = None;
         self.close_hints();
         self.close_inline();
-        if to.is_some()
-            && let Some(text) = self.inline.carry.take()
-        {
-            self.composer.update(cx, |field, cx| field.set(&text, cx));
-        }
+        self.put_carried(cx);
         self.dust_forget(cx);
         self.bar = Default::default();
         self.send_menu = None;
         self.filter_menu = None;
         self.reset_finder(cx);
         self.start_param = None;
-        self.keyboard_open = true;
         self.selecting.borrow_mut().clear();
         self.chosen = Default::default();
         // What unfolds in the old chat does not fold up in the new one.
@@ -295,6 +290,9 @@ impl Rustgram {
 
     /// From the comments to their post, or from a chat to the list.
     pub fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.log_shown().is_some() {
+            return self.journal_leave(window, cx);
+        }
         if self.room_at_home() {
             return;
         }

@@ -2,19 +2,22 @@
 //! defaultTooltip of Telegram Desktop.
 
 use crate::{
+    kit::lang::tf,
     kit::theme::c,
-    telegram::model,
+    telegram::model::{self, Message},
     ui::{FONT, LINE},
 };
 use gpui::{
-    AvailableSpace, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, SharedString,
-    Size, Task, canvas, div, point, prelude::*, px, size,
+    App, AvailableSpace, Bounds, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, SharedString,
+    Size, Task, Window, canvas, div, point, prelude::*, px, size,
 };
 use std::{
     cell::RefCell,
+    ptr::null,
     rc::Rc,
     time::{Duration, Instant},
 };
+use windows::Win32::Foundation::SYSTEMTIME;
 
 /// Tooltip::Show(1000, ...): how long the pointer waits for a tip
 const DELAY: Duration = Duration::from_millis(1000);
@@ -22,19 +25,87 @@ const DELAY: Duration = Duration::from_millis(1000);
 /// InstallTooltip: the tip of an element. It comes a second after the pointer
 /// has come, without any motion, and goes when the pointer moves on.
 pub fn tip<E: ParentElement>(element: E, text: impl Into<SharedString>) -> E {
-    element.child(watch(text.into(), false))
+    let text = text.into();
+    element.child(watch(move |_, _, _, _| Some(text.clone()), false))
 }
 
 /// The tip of something in the messages: HistoryInner asks for it with every
 /// move of the pointer, so it comes back after each second of rest.
 pub fn tip_at_rest<E: ParentElement>(element: E, text: impl Into<SharedString>) -> E {
-    element.child(watch(text.into(), true))
+    let text = text.into();
+    tip_where(element, move |_, _, _, _| Some(text.clone()))
 }
 
-/// DateTooltipText: the day and the time of a message to the second.
-pub fn date_text(date: i64) -> String {
-    let seconds = (date + model::utc_offset()).rem_euclid(60);
-    format!("{}:{seconds:02}", model::exact(date))
+/// The same where only a part of the element has a tip: `what` gets the bounds
+/// of the element and where the pointer is.
+pub fn tip_where<E: ParentElement>(
+    element: E,
+    what: impl Fn(Bounds<Pixels>, Point<Pixels>, &Window, &App) -> Option<SharedString> + 'static,
+) -> E {
+    element.child(watch(what, true))
+}
+
+/// DateTooltipText: when a message was sent, changed and first written.
+pub fn date_text(message: &Message) -> String {
+    let mut text = long_date(message.date);
+    let mut more = |key, date| text += &format!("\n{}", tf(key, &[("date", &long_date(date))]));
+    if message.edited != 0 {
+        more("lng_edited_date", message.edited);
+    }
+    if let Some((first, passed)) = message.written.filter(|_| message.story.is_none()) {
+        more("lng_forwarded_date", first);
+        if ![0, first, message.date].contains(&passed) {
+            more("lng_forwarded_forwarded_date", passed);
+        }
+    }
+    text
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetDateFormatEx(
+        locale: *const u16,
+        flags: u32,
+        date: *const SYSTEMTIME,
+        format: *const u16,
+        text: *mut u16,
+        length: i32,
+        calendar: *const u16,
+    ) -> i32;
+    fn GetTimeFormatEx(
+        locale: *const u16,
+        flags: u32,
+        time: *const SYSTEMTIME,
+        format: *const u16,
+        text: *mut u16,
+        length: i32,
+    ) -> i32;
+}
+
+/// QLocale::LongFormat: a day and a time in the words that Windows has for them.
+pub fn long_date(date: i64) -> String {
+    const LONG: u32 = 2; // DATE_LONGDATE
+    let (year, month, day) = model::civil(model::day(date));
+    let second = (date + model::utc_offset()).rem_euclid(86400);
+    let when = SYSTEMTIME {
+        wYear: year as u16,
+        wMonth: month as u16,
+        wDay: day as u16,
+        wHour: (second / 3600) as u16,
+        wMinute: (second / 60 % 60) as u16,
+        wSecond: (second % 60) as u16,
+        ..Default::default()
+    };
+    let (mut date, mut time) = ([0u16; 128], [0u16; 64]);
+    // SAFETY: no name of a locale means that of the user, the lengths are those of the arrays.
+    let (long, short) = unsafe {
+        (
+            GetDateFormatEx(null(), LONG, &when, null(), date.as_mut_ptr(), date.len() as i32, null()),
+            GetTimeFormatEx(null(), 0, &when, null(), time.as_mut_ptr(), time.len() as i32),
+        )
+    };
+    let said = |text: &[u16], length: i32| String::from_utf16_lossy(&text[..(length.max(1) - 1) as usize]);
+    format!("{} {}", said(&date, long), said(&time, short))
 }
 
 /// The pointer over an element with a tip
@@ -91,7 +162,12 @@ impl Tip {
 }
 
 /// Lies over its element, watches the pointer there and draws the tip.
-fn watch(text: SharedString, rest: bool) -> impl IntoElement {
+fn watch(
+    what: impl Fn(Bounds<Pixels>, Point<Pixels>, &Window, &App) -> Option<SharedString> + 'static,
+    rest: bool,
+) -> impl IntoElement {
+    let what = Rc::new(what);
+    let found = what.clone();
     canvas(
         move |bounds, window, cx| {
             let hitbox = window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal);
@@ -114,7 +190,7 @@ fn watch(text: SharedString, rest: bool) -> impl IntoElement {
                 }
                 tip.due(now).then(|| *tip.at.get_or_insert(window.mouse_position()))
             };
-            if let Some(at) = shown {
+            if let Some((at, text)) = shown.and_then(|at| Some((at, what(bounds, at, window, cx)?))) {
                 // defaultTooltip
                 let mut plate = div()
                     .max_w(px(800.)) // widthMax
@@ -129,7 +205,7 @@ fn watch(text: SharedString, rest: bool) -> impl IntoElement {
                     .line_height(px(LINE))
                     .text_color(c("tooltipFg"))
                     .line_clamp(12) // linesMax
-                    .child(text.clone())
+                    .child(text)
                     .into_any_element();
                 let whole = size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
                 let taken = plate.layout_as_root(whole, window, cx);
@@ -139,15 +215,15 @@ fn watch(text: SharedString, rest: bool) -> impl IntoElement {
             }
             (hitbox, tip)
         },
-        move |_, (hitbox, tip), window, _| {
+        move |bounds, (hitbox, tip), window, _| {
             window.on_mouse_event({
                 let tip = tip.clone();
                 move |event: &MouseMoveEvent, phase, window, cx| {
                     if !phase.bubble() {
                         return;
                     }
-                    let (draw, wait) =
-                        tip.borrow_mut().moved(hitbox.is_hovered(window), event.position, rest, Instant::now());
+                    let over = hitbox.is_hovered(window) && found(bounds, event.position, window, cx).is_some();
+                    let (draw, wait) = tip.borrow_mut().moved(over, event.position, rest, Instant::now());
                     if draw {
                         window.refresh();
                     }
@@ -197,6 +273,13 @@ fn place(at: Point<Pixels>, plate: Size<Pixels>, room: Size<Pixels>) -> Point<Pi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_date_has_its_year_and_its_seconds() {
+        // 31 December 2023, 12:34:56 by the clock of this computer
+        let text = long_date(1_704_026_096 - model::utc_offset());
+        assert!(text.contains("2023") && text.contains("34") && text.contains("56"), "{text}");
+    }
 
     #[test]
     fn a_tip_waits_for_the_pointer_to_rest() {

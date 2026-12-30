@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     kit::emoji,
-    kit::{anim, boxes::Dialog, icons::icon, particles, radial},
+    kit::{anim, boxes::Dialog, icons::icon, particles, radial, tooltip::{date_text, tip_at_rest}},
     telegram::model::{
         CustomEmoji, Mark,
         self, Media, MediaKind, Message,
@@ -91,6 +91,7 @@ pub fn time_plate(message: &Message, width: f32, sent: Option<Tick>, bg: Hsla, f
         .children(crate::messages::effects::mark(message, row).map(|sign| place(div().child(sign), pin + 8., 2.)))
         .child(div().flex().children(counts).child(clock.to_string()))
         .children(sent.map(|tick| place(tick.draw(fg, scale), pin + width + 17., 5.)))
+        .child(tip_at_rest(div().id(("date-tip", message.id as u64)), date_text(message)).absolute().inset_0())
 }
 
 /// A picture in a box, with its blurred preview until the file arrives and

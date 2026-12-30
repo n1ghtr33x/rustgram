@@ -2,6 +2,7 @@
 //! messages of all chats.
 
 use crate::{
+    chats::rows::veiled_text,
     kit::emoji,
     kit::icons::icon,
     kit::lang::{t, tf},
@@ -450,7 +451,7 @@ impl Rustgram {
             let Some(chat) = self.chat(hit.chat) else { continue };
             let author = hit.author.as_ref().filter(|author| **author != chat.title);
             let (text, custom) = around_marked(&hit.text, &hit.custom, &global.query);
-            let text = emoji::text_with(&text, self.own_marks(&custom));
+            let text = veiled_text(&text, self.own_marks(&custom));
             let row = found_row(("hit", at as u64), Some(hit.date), &chat.title, author, text);
             let photo = avatar(chat.id, &chat.title, chat.photo.as_ref(), 46.);
             let (chat, id) = (hit.chat, hit.id);

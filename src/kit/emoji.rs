@@ -6,8 +6,8 @@
 
 use crate::media::motion::Motions;
 use gpui::{
-    AnyElement, App, Bounds, Corners, HighlightStyle, Img, Pixels, Point, RenderImage, StyledText,
-    TextRun, Window, canvas, div, img, point, prelude::*, px, size,
+    AnyElement, App, Bounds, Corners, FontWeight, HighlightStyle, Img, Pixels, Point, RenderImage, StyledText,
+    TextRun, Window, canvas, combine_highlights, div, img, point, prelude::*, px, size,
 };
 use image::{Frame, RgbaImage, imageops::FilterType};
 use smallvec::SmallVec;
@@ -227,12 +227,38 @@ pub fn text(content: &str) -> AnyElement {
 
 /// The same, where some of the emoji are custom ones.
 pub fn text_with(content: &str, own: Vec<Own>) -> AnyElement {
-    let Prepared { text, emoji } = prepare(content);
-    if emoji.is_empty() {
-        return StyledText::new(text).into_any_element();
+    laid(prepare(content), Vec::new(), own)
+}
+
+/// The words of a language where those between two pairs of stars are bold: tr::rich
+pub fn rich(content: &str) -> AnyElement {
+    let (all, strong) = marked(content);
+    laid(all, strong, Vec::new())
+}
+
+fn marked(content: &str) -> (Prepared, Vec<Range<usize>>) {
+    let (mut all, mut strong) = (Prepared { text: String::new(), emoji: Vec::new() }, Vec::new());
+    for (i, part) in content.split("**").enumerate() {
+        let Prepared { text, emoji } = prepare(part);
+        let from = all.text.len();
+        all.text += &text;
+        all.emoji.extend(emoji.into_iter().map(|(range, index)| (range.start + from..range.end + from, index)));
+        if i % 2 == 1 {
+            strong.push(from..all.text.len());
+        }
     }
+    (all, strong)
+}
+
+fn laid(Prepared { text, emoji }: Prepared, strong: Vec<Range<usize>>, own: Vec<Own>) -> AnyElement {
+    let bold = HighlightStyle { font_weight: Some(FontWeight::SEMIBOLD), ..HighlightStyle::default() };
+    let strong = strong.into_iter().map(|range| (range, bold));
+    if emoji.is_empty() {
+        return StyledText::new(text).with_highlights(strong).into_any_element();
+    }
+    let plain = emoji.iter().map(|(range, _)| (range.clone(), HighlightStyle::default()));
     let styled = StyledText::new(text)
-        .with_highlights(emoji.iter().map(|(r, _)| (r.clone(), HighlightStyle::default())))
+        .with_highlights(combine_highlights(plain, strong))
         .with_font_family_overrides(emoji.iter().map(|(r, _)| (r.clone(), FAMILY.into())));
     let layout = styled.layout().clone();
     let pictures = canvas(
@@ -332,6 +358,17 @@ pub fn warm_up(scale: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stars_make_words_bold() {
+        let marked = |text| {
+            let (all, strong) = super::marked(text);
+            (all.text, all.emoji.len(), strong)
+        };
+        assert_eq!(marked("Так **исчезло** оно"), ("Так исчезло оно".into(), 0, vec![7..21]));
+        assert_eq!(marked("Просто"), ("Просто".into(), 0, vec![]));
+        assert_eq!(marked("**🔥** и 🔥").1, 2);
+    }
 
     #[test]
     fn stand_ins_keep_byte_offsets() {

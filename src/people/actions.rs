@@ -3,6 +3,7 @@
 //! TopBar::setupActions and Filler::fillProfileActions.
 
 use crate::{
+    bots::joining::Scope,
     groups::manage,
     kit::{
         boxes::{Dialog, checkbox, label},
@@ -338,6 +339,16 @@ impl Rustgram {
             } else if !person.bot {
                 let words = t("lng_info_add_as_contact");
                 add("menu-contact", "menu_invite", words, Box::new(move |this, window, cx| this.ask_contact(user, window, cx)));
+            }
+            if person.edited {
+                let press: Press = Box::new(move |this, window, cx| this.ask_own_bot(user, window, cx));
+                add("menu-own-bot", "menu_manage", t("lng_manage_bot_title"), press);
+            }
+            if person.joins {
+                let press: Press = Box::new(move |this, window, cx| {
+                    this.ask_add_bot(user, String::new(), (Scope::All, None), window, cx)
+                });
+                add("menu-add-bot", "menu_groups_create", t("lng_profile_add_bot_as_admin"), press);
             }
             if !person.phone.is_empty() {
                 add("menu-share", "menu_share", t("lng_info_share_contact"), ask(Dialog::Pick { user }));

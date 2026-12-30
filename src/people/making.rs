@@ -3,7 +3,7 @@
 //! boxes/peers/add_participants_box.cpp.
 
 use crate::{
-    groups::manage::{Power, add_people, is_member},
+    groups::manage::{Power, add_people, is_member, name_answer, name_problem},
     kit::{
         boxes::{Dialog, checkbox, label},
         icons::icon,
@@ -29,8 +29,7 @@ use std::{
 };
 use tdlib_rs::{
     enums::{
-        self, ChatMemberStatus, CheckChatUsernameResult, CreatedBasicGroupChat, InputChatPhoto, InputFile,
-        InputMessageContent, Users,
+        self, ChatMemberStatus, CreatedBasicGroupChat, InputChatPhoto, InputFile, InputMessageContent, Users,
     },
     functions, types,
 };
@@ -45,8 +44,6 @@ const SPANS: [(i32, &str); 4] = [
     (7 * DAY, "lng_manage_messages_ttl_after2"),
     (31 * DAY, "lng_manage_messages_ttl_after3"),
 ];
-/// kMinUsernameLength, kMaxUsernameLength
-const NAME: std::ops::RangeInclusive<usize> = 5..=32;
 
 #[derive(Clone)]
 pub enum Making {
@@ -94,18 +91,6 @@ pub struct Public {
     /// The link of a private channel
     link: String,
     busy: bool,
-}
-
-/// What can be told about a public name before Telegram is asked
-fn name_problem(name: &str) -> Option<&'static str> {
-    if !name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_') {
-        return Some(t("lng_create_channel_link_bad_symbols"));
-    }
-    if name.len() < *NAME.start() {
-        return Some(t("lng_create_channel_link_too_short"));
-    }
-    let first = name.starts_with(|ch: char| ch.is_ascii_alphabetic());
-    (!first || name.len() > *NAME.end()).then(|| t("lng_create_channel_link_invalid"))
 }
 
 /// The middle square of a picture, ready to be sent
@@ -453,14 +438,8 @@ impl Rustgram {
             if !this.update(cx, current).unwrap_or(false) {
                 return;
             }
-            let said = match functions::check_chat_username(chat, name.clone(), client).await {
-                Ok(CheckChatUsernameResult::Ok) => (true, t("lng_create_channel_link_available")),
-                Ok(CheckChatUsernameResult::PublicChatsTooMany | CheckChatUsernameResult::PublicGroupsUnavailable) => {
-                    (false, "У вас уже слишком много публичных ссылок")
-                }
-                Ok(CheckChatUsernameResult::UsernameInvalid) => (false, t("lng_create_channel_link_invalid")),
-                _ => (false, t("lng_create_channel_link_occupied")),
-            };
+            let said = name_answer(chat, name.clone(), client).await;
+            let said = said.unwrap_or_else(|| (false, t("own_manage_many_links")));
             let _ = this.update(cx, |this, cx| {
                 if current(this, cx)
                     && let Some(Making::Public(page)) = this.making_page()
@@ -940,18 +919,5 @@ impl Rustgram {
         let title = if can { "lng_via_link_send" } else { "lng_via_link_cant" };
         let action = if can && !chosen.is_empty() { t("lng_via_link_send") } else { "" };
         (t(title), div().child(label(&words.replace("**", ""))).child(rows), action)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn public_names_are_looked_at_before_asking() {
-        assert_eq!(name_problem("rust_news"), None);
-        for name in ["", "abcd", "1news", "news!", "новости", &"a".repeat(33)] {
-            assert!(name_problem(name).is_some(), "{name}");
-        }
     }
 }

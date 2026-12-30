@@ -3,7 +3,7 @@
 //! only opens a place or shows a question, so whoever can start programs can
 //! do no more with it than the user sees.
 
-use crate::{app::accounts::Shell, app::lock, app::login::Login, messages::interact::is_telegram};
+use crate::{app::accounts::Shell, app::keys::Keys, app::lock, app::login::Login, messages::interact::is_telegram};
 use gpui::{Context, Window};
 use std::sync::Mutex;
 
@@ -80,7 +80,12 @@ impl Shell {
             this.close_story(window, cx);
             // hideSettingsAndLayer
             (this.settings, this.drawer) = (None, false);
-            this.open_telegram_link(link, window, cx);
+            Keys::guard_enter(cx);
+            // The link that lets another program in is for `press_oauth` alone.
+            match crate::messages::quick::is_outer(&link) {
+                true => this.press_oauth(link, window, cx),
+                false => this.open_telegram_link(link, false, window, cx),
+            }
         });
     }
 }

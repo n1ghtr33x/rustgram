@@ -3,6 +3,7 @@
 
 use crate::{
     app::keys::{Keys, View},
+    chats::swipe::Goal,
     kit::anim,
     kit::emoji,
     kit::icons::icon,
@@ -22,7 +23,7 @@ use crate::{
 use gpui::{
     AnyElement, Context, Div, Focusable, FontWeight, Hsla, KeyDownEvent, KeyUpEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PinchEvent, Pixels, Point,
-    RenderImage, Rgba, ScrollDelta, ScrollEvent, Stateful, TouchPhase, Window, WindowControlArea,
+    RenderImage, Rgba, ScrollDelta, ScrollEvent, Stateful, Window, WindowControlArea,
     WindowId, div, img, prelude::*, px,
 };
 use std::{
@@ -49,8 +50,6 @@ const STEP: Duration = Duration::from_millis(150);
 const DELTA: f32 = 5.;
 /// QApplication::startDragDistance
 const DRAG: f32 = 10.;
-/// mediaviewSwipeDistance
-const SWIPE: f32 = 80.;
 /// kPinchZoomStep
 const PINCH: f32 = 0.25;
 /// mediaviewTitleButton
@@ -212,9 +211,8 @@ pub struct Viewer {
     /// Where an arrow was pressed last: a click there does not close the viewer.
     leafed: Option<Point<Pixels>>,
     mouse: Point<Pixels>,
-    /// Parts of a step of the wheel, of a swipe and of a pinch
+    /// Parts of a step of the wheel and of a pinch
     wheel: f32,
-    swipe: f32,
     pinch: f32,
     flip: (bool, bool),
     pub(super) made: Option<Made>,
@@ -320,20 +318,22 @@ fn pictured(name: &str) -> bool {
     extension.is_some_and(|e| ["jpg", "jpeg", "png", "webp", "bmp"].contains(&e.as_str()))
 }
 
+/// langDateTimeFull
+pub fn full_date(date: i64) -> String {
+    let (year, month, day) = model::civil(model::day(date));
+    let month = tf(&format!("lng_month_day{month}"), &[]);
+    let (day, year) = (day.to_string(), year.to_string());
+    let words = tf("lng_month_day_year", &[("day", &day), ("month", &month), ("year", &year)]);
+    tf("lng_mediaview_date_time", &[("date", &words), ("time", &model::clock(date))])
+}
+
 /// A date with its time, as `today at 12:38` (Ui::FormatDateTime).
-fn when(date: i64) -> String {
+pub fn when(date: i64) -> String {
     let time = model::clock(date);
     match model::day(model::now()) - model::day(date) {
         0 => tf("lng_mediaview_today", &[("time", &time)]),
         1 => tf("lng_mediaview_yesterday", &[("time", &time)]),
-        _ => {
-            let (year, month, day) = model::civil(model::day(date));
-            let month = tf(&format!("lng_month_day{month}"), &[]);
-            let (day, year) = (day.to_string(), year.to_string());
-            let date =
-                tf("lng_month_day_year", &[("day", &day), ("month", &month), ("year", &year)]);
-            tf("lng_mediaview_date_time", &[("date", &date), ("time", &time)])
-        }
+        _ => full_date(date),
     }
 }
 
@@ -447,7 +447,11 @@ impl Rustgram {
         }
         let kind = self.message(chat, message).and_then(|m| Some(m.media.as_ref()?.kind));
         let gifs = kind == Some(MediaKind::Gif);
-        let loaded = self.chat(chat).map(|chat| kinds(chat.id, &chat.messages, gifs));
+        let loaded = match self.log_message(message) {
+            // The recent actions have it, and the chat has not.
+            Some(message) => Some(kinds(chat, std::slice::from_ref(message), gifs)),
+            None => self.chat(chat).map(|chat| kinds(chat.id, &chat.messages, gifs)),
+        };
         let mut loaded = loaded.unwrap_or_default();
         // Pictures that disappear are only opened by a click on them.
         let alone = loaded.iter().any(|shot| shot.message == message && shot.vanishes);
@@ -475,7 +479,7 @@ impl Rustgram {
     ) -> bool {
         let file = |m: &Message| {
             let card = m.card.as_ref().filter(|_| !m.vanishes)?;
-            let CardKind::Document { name } = &card.kind else { return None };
+            let CardKind::Document { name, .. } = &card.kind else { return None };
             let path = self.files.get(&card.file).filter(|_| pictured(name))?;
             Some((card.file, name.clone(), path.clone()))
         };
@@ -559,7 +563,6 @@ impl Rustgram {
             leafed: None,
             mouse: window.mouse_position(),
             wheel: 0.,
-            swipe: 0.,
             pinch: 0.,
             flip: (false, false),
             made: None,
@@ -1224,6 +1227,9 @@ impl Rustgram {
         if shot.vanishes {
             return self.notify_user(t("own_vanishing_not_saved").into(), cx);
         }
+        if crate::media::save::asks() {
+            return self.viewer_save_as(cx);
+        }
         let film = shot.media.clip.is_some();
         let of = (viewer.born, shot.chat, shot.message);
         let Some(path) = self.shot_file() else {
@@ -1353,27 +1359,11 @@ impl Rustgram {
         if viewer.menu.as_ref().is_some_and(Shown::is_open) {
             return;
         }
-        let (across, along, exact) = match event.delta {
-            ScrollDelta::Lines(lines) => (lines.x, lines.y / wheel_lines(), false),
+        let (along, exact) = match event.delta {
+            ScrollDelta::Lines(lines) => (lines.y / wheel_lines(), false),
             // 120 is one step of a wheel.
-            ScrollDelta::Pixels(far) => (far.x.as_f32(), far.y.as_f32() / 120., true),
+            ScrollDelta::Pixels(far) => (far.y.as_f32() / 120., true),
         };
-        // Every gesture of fingers is counted anew.
-        if event.touch_phase != TouchPhase::Moved {
-            viewer.swipe = 0.;
-        }
-        if exact && across.abs() > along.abs() * 120. {
-            // A swipe with fingers leafs once it is long enough.
-            viewer.wheel = 0.;
-            let before = viewer.swipe;
-            viewer.swipe += across;
-            if before.abs() < SWIPE && viewer.swipe.abs() >= SWIPE && !viewer.full {
-                let step = if viewer.swipe > 0. { -1 } else { 1 };
-                self.leaf(step, cx);
-            }
-            return;
-        }
-        viewer.swipe = 0.;
         viewer.wheel += along;
         while let Some(viewer) = self.viewer.as_mut().filter(|viewer| viewer.wheel.abs() >= 1.) {
             let up = viewer.wheel > 0.;
@@ -1970,6 +1960,14 @@ impl Rustgram {
         Some(
             overlay
                 .when(apart, |el| el.child(handle.window_control_area(WindowControlArea::Drag)))
+                .when(!viewer.full && !viewer.menu.as_ref().is_some_and(Shown::is_open), |el| {
+                    // setupSwipeNavigation: to the right leads back.
+                    let ways = [
+                        (viewer.at + 1 < viewer.shots.len()).then_some(Goal::Leaf { next: true }),
+                        (viewer.at > 0).then_some(Goal::Leaf { next: false }),
+                    ];
+                    el.child(self.swipe_ways("viewer", ways, vw, cx))
+                })
                 .children(self.viewer_menus(viewer, (vw, vh), panel_top, scale, window, cx))
                 .into_any_element(),
         )

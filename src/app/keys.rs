@@ -740,6 +740,8 @@ pub struct Picker {
 /// How soon a key that is held comes again at the latest. Windows waits up
 /// to a second before the first time.
 const REPEAT: Duration = Duration::from_millis(1100);
+/// kEnterGuardQuiet
+const QUIET: Duration = Duration::from_millis(1500);
 
 /// What the keys remember. It belongs to the window and not to an account.
 #[derive(Default)]
@@ -752,6 +754,8 @@ pub struct Keys {
     /// The key that is held has moved the focus elsewhere: when it comes
     /// again, it is not a key of the new place.
     spent: bool,
+    /// Till when Enter does nothing: `_enterGuardTill`
+    quiet: Option<Instant>,
     /// The file of the user is there and could not be read, so nothing is
     /// written over it.
     frozen: bool,
@@ -833,6 +837,12 @@ impl Keys {
         cx.global::<Self>().repeated
     }
 
+    /// Application::guardEnter: a page or another program has brought the
+    /// window forward, and an Enter that was meant for them is no yes here.
+    pub fn guard_enter(cx: &mut App) {
+        cx.global_mut::<Self>().quiet = Some(Instant::now() + QUIET);
+    }
+
     /// The key has moved the focus elsewhere. Until it is let go, it does
     /// nothing more: in the new place it would be another key.
     pub fn spend(cx: &mut App) {
@@ -906,6 +916,14 @@ fn first(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     keys.spent &= keys.repeated;
     if keys.spent {
         return cx.stop_propagation();
+    }
+    // skipGuardedEnter: every early one puts the end off.
+    if event.keystroke.key == "enter" && let Some(till) = keys.quiet {
+        let early = now < till || keys.repeated;
+        keys.quiet = early.then_some(now + QUIET);
+        if early {
+            return cx.stop_propagation();
+        }
     }
     let view = match (shell, room) {
         (Some(shell), _) if shell.read(cx).lock.is_none() => shell.read(cx).view(),
@@ -1077,13 +1095,15 @@ impl Rustgram {
         if self.keys_covered(cx) {
             return false;
         }
-        let chat = self.selected;
+        // AdminLog::Widget::setupShortcuts: the log hides its chat, and has
+        // only the key of the search.
+        let chat = self.selected.filter(|_| self.log_shown().is_none());
         // The open chat has the keys unless the user is in the field above
         // the list of chats.
         let in_chat = chat.is_some() && !self.search.focus_handle(cx).is_focused(window);
         let cursor = cx.global::<Keys>().cursor.filter(|id| self.chat(*id).is_some());
         match command {
-            Search => match chat {
+            Search => match self.selected {
                 Some(_) => self.open_finder(window, cx),
                 // Without a chat the field above the list searches: the
                 // narrow list has no such field.
@@ -1303,7 +1323,7 @@ impl Rustgram {
     /// The arrow up in an empty field edits the last message: keyPressEvent
     /// of history_widget.cpp.
     fn key_edit_last(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let busy = self.editing.is_some() || self.reply_to.is_some();
+        let busy = self.editing.is_some() || self.reply_to.is_some() || self.log_shown().is_some();
         if busy || !self.can_write() || !self.composer.read(cx).text().is_empty() {
             return false;
         }
@@ -1313,6 +1333,10 @@ impl Rustgram {
 
     /// Keys of the open chat while no text field has them.
     fn chat_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        // The log over it has its own keys.
+        if self.log_shown().is_some() {
+            return false;
+        }
         // ElasticScroll::keyPressEvent: a page, or twenty pixels for an arrow
         let page = self.list.viewport_bounds().size.height;
         match key {

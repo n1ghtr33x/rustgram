@@ -95,6 +95,7 @@ impl Rustgram {
         );
         self.add_demo_transfer(cx);
         self.add_demo_effects(cx);
+        self.add_demo_bots(cx);
         self.rebuild();
         self.load_pins(cx);
         self.typing.show(12, "Лена Соколова");
@@ -381,7 +382,10 @@ impl Rustgram {
                     }
                     4 => message.text = format!("Заметка {id} про сборку: docs.rs/gpui и ещё пара слов о том, что там внутри"),
                     5 => {
-                        let kind = CardKind::Document { name: format!("Отчёт {id}.pdf") };
+                        let kind = CardKind::Document {
+                            name: format!("Отчёт {id}.pdf"),
+                            thumb: (id % 16 == 5).then(|| Box::new(model::demo_media(MediaKind::Photo))),
+                        };
                         message.card = Some(model::Card { file: 9, size: 21959, kind });
                     }
                     _ => message.media = Some(model::demo_media(MediaKind::Photo)),
@@ -449,7 +453,10 @@ impl Rustgram {
         if as_files || photo.plain {
             let kind = match photo.spoken.clone() {
                 Some((seconds, shape)) => CardKind::Voice { seconds, shape, heard: true },
-                None => CardKind::Document { name: photo.name() },
+                None => {
+                    let small = Media { file: photo.shown().cloned().map_or(0, &mut store), width: photo.width as f32, height: photo.height as f32, ..model::demo_media(MediaKind::Photo) };
+                    CardKind::Document { name: photo.name(), thumb: (!photo.plain).then(|| Box::new(small)) }
+                }
             };
             let card = Card { file: store(photo.original.clone()), size: photo.size, kind };
             return (None, Some(card));
@@ -498,7 +505,7 @@ impl Rustgram {
                 if let Some(message) = chat.messages.iter_mut().find(|m| m.id == id) {
                     (message.media, message.card) = (media, card);
                     (message.text, message.entities) = (caption.text, caption.entities);
-                    message.edited = true;
+                    message.edited = model::now();
                 }
                 chat.last = chat.messages.last().cloned();
             }
@@ -541,7 +548,6 @@ impl Rustgram {
             text: text.text,
             entities: text.entities,
             date: model::now(),
-            edited: false,
             reply,
             media,
             card,

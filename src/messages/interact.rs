@@ -5,6 +5,7 @@ use crate::{
     kit::boxes::Dialog,
     kit::emoji,
     kit::icons::icon,
+    kit::lang::tf,
     telegram::model::{self, Button, ButtonLook, Message, Poll, Press, Reaction, ReactionKind, plural},
     messages::reactions::{self, Face},
     messages::rich::Link,
@@ -31,10 +32,20 @@ const SMALL: f32 = 6.;
 /// historyCommentsButtonHeight
 pub const COMMENTS: f32 = 40.;
 
+/// Signs that are not seen or turn the text around: "gpj.exe" would look like
+/// "exe.jpg", and one site like another.
+pub fn is_unseen(ch: char) -> bool {
+    matches!(ch, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}' | '\u{61c}')
+}
+
 /// An address that may be handed to the browser. Other programs are never
 /// started from messages.
 pub fn web_address(raw: &str) -> Option<String> {
-    let raw = raw.trim();
+    let coded = |ch: char| match is_unseen(ch) {
+        true => ch.encode_utf8(&mut [0; 4]).bytes().map(|byte| format!("%{byte:02X}")).collect(),
+        false => ch.to_string(),
+    };
+    let raw = &raw.trim().chars().map(coded).collect::<String>();
     let lower = raw.to_ascii_lowercase();
     if raw.is_empty() || raw.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
         return None;
@@ -84,18 +95,21 @@ impl Rustgram {
     pub fn selected_text(&self) -> Option<String> {
         let state = self.selecting.borrow();
         let key = state.key();
-        let message = self.chat(key.0)?.messages.iter().find(|m| m.id == key.1)?;
+        let message = self.message(key.0, key.1)?;
         state.picked(key, &message.text)
     }
 
     /// A click on a link in a message.
     pub fn follow(&mut self, link: Link, window: &mut Window, cx: &mut Context<Self>) {
-        if self.story.is_some() && self.story_link(&link, window, cx) {
+        if self.story.is_some() && self.story_link(&link, window, cx) || self.log_link(&link, cx) {
             return;
         }
         match link {
-            Link::Url(url) | Link::Hidden(url) if is_telegram(&url) => {
-                self.open_telegram_link(url, window, cx)
+            Link::Url(url) if is_telegram(&url) => self.open_telegram_link(url, false, window, cx),
+            // mayShowConfirmation: with Ctrl the user knows where it leads.
+            Link::Hidden(url) if is_telegram(&url) => {
+                let hidden = !window.modifiers().control;
+                self.open_telegram_link(url, hidden, window, cx)
             }
             Link::Url(url) => self.open_address(&url, cx),
             // The words may promise something else than the address.
@@ -153,17 +167,14 @@ impl Rustgram {
             }
             Press::Copy(text) => self.copy_text(text, cx),
             Press::User(id) => self.open_profile(id, cx),
+            // Of the recent actions, where no bot answers
+            Press::Callback(data) if message < 0 => self.follow(Link::Hidden(data), window, cx),
             Press::Callback(data) => self.call_back(chat, message, data, cx),
             Press::Giveaway => self.ask_giveaway(chat, message, cx),
             Press::Secret(data) => {
                 self.ask_form(crate::settings::account::Step::Press { chat, message, data }, window, cx)
             }
-            Press::Text(text) => {
-                self.send_plain(text, cx);
-                if self.chat(chat).and_then(|c| c.keyboard.as_ref()).is_some_and(|k| k.one_time) {
-                    self.keyboard_open = false;
-                }
-            }
+            Press::Text(text) => self.press_bot_words(chat, text, cx),
             Press::Phone => self.ask(Dialog::Phone { bot: chat }, window, cx),
             Press::App(url) => {
                 let sender = self.message(chat, message).map(|message| message.sender_id);
@@ -180,14 +191,17 @@ impl Rustgram {
                 let Some(bot) = sender else { return };
                 self.launch(Launch { chat, bot, from: From::Game { message } }, window, cx)
             }
-            Press::Inline { question, here } => {
+            Press::Inline { question, to } => {
                 let Some(message) = self.message(chat, message) else { return };
                 // The message may have been written by somebody else through the bot.
                 let via = self.people.iter().find(|(_, person)| {
                     !message.via.is_empty() && person.username == message.via
                 });
                 let bot = via.map_or(message.sender_id, |(id, _)| *id);
-                self.switch_inline(bot, question, here, window, cx)
+                match to {
+                    Some(types) => self.ask_switch(bot, question, types, window, cx),
+                    None => self.switch_inline(bot, question, true, window, cx),
+                }
             }
             Press::Place => self.ask_form(crate::settings::account::Step::Place { chat }, window, cx),
             Press::Poll { quiz } => {
@@ -282,7 +296,7 @@ impl Rustgram {
     pub fn reply_keyboard(&self, wide: f32, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         const FONT: f32 = 15.; // botKbStyle
         let chat = self.selected.and_then(|id| self.chat(id))?;
-        let keyboard = chat.keyboard.as_ref().filter(|_| self.keyboard_open)?;
+        let keyboard = self.bot_keyboard().filter(|keyboard| !keyboard.hidden && !keyboard.rows.is_empty())?;
         let (id, message) = (chat.id, keyboard.message);
         let words = |button: &Button| measure(&button.text, 4000., FontWeight::SEMIBOLD, window).0 * FONT / 13.;
         // ReplyKeyboard::isEnoughSpace: four and more words in a row that do
@@ -292,6 +306,11 @@ impl Rustgram {
         });
         // botKbButton and botKbTinyButton: height, margin and padding
         let (high, gap, pad) = if fits { (38., 10., 10.) } else { (25., 4., 3.) };
+        // computeMaxFieldHeight and what the field leaves of it
+        let field = self.composer.read(cx).scroll().bounds().size.height.as_f32().max(18.) + 28.;
+        let most = window.viewport_size().height.as_f32() - crate::ui::TITLE - crate::ui::TOP_BAR - 16. - 49.;
+        let most = (most.min(224.) - field).max(high + 12.);
+        let high = crate::bots::keys::key_height(keyboard.rows.len(), high, gap, most - 13., keyboard.tall);
         let last = keyboard.rows.len().saturating_sub(1);
         let rows = keyboard.rows.iter().enumerate().map(|(y, row)| {
             div().flex_none().flex().gap(px(gap)).children(row.iter().enumerate().map(|(x, button)| {
@@ -300,8 +319,7 @@ impl Rustgram {
                 let (top, bottom) = (y == 0, y == last);
                 let (left, right) = (x == 0, x + 1 == row.len());
                 let round = |outer: bool| px(if outer { LARGE } else { SMALL });
-                div()
-                    .id(("key", y * 100 + x))
+                button_tip(div().id(("key", y * 100 + x)), button, pad, FONT)
                     .flex_1()
                     .min_w_0()
                     .h(px(high))
@@ -337,8 +355,7 @@ impl Rustgram {
         let keys = div()
                 .id("keyboard")
                 .flex_none()
-                // computeMaxFieldHeight without the field of one line
-                .max_h(px(224. - 46.))
+                .max_h(px(most))
                 .overflow_y_scroll()
                 .bg(c("historyComposeAreaBg"))
                 .border_t_1()
@@ -392,14 +409,18 @@ impl Rustgram {
                 menu_stop(entry)
             })
             .collect();
-        let list = div()
-            .id("command-list")
-            .h(px(height))
-            .overflow_y_scroll()
-            .children(items);
+        let list = crate::kit::scroll::scrolled(
+            "command-list-scroll",
+            div()
+                .id("command-list")
+                .h(px(height))
+                .overflow_y_scroll()
+                .children(items),
+            |bar| bar.solid(),
+        );
         Some(popup_of(
             at,
-            vec![list],
+            vec![div().id("commands").child(list)],
             cx.listener(|this, _, _, cx| {
                 this.commands_open = None;
                 cx.notify();
@@ -485,6 +506,23 @@ pub fn below(message: &Message) -> f32 {
     message.buttons.len() as f32 * (BUTTON + BUTTON_SKIP) + chips
 }
 
+/// ReplyMarkupClickHandler::tooltip: the words that have no room in a button,
+/// and the address that it opens. `pad` is what its sides take.
+fn button_tip(element: Stateful<Div>, button: &Button, pad: f32, font: f32) -> Stateful<Div> {
+    let (text, press) = (button.text.clone(), button.press.clone());
+    crate::kit::tooltip::tip_where(element, move |bounds, _, window, _| {
+        let url = match &press {
+            Press::Copy(text) => return Some(tf("lng_bot_copy_text_tooltip", &[("text", text)]).into()),
+            Press::Url(url) | Press::Login { url, .. } => url,
+            _ => "",
+        };
+        let room = bounds.size.width.as_f32() - 2. * pad;
+        let cut = measure(&text, 4000., FontWeight::SEMIBOLD, window).0 * font / 13. > room + 1.;
+        let parts: Vec<&str> = [if cut { &text } else { "" }, url].into_iter().filter(|part| !part.is_empty()).collect();
+        (!parts.is_empty()).then(|| parts.join("\n\n").into())
+    })
+}
+
 pub fn inline_keyboard(message: &Message, width: f32, context: &RowContext) -> Div {
     let (chat, id, scale) = (context.chat, message.id, context.scale);
     let rows = message.buttons.iter().enumerate().map(|(y, row)| {
@@ -498,8 +536,8 @@ pub fn inline_keyboard(message: &Message, width: f32, context: &RowContext) -> D
                 Press::App(_) => Some("inline_button_web"),
                 _ => None,
             };
-            div()
-                .id(("inline", (id as u64).wrapping_mul(1000) + (y * 10 + x) as u64))
+            let place = div().id(("inline", (id as u64).wrapping_mul(1000) + (y * 10 + x) as u64));
+            button_tip(place, button, 11., 13.)
                 .relative()
                 .flex_1()
                 .min_w_0()
@@ -785,6 +823,7 @@ mod tests {
     #[test]
     fn only_web_addresses_reach_the_browser() {
         assert_eq!(web_address("https://a.b/c").as_deref(), Some("https://a.b/c"));
+        assert_eq!(web_address("https://a.b/\u{202e}c").as_deref(), Some("https://a.b/%E2%80%AEc"));
         assert_eq!(web_address("example.com/x?y=1").as_deref(), Some("http://example.com/x?y=1"));
         assert_eq!(web_address("example.com:8080/x").as_deref(), Some("http://example.com:8080/x"));
         for bad in [

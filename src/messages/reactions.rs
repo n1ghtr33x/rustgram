@@ -757,7 +757,14 @@ impl Rustgram {
             .rounded(px(STRIP_HIGH / 2.))
             .bg(c("emojiPanBg"))
             .shadow(crate::kit::shadow::menu())
-            .child(div().size_full().relative().overflow_hidden().child(list))
+            .child(
+                div()
+                    .size_full()
+                    .relative()
+                    .overflow_hidden()
+                    .child(list)
+                    .children(whole.then(|| crate::kit::scroll::bar(&strip.scroll).emoji())),
+            )
             .children(drops.into_iter().flatten())
             .children(anim::shield());
         Some((pill.into_any_element(), Bounds::new(closed.origin, size(px(seen), px(high)))))

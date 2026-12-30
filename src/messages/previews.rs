@@ -182,7 +182,9 @@ pub fn view(
         .when(!page.text.is_empty(), |el| {
             // The page itself has the rest.
             let lines = if page.large { 4 } else { 6 };
-            el.child(div().line_clamp(lines).child(emoji::text(page.text.trim())))
+            let words = div().child(emoji::text(page.text.trim()));
+            // What a message was before it was changed is there as a whole.
+            el.child(if page.url.is_empty() { words } else { words.line_clamp(lines) })
         });
     let (view, url) = (context.view.clone(), page.url.clone());
     div()
@@ -220,7 +222,7 @@ pub fn view(
                     }),
             )
         })
-        .when(context.chosen.is_none(), |el| {
+        .when(context.chosen.is_none() && !url.is_empty(), |el| {
             el.cursor_pointer().on_click(move |_, window, cx| {
                 let link = Link::Hidden(url.clone());
                 let _ = view.update(cx, |this, cx| this.follow(link, window, cx));

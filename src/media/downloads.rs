@@ -41,7 +41,7 @@ fn listed(message: &Message) -> Option<Going> {
     let going = |file, name: &str, size, thumb| Going { file, message: message.id, name: name.into(), size, thumb, ..Going::default() };
     if let Some(Card { file, size, kind }) = &message.card {
         return match kind {
-            CardKind::Document { name } => Some(going(*file, name, *size, 0)),
+            CardKind::Document { name, .. } => Some(going(*file, name, *size, 0)),
             CardKind::Song { name, cover, .. } => Some(going(*file, name, *size, cover.unwrap_or(0))),
             _ => None,
         };
@@ -135,10 +135,17 @@ impl Rustgram {
         to: Option<Target>,
         cx: &mut Context<Self>,
     ) {
-        let asks = save::asks() && to.is_none();
+        if save::asks() && to.is_none() {
+            return self.download_as((chat, message), file, cx);
+        }
         let Some(going) = self.going(chat, message, file, cx) else { return self.download(file, cx) };
-        let going = Going { to, ..going };
-        let (Some(client), Some(folder), true) = (self.client(), save::downloads(), asks) else {
+        self.begin_download(Going { to, ..going }, cx);
+    }
+
+    /// Asks where a file is to go, and downloads it there (Mode::ToNewFile).
+    pub fn download_as(&mut self, (chat, message): (i64, i64), file: i32, cx: &mut Context<Self>) {
+        let Some(going) = self.going(chat, message, file, cx) else { return self.download(file, cx) };
+        let (Some(client), Some(folder)) = (self.client(), save::downloads()) else {
             return self.begin_download(going, cx);
         };
         cx.spawn(async move |this, cx| {
@@ -692,7 +699,7 @@ mod tests {
     #[test]
     fn only_what_the_user_asks_for_is_listed() {
         let card = |kind| Message { card: Some(Card { file: 7, size: 9, kind }), ..Message::default() };
-        let document = card(CardKind::Document { name: "a.pdf".into() });
+        let document = card(CardKind::Document { name: "a.pdf".into(), thumb: None });
         assert_eq!(listed(&document), Some(Going { file: 7, name: "a.pdf".into(), size: 9, ..Going::default() }));
         assert_eq!(listed(&Message { vanishes: true, ..document }), None);
         let contact = CardKind::Contact { user: 1, name: String::new(), phone: String::new() };

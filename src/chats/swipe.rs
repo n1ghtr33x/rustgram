@@ -62,12 +62,17 @@ pub enum Goal {
     Back,
     /// Out of the main menu
     Shut,
+    /// To the picture beside this one in the viewer
+    Leaf { next: bool },
 }
 
-/// What listens to the fingers: its name, and where they lead from there and
-/// whether that is to the right. The list finds that out for itself.
+/// What a swipe to the left and one to the right lead to
+type Ways = [Option<Goal>; 2];
+
+/// What listens to the fingers: its name, and where they lead from there. The
+/// list finds that out for itself.
 #[derive(Clone, Copy)]
-struct Place(&'static str, Option<(Goal, bool)>);
+struct Place(&'static str, Option<Ways>);
 
 const LIST: Place = Place("", None);
 
@@ -213,8 +218,8 @@ pub struct Swipe {
 }
 
 /// Where a swipe leads in a place that has one goal
-fn one_way((goal, to_right): (Goal, bool), right: bool) -> Option<Goal> {
-    (to_right == right).then_some(goal)
+fn one_way(goal: Goal, to_right: bool) -> Ways {
+    if to_right { [None, Some(goal)] } else { [Some(goal), None] }
 }
 
 /// DampedOverswipe: what goes beyond the end goes ever slower.
@@ -392,6 +397,7 @@ impl Rustgram {
             Goal::Back if self.settings.is_some() => self.settings_back(window, cx),
             Goal::Back => drop(self.profile_back()),
             Goal::Shut => self.drawer = false,
+            Goal::Leaf { next } => drop(self.leaf(if next { 1 } else { -1 }, cx)),
         }
         cx.notify();
     }
@@ -516,7 +522,7 @@ impl Rustgram {
         // `find` needs the whole state, so the swipe is taken out for a moment.
         let mut swipe = std::mem::take(&mut self.chat_list.swipe);
         let stops = swipe.feed(delta, Instant::now(), |right| match place.1 {
-            Some(goal) => one_way(goal, right),
+            Some(ways) => ways[right as usize],
             None => self.swipe_goal(right, at, cx),
         });
         let (aside, at_top) = (swipe.aside == Some(true), swipe.at_top);
@@ -578,8 +584,13 @@ impl Rustgram {
     /// `goal`. It lies over the place, as the last thing in it, and shows the
     /// arrow there. `name` is its own.
     pub fn swipe_area(&self, name: &'static str, goal: Goal, to_right: bool, cx: &Context<Self>) -> Div {
-        let gestures = self.gestures(Place(name, Some((goal, to_right))), cx);
-        div().absolute().inset_0().overflow_hidden().child(gestures).children(self.arrow_over(name, 0.))
+        self.swipe_ways(name, one_way(goal, to_right), 0., cx)
+    }
+
+    /// The same for a place of this width where both ways lead somewhere.
+    pub fn swipe_ways(&self, name: &'static str, ways: Ways, width: f32, cx: &Context<Self>) -> Div {
+        let gestures = self.gestures(Place(name, Some(ways)), cx);
+        div().absolute().inset_0().overflow_hidden().child(gestures).children(self.arrow_over(name, width))
     }
 
     pub fn list_gestures(&self, cx: &Context<Self>) -> Canvas<gpui::Hitbox> {
@@ -680,15 +691,19 @@ impl Rustgram {
         let swipe = Some(&self.chat_list.swipe).filter(|swipe| swipe.place == place)?;
         let shown = swipe.shown.filter(|shown| shown.goal.is_back())?;
         let (ratio, reach) = (shown.ratio().min(1.), shown.reach());
-        // It comes from the right for the next folder, and shows to the
-        // right for the main menu.
-        let mirrored = matches!(shown.goal, Goal::Folder { next: true, .. });
+        // It comes from the right for the next folder or picture, and shows to
+        // the right for the main menu.
+        let mirrored = matches!(shown.goal, Goal::Folder { next: true, .. } | Goal::Leaf { next: true });
+        let colors = match shown.goal {
+            Goal::Leaf { .. } => ("mediaviewControlBg", "mediaviewControlFg"),
+            _ => ("historyForwardChooseBg", "historyForwardChooseFg"),
+        };
         let turned = shown.goal == Goal::Menu;
         let left = arrow_left(ratio, width, mirrored);
         let arrow = canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
-                let (bg, fg) = (c("historyForwardChooseBg"), c("historyForwardChooseFg"));
+                let (bg, fg) = (c(colors.0), c(colors.1));
                 let size_ratio = ARROW / 100.;
                 // kBouncePart: it grows by a quarter and comes back.
                 let bounce = if reach > 0.25 { 0.5 - reach } else { reach }.clamp(0., 1.);
@@ -945,7 +960,7 @@ mod tests {
         let mut swipe = Swipe { down: true, ..Swipe::default() };
         let start = Instant::now();
         for (at, step) in steps.iter().enumerate() {
-            swipe.feed(*step, start + FRAME * at as u32, |right| one_way(place, right));
+            swipe.feed(*step, start + FRAME * at as u32, |right| one_way(place.0, place.1)[right as usize]);
         }
         hold(&mut swipe);
         swipe.finish(true)

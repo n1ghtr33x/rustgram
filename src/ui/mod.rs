@@ -285,8 +285,6 @@ pub struct Rustgram {
     pub custom: Rc<HashMap<i64, CustomEmoji>>,
     /// Pictures of maps by their place
     pub maps: Rc<HashMap<crate::messages::places::Key, i32>>,
-    /// Whether the buttons of a bot are shown below the composer
-    pub keyboard_open: bool,
     /// Where the commands of a bot are shown
     pub commands_open: Option<Point<Pixels>>,
     pub call: Option<crate::calls::call::Call>,
@@ -304,6 +302,7 @@ pub struct Rustgram {
     pub web_pending: Option<crate::bots::webapp::Pending>,
     /// Bots whose mini apps the user has allowed since the start
     pub trusted_bots: std::collections::HashSet<i64>,
+    pub bots: crate::bots::Bots,
     /// What is paid when the card is known
     pub bill: Option<crate::bots::pay::Bill>,
     /// What a link asked to start a bot with
@@ -408,7 +407,9 @@ pub struct Rustgram {
     pub known: HashMap<i64, crate::groups::manage::Known>,
     pub manage_number: u64,
     /// In whose name one can write, by group
-    pub speakers: HashMap<i64, crate::groups::journal::Speakers>,
+    pub speakers: HashMap<i64, crate::groups::speakers::Speakers>,
+    /// The recent actions that are shown in the place of the open chat
+    pub log: Option<crate::groups::journal::Log>,
     pub recent: crate::chats::recent::Recent,
     /// The list of chats: where it is scrolled to and what is known for its rows
     pub chat_list: crate::chats::list::ListState,
@@ -472,7 +473,7 @@ pub struct Rustgram {
 impl Rustgram {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let composer = cx.new(|cx| {
-            TextInput::new("Написать сообщение...", cx)
+            TextInput::new("", cx)
                 .multiline()
                 .rich()
         });
@@ -514,7 +515,9 @@ impl Rustgram {
             InputEvent::PastedFiles => this.paste_photos(window, cx),
             InputEvent::Changed => {
                 // A draft that was put there is not typing.
-                if this.composer.read(cx).text() != this.drafts.restored {
+                let typed = this.composer.read(cx).text() != this.drafts.restored;
+                this.fold_bot_keyboard(typed, cx);
+                if typed {
                     this.tell_typing(cx);
                     this.update_hints(cx);
                     this.update_inline(cx);
@@ -586,7 +589,6 @@ impl Rustgram {
             folder_tags: false,
             looks: Vec::new(),
             reaction_alerts: None,
-            keyboard_open: true,
             commands_open: None,
             call: None,
             call_number: 0,
@@ -599,6 +601,7 @@ impl Rustgram {
             web_card: None,
             web_pending: None,
             trusted_bots: Default::default(),
+            bots: Default::default(),
             bill: None,
             start_param: None,
             stories: Vec::new(),
@@ -668,6 +671,7 @@ impl Rustgram {
             known: HashMap::new(),
             manage_number: 0,
             speakers: HashMap::new(),
+            log: None,
             recent: Default::default(),
             chat_list: Default::default(),
             slow: HashMap::new(),

@@ -2,6 +2,7 @@
 //! to chats and stories. `td` has the rest.
 
 use crate::{
+    bots::joining::Scope,
     kit::boxes::Dialog,
     telegram::model::{
         CustomEmoji, Mark,
@@ -120,9 +121,12 @@ pub fn buttons(markup: &Option<ReplyMarkup>) -> Vec<Vec<Button>> {
             InlineKeyboardButtonType::CallbackWithPassword(call) => Press::Secret(call.data.clone()),
             InlineKeyboardButtonType::CallbackGame => Press::Game,
             InlineKeyboardButtonType::SwitchInline(inline) => Press::Inline {
-            question: inline.query.clone(),
-            here: matches!(inline.target_chat, enums::TargetChat::Current),
-        },
+                question: inline.query.clone(),
+                to: match &inline.target_chat {
+                    enums::TargetChat::Chosen(chosen) => Some(chosen.types.clone()),
+                    _ => None,
+                },
+            },
             InlineKeyboardButtonType::Buy => Press::Buy,
         },
     };
@@ -130,7 +134,14 @@ pub fn buttons(markup: &Option<ReplyMarkup>) -> Vec<Vec<Button>> {
 }
 
 fn keyboard(message: i64, markup: &Option<ReplyMarkup>) -> Option<Keyboard> {
-    let Some(ReplyMarkup::ShowKeyboard(shown)) = markup else { return None };
+    let shown = match markup {
+        Some(ReplyMarkup::ShowKeyboard(shown)) => shown,
+        Some(ReplyMarkup::ForceReply(asked)) => {
+            let hint = asked.input_field_placeholder.clone();
+            return Some(Keyboard { message, force: true, hint, ..Keyboard::default() });
+        }
+        _ => return None,
+    };
     let button = |button: &types::KeyboardButton| Button {
         text: button.text.clone(),
         look: look(&button.style),
@@ -151,7 +162,15 @@ fn keyboard(message: i64, markup: &Option<ReplyMarkup>) -> Option<Keyboard> {
         },
     };
     let rows = shown.rows.iter().map(|row| row.iter().map(button).collect()).collect();
-    Some(Keyboard { message, rows, one_time: shown.one_time })
+    Some(Keyboard {
+        message,
+        rows,
+        one_time: shown.one_time,
+        lasting: shown.is_persistent,
+        tall: !shown.resize_keyboard,
+        hint: shown.input_field_placeholder.clone(),
+        ..Keyboard::default()
+    })
 }
 
 pub fn reaction_kind(kind: &ReactionType) -> ReactionKind {
@@ -287,7 +306,8 @@ impl Rustgram {
     }
 
     pub fn message(&self, chat: i64, id: i64) -> Option<&Message> {
-        self.chat(chat)?.messages.iter().find(|m| m.id == id)
+        let own = self.chat(chat)?.messages.iter().find(|m| m.id == id);
+        own.or_else(|| self.log_message(id))
     }
 
     pub fn message_mut(&mut self, chat: i64, id: i64) -> Option<&mut Message> {
@@ -500,6 +520,8 @@ impl Rustgram {
     pub fn load_bot(&mut self, id: i64, cx: &mut Context<Self>) {
         self.load_keyboard(id, cx);
         let Some(client) = self.client() else { return };
+        self.want_group_commands(id, cx);
+        self.want_bot_about(id, cx);
         let Some(user) = self.chat(id).filter(|c| c.commands.is_empty()).map(|c| c.peer) else {
             return;
         };
@@ -528,14 +550,17 @@ impl Rustgram {
     }
 
     pub fn load_keyboard(&mut self, id: i64, cx: &mut Context<Self>) {
-        let Some(client) = self.client() else { return };
-        let Some(chat) = self.chat_mut(id) else { return };
+        let Some(client) = self.client() else { return self.answer_bot(None, cx) };
+        let Some(chat) = self.chat(id) else { return };
         let message = chat.keyboard_message;
         if message == 0 {
-            chat.keyboard = None;
-            return;
+            return self.change_keyboard(id, None, None, cx);
         }
-        if chat.keyboard.as_ref().is_some_and(|keyboard| keyboard.message == message) {
+        let known = chat.keyboard.as_ref().is_some_and(|keyboard| keyboard.message == message);
+        if known && chat.messages.iter().any(|there| there.id == message) {
+            if self.selected == Some(id) && self.composer.read(cx).text().trim().is_empty() {
+                self.answer_bot(None, cx);
+            }
             return;
         }
         cx.spawn(async move |this, cx| {
@@ -545,13 +570,11 @@ impl Rustgram {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
-                if let Some(chat) = this.chat_mut(id).filter(|c| c.keyboard_message == message) {
-                    chat.keyboard = keyboard(message, &found.reply_markup);
-                    if this.selected == Some(id) {
-                        this.keyboard_open = true;
-                    }
+                if this.chat(id).is_some_and(|chat| chat.keyboard_message == message) {
+                    let new = keyboard(message, &found.reply_markup);
+                    let found = crate::telegram::td::convert(&found, &this.chats, &this.people);
+                    this.change_keyboard(id, new, Some(found), cx);
                 }
-                cx.notify();
             });
         })
         .detach();
@@ -643,9 +666,13 @@ impl Rustgram {
         .detach();
     }
 
-    /// Follows a link to something inside Telegram.
-    pub fn open_telegram_link(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(client) = self.client() else { return self.open_demo_link(url, window, cx) };
+    /// Follows a link to something inside Telegram. A hidden one has other
+    /// words over it, so it opens no app of a bot without a question.
+    pub fn open_telegram_link(&mut self, url: String, hidden: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::messages::quick::is_outer(&url) {
+            return;
+        }
+        let Some(client) = self.client() else { return self.open_demo_link(url, hidden, window, cx) };
         cx.spawn_in(window, async move |this, cx| {
             let kind = functions::get_internal_link_type(url.clone(), client).await;
             match kind {
@@ -704,12 +731,29 @@ impl Rustgram {
                 Ok(InternalLinkType::WebApp(link)) => {
                     let (bot, name) = (link.bot_username, Some(link.web_app_short_name));
                     let _ = this.update_in(cx, |this, window, cx| {
-                        this.open_app_link(bot, name, link.start_parameter, window, cx)
+                        this.open_app_link(bot, name, link.start_parameter, hidden, window, cx)
                     });
                 }
                 Ok(InternalLinkType::MainWebApp(link)) => {
                     let _ = this.update_in(cx, |this, window, cx| {
-                        this.open_app_link(link.bot_username, None, link.start_parameter, window, cx)
+                        this.open_app_link(link.bot_username, None, link.start_parameter, hidden, window, cx)
+                    });
+                }
+                Ok(InternalLinkType::AttachmentMenuBot(link)) => {
+                    crate::bots::menus::follow_menu_link(&this, *link, hidden, client, cx).await
+                }
+                // `startgroup` and `startchannel`
+                Ok(InternalLinkType::BotStartInGroup(link)) => {
+                    let scope = if link.administrator_rights.is_some() { Scope::Groups } else { Scope::All };
+                    let wants = (scope, link.administrator_rights);
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        this.ask_add_named_bot(link.bot_username, link.start_parameter, wants, window, cx)
+                    });
+                }
+                Ok(InternalLinkType::BotAddToChannel(link)) => {
+                    let wants = (Scope::Channels, Some(link.administrator_rights));
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        this.ask_add_named_bot(link.bot_username, String::new(), wants, window, cx)
                     });
                 }
                 Ok(InternalLinkType::ChatFolderInvite(link)) => {

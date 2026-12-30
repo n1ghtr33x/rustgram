@@ -283,6 +283,7 @@ impl Shell {
                             0 => this.open(chat, window, cx),
                             _ => this.show_message(chat, message, window, cx),
                         }
+                        this.put_carried(cx);
                     });
                 }
             }

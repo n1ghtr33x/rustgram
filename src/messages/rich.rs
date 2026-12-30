@@ -5,7 +5,7 @@
 use crate::{
     kit::{anim, emoji::{self, Prepared}, particles},
     messages::{code, history::Places},
-    kit::icons::icon,
+    kit::{icons::icon, tooltip::tip_where},
     ui::{FONT, Rustgram},
 };
 use gpui::{
@@ -438,6 +438,42 @@ struct Laid {
     closed: bool,
 }
 
+/// The rectangles over a part of a text that is drawn, one for each line down
+/// to `bottom`.
+pub fn rects(layout: &TextLayout, part: Range<usize>, bottom: Pixels) -> Vec<Bounds<Pixels>> {
+    let (from, to) = (part.start, part.end);
+    let (area, line) = (layout.bounds(), layout.line_height());
+    let text = layout.text();
+    // A part that was found in what the text was before an edit
+    if !text.is_char_boundary(from) || !text.is_char_boundary(to) {
+        return Vec::new();
+    }
+    let (Some(mut first), Some(last)) =
+        (layout.position_for_index(from), layout.position_for_index(to))
+    else {
+        return Vec::new();
+    };
+    // The end of a line and the start of the next one are the same offset.
+    let next = from + text[from..].chars().next().map_or(0, char::len_utf8);
+    if let Some(next) = layout.position_for_index(next)
+        && next.y > first.y + line / 2.
+        && !text[from..].starts_with('\n')
+    {
+        first = point(area.left(), next.y);
+    }
+    let mut found = Vec::new();
+    let mut y = first.y;
+    while y < last.y + line / 2. && y < bottom - line / 2. {
+        let left = if y == first.y { first.x } else { area.left() };
+        let right = if y > last.y - line / 2. { last.x } else { area.right() };
+        if right > left {
+            found.push(Bounds::new(point(left, y), size(right - left, line)));
+        }
+        y += line;
+    }
+    found
+}
+
 impl Laid {
     fn bottom(&self) -> Pixels {
         let area = self.layout.bounds();
@@ -451,37 +487,7 @@ impl Laid {
         if from >= to {
             return Vec::new();
         }
-        let (from, to) = (from - self.range.start, to - self.range.start);
-        let (area, line) = (self.layout.bounds(), self.layout.line_height());
-        let text = self.layout.text();
-        // A part that was found in what the text was before an edit
-        if !text.is_char_boundary(from) || !text.is_char_boundary(to) {
-            return Vec::new();
-        }
-        let (Some(mut first), Some(last)) =
-            (self.layout.position_for_index(from), self.layout.position_for_index(to))
-        else {
-            return Vec::new();
-        };
-        // The end of a line and the start of the next one are the same offset.
-        let next = from + text[from..].chars().next().map_or(0, char::len_utf8);
-        if let Some(next) = self.layout.position_for_index(next)
-            && next.y > first.y + line / 2.
-            && !text[from..].starts_with('\n')
-        {
-            first = point(area.left(), next.y);
-        }
-        let mut found = Vec::new();
-        let mut y = first.y;
-        while y < last.y + line / 2. && y < self.bottom() - line / 2. {
-            let left = if y == first.y { first.x } else { area.left() };
-            let right = if y > last.y - line / 2. { last.x } else { area.right() };
-            if right > left {
-                found.push(Bounds::new(point(left, y), size(right - left, line)));
-            }
-            y += line;
-        }
-        found
+        rects(&self.layout, from - self.range.start..to - self.range.start, self.bottom())
     }
 
     /// The nearest place for a cursor, and the character under the mouse, if any.
@@ -663,6 +669,27 @@ pub fn draw(
         parts.push(part.when(i > 0, |el| el.mt(px(QUOTE_SKIP))).into_any_element());
     }
     let laid = Rc::new(laid);
+    // ClickHandler::tooltip: the address behind other words, and the name of
+    // somebody who is called by another one.
+    let told = entities.iter().any(|entity| matches!(entity.kind, Kind::Link(Link::Hidden(_) | Link::User(_)))).then(|| {
+        let (laid, entities, view, text) = (laid.clone(), entities.to_vec(), view.clone(), text.to_string());
+        let place = div().id(("link-tip", own.1)).absolute().inset_0();
+        tip_where(place, move |_, mouse, _, cx| {
+            let at = find(&laid, mouse).1?;
+            if hidden && entities.iter().any(|entity| entity.kind == Kind::Spoiler && entity.range.contains(&at)) {
+                return None;
+            }
+            let entity = entities.iter().find(|entity| matches!(entity.kind, Kind::Link(_)) && entity.range.contains(&at))?;
+            match &entity.kind {
+                Kind::Link(Link::Hidden(url)) => Some(url.clone().into()),
+                Kind::Link(Link::User(id)) => {
+                    let name = view.upgrade()?.read(cx).people.get(id)?.name.clone();
+                    (name != text[entity.range.clone()]).then(|| name.into())
+                }
+                _ => None,
+            }
+        })
+    });
     let behind = {
         let (laid, selected) = (laid.clone(), selected.clone());
         canvas(
@@ -869,6 +896,7 @@ pub fn draw(
         .children(parts)
         .children(mist)
         .child(front.absolute().inset_0())
+        .children(told)
 }
 
 fn paint_emoji(
