@@ -5,6 +5,7 @@ use crate::kit::lang::say;
 use crate::{
     kit::boxes::{Dialog, button, label},
     kit::emoji,
+    kit::field::{field, search},
     kit::icons::icon,
     kit::input::{InputEvent, TextInput},
     kit::lang::{t, tf, tn},
@@ -304,7 +305,7 @@ impl Rustgram {
         contacts: &Contacts,
         cx: &mut Context<Self>,
     ) -> (&'static str, Div, &'static str) {
-        let of = |fields: &[Entity<TextInput>]| div().children(fields.iter().map(contacts_field));
+        let of = |fields: &[Entity<TextInput>]| div().children(fields.iter().map(field));
         match contacts {
             Contacts::All(list) => self.contacts_all(list, cx),
             Contacts::New(fields, _) => (t("lng_add_contact_button"), of(fields), t("lng_add_contact")),
@@ -407,13 +408,20 @@ impl Rustgram {
         let rows = crate::kit::scroll::scrolled("contacts-scroll", rows, |bar| bar.solid().edges());
         let sort = div()
             .id("contacts-sort")
-            .flex_none()
+            // contactsSortButton, in the title
+            .absolute()
+            .right(px(-24.))
+            .top(px(-48.))
+            .size(px(48.))
+            .flex()
+            .items_center()
+            .justify_center()
             .cursor_pointer()
             .child(icon(if list.by_name { "contacts_online" } else { "contacts_alphabet" }, c("boxTitleCloseFg"), list.scale))
             .on_click(cx.listener(|this, _, _, cx| this.contacts_list(|list| list.by_name = !list.by_name, cx)));
         let top = match choosing {
             true => div()
-                .h(px(37.))
+                .h(px(44.))
                 .flex()
                 .items_center()
                 .child(div().flex_1().child(tn("lng_contacts_selected", list.chosen.len() as i64, &[])))
@@ -422,16 +430,11 @@ impl Rustgram {
                         cx.listener(|this, _, _, cx| this.contacts_list(|list| list.chosen.clear(), cx)),
                     ),
                 ),
-            false => contacts_field(&list.find).flex().child(div().flex_1()).child(sort),
+            false => div().relative().child(sort).child(div().mx(px(-24.)).child(search(&list.find))),
         };
         let action = if choosing { t("lng_box_delete") } else { t("lng_add_contact_button") };
         (t("lng_contacts_header"), div().child(top).child(rows), action)
     }
-}
-
-/// A field in the box, with the line under it
-pub fn contacts_field(input: &Entity<TextInput>) -> Div {
-    div().mb(px(12.)).pb(px(6.)).border_b_1().border_color(c("shadowFg")).child(input.clone())
 }
 
 #[cfg(test)]

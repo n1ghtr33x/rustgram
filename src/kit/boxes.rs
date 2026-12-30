@@ -6,6 +6,7 @@ use crate::{
     kit::anim,
     messages::batch,
     kit::emoji,
+    kit::field::{field, search},
     chats::folders::Page,
     messages::forward::Parcel,
     kit::input::{InputEvent, TextInput},
@@ -858,14 +859,7 @@ impl Rustgram {
             _ => String::new(),
         };
         let text = |text: String| label(&text);
-        let field = |input: &Entity<TextInput>| {
-            div()
-                .mt(px(10.))
-                .pb(px(6.))
-                .border_b_2()
-                .border_color(c("activeLineFg"))
-                .child(input.clone())
-        };
+        let look_for = |input: &Entity<TextInput>| div().mx(px(-24.)).child(search(input));
         // The questions that Telegram Desktop asks without a title have an
         // empty one here.
         let (title, body, action, color) = match dialog {
@@ -1029,7 +1023,7 @@ impl Rustgram {
                     let line = say("own_forward", &[("what", &what), ("value", &names.join(", "))]);
                     div().mt(px(10.)).line_clamp(2).child(emoji::text(&line))
                 });
-                let body = div().child(field(find)).child(list.mt(px(8.))).children(note).when(
+                let body = div().child(look_for(find)).child(list.mt(px(8.))).children(note).when(
                     parcel.may_hide,
                     |el| {
                         let label = t("own_without_the_name_of").to_string();
@@ -1052,7 +1046,7 @@ impl Rustgram {
                 let list = self.topic_picker(chat, &query, scale, cx, move |this, id, window, cx| {
                     this.passing_topic(chat, id as i32, window, cx)
                 });
-                let body = div().child(field(find)).child(list.mt(px(8.)));
+                let body = div().child(look_for(find)).child(list.mt(px(8.)));
                 (crate::kit::lang::t("lng_forward_choose"), body, "", "lightButtonFg")
             }
             Dialog::Pin { chat, more, .. } => {
@@ -1230,22 +1224,19 @@ impl Rustgram {
                 let (body, action) = self.folder_invite_box(invite, cx);
                 (t("own_chat_folder"), body, action, "lightButtonFg")
             }
-            Dialog::Caption { field, plain, .. } => {
-                let line = div().pb(px(6.)).border_b_1().border_color(c("shadowFg")).child(field.clone());
+            Dialog::Caption { field: words, plain, .. } => {
                 let lost = t("own_bold_text_links_and");
-                let body = div().child(line).when(!*plain, |el| el.child(text(lost.into()).mt(px(12.))));
+                let body = div().child(field(words)).when(!*plain, |el| el.child(text(lost.into()).mt(px(12.))));
                 (t("own_story_caption"), body, t("lng_ai_compose_tone_save"), "lightButtonFg")
             }
             Dialog::NewStickers(maker) => (t("own_new_stickers"), self.maker_box(maker), t("lng_about_done"), "lightButtonFg"),
-            Dialog::Task { field, .. } => {
-                let line = div().pb(px(6.)).border_b_2().border_color(c("activeLineFg")).child(field.clone());
-                (t("own_new_task"), div().child(line), t("lng_chatbots_add"), "lightButtonFg")
+            Dialog::Task { field: words, .. } => {
+                (t("own_new_task"), div().child(field(words)), t("lng_chatbots_add"), "lightButtonFg")
             }
             Dialog::Names => (t("own_usernames"), self.names_box(cx), "", "lightButtonFg"),
             Dialog::OfferBirthday { date, .. } => {
                 let note = t("own_the_person_will_get");
-                let field = div().pb(px(6.)).border_b_1().border_color(c("shadowFg")).child(date.clone());
-                let body = div().child(field).child(text(note.into()).mt(px(12.)));
+                let body = div().child(field(date)).child(text(note.into()).mt(px(12.)));
                 (t("own_suggest_a_birthday"), body, t("lng_profile_suggest_button"), "lightButtonFg")
             }
             Dialog::Journal(journal) => {
@@ -1300,14 +1291,12 @@ impl Rustgram {
                 let color = if rating.stars > 0 { "lightButtonFg" } else { "windowSubTextFg" };
                 (t("own_rating_of_the_call"), self.rating_box(rating, scale, cx), t("lng_about_random_send"), color)
             }
-            Dialog::Album { id, field, .. } => {
-                let line = div().pb(px(6.)).border_b_2().border_color(c("activeLineFg")).child(field.clone());
+            Dialog::Album { id, field: name, .. } => {
                 let head = if *id == 0 { t("lng_stories_album_new_button") } else { t("own_album_name") };
-                (head, div().child(line), t("lng_ai_compose_tone_save"), "lightButtonFg")
+                (head, div().child(field(name)), t("lng_ai_compose_tone_save"), "lightButtonFg")
             }
-            Dialog::SetName { field, .. } => {
-                let line = div().pb(px(6.)).border_b_2().border_color(c("activeLineFg")).child(field.clone());
-                (t("lng_sticker_pack_name"), div().child(line), t("lng_ai_compose_tone_save"), "lightButtonFg")
+            Dialog::SetName { field: name, .. } => {
+                (t("lng_sticker_pack_name"), div().child(field(name)), t("lng_ai_compose_tone_save"), "lightButtonFg")
             }
             Dialog::Gif { gif, field } => {
                 use crate::kit::lang::t;

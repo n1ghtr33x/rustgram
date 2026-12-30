@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::{
+    kit::field::field,
     kit::lang::{tf, tn},
     settings::window::{gap, head, note, person_row, plain_row, row_link, toggle},
 };
@@ -339,9 +340,7 @@ impl Rustgram {
             let said = kind.said.map(|(fine, words)| {
                 div().text_color(c(if fine { "boxTextFgGood" } else { "boxTextFgError" })).child(words)
             });
-            let field = div().pb(px(6.)).flex().border_b_2().border_color(c("activeLineFg"));
-            let field = field.child(div().flex_none().text_color(c("windowSubTextFg")).child("t.me/"));
-            let field = field.child(div().flex_1().min_w_0().child(manage.first.clone()));
+            let field = field(&manage.first).before("t.me/");
             div()
                 .child(head(t("lng_create_group_link")))
                 .child(div().px(px(22.)).child(field).child(div().h(px(24.)).pt(px(3.)).children(said)))

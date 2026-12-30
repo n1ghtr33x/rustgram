@@ -142,6 +142,8 @@ pub struct TextInput {
     /// The text, its selection and its history
     body: Body,
     placeholder: SharedString,
+    /// `kit::field` draws the placeholder, above the text or in its place.
+    outside: bool,
     multiline: bool,
     /// Where the text is wrapped the cursor is at the end of a row, unless it
     /// was put at the start of the row below.
@@ -198,6 +200,7 @@ impl TextInput {
             focus: cx.focus_handle().tab_stop(true),
             body: Body::default(),
             placeholder: placeholder.into(),
+            outside: false,
             multiline: false,
             low: false,
             offered: String::new(),
@@ -244,6 +247,12 @@ impl TextInput {
     /// is drawn, so nothing has to be drawn again.
     pub fn say(&mut self, placeholder: impl Into<SharedString>) {
         self.placeholder = placeholder.into();
+    }
+
+    /// The placeholder for who draws it instead of the input from now on
+    pub fn words_outside(&mut self) -> SharedString {
+        self.outside = true;
+        self.placeholder.clone()
     }
 
     pub fn entities(&self) -> &[Part] {
@@ -1197,7 +1206,7 @@ impl Element for TextElement {
         if moving {
             window.request_animation_frame();
         }
-        if gone < 1. && !placeholder.is_empty() {
+        if gone < 1. && !placeholder.is_empty() && !self.0.read(cx).outside {
             let style = window.text_style();
             let name = if focused { "placeholderFgActive" } else { "placeholderFg" };
             let run = TextRun {

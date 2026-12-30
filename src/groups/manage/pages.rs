@@ -3,6 +3,7 @@
 use super::*;
 use crate::{
     kit::boxes::{Dialog, label_rich},
+    kit::field::field,
     kit::scroll::scrolled,
     messages::later::small,
     settings::window::{danger, gap, note, page_row, toggle_named},
@@ -158,7 +159,7 @@ impl Rustgram {
     fn manage_page(&self, manage: &Manage, cx: &mut Context<Self>) -> Div {
         let chat = manage.chat;
         // These have no space at their sides of their own.
-        let field = |input| div().px(px(24.)).pb(px(8.)).child(line(input));
+        let own = |input| div().px(px(24.)).pb(px(8.)).child(field(input));
         match manage.page {
             Page::Main => self.manage_main(manage, cx),
             Page::Kind => self.manage_kind_page(manage, cx),
@@ -176,7 +177,7 @@ impl Rustgram {
             Page::Reactions => self.reactions_page(manage, cx),
             Page::Discussion => self.discussion_page(chat, cx),
             Page::Stickers => div().px(px(24.)).child(self.group_sets_page(chat, cx)),
-            Page::NewGroup | Page::Topic(_) => field(&manage.first),
+            Page::NewGroup | Page::Topic(_) => own(&manage.first),
         }
     }
 
@@ -302,8 +303,8 @@ impl Rustgram {
                 .on_click(cx.listener(move |this, _, window, cx| this.pick_picture(chat, window, cx)))
         });
         let fields = power.info.then(|| {
-            let fields = div().px(px(24.)).pb(px(12.)).flex().flex_col().gap(px(10.));
-            fields.child(line(&manage.first)).child(line(&manage.second))
+            let fields = div().px(px(24.)).pb(px(12.));
+            fields.child(field(&manage.first)).child(field(&manage.second))
         });
         let drop = power.owner.then(|| {
             let key = if channel { "lng_profile_delete_channel" } else { "lng_profile_delete_group" };

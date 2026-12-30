@@ -5,6 +5,7 @@
 use crate::{
     bots::asks::Goal,
     kit::{
+        field::field as input_field,
         input::TextInput,
         lang::{t, tf},
         scroll,
@@ -114,14 +115,7 @@ impl Rustgram {
                     let color = if left < 0 { "attentionButtonFg" } else { "windowSubTextFg" };
                     el.child(div().text_color(c(color)).child(left.to_string()))
                 });
-            let line = div()
-                .py(px(6.))
-                .max_h(px(110.))
-                .overflow_hidden()
-                .border_b_1()
-                .border_color(c("inputBorderFg"))
-                .child(field.clone());
-            div().pb(px(14.)).child(title).child(line).when(!note.is_empty(), |el| {
+            div().pb(px(14.)).child(title).child(input_field(field).low()).when(!note.is_empty(), |el| {
                 el.child(div().pt(px(4.)).text_color(c("windowSubTextFg")).child(t(note)))
             })
         });

@@ -6,6 +6,7 @@ use crate::kit::lang::say;
 use crate::{
     groups::manage::{Power, add_people, is_member, name_answer, name_problem},
     kit::{
+        field::{field, search},
         boxes::{Dialog, checkbox, label},
         icons::icon,
         input::{InputEvent, TextInput},
@@ -13,7 +14,7 @@ use crate::{
         theme::c,
     },
     media::attach,
-    people::contacts::{Contacts, contacts_field, toggle},
+    people::contacts::{Contacts, toggle},
     telegram::{
         model::{self, ChatKind},
         td::CHANNELS,
@@ -705,9 +706,9 @@ impl Rustgram {
             .gap(px(20.))
             .mb(px(16.))
             .child(photo)
-            .child(div().flex_1().min_w_0().child(contacts_field(&new.name)));
+            .child(div().flex_1().min_w_0().child(field(&new.name)));
         if new.channel {
-            return div().child(top).child(contacts_field(&new.about));
+            return div().child(top).child(field(&new.about));
         }
         let spans = SPANS.map(|(span, words)| {
             let on = span == new.span;
@@ -805,9 +806,12 @@ impl Rustgram {
             0 => String::new(),
             count => say("own_chosen", &[("count", &count)]),
         };
-        let count = div().flex_none().text_color(c("windowSubTextFg")).child(count);
+        // boxTitleAdditionalFont: beside the title and not under it
+        let count = div().absolute().right_0().top(px(-35.)).line_height(px(22.)).text_color(c("windowSubTextFg")).child(count);
         div()
-            .child(contacts_field(&page.find).flex().child(div().flex_1()).child(count))
+            .relative()
+            .child(count)
+            .child(div().mx(px(-24.)).child(search(&page.find)))
             .child(crate::kit::scroll::scrolled("adding-scroll", rows, |bar| bar.solid().edges()))
     }
 
@@ -857,9 +861,7 @@ impl Rustgram {
                     div().text_color(c(if fine { "boxTextFgGood" } else { "boxTextFgError" })).child(words)
                 });
                 div()
-                    .child(
-                        contacts_field(&page.name).flex().flex_row_reverse().justify_end().child(grey("t.me/")),
-                    )
+                    .child(field(&page.name).before("t.me/"))
                     .child(div().h(px(22.)).children(said))
                     .child(grey(t("lng_create_channel_link_about")))
             }

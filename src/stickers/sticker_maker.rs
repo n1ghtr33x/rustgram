@@ -1,7 +1,7 @@
 //! Making sticker sets out of pictures.
 
 use crate::kit::lang::{say, t};
-use crate::{media::attach, kit::boxes::Dialog, kit::emoji, kit::input::TextInput, groups::manage::Sure, kit::theme::c, ui::Rustgram};
+use crate::{media::attach, kit::boxes::Dialog, kit::emoji, kit::field::field, kit::input::TextInput, groups::manage::Sure, kit::theme::c, ui::Rustgram};
 use anyhow::{Result, bail};
 use gpui::{Context, Div, Entity, ObjectFit, PathPromptOptions, Window, div, img, prelude::*, px};
 use image::{
@@ -254,14 +254,6 @@ impl Rustgram {
     }
 
     pub fn maker_box(&self, maker: &Maker) -> Div {
-        let line = |field: &Entity<TextInput>| {
-            div()
-                .mt(px(12.))
-                .pb(px(6.))
-                .border_b_1()
-                .border_color(c("shadowFg"))
-                .child(field.clone())
-        };
         let hint = |text: &'static str| {
             div().mt(px(10.)).text_color(c("windowSubTextFg")).child(text)
         };
@@ -280,9 +272,9 @@ impl Rustgram {
                 Some((_, title)) => {
                     el.child(div().mt(px(10.)).child(emoji::text(&say("own_to_the_set", &[("title", &title)]))))
                 }
-                None => el.child(line(&maker.title)),
+                None => el.child(field(&maker.title)),
             })
-            .child(line(&maker.emoji))
+            .child(field(&maker.emoji))
             .child(hint(t("own_the_first_emoji_goes")))
             .when(maker.set.is_none(), |el| {
                 el.child(hint(t("own_everyone_who_has_a")))

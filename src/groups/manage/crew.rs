@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::{
+    kit::field::search,
     kit::lang::tf,
     messages::later::small,
     settings::window::{gap, note, person_row, row, row_link},
@@ -453,7 +454,7 @@ impl Rustgram {
         let power = self.chat(chat).map(|chat| chat.power).unwrap_or_default();
         // The users of a small group cannot be looked for by Telegram, but it
         // is all there.
-        let find = (role != Role::Joined).then(|| div().px(px(22.)).pb(px(10.)).child(line(&manage.first)));
+        let find = (role != Role::Joined).then(|| div().pb(px(10.)).child(search(&manage.first)));
         let add = match role {
             _ if choose => None,
             Role::Members if power.invite => Some(role.title(channel, true)),

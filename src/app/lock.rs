@@ -5,6 +5,7 @@ use crate::kit::lang::{say, t, tf};
 use crate::{
     settings::account::Step,
     app::accounts::Shell,
+    kit::field::field,
     kit::input::{InputEvent, TextInput},
     settings::window::{Wheel, choice, gap, head, note, plain_row},
     kit::theme::c,
@@ -284,14 +285,7 @@ impl Shell {
                     .child(t("lng_passcode_enter_first")),
             )
             .child(
-                div()
-                    .w(px(260.))
-                    .py(px(8.))
-                    .border_b_2()
-                    .border_color(c("activeLineFg"))
-                    .text_size(px(16.))
-                    .line_height(px(22.))
-                    .child(lock.field.clone()),
+                div().w(px(260.)).child(field(&lock.field).intro(3.).wrong(lock.error.is_some())),
             )
             .child(
                 div()

@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::{
+    kit::field::field,
     kit::lang::{tf, tn},
     kit::emoji,
     settings::window::{Glyph, choice, gap, head, note, person_row, row, toggle},
@@ -625,14 +626,14 @@ impl Rustgram {
             .child(gap())
             .child(head(t("lng_group_invite_usage_title")))
             .children(limits)
-            .when(draft.typed, |el| el.child(div().px(px(22.)).pb(px(10.)).child(line(&manage.second))))
+            .when(draft.typed, |el| el.child(div().px(px(22.)).pb(px(10.)).child(field(&manage.second).low())))
             .child(note(t("lng_group_invite_usage_about")));
         div()
             .child(approve)
             .child(note(about))
             .child(gap())
             .child(head(t("lng_group_invite_label_header")))
-            .child(div().px(px(22.)).pb(px(8.)).child(manage.first.clone()))
+            .child(div().px(px(22.)).pb(px(8.)).child(field(&manage.first).low()))
             .child(note(t("lng_group_invite_label_about")))
             .child(gap())
             .child(head(t("lng_group_invite_expire_title")))

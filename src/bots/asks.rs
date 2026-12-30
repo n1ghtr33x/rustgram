@@ -10,6 +10,7 @@ use crate::{
         webapp::{Gate, Join, Launch, Pending},
     },
     kit::{
+        field::{field, search},
         boxes::{Dialog, checkbox_of, label, label_rich},
         emoji::rich,
         input::TextInput,
@@ -396,7 +397,6 @@ impl Rustgram {
             Goal::Add(adding) if adding.channel.is_none() => "lng_bot_no_groups",
             _ => "lng_bot_no_chats",
         };
-        let field = div().pb(px(6.)).border_b_1().border_color(c("shadowFg")).child(hand.find.clone());
         let marked = hand.to.clone();
         // subtitles over the parts of the list: prepareAdminnedChats
         let list = self.picker_of(choices, t(nothing), cx, |this, id, window, cx| this.hand_pick(id, window, cx), |id, row| {
@@ -423,7 +423,7 @@ impl Rustgram {
                     el.child(div().flex_1()).child(crate::groups::manage::mark())
                 })
         });
-        div().child(field).child(list.mt(px(8.)))
+        div().child(div().mx(px(-24.)).child(search(&hand.find))).child(list.mt(px(8.)))
     }
 
     /// A row was pressed.
@@ -494,9 +494,8 @@ impl Rustgram {
             Goal::Make(_, want) => {
                 let channel = matches!(want, Want::Chat { channel: true, .. });
                 let title = if channel { "lng_create_channel_title" } else { "lng_create_group_title" };
-                let line = div().pb(px(6.)).border_b_2().border_color(c("activeLineFg")).child(hand.find.clone());
                 let rules = want.rules().into_iter().map(|rule| small(rule).pt(px(8.)));
-                (t(title), div().child(line).children(rules), t("lng_create_group_create"))
+                (t(title), div().child(field(&hand.find)).children(rules), t("lng_create_group_create"))
             }
             Goal::Launch(launch, gate) => self.launch_box(launch, *gate, hand.scale, cx),
             Goal::Switch { .. } => (t("lng_inline_switch_choose"), self.hand_list(hand, cx), ""),

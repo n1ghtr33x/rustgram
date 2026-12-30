@@ -3,6 +3,7 @@
 use crate::kit::lang::say;
 use crate::{
     editor::{Edits, Scene, can_edit},
+    kit::field::field,
     kit::icons::icon,
     kit::lang::{t, tf},
     messages::attaching,
@@ -733,13 +734,7 @@ impl Rustgram {
                         div()
                             .flex_none()
                             .mx(px(28.))
-                            .mt(px(16.))
-                            .pb(px(6.))
-                            .max_h(px(120.))
-                            .overflow_hidden()
-                            .border_b_2()
-                            .border_color(c("activeLineFg"))
-                            .child(self.caption.clone()),
+                            .child(field(&self.caption)),
                     )
                     .child(
                         div()

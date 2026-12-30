@@ -9,6 +9,7 @@ use super::{
 };
 use crate::{
     kit::{
+        field::search,
         boxes::Dialog,
         input::{InputEvent, TextInput},
         lang::{t, tf, tn},
@@ -272,10 +273,9 @@ impl Rustgram {
             div().flex().children(cells).into_any_element()
         })
         .size_full();
-        let line = div().mt(px(10.)).pb(px(6.)).border_b_2().border_color(c("activeLineFg"));
         div()
             .child(quiet(t("own_everyone_will_see_it")))
-            .child(line.child(statuses.find.clone()))
+            .child(div().mt(px(10.)).mx(px(-24.)).child(search(&statuses.find)))
             .child(div().mt(px(10.)).h(px(300.)).child(match nothing {
                 Some(words) => quiet(words).text_center().pt(px(40.)).into_any_element(),
                 None => div().size_full().child(rows).child(bar).into_any_element(),

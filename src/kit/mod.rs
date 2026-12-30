@@ -5,6 +5,7 @@ pub mod backdrop;
 pub mod badges;
 pub mod boxes;
 pub mod emoji;
+pub mod field;
 pub mod grab;
 pub mod icons;
 pub mod input;

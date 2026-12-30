@@ -15,7 +15,7 @@ use crate::{
     ui::{Rustgram, TITLE, active_button, key_stop},
 };
 use gpui::{
-    AnimationExt, AnyElement, App, Bounds, Context, Div, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent,
+    AnimationExt, AnyElement, Bounds, Context, Div, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent,
     SharedString, Stateful, Window, canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px,
     size,
 };
@@ -204,26 +204,14 @@ fn trouble(text: &str, top: f32, centered: bool, fades: bool) -> AnyElement {
 /// introCountry and introPassword: a field of 300 by 61 whose text of 16
 /// stands 27 from the top, over a line that is 1 thick, 2 with the focus,
 /// and of activeLineFgError after a wrong answer: InputField::showError.
-fn field(input: &Entity<TextInput>, wrong: bool, window: &Window, cx: &App) -> Div {
-    field_at(input, 3., wrong, window, cx)
+fn field(input: &Entity<TextInput>, wrong: bool) -> Div {
+    field_at(input, 3., wrong)
 }
 
 /// The same with other margins at the sides of the text
-fn field_at(input: &Entity<TextInput>, side: f32, wrong: bool, window: &Window, cx: &App) -> Div {
-    let focused = input.focus_handle(cx).is_focused(window);
-    let (line, thick) = match (wrong, focused) {
-        (true, _) => ("activeLineFgError", 2.),
-        (false, true) => ("activeLineFg", 2.),
-        (false, false) => ("inputBorderFg", 1.),
-    };
-    let text = div().absolute().left(px(side)).right(px(side)).top(px(27.)).text_size(px(16.)).line_height(px(22.));
-    div()
-        .absolute()
-        .left(px(40.))
-        .w(px(300.))
-        .h(px(61.))
-        .child(text.child(input.clone()))
-        .child(div().absolute().left_0().right_0().bottom_0().h(px(thick)).bg(c(line)))
+fn field_at(input: &Entity<TextInput>, side: f32, wrong: bool) -> Div {
+    let input = crate::kit::field::field(input).intro(side).wrong(wrong);
+    div().absolute().left(px(40.)).w(px(300.)).h(px(61.)).child(input)
 }
 
 pub fn qr(link: &str, scale: f32) -> Div {
@@ -447,12 +435,12 @@ impl Rustgram {
             .child(div().text_color(c("placeholderFg")).child(phone.rest.replace(' ', "\u{a0}")));
         let to_code = phone.code.clone();
         // introPhoneTop, and introCountryCode and introPhone side by side
-        let number = field_at(&entry.field, 12., wrong, window, cx).left(px(115.)).w(px(225.)).top(px(163.));
+        let number = field_at(&entry.field, 12., wrong).left(px(115.)).w(px(225.)).top(px(163.));
         let number = number.child(rest).on_action(cx.listener(move |_, _: &input::Backspace, window, cx| {
             // frontBackspaceEvent: out of an empty number into the code
             window.focus(&to_code.focus_handle(cx), cx);
         }));
-        div().child(country).child(field(&phone.code, wrong, window, cx).w(px(64.)).top(px(163.))).child(number)
+        div().child(country).child(field(&phone.code, wrong).w(px(64.)).top(px(163.))).child(number)
     }
 
     /// What a step shows in its 380 by 384, which slide as one. A step that
@@ -509,7 +497,7 @@ impl Rustgram {
                 let input = match (&entry.code, &entry.phone) {
                     (Some((code, focus)), _) => self.intro_cells(code, focus, live, window, cx).into_any_element(),
                     (_, Some(phone)) => self.intro_phone(entry, phone, window, cx).into_any_element(),
-                    _ => field(&entry.field, wrong, window, cx).top(px(96.)).into_any_element(),
+                    _ => field(&entry.field, wrong).top(px(96.)).into_any_element(),
                 };
                 let below = if entry.code.is_some() { 114. + 50. } else { 96. + 61. };
                 // introLinkTop
@@ -560,7 +548,7 @@ impl Rustgram {
                     div().absolute().left(px(44.)).top(px(151.)).w(px(300.)).text_color(c("windowFg")).child(words)
                 });
                 step.children(heading(t("lng_signin_title"), t("lng_signin_desc").into()))
-                    .child(field(input, wrong.is_some(), window, cx).top(px(74.)))
+                    .child(field(input, wrong.is_some()).top(px(74.)))
                     .children(hint)
                     .child(div().absolute().left(px(44.)).top(px(96. + 61. + 24.)).child(forgot))
                     .children(wrong.as_deref().map(|text| trouble(text, 220., false, live)))

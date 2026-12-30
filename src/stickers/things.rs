@@ -3,7 +3,7 @@
 
 use crate::kit::lang::say;
 use crate::{
-    kit::{boxes::Dialog, input::TextInput, lang::t, theme::c},
+    kit::{boxes::Dialog, field::field as line, input::TextInput, lang::t, theme::c},
     messages::later::How,
     stories::shelf::Thing,
     telegram::model::{self, Media, fit},
@@ -86,9 +86,8 @@ impl Rustgram {
             .or_else(|| self.files.get(&gif.file).map(|path| img(path.clone())))
             .or_else(|| gif.preview.clone().map(img));
         let frame = frame.map(|frame| frame.size_full().rounded(px(6.)).object_fit(ObjectFit::Cover));
-        let line = div().mt(px(14.)).pb(px(6.)).border_b_2().border_color(c("activeLineFg")).child(field.clone());
         div()
             .child(div().mx_auto().w(px(w)).h(px(h)).rounded(px(6.)).bg(c("windowBgOver")).children(frame))
-            .child(line)
+            .child(line(field))
     }
 }

@@ -7,6 +7,7 @@ use crate::{
     kit::boxes::Dialog,
     calls::call::Tune,
     kit::emoji,
+    kit::field::search,
     calls::group_call::{Info, sender},
     kit::icons::icon,
     kit::input::TextInput,
@@ -422,18 +423,12 @@ impl Rustgram {
                     true => self.chat_picker(&query, to, cx, pick),
                     false => self.picker(self.guests(members, &query), to, cx, pick),
                 };
-                let field = div()
-                    .mt(px(10.))
-                    .pb(px(6.))
-                    .border_b_2()
-                    .border_color(c("activeLineFg"))
-                    .child(find.clone());
                 let (title, action) = match share {
                     true => (t("lng_group_call_share"), t("lng_group_invite_share")),
                     false => (t("own_invite_to_the_call"), t("own_invite")),
                 };
                 let action = if to.is_empty() { "" } else { action };
-                (title, div().child(field).child(list.mt(px(8.))), action, "lightButtonFg")
+                (title, div().child(div().mx(px(-24.)).child(search(find))).child(list.mt(px(8.))), action, "lightButtonFg")
             }
             Step::Remove { user, .. } => {
                 let name = self.member_name(*user);
