@@ -900,9 +900,15 @@ impl Rustgram {
         }
     }
 
-    /// pauseOnCall: music and voice messages would mix with the talk. A film
-    /// ends, because it covers what the call is shown on.
+    /// pauseOnCall: music and voice messages would mix with the talk, whatever
+    /// window plays them.
     pub fn pause_for_call(&mut self, cx: &mut Context<Self>) {
+        self.pause_here(cx);
+        self.room_tell_others(Self::pause_here, cx);
+    }
+
+    /// A film ends, because it covers what the call is shown on.
+    fn pause_here(&mut self, cx: &mut Context<Self>) {
         let going = self.playing.borrow().as_ref().map(|player| {
             let sounds = !player.track.film && !player.state.paused;
             if sounds {
@@ -919,6 +925,11 @@ impl Rustgram {
 
     /// resumeOnCall: only what the call has stopped, and only if it still waits
     pub fn resume_after_call(&mut self, cx: &mut Context<Self>) {
+        self.resume_here(cx);
+        self.room_tell_others(Self::resume_here, cx);
+    }
+
+    fn resume_here(&mut self, cx: &mut Context<Self>) {
         let Some((chat, message)) = self.held_by_call.take() else { return };
         if let Some(player) = self.playing.borrow().as_ref()
             && player.plays(chat, message)

@@ -724,6 +724,22 @@ impl Shell {
         }
     }
 
+    /// Closes all of them as their crosses do: a recording is not lost, its
+    /// window asks about it.
+    pub fn rooms_close_asking(&mut self, cx: &mut Context<Self>) {
+        let all: Vec<_> = self.rooms.all.borrow().iter().map(|open| open.window).collect();
+        for room in all {
+            let _ = room.update(cx, |room, window, cx| {
+                let asks = room.view.update(cx, |view, cx| view.record_first(window, cx, |_, window, _| window.remove_window()));
+                match asks {
+                    false => window.remove_window(),
+                    true if !hidden::on() => window.activate_window(),
+                    true => {}
+                }
+            });
+        }
+    }
+
     /// Another account is in the main window, or this one is over: its chats
     /// have no windows any more. The window of the account itself stays.
     pub fn rooms_leave(&mut self, number: u32, over: bool, cx: &mut Context<Self>) {
@@ -992,7 +1008,7 @@ impl Rustgram {
     }
 
     /// All the other windows
-    fn room_others(&self, cx: &Context<Self>) -> Vec<Entity<Self>> {
+    pub fn room_others(&self, cx: &Context<Self>) -> Vec<Entity<Self>> {
         let rooms: Vec<_> = self.windows.all.borrow().iter().map(|open| open.view.clone()).collect();
         let mains = if self.windows.kind.is_some() { &self.windows.mains } else { &self.peers };
         let mains = mains.borrow().iter().map(|(_, view)| view.clone()).collect::<Vec<_>>();
@@ -1015,6 +1031,13 @@ impl Rustgram {
             });
         }
         true
+    }
+
+    /// The same is done in all the other windows, but later: the one that has
+    /// asked for it may still be busy.
+    pub fn room_tell_others(&self, act: fn(&mut Self, &mut Context<Self>), cx: &mut Context<Self>) {
+        let others = self.room_others(cx);
+        cx.defer(move |cx| others.iter().for_each(|view| view.update(cx, act)));
     }
 
     /// Only one window plays: what is heard in the others stops.

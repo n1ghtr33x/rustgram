@@ -309,6 +309,8 @@ impl Pip {
         let view = view.read(cx);
         let (shot, [.., w, h]) = (&self.shot, self.rect);
         self.still = view.files.get(&shot.media.thumb).cloned();
+        // The chat may have been protected since.
+        self.protect |= view.chat(shot.chat).is_some_and(|chat| chat.protected);
         let mut playing = view.playing.borrow_mut();
         let player = playing.as_mut().filter(|player| player.plays(shot.chat, shot.message));
         let Some(player) = player else { return };
@@ -325,8 +327,9 @@ impl Pip {
     /// The window goes where the picture is.
     fn put(&self, rect: Rect, cx: &mut Context<Self>) {
         let (handle, attached) = (self.handle, self.attached);
-        cx.spawn(async move |_, _| {
-            if let Some(handle) = handle {
+        cx.spawn(async move |this, _| {
+            // Another window may have the number of one that is gone.
+            if let Some(handle) = handle.filter(|_| this.upgrade().is_some()) {
                 lay(handle, rect, attached);
             }
         })
