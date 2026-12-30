@@ -667,7 +667,7 @@ impl Rustgram {
             .children(self.shared_bar(scale, cx).filter(|_| !searching && !narrow))
             .children(self.entrance_plate(narrow, cx))
             .children(self.birthday_plate(narrow, scale, cx))
-            .when(self.folder == ARCHIVE && !searching, |el| {
+            .when(self.folder == ARCHIVE && !(crossed && !narrow), |el| {
                 el.child(self.archive_right_click(
                     div()
                         .id("leave-archive")

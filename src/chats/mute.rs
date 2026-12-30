@@ -2,7 +2,7 @@
 //! whether they sound. menu_mute.cpp
 
 use crate::{
-    chats::{list::Menu, secret::Ask},
+    chats::secret::Ask,
     kit::{
         boxes::Dialog,
         input::TextInput,
@@ -66,6 +66,8 @@ pub struct Quiet {
     own: Option<[Entity<TextInput>; 3]>,
     /// What has no sound in `--demo`, where Telegram does not tell it
     silent: HashSet<i64>,
+    /// The menu that `mute_menu` has taken the place of: whose, and where
+    menu: Option<(Thread, Point<Pixels>)>,
 }
 
 /// SessionSettings::addMutePeriod: the last two spans, the shorter one first
@@ -146,15 +148,32 @@ impl Rustgram {
     /// The entry of the menu of a chat that opens `mute_menu`:
     /// PeerMenuAddMuteSubmenuAction
     pub fn mute_open(&mut self, thread: Thread, at: Point<Pixels>, cx: &mut Context<Self>) {
-        (self.chat_menu, self.forums.menu) = (None, None);
-        self.chat_list.archive_menu = Some((Menu::Mute(thread), at));
+        self.chat_list.quiet.menu = Some((thread, at));
         cx.notify();
+    }
+
+    /// The next menu of a chat or a topic is the usual one.
+    pub fn mute_forget(&mut self) {
+        self.chat_list.quiet.menu = None;
+    }
+
+    fn mute_close(&mut self) {
+        (self.chat_menu, self.forums.menu) = (None, None);
     }
 
     /// FillMuteMenu
     // ponytail: it takes the place of the menu that it is opened from; it is a
     // second menu beside it once a menu here can have one.
-    pub fn mute_menu(&self, thread: Thread, at: Point<Pixels>, scale: f32, cx: &mut Context<Self>) -> AnyElement {
+    pub fn mute_menu(
+        &self,
+        thread: Thread,
+        at: Point<Pixels>,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        // The menu of a chat or a topic asks this first. One that is opened
+        // anew is at another place.
+        self.chat_list.quiet.menu.filter(|menu| *menu == (thread, at))?;
         let mut items = Vec::new();
         // ponytail: the box of the sounds knows only whole chats, and the
         // sound of a topic can only be put off and on here.
@@ -162,7 +181,7 @@ impl Rustgram {
             let words = t("lng_mute_menu_sound_select");
             items.push(menu_item("mute-tune", "menu_sound_select", words, scale).on_click(cx.listener(
                 move |this, _, window, cx| {
-                    this.chat_list.archive_menu = None;
+                    this.mute_close();
                     this.ask_tune(Whose::Chat(chat), window, cx);
                 },
             )));
@@ -173,7 +192,7 @@ impl Rustgram {
             ("menu_sound_disable", t("lng_mute_menu_sound_off"))
         };
         items.push(menu_item("mute-sound", name, words, scale).on_click(cx.listener(move |this, _, _, cx| {
-            this.chat_list.archive_menu = None;
+            this.mute_close();
             this.mute_sound(thread, cx);
         })));
         for (i, &period) in self.layout.mute_periods.iter().enumerate() {
@@ -191,14 +210,14 @@ impl Rustgram {
                 .child(tn(&format!("lng_{unit}_tiny"), count as i64, &[]));
             let item = menu_item(("mute-period", i), "menu_mute_for_plain", words, scale).child(tiny);
             items.push(item.on_click(cx.listener(move |this, _, _, cx| {
-                this.chat_list.archive_menu = None;
+                this.mute_close();
                 this.mute_thread(thread, period, cx);
             })));
         }
         let words = t("lng_mute_menu_duration");
         items.push(menu_item("mute-pick", "menu_mute_for", words, scale).on_click(cx.listener(
             move |this, _, window, cx| {
-                this.chat_list.archive_menu = None;
+                this.mute_close();
                 (this.chat_list.quiet.span, this.chat_list.quiet.turned) = (0, 0.);
                 this.ask(Dialog::Secret(Ask::Mute(Page::Pick(thread))), window, cx);
             },
@@ -206,13 +225,13 @@ impl Rustgram {
         let words = t("lng_mute_menu_duration_forever");
         let item = menu_item("mute-forever", "menu_mute", words, scale).text_color(c("attentionButtonFg"));
         items.push(item.on_click(cx.listener(move |this, _, _, cx| {
-            this.chat_list.archive_menu = None;
+            this.mute_close();
             this.mute_thread(thread, FOREVER, cx);
         })));
-        popup(at, items, cx.listener(|this, _, _, cx| {
-            this.chat_list.archive_menu = None;
+        Some(popup(at, items, cx.listener(|this, _, _, cx| {
+            this.mute_close();
             cx.notify();
-        }))
+        })))
     }
 
     /// The seconds that the open box is about to choose

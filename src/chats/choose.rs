@@ -14,7 +14,7 @@ use crate::{
         boxes::{self, Dialog},
         emoji,
         icons::icon,
-        lang::{t, tn},
+        lang::{t, tf, tn},
         theme::c,
     },
     telegram::model::{ALL, ARCHIVE, Chat, ChatKind},
@@ -363,10 +363,30 @@ impl Rustgram {
         self.ask(usual.unwrap_or(Dialog::Secret(Ask::Several(several))), window, cx);
     }
 
+    /// Filler::addBlockUser in the menu of one chat, for those who are not
+    /// contacts. The question is the same as about several.
+    pub fn block_stranger(&self, chat: &Chat, scale: f32, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let person = self.people.get(&chat.peer).filter(|person| !person.contact)?;
+        if chat.lists.is_empty() || !allowed(Several::Block, &[chat], self.me) {
+            return None;
+        }
+        let words = t(if person.bot { "lng_profile_block_bot" } else { "lng_profile_block_user" });
+        let id = chat.id;
+        Some(menu_item("chat-block", "menu_block", words, scale).on_click(cx.listener(move |this, _, window, cx| {
+            this.chat_list.choice.asked = vec![id];
+            this.ask(Dialog::Secret(Ask::Several(Several::Block)), window, cx);
+        })))
+    }
+
     /// The title, the text and the main button of the question
     pub fn choice_box(&self, several: Several) -> (&'static str, Div, &'static str, &'static str) {
         let asked = &self.chat_list.choice.asked;
         let count = asked.len() as i64;
+        if let (Several::Block, [id]) = (several, asked.as_slice()) {
+            // PeerMenuBlockUserBox
+            let words = tf("lng_blocked_list_confirm_text", &[("name", &self.chat_name(*id))]);
+            return (t("lng_profile_block_user"), boxes::label(&words), t("lng_blocked_list_confirm_ok"), "attentionButtonFg");
+        }
         let leaves = asked.iter().any(|id| self.chat(*id).is_some_and(|chat| chat.kind != ChatKind::Private));
         let (title, words, button) = match several {
             Several::Clear => ("lng_profile_clear_history", "lng_dialogs_clear_sure", "lng_profile_clear_history"),

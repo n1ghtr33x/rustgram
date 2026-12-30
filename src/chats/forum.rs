@@ -879,6 +879,7 @@ impl Rustgram {
                 cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
                     this.menu = None;
                     this.chat_menu = None;
+                    this.mute_forget();
                     this.forums.menu = Some((forum, id, event.position));
                     cx.notify();
                 }),
@@ -963,6 +964,9 @@ impl Rustgram {
 
     pub fn render_topic_menu(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (forum, id, at) = self.forums.menu?;
+        if let Some(menu) = self.mute_menu((forum, Some(id)), at, scale, cx) {
+            return Some(menu);
+        }
         let (chat, topic) = (self.chat(forum)?, self.forums.topic(forum, id)?);
         let mut items = Vec::new();
         let mut add = |key, icon, label, act: fn(&mut Self, i64, i32, &mut Context<Self>)| {

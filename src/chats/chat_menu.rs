@@ -30,6 +30,7 @@ impl Rustgram {
         self.menu = None;
         self.profile_menu = None;
         self.folder_menu = None;
+        self.mute_forget();
         self.chat_menu = Some((chat, at));
         cx.notify();
     }
@@ -37,6 +38,9 @@ impl Rustgram {
     pub fn render_chat_menu(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (id, at) = self.chat_menu?;
         let chat = self.chat(id)?;
+        if let Some(menu) = self.mute_menu((id, None), at, scale, cx) {
+            return Some(menu);
+        }
         let (own, private) = (id == self.me, chat.kind == ChatKind::Private);
         let listed = !chat.lists.is_empty();
         let mut items = Vec::new();
@@ -283,6 +287,7 @@ impl Rustgram {
             }
             None => {}
         }
+        items.extend(self.block_stranger(chat, scale, cx));
         if let Some((revoke, choice)) = erasure(private, own, chat.erase).filter(|_| listed) {
             let mut erase = |key, icon, label, remove: bool| {
                 items.push(menu_item(key, icon, label, scale).on_click(cx.listener(
@@ -296,8 +301,8 @@ impl Rustgram {
                 erase("chat-delete", "menu_delete", "Удалить чат", true);
             }
         }
-        // «Select» of the chats begins with this one.
-        if self.may_choose_here(id, cx) {
+        // «Select» of the chats begins with this one, where the list is in sight.
+        if self.chat_list.drawn.get() && self.may_choose_here(id, cx) {
             let words = t("lng_dialogs_select");
             items.push(menu_item("chat-choose", "menu_select", words, scale).on_click(cx.listener(
                 move |this, _, window, cx| {

@@ -86,8 +86,8 @@ impl Rustgram {
             .gap(px(10.))
             .text_color(c("windowSubTextFg"))
             .text_center()
-            .child("Поиск по постам всех открытых каналов")
-            .when(may, |el| {
+            .child(crate::kit::lang::t("lng_posts_start"))
+            .when(may && !self.global.query.is_empty(), |el| {
                 el.child(
                     div()
                         .id("find-posts")
