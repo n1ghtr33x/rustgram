@@ -60,7 +60,7 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_folder_look" = "Вид папок";
 "own_join_failed" = "Не удалось присоединиться к чатам";
 "own_link_theme" = "Темы по ссылкам пока не поддерживаются";
-"own_language_switch" = "Язык программы станет другим: {lang_name}. Это произойдёт после перезапуска Rustgram.";
+"own_language_switch" = "Язык программы станет другим: {lang_name}.";
 "own_links" = "Ссылки";
 "own_links_open" = "Открывать ссылки tg:// в Rustgram";
 "own_links_about" = "Ссылки на чаты и каналы из браузера откроются здесь. Если выключить, их снова будет открывать прежняя программа.";
@@ -89,3 +89,8 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_found" = "Найдено";
 "own_translate_to" = "Переводить на";
 "own_spelling_about" = "Слова проверяют словари Windows. То, что вы добавили в словарь, хранится только в Rustgram.";
+"own_interface_language" = "Язык интерфейса";
+"own_language_file" = "Свой файл .strings";
+"own_language_file_about" = "Файл перевода Telegram Desktop, до 4 МБ. Чего в нём нет, останется на английском.";
+"own_language_file_bad" = "Не удалось прочитать этот файл. Нужен файл .strings до 4 МБ со словами Telegram Desktop.";
+"own_language_not_kept" = "Не удалось сохранить слова языка: {error}";

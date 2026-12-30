@@ -187,18 +187,7 @@ impl Rustgram {
             Place::Calls => self.ask_calls(window, cx),
             Place::Group { channel } => self.ask_making(channel, window, cx),
             Place::Me => self.open_profile(self.me, cx),
-            Place::Language(pack) => {
-                // Lang::CloudManager::switchWithWarning
-                let english = match pack.as_str() {
-                    "ru" => false,
-                    "en" => true,
-                    _ => return self.ask(Dialog::Notice(t("lng_language_not_found").into()), window, cx),
-                };
-                match english == self.layout.english {
-                    true => self.ask(Dialog::Notice(t("lng_language_already").into()), window, cx),
-                    false => self.ask(Dialog::Language { english }, window, cx),
-                }
-            }
+            Place::Language(pack) => self.interface_ask(pack, window, cx),
             Place::Wallpaper(name) => self.wallpaper_show(name, window, cx),
             Place::Told(text) => self.ask(Dialog::Notice(text), window, cx),
             Place::Unknown => match crate::messages::interact::web_address(&url) {

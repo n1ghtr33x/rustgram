@@ -2,14 +2,12 @@
 //!
 //! `en.strings` is its `lang.strings` and `ru.strings` its official Russian
 //! pack. What Telegram Desktop has no words for is in `own.en.strings` and
-//! `own.ru.strings`. The language is named in `layout.txt`.
+//! `own.ru.strings`. The language is named in `layout.txt`, and the words of
+//! any other one come from `lang_pack`.
 
 use std::{
     collections::HashMap,
-    sync::{
-        LazyLock,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{LazyLock, PoisonError, RwLock},
 };
 
 const EN: &str = concat!(
@@ -23,26 +21,75 @@ const RU: &str = concat!(
     include_str!("../../assets/lang/own.ru.strings")
 );
 
-type Strings = HashMap<String, String>;
+pub type Strings = HashMap<String, String>;
 
-/// Whether the user has chosen English and not Russian. `main` says it once,
-/// and it is read when the first words are asked for, so another language
-/// takes another launch.
-pub static ENGLISH: AtomicBool = AtomicBool::new(false);
+/// A language: the code that names its rule for numbers, and its words
+type Lang = (String, &'static Strings);
 
-/// The chosen language and then English, which has every key. Each comes with
-/// whether its numbers follow the Russian rules.
-static LANGS: LazyLock<Vec<(bool, Strings)>> = LazyLock::new(|| {
-    let english = (false, parse(EN));
-    match ENGLISH.load(Ordering::Relaxed) {
-        true => vec![english],
-        false => vec![(true, parse(RU)), english],
+static ENGLISH: LazyLock<Strings> = LazyLock::new(|| parse(EN));
+static RUSSIAN: LazyLock<Strings> = LazyLock::new(|| parse(RU));
+
+/// The words of a language that is neither Russian nor English
+pub struct Pack {
+    /// The code of its rule for numbers
+    pub plural: String,
+    /// The language that stands in where it has no words, besides English
+    pub base: String,
+    pub words: Strings,
+}
+
+/// What is chosen: its code, and the languages where the words are looked
+/// for. English is the last one and has every key.
+struct Chosen {
+    code: String,
+    langs: Vec<Lang>,
+}
+
+static CHOSEN: RwLock<Option<&'static Chosen>> = RwLock::new(None);
+
+fn chosen() -> &'static Chosen {
+    let now = *CHOSEN.read().unwrap_or_else(PoisonError::into_inner);
+    now.unwrap_or_else(|| put("", None))
+}
+
+/// The words are of this language from now on: Russian without a code. A code
+/// without its words gives English. What is drawn already is drawn anew by
+/// who calls.
+pub fn choose(code: &str, pack: Option<Pack>) {
+    put(code, pack);
+}
+
+fn put(code: &str, pack: Option<Pack>) -> &'static Chosen {
+    let known = |code: &str| match code {
+        "" | "ru" => Some(("ru".into(), &*RUSSIAN)),
+        _ => None,
+    };
+    let mut langs: Vec<Lang> = known(code).into_iter().collect();
+    if let Some(Pack { plural, base, words }) = pack {
+        // ponytail: the words live as long as the program, some megabytes for every change of the language
+        langs.push((plural, Box::leak(Box::new(words))));
+        langs.extend(known(&base).filter(|_| !base.is_empty()));
     }
-});
+    langs.push(("en".into(), &*ENGLISH));
+    let code = if code.is_empty() { "ru" } else { code };
+    let chosen: &'static Chosen = Box::leak(Box::new(Chosen { code: code.into(), langs }));
+    *CHOSEN.write().unwrap_or_else(PoisonError::into_inner) = Some(chosen);
+    chosen
+}
+
+/// The code of the language of the interface, such as `ru` or `pt-br`
+pub fn code() -> &'static str {
+    &chosen().code
+}
+
+/// The English words of a key, by which others are checked
+pub fn english(key: &str) -> Option<&'static str> {
+    ENGLISH.get(key).map(String::as_str)
+}
 
 /// Reads `"key" = "value";` the way Telegram Desktop does. Comments are left
 /// out, but not what looks like one inside a value.
-fn parse(text: &str) -> Strings {
+pub fn parse(text: &str) -> Strings {
     let mut strings = Strings::new();
     let mut words = Vec::new();
     let mut rest = text;
@@ -90,29 +137,67 @@ fn quoted(text: &str) -> (String, &str) {
     (word, chars.as_str())
 }
 
-/// Which words a number takes: ChoosePlural4ru and ChoosePlural2ast of
-/// Telegram Desktop, where a number counts without its sign
-fn form(russian: bool, count: i64) -> &'static str {
+/// Which words a number takes: the ChoosePlural of Telegram Desktop, where a
+/// number counts without its sign. Languages of a few people that are not
+/// here go by the English rule.
+fn form(rule: &str, count: i64) -> &'static str {
     let n = count.unsigned_abs();
-    match (russian, n % 10, n % 100) {
-        (false, ..) if n == 1 => "one",
-        (false, ..) => "other",
-        (true, 2..=4, tens) if !(12..=14).contains(&tens) => "few",
-        (true, 1, tens) if tens != 11 => "one",
-        (true, ..) => "many",
+    let (ten, hundred) = (n % 10, n % 100);
+    let one = ten == 1 && hundred != 11;
+    let few = (2..=4).contains(&ten) && !(12..=14).contains(&hundred);
+    // "pt-br" goes by the rule of "pt", but Portuguese of Portugal by its own.
+    let rule = match rule {
+        "pt_PT" | "pt-pt" => "en",
+        rule => rule.split(['-', '_']).next().unwrap_or(rule),
+    };
+    match rule {
+        "ru" | "uk" | "be" if few => "few",
+        "ru" | "uk" | "be" if one => "one",
+        "ru" | "uk" | "be" => "many",
+        "bs" | "hr" | "sr" | "sh" if few => "few",
+        "bs" | "hr" | "sr" | "sh" | "mk" | "is" if one => "one",
+        "bs" | "hr" | "sr" | "sh" | "mk" | "is" => "other",
+        "pl" if few => "few",
+        "pl" if n != 1 => "many",
+        "cs" | "sk" if (2..=4).contains(&n) => "few",
+        "lt" if ten >= 2 && !(11..=19).contains(&hundred) => "few",
+        "lt" | "lv" if one => "one",
+        "lt" => "other",
+        "lv" if ten == 0 || (11..=19).contains(&hundred) => "zero",
+        "lv" => "other",
+        "ro" | "mo" if n == 0 || (n != 1 && (1..=19).contains(&hundred)) => "few",
+        "sl" => ["other", "one", "two", "few", "few"].get(hundred as usize).unwrap_or(&"other"),
+        "he" | "iw" if n == 2 => "two",
+        "he" | "iw" if n > 10 && ten == 0 => "many",
+        "ar" => match (n, hundred) {
+            (0, _) => "zero",
+            (1, _) => "one",
+            (2, _) => "two",
+            (_, 3..=10) => "few",
+            (_, 11..) => "many",
+            _ => "other",
+        },
+        "fr" | "ff" | "hy" | "pt" | "fa" | "hi" | "am" | "bn" | "gu" | "kn" | "mr" | "as" | "zu" | "pa" | "si"
+            if n < 2 =>
+        {
+            "one"
+        }
+        "zh" | "yue" | "ja" | "ko" | "id" | "in" | "ms" | "jv" | "th" | "vi" | "my" | "lo" | "km" | "bo" => "other",
+        _ if n == 1 => "one",
+        _ => "other",
     }
 }
 
-fn find<'a>(langs: &'a [(bool, Strings)], key: &str) -> Option<&'a str> {
+fn find(langs: &[Lang], key: &str) -> Option<&'static str> {
     langs.iter().find_map(|(_, strings)| strings.get(key)).map(String::as_str)
 }
 
 /// The words for a number. The language that has the key also has the rule
 /// for it, as in Telegram Desktop.
-fn find_plural<'a>(langs: &'a [(bool, Strings)], key: &str, count: i64) -> Option<&'a str> {
-    langs.iter().find_map(|(russian, strings)| {
+fn find_plural(langs: &[Lang], key: &str, count: i64) -> Option<&'static str> {
+    langs.iter().find_map(|(rule, strings)| {
         let other = strings.get(&format!("{key}#other"))?;
-        let exact = strings.get(&format!("{key}#{}", form(*russian, count)));
+        let exact = strings.get(&format!("{key}#{}", form(rule, count)));
         Some(exact.unwrap_or(other).as_str())
     })
 }
@@ -145,22 +230,22 @@ fn missing(key: &str) -> &str {
 
 /// The words for a key of Telegram Desktop, as they are.
 pub fn t(key: &'static str) -> &'static str {
-    find(&LANGS, key).unwrap_or_else(|| missing(key))
+    find(&chosen().langs, key).unwrap_or_else(|| missing(key))
 }
 
 /// The words for a key that only some languages have
 pub fn maybe(key: &str) -> Option<&'static str> {
-    find(&LANGS, key)
+    find(&chosen().langs, key)
 }
 
 /// The words with values in place of the `{names}`.
 pub fn tf(key: &str, values: &[(&str, &str)]) -> String {
-    fill(find(&LANGS, key).unwrap_or_else(|| missing(key)), values)
+    fill(find(&chosen().langs, key).unwrap_or_else(|| missing(key)), values)
 }
 
 /// The words that go with a number, which takes the place of `{count}`.
 pub fn tn(key: &str, count: i64, values: &[(&str, &str)]) -> String {
-    let text = find_plural(&LANGS, key, count).unwrap_or_else(|| missing(key));
+    let text = find_plural(&chosen().langs, key, count).unwrap_or_else(|| missing(key));
     let count = count.to_string();
     fill(text, &[&[("count", count.as_str())][..], values].concat())
 }
@@ -196,11 +281,17 @@ mod tests {
 
     #[test]
     fn numbers_choose_their_words() {
-        let russian = [1, 2, 5, 11, 21, 22, 25, 101].map(|n| form(true, n));
+        let russian = [1, 2, 5, 11, 21, 22, 25, 101].map(|n| form("ru", n));
         assert_eq!(russian, ["one", "few", "many", "many", "one", "few", "many", "one"]);
-        assert_eq!([0, 12, 111, -3].map(|n| form(true, n)), ["many", "many", "many", "few"]);
-        let english = [0, 1, 2, 11, 21, -1].map(|n| form(false, n));
+        assert_eq!([0, 12, 111, -3].map(|n| form("uk", n)), ["many", "many", "many", "few"]);
+        let english = [0, 1, 2, 11, 21, -1].map(|n| form("en", n));
         assert_eq!(english, ["other", "one", "other", "other", "other", "one"]);
+        assert_eq!([1, 2, 21, 22].map(|n| form("pl", n)), ["one", "few", "many", "few"]);
+        assert_eq!([0, 1, 2].map(|n| form("pt-br", n)), ["one", "one", "other"]);
+        assert_eq!([0, 1, 2, 7, 45, 101].map(|n| form("ar", n)), ["zero", "one", "two", "few", "many", "other"]);
+        assert_eq!([1, 10, 20, 2].map(|n| form("he", n)), ["one", "other", "many", "two"]);
+        assert_eq!([0, 1, 11, 21, 22].map(|n| form("lv", n)), ["zero", "one", "zero", "one", "other"]);
+        assert_eq!([1, 3].map(|n| form("ja", n)), ["other", "other"]);
     }
 
     #[test]
@@ -213,7 +304,8 @@ mod tests {
             r#""day#one" = "{count} day"; "day#other" = "{count} days"; "hi" = "Hi, {name}!";
             "new#one" = "{count} thing"; "new#other" = "{count} things"; "only" = "English";"#,
         );
-        let langs = [(true, russian), (false, english)];
+        let leak = |words| -> &'static Strings { Box::leak(Box::new(words)) };
+        let langs = [("ru".into(), leak(russian)), ("en".into(), leak(english))];
         assert_eq!(find(&langs, "hi"), Some("Привет, {name}!"));
         assert_eq!(find(&langs, "only"), Some("English"));
         assert_eq!(find(&langs, "nothing"), None);

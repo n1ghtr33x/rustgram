@@ -87,7 +87,7 @@ pub struct Layout {
     /// The family that everything is written in, if not the usual one
     pub font: Option<String>,
     /// English words and not Russian ones. Only `main` looks at it, at the launch.
-    pub english: bool,
+    pub language: String,
     /// Size of the text in messages
     pub text: Option<u32>,
     /// Enter starts a new line
@@ -263,6 +263,8 @@ impl Layout {
         if !text.trim().is_empty() {
             crate::kit::backdrop::tidy(&layout.folder(), &layout.backdrop);
         }
+        // The words have to be known before the first of them.
+        crate::kit::lang_pack::start(&layout.language, &layout.folder());
         layout.themes.follow_system();
         layout.share_microphone();
         layout.apply();
@@ -374,7 +376,7 @@ impl Layout {
                     layout.loud.iter_mut().zip(numbers).for_each(|(to, from)| *to = from);
                 }
                 (name, value) if layout.place.read(name, value) => {}
-                ("language", value) => layout.english = value == "en",
+                ("language", code) => layout.language = code.into(),
                 ("microphone", id) if !id.is_empty() => layout.microphone = Some(id.into()),
                 ("speaker", id) if !id.is_empty() => layout.speaker = Some(id.into()),
                 ("device_name", name) if !name.is_empty() => layout.device = Some(name.into()),
@@ -491,7 +493,10 @@ impl Layout {
             [all, chats, groups, channels] => format!("notification_volume = {all} {chats} {groups} {channels}\n"),
         };
         let quiet = quiet.to_string() + &loud + &self.place.text();
-        let language = if self.english { "language = en\n" } else { "" };
+        let language = match self.language.as_str() {
+            "" | "ru" => String::new(),
+            code => format!("language = {code}\n"),
+        };
         let device = |name, id: &Option<String>| {
             id.as_ref().map(|id| format!("{name} = {id}\n")).unwrap_or_default()
         };
@@ -858,7 +863,7 @@ mod tests {
         assert_eq!(Layout::parse(&layout.text()), layout);
         let layout = Layout { text: Some(16), no_films: true, ..Layout::default() };
         assert_eq!(Layout::parse(&layout.text()), layout);
-        let layout = Layout { english: true, ..Layout::default() };
+        let layout = Layout { language: "en".into(), ..Layout::default() };
         assert_eq!(Layout::parse(&layout.text()), layout);
         let place = crate::app::notify::Place {
             corner: crate::app::notify::Corner::TopLeft,

@@ -5,7 +5,7 @@ use crate::{
     kit::{
         boxes::Dialog,
         emoji,
-        lang::{ENGLISH, t},
+        lang::{self, t},
         theme::c,
     },
     messages::tongue,
@@ -13,7 +13,7 @@ use crate::{
 };
 use crate::app::layout::Layout;
 use gpui::{ClickEvent, Context, Div, FontWeight, WeakEntity, Window, div, prelude::*, px};
-use std::{cell::RefCell, sync::atomic::Ordering};
+use std::cell::RefCell;
 use tdlib_rs::{enums::FormattedText, functions, types};
 
 thread_local! {
@@ -24,7 +24,9 @@ thread_local! {
 
 /// The language of the interface, which is the one the user reads.
 pub fn home() -> &'static str {
-    if ENGLISH.load(Ordering::Relaxed) { "en" } else { "ru" }
+    let code = lang::code();
+    let short = code.split(['-', '_']).next().unwrap_or(code);
+    [code, short].into_iter().find(|code| tongue::ALL.contains(code)).unwrap_or("en")
 }
 
 /// Tells the menus what the user has chosen.

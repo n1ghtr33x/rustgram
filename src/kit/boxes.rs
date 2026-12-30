@@ -177,7 +177,7 @@ pub enum Dialog {
     /// Whether to connect through the proxy of a link
     UseProxy(tdlib_rs::types::Proxy),
     /// Whether to take the language of a link, English or Russian
-    Language { english: bool },
+    Language(crate::settings::window::interface::Tongue),
     /// The set of a sticker
     Stickers(crate::stickers::set_box::Set),
     /// The microphone and the speakers
@@ -752,7 +752,7 @@ impl Rustgram {
             Dialog::Login(login) => self.do_login(login, cx),
             Dialog::Crowd(_) | Dialog::Report(_) | Dialog::Proxies(_) => {}
             Dialog::UseProxy(proxy) => self.use_proxy(proxy, cx),
-            Dialog::Language { english } => self.change_layout(|layout| layout.english = english, cx),
+            Dialog::Language(tongue) => self.interface_choose(tongue, cx),
             Dialog::Contacts(_) | Dialog::Idle(_) | Dialog::Audience { .. } => {}
             Dialog::Saved | Dialog::Tune(_) => {}
             Dialog::Journal(_) | Dialog::Speaker { .. } => {}
@@ -1333,10 +1333,10 @@ impl Rustgram {
                 );
                 ("Прокси", text(note), "Подключиться", "lightButtonFg")
             }
-            Dialog::Language { english } => {
-                use crate::kit::lang::{t, tf};
-                let note = tf("own_language_switch", &[("lang_name", if *english { "English" } else { "Русский" })]);
-                (t("lng_language_switch_title"), text(note), t("lng_language_switch_apply"), "lightButtonFg")
+            Dialog::Language(tongue) => {
+                use crate::kit::lang::t;
+                let words = self.interface_box(tongue);
+                (t("lng_language_switch_title"), words, t("lng_language_switch_apply"), "lightButtonFg")
             }
             Dialog::Report(report) => {
                 let (body, action) = self.report_box(report, cx);

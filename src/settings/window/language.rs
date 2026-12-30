@@ -51,7 +51,7 @@ fn locale(code: &str, kind: u32) -> String {
 }
 
 /// Row::filtered: a language is found by the beginning of either name.
-fn matches(query: &str, names: &[&str]) -> bool {
+pub fn matches(query: &str, names: &[&str]) -> bool {
     let query = query.trim().to_lowercase();
     names.iter().any(|name| name.to_lowercase().starts_with(&query))
 }
@@ -70,7 +70,7 @@ impl Rustgram {
         self.change_settings(|settings| settings.narrow = Some(field), cx);
     }
 
-    fn narrowed(&self, cx: &Context<Self>) -> String {
+    pub fn narrowed(&self, cx: &Context<Self>) -> String {
         let field = self.settings.as_ref().and_then(|settings| settings.narrow.as_ref());
         field.map(|field| field.read(cx).text().to_string()).unwrap_or_default()
     }
@@ -86,6 +86,10 @@ impl Rustgram {
         };
         let to = tongue::name(translate::target(layout));
         let mut body = vec![
+            row("interface", t("own_interface_language"), self.interface_name())
+                .on_click(cx.listener(|this, _, window, cx| this.turn_to(Page::Interface, window, cx)))
+                .into_any_element(),
+            gap().into_any_element(),
             head(t("lng_translate_settings_subtitle")).into_any_element(),
             toggle("translate-show", t("lng_translate_settings_show"), shown)
                 .on_click(cx.listener(|this, _, _, cx| {

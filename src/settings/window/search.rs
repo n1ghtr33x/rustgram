@@ -176,6 +176,8 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("proxies", "прокси vpn proxy socks mtproto connection"),
     ("settings-language", "перевод локализация language translate localization"),
     ("translate-show", "перевод кнопка translate button show"),
+    ("interface", "язык интерфейса программы перевод локализация interface language translation"),
+    ("interface-file", "свой перевод файл strings language pack file custom"),
     ("translate-to", "язык перевода translate language target"),
     ("translate-skip", "перевод не переводить do not translate skip languages"),
     ("spelling", "орфография правописание словарь язык spelling spellcheck dictionary"),

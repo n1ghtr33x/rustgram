@@ -9,6 +9,7 @@ pub mod grab;
 pub mod icons;
 pub mod input;
 pub mod lang;
+pub mod lang_pack;
 pub mod particles;
 pub mod radial;
 pub mod scroll;

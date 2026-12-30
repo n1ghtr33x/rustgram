@@ -15,6 +15,7 @@ use tdlib_rs::{enums::OptionValue, types};
 mod account_page;
 mod devices;
 mod guests;
+pub mod interface;
 mod language;
 mod links;
 mod main_page;
@@ -78,6 +79,8 @@ pub enum Page {
     System,
     /// The language, and what is translated
     Language,
+    /// In which language the interface is
+    Interface,
     TranslateTo,
     TranslateSkip,
     /// The reaction of a double click
@@ -117,6 +120,7 @@ impl Page {
             Self::System => "Система",
             Self::Quick => t("lng_settings_chat_reactions_title"),
             Self::Language => t("lng_settings_language"),
+            Self::Interface => t("own_interface_language"),
             Self::TranslateTo => t("own_translate_to"),
             Self::TranslateSkip => t("lng_translate_settings_choose"),
             Self::Shortcuts => t("lng_settings_shortcuts"),
@@ -126,7 +130,7 @@ impl Page {
 
     /// The page that a row with this name leads to
     fn titled(label: &str) -> Option<Self> {
-        const NAMED: [Page; 25] = [
+        const NAMED: [Page; 26] = [
             Page::Account,
             Page::Notifications,
             Page::Apart,
@@ -149,6 +153,7 @@ impl Page {
             Page::System,
             Page::Quick,
             Page::Language,
+            Page::Interface,
             Page::TranslateTo,
             Page::TranslateSkip,
             Page::Shortcuts,
@@ -167,7 +172,7 @@ impl Page {
             }
             Self::Apart | Self::Kind(_) => Some(Self::Notifications),
             Self::Downloads => Some(Self::Data),
-            Self::TranslateTo | Self::TranslateSkip => Some(Self::Language),
+            Self::Interface | Self::TranslateTo | Self::TranslateSkip => Some(Self::Language),
             Self::Quick => Some(Self::Chats),
             _ => Some(Self::Main),
         }
@@ -248,6 +253,8 @@ pub struct Settings {
     /// the page opened, which stay at the top
     narrow: Option<Entity<TextInput>>,
     tongues: Vec<String>,
+    /// The languages of the interface that Telegram has
+    packs: Vec<interface::Tongue>,
     /// The languages whose spelling Windows can check
     spelling: Vec<String>,
     faq: Option<Vec<search::Finding>>,
@@ -398,6 +405,10 @@ impl Rustgram {
             Page::Search => self.load_settings_search(window, cx),
             Page::Quick => self.load_quick(cx),
             Page::Language => self.load_spelling(cx),
+            Page::Interface => {
+                self.load_interface(cx);
+                self.load_narrow(window, cx);
+            }
             Page::TranslateTo | Page::TranslateSkip => {
                 let chosen = match page {
                     Page::TranslateSkip => crate::messages::translate::skipped(&self.layout),

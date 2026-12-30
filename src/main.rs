@@ -116,8 +116,7 @@ fn main() {
         } else {
             layout::Layout::load()
         };
-        // The words are read once, so their language has to be known before the first of them.
-        kit::lang::ENGLISH.store(layout.english, std::sync::atomic::Ordering::Relaxed);
+
         layout.place(&mut options, cx);
         let in_tray = by_windows && !layout.start_open && !layout.no_tray;
         if in_tray {
