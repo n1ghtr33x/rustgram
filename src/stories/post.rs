@@ -4,6 +4,7 @@
 use crate::{
     kit::{
         boxes::Dialog,
+        field::{field, search},
         input::TextInput,
         lang::{t, tf, tn},
         theme::c,
@@ -12,6 +13,7 @@ use crate::{
     editor::Edited,
     media::{attach::{Attachment, outgoing}, record::FilmWriter, video},
     messages::forward::finding,
+    people::profile::{Profile, Section},
     settings::window::slider,
     stories::{areas::{Area, Carried, QUICK}, menu::Which, story::Stories, uploads::Upload},
     telegram::{model::{self, ReactionKind}, written::Written},
@@ -147,6 +149,8 @@ pub struct Draft {
     hours: i32,
     /// The reaction that the story asks for
     widget: Option<Area>,
+    /// Which story this is, here and among those put aside
+    pub number: u64,
     /// In whose name it is published
     pub chat: i64,
     /// The words, once the box is gone
@@ -156,7 +160,7 @@ pub struct Draft {
 impl Draft {
     pub fn new(made: Made, chat: i64) -> Self {
         let who = Audience::default();
-        Self { made, who, page: false, protect: false, albums: Vec::new(), hours: 24, widget: None, chat, words: Written::default() }
+        Self { made, who, page: false, protect: false, albums: Vec::new(), hours: 24, widget: None, number: 0, chat, words: Written::default() }
     }
 
     fn is_film(&self) -> bool {
@@ -172,15 +176,18 @@ impl Draft {
 pub enum Task {
     New(Box<Draft>),
     /// Changes who sees a story
-    Privacy { id: i32, who: Audience },
-    /// Changes the words of a story, and its picture if there is another
-    Edit { id: i32, old: Written, ready: Option<Ready> },
+    Privacy { story: (i64, i32), who: Audience },
+    /// Changes the words of a story, and its picture if there is another.
+    /// As long as that is made ready, it is busy.
+    Edit { story: (i64, i32), old: Written, ready: Option<Ready>, busy: bool },
     /// Chooses people for a choice of the box below
     People { whom: Who, chosen: Vec<i64> },
     /// Why no story can be published
     Limit(String),
     /// Asks whether to stop an upload
     Stop(u64),
+    /// Asks whether to throw a draft away
+    Forget(u64),
     Stealth,
     /// Stories that were put aside
     Drafts,
@@ -195,6 +202,11 @@ pub struct Post {
 }
 
 impl Post {
+    /// Whether it cannot be sent yet
+    pub fn is_busy(&self) -> bool {
+        matches!(self.task, Task::Edit { busy: true, .. })
+    }
+
     /// Whether there is something to type in the box
     pub fn is_typed(&self) -> bool {
         matches!(self.task, Task::New(_) | Task::Edit { .. } | Task::People { .. })
@@ -463,11 +475,15 @@ impl Rustgram {
             // One of the made-up channels
             self.tales.places = vec![self.me, 101];
         }
-        // The profile of the user may be open with one of them.
-        if !self.albums.of(self.me) {
+        // The profile of the user may be open with one of them. Those of
+        // another profile stay with it, and are not offered.
+        let taken = |profile: &Profile| profile.peer != self.me && profile.section == Some(Section::Stories);
+        if !self.albums.of(self.me) && !self.profile.as_ref().is_some_and(taken) {
             self.load_albums(self.me, cx);
         }
-        self.story_box_of(Draft { words: said, ..Draft::new(made, self.me) }, window, cx);
+        self.tales.count += 1;
+        let number = self.tales.count;
+        self.story_box_of(Draft { words: said, number, ..Draft::new(made, self.me) }, window, cx);
     }
 
     fn story_box_of(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
@@ -513,21 +529,37 @@ impl Rustgram {
         self.editor_open_story(edited, window, cx);
     }
 
-    /// The editor is done: its picture has to become a tall one, too.
+    /// The editor is done: its picture has to become a tall one, too. Until
+    /// then it stands for that itself: if the story is published meanwhile, the
+    /// tall one is made then, and what the user has covered stays covered.
     pub fn story_edited(&mut self, photo: Attachment, cx: &mut Context<Self>) {
+        let Some(draft) = self.story_draft() else { return };
+        let (path, number) = (photo.path.clone(), draft.number);
+        let (w, h) = image::image_dimensions(&path).unwrap_or((PHOTO.0, PHOTO.1));
+        let links = photo.edits.as_ref().map(|edits| Area::links(&edits.1, (w as f32, h as f32))).unwrap_or_default();
+        draft.made = Made::File(Ready {
+            source: path.clone(),
+            path: PathBuf::new(),
+            still: path.clone(),
+            seconds: None,
+            whole: 0.,
+            begin: 0.,
+            edits: photo.edits,
+            links,
+        });
+        let work = cx.background_executor().spawn({
+            let path = path.clone();
+            async move { prepare(&path, &outgoing(), 0.) }
+        });
         cx.spawn(async move |this, cx| {
-            let (path, source) = (photo.path.clone(), photo.original.clone());
-            let edits = photo.edits.clone();
-            let made = cx.background_executor().spawn(async move {
-                let made = prepare(&path, &outgoing(), 0.)?;
-                let (w, h) = image::image_dimensions(&path)?;
-                let links = edits.map(|edits| Area::links(&edits.1, (w as f32, h as f32))).unwrap_or_default();
-                anyhow::Ok(Ready { links, ..made })
-            });
-            let made = made.await;
+            let made = work.await;
             let _ = this.update(cx, |this, cx| {
-                match (made, this.story_draft()) {
-                    (Ok(made), Some(draft)) => draft.made = Made::File(Ready { source, edits: photo.edits, ..made }),
+                let draft = this.story_draft().filter(|draft| draft.number == number);
+                match (made, draft.map(|draft| &mut draft.made)) {
+                    // It may have been edited once more.
+                    (Ok(made), Some(Made::File(ready))) if ready.still == path => {
+                        (ready.source, ready.path, ready.still) = (photo.original, made.path, made.still);
+                    }
                     (Err(error), _) => eprintln!("story: {error:#}"),
                     _ => {}
                 }
@@ -535,11 +567,18 @@ impl Rustgram {
             });
         })
         .detach();
+        cx.notify();
     }
 
     /// The box for the audience of a story that has been published
-    pub fn story_ask_privacy(&mut self, id: i32, now: &StoryPrivacySettings, window: &mut Window, cx: &mut Context<Self>) {
-        self.story_ask_plain(Task::Privacy { id, who: Audience::read(now) }, window, cx);
+    pub fn story_ask_privacy(
+        &mut self,
+        story: (i64, i32),
+        now: &StoryPrivacySettings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.story_ask_plain(Task::Privacy { story, who: Audience::read(now) }, window, cx);
     }
 
     /// The title of a box about stories, the words on its button and their colour
@@ -550,12 +589,16 @@ impl Rustgram {
             }
             Task::New(_) => ("lng_story_post_title", "lng_story_post_button"),
             Task::Privacy { .. } => ("lng_story_edit_privacy_title", "lng_story_save_settings"),
+            Task::Edit { busy: true, .. } => return (t("lng_story_edit"), "", "lightButtonFg"),
             Task::Edit { .. } => ("lng_story_edit", "lng_settings_save"),
             Task::People { whom: Who::Chosen, .. } => ("lng_story_privacy_select_title", "lng_settings_save"),
             Task::People { .. } => ("lng_story_privacy_exclude_title", "lng_settings_save"),
             Task::Limit(_) => return (t("lng_story_limit_title"), "", "lightButtonFg"),
             Task::Stop(_) => {
                 return (t("lng_story_sure_stop_title"), t("lng_story_stop_button"), "attentionButtonFg");
+            }
+            Task::Forget(_) => {
+                return (t("lng_story_delete_draft"), t("lng_story_delete_draft"), "attentionButtonFg");
             }
             Task::Drafts => return (t("lng_story_drafts_title"), "", "lightButtonFg"),
             Task::Stealth => return (t("lng_stealth_mode_title"), self.story_stealth_action(), "lightButtonFg"),
@@ -568,8 +611,8 @@ impl Rustgram {
         let words = post.caption.read(cx).written().trim();
         match post.task {
             Task::New(draft) => self.story_upload(Draft { words, ..*draft }, cx),
-            Task::Privacy { id, who } => self.set_audience(id, who.settings(), cx),
-            Task::Edit { id, old, ready } => self.story_edit(id, (words != old).then_some(words), ready, cx),
+            Task::Privacy { story, who } => self.set_audience(story, who.settings(), cx),
+            Task::Edit { story, old, ready, .. } => self.story_edit(story, (words != old).then_some(words), ready, cx),
             Task::People { whom, chosen } => {
                 if let Some(who) = self.story_audience() {
                     *who.people_mut(whom) = chosen;
@@ -579,6 +622,7 @@ impl Rustgram {
             }
             Task::Limit(_) | Task::Drafts => {}
             Task::Stop(id) => self.story_upload_stop(id, cx),
+            Task::Forget(number) => self.tales.drafts.retain(|draft| draft.number != number),
             Task::Stealth => self.story_stealth(cx),
         }
     }
@@ -624,6 +668,10 @@ impl Rustgram {
                 };
                 let mut caption = draft.words.write();
                 crate::telegram::written::markdown(&mut caption, client).await;
+                // The user may have stopped it while it was made ready.
+                if !this.update(cx, |this, _| this.tales.has(id)).unwrap_or(false) {
+                    return Err(types::Error { code: 0, message: String::new() });
+                }
                 functions::post_story(
                     draft.chat,
                     content,
@@ -652,10 +700,10 @@ impl Rustgram {
                             this.attempt(t("own_settings_failed"), cx, request);
                         }
                     }
-                    Err(error) => {
-                        this.tales.failed(Some(id), draft.chat);
+                    Err(error) if this.tales.failed(|upload| upload.id == id) => {
                         this.notify_user(format!("{} {}", t("lng_story_upload_failed"), error.message), cx);
                     }
+                    Err(_) => {}
                 }
                 cx.notify();
             });
@@ -665,10 +713,13 @@ impl Rustgram {
 
     /// Telegram has the story, or has refused it. Every window hears that, and
     /// the one where it was published tells it.
-    pub fn on_story_posted(&mut self, chat: i64, failure: Option<String>, cx: &mut Context<Self>) {
+    /// `story` is the chat and the number that it had until now.
+    pub fn on_story_posted(&mut self, story: (i64, i32), failure: Option<String>, cx: &mut Context<Self>) {
         let (known, said) = match failure {
-            None => (self.tales.done(chat), t("lng_story_posted").into()),
-            Some(why) => (self.tales.failed(None, chat), format!("{} {why}", t("lng_story_upload_failed"))),
+            None => (self.tales.done(story), t("lng_story_posted").into()),
+            Some(why) => {
+                (self.tales.failed(|upload| upload.is(story)), format!("{} {why}", t("lng_story_upload_failed")))
+            }
         };
         if known {
             self.notify_user(said, cx);
@@ -676,13 +727,13 @@ impl Rustgram {
     }
 
     /// Changes the words of a story, or its picture too.
-    fn story_edit(&mut self, id: i32, words: Option<Written>, ready: Option<Ready>, cx: &mut Context<Self>) {
+    fn story_edit(&mut self, story: (i64, i32), words: Option<Written>, ready: Option<Ready>, cx: &mut Context<Self>) {
         if words.is_none() && ready.is_none() {
             return;
         }
-        let (me, client) = (self.me, self.client());
+        let client = self.client();
         if client.is_none()
-            && let Some(shown) = self.story.as_mut().and_then(|watching| watching.shown_mut((me, id)))
+            && let Some(shown) = self.story.as_mut().and_then(|watching| watching.shown_mut(story))
             && let Some(words) = &words
         {
             shown.caption = words.clone();
@@ -695,7 +746,7 @@ impl Rustgram {
                     if let Some(words) = &mut words {
                         crate::telegram::written::markdown(words, client).await;
                     }
-                    functions::edit_story(me, id, content, None, words, client).await
+                    functions::edit_story(story.0, story.1, content, None, words, client).await
                 }
                 None => Ok(()),
             };
@@ -710,55 +761,64 @@ impl Rustgram {
 
     /// Chooses another photo or video for a story that is being edited.
     fn story_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Task::Edit { story, .. }) = self.story_task(|task| matches!(task, Task::Edit { .. })) else { return };
+        let asked = *story;
         cx.spawn_in(window, async move |this, cx| {
             let Some(path) = pick_file(&this, cx).await else { return };
-            let made = cx.background_executor().spawn(async move { prepare(&path, &outgoing(), 0.) }).await;
-            let _ = this.update(cx, |this, cx| match made {
-                Ok(made) => {
-                    if let Some(Task::Edit { ready, .. }) = this.story_task(|task| matches!(task, Task::Edit { .. })) {
-                        *ready = Some(made);
-                    }
-                    cx.notify();
+            let is = move |task: &Task| matches!(task, Task::Edit { story, .. } if *story == asked);
+            let _ = this.update(cx, |this, cx| {
+                if let Some(Task::Edit { busy, .. }) = this.story_task(is) {
+                    *busy = true;
                 }
-                Err(error) => {
-                    eprintln!("story: {error:#}");
+                cx.notify();
+            });
+            let made = cx.background_executor().spawn(async move { prepare(&path, &outgoing(), 0.) }).await;
+            let _ = this.update(cx, |this, cx| {
+                let wrong = made.as_ref().err().map(|error| format!("{error:#}"));
+                if let Some(Task::Edit { ready, busy, .. }) = this.story_task(is) {
+                    (*ready, *busy) = (made.ok().or(ready.take()), false);
+                }
+                if let Some(error) = wrong {
+                    eprintln!("story: {error}");
                     this.notify_user(t("own_story_wrong_file").into(), cx);
                 }
+                cx.notify();
             });
         })
         .detach();
     }
 
-    pub fn delete_story(&mut self, id: i32, cx: &mut Context<Self>) {
-        let me = self.me;
-        self.drop_story(id, true, cx);
+    pub fn delete_story(&mut self, (chat, id): (i64, i32), cx: &mut Context<Self>) {
+        self.drop_story((chat, id), true, cx);
         match self.client() {
-            Some(client) => self.attempt(t("own_could_not_delete_the_story"), cx, functions::delete_story(me, id, client)),
-            None => self.story_gone(me, id, cx),
+            Some(client) => self.attempt(t("own_could_not_delete_the_story"), cx, functions::delete_story(chat, id, client)),
+            None => self.story_gone(chat, id, cx),
         }
     }
 
     /// Changes who may see a story that has been published.
-    fn set_audience(&mut self, id: i32, new: StoryPrivacySettings, cx: &mut Context<Self>) {
-        let key = (self.me, id);
-        self.story_changed(key, |about| about.badge = crate::stories::about::For::of(&new));
-        if let Some(watching) = &mut self.story {
-            watching.shown_to(id, new.clone());
-        }
+    fn set_audience(&mut self, story: (i64, i32), new: StoryPrivacySettings, cx: &mut Context<Self>) {
         let client = self.td.as_ref().map(|td| td.client);
         cx.spawn(async move |this, cx| {
             let done = match client {
-                Some(client) => functions::set_story_privacy_settings(id, new, client).await,
+                Some(client) => functions::set_story_privacy_settings(story.1, new.clone(), client).await,
                 None => Ok(()),
             };
-            let text = match done {
-                Ok(()) => t("lng_story_edited").to_string(),
-                Err(error) => error.message,
-            };
-            let _ = this.update(cx, |this, cx| this.notify_user(text, cx));
+            let _ = this.update(cx, |this, cx| {
+                let text = match done {
+                    Ok(()) => {
+                        this.story_changed(story, |about| about.badge = crate::stories::about::For::of(&new));
+                        if let Some(shown) = this.story.as_mut().and_then(|watching| watching.shown_mut(story)) {
+                            shown.audience = Some(new);
+                        }
+                        t("lng_story_edited").to_string()
+                    }
+                    Err(error) => error.message,
+                };
+                this.notify_user(text, cx);
+            });
         })
         .detach();
-        cx.notify();
     }
 
     /// The four choices of who sees a story, with the people of each
@@ -828,7 +888,7 @@ impl Rustgram {
             cx.notify();
         });
         div()
-            .child(div().pb(px(8.)).border_b_1().border_color(c("shadowFg")).child(find.clone()))
+            .child(div().mx(px(-24.)).child(search(find)))
             .child(list)
     }
 
@@ -837,20 +897,25 @@ impl Rustgram {
         match &post.task {
             Task::New(draft) => self.story_new_view(draft, &post.caption, scale, cx),
             Task::Privacy { who, .. } => self.story_who_rows(who, cx),
-            Task::Edit { ready, .. } => {
+            Task::Edit { ready, busy, .. } => {
                 let still = ready.as_ref().map(|ready| {
                     img(ready.still.clone()).w(px(108.)).h(px(192.)).rounded(px(8.)).object_fit(ObjectFit::Cover)
                 });
                 div()
                     .children(still.map(|still| div().mb(px(12.)).flex().justify_center().child(still)))
-                    .child(words_line(&post.caption))
-                    .child(link("story-replace", t("lng_story_choose_media").into()).mt(px(12.)).on_click(
-                        cx.listener(|this, _, window, cx| this.story_replace(window, cx)),
-                    ))
+                    .child(field(&post.caption))
+                    .child(match busy {
+                        true => text(t("lng_story_preparing_video").into()).mt(px(12.)).into_any_element(),
+                        false => link("story-replace", t("lng_story_choose_media").into())
+                            .mt(px(12.))
+                            .on_click(cx.listener(|this, _, window, cx| this.story_replace(window, cx)))
+                            .into_any_element(),
+                    })
             }
             Task::People { chosen, .. } => self.story_people_box(&post.caption, chosen, cx),
             Task::Limit(why) => text(why.clone()),
             Task::Stop(_) => text(t("lng_story_sure_stop").into()),
+            Task::Forget(_) => text(t("lng_story_delete_draft_sure").into()),
             Task::Stealth => self.story_stealth_box(scale, cx),
             Task::Drafts => self.story_drafts_box(cx),
         }
@@ -964,7 +1029,7 @@ impl Rustgram {
                 .on_click(cx.listener(|this, event: &ClickEvent, _, cx| this.story_menu_open(Which::Place, event.position(), cx)))
         });
         let albums = self.albums.names();
-        let albums = (own && draft.page && !albums.is_empty()).then(|| {
+        let albums = (own && self.albums.of(self.me) && draft.page && !albums.is_empty()).then(|| {
             let names: Vec<_> = albums.iter().filter(|(id, _)| draft.albums.contains(id)).map(|(_, name)| name.as_str()).collect();
             let label = match names.len() {
                 0 => t("lng_stories_album_all").to_string(),
@@ -990,7 +1055,7 @@ impl Rustgram {
                 .children(edit)
                 .child(reactions)
                 .children(part)
-                .child(div().mt(px(12.)).child(words_line(caption)))
+                .child(div().mt(px(12.)).child(field(caption)))
                 .children(place.map(|place| place.mt(px(8.))))
                 .children(who)
                 .child(switch("post-protect", t("lng_story_screenshots"), !draft.protect, |draft| draft.protect = !draft.protect))
@@ -1022,12 +1087,14 @@ impl Rustgram {
     fn story_put_aside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Dialog::Story(Post { caption, task: Task::New(draft) })) = &self.dialog else { return };
         let draft = Draft { words: caption.read(cx).written().trim(), ..(**draft).clone() };
+        self.tales.drafts.retain(|known| known.number != draft.number);
         self.tales.drafts.insert(0, draft);
         self.close_dialog(window, cx);
         self.notify_user(t("lng_story_draft_saved").into(), cx);
     }
 
-    /// StoryDraftsBox: a click goes on with one, the cross throws it away.
+    /// StoryDraftsBox: a click goes on with one, which stays here until it is
+    /// published, and the link beside it throws it away.
     fn story_drafts_box(&self, cx: &mut Context<Self>) -> Div {
         if self.tales.drafts.is_empty() {
             return div().text_color(c("windowSubTextFg")).child(t("lng_story_drafts_empty"));
@@ -1039,6 +1106,7 @@ impl Rustgram {
                 _ => t(kind).to_string(),
             };
             let name = if draft.chat == self.me { t("lng_story_my_story").into() } else { self.chat_name(draft.chat) };
+            let number = draft.number;
             div()
                 .id(("story-draft", at))
                 .h(px(56.))
@@ -1059,14 +1127,13 @@ impl Rustgram {
                         .child(div().truncate().text_color(c("windowSubTextFg")).child(about)),
                 )
                 .child(link("story-draft-drop", t("lng_story_upload_cancel").into()).flex_none().on_click(cx.listener(
-                    move |this, _, _, cx| {
+                    move |this, _, window, cx| {
                         cx.stop_propagation();
-                        this.tales.drafts.remove(at);
-                        cx.notify();
+                        this.story_ask_plain(Task::Forget(number), window, cx);
                     },
                 )))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    let draft = this.tales.drafts.remove(at);
+                    let Some(draft) = this.tales.drafts.iter().find(|draft| draft.number == number).cloned() else { return };
                     this.close_dialog(window, cx);
                     this.story_box_of(draft, window, cx);
                 }))
@@ -1110,6 +1177,7 @@ impl Rustgram {
     /// A made-up story has been uploaded.
     pub fn story_published_demo(&mut self, upload: Upload, cx: &mut Context<Self>) {
         let chat = upload.draft.chat;
+        self.tales.drafts.retain(|draft| draft.number != upload.draft.number);
         let known = self.stories.iter().find(|stories| stories.chat == chat).cloned();
         let blank = Stories { chat, order: model::now(), read: 0, ids: Vec::new() };
         let mut stories = known.unwrap_or(blank);
@@ -1147,11 +1215,6 @@ async fn pick_file(this: &gpui::WeakEntity<Rustgram>, cx: &mut gpui::AsyncWindow
     };
     let picked = this.update(cx, |_, cx| cx.prompt_for_paths(options)).ok()?;
     picked.await.ok()?.ok()??.into_iter().next()
-}
-
-/// The field for the words of a story
-fn words_line(field: &Entity<TextInput>) -> Div {
-    div().pb(px(6.)).border_b_2().border_color(c("activeLineFg")).child(div().max_h(px(90.)).overflow_hidden().child(field.clone()))
 }
 
 fn link(id: &'static str, label: String) -> Stateful<Div> {

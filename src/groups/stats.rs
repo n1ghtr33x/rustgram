@@ -1281,7 +1281,7 @@ async fn about_story(chat: i64, story: i32, client: i32) -> Result<Parts, types:
     }
     stats.copies = copies;
     let charts = vec![
-        ("lng_chart_title_story_interaction", Kind::Double, found.story_interaction_graph),
+        ("lng_chart_title_message_interaction", Kind::Double, found.story_interaction_graph),
         ("lng_chart_title_reactions_by_emotion", Kind::Steps, found.story_reaction_graph),
     ];
     Ok((stats, charts))

@@ -125,7 +125,9 @@ impl Rustgram {
     /// Asks for the list from its beginning.
     fn story_viewers_ask(&mut self, cx: &mut Context<Self>) {
         let Some(viewers) = self.story.as_mut().and_then(|watching| watching.viewers.as_mut()) else { return };
-        viewers.number += 1;
+        // No other list has this number, not even that of another story.
+        self.tales.count += 1;
+        viewers.number = self.tales.count;
         (viewers.next, viewers.loading) = (Some(String::new()), false);
         viewers.scroll.set_offset(gpui::Point::default());
         self.story_viewers_more(cx);

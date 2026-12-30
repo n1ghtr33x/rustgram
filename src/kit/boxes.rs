@@ -115,7 +115,8 @@ pub enum Dialog {
     DeleteFolder { id: i32, left: crate::chats::shared::Picked },
     /// A story that is about to be published
     Story(crate::stories::post::Post),
-    DeleteStory { id: i32 },
+    /// The chat and the number of a story
+    DeleteStory((i64, i32)),
     /// Pictures that become stickers
     NewStickers(crate::stickers::sticker_maker::Maker),
     /// A new task for a checklist
@@ -660,6 +661,7 @@ impl Rustgram {
                 return;
             }
             Some(Dialog::Rate(rating)) if rating.stars == 0 => return,
+            Some(Dialog::Story(post)) if post.is_busy() => return,
             Some(Dialog::Boosts(boosts)) => {
                 let chat = boosts.chat;
                 self.boost(chat, cx);
@@ -747,7 +749,7 @@ impl Rustgram {
             Dialog::Unpin { chat, message } => self.unpin(chat, message, cx),
             Dialog::DeleteFolder { id, left } => self.folder_drop_agreed(id, left, window, cx),
             Dialog::Story(post) => self.publish_story(post, cx),
-            Dialog::DeleteStory { id } => self.delete_story(id, cx),
+            Dialog::DeleteStory(story) => self.delete_story(story, cx),
             Dialog::Task { chat, message, field } => {
                 let text = field.read(cx).text().trim().to_string();
                 self.add_task(chat, message, text, cx);
@@ -1378,7 +1380,7 @@ impl Rustgram {
                 ("", text(note.into()), t("own_play"), "lightButtonFg")
             }
             Dialog::Pay(bill) => (t("own_payment"), self.pay_box(bill, cx), bill.action(), "lightButtonFg"),
-            Dialog::DeleteStory { .. } => {
+            Dialog::DeleteStory(_) => {
                 let note = t("own_delete_this_story_it");
                 ("", text(note.into()), t("lng_box_delete"), "attentionButtonFg")
             }

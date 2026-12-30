@@ -306,10 +306,14 @@ impl Rustgram {
             multiple: true,
             prompt: Some(t("own_choose_files").into()),
         });
+        let place = self.attach_place();
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = picked.await {
                 let sources = paths.into_iter().map(Source::File).collect();
                 let _ = this.update_in(cx, |this, window, cx| {
+                    if this.attach_place() != place {
+                        return;
+                    }
                     this.attach(sources, window, cx);
                     this.as_files = files.unwrap_or(this.as_files);
                 });
@@ -355,6 +359,11 @@ impl Rustgram {
         }
     }
 
+    /// Where a file would go: the open chat, or the story that lies over it
+    fn attach_place(&self) -> (Option<i64>, Option<(i64, i32)>) {
+        (self.selected, self.story.as_ref().map(|watching| watching.now()))
+    }
+
     /// Prepares pictures in the background and shows them in the box.
     pub fn attach(&mut self, sources: Vec<Source>, window: &mut Window, cx: &mut Context<Self>) {
         self.attach_to(sources, false, window, cx)
@@ -380,8 +389,11 @@ impl Rustgram {
             self.photos.clear();
             sources.truncate(1);
         }
-        // The box belongs to the chat it was opened in.
-        let chat = self.selected;
+        // The box belongs to the chat it was opened in, or to the story.
+        let place = self.attach_place();
+        if let Some(watching) = &mut self.story {
+            watching.busy = true;
+        }
         let free = ALBUM.saturating_sub(self.photos.len());
         if sources.len() > free {
             sources.truncate(free);
@@ -393,7 +405,10 @@ impl Rustgram {
         cx.spawn_in(window, async move |this, cx| {
             let results = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if this.selected != chat {
+                if let Some(watching) = &mut this.story {
+                    watching.busy = false;
+                }
+                if this.attach_place() != place {
                     return;
                 }
                 for result in results {

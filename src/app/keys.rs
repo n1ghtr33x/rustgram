@@ -1237,6 +1237,9 @@ impl Rustgram {
 
     /// The media keys: Instance::setupShortcuts.
     pub fn run_player(&mut self, command: Command, cx: &mut Context<Self>) -> bool {
+        if self.story.is_some() {
+            return self.story_media(command, cx);
+        }
         let playing = self.playing.clone();
         let now = playing.borrow().as_ref().map(|player| (player.state.paused, player.track.clone()));
         let Some((paused, track)) = now else { return false };

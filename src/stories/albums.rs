@@ -392,11 +392,13 @@ impl Rustgram {
                     })),
             );
         }
-        items.push(menu_item("story-new-album", "menu_add", t("own_to_a_new_album"), scale).on_click(
+        let words = t("own_to_a_new_album");
+        items.push(menu_item("story-new-album", "menu_add", words, scale).on_click(
             cx.listener(move |this, _, window, cx| this.ask_album(0, Some(story), window, cx)),
         ));
         if open != 0 {
-            items.push(menu_item("story-out", "menu_remove", t("own_remove_from_the_album"), scale).on_click(
+            let words = t("own_remove_from_the_album");
+            items.push(menu_item("story-out", "menu_remove", words, scale).on_click(
                 cx.listener(move |this, _, _, cx| this.sort_story(story, open, false, cx)),
             ));
         }

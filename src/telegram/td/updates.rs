@@ -544,10 +544,10 @@ impl Rustgram {
                 }
             }
             Update::StoryPostSucceeded(u) => {
-                self.on_story_posted(u.story.poster_chat_id, None, cx)
+                self.on_story_posted((u.story.poster_chat_id, u.old_story_id), None, cx)
             }
             Update::StoryPostFailed(u) => {
-                self.on_story_posted(u.story.poster_chat_id, Some(u.error.message), cx)
+                self.on_story_posted((u.story.poster_chat_id, u.story.id), Some(u.error.message), cx)
             }
             Update::Call(u) => self.on_call(u.call, cx),
             Update::ChatVideoChat(u) => {

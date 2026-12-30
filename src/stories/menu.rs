@@ -220,9 +220,10 @@ impl Rustgram {
                         true => ("menu_stories_archive", "lng_mediaview_archive_story"),
                         false => ("menu_stories_save", "lng_mediaview_save_to_profile"),
                     };
-                    add(name, t(words).into(), id as i64, |this, id, _, cx| {
-                        let kept = this.story.as_ref().and_then(|watching| watching.story()?.kept);
-                        this.keep_story(id as i32, kept == Some(false), cx)
+                    add(name, t(words).into(), 0, |this, _, _, cx| {
+                        let Some(watching) = &this.story else { return };
+                        let kept = watching.story().and_then(|story| story.kept);
+                        this.keep_story(watching.now(), kept == Some(false), cx)
                     });
                 }
                 if about.may.pass {
@@ -245,21 +246,21 @@ impl Rustgram {
                     add("menu_link", t("lng_context_copy_link").into(), 0, |this, _, _, cx| this.story_copy_link(cx));
                 }
                 if story.is_some_and(|story| story.edit.is_some()) {
-                    add("menu_edit", t("lng_story_edit").into(), id as i64, |this, id, window, cx| {
-                        this.ask_caption(id as i32, window, cx)
-                    });
+                    add("menu_edit", t("lng_story_edit").into(), 0, |this, _, window, cx| this.ask_caption(window, cx));
                 }
                 if story.is_some_and(|story| story.audience.is_some()) {
-                    add("menu_lock", t("lng_story_edit_privacy").into(), id as i64, |this, id, window, cx| {
-                        let now = this.story.as_ref().and_then(|watching| watching.story()?.audience.clone());
-                        if let Some(now) = now {
-                            this.story_ask_privacy(id as i32, &now, window, cx);
+                    add("menu_lock", t("lng_story_edit_privacy").into(), 0, |this, _, window, cx| {
+                        let Some(watching) = &this.story else { return };
+                        let story = watching.now();
+                        if let Some(now) = watching.story().and_then(|story| story.audience.clone()) {
+                            this.story_ask_privacy(story, &now, window, cx);
                         }
                     });
                 }
                 if about.may.delete || chat == self.me {
-                    add("menu_delete", t("lng_mediaview_delete").into(), id as i64, |this, id, window, cx| {
-                        this.ask(Dialog::DeleteStory { id: id as i32 }, window, cx)
+                    add("menu_delete", t("lng_mediaview_delete").into(), 0, |this, _, window, cx| {
+                        let Some(story) = this.story.as_ref().map(Watching::now) else { return };
+                        this.ask(Dialog::DeleteStory(story), window, cx)
                     });
                 }
                 if about.may.pass || chat == self.me {

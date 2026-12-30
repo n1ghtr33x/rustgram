@@ -129,7 +129,8 @@ impl Rustgram {
                         return;
                     }
                 };
-                if !old && album == 0 && peer == this.me {
+                // Only the first page tells it.
+                if !old && album == 0 && peer == this.me && from == 0 {
                     this.tales.pinned = found.pinned_story_ids.clone();
                 }
                 let next = next_page(&found) as i64;
@@ -159,35 +160,33 @@ impl Rustgram {
     }
 
     /// A story that is gone, or is no longer shown in the profile
-    pub fn drop_story(&mut self, id: i32, deleted: bool, cx: &mut Context<Self>) {
-        let me = self.me;
-        let Some(profile) = self.profile.as_mut().filter(|profile| profile.peer == me) else { return };
+    pub fn drop_story(&mut self, (chat, id): (i64, i32), deleted: bool, cx: &mut Context<Self>) {
+        let Some(profile) = self.profile.as_mut().filter(|profile| profile.peer == chat) else { return };
         if deleted || profile.section == Some(Section::Stories) {
             profile.stories.retain(|kept| kept.id != id);
         }
-        self.count_stories(me, cx);
+        self.count_stories(chat, cx);
         cx.notify();
     }
 
     /// Shows a story in the profile for good, or stops that.
-    pub fn keep_story(&mut self, id: i32, keep: bool, cx: &mut Context<Self>) {
-        let me = self.me;
+    pub fn keep_story(&mut self, (chat, id): (i64, i32), keep: bool, cx: &mut Context<Self>) {
         let client = self.client();
         cx.spawn(async move |this, cx| {
             let done = match client {
-                Some(client) => functions::toggle_story_is_posted_to_chat_page(me, id, keep, client).await,
+                Some(client) => functions::toggle_story_is_posted_to_chat_page(chat, id, keep, client).await,
                 None => Ok(()),
             };
             let _ = this.update(cx, |this, cx| {
                 let text = match done {
                     Ok(()) => {
-                        if let Some(watching) = &mut this.story {
-                            watching.kept(id, keep);
+                        if let Some(shown) = this.story.as_mut().and_then(|watching| watching.shown_mut((chat, id))) {
+                            shown.kept = Some(keep);
                         }
                         if keep {
-                            this.count_stories(me, cx);
+                            this.count_stories(chat, cx);
                         } else {
-                            this.drop_story(id, false, cx);
+                            this.drop_story((chat, id), false, cx);
                         }
                         let text = if keep { t("own_the_story_is_shown") } else { t("own_the_story_is_removed") };
                         text.to_string()
@@ -244,12 +243,14 @@ impl Rustgram {
         cx.notify();
     }
 
-    /// Asks for other words, or another picture, for a published story.
-    pub fn ask_caption(&mut self, id: i32, window: &mut Window, cx: &mut Context<Self>) {
-        let old = self.story.as_ref().and_then(|watching| Some(watching.story()?.caption.clone())).unwrap_or_default();
+    /// Asks for other words, or another picture, for the story that is watched.
+    pub fn ask_caption(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(watching) = &self.story else { return };
+        let story = watching.now();
+        let old = watching.story().map(|story| story.caption.clone()).unwrap_or_default();
         let field = cx.new(|cx| TextInput::new(t("lng_story_caption_ph"), cx).multiline().rich());
         field.update(cx, |field, cx| field.put(&old, cx));
-        self.story_ask(field, Task::Edit { id, old, ready: None }, window, cx);
+        self.story_ask(field, Task::Edit { story, old, ready: None, busy: false }, window, cx);
     }
 
     pub fn render_album(&self, profile: &Profile, width: f32, cx: &mut Context<Self>) -> Div {
@@ -320,8 +321,9 @@ impl Rustgram {
     pub fn render_thing_menu(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (thing, at) = self.thing_menu.clone()?;
         let send = thing.clone();
+        let words = t("lng_about_random_send");
         let mut items: Vec<Stateful<Div>> = vec![
-            menu_item("thing-send", "menu_forward", t("lng_about_random_send"), scale).on_click(cx.listener(
+            menu_item("thing-send", "menu_forward", words, scale).on_click(cx.listener(
                 move |this, _, _, cx| {
                     this.thing_menu = None;
                     match &send {
@@ -333,10 +335,13 @@ impl Rustgram {
         ];
         items.extend(self.thing_send_items(&thing, scale, cx));
         match thing {
-            Thing::Gif(gif) => items.push(
-                menu_item("thing-delete", "menu_delete", t("own_delete_from_the_saved"), scale)
-                    .on_click(cx.listener(move |this, _, _, cx| this.forget(gif.motion, true, cx))),
-            ),
+            Thing::Gif(gif) => {
+                let words = t("own_delete_from_the_saved");
+                items.push(
+                    menu_item("thing-delete", "menu_delete", words, scale)
+                        .on_click(cx.listener(move |this, _, _, cx| this.forget(gif.motion, true, cx))),
+                );
+            }
             Thing::Sticker(sticker, title) => {
                 let (file, set) = (sticker.file, sticker.set);
                 if set != 0 {
@@ -359,14 +364,15 @@ impl Rustgram {
                     },
                 )));
                 if title == t("lng_recent_title") {
+                    let (one, all) = (t("lng_recent_remove"), t("lng_settings_clear_recent_stickers"));
                     items.push(
-                        menu_item("thing-delete", "menu_delete", t("lng_recent_remove"), scale)
+                        menu_item("thing-delete", "menu_delete", one, scale)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.forget(Some(file), false, cx)
                             })),
                     );
                     items.push(
-                        menu_item("thing-clear", "menu_clear", t("lng_settings_clear_recent_stickers"), scale)
+                        menu_item("thing-clear", "menu_clear", all, scale)
                             .on_click(cx.listener(|this, _, _, cx| this.clear_stickers(cx))),
                     );
                 }

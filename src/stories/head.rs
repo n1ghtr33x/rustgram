@@ -94,7 +94,8 @@ impl Rustgram {
                 .p(px(1.))
                 .rounded(px(9.))
                 .bg(ground)
-                .child(icon(name, c("historyPeerUserpicFg"), scale));
+                .child(icon(name, c("historyPeerUserpicFg"), scale))
+                .on_hover(cx.listener(|this, on: &bool, _, cx| this.story_tip_over(*on, cx)));
             tip(round, words)
         });
         // RepostNameValue or FromNameValue, before the date
@@ -169,7 +170,10 @@ impl Rustgram {
                 })))
                 .children((watching.layer == Layer::Volume && !silent).then(|| self.story_volume(cx)))
                 .id("story-loud")
-                .on_hover(cx.listener(move |this, on: &bool, _, cx| this.story_loud_over(*on, cx)))
+                .on_hover(cx.listener(move |this, on: &bool, _, cx| match silent {
+                    true => this.story_tip_over(*on, cx),
+                    false => this.story_loud_over(*on, cx),
+                }))
         });
         Some(
             div()
@@ -189,6 +193,14 @@ impl Rustgram {
                 )
                 .children(sound),
         )
+    }
+
+    /// The story stands while the mouse asks something about it.
+    fn story_tip_over(&mut self, on: bool, cx: &mut Context<Self>) {
+        if let Some(watching) = &mut self.story {
+            watching.tip = on;
+            cx.notify();
+        }
     }
 
     fn story_loud_over(&mut self, on: bool, cx: &mut Context<Self>) {

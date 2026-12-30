@@ -27,7 +27,13 @@ impl Rustgram {
 
     /// FillSendMenu, and what gifs_list_widget.cpp adds to it
     pub fn thing_send_items(&self, thing: &Thing, scale: f32, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
-        let Some(chat) = self.selected.filter(|_| self.can_write()) else { return Vec::new() };
+        // An answer to a story goes to its author.
+        let story = self.story.as_ref().map(|watching| watching.now().0);
+        let chat = match story {
+            Some(author) => self.story_answers().then_some(author),
+            None => self.selected.filter(|_| self.can_write()),
+        };
+        let Some(chat) = chat else { return Vec::new() };
         let own = chat == self.me;
         let mut items = Vec::new();
         if !own {
@@ -42,8 +48,9 @@ impl Rustgram {
                 this.send_thing(&thing, How { quiet: Some(quiet), ..How::default() }, cx);
             })));
         }
-        // The server cannot keep what it cannot read.
-        if self.chat(chat).is_some_and(|chat| chat.secret.is_none()) {
+        // The server cannot keep what it cannot read, and an answer to a story
+        // goes at once: SendMenu::Type::SilentOnly.
+        if story.is_none() && self.chat(chat).is_some_and(|chat| chat.secret.is_none()) {
             let label = t(if own { "lng_reminder_message" } else { "lng_schedule_message" });
             let thing = thing.clone();
             items.push(menu_item("thing-later", "menu_calendar", label, scale).on_click(cx.listener(
@@ -51,7 +58,7 @@ impl Rustgram {
                     this.thing_menu = None;
                     let thing = thing.clone();
                     let send = move |this: &mut Self, at, _: &mut Window, cx: &mut Context<Self>| {
-                        if this.selected == Some(chat) {
+                        if this.story.is_none() && this.selected == Some(chat) {
                             // Whatever keeps it back is told in place of this.
                             this.notify_user(say("own_will_be_sent", &[("value", &model::exact(at))]), cx);
                             this.send_thing(&thing, How { at: Some(at), ..How::default() }, cx);

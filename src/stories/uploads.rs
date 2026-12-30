@@ -25,6 +25,13 @@ enum State {
     Failed,
 }
 
+impl Upload {
+    /// Whether it is that story, by the number it has until it is there
+    pub fn is(&self, (chat, story): (i64, i32)) -> bool {
+        self.draft.chat == chat && matches!(self.state, State::Going(Some((number, _))) if number == story)
+    }
+}
+
 impl Tales {
     pub fn begin(&mut self, draft: Draft) -> u64 {
         self.count += 1;
@@ -38,22 +45,21 @@ impl Tales {
         upload.map(|upload| upload.state = State::Going(Some((story, file)))).is_some()
     }
 
-    /// One could not be uploaded: that one, or the first of the chat that
-    /// goes. False if none of them is from here.
-    pub fn failed(&mut self, id: Option<u64>, chat: i64) -> bool {
-        let is = |upload: &&mut Upload| match id {
-            Some(id) => upload.id == id,
-            None => upload.draft.chat == chat && upload.state != State::Failed,
-        };
-        self.uploads.iter_mut().find(is).map(|upload| upload.state = State::Failed).is_some()
+    pub fn has(&self, id: u64) -> bool {
+        self.uploads.iter().any(|upload| upload.id == id)
     }
 
-    /// The first of the chat that goes is on Telegram.
-    // ponytail: two stories of a chat at a time may change places; the update has the
-    // number of the story if that is ever seen.
-    pub fn done(&mut self, chat: i64) -> bool {
-        let at = self.uploads.iter().position(|upload| upload.draft.chat == chat && upload.state != State::Failed);
-        at.map(|at| self.uploads.remove(at)).is_some()
+    /// One could not be uploaded. False if it is not from here, or was stopped.
+    pub fn failed(&mut self, is: impl Fn(&Upload) -> bool) -> bool {
+        self.uploads.iter_mut().find(|upload| is(upload)).map(|upload| upload.state = State::Failed).is_some()
+    }
+
+    /// One is on Telegram, and its draft is not needed any more.
+    pub fn done(&mut self, story: (i64, i32)) -> bool {
+        let Some(at) = self.uploads.iter().position(|upload| upload.is(story)) else { return false };
+        let number = self.uploads.remove(at).draft.number;
+        self.drafts.retain(|draft| draft.number != number);
+        true
     }
 
     fn take(&mut self, id: u64) -> Option<Upload> {
@@ -117,10 +123,10 @@ impl Rustgram {
                     Rc::make_mut(&mut this.progress).insert(file, (part, 100));
                     cx.notify();
                     if fails && part == 40 {
-                        this.on_story_posted(chat, Some("BOOSTS_REQUIRED".into()), cx);
+                        this.on_story_posted((chat, 0), Some("BOOSTS_REQUIRED".into()), cx);
                         return false;
                     }
-                    this.tales.uploads.iter().any(|upload| upload.id == id)
+                    this.tales.has(id)
                 });
                 if !goes_on.unwrap_or(false) {
                     return;
@@ -164,10 +170,16 @@ mod tests {
         assert_eq!(tales.sent(1, &files), Some(Ok(0.)));
         assert!(tales.goes(first, 30, Some(7)));
         assert_eq!((tales.sent(1, &files), tales.going(1)), (Some(Ok(0.25)), Some(first)));
-        assert!(tales.failed(None, 1) && !tales.failed(None, 5));
+        assert!(tales.failed(|upload| upload.is((1, 30))) && !tales.failed(|upload| upload.is((5, 30))));
         assert_eq!((tales.sent(1, &files), tales.broken(1), tales.going(1)), (Some(Err(())), vec![first], None));
-        // One that has failed is not done by the success of another.
-        assert!(!tales.done(1) && tales.done(2));
+        // Another one of the same author is on its way meanwhile: each hears of itself alone.
+        let mut later = draft(2);
+        later.number = 9;
+        tales.drafts.push(later.clone());
+        let third = tales.begin(later);
+        assert!(tales.goes(third, 32, None) && !tales.done((2, 31)) && !tales.done((1, 30)));
+        assert!(tales.done((2, 32)) && tales.has(second) && !tales.has(third) && tales.drafts.is_empty());
+        assert!(tales.goes(second, 31, None) && tales.done((2, 31)));
         files.clear();
         assert!(tales.take(first).is_some() && !tales.goes(second, 31, None));
     }

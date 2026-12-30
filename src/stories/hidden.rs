@@ -77,6 +77,9 @@ impl Rustgram {
         }
         self.stories.retain(|stories| !stories.ids.is_empty());
         self.tales.hidden.retain(|stories| !stories.ids.is_empty());
+        if let Some(watching) = &mut self.story {
+            watching.forget((chat, id));
+        }
         cx.notify();
     }
 }

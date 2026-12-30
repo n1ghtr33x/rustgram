@@ -875,11 +875,17 @@ impl Rustgram {
             cx.defer_in(window, |this, _, cx| this.change_sticker_options(|options| options.beside = false, cx));
         }
         let there = self.panel_wanted() && room >= BESIDE;
-        if !there && !self.panel.open {
-            // The keys do not stay in what nobody sees.
-            if self.panel.picked.take().is_some() || self.panel.find.focus_handle(cx).is_focused(window) {
-                cx.defer_in(window, |this, window, cx| window.focus(&this.composer.focus_handle(cx), cx));
-            }
+        // A story has the panel for itself, over the chat and its column.
+        let seen = match &self.story {
+            Some(watching) => watching.layer == crate::stories::story::Layer::Panel,
+            None => there || self.panel.open,
+        };
+        // The keys do not stay in what nobody sees.
+        if !seen && (self.panel.picked.take().is_some() || self.panel.find.focus_handle(cx).is_focused(window)) {
+            cx.defer_in(window, |this, window, cx| {
+                let focus = if this.story.is_some() { this.viewer_focus.clone() } else { this.composer.focus_handle(cx) };
+                window.focus(&focus, cx)
+            });
         }
         there
     }

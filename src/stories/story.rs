@@ -113,6 +113,12 @@ pub struct Watching {
     pub viewers: Option<Viewers>,
     /// An answer was sent, and the focus has to leave the field.
     pub leave: bool,
+    /// Files for an answer are being made ready: _choosingAttach.
+    pub busy: bool,
+    /// The mouse is over what tells something of the story: _tooltipShown.
+    pub tip: bool,
+    /// The story that is shown has been deleted.
+    gone: bool,
     press: Press,
 }
 
@@ -180,6 +186,9 @@ impl Watching {
             burst: None,
             viewers: None,
             leave: false,
+            busy: false,
+            tip: false,
+            gone: false,
             press: Press { since: Instant::now(), down: false, spent: false },
         }
     }
@@ -220,19 +229,27 @@ impl Watching {
         (chat, message(id))
     }
 
-    pub fn kept(&mut self, id: i32, keep: bool) {
-        if self.now().1 == id
-            && let Some(story) = &mut self.story
-        {
-            story.kept = Some(keep);
+    /// A story is gone. If it is the one shown, there is nothing more to see:
+    /// the change with Flag::Destroyed in media_stories_controller.cpp.
+    pub fn forget(&mut self, (chat, id): (i64, i32)) {
+        if self.now() == (chat, id) {
+            self.gone = true;
+            return;
         }
-    }
-
-    pub fn shown_to(&mut self, id: i32, who: tdlib_rs::enums::StoryPrivacySettings) {
-        if self.now().1 == id
-            && let Some(story) = &mut self.story
-        {
-            story.audience = Some(who);
+        let place = self.all.iter().position(|stories| stories.chat == chat);
+        let place = place.and_then(|who| Some((who, self.all[who].ids.iter().position(|known| *known == id)?)));
+        let Some((who, at)) = place else { return };
+        if self.all[who].ids.len() == 1 {
+            self.all.remove(who);
+            self.last.remove(who);
+            self.who -= usize::from(who < self.who);
+            return;
+        }
+        self.all[who].ids.remove(at);
+        let end = self.all[who].ids.len();
+        self.last[who] -= usize::from(self.last[who] > at || self.last[who] == end);
+        if who == self.who {
+            self.at -= usize::from(self.at > at);
         }
     }
 
@@ -445,7 +462,7 @@ impl Rustgram {
         watching.last[watching.who] = watching.at;
         (watching.story, watching.full) = (None, false);
         watching.spent = Duration::ZERO;
-        (watching.paused, watching.began) = (false, false);
+        (watching.paused, watching.began, watching.tip) = (false, false, false);
         (watching.layer, watching.viewers, watching.burst) = (Layer::None, None, None);
         let (chat, id) = watching.now();
         self.stop_playing(cx);
@@ -529,7 +546,7 @@ impl Rustgram {
         }
         // A link in the caption has opened something under the story.
         let beneath = self.story_beneath(cx);
-        if self.story.as_ref().is_some_and(|watching| watching.beneath != beneath) {
+        if self.story.as_ref().is_some_and(|watching| watching.gone || watching.beneath != beneath) {
             self.close_story(window, cx);
         }
         let (waits, boxed) = (self.story_waits(window, cx), self.dialog.is_some() || !self.photos.is_empty());
@@ -540,7 +557,7 @@ impl Rustgram {
         }
         let Some(story) = &watching.story else { return true };
         let open = !matches!(watching.layer, Layer::None | Layer::Volume);
-        let still = watching.paused || watching.full || watching.press.down || open || writing || waits;
+        let still = watching.paused || watching.busy || watching.tip || watching.full || watching.press.down || open || writing || waits;
         let (chat, id) = watching.now();
         let over = match &story.media {
             Some(media) if media.clip.is_some() => {
@@ -622,6 +639,20 @@ impl Rustgram {
             watching.paused = !watching.paused;
             cx.notify();
         }
+    }
+
+    /// The media keys while a story is watched. It has no neighbours for them.
+    pub fn story_media(&mut self, command: crate::app::keys::Command, cx: &mut Context<Self>) -> bool {
+        use crate::app::keys::Command;
+        let Some(watching) = &mut self.story else { return false };
+        watching.paused = match command {
+            Command::MediaPlay => false,
+            Command::MediaPause | Command::MediaStop => true,
+            Command::MediaPlayPause => !watching.paused,
+            _ => return false,
+        };
+        cx.notify();
+        true
     }
 
     /// The button goes down over the story or beside it.
@@ -1032,5 +1063,21 @@ mod tests {
         assert_eq!(step(&last, 1, 0, -1), Some((0, 1)));
         assert_eq!((all[0].news(), all[1].news()), (2, 1));
         assert!(all[1].unread() && !stories(1, 2, &[1, 2]).unread());
+    }
+
+    #[test]
+    fn a_deleted_story_leaves_those_around_it_in_their_places() {
+        let stories = |chat, ids: &[i32]| Stories { chat, order: 1, read: 9, ids: ids.to_vec() };
+        let all = vec![stories(1, &[1]), stories(2, &[3, 4, 5]), stories(3, &[6, 7])];
+        let mut watching = Watching::new(1, all, 1, 2);
+        watching.last[2] = 1;
+        watching.forget((2, 3));
+        watching.forget((3, 7));
+        watching.forget((1, 1));
+        watching.forget((5, 1));
+        assert_eq!((watching.now(), watching.who, watching.at, watching.gone), ((2, 5), 0, 1, false));
+        assert_eq!((watching.all.len(), watching.last[1], watching.all[1].ids.as_slice()), (2, 0, &[6][..]));
+        watching.forget((2, 5));
+        assert!(watching.gone);
     }
 }
