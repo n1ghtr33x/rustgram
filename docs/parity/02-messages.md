@@ -177,7 +177,7 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Окно выбора чатов с поиском, несколько получателей сразу | window/window_peer_menu.cpp:3112, boxes/share_box.cpp:253 | messages/forward.rs:56, messages/passing.rs:314, 358, 394, 432 | частично | нет выбора темы форума, сообщения уходят в «General»; «без звука» и «позже» — правой кнопкой на «Переслать» | S | повседневное |
+| Окно выбора чатов с поиском, несколько получателей сразу | window/window_peer_menu.cpp:3112, boxes/share_box.cpp:253 | messages/forward.rs:70, 105; messages/passing.rs:322, 335; chats/forum.rs, topic_picker | частично | у личных сообщений своего канала не выбирается собеседник | S | повседневное |
 | Скрыть имя отправителя | ui/chat/forward_options_box.cpp:16 (lang.strings:7522) | kit/boxes.rs:689, messages/forward.rs:213 | есть | – | – | повседневное |
 | Скрыть подписи к медиа при пересылке | ui/chat/forward_options_box.cpp:16 (lang.strings:7524) | messages/passing.rs:58, 430 | есть | – | – | редкое |
 | Панель «N пересылаемых сообщений» над полем ввода: свой текст, смена получателя, отмена | history/view/controls/history_view_forward_panel.cpp:48, :251 | messages/passing.rs:188, 231, 404; ui/composer.rs:157 | есть | – | – | повседневное |
