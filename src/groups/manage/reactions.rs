@@ -187,9 +187,7 @@ impl Rustgram {
                     ReactionKind::Emoji(symbol) => {
                         emoji::picture(*emoji::isolated(symbol)?.first()?, 24., scale).into_any_element()
                     }
-                    ReactionKind::Custom(id) => match {
-                        crate::ui::custom_picture(*id, 24., scale, &self.custom, &self.files, &motions)
-                    } {
+                    ReactionKind::Custom(id) => match crate::ui::custom_picture(*id, 24., scale, &self.custom, &self.files, &motions) {
                         Some(picture) => picture.into_any_element(),
                         None => div().into_any_element(),
                     },

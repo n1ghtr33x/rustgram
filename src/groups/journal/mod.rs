@@ -479,7 +479,7 @@ impl Log {
     fn ask(&self, from: i64, client: i32) -> impl Future<Output = Result<Vec<ChatEvent>, types::Error>> + use<> {
         let (chat, query) = (self.chat, self.query.clone());
         let Filter { kinds, admins } = self.filter.clone();
-        let asked = Some(kinds.asked()).filter(|_| kinds != Default::default());
+        let asked = (kinds != Default::default()).then(|| kinds.asked());
         async move {
             let ChatEvents::ChatEvents(found) =
                 functions::get_chat_event_log(chat, query, from, PART, asked, admins.unwrap_or_default(), client).await?;

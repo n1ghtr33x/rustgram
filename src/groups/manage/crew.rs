@@ -294,7 +294,7 @@ impl Rustgram {
             let _ = this.update(cx, |this, cx| {
                 let me = this.me;
                 let here = |manage: &mut Manage| manage.number == number && manage.crew.query == query;
-                if !this.manage().is_some_and(|manage| here(manage)) {
+                if !this.manage().is_some_and(here) {
                     return;
                 }
                 let (mut people, count) = match found {
@@ -388,11 +388,21 @@ impl Rustgram {
         }
     }
 
+    /// PeerListBox: Enter presses the first who is found.
+    pub fn crew_enter(&mut self, role: Role, choose: bool, query: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(crew) = self.manage().map(|manage| &manage.crew) else { return };
+        // The answer may be still on its way.
+        let found = crew.ready && !query.is_empty() && crew.query == query;
+        if let Some(one) = crew.people.first().filter(|_| found).cloned() {
+            self.crew_press(role, choose, one, window, cx);
+        }
+    }
+
     fn crew_press(&mut self, role: Role, choose: bool, one: Fellow, window: &mut Window, cx: &mut Context<Self>) {
         let id = one.id;
         let Some(chat) = self.manage().map(|manage| manage.chat) else { return };
         let status = self.known.get(&chat).and_then(|known| known.statuses.get(&id)).cloned();
-        let by = Some((one.by, one.date)).filter(|_| !choose);
+        let by = (!choose).then_some((one.by, one.date));
         match role {
             Role::Admins if !matches!(status, Some(Status::Creator(_))) => {
                 self.manage_person(Page::Admin(id), by, window, cx)

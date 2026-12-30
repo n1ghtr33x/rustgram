@@ -23,6 +23,9 @@ pub enum Entry<T: 'static> {
 
 use Entry::{Many, One};
 
+/// Where the flags of a box and the groups that are unfolded are kept
+type Shown<T> = fn(&mut Rustgram) -> Option<(&mut T, &mut Vec<&'static str>)>;
+
 const TEXT: Flag<ChatPermissions> = ("lng_rights_chat_send_text", |p| &mut p.can_send_basic_messages);
 const EMBED: Flag<ChatPermissions> = ("lng_rights_chat_send_links", |p| &mut p.can_add_link_previews);
 
@@ -183,10 +186,9 @@ impl Rustgram {
     pub fn flag_rows<T: Clone + 'static>(
         &self,
         list: &'static [Entry<T>],
-        mut now: T,
-        unfolded: &[&'static str],
+        (mut now, unfolded): (T, &[&'static str]),
         lock: impl Fn(&'static str) -> Option<&'static str>,
-        of: fn(&mut Self) -> Option<(&mut T, &mut Vec<&'static str>)>,
+        of: Shown<T>,
         settle: fn(&mut T, &str),
         cx: &mut Context<Self>,
     ) -> Vec<Stateful<Div>> {
@@ -292,7 +294,7 @@ impl Rustgram {
         let lock = self.permission_lock(manage.chat, one);
         let mut now = manage.permissions.clone();
         flags(&PERMISSIONS).filter(|(key, _)| lock(key).is_some()).for_each(|(_, flag)| *flag(&mut now) = false);
-        let rows = self.flag_rows(&PERMISSIONS, now, &manage.unfolded, lock, |this| this.manage().map(|m| (&mut m.permissions, &mut m.unfolded)), settle, cx);
+        let rows = self.flag_rows(&PERMISSIONS, (now, &manage.unfolded), lock, |this| this.manage().map(|m| (&mut m.permissions, &mut m.unfolded)), settle, cx);
         // Only groups with topics have a use for this one.
         let forum = self.chat(manage.chat).is_some_and(|chat| chat.forum);
         let topics = 3 + rows.len() - PERMISSIONS.len();
@@ -553,7 +555,7 @@ impl Rustgram {
         let all = flags(list).all(|(key, flag)| *key == "lng_rights_group_anonymous" || *flag(&mut now.clone()));
         let adds = now.can_promote_members;
         let why = move |key| lock(key).map(|(why, _)| why);
-        let rows = self.flag_rows(list, now, &manage.unfolded, why, |this| this.manage().map(|m| (&mut m.rights, &mut m.unfolded)), |_, _| {}, cx);
+        let rows = self.flag_rows(list, (now, &manage.unfolded), why, |this| this.manage().map(|m| (&mut m.rights, &mut m.unfolded)), |_, _| {}, cx);
         let forum = channel || self.chat(chat).is_some_and(|chat| chat.forum);
         let rows: Vec<_> = rows.into_iter().enumerate().filter(|(at, _)| forum || *at != 4).map(|(_, row)| row).collect();
         let about = match (may, adds) {

@@ -203,7 +203,7 @@ impl Rustgram {
         if nobody || nothing {
             return self.notify_user(t("own_journal_choose").into(), cx);
         }
-        let admins = Some(journal.admins.clone()).filter(|_| !everybody);
+        let admins = (!everybody).then(|| journal.admins.clone());
         let filter = Filter { kinds: journal.kinds.clone(), admins };
         self.drop_boxes();
         if let Some(log) = &mut self.log {
@@ -215,8 +215,7 @@ impl Rustgram {
     pub fn journal_box(&self, journal: &Journal, cx: &mut Context<Self>) -> (Div, &'static str) {
         let rows: Vec<Stateful<Div>> = self.flag_rows(
             journal.list(),
-            journal.kinds.clone(),
-            &journal.unfolded,
+            (journal.kinds.clone(), &journal.unfolded),
             |_| None,
             |this| this.journal().map(|journal| (&mut journal.kinds, &mut journal.unfolded)),
             |_, _| {},

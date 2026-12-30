@@ -32,7 +32,10 @@ impl Rustgram {
     /// Asks who are the last that want to join, for the bar above the chat.
     pub fn want_asks(&mut self, id: i64, cx: &mut Context<Self>) {
         let may = self.chat(id).is_some_and(|chat| chat.power.invite && chat.requests > 0);
-        let Some(client) = self.client().filter(|_| may) else { return };
+        if !may {
+            return;
+        }
+        let Some(client) = self.client() else { return self.load_known(id, cx) };
         cx.spawn(async move |this, cx| {
             // TDLib keeps the chat, so this asks nobody else.
             let Ok(enums::Chat::Chat(raw)) = functions::get_chat(id, client).await else { return };
@@ -119,6 +122,11 @@ impl Rustgram {
         let count = chat.requests;
         if count <= self.asks_closed.get(&id).copied().unwrap_or(0) {
             return None;
+        }
+        // They came with the chat, so nothing has told of them yet.
+        if !self.known.contains_key(&id) {
+            let view = cx.weak_entity();
+            cx.defer(move |cx| drop(view.update(cx, |this, cx| this.want_asks(id, cx))));
         }
         let asking = self.known.get(&id).map(|known| known.asking.as_slice()).unwrap_or_default();
         let label = match (count, asking.first()) {

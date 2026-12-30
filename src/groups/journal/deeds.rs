@@ -39,8 +39,11 @@ pub struct Scene<'a> {
     pub username: &'a dyn Fn(i64) -> String,
 }
 
+/// The end of a key in the language files, and what it is about
+type Flag<T> = (&'static str, fn(&T) -> bool);
+
 /// The rights of an admin, in the order of ChatAdminRight
-const RIGHTS: [(&str, fn(&Rights) -> bool); 12] = [
+const RIGHTS: [Flag<Rights>; 12] = [
     ("change_info", |r| r.can_change_info),
     ("post_messages", |r| r.can_post_messages),
     ("edit_messages", |r| r.can_edit_messages),
@@ -56,7 +59,7 @@ const RIGHTS: [(&str, fn(&Rights) -> bool); 12] = [
 ];
 
 /// What members may do, in the order of ChatRestriction
-const PERMISSIONS: [(&str, fn(&ChatPermissions) -> bool); 14] = [
+const PERMISSIONS: [Flag<ChatPermissions>; 14] = [
     ("banned_send_stickers", |p| p.can_send_other_messages),
     ("banned_embed_links", |p| p.can_add_link_previews),
     ("banned_send_polls", |p| p.can_send_polls),
@@ -693,13 +696,16 @@ fn address(old: &str, new: &str, scene: &Scene, line: &dyn Fn(&'static str) -> T
     vec![line(key), Told::Said(plain(full(new)), Some(was).filter(|was| !was.words.is_empty()))]
 }
 
+/// Fills the words of a key.
+type Say<'a> = &'a dyn Fn(&'static str, &[(&str, Written)]) -> Told;
+
 /// createColorChange: the words for a new colour and for a new, removed and
 /// changed emoji
 fn colors(
     (old, new): (Option<i32>, Option<i32>),
     (was, now): (i64, i64),
     [color, set, removed, changed]: [&'static str; 4],
-    say: &dyn Fn(&'static str, &[(&str, Written)]) -> Told,
+    say: Say,
 ) -> Vec<Told> {
     let number = |id: Option<i32>| Written::from(format!("#{}", id.unwrap_or(0) + 1));
     let hue = (old != new).then(|| say(color, &[("previous", number(old)), ("color", number(new))]));

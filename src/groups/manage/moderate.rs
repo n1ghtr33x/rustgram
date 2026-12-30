@@ -74,7 +74,7 @@ impl Rustgram {
         let Some(people) = culprits(wrote.iter().map(|(_, author)| *author), safe) else { return false };
         self.ask_manage(chat, Page::Moderate, window, cx);
         if let Some(manage) = self.manage() {
-            manage.moderate = Moderate { people, messages: wrote, ..Moderate::default() };
+            *manage.moderate = Moderate { people, messages: wrote, ..Moderate::default() };
         }
         true
     }
@@ -85,7 +85,7 @@ impl Rustgram {
         self.ask_manage(chat, Page::Moderate, window, cx);
         if let Some(manage) = self.manage() {
             let spam = gone.map(|_| id).into_iter().collect();
-            manage.moderate = Moderate { people: vec![id], ban: vec![id], gone, spam, ..Moderate::default() };
+            *manage.moderate = Moderate { people: vec![id], ban: vec![id], gone, spam, ..Moderate::default() };
         }
     }
 
@@ -242,7 +242,7 @@ impl Rustgram {
 
     pub fn do_moderate(&mut self, manage: Manage, window: &mut Window, cx: &mut Context<Self>) {
         let chat = manage.chat;
-        let Moderate { messages, gone, spam, erase, ban, limit, .. } = manage.moderate;
+        let Moderate { messages, gone, spam, erase, ban, limit, .. } = *manage.moderate;
         let status = match limit {
             true => self.limited_status(chat, manage.permissions, 0),
             false => Status::Banned(Default::default()),

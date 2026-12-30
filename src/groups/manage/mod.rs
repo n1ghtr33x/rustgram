@@ -180,6 +180,8 @@ pub enum Page {
     Topic(Option<i32>),
 }
 
+type Answer = dyn Fn(&mut Rustgram, bool, &mut Window, &mut Context<Rustgram>);
+
 /// A question about what was chosen on a page
 #[derive(Clone)]
 struct Quest {
@@ -189,7 +191,7 @@ struct Quest {
     /// Another way to go on
     other: Option<&'static str>,
     /// Gets whether the main button was pressed
-    then: Rc<dyn Fn(&mut Rustgram, bool, &mut Window, &mut Context<Rustgram>)>,
+    then: Rc<Answer>,
 }
 
 /// What was typed or chosen on a page and not saved yet, while a page that it
@@ -221,7 +223,7 @@ pub struct Manage {
     unfolded: Vec<&'static str>,
     boosts: i32,
     slow: i32,
-    kept: Kept,
+    kept: Box<Kept>,
     kind: Kind,
     crew: Crew,
     draft: Draft,
@@ -229,10 +231,10 @@ pub struct Manage {
     chosen: String,
     /// Chats with public links, and how many there may be
     public: Option<(Vec<i64>, i32)>,
-    moderate: Moderate,
+    moderate: Box<Moderate>,
     reactions: Allowed,
     grid: gpui::ListState,
-    quest: Option<Quest>,
+    quest: Option<Box<Quest>>,
     error: Option<String>,
     busy: bool,
     /// How high the page may be in this window
@@ -284,7 +286,7 @@ fn explain(message: &str) -> String {
         ("USERNAME_OCCUPIED", "lng_create_channel_link_occupied"),
         ("USERNAME_INVALID", "lng_create_channel_link_invalid"),
         ("USERNAME_PURCHASE", "own_manage_name_on_sale"),
-        ("ADMIN_PUBLIC_TOO_MUCH", "lng_channels_too_much_public_about"),
+        ("ADMIN_PUBLIC_TOO_MUCH", "own_manage_many_links"),
         ("PRIVACY_RESTRICTED", "lng_cant_invite_privacy"),
         ("NOT_MUTUAL_CONTACT", "lng_failed_add_not_mutual"),
         ("USER_BLOCKED", "lng_cant_invite_banned"),
@@ -424,7 +426,7 @@ impl Rustgram {
             Page::Reactions => self.panel_load(cx),
             _ => {}
         }
-        let mut kept = Kept::default();
+        let mut kept = Box::<Kept>::default();
         if let Some(old) = self.manage().filter(|old| old.chat == chat) {
             kept = old.kept.clone();
             match old.page {
@@ -519,7 +521,7 @@ impl Rustgram {
             draft: Draft::default(),
             chosen,
             public: None,
-            moderate: Moderate::default(),
+            moderate: Default::default(),
             reactions: self.known.get(&chat).map(|known| known.extra.reactions.clone()).unwrap_or_default(),
             grid: gpui::ListState::new(0, gpui::ListAlignment::Top, px(200.)),
             quest: None,
@@ -529,11 +531,11 @@ impl Rustgram {
             number: self.manage_number,
         };
         self.ask(Dialog::Manage(manage), window, cx);
-        if matches!(page, Page::Crew(_) | Page::Choose(_)) {
-            self.load_crew(cx);
-        }
         if chat != 0 && !self.known.get(&chat).is_some_and(|known| known.ready) {
             self.load_known(chat, cx);
+        }
+        if matches!(page, Page::Crew(_) | Page::Choose(_)) {
+            self.load_crew(cx);
         }
     }
 
@@ -549,7 +551,7 @@ impl Rustgram {
     ) {
         if let Some(manage) = self.manage().filter(|manage| !manage.busy) {
             manage.error = None;
-            manage.quest = Some(Quest { title, words, action, other: None, then: Rc::new(then) });
+            manage.quest = Some(Box::new(Quest { title, words, action, other: None, then: Rc::new(then) }));
         }
         cx.notify();
     }
@@ -851,6 +853,8 @@ impl Rustgram {
             Page::EditLink => self.save_link(manage, window, cx),
             Page::Moderate => self.do_moderate(manage, window, cx),
             Page::Topic(Some(id)) => self.save_topic(chat, id, first, window, cx),
+            Page::Crew(role) => self.crew_enter(role, false, &first, window, cx),
+            Page::Choose(role) => self.crew_enter(role, true, &first, window, cx),
             _ => {}
         }
     }
