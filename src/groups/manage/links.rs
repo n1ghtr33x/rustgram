@@ -536,9 +536,12 @@ impl Rustgram {
 
     /// A new link, or a change of one
     fn edit_link(&mut self, link: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(manage) = self.manage().cloned() else { return };
-        let old = self.chosen_link(&manage).filter(|_| link.is_some()).cloned();
-        self.manage_open(manage.chat, Page::EditLink, link.unwrap_or_default(), manage.from, window, cx);
+        let Some(mut manage) = self.manage().cloned() else { return };
+        let over = manage.page == Page::Link;
+        let from = if over { manage.from } else { Some(manage.page) };
+        manage.chosen = link.unwrap_or_default();
+        let old = self.chosen_link(&manage).cloned();
+        self.manage_open(manage.chat, Page::EditLink(over), manage.chosen, from, window, cx);
         let Some(manage) = self.manage() else { return };
         let Some(old) = old else { return };
         let now = model::now();
