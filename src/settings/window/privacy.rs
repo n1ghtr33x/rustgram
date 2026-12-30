@@ -394,20 +394,34 @@ impl Rustgram {
         );
     }
 
-    pub fn set_rule(&mut self, private: Private, wanted: Who, cx: &mut Context<Self>) {
+    /// How many are in a group.
+    /// ponytail: read from the line below its name, the only place that keeps the number.
+    pub fn crowd(&self, id: i64) -> usize {
+        self.chat(id).and_then(|chat| chat.status.split(' ').next()?.parse().ok()).unwrap_or(1)
+    }
+
+    pub fn set_rule(&mut self, private: Private, wanted: Who, window: &mut Window, cx: &mut Context<Self>) {
         if self.rule_locked(private, wanted, cx) {
             return;
         }
         let old = self.settings.as_ref().and_then(|settings| settings.rules.get(&private));
         // Without the old rules the exceptions would be lost.
         let Some(old) = old.filter(|old| old.who != wanted) else { return };
-        self.store_rules(private, old.with(wanted), cx);
+        self.store_rules(private, old.with(wanted), window, cx);
     }
 
     /// Shows the new rules at once, and then those that Telegram has, whether
-    /// it took them or not.
-    pub fn store_rules(&mut self, private: Private, new: Access, cx: &mut Context<Self>) {
-        self.change_settings(|settings| drop(settings.rules.insert(private, new.clone())), cx);
+    /// it took them or not. If it did not, the old ones are back before that:
+    /// nobody may think to be hidden who is not.
+    pub fn store_rules(&mut self, private: Private, new: Access, window: &mut Window, cx: &mut Context<Self>) {
+        // LastSeenPrivacyController::confirmSave: without Premium it goes both ways.
+        let hides = private == Private::Status && (new.who != Who::All || !new.never.is_empty());
+        let premium = || self.badges.get(&self.me).is_some_and(|badge| badge.premium);
+        if hides && !self.layout.seen_warned && !premium() {
+            return self.ask(Dialog::Sure(crate::groups::manage::Sure::HideSeen(new)), window, cx);
+        }
+        let mut old = None;
+        self.change_settings(|settings| old = settings.rules.insert(private, new.clone()), cx);
         let Some(client) = self.td.as_ref().map(|td| td.client) else { return };
         cx.spawn(async move |this, cx| {
             let rules = types::UserPrivacySettingRules { rules: new.rules() };
@@ -416,6 +430,14 @@ impl Rustgram {
             let _ = this.update(cx, |this, cx| {
                 this.load_rules(private, client, cx);
                 if let Err(error) = result {
+                    let put_back = |settings: &mut Settings| {
+                        // Others may have come since.
+                        if settings.rules.get(&private) == Some(&new) {
+                            settings.rules.remove(&private);
+                            settings.rules.extend(old.map(|old| (private, old)));
+                        }
+                    };
+                    this.change_settings(put_back, cx);
                     this.settings_failed(error, cx);
                 }
             });
@@ -502,7 +524,7 @@ impl Rustgram {
         body.push(gap().into_any_element());
         body.push(head("Конфиденциальность").into_any_element());
         for private in PRIVATE[..ROWS].iter().copied() {
-            let value = settings.rules.get(&private).map_or("...".into(), |access| access.describe(private));
+            let value = settings.rules.get(&private).map_or("...".into(), |access| access.describe(private, |id| self.crowd(id)));
             body.push(
                 row(format!("privacy-{private:?}"), private.label(), value)
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -664,6 +686,9 @@ impl Rustgram {
             Private::Phone => body.extend(self.phone_rows(settings, access.who, scale, cx)),
             Private::Status | Private::Forwards => body.push(note(private.words("warning")).into_any_element()),
             Private::Peer => body.push(note(t("lng_settings_peer_to_peer_about")).into_any_element()),
+            Private::Photo if access.who != Who::All || !access.never.is_empty() => {
+                body.extend(self.public_photo_rows(settings, cx))
+            }
             _ => {}
         }
         body.push(gap().into_any_element());
@@ -672,16 +697,14 @@ impl Rustgram {
         let about = match (private, access.who) {
             (Private::Photo, Who::All) => t("lng_edit_privacy_forwards_exceptions_everyone").into(),
             (Private::Photo, Who::Nobody) => t("lng_edit_privacy_forwards_exceptions_nobody").into(),
+            (Private::Gifts, _) => t("lng_edit_privacy_lastseen_exceptions").into(),
             _ => private.words("exceptions"),
         };
         body.push(note(about).into_any_element());
         match private {
-            Private::Photo if access.who != Who::All || !access.never.is_empty() => {
-                body.extend(self.public_photo_rows(settings, cx))
-            }
             Private::Calls => {
                 let value = settings.rules.get(&Private::Peer);
-                let value = value.map_or("...".into(), |access| access.describe(Private::Peer));
+                let value = value.map_or("...".into(), |access| access.describe(Private::Peer, |id| self.crowd(id)));
                 body.extend([
                     gap().into_any_element(),
                     head(t("lng_settings_calls_peer_to_peer_title")).into_any_element(),
@@ -713,7 +736,7 @@ impl Rustgram {
                 true => choice(id, label, access.who == who),
                 false => locked_choice(id, label, scale),
             };
-            row.on_click(cx.listener(move |this, _, _, cx| this.set_rule(private, who, cx))).into_any_element()
+            row.on_click(cx.listener(move |this, _, window, cx| this.set_rule(private, who, window, cx))).into_any_element()
         });
         rows.collect()
     }
@@ -723,18 +746,11 @@ impl Rustgram {
     fn phone_rows(&self, settings: &Settings, who: Who, scale: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut body = Vec::new();
         let finding = settings.rules.get(&Private::Finding).filter(|_| who == Who::Nobody);
-        if let Some(access) = finding {
-            body.push(gap().into_any_element());
-            body.push(head(Private::Finding.label()).into_any_element());
-            body.extend(self.who_rows(access, Private::Finding, &[Who::All, Who::Contacts], scale, cx));
-        }
-        if finding.is_some_and(|access| access.who != Who::All) {
-            body.push(note(t("lng_edit_privacy_phone_number_contacts")).into_any_element());
-            return body;
-        }
-        body.push(note(t("lng_edit_privacy_phone_number_warning")).into_any_element());
-        let phone = self.people.get(&self.me).map(|me| me.phone.clone()).filter(|phone| !phone.is_empty());
-        if let Some(phone) = phone {
+        let hidden = finding.is_some_and(|access| access.who != Who::All);
+        let about = if hidden { "lng_edit_privacy_phone_number_contacts" } else { "lng_edit_privacy_phone_number_warning" };
+        body.push(note(t(about)).into_any_element());
+        let phone = self.people.get(&self.me).map(|me| me.phone.clone());
+        if let Some(phone) = phone.filter(|phone| !hidden && !phone.is_empty()) {
             let link = format!("https://t.me/+{phone}");
             let text = format!("{}\n{link}", t("lng_username_link"));
             let copied = link.clone();
@@ -743,6 +759,11 @@ impl Rustgram {
                 this.notify_user(t("lng_username_copied").into(), cx)
             });
             body.push(note_link("phone-link", text, &link, press).into_any_element());
+        }
+        if let Some(access) = finding {
+            body.push(gap().into_any_element());
+            body.push(head(Private::Finding.label()).into_any_element());
+            body.extend(self.who_rows(access, Private::Finding, &[Who::All, Who::Contacts], scale, cx));
         }
         body
     }
@@ -827,21 +848,20 @@ impl Rustgram {
         let from = if more { blocked.ids.len() as i32 } else { 0 };
         cx.spawn(async move |this, cx| {
             let found = functions::get_blocked_message_senders(enums::BlockList::Main, from, PAGE, client).await;
-            let _ = this.update(cx, |this, cx| {
-                this.change_settings(
+            let _ = this.update(cx, |this, cx| match found {
+                Ok(enums::MessageSenders::MessageSenders(found)) => this.change_settings(
                     |settings| {
-                        // After an error no more are asked for until the page is opened anew.
-                        if let Ok(enums::MessageSenders::MessageSenders(found)) = found {
-                            settings.blocked.busy = false;
-                            let ids = found.senders.into_iter().map(|sender| match sender {
-                                MessageSender::User(user) => user.user_id,
-                                MessageSender::Chat(chat) => chat.chat_id,
-                            });
-                            settings.blocked.take(more, ids, found.total_count);
-                        }
+                        settings.blocked.busy = false;
+                        let ids = found.senders.into_iter().map(|sender| match sender {
+                            MessageSender::User(user) => user.user_id,
+                            MessageSender::Chat(chat) => chat.chat_id,
+                        });
+                        settings.blocked.take(more, ids, found.total_count);
                     },
                     cx,
-                )
+                ),
+                // No more are asked for until the page is opened anew.
+                Err(error) => this.settings_failed(error, cx),
             });
         })
         .detach();

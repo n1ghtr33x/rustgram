@@ -205,9 +205,9 @@ pub struct Editor {
     slots: Rc<RefCell<HashMap<&'static str, Bounds<Pixels>>>>,
     /// The picture that goes into the box is being made.
     saving: bool,
-    /// Pictures that are still read, or on their way: the photo is not done
-    /// without them.
-    coming: usize,
+    /// Every picture that is still read, or on its way, holds a copy: the photo
+    /// is not done without them. A new one is for those that are not wanted.
+    coming: Rc<()>,
 }
 
 impl Rustgram {
@@ -406,7 +406,7 @@ impl Editor {
             menu_ghost: Default::default(),
             slots: Rc::default(),
             saving: false,
-            coming: 0,
+            coming: Rc::default(),
         }
     }
 
@@ -479,7 +479,7 @@ impl Editor {
 
     /// Done: from the painting back to the crop, and from there into the box
     fn done(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.saving || self.coming > 0 {
+        if self.saving || self.waits() {
             return;
         }
         if self.paints {
@@ -539,7 +539,13 @@ impl Editor {
         (self.scene.chosen, self.armed) = (None, None);
         (self.zoom, self.palette) = (1., false);
         self.fresh.clear();
+        self.coming = Rc::default();
         cx.notify();
+    }
+
+    /// For a picture that has been put and has not come yet
+    fn waits(&self) -> bool {
+        Rc::strong_count(&self.coming) > 1
     }
 
     /// Where the photo belongs now
@@ -993,7 +999,7 @@ impl Editor {
     fn done_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         self.edge_button("editor-done", t("lng_box_done"), "mediaviewTextLinkFg")
             // photoEditorButtonDisabledOpacity
-            .when(self.saving || self.coming > 0, |el| el.opacity(0.35))
+            .when(self.saving || self.waits(), |el| el.opacity(0.35))
             .on_click(cx.listener(|this, _, window, cx| this.done(window, cx)))
     }
 

@@ -725,7 +725,7 @@ impl Rustgram {
             Dialog::LogOut => self.log_out(cx),
             Dialog::ClearStorage => self.clear_storage(cx),
             Dialog::ResetNotifications => self.reset_notifications(cx),
-            Dialog::Except(except) => self.save_except(except, cx),
+            Dialog::Except(except) => self.save_except(except, window, cx),
             Dialog::Form(_) => {}
             Dialog::ResetKeys => self.reset_shortcuts(cx),
             Dialog::CancelEdit => self.cancel_edit(cx),
@@ -1009,9 +1009,9 @@ impl Rustgram {
                         | Sure::Everybody { .. }
                 );
                 let title = if titled { title } else { "" };
-                // Reading is asked about with the usual button.
-                let reads = matches!(sure, Sure::ReadAll { .. });
-                let color = if reads { "lightButtonFg" } else { "attentionButtonFg" };
+                // These are asked about with the usual button.
+                let usual = matches!(sure, Sure::ReadAll { .. } | Sure::HideSeen(_));
+                let color = if usual { "lightButtonFg" } else { "attentionButtonFg" };
                 (title, self.sure_box(sure, scale, cx), action, color)
             }
             Dialog::Secret(ask) => self.secret_box(*ask, cx),

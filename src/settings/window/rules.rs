@@ -150,9 +150,9 @@ pub struct Exceptions {
 }
 
 impl Exceptions {
-    // ponytail: a group counts as one, the reference adds up its members.
-    fn count(&self) -> usize {
-        self.people.len() + self.groups.len()
+    /// A group counts as its members: ExceptionUsersCount
+    fn count(&self, crowd: impl Fn(i64) -> usize) -> usize {
+        self.people.len() + self.groups.iter().map(|id| crowd(*id)).sum::<usize>()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -160,9 +160,10 @@ impl Exceptions {
     }
 
     /// What the row says about them
-    pub fn words(&self) -> String {
-        let users = || tn("lng_edit_privacy_exceptions_count", self.count() as i64, &[]);
-        match (self.premium, self.bots, self.count()) {
+    pub fn words(&self, crowd: impl Fn(i64) -> usize) -> String {
+        let count = self.count(crowd);
+        let users = || tn("lng_edit_privacy_exceptions_count", count as i64, &[]);
+        match (self.premium, self.bots, count) {
             (false, false, 0) => t("lng_edit_privacy_exceptions_add").into(),
             (false, false, _) => users(),
             (true, _, 0) => t("lng_edit_privacy_premium").into(),
@@ -292,7 +293,7 @@ impl Access {
     }
 
     /// PrivacyString of settings_privacy_security.cpp
-    pub fn describe(&self, private: Private) -> String {
+    pub fn describe(&self, private: Private, crowd: impl Fn(i64) -> usize) -> String {
         let Self { who, always, never, .. } = self;
         let base = match who {
             Who::All if never.bots => t("lng_edit_privacy_no_miniapps"),
@@ -302,7 +303,7 @@ impl Access {
             Who::Nobody if always.bots => t("lng_edit_privacy_miniapps"),
             who => who.label(private),
         };
-        match (always.count(), never.count()) {
+        match (always.count(&crowd), never.count(&crowd)) {
             (0, 0) => base.into(),
             (allowed, 0) => format!("{base} (+{allowed})"),
             (0, refused) => format!("{base} (−{refused})"),
@@ -369,7 +370,9 @@ mod tests {
         let access = Access { who: Who::Contacts, always: people(&[1, 2]), never: people(&[3]), no_contacts: false };
         let rules = access.rules();
         assert_eq!(Access::read(&rules), access);
-        assert_eq!(access.describe(Private::Calls), format!("{} (+2, −1)", t("lng_edit_privacy_contacts")));
+        assert_eq!(access.describe(Private::Calls, |_| 1), format!("{} (+2, −1)", t("lng_edit_privacy_contacts")));
+        let group = Exceptions { groups: vec![-7], ..people(&[1]) };
+        assert_eq!(group.count(|id| if id == -7 { 12 } else { 0 }), 13);
         for who in [Who::All, Who::Contacts, Who::Nobody] {
             let new = access.with(who).rules();
             // The exceptions come first, because the first match counts.

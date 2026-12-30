@@ -16,7 +16,7 @@
 | Меню «⋮» в шапке: добавить аккаунт, изменить данные, выйти | settings/sections/settings_main.cpp:694 | settings/window/main_page.rs:231 | есть | – | – | повседневное |
 | Поиск по настройкам | settings/settings_search.cpp:144 | settings/window/search.rs:300; settings/window/search.rs:469 | есть | – | – | повседневное |
 | Масштаб интерфейса | settings/sections/settings_main.cpp:1054; settings/settings_scale_preview.cpp | — | нет | Ползунок, «по умолчанию», превью, перезапуск (эталон :1144). В Rustgram меняется только размер текста сообщений 12–20 (settings/window/main_page.rs), остальное следует DPI Windows. Одного общего места для масштаба нет: см. 08-look-anim.md, «Масштаб интерфейса» | L | вид |
-| Клавиши в настройках | settings/settings_key_navigation.cpp:107 | settings/window/rows.rs:170 | частично | PageUp и PageDown у края списка переходят на другой его конец, эталон останавливается (ui/frame.rs:583) | S | вид |
+| Клавиши в настройках | settings/settings_key_navigation.cpp:107 | settings/window/rows.rs:170; ui/frame.rs:583 | есть | – | – | вид |
 | Подсказка «ваш номер ещё актуален?» | settings/sections/settings_main.cpp:862 | — | нет | Плашка по suggestedActionCheckPhoneNumber с ответами «да/нет» | S | редкое |
 | Подсказка «помните облачный пароль?» | settings/sections/settings_main.cpp:979 | — | нет | Плашка по suggestedActionCheckPassword и шаг проверки пароля | S | редкое |
 | Раздел Telegram Premium | settings/sections/settings_main.cpp:511; settings/sections/settings_premium.cpp | — | нет | Весь раздел; подробности у агента 6 | L | платное |
@@ -95,7 +95,7 @@
 | Голоса в опросах: от кого уведомлять | settings/sections/settings_notifications_reactions.cpp:166 | — | невозможно | нет в TDLib 1.8.61: в TDLib нет такого поля: в reactionNotificationSettings только реакции на сообщения и истории (api.tl:3054); эталон: poll_votes_notify_from (api/api_reactions_notify_settings.cpp:133) | – | редкое |
 | События: «контакт теперь в Telegram» и закреплённые сообщения | settings/sections/settings_notifications.cpp:1247; settings/sections/settings_notifications.cpp:1264 | settings/window/notifications.rs:207; settings/window/notifications.rs:214 | есть | – | – | редкое |
 | Принимать звонки на этом устройстве | settings/sections/settings_notifications.cpp:1298 | settings/window/privacy.rs:646; people/looks.rs:133 | есть | Лежит в списке устройств, а не в уведомлениях | – | редкое |
-| Счётчик непрочитанного: учитывать чаты без звука, папки, считать сообщения | settings/sections/settings_notifications.cpp:1329; settings/sections/settings_notifications.cpp:1346 | settings/window/notifications.rs:225; app/tray.rs:403 | частично | Переключатель «Учитывать чаты без звука в папках» есть и сохраняется, но счётчики папок его ещё не читают (ui/chat_list.rs:152) | S | повседневное |
+| Счётчик непрочитанного: учитывать чаты без звука, папки, считать сообщения | settings/sections/settings_notifications.cpp:1329; settings/sections/settings_notifications.cpp:1346 | settings/window/notifications.rs:225; ui/chat_list.rs:152; app/tray.rs:403 | есть | – | – | повседневное |
 | Системные уведомления Windows вместо своих окон | settings/sections/settings_notifications.cpp:1416 | — | нет | Тосты Windows (WinRT) с ответом и выключатель; сейчас только свои окна (app/notify.rs:282) | M | редкое |
 | Учитывать режим «Не беспокоить» Windows | settings/sections/settings_notifications.cpp:1453 | settings/window/notifications.rs:246; app/notify.rs:388 | есть | – | – | редкое |
 | Экран, угол и число уведомлений | settings/sections/settings_notifications.cpp:1477; settings/sections/settings_notifications.cpp:1548; settings/sections/settings_notifications.cpp:1555 | settings/window/notifications.rs:257; settings/window/notifications.rs:313; app/notify.rs:155 | есть | – | – | повседневное |
@@ -144,7 +144,7 @@
 | Завершить сеанс и все другие сеансы | settings/sections/settings_active_sessions.cpp:479; settings/sections/settings_active_sessions.cpp:957 | settings/window/privacy.rs:401; settings/window/privacy.rs:694 | есть | – | – | повседневное |
 | Незавершённые попытки входа отдельным блоком | settings/sections/settings_active_sessions.cpp:969 | settings/window/devices.rs:200 | есть | – | – | редкое |
 | Завершать неактивные сеансы через срок | settings/sections/settings_active_sessions.cpp:995 | settings/window/privacy.rs:685; settings/window/mod.rs:260 | есть | – | – | редкое |
-| Переименовать это устройство | settings/sections/settings_active_sessions.cpp:122 | settings/window/devices.rs:167 | частично | Имя меняется и сохраняется, но при запуске TDLib по-прежнему получает «Desktop» (telegram/td/signing.rs:52) | S | редкое |
+| Переименовать это устройство | settings/sections/settings_active_sessions.cpp:122 | settings/window/devices.rs:167; telegram/td/signing.rs:52 | частично | Новое имя доходит до Telegram при следующем запуске, эталон переподключается сразу | S | редкое |
 | Подтверждение нового входа «Это вы?» | boxes/unconfirmed_auth_denied_box.cpp:63 | people/strangers.rs:224 | есть | – | – | редкое |
 | Сайты: список, выйти с одного и со всех | settings/sections/settings_websites.cpp:747; settings/sections/settings_websites.cpp:504 | settings/window/privacy.rs:217; settings/window/privacy.rs:143 | есть | – | – | редкое |
 | Карточка сайта и «заблокировать бота» при выходе | settings/sections/settings_websites.cpp:149; settings/sections/settings_websites.cpp:543 | settings/window/devices.rs:337; settings/window/devices.rs:327 | есть | – | – | редкое |
@@ -199,7 +199,7 @@
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
 | Отправка: Enter или Ctrl+Enter | settings/sections/settings_chat.cpp:891; settings/sections/settings_chat.cpp:1256 | settings/window/main_page.rs:302 | есть | – | – | повседневное |
-| Отправлять без звука по умолчанию (колокольчик) | settings/sections/settings_silent_send.cpp:54 | settings/window/main_page.rs:524 | частично | Колокольчик есть и сохраняется, но отправка его ещё не читает (messages/hush.rs:37) | S | редкое |
+| Отправлять без звука по умолчанию (колокольчик) | settings/sections/settings_silent_send.cpp:54 | settings/window/main_page.rs:524; messages/hush.rs:37; messages/later.rs:153 | есть | – | – | редкое |
 | Двойной клик: ответить или поставить реакцию | settings/sections/settings_chat.cpp:1298 | settings/window/main_page.rs:306 | есть | – | – | повседневное |
 | Выбор быстрой реакции | boxes/reactions_settings_box.cpp:632 | settings/window/main_page.rs:309; messages/quick.rs:53 | частично | Выбор из 16 зашитых эмодзи (messages/quick.rs:20); нет полного списка реакций, кастомных эмодзи и превью на сообщении | S | повседневное |
 | Кнопки ответа и реакции в углу сообщения | settings/sections/settings_chat.cpp:907; settings/sections/settings_chat.cpp:918 | реакция: settings/window/main_page.rs:428, messages/corner.rs:324, `corner_reaction_off` в layout.txt | частично | нет выключателя кнопки ответа: самой кнопки ответа в углу сообщения нет | S | вид |

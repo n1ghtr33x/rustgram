@@ -83,6 +83,7 @@ impl Rustgram {
                 ("Удаление набора", text, "Удалить")
             }
             // ConfirmChatListText of menu_mark_as_read.cpp, whose box has no title
+            Sure::HideSeen(_) => ("", t("lng_edit_privacy_lastseen_warning").into(), t("lng_continue")),
             Sure::ReadAll { folder } => {
                 let text = match *folder {
                     ALL => t("lng_context_mark_read_all_sure"),
@@ -188,6 +189,10 @@ impl Rustgram {
                     }
                 }
             },
+            Sure::HideSeen(access) => {
+                self.change_layout(|layout| layout.seen_warned = true, cx);
+                self.store_rules(crate::settings::window::Private::Status, access, window, cx);
+            }
             Sure::ReadAll { folder } => match client {
                 Some(client) => {
                     let request = functions::read_chat_list(crate::telegram::td::list_of(folder), client);

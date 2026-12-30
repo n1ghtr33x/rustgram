@@ -151,6 +151,9 @@ fn app_of(session: &types::Session) -> String {
     joined(&[&session.application_name, &session.application_version], " ")
 }
 
+/// kMaxDeviceModelLength
+pub const DEVICE_NAME: usize = 32;
+
 impl Rustgram {
     // Devices
 
@@ -165,7 +168,8 @@ impl Rustgram {
     /// ponytail: Telegram is told the name when the program starts, so another
     /// one waits for the next start.
     pub fn rename_device(&mut self, name: &str, cx: &mut Context<Self>) {
-        let name = Some(name.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|name| !name.is_empty());
+        let name: String = name.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(DEVICE_NAME).collect();
+        let name = Some(name).filter(|name| !name.is_empty());
         if name != self.layout.device {
             self.change_layout(|layout| layout.device = name, cx);
             self.notify_user(t("own_device_renamed").into(), cx);

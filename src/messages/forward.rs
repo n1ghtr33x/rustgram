@@ -209,6 +209,7 @@ impl Rustgram {
         let own = to == self.me;
         let ids: Vec<i64> = messages.iter().map(|message| message.id).collect();
         let one = ids.len() == 1;
+        let options = self.how_for(to).options();
         cx.spawn(async move |this, cx| {
             let result = async {
                 if own {
@@ -220,7 +221,7 @@ impl Rustgram {
                     None,
                     from,
                     ids,
-                    None,
+                    options,
                     nameless,
                     false,
                     client,

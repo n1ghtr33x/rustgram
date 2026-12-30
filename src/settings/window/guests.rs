@@ -216,7 +216,7 @@ impl Rustgram {
             gap().into_any_element(),
             head(t("lng_messages_privacy_exceptions")).into_any_element(),
         ]);
-        let free = settings.rules.get(&Private::Unpaid).map_or("...".into(), |access| access.always.words());
+        let free = settings.rules.get(&Private::Unpaid).map_or("...".into(), |access| access.always.words(|id| self.crowd(id)));
         body.extend([
             row("writers-free", Private::Unpaid.label(), free)
                 .on_click(cx.listener(|this, _, window, cx| this.ask_except(Private::Unpaid, true, window, cx)))

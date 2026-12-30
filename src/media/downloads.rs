@@ -187,9 +187,10 @@ impl Rustgram {
             });
             // They have come, or are not wanted any longer.
             for file in files_of(left.unwrap_or_default().into_iter(), client).await {
-                let _ = this.update(cx, |this, cx| match file.local.is_downloading_completed {
-                    true => this.file_ready(file.id, &file.local.path, cx),
-                    false => this.bar_drop(file.id, cx),
+                let _ = this.update(cx, |this, cx| {
+                    if !this.have(&file, cx) {
+                        this.bar_drop(file.id, cx);
+                    }
                 });
             }
         })

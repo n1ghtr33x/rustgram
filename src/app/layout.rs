@@ -70,6 +70,8 @@ pub struct Layout {
     pub ctrl_enter: bool,
     /// Messages go without a sound: Core::Settings::sendSilentByDefault
     pub silent: bool,
+    /// What hiding the last visit costs has been told: lastSeenWarningSeen
+    pub seen_warned: bool,
     /// A double click reacts instead of answering
     pub quick: bool,
     /// A wide chat has the messages of the user at the right too
@@ -214,7 +216,7 @@ impl Layout {
     }
 
     /// The settings that are only written down when they are on
-    fn flags(&mut self) -> [(&'static str, &mut bool); 29] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 30] {
         [
             ("wallpaper_tile", &mut self.tile_day),
             ("wallpaper_night_tile_off", &mut self.no_tile_night),
@@ -232,6 +234,7 @@ impl Layout {
             ("unread_folders_without_muted", &mut self.folders_no_muted),
             ("send_with_ctrl_enter", &mut self.ctrl_enter),
             ("send_silently", &mut self.silent),
+            ("last_seen_warned", &mut self.seen_warned),
             ("double_click_reacts", &mut self.quick),
             ("adaptive_wide_off", &mut self.no_wide),
             ("corner_reaction_off", &mut self.no_corner),

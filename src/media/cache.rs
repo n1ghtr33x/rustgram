@@ -421,10 +421,12 @@ impl Rustgram {
         cx.spawn(async move |this, cx| {
             let found = functions::get_storage_statistics(0, client).await;
             let _ = this.update(cx, |this, cx| match found {
-                Ok(StorageStatistics::StorageStatistics(found)) => {
+                // Another account may have come to the front, and the box is its own now.
+                Ok(StorageStatistics::StorageStatistics(found)) if this.shown => {
                     CACHE.with_borrow_mut(|cache| cache.sizes = Some(sizes_of(&found)));
                     cx.notify();
                 }
+                Ok(_) => {}
                 Err(error) => this.cache_failed(error, cx),
             });
         })

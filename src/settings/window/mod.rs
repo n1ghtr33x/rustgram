@@ -30,6 +30,7 @@ mod wallpapers;
 mod wheel;
 
 pub use account_page::*;
+pub use devices::DEVICE_NAME;
 use notifications::KINDS;
 pub use rows::*;
 pub use rules::*;

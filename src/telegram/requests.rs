@@ -966,9 +966,10 @@ impl Rustgram {
             story_poster_chat_id: chat,
             story_id: id,
         });
+        let options = self.how_for(chat).options();
         cx.spawn(async move |this, cx| {
             let result =
-                functions::send_message(chat, None, Some(story), None, content, client).await;
+                functions::send_message(chat, None, Some(story), options, content, client).await;
             let text = match result {
                 Ok(_) => "Ответ отправлен".to_string(),
                 Err(error) => format!("Не удалось отправить: {}", error.message),

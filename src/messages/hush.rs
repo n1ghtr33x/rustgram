@@ -35,7 +35,13 @@ pub fn fact_view(text: &SharedString, accent: Hsla) -> Div {
 impl Rustgram {
     /// How the next message goes to a chat.
     pub fn how_for(&self, chat: i64) -> How {
-        How { quiet: self.how.quiet || self.layout.silent || self.hushed.contains(&chat), ..self.how }
+        let quiet = self.how.quiet.unwrap_or_else(|| self.goes_quietly(chat));
+        How { quiet: quiet.then_some(true), ..self.how }
+    }
+
+    /// Whether messages go to a chat without a sound unless something else is chosen
+    pub fn goes_quietly(&self, chat: i64) -> bool {
+        self.layout.silent || self.hushed.contains(&chat)
     }
 
     pub fn note_hushed(&mut self, chat: i64, on: bool) {

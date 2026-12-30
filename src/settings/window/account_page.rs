@@ -26,6 +26,8 @@ const BIO: (i64, i64) = (70, 140);
 const LONGEST: &str = "bio_length_max";
 /// Ui::EditPeer::kMinUsernameLength and kUsernameCheckTimeout
 const SHORTEST: usize = 5;
+/// Ui::EditPeer::kMaxUsernameLength
+const LONGEST_NAME: usize = 32;
 const PAUSE: Duration = Duration::from_millis(200);
 /// Data::Birthday::kYearMin
 const FIRST_YEAR: i32 = 1875;
@@ -49,6 +51,18 @@ fn wrong_name(name: &str) -> Option<&'static str> {
         return Some(t("lng_username_bad_symbols"));
     }
     (name.len() < SHORTEST).then(|| t("lng_username_too_short"))
+}
+
+/// A field takes no more letters than that: setMaxLength.
+pub fn keep_short(field: &Entity<TextInput>, most: usize, cx: &mut Context<Rustgram>) {
+    cx.subscribe(field, move |_, field, event, cx| {
+        let text = field.read(cx).text();
+        if matches!(event, InputEvent::Changed) && text.chars().count() > most {
+            let text: String = text.chars().take(most).collect();
+            field.update(cx, |field, cx| field.set(&text, cx));
+        }
+    })
+    .detach();
 }
 
 /// How many days a month has. Without a year it can be a leap one.
@@ -139,6 +153,7 @@ impl Rustgram {
             }
         })
         .detach();
+        keep_short(&fields.username, LONGEST_NAME, cx);
         // It is wrapped, but a new line cannot be begun.
         cx.subscribe(&fields.bio, |_, field, event, cx| {
             let text = field.read(cx).text();
@@ -274,8 +289,8 @@ impl Rustgram {
         let changes = AccountChanges {
             name: ((&first, &last) != (&me.first, &me.last)).then_some((first, last)),
             username: (username != me.username).then_some(username),
-            // Not before the old one is known, or it would be lost.
-            bio: fields.old_bio.as_ref().is_some_and(|old| *old != bio).then_some(bio),
+            // Until the old one is known, an empty field does not mean that it goes.
+            bio: fields.old_bio.as_ref().map_or(!bio.is_empty(), |old| *old != bio).then_some(bio),
         };
         (changes != AccountChanges::default()).then_some(changes)
     }

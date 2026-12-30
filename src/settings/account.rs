@@ -792,7 +792,9 @@ impl Rustgram {
             let old = self.notes.get(user).cloned().unwrap_or_default();
             fields[0].update(cx, |field, cx| field.set(&old, cx));
         }
-        if let (Step::Device, Some(name)) = (&step, self.layout.device.clone()) {
+        if matches!(step, Step::Device) {
+            super::window::keep_short(&fields[0], super::window::DEVICE_NAME, cx);
+            let name = self.layout.device.clone().unwrap_or_default();
             fields[0].update(cx, |field, cx| field.set(&name, cx));
         }
         if let Step::Room { room } = &step {
@@ -1644,7 +1646,7 @@ impl Rustgram {
         });
     }
 
-    pub fn save_except(&mut self, except: Except, cx: &mut Context<Self>) {
+    pub fn save_except(&mut self, except: Except, window: &mut Window, cx: &mut Context<Self>) {
         let Except { purpose, chosen, first, .. } = except;
         if chosen == first {
             return;
@@ -1658,7 +1660,7 @@ impl Rustgram {
                 let rules = self.settings.as_ref().and_then(|settings| settings.rules.get(&private));
                 if let Some(access) = rules {
                     let new = access.with_exceptions(allow, chosen);
-                    self.store_rules(private, new, cx);
+                    self.store_rules(private, new, window, cx);
                 }
             }
         }
@@ -1849,7 +1851,7 @@ impl Rustgram {
             .filter(|(allow, _)| access.offers(*allow))
             .map(|(allow, label)| {
                 let id = if allow { "except-allow" } else { "except-refuse" };
-                row(id, private.words(label), access.exceptions(allow).words())
+                row(id, private.words(label), access.exceptions(allow).words(|id| self.crowd(id)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let who = if allow { Who::Nobody } else { Who::All };
                         if !this.rule_locked(private, who, cx) {
