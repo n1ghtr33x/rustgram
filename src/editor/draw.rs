@@ -309,7 +309,7 @@ fn write_text(text: &Text, (w, h): Pt, faint: bool, svg: &mut String) {
 pub fn emoji_png(index: u16) -> Vec<u8> {
     let sprite = emoji::sprite(index, 72., 1.);
     let mut pixels = sprite.as_bytes(0).unwrap_or_default().to_vec();
-    pixels.chunks_exact_mut(4).for_each(|pixel| pixel.swap(0, 2));
+    pixels.as_chunks_mut::<4>().0.iter_mut().for_each(|pixel| pixel.swap(0, 2));
     RgbaImage::from_raw(72, 72, pixels).map(|picture| png(&picture)).unwrap_or_default()
 }
 

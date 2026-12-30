@@ -155,7 +155,7 @@ impl View {
         let (w, h) = turn.size((area.w - POINT, area.h - POINT));
         // kExpansionRoomRatio
         let part = if room { 0.7 } else { 1. };
-        let scale = (w * part / canvas.w).min(h * part / canvas.h).min(1.).max(0.001);
+        let scale = (w * part / canvas.w).min(h * part / canvas.h).clamp(0.001, 1.);
         Self { turn, scale, center: area.center(), focus: canvas.center() }
     }
 

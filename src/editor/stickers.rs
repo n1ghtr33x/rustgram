@@ -84,7 +84,7 @@ fn read_picture(bytes: Vec<u8>) -> Result<RgbaImage> {
 fn read_frame(frame: &RenderImage) -> Result<RgbaImage> {
     let size = frame.size(0);
     let mut pixels = frame.as_bytes(0).unwrap_or_default().to_vec();
-    pixels.chunks_exact_mut(4).for_each(|pixel| pixel.swap(0, 2));
+    pixels.as_chunks_mut::<4>().0.iter_mut().for_each(|pixel| pixel.swap(0, 2));
     RgbaImage::from_raw(size.width.0 as u32, size.height.0 as u32, pixels).ok_or_else(|| anyhow!("no pixels"))
 }
 

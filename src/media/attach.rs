@@ -144,7 +144,7 @@ fn is_opus(path: &Path) -> bool {
 fn listen(path: &Path) -> Result<(i32, Vec<u8>)> {
     let wav = voice::to_wav(&fs::read(path)?)?;
     let rate = u32::from_le_bytes(wav[24..28].try_into()?);
-    let peaks = wav[44..].chunks_exact(2).map(|part| i16::from_le_bytes([part[0], part[1]]).unsigned_abs());
+    let peaks = wav[44..].as_chunks().0.iter().map(|part| i16::from_le_bytes(*part).unsigned_abs());
     let peaks: Vec<u16> = peaks.collect();
     Ok(((peaks.len() as u32).div_ceil(rate) as i32, shape(&peaks)))
 }

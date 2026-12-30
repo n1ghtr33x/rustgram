@@ -55,7 +55,7 @@ pub fn enhance(photo: &RgbImage, amount: u8) -> RgbImage {
             scope.spawn(move || {
                 for (y, line) in part.chunks_mut(row).enumerate() {
                     let (tile_y, far_y) = between(((number * rows + y) as f32 + 0.5) / h as f32);
-                    for (x, point) in line.chunks_exact_mut(3).enumerate() {
+                    for (x, point) in line.as_chunks_mut::<3>().0.iter_mut().enumerate() {
                         let (tile_x, far_x) = between((x as f32 + 0.5) / w as f32);
                         let most = point[0].max(point[1]).max(point[2]);
                         let light = |x: usize, y: usize| curves[(tile_y + y) * TILES + tile_x + x][most as usize];
