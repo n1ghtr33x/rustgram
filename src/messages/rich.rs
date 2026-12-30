@@ -631,7 +631,7 @@ pub fn draw(
                             .child(div().min_w_0().truncate().child(label))
                             .child(icon("chat_mini_copy", look.bar, scale))
                             .on_click(move |_, _, cx| {
-                                let _ = view.update(cx, |this, cx| this.copy_text(code.clone(), cx));
+                                let _ = view.update(cx, |this, cx| this.copy_code(key, code.clone(), cx));
                             }),
                     )
                     .child(styled)
@@ -816,7 +816,7 @@ pub fn draw(
                             let _ = view.update(cx, |this, cx| this.follow(link, window, cx));
                         } else if let Some(code) = within(&Kind::Code) {
                             let code = text.get(code.range.clone()).unwrap_or_default().to_string();
-                            let _ = view.update(cx, |this, cx| this.copy_text(code, cx));
+                            let _ = view.update(cx, |this, cx| this.copy_code(key, code, cx));
                         } else if let Some(start) = laid
                             .iter()
                             .map(|laid| &laid.range)
