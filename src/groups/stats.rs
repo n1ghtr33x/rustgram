@@ -991,7 +991,7 @@ impl Rustgram {
             .pb(px(11.))
             .rounded(px(8.))
             .bg(c("boxBg"))
-            .shadow_md()
+            .shadow(crate::kit::shadow::menu())
             .whitespace_nowrap()
             .text_size(px(12.))
             .line_height(px(16.));
