@@ -570,8 +570,18 @@ impl Rustgram {
         )
     }
 
-    /// A letter that is typed while nothing has the focus goes to the field
-    /// that it is meant for: the message, or without a chat the search.
+    /// The field that is meant while nothing has the focus: the message, or
+    /// without a chat the search
+    fn field_away(&self, window: &Window) -> Option<Entity<TextInput>> {
+        match self.selected {
+            // The narrow list has no field.
+            None => (!self.layout.collapsed || is_single(window)).then(|| self.search.clone()),
+            // A profile over the chat hides the field too.
+            Some(_) => (self.can_write() && !self.may_start() && !self.sections.hides).then(|| self.composer.clone()),
+        }
+    }
+
+    /// A letter that is typed while nothing has the focus goes to `field_away`.
     fn key_type_away(&mut self, keystroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(text) = typed(keystroke) else { return false };
         // While something is recorded, the bar of the recording stands in
@@ -580,13 +590,7 @@ impl Rustgram {
         if !self.root_focus.is_focused(window) || busy {
             return false;
         }
-        let field = match self.selected {
-            // The narrow list has no field.
-            None if self.layout.collapsed && !is_single(window) => return false,
-            None => self.search.clone(),
-            Some(_) if self.can_write() && !self.may_start() => self.composer.clone(),
-            Some(_) => return false,
-        };
+        let Some(field) = self.field_away(window) else { return false };
         window.focus(&field.focus_handle(cx), cx);
         // redirectKeyToSearch: the space bar leads to the search and writes nothing.
         if self.selected.is_some() || text != " " {
@@ -599,14 +603,7 @@ impl Rustgram {
     fn key_paste_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let busy = self.recordings.current.is_some() || menu_shown(window, cx) || self.keys_covered(cx);
         let nowhere = !self.root_focus.is_focused(window) || busy;
-        let field = match self.selected {
-            _ if nowhere => None,
-            None if self.layout.collapsed && !is_single(window) => None,
-            None => Some(self.search.clone()),
-            Some(_) if self.can_write() && !self.may_start() => Some(self.composer.clone()),
-            Some(_) => None,
-        };
-        let Some(field) = field else { return cx.propagate() };
+        let Some(field) = self.field_away(window).filter(|_| !nowhere) else { return cx.propagate() };
         window.focus(&field.focus_handle(cx), cx);
         field.update(cx, |field, cx| field.paste(window, cx));
     }
