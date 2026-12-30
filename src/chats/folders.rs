@@ -1,12 +1,13 @@
 //! Making and changing folders of chats.
 
 use crate::{
+    chats::{rows::photo_of, secret::Ask},
     kit::boxes::{Dialog, checkbox},
     kit::emoji,
     kit::icons::icon,
     kit::input::{InputEvent, TextInput},
     kit::lang::{t, tf, tn},
-    telegram::model::{ALL, ARCHIVE, Chat, ChatKind, Folder, folder_icon, plural},
+    telegram::model::{ALL, ARCHIVE, Chat, ChatKind, Folder, folder_icon},
     kit::theme::c,
     ui::{Rustgram, avatar, menu_item, popup},
 };
@@ -209,6 +210,10 @@ impl Rustgram {
                 }),
             ));
         }
+        let words = t("own_folder_look");
+        items.push(menu_item("folder-look", "menu_customize", words, scale).on_click(cx.listener(
+            |this, _, window, cx| this.ask(Dialog::Secret(Ask::FolderLook), window, cx),
+        )));
         items.push(menu_item("folder-new", "menu_add", "Новая папка", scale).on_click(cx.listener(
             |this, _, window, cx| {
                 this.folder_menu = None;
@@ -219,7 +224,7 @@ impl Rustgram {
             items.push(menu_item("folder-delete", "menu_delete", "Удалить папку", scale).on_click(
                 cx.listener(move |this, _, window, cx| {
                     this.folder_menu = None;
-                    this.ask(Dialog::DeleteFolder { id }, window, cx);
+                    this.folder_drop_ask(id, window, cx);
                 }),
             ));
         }
@@ -403,14 +408,22 @@ impl Rustgram {
     }
 
     pub fn delete_folder(&mut self, id: i32, cx: &mut Context<Self>) {
+        self.drop_folder(id, Vec::new(), cx);
+    }
+
+    /// Deletes a folder, and leaves these chats of it.
+    pub fn drop_folder(&mut self, id: i32, leave: Vec<i64>, cx: &mut Context<Self>) {
         if let Some(client) = self.td.as_ref().map(|td| td.client) {
-            let request = functions::delete_chat_folder(id, Vec::new(), client);
+            let request = functions::delete_chat_folder(id, leave, client);
             self.attempt("Не удалось удалить папку", cx, request);
             return;
         }
         self.folders.retain(|folder| folder.id != id);
         for chat in &mut self.chats {
-            chat.lists.remove(&id);
+            match leave.contains(&chat.id) {
+                true => chat.lists.clear(),
+                false => drop(chat.lists.remove(&id)),
+            }
         }
         if self.folder == id {
             self.folder = ALL;
@@ -535,16 +548,42 @@ impl Rustgram {
             div().children(boxes)
         };
         let (inside, outside) = (rules(&INSIDE), rules(&OUTSIDE));
-        let chats = |key: &'static str, inside: bool| {
-            let count = if inside {
-                folder.included_chat_ids.len() + folder.pinned_chat_ids.len()
-            } else {
-                folder.excluded_chat_ids.len()
-            } as i32;
-            let label = match count {
-                0 => "Выбрать чаты".to_string(),
-                n => format!("Выбрано: {n} {}", plural(n, ["чат", "чата", "чатов"])),
+        // FilterChatsPreview: the chosen chats, each with a cross
+        let shown = |inside: bool| {
+            let ids: Vec<i64> = match inside {
+                true => folder.pinned_chat_ids.iter().chain(&folder.included_chat_ids).copied().collect(),
+                false => folder.excluded_chat_ids.clone(),
             };
+            let rows = ids.into_iter().filter_map(|id| self.chat(id)).map(|chat| {
+                let id = chat.id;
+                let cross = div()
+                    .id(("folder-chat-drop", id as u64))
+                    .flex_none()
+                    .p(px(4.))
+                    .rounded_full()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(c("windowBgRipple")))
+                    .child(icon("simple_close", c("menuIconFg"), scale))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(editing) = this.editing() {
+                            toggle(&mut editing.folder, id, inside);
+                        }
+                        cx.notify();
+                    }));
+                div()
+                    .h(px(44.)) // windowFilterSmallItem
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(photo_of(chat, self.me, 34., scale))
+                    .child(div().flex_1().min_w_0().truncate().child(emoji::text(&self.chat_name(id))))
+                    .child(cross)
+            });
+            div().mt(px(8.)).children(rows.collect::<Vec<_>>())
+        };
+        let (kept, barred) = (shown(true), shown(false));
+        let chats = |key: &'static str, inside: bool| {
+            let label = if inside { t("lng_filters_add_chats") } else { t("lng_filters_remove_chats") };
             div()
                 .id(key)
                 .mt(px(12.))
@@ -621,9 +660,11 @@ impl Rustgram {
                     .child(head("В папке"))
                     .child(inside)
                     .child(add)
+                    .child(kept)
                     .child(head("Кроме"))
                     .child(outside)
                     .child(drop)
+                    .child(barred)
                     .child(head("Цвет метки"))
                     .child(div().mt(px(8.)).flex().gap(px(5.)).children(colors))
                     .child(head("Значок"))

@@ -176,6 +176,43 @@ impl Rustgram {
         cx.notify();
     }
 
+    /// windowFiltersButton, and those with the name or the icon alone
+    fn folder_face(&self, picture: &'static str, icon_fg: gpui::Hsla, name: &str, fg: gpui::Hsla, scale: f32) -> Div {
+        let (icons, names) = self.layout.folders_look.parts(false);
+        let height = match (icons, names) {
+            (true, true) => 62., // minHeight
+            (true, false) => 54.,
+            (false, _) => 44.,
+        };
+        div()
+            .relative()
+            .flex_none()
+            .w_full()
+            .h(px(height))
+            .cursor_pointer()
+            .child(anim::ripple_of("ripple", anim::Shape::Rect, "sideBarBgRipple"))
+            .when(icons, |el| {
+                let top = if names { 6. } else { 9. };
+                el.child(icon(picture, icon_fg, scale).absolute().left(px(18.)).top(px(top)))
+            })
+            .when(names, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .top(px(if icons { 40. } else { 15. })) // textTop
+                        .left(px(4.))
+                        .right(px(4.))
+                        .flex()
+                        .justify_center()
+                        .text_size(px(11.))
+                        .line_height(px(15.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(fg)
+                        .child(div().min_w_0().truncate().child(emoji::text(name))),
+                )
+            })
+    }
+
     pub fn folder_button(&self, folder: &Folder, scale: f32, cx: &mut Context<Self>) -> Stateful<Div> {
         let id = folder.id;
         // The archive belongs to the usual list.
@@ -187,30 +224,11 @@ impl Rustgram {
             (c("sideBarTextFg"), c("sideBarIconFg"), c("sideBarBg"))
         };
         let (unread, muted) = self.unread_in(id);
-        div()
+        // badgePosition of windowFiltersButton and of windowFiltersButtonTextOnly
+        let (beside, above) = if self.layout.folders_look.parts(false).0 { (39f32, 5.) } else { (51., -1.) };
+        self.folder_face(folder.icon, icon_fg, &folder.name, fg, scale)
             .id(("folder", id as u64))
-            .relative()
-            .flex_none()
-            .w_full()
-            .h(px(62.)) // windowFiltersButton.minHeight
             .bg(bg)
-            .cursor_pointer()
-            .child(anim::ripple_of("ripple", anim::Shape::Rect, "sideBarBgRipple"))
-            .child(icon(folder.icon, icon_fg, scale).absolute().left(px(18.)).top(px(6.)))
-            .child(
-                div()
-                    .absolute()
-                    .top(px(40.)) // textTop
-                    .left(px(4.))
-                    .right(px(4.))
-                    .flex()
-                    .justify_center()
-                    .text_size(px(11.))
-                    .line_height(px(15.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(fg)
-                    .child(div().min_w_0().truncate().child(emoji::text(&folder.name))),
-            )
             .when(unread > 0, |el| {
                 let text = unread.to_string();
                 let width = (8. + 7. * text.len() as f32).max(17.);
@@ -218,8 +236,8 @@ impl Rustgram {
                 el.child(
                     div()
                         .absolute()
-                        .top(px(5.))
-                        .left(px((39f32).min(FOLDERS - width - 10.) - 2.))
+                        .top(px(above))
+                        .left(px(beside.min(FOLDERS - width - 10.) - 2.))
                         .p(px(2.)) // badgeStroke
                         .rounded(px(10.5))
                         .bg(bg)
@@ -270,34 +288,10 @@ impl Rustgram {
         let buttons: Vec<_> =
             folders.map(|folder| self.folder_place(folder.id, false, self.folder_button(folder, scale, cx), cx)).collect();
         // openFiltersSettings
-        let setup = div()
+        let (icon_fg, fg) = (c("sideBarIconFg"), c("sideBarTextFg"));
+        let setup = self
+            .folder_face("folders_folders_edit", icon_fg, t("lng_filters_setup"), fg, scale)
             .id("edit-folders")
-            .relative()
-            .flex_none()
-            .w_full()
-            .h(px(62.))
-            .cursor_pointer()
-            .child(anim::ripple_of("ripple", anim::Shape::Rect, "sideBarBgRipple"))
-            .child(
-                icon("folders_folders_edit", c("sideBarIconFg"), scale)
-                    .absolute()
-                    .left(px(18.))
-                    .top(px(6.)),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .top(px(40.))
-                    .left_0()
-                    .right_0()
-                    .flex()
-                    .justify_center()
-                    .text_size(px(11.))
-                    .line_height(px(15.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(c("sideBarTextFg"))
-                    .child(t("lng_filters_setup")),
-            )
             .on_click(cx.listener(|this, _, window, cx| {
                 this.open_settings(window, cx);
                 this.turn_to(crate::settings::window::Page::Folders, window, cx);
@@ -363,9 +357,10 @@ impl Rustgram {
             )
     }
 
-    /// The folders above the chats in a narrow window: chatsFiltersTabs.
-    pub fn folder_tabs(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// The folders above the chats, in a narrow window or by choice: chatsFiltersTabs.
+    pub fn folder_tabs(&self, scale: f32, cx: &mut Context<Self>) -> Stateful<Div> {
         let lit = self.folder_lit();
+        let (icons, names) = self.layout.folders_look.parts(true);
         let tabs: Vec<_> = self
             .folders_now()
             .into_iter()
@@ -390,7 +385,11 @@ impl Rustgram {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c(fg))
                     .child(anim::ripple_of("ripple", anim::Shape::Rect, if active { "lightButtonBgOver" } else { "windowBgOver" }))
-                    .child(emoji::text(name))
+                    .when(icons, |el| {
+                        let picture = icon(folder.icon, c(fg), scale * 2. / 3.);
+                        el.child(picture.flex_none().size(px(24.)))
+                    })
+                    .when(names, |el| el.child(emoji::text(name)))
                     .when(unread > 0, |el| {
                         let count = unread.to_string();
                         el.child(badge(count, c(bg), c("dialogsUnreadFg"), 19.).px(px(6.)))
@@ -661,10 +660,11 @@ impl Rustgram {
                     }),
             )
             .when(crossed && !narrow, |el| el.child(self.global_filters(scale, cx)))
-            .when(tabs && !(crossed && !narrow), |el| el.child(self.folder_tabs(cx)))
+            .when(tabs && !(crossed && !narrow), |el| el.child(self.folder_tabs(scale, cx)))
             .when(unfolded > 0., |el| {
                 el.child(div().flex_none().w_full().h(px(FULL * unfolded)).overflow_hidden().children(large))
             })
+            .children(self.shared_bar(scale, cx).filter(|_| !searching && !narrow))
             .children(self.entrance_plate(narrow, cx))
             .children(self.birthday_plate(narrow, scale, cx))
             .when(self.folder == ARCHIVE && !searching, |el| {

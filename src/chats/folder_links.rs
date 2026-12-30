@@ -3,6 +3,8 @@
 use crate::{
     kit::boxes::Dialog,
     kit::emoji,
+    kit::icons::icon,
+    kit::lang::t,
     telegram::model::plural,
     settings::window::toggle_named,
     kit::theme::c,
@@ -10,7 +12,7 @@ use crate::{
 };
 use gpui::{Context, Div, Window, div, prelude::*, px};
 use tdlib_rs::{
-    enums::{ChatFolderInviteLink, ChatFolderInviteLinkInfo, ChatFolderInviteLinks, Chats},
+    enums::{ChatFolderInviteLinkInfo, ChatFolderInviteLinks},
     functions, types,
 };
 
@@ -93,17 +95,17 @@ impl Rustgram {
         .detach();
     }
 
-    /// Makes a link with all chats of the folder that can be shared.
-    pub fn make_folder_link(&mut self, cx: &mut Context<Self>) {
+    /// Enter in the box with the links. A link needs a choice of chats first,
+    /// and the button for it is among the links.
+    pub fn make_folder_link(&mut self, _: &mut Context<Self>) {}
+
+    /// Makes a link with these chats of the folder. The box with its links is open.
+    pub fn new_folder_link(&mut self, folder: i32, chosen: Vec<i64>, cx: &mut Context<Self>) {
         let client = self.td.as_ref().map(|td| td.client);
-        let Some(Dialog::FolderLinks(links)) = &mut self.dialog else { return };
-        if links.busy || links.links.is_none() {
-            return;
-        }
-        let folder = links.folder;
+        let Some(links) = self.folder_links(folder) else { return };
         let Some(client) = client else {
             if let Some(all) = &mut links.links {
-                all.push((format!("https://t.me/addlist/primer{}", all.len() + 1), 2));
+                all.push((format!("https://t.me/addlist/primer{}", all.len() + 1), chosen.len()));
             }
             cx.notify();
             return;
@@ -111,32 +113,10 @@ impl Rustgram {
         links.busy = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let made = async {
-                let Chats::Chats(found) =
-                    functions::get_chats_for_chat_folder_invite_link(folder, client).await?;
-                if found.chat_ids.is_empty() {
-                    return Ok(None);
-                }
-                let ChatFolderInviteLink::ChatFolderInviteLink(made) =
-                    functions::create_chat_folder_invite_link(
-                        folder,
-                        String::new(),
-                        found.chat_ids,
-                        client,
-                    )
-                    .await?;
-                Ok(Some(made))
-            };
-            let made: Result<_, types::Error> = made.await;
+            let made = functions::create_chat_folder_invite_link(folder, String::new(), chosen, client).await;
             let _ = this.update(cx, |this, cx| {
-                match made {
-                    Ok(Some(_)) => {}
-                    Ok(None) => this.notify_user(
-                        "Поделиться нечем: подходят публичные чаты и те, куда вы можете приглашать"
-                            .into(),
-                        cx,
-                    ),
-                    Err(error) => this.link_failed(error, cx),
+                if let Err(error) = made {
+                    this.link_failed(error, cx);
                 }
                 this.load_folder_links(folder, cx);
             });
@@ -176,7 +156,7 @@ impl Rustgram {
             .iter()
             .enumerate()
             .map(|(at, (link, count))| {
-                let (copied, dropped) = (link.clone(), link.clone());
+                let (copied, shown, dropped) = (link.clone(), link.clone(), link.clone());
                 div()
                     .id(("folder-link", at))
                     .flex()
@@ -192,6 +172,19 @@ impl Rustgram {
                             .min_w_0()
                             .child(div().truncate().child(link.replace("https://", "")))
                             .child(div().text_color(dim).child(chats(*count))),
+                    )
+                    .child(
+                        div()
+                            .id(("folder-link-qr", at))
+                            .flex_none()
+                            .p(px(4.))
+                            .rounded(px(4.))
+                            .hover(|s| s.bg(c("windowBgRipple")))
+                            .child(icon("menu_qr_code", c("menuIconFg"), self.chat_list.scale))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.ask(Dialog::Qr(shown.clone()), window, cx);
+                            })),
                     )
                     .child(
                         div()
@@ -214,7 +207,21 @@ impl Rustgram {
             .max_h(px(280.))
             .overflow_y_scroll()
             .children(rows);
-        (body.child(list), if links.busy { "" } else { "Создать ссылку" })
+        let new = div()
+            .id("folder-link-new")
+            .mt(px(10.))
+            .mx(px(-24.))
+            .px(px(24.))
+            .py(px(10.))
+            .flex()
+            .gap(px(12.))
+            .cursor_pointer()
+            .text_color(c("lightButtonFg"))
+            .hover(|s| s.bg(c("lightButtonBgOver")))
+            .child(icon("menu_add", c("lightButtonFg"), self.chat_list.scale))
+            .child(t("lng_filters_link_create"))
+            .on_click(cx.listener(move |this, _, window, cx| this.folder_link_ask(folder, window, cx)));
+        (body.when(!links.busy, |el| el.child(new)).child(list), "")
     }
 
     /// Shows what is behind a link before anything is joined.

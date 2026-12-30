@@ -43,3 +43,5 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_order_failed" = "Could not change the order";
 "own_part_failed" = "Could not delete this part";
 "own_topic_failed" = "Could not save the topic";
+"own_folder_look" = "Look of the folders";
+"own_join_failed" = "Could not join the chats";

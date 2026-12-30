@@ -87,6 +87,8 @@ pub struct ListState {
     /// of the chosen chats
     pub archive_menu: Option<(Menu, Point<Pixels>)>,
     pub quiet: super::mute::Quiet,
+    /// What the folders that came by a link have new
+    pub shared: super::shared::Shared,
     /// The words that names are found by, as they are looked at with every
     /// frame of a search
     pub names: std::cell::RefCell<std::collections::HashMap<String, Vec<String>>>,
@@ -221,6 +223,7 @@ impl Rustgram {
         self.chat_list.focused = self.search.focus_handle(cx).is_focused(window);
         self.chat_list.narrow = !crate::app::layout::is_single(window) && self.layout.collapsed;
         self.forum_rows_preload(cx);
+        self.shared_follow(cx);
         let folder = self.folder;
         let account = self.client();
         if std::mem::replace(&mut self.chat_list.account, account) != account {
