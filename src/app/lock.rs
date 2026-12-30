@@ -125,7 +125,7 @@ impl Shell {
         LOCKED.store(true, Ordering::Relaxed);
         view.update(cx, |this, cx| {
             this.step_back(window, cx);
-            this.toaster.all.close(crate::app::notify::ALL, cx);
+            this.toaster.all.clear(cx);
         });
         for view in self.views().cloned().collect::<Vec<_>>() {
             view.update(cx, |this, cx| {

@@ -5,13 +5,14 @@ use crate::{
     kit::boxes::Dialog,
     calls::call_video::{self, CAMERAS, Picture},
     calls::call::{Call, Stage},
+    kit::anim,
     kit::emoji,
     kit::icons::icon,
     kit::theme::c,
     ui::{Rustgram, avatar},
 };
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, Context, Div, FontWeight, MouseButton, ObjectFit,
+    AnyElement, Context, Div, FontWeight, MouseButton, ObjectFit,
     RenderImage, Stateful, Window, div, img, prelude::*, px,
 };
 use std::{
@@ -24,6 +25,13 @@ use std::{
 
 /// titleHeight
 const TITLE: f32 = 24.;
+
+/// callWidthMin and callHeightMin
+const CARD: (f32, f32) = (380., 520.);
+/// photoSize of callBodyLayout
+const PHOTO: f32 = 160.;
+/// callButton
+const BUTTON: (f32, f32) = (68., 79.);
 
 type Images = [Option<Arc<RenderImage>>; 2];
 
@@ -50,6 +58,37 @@ impl Films {
     pub fn take(&self) -> Images {
         std::mem::take(&mut *self.waiting.lock().unwrap_or_else(PoisonError::into_inner))
     }
+}
+
+/// The circle of callButton
+pub fn call_circle(name: &'static str, color: &str, scale: f32) -> Div {
+    // White is not seen on what is light by day.
+    let fg = if color == "windowBgOver" { "windowBoldFg" } else { "windowFgActive" };
+    div()
+        .size(px(44.)) // bgSize
+        .rounded_full()
+        .bg(c(color))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(icon(name, c(fg), scale))
+}
+
+/// callButton: a circle with its middle 34 below the top, and a word under it
+pub fn call_button(id: &'static str, circle: impl IntoElement, label: &'static str) -> Stateful<Div> {
+    let circle = div().pt(px(4.)).h(px(64.)).flex().items_center().child(circle);
+    div()
+        .id(id)
+        .flex_none()
+        .w(px(BUTTON.0))
+        .h(px(BUTTON.1))
+        .flex()
+        .flex_col()
+        .items_center()
+        .cursor_pointer()
+        .child(circle.hover(|s| s.opacity(0.88)))
+        // callButtonLabel
+        .child(div().text_size(px(11.)).line_height(px(15.)).whitespace_nowrap().child(label))
 }
 
 fn is_camera(source: &str) -> bool {
@@ -262,39 +301,15 @@ impl Rustgram {
     }
 
     fn call_buttons(&self, call: &Call, scale: f32, cx: &mut Context<Self>) -> Div {
-        let round = |id, name, color: &str, label: &'static str| {
-            // White is not seen on what is light by day.
-            let fg = if color == "windowBgOver" { "windowBoldFg" } else { "windowFgActive" };
-            div()
-                .id(id)
-                .w(px(74.))
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(8.))
-                .cursor_pointer()
-                .child(
-                    div()
-                        .size(px(50.)) // callButton
-                        .rounded_full()
-                        .bg(c(color))
-                        .hover(|s| s.opacity(0.88))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(icon(name, c(fg), scale)),
-                )
-                .child(div().text_size(px(12.)).child(label))
-        };
+        let round = |id, name, color, label| call_button(id, call_circle(name, color, scale), label);
         let end = |label, cx: &mut Context<Self>| {
             round("call-end", "calls_call_discard", "callHangupBg", label)
                 .on_click(cx.listener(|this, _, _, cx| this.hang_up(cx)))
         };
-        let buttons = div().h(px(80.)).flex().justify_center();
+        let buttons = div().flex_none().h(px(BUTTON.1)).flex().justify_center();
         match call.stage {
             Stage::Ended(_) => buttons,
             Stage::Ready => buttons
-                .gap(px(14.))
                 .child(
                     round("call-close", "calls_call_cancel", "windowBgOver", "Закрыть")
                         .on_click(cx.listener(|this, _, _, cx| this.hang_up(cx))),
@@ -308,7 +323,6 @@ impl Rustgram {
                         .on_click(cx.listener(|this, _, _, cx| this.dial(false, cx))),
                 ),
             Stage::Incoming => buttons
-                .gap(px(14.))
                 .child(end("Отклонить", cx))
                 // The camera is never turned on without being asked for.
                 .when(call.video, |el| {
@@ -433,15 +447,17 @@ impl Rustgram {
                 })
         });
         let title = div()
-            .max_w(px(280.))
+            .max_w(px(CARD.0 - 24.)) // callInnerPadding
             .truncate()
-            .text_size(px(18.))
-            .line_height(px(26.))
+            .text_size(px(21.)) // callName
+            .line_height(px(29.))
             .font_weight(FontWeight::SEMIBOLD)
             .child(emoji::text(&name));
         let status = div()
-            .max_w(px(280.))
+            .max_w(px(CARD.0 - 24.))
             .text_center()
+            .text_size(px(14.)) // callStatus
+            .line_height(px(19.))
             .text_color(c(if filmed { "windowFgActive" } else { "windowSubTextFg" }))
             .child(self.call_status(call));
         let buttons = self.call_buttons(call, scale, cx);
@@ -461,7 +477,7 @@ impl Rustgram {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(avatar(call.user, &name, photo.as_ref(), 130.))
+                    .child(avatar(call.user, &name, photo.as_ref(), PHOTO))
             });
             let panel = div()
                 .absolute()
@@ -490,31 +506,40 @@ impl Rustgram {
                         .flex_col()
                         .items_center()
                         .child(title)
-                        .child(status.line_height(px(18.)))
+                        .child(status)
                         .children(secret.map(|secret| secret.mt(px(8.)))),
                 )
                 .children(own.as_ref().map(|image| corner(image, 200.).right(px(16.)).bottom(px(120.))))
-                .child(div().absolute().left_0().right_0().bottom(px(16.)).child(buttons))
+                .child(div().absolute().left_0().right_0().bottom(px(8.)).child(buttons))
                 .children(self.call_links(call, "windowFgActive", cx));
             return Some(panel.into_any_element());
         }
+        let row = |top: f32| div().absolute().top(px(top)).left_0().right_0().flex().justify_center();
+        let body = div()
+            .relative()
+            .flex_none()
+            .w_full()
+            .h(px(284.)) // callBodyLayout
+            .child(row(21.).child(avatar(call.user, &name, photo.as_ref(), PHOTO)))
+            .child(row(221.).child(title))
+            .child(row(254.).child(status));
         let card = div()
             .relative()
-            .w(px(320.))
-            .h(px(440.))
+            .w(px(CARD.0))
+            .h(px(CARD.1))
+            .max_h_full()
+            .overflow_hidden()
             .rounded(px(12.))
             .bg(c("boxBg"))
             .shadow(crate::kit::shadow::layer())
             .flex()
             .flex_col()
             .items_center()
-            .pt(px(44.))
-            .child(avatar(call.user, &name, photo.as_ref(), 130.))
-            .child(title.mt(px(18.)))
-            .child(status.mt(px(2.)))
-            .child(div().mt(px(14.)).h(px(60.)).children(secret))
             .child(div().flex_1())
-            .child(buttons.mb(px(20.)))
+            .child(body)
+            .child(div().flex_none().pt(px(6.)).h(px(66.)).children(secret))
+            .child(div().flex_1())
+            .child(buttons.mb(px(8.))) // callBottomControlsHeight
             .children(self.call_links(call, "windowActiveTextFg", cx));
         let shade = div()
             .absolute()
@@ -525,12 +550,8 @@ impl Rustgram {
             .justify_center()
             .bg(c("layerBg"))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(card)
-            .with_animation(
-                ("call-in", call.number),
-                Animation::new(Duration::from_millis(150)),
-                |el, shown| el.opacity(shown),
-            );
+            .child(card);
+        let shade = anim::show_as(("call-in", call.number), anim::QUICK, anim::linear, shade, |el, t| el.opacity(t));
         Some(shade.into_any_element())
     }
 }

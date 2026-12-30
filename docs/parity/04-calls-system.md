@@ -73,7 +73,7 @@
 | Просмотр трансляции (RTMP) | calls/group/calls_group_stream_join.cpp:92; calls/group/calls_group_panel.cpp:2086; calls/group/calls_group_panel.cpp:2943 | calls/group_call.rs:630; calls/group_view.rs:334 | частично | Нет заглушки «трансляция не идёт», пишет «участников» вместо «зрителей» | S | повседневное |
 | Отдельное окно видеочата | calls/group/calls_group_panel.cpp:365; calls/calls_window.cpp:88 | calls/group_view.rs:346 | частично | Слой внутри главного окна | L | вид |
 | Список участников со статусами (говорит, слушает, хочет говорить, «о себе») | calls/group/calls_group_members.cpp:986; calls/group/calls_group_members_row.cpp:26 | calls/group_view.rs:192; calls/group_view.rs:31 | есть | – | – | повседневное |
-| Анимация громкости голоса вокруг аватара | calls/group/calls_group_members_row.cpp:26 | calls/group_view.rs:252 | частично | Кольцо «говорит» без уровня громкости | M | вид |
+| Анимация громкости голоса вокруг аватара | calls/group/calls_group_members_row.cpp:26 | calls/loudness.rs:120; calls/call_helper.rs:247; calls/group_view.rs:250 | есть | – | – | вид |
 | Большая кнопка микрофона: включить, «вы в эфире», «выключен админом» | calls/group/calls_group_panel.cpp:883 | calls/group_view.rs:308; calls/group_call.rs:883 | есть | – | – | повседневное |
 | Поднять и опустить руку | calls/group/calls_group_panel.cpp:920; calls/group/calls_group_call.cpp:2222 | calls/group_call.rs:889 | есть | – | – | повседневное |
 | Пробел: говорить, пока нажат | calls/group/calls_group_panel.cpp:393 | – | нет | Нет клавиши | S | повседневное |
@@ -148,9 +148,9 @@
 | Выбор угла экрана | settings/sections/settings_notifications.cpp:1548; window/notifications_manager_default.cpp:61 | app/notify.rs:296 | нет | Всегда правый нижний | S | вид |
 | Сколько уведомлений показывать сразу (1–5) | settings/sections/settings_notifications.cpp:1555; settings/settings_notifications_common.h:37 | app/notify.rs:62 | нет | Всегда 3 | S | вид |
 | Выбор монитора для уведомлений | settings/sections/settings_notifications.cpp:1477 | app/notify.rs:155 | нет | Всегда основной монитор | S | редкое |
-| Очередь и кнопка «Скрыть все» | window/notifications_manager_default.cpp:221; window/notifications_manager_default.cpp:1325 | app/notify.rs:257; app/notify.rs:272 | есть | – | – | повседневное |
-| Ждёт, пока пользователь тронет компьютер, потом медленно гаснет; под курсором не гаснет | window/notifications_manager_default.cpp:785; window/notifications_manager_default.cpp:571; window/notifications_manager_default.cpp:1271 | app/notify.rs:395; app/notify.rs:202 | есть | – | – | вид |
-| Плавное появление и сдвиг окошек | window/notifications_manager_default.cpp:539; window/notifications_manager_default.cpp:556 | app/notify.rs:349 | частично | Гаснут плавно, а появляются и сдвигаются рывком | S | вид |
+| Очередь и кнопка «Скрыть все» | window/notifications_manager_default.cpp:221; window/notifications_manager_default.cpp:1325 | app/notify.rs:305-329 | есть | – | – | повседневное |
+| Ждёт, пока пользователь тронет компьютер, потом медленно гаснет; под курсором не гаснет | window/notifications_manager_default.cpp:785; window/notifications_manager_default.cpp:571; window/notifications_manager_default.cpp:1271 | app/notify.rs:250, 483-522 | есть | – | – | вид |
+| Плавное появление и сдвиг окошек | window/notifications_manager_default.cpp:539; window/notifications_manager_default.cpp:556 | app/notify.rs:175, 419, 483 | есть | – | – | вид |
 | Клик открывает чат на сообщении | window/notifications_manager.cpp:1496; window/notifications_manager.cpp:1561 | app/notify.rs:727; app/accounts.rs:241 | есть | – | – | повседневное |
 | Ответ прямо из уведомления | window/notifications_manager_default.cpp:1139; window/notifications_manager_default.cpp:1210 | app/notify.rs:684; app/notify.rs:615 | есть | – | – | повседневное |
 | «Отметить прочитанным» из уведомления | platform/win/notifications_manager_win.cpp:81; platform/win/notifications_manager_win.cpp:738 | – | нет | Кнопки нет (в эталоне она только у системных уведомлений) | S | повседневное |

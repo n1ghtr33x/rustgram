@@ -4,6 +4,7 @@
 
 use crate::{
     app::accounts::Ask,
+    kit::anim::{self, Run},
     kit::emoji, app::hidden,
     kit::icons::icon,
     kit::input::{InputEvent, TextInput},
@@ -21,6 +22,7 @@ use std::{
     collections::VecDeque,
     path::PathBuf,
     rc::Rc,
+    sync::atomic::Ordering,
     time::{Duration, Instant},
 };
 use tdlib_rs::{
@@ -55,9 +57,12 @@ const HIDE_ALL: f32 = 36.; // notifyHideAllHeight
 const DELTA_X: f32 = 6.;
 const DELTA_Y: f32 = 7.;
 const PHOTO: f32 = 62.;
-/// notifyWaitLongHide, notifySlowHide
-const WAIT: f32 = 3.;
-const FADE: f32 = 4.;
+/// notifyWaitLongHide, notifySlowHide and notifyFastAnim, in ms
+const WAIT: u64 = 3000;
+const SLOW: u64 = 4000;
+const FAST: u64 = 150;
+/// notifyActionsDuration
+const ACTIONS: u64 = 200;
 /// How many are shown at once
 const COUNT: usize = 3;
 const QUEUE: usize = 50;
@@ -92,6 +97,19 @@ struct Popup {
     hovered: bool,
     opacity: f32,
     reply: Option<Entity<TextInput>>,
+    /// It is on its way out and does nothing any more.
+    gone: bool,
+}
+
+/// How a window comes and goes: the opacity of internal::Widget
+#[derive(Clone, Copy, PartialEq)]
+enum Fade {
+    /// From this opacity on
+    Comes(f32),
+    /// hideSlow: nobody has cared about it.
+    Goes,
+    /// hideFast: it was closed.
+    Falls,
 }
 
 struct Shown {
@@ -105,6 +123,13 @@ struct Shown {
     born: u32,
     /// When it began to wait, after the user has touched the computer
     since: Option<Instant>,
+    fade: (Fade, Instant),
+    /// Its lower edge on the way to where it belongs, and where that is now
+    foot: Run,
+    to: f32,
+    at: f32,
+    /// The top and the height that its window was given last
+    placed: Option<(f32, f32)>,
 }
 
 /// The windows of all accounts, because they share the corner of the screen.
@@ -113,8 +138,12 @@ struct Stack {
     /// Oldest first
     shown: Vec<Shown>,
     hide_all: Option<Shown>,
+    /// Those that were closed and have not faded away yet
+    leaving: Vec<Shown>,
     queue: VecDeque<(Key, Note, WeakEntity<Rustgram>)>,
     ticking: bool,
+    /// Whether one is looked at or answered
+    held: bool,
 }
 
 #[derive(Clone, Default)]
@@ -142,15 +171,34 @@ fn stack(bottom: f32, heights: &[f32]) -> Vec<f32> {
     tops
 }
 
-/// How visible a window is after waiting for so many seconds.
-fn opacity(waited: f32) -> f32 {
-    (1. - (waited - WAIT) / FADE).clamp(0., 1.)
+/// How visible a window is after the share `t` of its animation.
+fn opacity(fade: Fade, t: f32) -> f32 {
+    match fade {
+        Fade::Comes(from) => from + (1. - from) * t,
+        Fade::Goes => 1. - anim::ease_in_circ(t),
+        Fade::Falls => 1. - t,
+    }
+}
+
+/// The share of its animation that is over. Without animations a window waits
+/// as long as it would fade, and is gone at once.
+fn share((fade, start): (Fade, Instant)) -> f32 {
+    match fade {
+        Fade::Goes if still() => (start.elapsed() >= Duration::from_millis(SLOW)) as u8 as f32,
+        Fade::Goes => anim::progress(start, SLOW),
+        _ => anim::progress(start, FAST),
+    }
+}
+
+fn still() -> bool {
+    anim::STILL.load(Ordering::Relaxed)
 }
 
 /// The part of the screen without the taskbar.
 fn area(cx: &App) -> Option<(f32, f32)> {
     if hidden::on() {
-        return Some((-28000., -28000.));
+        // Windows knows no places beyond -32768, whatever the scale.
+        return Some((-20000., -20000.));
     }
     let area = cx.primary_display()?.visible_bounds();
     Some((area.right().as_f32(), area.bottom().as_f32()))
@@ -264,19 +312,21 @@ impl Toasts {
             let shown = self.open(id, Some(note), main, cx);
             self.0.borrow_mut().shown.push(shown);
         }
-        let (waiting, button) = {
+        // moveWidgets
+        let (several, button) = {
             let stack = self.0.borrow();
-            (!stack.queue.is_empty(), stack.hide_all.is_some())
+            (!stack.queue.is_empty() || stack.shown.len() > 1, stack.hide_all.is_some())
         };
-        if waiting && !button {
+        if several && !button {
             let all = self.open(ALL, None, WeakEntity::new_invalid(), cx);
             self.0.borrow_mut().hide_all = Some(all);
-        } else if !waiting && button {
+        } else if !several && button {
             let all = self.0.borrow_mut().hide_all.take();
-            remove(all.and_then(|all| all.window), cx);
+            self.leave(all, cx);
+        } else if let Some(all) = self.0.borrow_mut().hide_all.as_mut().filter(|all| all.fade.0 == Fade::Goes) {
+            all.fade = (Fade::Comes(all.view.read(cx).opacity), Instant::now());
         }
-        self.arrange(cx);
-        self.tick(cx);
+        self.arrange(false, cx);
     }
 
     fn open(&self, id: Key, note: Option<Note>, main: WeakEntity<Rustgram>, cx: &mut App) -> Shown {
@@ -290,10 +340,13 @@ impl Toasts {
             if let Some(source) = source {
                 cx.observe(&source, |_, _, cx| cx.notify()).detach();
             }
-            Popup { id, all, note, main, hovered: false, opacity: 1., reply: None }
+            Popup { id, all, note, main, hovered: false, opacity: 0., reply: None, gone: false }
         });
         let (right, bottom) = area(cx).unwrap_or((WIDTH, HEIGHT));
-        let origin = point(px(right - DELTA_X - WIDTH), px(bottom - DELTA_Y - height));
+        // A new one comes from the edge of the screen, the button from the oldest.
+        let oldest = self.0.borrow().shown.first().map(|shown| shown.at);
+        let foot = oldest.filter(|_| id == ALL).unwrap_or(bottom);
+        let origin = point(px(right - DELTA_X - WIDTH), px(foot - height));
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                 origin,
@@ -330,8 +383,9 @@ impl Toasts {
                     let mut all = stack.shown.iter_mut().chain(&mut stack.hide_all);
                     let Some(shown) = all.find(|shown| shown.id == id) else { return false };
                     (shown.window, shown.handle) = (Some(window.into()), handle);
+                    shown.fade.1 = Instant::now();
                 }
-                toasts.arrange(cx);
+                toasts.tick(cx);
                 true
             });
             if !known {
@@ -342,100 +396,197 @@ impl Toasts {
         .detach();
         // SAFETY: no arguments.
         let born = unsafe { GetTickCount() };
-        Shown { id, chat, topic, view, window: None, handle: None, born, since: None }
+        let now = Instant::now();
+        Shown {
+            id,
+            chat,
+            topic,
+            view,
+            window: None,
+            handle: None,
+            born,
+            since: None,
+            fade: (Fade::Comes(0.), now),
+            foot: Run::at(foot),
+            to: foot,
+            at: foot,
+            placed: None,
+        }
     }
 
-    /// Moves the windows to their places.
-    fn arrange(&self, cx: &mut App) {
-        let Some((right, bottom)) = area(cx) else { return };
-        let places: Vec<_> = {
-            let stack = self.0.borrow();
-            let all: Vec<&Shown> = stack.hide_all.iter().chain(&stack.shown).collect();
+    /// Tells the windows where they belong. They go there, or stand there at
+    /// once when only the height of one of them is another.
+    fn arrange(&self, at_once: bool, cx: &mut App) {
+        let Some((_, bottom)) = area(cx) else { return };
+        {
+            let stack = &mut *self.0.borrow_mut();
+            let all: Vec<&mut Shown> = stack.hide_all.iter_mut().chain(&mut stack.shown).collect();
             let heights: Vec<f32> = all.iter().map(|shown| shown.view.read(cx).height()).collect();
             let tops = self::stack(bottom, &heights);
-            all.iter()
-                .zip(tops.into_iter().zip(heights))
-                .filter_map(|(shown, place)| Some((shown.handle?, place)))
-                .collect()
-        };
-        // Windows answers at once, when GPUI must not be busy.
-        cx.spawn(async move |_| {
-            for (handle, (top, height)) in places {
-                put(handle, right - DELTA_X - WIDTH, top, height);
+            for (shown, (top, height)) in all.into_iter().zip(tops.into_iter().zip(heights)) {
+                shown.to = top + height;
+                if at_once || still() {
+                    shown.foot = Run::at(shown.to);
+                }
             }
-        })
-        .detach();
+        }
+        self.tick(cx);
     }
 
+    /// Goes on while there is a window: often while one comes, leaves or moves.
     fn tick(&self, cx: &mut App) {
-        {
-            let mut stack = self.0.borrow_mut();
-            if stack.shown.is_empty() || std::mem::replace(&mut stack.ticking, true) {
-                return;
-            }
+        if std::mem::replace(&mut self.0.borrow_mut().ticking, true) {
+            return;
         }
         let toasts = self.clone();
         cx.spawn(async move |cx| {
             loop {
-                cx.background_executor().timer(Duration::from_millis(40)).await;
-                let more = cx.update(|cx| {
-                    toasts.age(cx);
-                    let mut stack = toasts.0.borrow_mut();
-                    stack.ticking = !stack.shown.is_empty();
-                    stack.ticking
+                let (moves, places) = cx.update(|cx| {
+                    let moves = toasts.age(cx);
+                    (moves, toasts.places(cx))
                 });
-                if !more {
-                    break;
+                // Windows answers at once, when GPUI must not be busy.
+                for (handle, x, top, height) in places {
+                    put(handle, x, top, height);
                 }
+                {
+                    let stack = &mut *toasts.0.borrow_mut();
+                    stack.ticking =
+                        !(stack.shown.is_empty() && stack.leaving.is_empty() && stack.hide_all.is_none());
+                    if !stack.ticking {
+                        break;
+                    }
+                }
+                let pause = Duration::from_millis(if moves { 12 } else { 40 });
+                cx.background_executor().timer(pause).await;
             }
         })
         .detach();
     }
 
-    fn age(&self, cx: &mut App) {
-        let mut old = Vec::new();
-        let mut fading = Vec::new();
-        {
-            let mut stack = self.0.borrow_mut();
+    /// The windows that have moved since they were asked last.
+    fn places(&self, cx: &App) -> Vec<(isize, f32, f32, f32)> {
+        let Some((right, _)) = area(cx) else { return Vec::new() };
+        let stack = &mut *self.0.borrow_mut();
+        let all = stack.hide_all.iter_mut().chain(&mut stack.shown);
+        all.filter_map(|shown| {
+            let handle = shown.handle?;
+            let height = shown.view.read(cx).height();
+            let place = (shown.at.round() - height, height);
+            (shown.placed.replace(place) != Some(place))
+                .then_some((handle, right - DELTA_X - WIDTH, place.0, place.1))
+        })
+        .collect()
+    }
+
+    /// Lets the windows wait, fade and move. Returns whether something is in a hurry.
+    fn age(&self, cx: &mut App) -> bool {
+        let (now, mut hurry) = (Instant::now(), false);
+        let (mut fading, mut over) = (Vec::new(), Vec::new());
+        let gone = {
+            let stack = &mut *self.0.borrow_mut();
             // While one is looked at or answered, none of them goes away.
             let held = stack.shown.iter().chain(&stack.hide_all).any(|shown| {
                 let view = shown.view.read(cx);
                 view.hovered || view.reply.is_some()
             });
-            for shown in &mut stack.shown {
-                if held || shown.since.is_none() {
-                    // Nobody touches a hidden check.
-                    shown.since = (hidden::on() || touched(shown.born)).then(Instant::now);
+            // startAllHiding: afterwards they do not wait again.
+            let let_go = std::mem::replace(&mut stack.held, held) && !held;
+            let queued = stack.queue.len() > 1;
+            for shown in stack.shown.iter_mut().chain(&mut stack.hide_all) {
+                let goes = shown.fade.0 == Fade::Goes;
+                let button = shown.id == ALL;
+                // Nobody touches a hidden check.
+                if shown.since.is_none() && (hidden::on() || touched(shown.born)) {
+                    shown.since = Some(now);
                 }
-                let visible =
-                    opacity(shown.since.map_or(0., |since| since.elapsed().as_secs_f32()));
-                if visible <= 0. {
-                    old.push(shown.id);
-                } else if visible != shown.view.read(cx).opacity {
-                    fading.push((shown.view.clone(), visible));
+                let waited = shown.since.is_some_and(|since| since.elapsed().as_millis() as u64 >= WAIT);
+                if held {
+                    shown.since = None;
+                    if goes {
+                        // hideStop
+                        shown.fade = (Fade::Comes(shown.view.read(cx).opacity), now);
+                    }
+                } else if !goes && if button { let_go && !queued } else { let_go || waited } {
+                    shown.fade = (Fade::Goes, now);
+                }
+                if shown.handle.is_some() {
+                    let (at, moves) = shown.foot.step(shown.to, FAST, now);
+                    shown.at = at;
+                    hurry |= moves;
                 }
             }
-        }
+            let all = stack.shown.iter().chain(&stack.hide_all).chain(&stack.leaving);
+            for shown in all.filter(|shown| shown.handle.is_some()) {
+                let t = share(shown.fade);
+                let visible = opacity(shown.fade.0, t);
+                if visible != shown.view.read(cx).opacity {
+                    fading.push((shown.view.clone(), visible));
+                }
+                hurry |= t < 1. && shown.fade.0 != Fade::Goes;
+            }
+            let before = stack.shown.len();
+            let mut stays = |shown: &Shown| {
+                let ends = !matches!(shown.fade.0, Fade::Comes(_)) && share(shown.fade) >= 1.;
+                if ends {
+                    over.push(shown.window);
+                }
+                !ends
+            };
+            stack.shown.retain(&mut stays);
+            stack.leaving.retain(&mut stays);
+            stack.hide_all = stack.hide_all.take().filter(&mut stays);
+            stack.shown.len() < before
+        };
         for (view, visible) in fading {
             view.update(cx, |view, cx| {
                 view.opacity = visible;
                 cx.notify();
             });
         }
-        for id in old {
-            self.close(id, cx);
+        for window in over {
+            remove(window, cx);
+        }
+        if gone {
+            self.fill(cx);
+        }
+        hurry || gone
+    }
+
+    /// Lets a window fade away where it stands.
+    fn leave(&self, shown: impl IntoIterator<Item = Shown>, cx: &mut App) {
+        for mut shown in shown {
+            if still() || shown.window.is_none() {
+                remove(shown.window, cx);
+                continue;
+            }
+            shown.fade = (Fade::Falls, Instant::now());
+            shown.view.update(cx, |view, cx| {
+                view.gone = true;
+                cx.notify();
+            });
+            self.0.borrow_mut().leaving.push(shown);
+        }
+        self.tick(cx);
+    }
+
+    /// Takes everything away at once: behind the passcode nothing may fade.
+    pub fn clear(&self, cx: &mut App) {
+        let stack = &mut *self.0.borrow_mut();
+        stack.queue.clear();
+        for shown in stack.shown.drain(..).chain(stack.leaving.drain(..)).chain(stack.hide_all.take()) {
+            remove(shown.window, cx);
         }
     }
 
     pub fn close(&self, id: Key, cx: &mut App) {
         if id == ALL {
-            let mut stack = self.0.borrow_mut();
-            stack.queue.clear();
-            let stack = &mut *stack;
-            let all: Vec<Shown> = stack.shown.drain(..).chain(stack.hide_all.take()).collect();
-            for shown in all {
-                remove(shown.window, cx);
-            }
+            let all: Vec<Shown> = {
+                let stack = &mut *self.0.borrow_mut();
+                stack.queue.clear();
+                stack.shown.drain(..).chain(stack.hide_all.take()).collect()
+            };
+            self.leave(all, cx);
             return;
         }
         let found = {
@@ -443,8 +594,8 @@ impl Toasts {
             let at = stack.shown.iter().position(|shown| shown.id == id);
             at.map(|at| stack.shown.remove(at))
         };
-        if let Some(shown) = found {
-            remove(shown.window, cx);
+        if found.is_some() {
+            self.leave(found, cx);
             self.fill(cx);
         }
     }
@@ -666,6 +817,12 @@ fn remove(window: Option<AnyWindowHandle>, cx: &mut App) {
     .detach();
 }
 
+/// The answer that Enter sends. A window that goes away has sent its own already.
+fn outgoing(gone: bool, take: impl FnOnce() -> String) -> Option<String> {
+    let text = if gone { String::new() } else { take() };
+    Some(text.trim().to_string()).filter(|text| !text.is_empty())
+}
+
 impl Popup {
     fn height(&self) -> f32 {
         match (&self.note, &self.reply) {
@@ -686,13 +843,14 @@ impl Popup {
         let input = cx.new(|cx| {
             TextInput::new("Написать ответ...", cx)
         });
-        let sender = view.clone();
-        cx.subscribe(&input, move |_, event, cx| match event {
-            InputEvent::Submitted => {
-                let view = sender.clone();
-                cx.defer(move |cx| Self::send(&view, cx));
+        // The window has the field, so the field may not have the window.
+        let sender = view.downgrade();
+        cx.subscribe(&input, move |_, event, cx| {
+            let Some(view) = sender.upgrade() else { return };
+            match event {
+                InputEvent::Submitted => cx.defer(move |cx| Self::send(&view, cx)),
+                _ => view.update(cx, |_, cx| cx.notify()),
             }
-            _ => sender.update(cx, |_, cx| cx.notify()),
         })
         .detach();
         let all = view.update(cx, |this, cx| {
@@ -704,15 +862,15 @@ impl Popup {
             window.activate_window();
         }
         window.focus(&input.focus_handle(cx), cx);
-        all.arrange(cx);
+        // changeNotificationHeight
+        all.arrange(true, cx);
     }
 
     fn send(view: &Entity<Self>, cx: &mut App) {
         let this = view.read(cx);
-        let (Some(input), Some(note)) = (&this.reply, this.note.clone()) else { return };
-        let text = input.read(cx).text().trim().to_string();
-        let (id, main) = (this.id, this.main.clone());
-        if !text.is_empty() {
+        let (Some(input), Some(note)) = (this.reply.clone(), this.note.clone()) else { return };
+        let (id, main, gone) = (this.id, this.main.clone(), this.gone);
+        if let Some(text) = outgoing(gone, || input.update(cx, |input, cx| input.take(cx))) {
             let _ = main.update(cx, |main, cx| main.answer_toast(id, note, text, cx));
         }
     }
@@ -820,28 +978,30 @@ impl Popup {
                         close(cx);
                     }),
             )
-            .when(may_reply && self.hovered, |el| {
-                el.child(
-                    div()
-                        .id("reply")
-                        .absolute()
-                        .right(px(8.))
-                        .bottom(px(8.))
-                        .h(px(28.))
-                        .px(px(10.))
-                        .rounded(px(6.))
-                        .flex()
-                        .items_center()
-                        .bg(c("notificationBg"))
-                        .text_color(c("lightButtonFg"))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .hover(|s| s.bg(c("lightButtonBgOver")))
-                        .child("ОТВЕТИТЬ")
-                        .on_click(move |_, window, cx| {
+            .when(may_reply, |el| {
+                let reply = div()
+                    .id("reply")
+                    .absolute()
+                    .right(px(8.))
+                    .bottom(px(8.))
+                    .h(px(28.))
+                    .px(px(10.))
+                    .rounded(px(6.))
+                    .flex()
+                    .items_center()
+                    .bg(c("notificationBg"))
+                    .text_color(c("lightButtonFg"))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .hover(|s| s.bg(c("lightButtonBgOver")))
+                    .child("ОТВЕТИТЬ")
+                    .when(self.hovered, |el| {
+                        el.on_click(move |_, window, cx| {
                             cx.stop_propagation();
                             Self::start_reply(&view, window, cx);
-                        }),
-                )
+                        })
+                    });
+                let shown = [self.hovered as u8 as f32];
+                el.child(anim::follow("actions", shown, ACTIONS, reply, |el, [t]| el.opacity(t)))
             })
             .into_any_element()
     }
@@ -918,6 +1078,7 @@ impl Render for Popup {
             })
             .child(body)
             .children(reply)
+            .when(self.gone, |el| el.child(div().absolute().inset_0().occlude()))
     }
 }
 
@@ -933,10 +1094,23 @@ mod tests {
     }
 
     #[test]
-    fn they_wait_and_fade() {
-        assert_eq!((opacity(0.), opacity(WAIT)), (1., 1.));
-        assert_eq!(opacity(WAIT + FADE / 2.), 0.5);
-        assert_eq!(opacity(60.), 0.);
+    fn an_answer_is_sent_once() {
+        let mut field = " On my way ".to_string();
+        let mut enter = |gone| outgoing(gone, || std::mem::take(&mut field));
+        assert_eq!(enter(false).as_deref(), Some("On my way"));
+        // The window is not closed yet, or it fades away.
+        assert_eq!((enter(false), enter(true)), (None, None));
+        assert_eq!(outgoing(true, || "again".into()), None);
+    }
+
+    #[test]
+    fn they_come_and_fade() {
+        assert_eq!([0., 0.5, 1.].map(|t| opacity(Fade::Comes(0.), t)), [0., 0.5, 1.]);
+        assert_eq!(opacity(Fade::Comes(0.5), 0.5), 0.75);
+        assert_eq!([0., 0.5, 1.].map(|t| opacity(Fade::Falls, t)), [1., 0.5, 0.]);
+        // anim::easeInCirc: most of the four seconds it is nearly whole.
+        assert_eq!([0., 0.6, 1.].map(|t| (opacity(Fade::Goes, t) * 100.).round()), [100., 80., 0.]);
+        assert_eq!(share((Fade::Comes(0.), Instant::now() - Duration::from_secs(1))), 1.);
     }
 
     #[test]

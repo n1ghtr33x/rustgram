@@ -219,9 +219,14 @@ async fn enter(calls: &NTgCalls, sealed: Option<i64>) -> Result<String> {
     Ok(join)
 }
 
-/// Who is speaking, by the number of their sound; the user is number zero.
+/// Who is speaking and how loud, by the number of their sound; the user is number zero.
 #[derive(Default)]
-struct Speakers(HashMap<i32, Instant>);
+struct Speakers {
+    /// When they were heard last
+    last: HashMap<i32, Instant>,
+    /// Their loudest sample since that was told, and whether it was more than nothing then
+    loud: HashMap<i32, (u16, bool)>,
+}
 
 /// Somebody who is quiet for so long has stopped speaking.
 const PAUSE: Duration = Duration::from_millis(600);
@@ -229,16 +234,36 @@ const PAUSE: Duration = Duration::from_millis(600);
 impl Speakers {
     /// Returns whether somebody has just begun to speak.
     fn hear(&mut self, source: i32, samples: &[i16]) -> bool {
+        let peak = samples.iter().map(|sample| sample.unsigned_abs()).max().unwrap_or(0);
+        let loudest = &mut self.loud.entry(source).or_default().0;
+        *loudest = peak.max(*loudest);
         let sum: f64 = samples.iter().map(|s| *s as f64 * *s as f64).sum();
         let loud = (sum / samples.len().max(1) as f64).sqrt() > 350.;
-        loud && self.0.insert(source, Instant::now()).is_none()
+        loud && self.last.insert(source, Instant::now()).is_none()
+    }
+
+    /// The loudness of those who are heard, and zero once for who is not any more.
+    /// A sample of 4000 is as loud as it gets, as in tgcalls.
+    fn levels(&mut self) -> Option<Value> {
+        let mut levels = serde_json::Map::new();
+        self.loud.retain(|source, (loudest, told)| {
+            let level = (std::mem::take(loudest) as f64 / 40.).min(100.).round() / 100.;
+            // The noise of a quiet room is nothing.
+            let level = if level < 0.05 { 0. } else { level };
+            if level > 0. || *told {
+                levels.insert(source.to_string(), json!(level));
+            }
+            *told = level > 0.;
+            *told
+        });
+        (!levels.is_empty()).then(|| levels.into())
     }
 
     /// Those who have stopped
     fn quiet(&mut self) -> Vec<i32> {
         let over: Vec<i32> =
-            self.0.iter().filter(|(_, last)| last.elapsed() > PAUSE).map(|(id, _)| *id).collect();
-        self.0.retain(|id, _| !over.contains(id));
+            self.last.iter().filter(|(_, last)| last.elapsed() > PAUSE).map(|(id, _)| *id).collect();
+        self.last.retain(|id, _| !over.contains(id));
         over
     }
 }
@@ -361,7 +386,8 @@ async fn talk() -> Result<()> {
     let mut beside = Queue::default();
     // Which film of the others is being watched
     let mut watched = None::<String>;
-    let mut check = tokio::time::interval(Duration::from_millis(200));
+    // kBlobUpdateInterval
+    let mut check = tokio::time::interval(Duration::from_millis(100));
     let began = Instant::now();
     let (sender, mut lines) = unbounded_channel();
     std::thread::spawn(move || {
@@ -380,8 +406,16 @@ async fn talk() -> Result<()> {
         let message = tokio::select! {
             message = lines.recv() => message,
             _ = check.tick() => {
-                for source in speakers.lock().unwrap_or_else(PoisonError::into_inner).quiet() {
+                // The thread of the sound needs them too and may not wait for a pipe.
+                let (quiet, levels) = {
+                    let mut speakers = speakers.lock().unwrap_or_else(PoisonError::into_inner);
+                    (speakers.quiet(), speakers.levels())
+                };
+                for source in quiet {
                     say(json!({ "speaks": source, "on": false }));
+                }
+                if let Some(levels) = levels {
+                    say(json!({ "levels": levels }));
                 }
                 continue;
             }
@@ -666,6 +700,21 @@ mod tests {
         assert_eq!(known.library_versions, ours);
         assert_eq!((known.min_layer, known.max_layer), LAYERS);
         assert!(known.udp_p2p && known.udp_reflector);
+    }
+
+    #[test]
+    fn loudness_is_told_until_it_is_quiet() {
+        let mut speakers = Speakers::default();
+        speakers.hear(7, &[0, -2000, 100]);
+        speakers.hear(7, &[1000]);
+        speakers.hear(0, &[i16::MIN]);
+        speakers.hear(5, &[100]);
+        assert_eq!(speakers.levels(), Some(json!({ "7": 0.5, "0": 1.0 })));
+        speakers.hear(7, &[50]);
+        assert_eq!(speakers.levels(), Some(json!({ "7": 0.0, "0": 0.0 })));
+        // Nothing is said about silence.
+        speakers.hear(7, &[50]);
+        assert_eq!(speakers.levels(), None);
     }
 
     #[test]
