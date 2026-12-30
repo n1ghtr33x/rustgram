@@ -398,7 +398,7 @@
 | Клик по левому и правому краю | Листать | просмотр | media/view/media_view_overlay_widget.cpp:8532-8534 | media/viewer.rs:1526, :1733 | есть | | – |
 | Клик мимо картинки | Закрыть | просмотр | media/view/media_view_overlay_widget.cpp:9044 | media/viewer.rs:1260 | есть | | – |
 | Клик и протяжка по полосе видео | Перемотка | видео | media/view/media_view_playback_controls.cpp:129-135 | media/viewer_film.rs:177, :643 | есть | | – |
-| Свайп влево и вправо (тачпад) | Листать медиа | просмотр | media/view/media_view_overlay_widget.cpp:8010-8052 | media/viewer.rs:1280 | частично | жест листает после 80px; нет кружка-индикатора; на настоящем тачпаде не проверено | S |
+| Свайп влево и вправо (тачпад) | Листать медиа | просмотр | media/view/media_view_overlay_widget.cpp:8010-8052 | media/viewer.rs:1967 | есть | на настоящем тачпаде не проверено | S |
 | Правая кнопка | Меню просмотра | просмотр | media/view/media_view_overlay_widget.cpp:9144 | media/viewer.rs:1616; media/viewer_menu.rs:231 | есть | – | – |
 | Окно «картинка в картинке» | Перетаскивать, менять размер, двойной клик | видео | media/view/media_view_pip.cpp:1018 | media/pip.rs:489, :525 | есть | – | – |
 | Клик по левой и правой части истории | Предыдущая и следующая | истории | media/view/media_view_overlay_widget.cpp:8535-8540 | stories/story.rs:643-649 | есть | | – |

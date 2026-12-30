@@ -39,7 +39,7 @@
 | Отдельное окно просмотра: оконный режим, свернуть, другой монитор | media/view/media_view_overlay_widget.cpp:1051, :1170, :3342 | media/viewer_window.rs | есть | на весь экран или в своём окне, кнопка заголовка переводит туда и обратно; второй монитор вживую не проверен | M | вид |
 | Предзагрузка соседних медиа | media/view/media_view_overlay_widget.cpp:4252 | media/viewer.rs:640 | есть | – | – | вид |
 | Защита от снимков экрана для защищённого контента | media/view/media_view_overlay_widget.cpp:957, :4964 | media/viewer.rs:376, :1367, :1391 | есть | – | – | редкое |
-| Листание жестом тачпада | media/view/media_view_overlay_widget.cpp:8006 | media/viewer.rs:1280 | частично | жест листает после 80px; нет кружка-индикатора жеста (Ui::Controls::SetupSwipeBack); на настоящем тачпаде не проверено | S | редкое |
+| Листание жестом тачпада | media/view/media_view_overlay_widget.cpp:8006 | media/viewer.rs:1967 | есть | кружок и порог как в Ui::Controls::SetupSwipeBack; на настоящем тачпаде не проверено | S | редкое |
 | Кнопка голосования и список голосов для опроса с медиа | media/view/media_view_overlay_widget.cpp:2097, :2158 | – | невозможно | нет в TDLib 1.8.61: в TDLib нет медиа в вариантах опроса: pollOption и poll без медиа (api.tl:390, 586); эталон: PollAnswerMediaItem (media/view/media_view_overlay_widget.cpp:2073-2090) | – | редкое |
 | Распознавание текста на фото | platform/win/text_recognition_win.h:15 | – | не применимо | на Windows в эталоне выключено (IsAvailable возвращает false) | – | редкое |
 
@@ -154,7 +154,7 @@
 | Поиск внутри раздела | info/media/info_media_widget.cpp:104 | people/media.rs:114, :244 | есть | – | – | повседневное |
 | Выделение нескольких, переслать и удалить | info/media/info_media_list_widget.cpp:598, :1660, :1669 | people/media.rs:275, :319, :331, :428 | есть | – | – | повседневное |
 | Меню элемента: в чат, переслать, показать в папке, отменить загрузку | info/media/info_media_list_widget.cpp:1464, :1555, :1583, :1609 | people/media.rs:346 | есть | – | – | повседневное |
-| Строки файлов, музыки, голосовых: загрузка и воспроизведение | overview/overview_layout.cpp:1047, :1439 | people/media.rs:743 | есть | – | – | повседневное |
+| Строки файлов, музыки, голосовых: загрузка и воспроизведение | overview/overview_layout.cpp:1047, :1439 | people/media.rs:780, 875 | есть | – | – | повседневное |
 | Ссылки: заголовок страницы и миниатюра | overview/overview_layout.cpp:2096 | people/media.rs:93, :660 | есть | – | – | вид |
 | Отдельно голосовые и отдельно кружки | info/media/info_media_voice_filter.cpp:23 | – | нет | фильтр | S | редкое |
 | GIF в сетке играют | overview/overview_layout.cpp:2658 | people/media.rs:601 | есть | – | – | вид |
