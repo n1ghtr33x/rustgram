@@ -5,10 +5,10 @@ use crate::{
     kit::boxes::Dialog,
     telegram::model::{ALL, ARCHIVE, Chat, ChatKind},
     chats::secret::{Ask, State},
-    kit::lang::t,
+    kit::{lang::t, theme::c},
     ui::{Rustgram, TITLE, TOP_BAR, menu_item, popup},
 };
-use gpui::{AnyElement, Context, Pixels, Point, prelude::*, px};
+use gpui::{AnyElement, Context, Pixels, Point, div, prelude::*, px};
 use tdlib_rs::functions;
 
 /// The chat with messages from Telegram itself; it cannot be archived.
@@ -50,6 +50,16 @@ impl Rustgram {
         if at.y > px(TITLE + TOP_BAR) {
             items.push(room_item("chat-window", scale).on_click(cx.listener(move |this, _, window, cx| {
                 this.room_ask_chat(id, window, cx)
+            })));
+        }
+        // addCreateTopic: not in the menu of a row of the list or of a tab
+        let above = at.y <= px(TITLE + TOP_BAR);
+        if above && chat.forum && chat.joined && !private {
+            let line = div().absolute().left_0().right_0().bottom(px(-6.)).h(px(1.)).bg(c("menuSeparatorFg"));
+            let item = menu_item("chat-new-topic", "menu_discussion", t("lng_forum_create_topic"), scale);
+            items.push(item.mb(px(11.)).child(line).on_click(cx.listener(move |this, _, window, cx| {
+                this.chat_menu = None;
+                this.topic_ask(id, None, window, cx)
             })));
         }
         if own {

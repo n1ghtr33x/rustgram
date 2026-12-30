@@ -598,6 +598,7 @@ impl Rustgram {
                     this.on_scroll(this.list.logical_scroll_top().item_ix, cx)
                 })))
                 .children(self.render_greeting(scale, cx))
+                .children(self.render_empty_topic())
                 .children(silent.then(|| self.render_bot_about(id, width, scale, cx)).flatten())
                 .children(self.corner_menu(scale, cx))
                 .children(self.corner_buttons(away, scale, cx).filter(|_| !self.panel.open && !self.record_covers()))

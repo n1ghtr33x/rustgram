@@ -133,7 +133,11 @@ impl Sections {
                 let at = self.stack.iter().position(same);
                 match at {
                     Some(at) => self.stack.truncate(at),
-                    None => self.stack.extend(self.open.clone()),
+                    // A topic without a message is gone when it is left.
+                    None => {
+                        let lasts = |thread: &Thread| thread.topic != Some(crate::chats::forum::DRAFT);
+                        self.stack.extend(self.open.clone().filter(|(_, open)| open.as_ref().is_none_or(lasts)))
+                    }
                 }
                 Some(at.is_some())
             }

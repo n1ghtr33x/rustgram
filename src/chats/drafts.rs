@@ -108,8 +108,9 @@ impl Rustgram {
             return None;
         }
         self.put_draft(id, root, draft.clone());
-        // Those of comments stay here.
-        let known = self.thread.as_ref().is_none_or(|thread| thread.topic.is_some());
+        // Those of comments stay here, and so does that of a topic which
+        // Telegram does not know yet.
+        let known = self.thread.as_ref().is_none_or(|thread| thread.topic.is_some_and(|id| id != super::forum::DRAFT));
         known.then(|| (id, self.topic(id), draft))
     }
 
@@ -121,7 +122,7 @@ impl Rustgram {
         }
     }
 
-    fn put_draft(&mut self, id: i64, root: i64, draft: Option<Draft>) {
+    pub(super) fn put_draft(&mut self, id: i64, root: i64, draft: Option<Draft>) {
         match (root, draft) {
             (0, draft) => {
                 if let Some(chat) = self.chat_mut(id) {

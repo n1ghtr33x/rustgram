@@ -30,6 +30,10 @@ impl Rustgram {
         if sticker.effect != 0 && !self.may_have_status() {
             return self.notify_user(t("lng_premium_summary_about_premium_stickers").into(), cx);
         }
+        let again = sticker.clone();
+        if self.topic_first(cx, move |this, cx| this.send_sticker(&again, cx)) {
+            return;
+        }
         let reply_to = self.reply_to.take();
         if self.td.is_some() {
             self.post_sticker(id, sticker, reply_to.map(|m| m.id), cx);
@@ -49,6 +53,15 @@ impl Rustgram {
     pub fn send_photos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // What is being edited would go as it was before.
         if self.editor_focus(cx).is_some() {
+            return;
+        }
+        let (view, place) = (cx.entity(), window.window_handle());
+        let again = move |_: &mut Self, cx: &mut Context<Self>| {
+            cx.defer(move |cx| {
+                let _ = place.update(cx, |_, window, cx| view.update(cx, |this, cx| this.send_photos(window, cx)));
+            })
+        };
+        if !self.photos.is_empty() && self.topic_first(cx, again) {
             return;
         }
         let photos = std::mem::take(&mut self.photos);
@@ -156,6 +169,9 @@ impl Rustgram {
         }
         if let Some(text) = self.slow_refusal(id, !silent, &self.passing_shown()) {
             return self.notify_user(text, cx);
+        }
+        if self.topic_first(cx, |this, cx| this.send(cx)) {
+            return;
         }
         let text = self.composer.read(cx).written().trim();
         self.composer.update(cx, |input, cx| input.take(cx));

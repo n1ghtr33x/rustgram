@@ -28,6 +28,9 @@ use tdlib_rs::{enums, functions, types};
 
 /// The topic every forum has
 pub(super) const GENERAL: i32 = 1;
+/// The number of a topic that only the user sees: its first message makes it
+/// (reserveCreatingId).
+pub const DRAFT: i32 = -1;
 /// kTopicsFirstLoad, and how many come after them
 const FIRST: i32 = 20;
 const PAGE: i32 = 100;
@@ -61,6 +64,11 @@ impl Topic {
     pub(super) fn looks(name: &str, color: i32, emoji: i64) -> Self {
         Self { name: name.into(), color, emoji, ..Self::default() }
     }
+
+    /// One that waits for its first message
+    pub(super) fn draft(name: &str, color: i32, emoji: i64) -> Self {
+        Self { id: DRAFT, own: true, ..Self::looks(name, color, emoji) }
+    }
 }
 
 #[derive(Default)]
@@ -83,12 +91,19 @@ pub struct Forums {
     /// chats, and how many of these requests are on their way
     asked: HashSet<i64>,
     asking: usize,
+    /// The topic that waits for its first message, and in which chat
+    pub draft: Option<(i64, Topic)>,
+    /// Telegram makes that topic at the moment.
+    making: bool,
     /// The topics that are tabs beside the messages
     pub tabs: super::tabs::Tabs,
 }
 
 impl Forums {
     pub fn topic(&self, chat: i64, id: i32) -> Option<&Topic> {
+        if id == DRAFT {
+            return self.draft.as_ref().filter(|(of, _)| *of == chat).map(|(_, topic)| topic);
+        }
         self.topics.get(&chat)?.iter().find(|topic| topic.id == id)
     }
 
@@ -195,6 +210,25 @@ impl Forums {
             };
             self.place(chat.id, topic);
         }
+    }
+}
+
+/// The place of a topic; `whole` when all its messages are here
+fn topic_thread(chat: i64, id: i32, whole: bool) -> Thread {
+    Thread {
+        chat,
+        root: id as i64,
+        roots: Vec::new(),
+        channel: chat,
+        post: 0,
+        count: 0,
+        topic: Some(id),
+        saved: false,
+        direct: false,
+        start: if whole { 0 } else { i64::MAX },
+        end: i64::MAX,
+        complete: whole,
+        loading: false,
     }
 }
 
@@ -488,28 +522,112 @@ impl Rustgram {
             }
             return;
         }
-        let demo = self.td.is_none();
-        let thread = Thread {
-            chat,
-            root: id as i64,
-            roots: Vec::new(),
-            channel: chat,
-            post: 0,
-            count: 0,
-            topic: Some(id),
-            saved: false, direct: false,
-            start: if demo { 0 } else { i64::MAX },
-            end: i64::MAX,
-            complete: demo,
-            loading: false,
-        };
-        self.enter_thread(thread, window, cx);
+        let draft = id == DRAFT;
+        self.enter_thread(topic_thread(chat, id, draft || self.td.is_none()), window, cx);
+        if draft {
+            return;
+        }
         if let Some(topic) = self.forums.topic_mut(chat, id) {
             topic.unread = 0;
         } else {
             self.refresh_topic(chat, id, cx);
         }
         self.load_thread(message, cx);
+    }
+
+    /// Before something is sent: a topic that waits for its first message is
+    /// made, and so is one for what is written to a bot past its topics
+    /// (prepareSendAction). `then` sends again when the topic is there; what
+    /// was written stays in the field until then. Returns whether to wait.
+    pub fn topic_first(&mut self, cx: &mut Context<Self>, then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static) -> bool {
+        let Some(chat) = self.selected.filter(|_| self.editing.is_none()) else { return false };
+        let draft = self.thread.as_ref().is_some_and(|thread| thread.topic == Some(DRAFT));
+        let tabs = &self.forums.tabs;
+        let bot = tabs.chats.contains(&chat) && !tabs.strict.contains(&chat) && !self.chat(chat).is_some_and(|chat| chat.forum);
+        let topic = match &self.forums.draft {
+            Some((_, topic)) if draft => topic.clone(),
+            _ if bot && self.thread.is_none() && self.reply_to.is_none() => {
+                Topic::looks(t("lng_bot_new_chat"), super::topic_box::next_color(model::now() as i32), 0)
+            }
+            _ => return false,
+        };
+        let root = self.thread.as_ref().map(|thread| thread.root);
+        let Some(client) = self.client() else {
+            let id = self.forums.make_up(chat, None, topic.name, topic.color);
+            if let Some(made) = self.forums.topic_mut(chat, id) {
+                made.emoji = topic.emoji;
+            }
+            self.topic_made(chat, id, cx);
+            then(self, cx);
+            return true;
+        };
+        if std::mem::replace(&mut self.forums.making, true) {
+            return true;
+        }
+        cx.spawn(async move |this, cx| {
+            let icon = types::ForumTopicIcon { color: topic.color, custom_emoji_id: topic.emoji };
+            let made = functions::create_forum_topic(chat, topic.name.clone(), !draft, icon, client).await;
+            let _ = this.update(cx, |this, cx| {
+                this.forums.making = false;
+                match made {
+                    Ok(enums::ForumTopicInfo::ForumTopicInfo(info)) => {
+                        let id = info.forum_topic_id;
+                        this.forums.place(chat, Topic { id, order: i64::MAX, own: true, ..topic });
+                        this.refresh_topic(chat, id, cx);
+                        if this.selected == Some(chat) && this.thread.as_ref().map(|thread| thread.root) == root {
+                            this.topic_made(chat, id, cx);
+                            then(this, cx);
+                        } else if draft {
+                            // Something else is open by now: what was written waits there.
+                            let text = this.draft_of(chat, DRAFT as i64);
+                            this.put_draft(chat, id as i64, text);
+                        }
+                    }
+                    Err(error) => this.notify_user(format!("{}: {}", t("own_topic_failed"), error.message), cx),
+                }
+            });
+        })
+        .detach();
+        true
+    }
+
+    /// The open chat goes on as this topic, with what is in the field.
+    fn topic_made(&mut self, chat: i64, id: i32, cx: &mut Context<Self>) {
+        // What is in the field goes along and is no draft of the old place.
+        let text = self.composer.read(cx).written();
+        self.composer.update(cx, |input, cx| input.take(cx));
+        self.save_draft(cx);
+        self.forums.draft = None;
+        self.thread = Some(topic_thread(chat, id, true));
+        self.composer.update(cx, |input, cx| input.put(&text, cx));
+        // It is the same section as before, so nothing slides.
+        self.sections.main = Default::default();
+        self.tabs_follow(chat, Some(id), cx);
+        self.rebuild();
+    }
+
+    /// EmptyPainter::fillAboutTopic: what an empty topic says
+    pub fn render_empty_topic(&self) -> Option<Div> {
+        let thread = self.thread.as_ref().filter(|thread| thread.complete && !thread.loading && self.rows.is_empty())?;
+        let topic = self.forums.topic(thread.chat, thread.topic?)?;
+        let (title, words) = match topic.own {
+            true => ("lng_forum_topic_created_title_my", "lng_forum_topic_created_body_my"),
+            false => ("lng_forum_topic_created_title", "lng_forum_topic_created_body"),
+        };
+        // historyGroupAboutPadding and historyGroupAboutHeaderSkip
+        let plate = div()
+            .px(px(24.))
+            .py(px(16.))
+            .rounded(px(12.5))
+            .bg(crate::kit::backdrop::service_at(&self.room_wall()))
+            .text_color(c("msgServiceFg"))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(10.))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(t(title)))
+            .child(div().pb(px(10.)).text_center().child(t(words)));
+        Some(div().absolute().inset_0().flex().items_center().justify_center().child(plate))
     }
 
     /// Opens the topic a message is in and scrolls to it.
@@ -1054,6 +1172,16 @@ impl Rustgram {
 
     pub fn render_topic_menu(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (forum, id, at) = self.forums.menu?;
+        let close = |this: &mut Self, cx: &mut Context<Self>| {
+            this.forums.menu = None;
+            cx.notify();
+        };
+        if id == DRAFT {
+            // Only the name and the icon are there to change.
+            let item = menu_item("topic-name", "menu_edit", t("lng_forum_topic_edit"), scale);
+            let item = item.on_click(cx.listener(move |this, _, window, cx| this.topic_ask(forum, Some(id), window, cx)));
+            return Some(popup(at, vec![item], cx.listener(move |this, _, _, cx| close(this, cx))));
+        }
         if let Some(menu) = self.mute_menu((forum, Some(id)), at, scale, cx) {
             return Some(menu);
         }
@@ -1165,10 +1293,7 @@ impl Rustgram {
         Some(popup(
             at,
             items,
-            cx.listener(|this, _, _, cx| {
-                this.forums.menu = None;
-                cx.notify();
-            }),
+            cx.listener(move |this, _, _, cx| close(this, cx)),
         ))
     }
 
@@ -1271,6 +1396,16 @@ mod tests {
         assert_eq!(ids(Some(3)), (vec![3, 2, 1], None));
         assert_eq!(ids(Some(2)), (vec![2, 3, 1], Some(2)));
         assert_eq!(ids(Some(4)), (vec![2, 3, 1], None));
+    }
+
+    #[test]
+    fn a_topic_that_waits_belongs_to_its_chat() {
+        let mut forums = Forums { draft: Some((7, Topic::draft("a", 0, 0))), ..Forums::default() };
+        assert!(forums.topic(7, DRAFT).is_some() && forums.topic(8, DRAFT).is_none());
+        // It is not among the others.
+        assert_eq!(forums.listed(7).count(), 0);
+        forums.place(7, Topic { id: 3, ..Topic::default() });
+        assert_eq!(forums.topic(7, 3).map(|topic| topic.id), Some(3));
     }
 
     #[test]
