@@ -123,6 +123,7 @@ msgOutDateFg: #a6a49b;
 msgOutServiceFg: #e08a6d;
 historyOutIconFg: #d97757;
 msgFileInBg: #c6613f;
+msgFileInBgOver: #d97757;
 msgFileOutBg: #c6613f;
 msgFile1Bg: #c6613f;
 historyFileInIconFg: #ffffff;

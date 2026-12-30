@@ -2,7 +2,7 @@
 //! Cards are entered on the page of the payment provider, never in this program.
 
 use crate::{
-    kit::boxes::Dialog,
+    kit::{self, boxes::Dialog},
     ui::Rustgram,
     kit::theme::c,
     bots::webapp::{Kind, Pending, theme},
@@ -10,6 +10,7 @@ use crate::{
 };
 use gpui::{Context, Div, FontWeight, SharedString, Window, div, prelude::*, px};
 use serde_json::json;
+use std::time::Instant;
 use tdlib_rs::{
     enums::{self, InputCredentials, InputInvoice, PaymentFormType, PaymentProvider},
     functions, types,
@@ -34,8 +35,10 @@ pub struct Bill {
     /// What the user sees of the card, and what the provider gets
     card: Option<(String, String)>,
     notes: Vec<String>,
-    /// How the mini app calls the invoice
-    slug: Option<String>,
+    /// The window of the mini app that has asked, and how it calls the invoice
+    slug: Option<(u64, String)>,
+    /// Since when it can be read
+    since: Instant,
 }
 
 impl Bill {
@@ -88,7 +91,7 @@ fn bill(
     form: types::PaymentForm,
     invoice: InputInvoice,
     seller: String,
-    slug: Option<String>,
+    slug: Option<(u64, String)>,
 ) -> Result<Bill, String> {
     let mut bill = Bill {
         invoice,
@@ -104,6 +107,7 @@ fn bill(
         card: None,
         notes: Vec::new(),
         slug,
+        since: Instant::now(),
     };
     match form.r#type {
         PaymentFormType::Stars(stars) => bill.total = price(stars.star_count, "XTR"),
@@ -191,7 +195,11 @@ impl Rustgram {
             self.answer_app("invoice_closed", answer);
             return;
         }
-        let slug = app.then(|| name.clone());
+        let slug = self.web_app.as_ref().filter(|_| app).map(|web| (web.serial, name.clone()));
+        if slug.is_some() {
+            // One at a time, from the first request on
+            self.web_pending = Some(Pending::Invoice(name.clone()));
+        }
         let invoice = InputInvoice::Name(types::InputInvoiceName { name });
         self.load_bill(invoice, slug, window, cx);
     }
@@ -199,7 +207,7 @@ impl Rustgram {
     fn load_bill(
         &mut self,
         invoice: InputInvoice,
-        slug: Option<String>,
+        slug: Option<(u64, String)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -221,6 +229,7 @@ impl Rustgram {
                 card: Some(("Карта из примера *4242".into(), "{}".into())),
                 notes: vec!["Это пример, ничего не спишется".into()],
                 slug,
+                since: Instant::now(),
             };
             self.show_bill(bill, window, cx);
             return;
@@ -238,6 +247,9 @@ impl Rustgram {
                 match made {
                     Ok(bill) => this.show_bill(bill, window, cx),
                     Err(text) => {
+                        if slug.is_some() {
+                            this.web_pending = None;
+                        }
                         this.notify_user(text, cx);
                         this.tell_app(&slug, "failed");
                     }
@@ -247,19 +259,39 @@ impl Rustgram {
         .detach();
     }
 
-    fn show_bill(&mut self, bill: Bill, window: &mut Window, cx: &mut Context<Self>) {
-        self.web_pending = bill.slug.clone().map(Pending::Invoice);
+    fn show_bill(&mut self, mut bill: Bill, window: &mut Window, cx: &mut Context<Self>) {
+        // Nothing is paid behind the passcode, and the app may be gone.
+        let waits = self.bill_waits(&bill);
+        if crate::app::lock::on() || bill.slug.is_some() && bill.card.is_none() && waits.is_none() {
+            return;
+        }
+        if waits.is_some() {
+            self.come_forward(window, cx);
+            self.web_pending = waits;
+        }
+        bill.since = Instant::now();
         self.ask(Dialog::Pay(Box::new(bill)), window, cx);
     }
 
-    fn tell_app(&self, slug: &Option<String>, status: &str) {
-        if let Some(slug) = slug {
-            self.answer_app("invoice_closed", json!({ "slug": slug, "status": status }));
+    /// What the app that wants the money waits for, if it is still open
+    fn bill_waits(&self, bill: &Bill) -> Option<Pending> {
+        let (serial, slug) = bill.slug.clone()?;
+        self.app_is(serial).then_some(Pending::Invoice(slug))
+    }
+
+    fn tell_app(&self, slug: &Option<(u64, String)>, status: &str) {
+        if let Some((serial, slug)) = slug {
+            self.answer_late(*serial, "invoice_closed", json!({ "slug": slug, "status": status }));
         }
     }
 
     /// The main button of the box: first for the card, then for paying.
     pub fn pay(&mut self, bill: Bill, window: &mut Window, cx: &mut Context<Self>) {
+        // A page decides when the box comes. It could make the user click where
+        // the button is going to be, so the first moment does not count.
+        if bill.since.elapsed() < super::panel::GRACE {
+            return self.show_bill(bill, window, cx);
+        }
         let credentials = match (&bill.card, bill.stars) {
             (_, true) => None,
             (Some((_, data)), _) => Some(InputCredentials::New(types::InputCredentialsNew {
@@ -268,7 +300,7 @@ impl Rustgram {
             })),
             (None, false) => {
                 let Some((_, url)) = bill.pages.get(bill.page).cloned() else { return };
-                self.web_pending = bill.slug.clone().map(Pending::Invoice);
+                self.web_pending = self.bill_waits(&bill);
                 self.bill = Some(bill);
                 let page = Page::Url(url);
                 self.show_page(Kind::Card, "Оплата".into(), page, None, 0, window, cx);
@@ -370,7 +402,8 @@ impl Rustgram {
             .child(div().font_weight(FontWeight::SEMIBOLD).child(bill.title.clone()))
             .when(!bill.about.is_empty(), |el| {
                 let about = muted(bill.about.clone().into());
-                el.child(about.id("pay-about").max_h(px(100.)).overflow_y_scroll())
+                let about = about.id("pay-about").max_h(px(100.)).overflow_y_scroll();
+                el.child(kit::scroll::scrolled("pay-about-scroll", about, |bar| bar.solid().edges()))
             })
             .when(bill.parts.len() > 1, |el| {
                 let rows = bill.parts.iter().map(|(name, value)| row(name.clone(), value.clone()));
