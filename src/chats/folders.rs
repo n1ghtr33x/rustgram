@@ -5,6 +5,7 @@ use crate::{
     chats::{rows::photo_of, secret::Ask},
     kit::boxes::{Dialog, checkbox},
     kit::emoji,
+    kit::field::{field, search},
     kit::icons::icon,
     kit::input::{InputEvent, TextInput},
     kit::lang::{t, tf, tn},
@@ -662,7 +663,7 @@ impl Rustgram {
         });
         let colors: Vec<_> = colors.collect();
         div()
-            .child(line(&editing.name))
+            .child(field(&editing.name))
             .child(
                 crate::kit::scroll::scrolled(
                     "folder-page-scroll",
@@ -730,12 +731,11 @@ impl Rustgram {
                 }))
         });
         let rows: Vec<_> = rows.collect();
-        div().child(line(&editing.find)).child(
+        div().child(div().mx(px(-24.)).child(search(&editing.find))).child(
             crate::kit::scroll::scrolled(
                 "folder-chats-scroll",
                 div()
                     .id("folder-chats")
-                    .mt(px(8.))
                     .mx(px(-24.))
                     .h(px(360.))
                     .overflow_y_scroll()
@@ -744,16 +744,6 @@ impl Rustgram {
             ),
         )
     }
-}
-
-/// A field of a box.
-fn line(input: &Entity<TextInput>) -> Div {
-    div()
-        .mt(px(10.))
-        .pb(px(6.))
-        .border_b_2()
-        .border_color(c("activeLineFg"))
-        .child(input.clone())
 }
 
 /// A row with a photo, a chat or a kind of them, that is chosen from a list

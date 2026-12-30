@@ -247,6 +247,7 @@ impl Rustgram {
         self.selected = to;
         self.thread = thread;
         self.restore_draft(cx);
+        self.link_bar_anew(cx);
         self.menu = None;
         self.chat_menu = None;
         self.close_corner_menu();

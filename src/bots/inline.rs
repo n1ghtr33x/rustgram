@@ -444,7 +444,7 @@ impl Rustgram {
             );
             if let Err(error) = sent.await {
                 let _ = this.update(cx, |this, cx| {
-                    this.answer_back(chat, root, answered, quoted);
+                    this.answer_back(chat, root, answered, quoted, cx);
                     this.tell_not_sent(chat, &error, cx)
                 });
             }

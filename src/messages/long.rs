@@ -41,6 +41,16 @@ fn ranges(text: &Written, limit: usize) -> Vec<Range<usize>> {
     found
 }
 
+/// How much of a text its first units take, whole signs only
+fn within(text: &str, limit: usize) -> usize {
+    let mut count = 0;
+    let fits = |sign: &char| {
+        count += sign.len_utf16();
+        count <= limit
+    };
+    text.chars().take_while(fits).map(char::len_utf8).sum::<usize>().max(1)
+}
+
 /// Where the message that begins at `from` ends: the last of the best places
 /// in the second half of what it could hold
 fn cut(text: &Written, from: usize, limit: usize) -> usize {
@@ -52,7 +62,12 @@ fn cut(text: &Written, from: usize, limit: usize) -> usize {
         }
         count += units(letter);
         if count > limit {
-            return if best.1 > from { best.1 } else { at + letter.len() };
+            return match (best.1 > from, at > from) {
+                (true, _) => best.1,
+                (_, true) => at,
+                // A letter with so many signs on it is a text by itself.
+                _ => from + within(letter, limit),
+            };
         }
         before = letter.chars().next_back().unwrap_or(before);
     }
@@ -128,6 +143,10 @@ impl Letter {
 impl Rustgram {
     /// messageLengthCurrent, or captionLengthCurrent for a `caption`
     pub fn text_limit(&self, caption: bool) -> usize {
+        let told = self.attaching.limits[usize::from(caption)];
+        if told > 0 {
+            return told;
+        }
         let premium = self.badges.get(&self.me).is_some_and(|badge| badge.premium);
         match (caption, premium) {
             (false, false) => 4096,
@@ -175,7 +194,7 @@ impl Rustgram {
         } else if !letter.text.text.is_empty() {
             return;
         }
-        self.answer_back(chat, root, letter.answered, letter.quoted);
+        self.answer_back(chat, root, letter.answered, letter.quoted, cx);
     }
 }
 
@@ -196,6 +215,9 @@ mod tests {
         assert_eq!(parts(&plain("один два.\nтри четыре"), 14), ["один два.", "три четыре"]);
         assert_eq!(parts(&plain("раз. Два, три четыре пять"), 12), ["раз. Два,", "три четыре", "пять"]);
         assert_eq!(parts(&plain("аааааааааа"), 4), ["аааа", "аааа", "аа"]);
+        let signs = format!("a{}", "\u{301}".repeat(9));
+        assert_eq!(parts(&plain(&signs), 4).iter().map(|part| units(part)).collect::<Vec<_>>(), [4, 4, 2]);
+        assert_eq!(parts(&plain(&format!("bc{signs}")), 4)[0], "bc");
         // Two units each, and never cut in two
         assert_eq!(parts(&plain("😀😀😀"), 5), ["😀😀", "😀"]);
         let link = |range| Entity { range, kind: Kind::Bold };

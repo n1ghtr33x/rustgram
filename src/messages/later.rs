@@ -4,6 +4,7 @@
 use crate::kit::lang::say;
 use crate::{
     kit::boxes::Dialog,
+    kit::field::field,
     chats::rows::veiled_text,
     kit::icons::icon,
     kit::input::TextInput,
@@ -307,18 +308,9 @@ impl Rustgram {
     }
 
     pub fn when_box(&self, when: &When, cx: &mut Context<Self>) -> Div {
-        let field = |input: &Entity<TextInput>| {
-            div()
-                .flex_1()
-                .min_w_0()
-                .pb(px(6.))
-                .border_b_2()
-                .border_color(c("activeLineFg"))
-                .child(input.clone())
-        };
+        let field = |input: &Entity<TextInput>| div().relative().flex_1().min_w_0().child(field(input).slim());
         let day = field(&when.day)
-            .flex()
-            .child(div().id("when-calendar").flex_none().cursor_pointer().child(Glyph("menu_calendar", "menuIconFg", 1.)).on_click(cx.listener(
+            .child(div().id("when-calendar").absolute().right_0().top_0().cursor_pointer().child(Glyph("menu_calendar", "menuIconFg", 1.)).on_click(cx.listener(
                 |this, _, _, cx| this.when_calendar(cx),
             )))
             .on_scroll(cx.listener(|this, event, _, cx| this.when_wheel(86400, event, cx)));

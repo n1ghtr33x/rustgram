@@ -4,6 +4,7 @@
 use crate::kit::lang::say;
 use crate::{
     kit::{
+        field::search,
         boxes::Dialog,
         emoji,
         input::{InputEvent, TextInput},
@@ -305,9 +306,7 @@ impl Rustgram {
             )
             .child(div().my(px(12.)).h(px(1.)).bg(c("shadowFg")))
             .children(into)
-            .children(choosing.map(|(_, (field, _))| {
-                div().pb(px(6.)).mb(px(8.)).border_b_2().border_color(c("activeLineFg")).child(field.clone())
-            }))
+            .children(choosing.map(|(_, (find, _))| div().mx(px(-24.)).child(search(find))))
             .child(crate::kit::scroll::scrolled(
                 "translation-scroll",
                 div()

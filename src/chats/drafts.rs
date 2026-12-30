@@ -188,6 +188,11 @@ impl Rustgram {
         }
     }
 
+    /// Whether a text of the composer is the draft that was put there.
+    pub fn is_restored(&self, text: &str) -> bool {
+        self.drafts.restored == text
+    }
+
     fn restore_reply(&mut self, reply: i64, cx: &mut Context<Self>) {
         let Some(id) = self.selected else { return };
         let known = self.chat(id).and_then(|chat| chat.messages.iter().find(|m| m.id == reply));

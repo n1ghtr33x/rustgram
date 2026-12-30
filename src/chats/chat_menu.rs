@@ -40,6 +40,7 @@ impl Rustgram {
         self.menu = None;
         self.profile_menu = None;
         self.folder_menu = None;
+        self.global.menu = None;
         self.mute_forget();
         self.chat_menu = Some((chat, at));
         cx.notify();

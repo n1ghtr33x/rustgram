@@ -971,7 +971,7 @@ impl Rustgram {
         Keys::turn_to(window, cx);
         // Every menu is drawn with this focus, so it has to be there first.
         crate::ui::menu_focus(cx);
-        crate::ui::begin_menus();
+        crate::ui::begin_menus(window);
         // Whether what has the focus is still there is known when the frame
         // is drawn.
         let seen = window.focused(cx);

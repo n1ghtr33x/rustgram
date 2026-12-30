@@ -61,7 +61,7 @@ pub struct Tabs {
     /// The bots whose topics only they create
     pub strict: HashSet<i64>,
     /// The chats whose topics were asked for
-    begun: HashSet<i64>,
+    pub begun: HashSet<i64>,
     /// Read when the first tabs are drawn
     looks: OnceCell<HashMap<i64, Look>>,
     pub scroll: ScrollHandle,

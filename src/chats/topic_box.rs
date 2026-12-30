@@ -5,7 +5,7 @@ use crate::{
         forum::{DRAFT, Topic, topic_icon},
         secret::Ask,
     },
-    kit::{anim, boxes::Dialog, input::TextInput, lang::t, theme::c},
+    kit::{anim, boxes::Dialog, field::field, input::TextInput, lang::t, theme::c},
     telegram::model::{DEMO_EMOJI, Reaction, ReactionKind},
     ui::Rustgram,
 };
@@ -96,13 +96,7 @@ impl Rustgram {
                 }))
             })
             .child(picture(edit.emoji));
-        let field = div()
-            .flex_1()
-            .min_w_0()
-            .pb(px(6.))
-            .border_b_2()
-            .border_color(c("activeLineFg"))
-            .child(edit.name.clone());
+        let field = div().flex_1().min_w_0().child(field(&edit.name));
         let cells = std::iter::once(0).chain(self.forums.icons.iter().copied()).enumerate().map(|(at, emoji)| {
             div()
                 .id(("topic-icon", at))

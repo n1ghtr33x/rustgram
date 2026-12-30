@@ -157,6 +157,11 @@ impl Rustgram {
                     self.me = v.value;
                 }
             }
+            Update::Option(u) if ["message_text_length_max", "message_caption_length_max"].contains(&&*u.name) => {
+                if let tdlib_rs::enums::OptionValue::Integer(v) = u.value {
+                    self.attaching.limits[usize::from(u.name.contains("caption"))] = v.value as usize;
+                }
+            }
             Update::Supergroup(u) => {
                 let group = u.supergroup;
                 let id = requests::supergroup(group.id);

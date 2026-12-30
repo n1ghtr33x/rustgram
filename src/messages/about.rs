@@ -5,6 +5,7 @@ use crate::kit::lang::{say, t};
 use crate::{
     kit::boxes::Dialog,
     kit::emoji,
+    kit::field::field,
     kit::input::TextInput,
     telegram::model::{Card, CardKind, Message},
     kit::theme::c,
@@ -545,14 +546,8 @@ impl Rustgram {
     /// The question, the answers or a field, and the button if there is one.
     pub fn report_box(&self, report: &Report, cx: &mut Context<Self>) -> (Div, &'static str) {
         let title = div().text_color(c("windowSubTextFg")).child(report.title.clone());
-        if let Some((_, field, _)) = &report.words {
-            let field = div()
-                .mt(px(12.))
-                .pb(px(6.))
-                .border_b_2()
-                .border_color(c("activeLineFg"))
-                .child(field.clone());
-            return (div().child(title).child(field), t("lng_about_random_send"));
+        if let Some((_, words, _)) = &report.words {
+            return (div().child(title).child(field(words)), t("lng_about_random_send"));
         }
         let rows = report.options.iter().enumerate().map(|(at, (option, text))| {
             let (chat, messages, option) = (report.chat, report.messages.clone(), option.clone());

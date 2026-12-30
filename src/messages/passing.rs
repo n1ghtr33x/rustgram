@@ -32,7 +32,7 @@ pub struct Waiting {
 #[derive(Default)]
 pub struct Passing {
     /// By chat and topic or post, like the texts of `chats/drafts.rs`
-    waiting: HashMap<(i64, i64), Waiting>,
+    pub waiting: HashMap<(i64, i64), Waiting>,
     /// Where the menu of the bar is open
     pub menu: Option<Point<Pixels>>,
     /// In the box: the folder whose chats are shown, what is written to go
@@ -112,10 +112,7 @@ fn next(nameless: bool, bare: bool, captions: usize) -> (bool, bool) {
 impl Rustgram {
     fn passing_key(&self) -> Option<(i64, i64)> {
         let chat = self.selected.filter(|_| self.can_write())?;
-        // Somebody was chosen among those who write to a channel after the
-        // chat with all of them.
-        let talk = |thread: &&crate::ui::Thread| !(thread.direct && self.passing.waiting.contains_key(&(chat, 0)));
-        Some((chat, self.thread.as_ref().filter(talk).map_or(0, |thread| thread.root)))
+        Some((chat, self.thread.as_ref().map_or(0, |thread| thread.root)))
     }
 
     /// The messages as they are now: what has been edited since has its new
@@ -433,16 +430,18 @@ impl Rustgram {
     /// Below the list: the comment, once a chat is marked, and the menu of a row.
     pub fn passing_below(&self, marked: bool, scale: f32, cx: &mut Context<Self>) -> Div {
         let comment = self.passing.comment.as_ref().filter(|_| marked).map(|comment| {
-            div()
+            // shareComment with shareCommentPadding
+            let text = div()
                 .id("passing-comment")
-                .max_h(px(96.))
+                .min_h(px(36.))
+                .max_h(px(72.))
                 .overflow_y_scroll()
                 .track_scroll(comment.read(cx).scroll())
-                .mt(px(10.))
+                .px(px(8.))
+                .pt(px(8.))
                 .pb(px(6.))
-                .border_b_2()
-                .border_color(c("activeLineFg"))
-                .child(comment.clone())
+                .child(comment.clone());
+            div().mx(px(-24.)).p(px(5.)).border_t_1().border_color(c("shadowFg")).child(text)
         });
         let menu = self.passing.mark.map(|(id, at)| {
             let choose = t("lng_bot_choose_chat");

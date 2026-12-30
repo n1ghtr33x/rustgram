@@ -204,7 +204,7 @@ impl Rustgram {
                     if let Some(text) = written {
                         this.give_back(chat, root, &text, answered.unwrap_or(0), cx);
                     }
-                    this.answer_back(chat, root, answered, quoted);
+                    this.answer_back(chat, root, answered, quoted, cx);
                     this.tell_not_sent(chat, &error, cx)
                 });
             }

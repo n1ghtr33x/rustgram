@@ -3,6 +3,7 @@
 use super::*;
 use crate::{
     chats::rows::veiled_text,
+    kit::boxes::Dialog,
     kit::emoji,
     kit::icons::icon,
     kit::lang::{t, tn},
@@ -63,7 +64,11 @@ impl Rustgram {
             return;
         }
         let (view, place) = (cx.entity(), window.window_handle());
-        let again = move |_: &mut Self, cx: &mut Context<Self>| {
+        let again = move |this: &mut Self, cx: &mut Context<Self>| {
+            // More are being chosen by now, and the box asks about all of them.
+            if matches!(this.dialog, Some(Dialog::SendFiles(_))) {
+                return;
+            }
             cx.defer(move |cx| {
                 let _ = place.update(cx, |_, window, cx| view.update(cx, |this, cx| this.send_photos(window, cx)));
             })
@@ -189,7 +194,14 @@ impl Rustgram {
         if long && self.slow_mode(id) {
             return self.notify_user(t("lng_slowmode_too_long").into(), cx);
         }
-        if self.topic_first(cx, |this, cx| this.send(cx)) {
+        // Only what was there when the key was pressed goes by itself.
+        let pressed = self.composer.read(cx).written();
+        let again = move |this: &mut Self, cx: &mut Context<Self>| {
+            if this.composer.read(cx).written() == pressed {
+                this.send(cx)
+            }
+        };
+        if self.topic_first(cx, again) {
             return;
         }
         let text = self.composer.read(cx).written().trim();

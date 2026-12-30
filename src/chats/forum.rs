@@ -71,6 +71,8 @@ impl Topic {
     }
 }
 
+type Then = Box<dyn FnOnce(&mut Rustgram, &mut Context<Rustgram>)>;
+
 #[derive(Default)]
 pub struct Forums {
     /// The group whose topics are shown instead of the chats
@@ -94,7 +96,8 @@ pub struct Forums {
     /// The topic that waits for its first message, and in which chat
     pub draft: Option<(i64, Topic)>,
     /// Telegram makes that topic at the moment.
-    making: bool,
+    /// What goes to the topic that is being made, as soon as it is there
+    making: Vec<Then>,
     /// The topics that are tabs beside the messages
     pub tabs: super::tabs::Tabs,
 }
@@ -561,14 +564,15 @@ impl Rustgram {
             then(self, cx);
             return true;
         };
-        if std::mem::replace(&mut self.forums.making, true) {
+        self.forums.making.push(Box::new(then));
+        if self.forums.making.len() > 1 {
             return true;
         }
         cx.spawn(async move |this, cx| {
             let icon = types::ForumTopicIcon { color: topic.color, custom_emoji_id: topic.emoji };
             let made = functions::create_forum_topic(chat, topic.name.clone(), !draft, icon, client).await;
             let _ = this.update(cx, |this, cx| {
-                this.forums.making = false;
+                let sent = std::mem::take(&mut this.forums.making);
                 match made {
                     Ok(enums::ForumTopicInfo::ForumTopicInfo(info)) => {
                         let id = info.forum_topic_id;
@@ -576,7 +580,7 @@ impl Rustgram {
                         this.refresh_topic(chat, id, cx);
                         if this.selected == Some(chat) && this.thread.as_ref().map(|thread| thread.root) == root {
                             this.topic_made(chat, id, cx);
-                            then(this, cx);
+                            sent.into_iter().for_each(|then| then(this, cx));
                         } else if draft {
                             // Something else is open by now: what was written waits there.
                             let text = this.draft_of(chat, DRAFT as i64);
@@ -598,6 +602,10 @@ impl Rustgram {
         self.composer.update(cx, |input, cx| input.take(cx));
         self.save_draft(cx);
         self.forums.draft = None;
+        let root = self.thread.as_ref().map_or(0, |thread| thread.root);
+        if let Some(waiting) = self.passing.waiting.remove(&(chat, root)) {
+            self.passing.waiting.insert((chat, id as i64), waiting);
+        }
         self.thread = Some(topic_thread(chat, id, true));
         self.composer.update(cx, |input, cx| input.put(&text, cx));
         // It is the same section as before, so nothing slides.
@@ -702,7 +710,10 @@ impl Rustgram {
                             this.load_topics(chat, cx);
                         }
                     }
-                    Err(error) => this.notify_user(say("own_could_not_load_the_topics", &[("message", &error.message)]), cx),
+                    Err(error) => {
+                        this.forums.tabs.begun.remove(&chat);
+                        this.notify_user(say("own_could_not_load_the_topics", &[("message", &error.message)]), cx)
+                    }
                 }
                 cx.notify();
             });
