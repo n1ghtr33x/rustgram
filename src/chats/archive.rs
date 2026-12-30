@@ -142,7 +142,7 @@ impl Rustgram {
                     if this.client() == Some(client) {
                         this.archive_ruled(old, cx);
                     }
-                    this.notify_user(tf("own_settings_failed", &[("error", &error.message)]), cx);
+                    this.notify_user(format!("{}: {}", t("own_settings_failed"), error.message), cx);
                 });
             }
         })

@@ -67,6 +67,8 @@ pub enum Menu {
     Chosen,
     /// The folders for the chosen chats
     ChosenFolders,
+    /// What to do with the notifications of a chat or a topic
+    Mute(super::mute::Thread),
     /// A chat that is looked into: `preview` has it
     Preview,
 }
@@ -84,6 +86,7 @@ pub struct ListState {
     /// The menu of the list that is open, and where: that of the archive or
     /// of the chosen chats
     pub archive_menu: Option<(Menu, Point<Pixels>)>,
+    pub quiet: super::mute::Quiet,
     /// What is set about the archive
     pub archive: archive::Kept,
     /// The chats that are chosen to do something with all of them
@@ -467,6 +470,7 @@ impl Rustgram {
         let (menu, at) = self.chat_list.archive_menu?;
         match menu {
             Menu::Archive => Some(self.archive_actions(at, scale, cx)),
+            Menu::Mute(thread) => Some(self.mute_menu(thread, at, scale, cx)),
             Menu::Preview => self.preview_popup(at, scale, cx),
             _ => self.choice_menu(menu == Menu::ChosenFolders, at, self.chat_list.narrow, scale, cx),
         }

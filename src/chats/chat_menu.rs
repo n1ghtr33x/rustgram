@@ -118,12 +118,10 @@ impl Rustgram {
                     this.set_muted(id, false, cx)
                 });
             } else {
+                let look = if self.mute_silent((id, None)) { "menu_silent" } else { "menu_mute" };
                 items.push(
-                    menu_item("chat-mute", "menu_mute", "Отключить уведомления...", scale).on_click(
-                        cx.listener(move |this, _, window, cx| {
-                            this.ask(Dialog::Mute { chat: id, topic: None }, window, cx)
-                        }),
-                    ),
+                    menu_item("chat-mute", look, "Отключить уведомления...", scale)
+                        .on_click(cx.listener(move |this, _, _, cx| this.mute_open((id, None), at, cx))),
                 );
             }
         }

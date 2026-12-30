@@ -60,6 +60,8 @@ pub enum Ask {
     Several(crate::chats::choose::Several),
     /// The same for what is about the archive: `chats/archive.rs`
     Archive(crate::chats::archive::Page),
+    /// And about the notifications of a chat: `chats/mute.rs`
+    Mute(crate::chats::mute::Page),
 }
 
 /// The timers that Telegram offers, in seconds
@@ -169,6 +171,10 @@ impl Rustgram {
             }
             Ask::Key { chat } => ("Ключ шифрования", self.key_box(chat), "", "lightButtonFg"),
             Ask::Several(several) => self.choice_box(several),
+            Ask::Mute(page) => {
+                let (body, button) = self.mute_page(page, cx);
+                (crate::kit::lang::t("lng_mute_box_title"), body, button, "lightButtonFg")
+            }
             Ask::Archive(page) => {
                 let (title, body) = self.archive_box(page, cx);
                 (title, body, "", "lightButtonFg")
@@ -209,6 +215,7 @@ impl Rustgram {
             Ask::End { chat } => self.end_secret(chat, cx),
             Ask::Timer { .. } | Ask::Key { .. } | Ask::Archive(_) => {}
             Ask::Several(several) => self.choice_agreed(several, cx),
+            Ask::Mute(page) => self.mute_agreed(page, cx),
         }
     }
 

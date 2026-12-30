@@ -47,7 +47,7 @@ pub struct Topic {
     pub read_outbox: i64,
     /// Whether it is muted, unless it follows the group
     muted: Option<bool>,
-    settings: types::ChatNotificationSettings,
+    pub(super) settings: types::ChatNotificationSettings,
     last: Option<Message>,
 }
 
@@ -72,7 +72,7 @@ impl Forums {
         self.topics.get(&chat)?.iter().find(|topic| topic.id == id)
     }
 
-    fn topic_mut(&mut self, chat: i64, id: i32) -> Option<&mut Topic> {
+    pub(super) fn topic_mut(&mut self, chat: i64, id: i32) -> Option<&mut Topic> {
         self.topics.get_mut(&chat)?.iter_mut().find(|topic| topic.id == id)
     }
 
@@ -927,14 +927,10 @@ impl Rustgram {
                 this.mute_topic(chat, id, 0, cx)
             });
         } else {
+            let look = if self.mute_silent((forum, Some(id))) { "menu_silent" } else { "menu_mute" };
             items.push(
-                menu_item("topic-mute", "menu_mute", "Отключить уведомления...", scale).on_click(
-                    cx.listener(move |this, _, window, cx| {
-                        this.forums.menu = None;
-                        let dialog = crate::kit::boxes::Dialog::Mute { chat: forum, topic: Some(id) };
-                        this.ask(dialog, window, cx)
-                    }),
-                ),
+                menu_item("topic-mute", look, "Отключить уведомления...", scale)
+                    .on_click(cx.listener(move |this, _, _, cx| this.mute_open((forum, Some(id)), at, cx))),
             );
         }
         let mut add = |key, icon, label, act: fn(&mut Self, i64, i32, &mut Context<Self>)| {

@@ -13,6 +13,7 @@ pub mod greet;
 pub mod labels;
 pub mod list;
 pub mod moving;
+pub mod mute;
 pub mod order;
 pub mod quick;
 pub mod recent;

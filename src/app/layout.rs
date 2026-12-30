@@ -32,6 +32,8 @@ pub struct Layout {
     pub archive_folded: bool,
     /// It is not in the list at all but in the main menu
     pub archive_in_menu: bool,
+    /// The last spans that notifications were put off for, in seconds
+    pub mute_periods: Vec<i32>,
     dragging: bool,
     /// Made-up chats must not change the settings.
     kept: bool,
@@ -259,6 +261,10 @@ impl Layout {
                 ("recent_emoji", value) => {
                     layout.recent = value.split_whitespace().map(String::from).collect();
                 }
+                ("mute_periods", value) => {
+                    let periods = value.split_whitespace().filter_map(|n| n.parse().ok());
+                    layout.mute_periods = periods.filter(|n| *n > 0).take(2).collect();
+                }
                 ("window", value) => {
                     let numbers = value.split_whitespace().map(|n| n.parse::<f32>().ok());
                     let numbers: Option<Vec<f32>> = numbers.collect();
@@ -342,6 +348,10 @@ impl Layout {
             true => String::new(),
             false => format!("recent_emoji = {}\n", self.recent.join(" ")),
         };
+        let mutes = match &self.mute_periods[..] {
+            [] => String::new(),
+            periods => format!("mute_periods = {}\n", periods.iter().map(i32::to_string).collect::<Vec<_>>().join(" ")),
+        };
         let lock = self.lock.as_ref().map(|lock| format!("passcode = {lock}\n")).unwrap_or_default();
         let after = self.lock_after.map(|n| format!("passcode_after = {n}\n")).unwrap_or_default();
         let collapsed = self.collapsed;
@@ -351,7 +361,7 @@ impl Layout {
         let player = crate::media::player_bar::lines() + &crate::media::options::lines() + &crate::media::save::lines();
         let [day, night] = &self.backdrop;
         let back = back("wallpaper_day", day) + &back("wallpaper_night", night);
-        format!("{width}chats_collapsed = {collapsed}\n{window}{quiet}{language}{devices}{size}{theme}{back}{recent}{action}{lock}{after}{player}{flags}")
+        format!("{width}chats_collapsed = {collapsed}\n{window}{quiet}{language}{devices}{size}{theme}{back}{recent}{mutes}{action}{lock}{after}{player}{flags}")
     }
 
     pub fn save(&self) {
