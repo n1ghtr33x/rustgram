@@ -413,6 +413,8 @@ impl Rustgram {
                     self.counted.insert(CHANNELS - u.supergroup_id);
                 }
                 cx.notify();
+                let slow = u.supergroup_full_info.slow_mode_delay;
+                self.known.entry(CHANNELS - u.supergroup_id).or_default().slow = slow;
                 let left = u.supergroup_full_info.slow_mode_delay_expires_in;
                 self.put_slow(CHANNELS - u.supergroup_id, left, cx);
             }

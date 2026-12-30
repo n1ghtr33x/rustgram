@@ -6,13 +6,13 @@ use crate::{
     kit::input::{InputEvent, TextInput},
     messages::passing::{Request, Waiting, request},
     telegram::model::{self, ALL, ChatKind, Message, Origin},
-    telegram::written::markdown,
+    telegram::written::{Written, markdown},
     kit::theme::c,
     ui::{Rustgram, avatar},
 };
-use gpui::{Context, Div, FontWeight, MouseButton, Window, div, prelude::*, px};
+use gpui::{Context, Div, Entity, FontWeight, MouseButton, Stateful, Window, div, prelude::*, px};
 use tdlib_rs::{
-    enums::{InputMessageContent, InputMessageReplyTo, MessageOrigin, Messages},
+    enums::{InputMessageContent, InputMessageReplyTo, MessageOrigin, MessageTopic, Messages},
     functions, types,
 };
 
@@ -42,6 +42,18 @@ pub fn origin(
     Origin { id, name }
 }
 
+/// The field over a list that it filters
+pub fn finding(cx: &mut Context<Rustgram>) -> Entity<TextInput> {
+    let find = cx.new(|cx| TextInput::new("Поиск", cx));
+    cx.subscribe(&find, |_, _, event, cx| {
+        if matches!(event, InputEvent::Changed) {
+            cx.notify();
+        }
+    })
+    .detach();
+    find
+}
+
 impl Rustgram {
     pub fn chat_name(&self, id: i64) -> String {
         if let Some(chat) = self.chat(id) {
@@ -58,14 +70,7 @@ impl Rustgram {
         if parcel.messages.iter().any(|message| message.kept) {
             return self.tell_kept(cx);
         }
-        let find =
-            cx.new(|cx| TextInput::new("Поиск", cx));
-        cx.subscribe(&find, |_, _, event, cx| {
-            if matches!(event, InputEvent::Changed) {
-                cx.notify();
-            }
-        })
-        .detach();
+        let find = finding(cx);
         self.passing_begin(window, cx);
         self.ask(Dialog::Forward { parcel, find, to: Vec::new() }, window, cx);
     }
@@ -112,6 +117,8 @@ impl Rustgram {
         let targets = self.targets(query, if looking { ALL } else { self.passing.folder });
         let marked = !chosen.is_empty();
         let list = self.picker(targets, chosen, cx, move |this, id, window, cx| match marked {
+            // One of its topics would have to be chosen.
+            true if this.chat(id).is_some_and(|chat| chat.forum) => {}
             true => pick(this, id, window, cx),
             false => this.passing_choose(id, window, cx),
         });
@@ -129,30 +136,14 @@ impl Rustgram {
         cx: &mut Context<Self>,
         pick: impl Fn(&mut Self, i64, &mut Window, &mut Context<Self>) + Clone + 'static,
     ) -> Div {
-        let empty = targets.is_empty();
-        // The arrows choose a row and Enter takes it: `kit/boxes.rs`.
-        let (cursor, scroll) = {
-            let taken: crate::app::keys::Pick = std::rc::Rc::new(pick.clone());
-            let picker = &mut cx.global_mut::<crate::app::keys::Keys>().picker;
-            picker.at = picker.at.filter(|at| *at < targets.len());
-            (picker.rows, picker.pick) = (targets.clone(), Some(taken));
-            (picker.at, picker.scroll.clone())
-        };
-        let rows = targets.into_iter().enumerate().map(|(at, id)| {
-            let (title, pick) = (self.chat_name(id), pick.clone());
+        self.picker_of(targets, "Ничего не найдено", cx, pick, |id, row| {
+            let title = self.chat_name(id);
             let photo = self.chat(id).and_then(|chat| chat.photo.as_ref());
             let photo = photo.or_else(|| self.files.get(&self.people.get(&id)?.photo));
             let on = chosen.contains(&id);
-            div()
-                .id(("pick", id as u64))
-                .flex()
-                .items_center()
-                .gap(px(12.))
+            row.gap(px(12.))
                 .px(px(24.))
                 .py(px(6.))
-                .cursor_pointer()
-                .hover(|s| s.bg(c("windowBgOver")))
-                .when(cursor == Some(at), |el| el.bg(c("windowBgOver")))
                 .child(avatar(id, &title, photo, 36.))
                 .child(
                     div()
@@ -164,15 +155,47 @@ impl Rustgram {
                 .when(on, |el| {
                     el.child(div().flex_1()).child(crate::groups::manage::mark())
                 })
+        })
+    }
+
+    /// The same with rows of another kind: `face` fills each of them, and
+    /// `nothing` is said when there are none.
+    pub fn picker_of(
+        &self,
+        targets: Vec<i64>,
+        nothing: &'static str,
+        cx: &mut Context<Self>,
+        pick: impl Fn(&mut Self, i64, &mut Window, &mut Context<Self>) + Clone + 'static,
+        face: impl Fn(i64, Stateful<Div>) -> Stateful<Div>,
+    ) -> Div {
+        let empty = targets.is_empty();
+        // The arrows choose a row and Enter takes it: `kit/boxes.rs`.
+        let (cursor, scroll) = {
+            let taken: crate::app::keys::Pick = std::rc::Rc::new(pick.clone());
+            let picker = &mut cx.global_mut::<crate::app::keys::Keys>().picker;
+            picker.at = picker.at.filter(|at| *at < targets.len());
+            (picker.rows, picker.pick) = (targets.clone(), Some(taken));
+            (picker.at, picker.scroll.clone())
+        };
+        let rows = targets.into_iter().enumerate().map(|(at, id)| {
+            let pick = pick.clone();
+            let row = div()
+                .id(("pick", id as u64))
+                .flex()
+                .items_center()
+                .cursor_pointer()
+                .hover(|s| s.bg(c("windowBgOver")))
+                .when(cursor == Some(at), |el| el.bg(c("windowBgOver")));
+            face(id, row)
                 .on_click(cx.listener(move |this, _, window, cx| pick(this, id, window, cx)))
                 .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
                     this.passing_mark(id, event.position, cx)
                 }))
         });
         // The box has to fit into the smallest window with all that is around it.
-        let height = match (&self.dialog, chosen.is_empty()) {
-            (Some(Dialog::Forward { .. }), true) => 320. - 33.,
-            (Some(Dialog::Forward { .. }), false) => 180.,
+        let height = match &self.dialog {
+            Some(Dialog::Forward { to, .. }) if to.is_empty() => 320. - 33.,
+            Some(Dialog::Forward { .. }) => 180.,
             _ => 320.,
         };
         let list = div()
@@ -188,21 +211,20 @@ impl Rustgram {
                     div()
                         .p(px(24.))
                         .text_color(c("windowSubTextFg"))
-                        .child("Ничего не найдено"),
+                        .child(nothing),
                 )
             });
         div().child(list)
     }
 
-    /// Passes the messages on to several chats, each with the comment of the
-    /// box before them: ShareBox::DefaultForwardCallback.
-    pub fn forward(&mut self, parcel: Parcel, to: Vec<i64>, cx: &mut Context<Self>) {
+    /// Passes the messages on to several chats, each with a comment before
+    /// them: ShareBox::DefaultForwardCallback.
+    pub fn forward(&mut self, parcel: Parcel, to: Vec<i64>, comment: Written, cx: &mut Context<Self>) {
         let sent = match to[..] {
             [one] => format!("Переслано: {}", self.chat_name(one)),
             _ => format!("Переслано в чаты: {}", to.len()),
         };
         self.chosen = Default::default();
-        let comment = self.passing_comment(cx);
         // The mark in the box may have brought the names back.
         let bare = std::mem::take(&mut self.passing.bare) && parcel.nameless;
         for to in to {
@@ -215,7 +237,7 @@ impl Rustgram {
                 self.add_demo_message(to, comment.clone(), None, None, None);
             }
             let waiting = Waiting { parcel: parcel.clone(), bare };
-            self.forward_to(waiting, to, first.map(|text| (text, None)), Some(sent.clone()), cx);
+            self.forward_to(waiting, to, None, first.map(|text| (text, None)), Some(sent.clone()), cx);
         }
     }
 
@@ -225,6 +247,7 @@ impl Rustgram {
         &mut self,
         Waiting { parcel, bare }: Waiting,
         to: i64,
+        topic: Option<MessageTopic>,
         first: Option<(types::InputMessageText, Option<InputMessageReplyTo>)>,
         sent: Option<String>,
         cx: &mut Context<Self>,
@@ -234,13 +257,12 @@ impl Rustgram {
         let Parcel { from, messages, .. } = parcel;
         let name = self.chat_name(to);
         let Some(client) = self.client() else {
-            self.forward_in_demo(messages, to, copy, bare);
+            self.forward_in_demo(messages, to, topic.is_some(), copy, bare);
             if let Some(sent) = sent {
                 self.notify_user(sent, cx);
             }
             return;
         };
-        let topic = self.topic(to);
         let own = to == self.me;
         let one = ids.len() == 1;
         cx.spawn(async move |this, cx| {
@@ -278,8 +300,8 @@ impl Rustgram {
         .detach();
     }
 
-    fn forward_in_demo(&mut self, messages: Vec<Message>, to: i64, copy: bool, bare: bool) {
-        let thread = self.thread.as_ref().filter(|thread| thread.chat == to).map_or(0, |thread| thread.root);
+    fn forward_in_demo(&mut self, messages: Vec<Message>, to: i64, here: bool, copy: bool, bare: bool) {
+        let thread = self.thread.as_ref().filter(|thread| here && thread.chat == to).map_or(0, |thread| thread.root);
         for message in messages {
             let at = self.how.at;
             let Some(chat) = self.chat_mut(to) else { break };

@@ -79,7 +79,9 @@ impl Rustgram {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(chat) = self.selected else { return };
+        // What is written in a secret chat is not told to the server.
+        let secret = |id: &i64| self.chat(*id).is_some_and(|chat| chat.secret.is_some());
+        let Some(chat) = self.selected.filter(|id| !secret(id)) else { return };
         let to = Some(self.layout.translate_to.as_str()).filter(|to| tongue::ALL.contains(to)).unwrap_or(home());
         let view = cx.weak_entity();
         let way = Way { chat, message, part, from: tongue::of(&text), to: to.into(), choosing: false, view };
@@ -115,7 +117,7 @@ impl Rustgram {
                     Err(format!("Не удалось перевести: {}", error.message))
                 }
             };
-            let _ = this.update(cx, |this, cx| this.translated("Перевод", &text, &to, result, cx));
+            let _ = this.update(cx, |this, cx| this.translated("Перевод", &text, Some((chat, message, &to)), result, cx));
         })
         .detach();
     }
@@ -133,7 +135,7 @@ impl Rustgram {
         &mut self,
         title: &str,
         text: &str,
-        to: &str,
+        of: Option<(i64, i64, &str)>,
         result: Result<String, String>,
         cx: &mut Context<Self>,
     ) {
@@ -141,7 +143,7 @@ impl Rustgram {
         if let Some(Dialog::Translation(open)) = &mut self.dialog
             && open.original == text
             && open.title == title
-            && open.way.as_ref().is_none_or(|way| way.to == to)
+            && open.way.as_ref().map(|way| (way.chat, way.message, way.to.as_str())) == of
         {
             open.result = Some(result);
             cx.notify();
@@ -174,7 +176,7 @@ impl Rustgram {
                     Err(format!("Не удалось пересказать: {}", error.message))
                 }
             };
-            let _ = this.update(cx, |this, cx| this.translated(TITLE, &text, "", result, cx));
+            let _ = this.update(cx, |this, cx| this.translated(TITLE, &text, None, result, cx));
         })
         .detach();
     }

@@ -145,8 +145,7 @@ impl Rustgram {
         if silent && !self.passing_waits() {
             return;
         }
-        if let Some(left) = self.slow_left(id) {
-            let text = format!("Медленный режим: следующее сообщение через {left}");
+        if let Some(text) = self.slow_refusal(id, !silent, &self.passing_shown()) {
             return self.notify_user(text, cx);
         }
         let text = self.composer.read(cx).written().trim();

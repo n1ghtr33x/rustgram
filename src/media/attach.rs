@@ -17,9 +17,11 @@ use gpui::{
 };
 use image::{DynamicImage, ImageDecoder, ImageReader, Rgb, RgbImage, codecs::jpeg::JpegEncoder};
 use std::{
+    cell::Cell,
     fs,
     io::{Cursor, Read},
     path::{Path, PathBuf},
+    rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicU32, Ordering},
@@ -106,11 +108,11 @@ pub enum Source {
     Bytes(Vec<u8>),
 }
 
-/// A file of the box while the mouse carries it to another place there. The
-/// place changes on the way, so it is known by the file made for it.
+/// A file of the box while the mouse carries it to another place there.
 #[derive(Clone)]
 struct DragFile {
-    path: PathBuf,
+    /// Its place, which changes on the way
+    at: Rc<Cell<usize>>,
     shown: Option<PathBuf>,
     name: String,
 }
@@ -518,16 +520,15 @@ impl Rustgram {
                 return el;
             }
             let shown = photo.shown().filter(|_| !photo.plain && !self.as_files).cloned();
-            let file = DragFile { path: photo.path.clone(), shown, name: photo.name() };
+            let file = DragFile { at: Rc::new(Cell::new(index)), shown, name: photo.name() };
             el.on_drag(file, |file, _, _, cx| cx.new(|_| file.clone())).on_drag_move(cx.listener(
                 move |this, event: &DragMoveEvent<DragFile>, _, cx| {
-                    let path = &event.drag(cx).path;
-                    let from = this.photos.iter().position(|photo| photo.path == *path);
-                    if event.bounds.contains(&event.event.position)
-                        && let Some(from) = from.filter(|from| *from != index && index < this.photos.len())
-                    {
+                    let at = &event.drag(cx).at;
+                    let (from, count) = (at.get(), this.photos.len());
+                    if event.bounds.contains(&event.event.position) && from != index && from.max(index) < count {
                         let photo = this.photos.remove(from);
                         this.photos.insert(index, photo);
+                        at.set(index);
                         cx.notify();
                     }
                 },

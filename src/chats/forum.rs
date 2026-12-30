@@ -332,8 +332,51 @@ impl Rustgram {
 
     /// Whether the open topic no longer accepts messages from the user.
     pub fn topic_closed(&self) -> bool {
-        let manages = self.selected.and_then(|id| self.chat(id)).is_some_and(|chat| chat.manages);
-        self.open_topic_info().is_some_and(|topic| topic.closed && !topic.own && !manages)
+        self.thread.as_ref().is_some_and(|thread| thread.topic.is_some_and(|id| self.topic_shut(thread.chat, id)))
+    }
+
+    /// The same for any topic
+    pub fn topic_shut(&self, chat: i64, id: i32) -> bool {
+        let manages = self.chat(chat).is_some_and(|chat| chat.manages);
+        self.forums.topic(chat, id).is_some_and(|topic| topic.closed && !topic.own && !manages)
+    }
+
+    /// The topics of a group in a box: ChooseTopicBoxController.
+    pub fn topic_picker(
+        &self,
+        chat: i64,
+        query: &str,
+        scale: f32,
+        cx: &mut Context<Self>,
+        pick: impl Fn(&mut Self, i64, &mut Window, &mut Context<Self>) + Clone + 'static,
+    ) -> Div {
+        let query = query.trim().to_lowercase();
+        let manages = self.chat(chat).is_some_and(|chat| chat.manages);
+        let topics = self.forums.topics.get(&chat).into_iter().flatten();
+        let shown = topics.filter(|topic| !topic.hidden || manages);
+        let shown = shown.filter(|topic| topic.name.to_lowercase().contains(&query)).map(|topic| topic.id as i64);
+        let nothing = match self.forums.loading.contains(&chat) {
+            true => "Загрузка...",
+            false => crate::kit::lang::t("lng_topics_not_found"),
+        };
+        self.picker_of(shown.collect(), nothing, cx, pick, |id, row| {
+            let Some(topic) = self.forums.topic(chat, id as i32) else { return row };
+            let motion = self.motions.of(crate::media::power::EMOJI_CHAT);
+            let own = crate::ui::custom_picture(topic.emoji, 21., scale, &self.custom, &self.files, &motion);
+            // chooseTopicListItem
+            row.h(px(44.))
+                .pl(px(16.))
+                .pr(px(24.))
+                .child(div().flex_none().w(px(55. - 16.)).child(topic_icon(topic, own, &self.custom, false)))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(emoji::text(&topic.name)),
+                )
+        })
     }
 
     /// Whether messages of this topic of a chat are in front of the user.
@@ -444,7 +487,7 @@ impl Rustgram {
         .detach();
     }
 
-    fn load_topics(&mut self, chat: i64, cx: &mut Context<Self>) {
+    pub fn load_topics(&mut self, chat: i64, cx: &mut Context<Self>) {
         let Some(client) = self.td.as_ref().map(|td| td.client) else { return };
         if !self.forums.loading.insert(chat) {
             return;

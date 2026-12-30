@@ -246,6 +246,11 @@ impl Rustgram {
                 if !whole || last {
                     break;
                 }
+                // Whoever has left does not wait for the other pages.
+                let here = this.read_with(cx, |this, _| this.selected == Some(id) && this.pins_open());
+                if !here.unwrap_or(false) {
+                    return;
+                }
             }
             let _ = this.update(cx, |this, cx| {
                 if this.selected != Some(id) || this.pins_open() != whole {

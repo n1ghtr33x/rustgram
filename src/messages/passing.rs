@@ -9,7 +9,7 @@ use crate::{
     kit::input::{InputEvent, TextInput},
     kit::lang::{t, tf, tn},
     kit::theme::c,
-    messages::forward::Parcel,
+    messages::forward::{Parcel, finding},
     messages::later::How,
     messages::thumb,
     telegram::model::{self, ALL, Message},
@@ -135,8 +135,13 @@ impl Rustgram {
 
     /// Whether something waits to go to the open chat.
     pub fn passing_waits(&self) -> bool {
+        !self.passing_shown().is_empty()
+    }
+
+    /// What waits to go to the open chat
+    pub fn passing_shown(&self) -> Vec<&Message> {
         let waiting = self.passing_key().and_then(|key| self.passing.waiting.get(&key));
-        waiting.is_some_and(|waiting| !self.passing_now(&waiting.parcel).is_empty())
+        waiting.map(|waiting| self.passing_now(&waiting.parcel)).unwrap_or_default()
     }
 
     /// What waits for the open chat, to be sent.
@@ -150,23 +155,34 @@ impl Rustgram {
 
     /// ApiWrap::finishForwarding: what waits goes after whatever was sent.
     pub fn passing_go(&mut self, chat: i64, cx: &mut Context<Self>) {
+        // In slow mode it waits on, and nothing of it is lost.
+        if let Some(text) = self.slow_refusal(chat, true, &self.passing_shown()).filter(|_| self.passing_waits()) {
+            return self.notify_user(text, cx);
+        }
         if let Some(waiting) = self.passing_take() {
-            self.forward_to(waiting, chat, None, None, cx);
+            self.forward_to(waiting, chat, self.topic(chat), None, None, cx);
         }
     }
 
     /// A message has other contents, or none when it is gone: the copies that
     /// wait follow, and what is hidden from now on does not stay in sight.
     pub fn passing_changed(&mut self, chat: i64, id: i64, content: Option<&MessageContent>) {
-        for waiting in self.passing.waiting.values_mut().filter(|waiting| waiting.parcel.from == chat) {
-            waiting.parcel.messages.retain_mut(|message| match content {
+        let change = |parcel: &mut Parcel| {
+            parcel.messages.retain_mut(|message| match content {
                 Some(content) if message.id == id => {
                     fill(message, content);
                     true
                 }
                 _ => message.id != id,
             });
-        }
+        };
+        self.passing.waiting.values_mut().map(|waiting| &mut waiting.parcel).filter(|parcel| parcel.from == chat).for_each(change);
+        // So does what the open box is about to send.
+        let asked = self.open_box(|dialog| match dialog {
+            Dialog::Forward { parcel, .. } if parcel.from == chat => Some(parcel),
+            _ => None,
+        });
+        asked.into_iter().for_each(change);
         self.passing.waiting.retain(|_, waiting| !waiting.parcel.messages.is_empty());
     }
 
@@ -303,32 +319,47 @@ impl Rustgram {
         self.passing.ways = None;
     }
 
-    /// What was written to go before the messages.
-    pub fn passing_comment(&mut self, cx: &mut Context<Self>) -> Written {
-        let Some(comment) = self.passing.comment.take() else { return Written::default() };
-        comment.read(cx).written().trim()
-    }
-
     /// A chat in the box was clicked while none was marked: it opens and the
     /// messages wait there. The user's own notes get them at once.
     pub fn passing_choose(&mut self, to: i64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.chat(to).is_some_and(|chat| chat.forum) {
+            // ShowChooseTopicBox
+            self.load_topics(to, cx);
+            let find = finding(cx);
+            return self.ask(Dialog::Topic { chat: to, find }, window, cx);
+        }
+        self.passing_put(to, 0, window, cx)
+    }
+
+    /// A topic was clicked in the box over the box with the chats.
+    pub fn passing_topic(&mut self, chat: i64, topic: i32, window: &mut Window, cx: &mut Context<Self>) {
+        if self.topic_shut(chat, topic) {
+            return self.notify_user(t("lng_forward_cant").into(), cx);
+        }
+        self.close_dialog(window, cx);
+        self.passing_put(chat, topic, window, cx)
+    }
+
+    fn passing_put(&mut self, to: i64, topic: i32, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Dialog::Forward { parcel, .. }) = &self.dialog else { return };
         let (parcel, bare) = (parcel.clone(), self.passing.bare);
         self.close_boxes(window, cx);
+        // All of them were deleted while the box was open.
+        if parcel.messages.is_empty() {
+            return;
+        }
         self.chosen = Default::default();
         if to == self.me {
             self.passing.bare = bare;
-            return self.forward(parcel, vec![to], cx);
+            return self.forward(parcel, vec![to], Written::default(), cx);
         }
         self.section_forward();
-        // ponytail: a group with topics gets them in «General»; the reference
-        // asks for the topic, `Dialog::Forward` has no such step.
-        match self.chat(to).is_some_and(|chat| chat.forum) {
-            true => self.open_whole(to, window, cx),
-            false => self.open(to, window, cx),
+        match topic {
+            0 => self.open(to, window, cx),
+            topic => self.open_topic(to, topic, 0, window, cx),
         }
         let bare = bare && parcel.nameless;
-        self.passing.waiting.insert((to, 0), Waiting { parcel, bare });
+        self.passing.waiting.insert((to, topic as i64), Waiting { parcel, bare });
         window.focus(&gpui::Focusable::focus_handle(self.composer.read(cx), cx), cx);
         cx.notify();
     }
@@ -340,15 +371,25 @@ impl Rustgram {
         if to.is_empty() {
             return;
         }
+        if parcel.messages.is_empty() {
+            return self.close_dialog(window, cx);
+        }
+        let comment = self.passing.comment.as_ref().map(|field| field.read(cx).written().trim()).unwrap_or_default();
+        let passed: Vec<&Message> = parcel.messages.iter().collect();
+        let words = !comment.text.is_empty();
+        if let Some(text) = to.iter().find_map(|chat| self.slow_refusal(*chat, words, &passed)) {
+            return self.notify_user(text, cx);
+        }
         self.how = how;
-        self.forward(parcel, to, cx);
+        self.forward(parcel, to, comment, cx);
         self.how = How::default();
         self.close_dialog(window, cx);
     }
 
     /// The right button marks a chat, so that more of them can follow.
     pub fn passing_mark(&mut self, id: i64, at: Point<Pixels>, cx: &mut Context<Self>) {
-        if matches!(&self.dialog, Some(Dialog::Forward { to, .. }) if !to.contains(&id)) {
+        let forum = self.chat(id).is_some_and(|chat| chat.forum);
+        if matches!(&self.dialog, Some(Dialog::Forward { to, .. }) if !forum && !to.contains(&id)) {
             self.passing.mark = Some((id, at));
             cx.notify();
         }
@@ -493,7 +534,7 @@ impl Rustgram {
                 checklist_task_id: 0,
             })
         });
-        self.forward_to(waiting, chat, content.map(|content| (content, reply_to)), None, cx);
+        self.forward_to(waiting, chat, self.topic(chat), content.map(|content| (content, reply_to)), None, cx);
     }
 }
 

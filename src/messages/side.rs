@@ -148,7 +148,7 @@ impl Rustgram {
                 let parcel = Parcel { from, messages, nameless: false, may_hide };
                 match own {
                     _ if !may => this.tell_kept(cx),
-                    true => this.forward(parcel, vec![this.me], cx),
+                    true => this.forward(parcel, vec![this.me], Default::default(), cx),
                     false => this.ask_forward(parcel, window, cx),
                 }
             });

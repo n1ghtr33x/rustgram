@@ -45,7 +45,7 @@ pub struct Hints {
     found: Vec<Hint>,
     pick: usize,
     scroll: ScrollHandle,
-    /// Changes with every question to Telegram
+    /// Changes with whatever is offered: an older answer is not wanted then.
     number: u64,
     /// What was offered a moment ago and still fades, and what was picked of it
     left: RefCell<anim::Ghost<(Vec<Hint>, usize)>>,
@@ -164,7 +164,6 @@ impl Rustgram {
         // Until the answer comes, only those stay who still fit.
         let kept = self.fitting(self.hints.found.clone(), &query);
         self.set_hints(part, query.clone(), kept);
-        self.hints.number += 1;
         let number = self.hints.number;
         cx.spawn(async move |this, cx| {
             let filter = ChatMembersFilter::Mention(types::ChatMembersFilterMention {
@@ -222,6 +221,8 @@ impl Rustgram {
             self.hints.bots.insert(chat, known);
             return self.update_hints(cx);
         };
+        // The next letters do not ask again.
+        self.hints.bots.insert(chat, Vec::new());
         cx.spawn(async move |this, cx| {
             let found = if chat < CHANNELS {
                 let found = functions::get_supergroup_full_info(CHANNELS - chat, client).await;
@@ -230,7 +231,10 @@ impl Rustgram {
                 let found = functions::get_basic_group_full_info(-chat, client).await;
                 found.map(|BasicGroupFullInfo::BasicGroupFullInfo(info)| info.bot_commands)
             };
-            let Ok(found) = found else { return };
+            let Ok(found) = found else {
+                let _ = this.update(cx, |this, _| this.hints.bots.remove(&chat));
+                return;
+            };
             let known = found.into_iter().flat_map(|types::BotCommands { bot_user_id, commands }| {
                 commands.into_iter().map(move |known| (bot_user_id, known.command, known.description))
             });
@@ -258,7 +262,6 @@ impl Rustgram {
             return;
         }
         self.set_hints(0..text.len(), text.clone(), Vec::new());
-        self.hints.number += 1;
         let number = self.hints.number;
         let Some(client) = self.client() else {
             let found = crate::telegram::model::demo_stickers().into_iter().map(Hint::Sticker).collect();
@@ -304,7 +307,6 @@ impl Rustgram {
         let same = self.hints.query == query && self.hints.part == part;
         let kept = if same { self.hints.found.clone() } else { Vec::new() };
         self.set_hints(part.clone(), query.clone(), kept);
-        self.hints.number += 1;
         let number = self.hints.number;
         cx.spawn(async move |this, cx| {
             let found: Vec<Hint> = if sign == '#' {
@@ -356,6 +358,7 @@ impl Rustgram {
     }
 
     fn set_hints(&mut self, part: Range<usize>, query: String, found: Vec<Hint>) {
+        self.hints.number += 1;
         let picked = self.hints.found.get(self.hints.pick).cloned();
         let same = self.hints.query == query;
         self.hints.pick = picked
