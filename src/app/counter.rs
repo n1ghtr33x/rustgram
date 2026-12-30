@@ -2,7 +2,7 @@
 //! the button of the taskbar. The thread of the icon has no GPUI, so Windows
 //! writes the digits, and everything else are a few pixels.
 
-use crate::kit::theme::c;
+use crate::{kit::icons::opacity, kit::theme::c};
 use gpui::Rgba;
 use windows::{
     Win32::{
@@ -11,6 +11,7 @@ use windows::{
         System::{
             Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
             LibraryLoader::GetModuleHandleW,
+            Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW},
         },
         UI::{
             Shell::{ITaskbarList3, TaskbarList},
@@ -161,6 +162,26 @@ impl Picture {
         }
     }
 
+    /// MonochromeIconFor and MonochromeWithDot: only the plane, as light as the
+    /// words of the taskbar, and a dot when something is unread
+    fn plain(size: i32, dark: bool, badge: Badge) -> Option<Self> {
+        let mut picture = Self::empty(size);
+        let (color, most) = if dark { ([1.; 3], 255.) } else { ([0.; 3], 285.) };
+        for (at, share) in opacity("tray_monochrome@3x", size as u32)?.into_iter().enumerate() {
+            picture.blend(at as i32 % size, at as i32 / size, color, share as f32 / most);
+        }
+        if badge.count > 0 {
+            let ground = blue_first(if badge.muted { "trayCounterBgMute" } else { "trayCounterBg" });
+            // cx=3.9, cy=12.7, r=2.2 of 16
+            let place = [1.7, 10.5, 6.1, 14.9].map(|edge| edge * size as f32 / 16.);
+            for (x, y) in (0..size * size).map(|at| (at % size, at / size)) {
+                let share = inside(x as f32 + 0.5, y as f32 + 0.5, place, 2.2 * size as f32 / 16.);
+                picture.blend(x, y, ground, share);
+            }
+        }
+        Some(picture)
+    }
+
     /// Puts a colour over a pixel, which is `share` opaque there.
     fn blend(&mut self, x: i32, y: i32, color: [f32; 3], share: f32) {
         if x < 0 || y < 0 || x >= self.size || y >= self.size || share <= 0. {
@@ -227,8 +248,25 @@ fn side() -> i32 {
     unsafe { GetSystemMetrics(SM_CXSMICON) }
 }
 
+/// ReadDarkTaskbarValue; an older Windows has no such choice.
+fn dark_taskbar() -> Option<bool> {
+    let key = w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    let (mut light, mut size) = (0u32, 4);
+    // SAFETY: the size is that of the number.
+    unsafe {
+        let to = Some(&mut light as *mut u32 as *mut _);
+        RegGetValueW(HKEY_CURRENT_USER, key, w!("SystemUsesLightTheme"), RRF_RT_REG_DWORD, None, to, Some(&mut size))
+    }
+    .ok()
+    .ok()?;
+    Some(light == 0)
+}
+
 /// The icon near the clock. Whoever asks for it destroys it.
-pub fn small_icon(badge: Badge) -> Option<HICON> {
+pub fn small_icon(badge: Badge, plain: bool) -> Option<HICON> {
+    if let Some(dark) = dark_taskbar().filter(|_| plain) {
+        return Picture::plain(side(), dark, badge)?.icon();
+    }
     let mut picture = Picture::logo(side())?;
     if badge.count > 0 {
         picture.stamp(badge, true)?;
@@ -265,6 +303,20 @@ mod tests {
     fn a_number_is_cut_to_what_fits() {
         assert_eq!([7, 99, 100, 1234].map(|count| words(count, true)), ["7", "99", "..0", "..4"]);
         assert_eq!([7, 99, 100, 1234].map(|count| words(count, false)), ["7", "99", "99+", "99+"]);
+    }
+
+    #[test]
+    fn the_plain_icon_follows_the_taskbar() {
+        let picture = |dark, count| Picture::plain(16, dark, Badge { count, muted: false }).unwrap().pixels;
+        let at = |pixels: &[u8], x: usize, y: usize| pixels[(y * 16 + x) * 4..][..4].to_vec();
+        let (dark, light) = (picture(true, 0), picture(false, 0));
+        // The wing, and the corner without anything
+        assert_eq!(at(&dark, 12, 4), [255; 4]);
+        assert_eq!(at(&light, 12, 4)[..3], [0; 3]);
+        assert_eq!((at(&dark, 0, 0)[3], at(&dark, 3, 12)[3]), (0, 0));
+        // The dot lies beside the plane.
+        let told = picture(true, 3);
+        assert_eq!((at(&told, 3, 12)[3], at(&told, 12, 4)), (255, vec![255; 4]));
     }
 
     #[test]

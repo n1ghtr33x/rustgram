@@ -69,7 +69,7 @@ fn main() {
     // `--tray` lets the made-up chats have an icon near the clock too.
     let with_tray = demo.is_none() || said("--tray");
     // `-- <link>` opens a link, in the copy that runs already if there is one.
-    let link = outside::given(std::env::args());
+    let link = outside::given(std::env::args()).or_else(|| outside::sent(std::env::args()));
     if with_tray && tray::wake_other(link.as_deref()) {
         return;
     }
@@ -119,7 +119,7 @@ fn main() {
         };
 
         layout.place(&mut options, cx);
-        let in_tray = by_windows && !layout.start_open && !layout.no_tray;
+        let in_tray = by_windows && !layout.start_open && !layout.no_tray && !layout.no_tray_icon;
         if in_tray {
             (options.focus, options.show) = (false, false);
             tray::started_hidden();

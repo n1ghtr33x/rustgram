@@ -101,6 +101,8 @@ pub enum Dialog {
     Pick { user: i64 },
     /// A text from a link, and the chat for it is to be chosen
     SendText(crate::telegram::written::Written),
+    /// The same with the files that Explorer has given
+    SendFiles(Vec<std::path::PathBuf>),
     Share { user: i64, to: i64 },
     Qr(String),
     /// Whether to open an address in the browser
@@ -578,7 +580,7 @@ impl Rustgram {
     fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match &self.dialog {
             None
-            | Some(Dialog::Pick { .. } | Dialog::Topic { .. } | Dialog::SendText(_) | Dialog::ToFolder { .. }) => return,
+            | Some(Dialog::Pick { .. } | Dialog::Topic { .. } | Dialog::SendText(_) | Dialog::SendFiles(_) | Dialog::ToFolder { .. }) => return,
             Some(Dialog::LinkCall(Step::Invite { to, .. })) if to.is_empty() => return,
             // It has to stay open when a chat refuses the messages.
             Some(Dialog::Forward { .. }) => return self.passing_submit(Default::default(), window, cx),
@@ -755,7 +757,7 @@ impl Rustgram {
                 }
             }
             Dialog::Link { .. } | Dialog::Code { .. } | Dialog::Folder(_) | Dialog::ToFolder { .. } => {}
-            Dialog::Pick { .. } | Dialog::SendText(_) | Dialog::Qr(_) | Dialog::Alert(_) | Dialog::Notice(_) | Dialog::Look { .. } | Dialog::Talks { .. } => {}
+            Dialog::Pick { .. } | Dialog::SendText(_) | Dialog::SendFiles(_) | Dialog::Qr(_) | Dialog::Alert(_) | Dialog::Notice(_) | Dialog::Look { .. } | Dialog::Talks { .. } => {}
             Dialog::QuickAction | Dialog::Face { .. } => {}
             Dialog::Names | Dialog::OfferBirthday { .. } => {}
             Dialog::Login(login) => self.do_login(login, cx),
@@ -963,6 +965,21 @@ impl Rustgram {
                     this.open_with(to, &sent, window, cx);
                 });
                 let preview = text(written.text.to_string()).line_clamp(3);
+                let preview = preview.mb(px(10.)).text_color(c("windowSubTextFg"));
+                (t("own_send_to"), div().child(preview).child(list), "", "lightButtonFg")
+            }
+            Dialog::SendFiles(files) => {
+                let sent = files.clone();
+                let list = self.chat_picker("", &[], cx, move |this, to, window, cx| {
+                    this.close_dialog(window, cx);
+                    this.open(to, window, cx);
+                    // A group with topics shows them, and one of them has to be opened.
+                    if this.selected == Some(to) {
+                        this.attach(sent.iter().cloned().map(crate::media::attach::Source::File).collect(), window, cx);
+                    }
+                });
+                let names: Vec<_> = files.iter().filter_map(|file| file.file_name()).map(|name| name.to_string_lossy()).collect();
+                let preview = text(names.join(", ")).line_clamp(3);
                 let preview = preview.mb(px(10.)).text_color(c("windowSubTextFg"));
                 (t("own_send_to"), div().child(preview).child(list), "", "lightButtonFg")
             }
