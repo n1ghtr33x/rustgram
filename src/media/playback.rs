@@ -64,6 +64,10 @@ impl Rustgram {
             self.held_by_call = None;
             return;
         }
+        // DocumentSaveClickHandler::Save
+        if action == Action::Reveal && self.is_file_kept(chat, message) {
+            return self.tell_kept(cx);
+        }
         if let Some(path) = self.files.get(&file).cloned() {
             if !path.exists() {
                 self.notify_user("Файл не найден: возможно, его переместили или удалили".into(), cx);

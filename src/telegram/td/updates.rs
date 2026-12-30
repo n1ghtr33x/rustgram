@@ -605,11 +605,14 @@ impl Rustgram {
             }
             Update::ServiceNotification(u) => self.on_service(u, cx),
             Update::AttachmentMenuBots(u) => self.attaching.bots = u.bots,
-            Update::InstalledStickerSets(types::UpdateInstalledStickerSets {
-                sticker_type: StickerType::Regular | StickerType::CustomEmoji,
-                ..
-            })
-            | Update::RecentStickers(types::UpdateRecentStickers { is_attached: false, .. })
+            Update::InstalledStickerSets(u) => {
+                // Masks are not in the panel.
+                if u.sticker_type != StickerType::Mask {
+                    self.panel_stale(cx);
+                }
+                self.sets_moved(u.sticker_type, cx);
+            }
+            Update::RecentStickers(types::UpdateRecentStickers { is_attached: false, .. })
             | Update::FavoriteStickers(_) => self.panel_stale(cx),
             Update::EmojiChatThemes(u) => self.on_looks(u.chat_themes, cx),
             Update::ChatTheme(u) => self.on_chat_look(u.chat_id, u.theme.as_ref(), cx),

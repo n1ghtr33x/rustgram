@@ -42,11 +42,11 @@ impl Rustgram {
         };
         let Some(client) = client else { return true };
         profile.loading = true;
-        let (peer, user) = (profile.peer, profile.user);
+        let (since, user) = (profile.since, profile.user);
         let from = profile.next as i32;
         cx.spawn(async move |this, cx| {
             let found = functions::get_user_profile_audios(user, from, PAGE, client).await;
-            Self::update_profile(&this, peer, cx, |this, profile, cx| {
+            Self::update_profile(&this, since, cx, |this, profile, cx| {
                 if profile.section != Some(Section::Tunes) {
                     return;
                 }

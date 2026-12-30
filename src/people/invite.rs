@@ -28,6 +28,8 @@ pub struct Invite {
     channel: bool,
     /// Whether an admin has to let the user in
     request: bool,
+    /// Whether it is let in only for stars, every month
+    paid: bool,
 }
 
 impl Invite {
@@ -41,6 +43,7 @@ impl Invite {
             members: info.member_user_ids.into_iter().take(FACES).collect(),
             channel: info.r#type == InviteLinkChatType::Channel,
             request: info.creates_join_request,
+            paid: info.subscription_info.is_some_and(|info| !info.can_reuse),
         }
     }
 
@@ -71,12 +74,16 @@ impl Rustgram {
             member_count: 214,
             member_user_ids: vec![3, 13, 33, 47],
             creates_join_request: link.ends_with("request"),
+            subscription_info: link.ends_with("paid").then_some(types::ChatInviteLinkSubscriptionInfo {
+                pricing: types::StarSubscriptionPricing { period: 30 * 24 * 60 * 60, star_count: 100 },
+                can_reuse: false,
+                form_id: 0,
+            }),
             chat_id: 0,
             accessible_for: 0,
             r#type: InviteLinkChatType::Supergroup,
             photo: None,
             accent_color_id: 0,
-            subscription_info: None,
             is_public: false,
             verification_status: None,
         };
@@ -84,6 +91,9 @@ impl Rustgram {
     }
 
     pub fn invite_join(&mut self, invite: Invite, window: &mut Window, cx: &mut Context<Self>) {
+        if invite.paid {
+            return;
+        }
         self.close_boxes(window, cx);
         if self.client().is_none() {
             let done = if invite.request { "lng_group_request_sent" } else { return };
@@ -128,6 +138,8 @@ impl Rustgram {
                 let key = if invite.channel { "lng_group_request_about_channel" } else { "lng_group_request_about" };
                 el.child(grey(t(key).into()).mt(px(9.)).px(px(12.)))
             })
+            // ponytail: until subscriptions can be paid here, ConfirmSubscriptionBox
+            .when(invite.paid, |el| el.child(grey(t("own_invite_paid").into()).mt(px(9.)).px(px(12.))))
             .when(!invite.members.is_empty(), |el| {
                 el.child(div().mt(px(18.)).flex().justify_center().children(people))
             });
@@ -136,7 +148,7 @@ impl Rustgram {
             (_, true) => "lng_profile_join_channel",
             _ => "lng_profile_join_group",
         };
-        ("", body, t(action))
+        ("", body, if invite.paid { "" } else { t(action) })
     }
 }
 
@@ -152,6 +164,7 @@ mod tests {
             about: String::new(),
             photo: None,
             request: false,
+            paid: false,
             count,
             members,
             channel,
