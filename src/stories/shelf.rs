@@ -2,7 +2,7 @@
 //! thrown out of the sticker panel.
 
 use crate::{
-    kit::{icons::icon, input::TextInput, lang::t},
+    kit::{icons::icon, input::TextInput, lang::{t, tn}},
     telegram::model::{self, Media, MediaKind, StickerItem},
     people::profile::{Profile, Section},
     stories::{post::Task, story::Stories},
@@ -210,6 +210,11 @@ impl Rustgram {
         let mut pinned = self.tales.pinned.clone();
         pinned.retain(|known| *known != id);
         if pin {
+            // stories_pinned_to_top_count_max
+            if pinned.len() >= 3 {
+                self.notify_user(tn("lng_mediaview_pin_limit", 3, &[]), cx);
+                return cx.notify();
+            }
             pinned.insert(0, id);
         }
         let (me, client) = (self.me, self.client());

@@ -219,10 +219,10 @@
 | Кто смотрел и как отреагировал | media/stories/media_stories_recent_views.cpp:163, :269, :436, data/data_stories.cpp:1540 | stories/viewers.rs:223, stories/viewers.rs:295, stories/viewers.rs:135 | есть | – | – | повседневное |
 | Удалить свою историю | media/stories/media_stories_controller.cpp:1856 | stories/menu.rs:127, stories/post.rs:732 | есть | – | – | повседневное |
 | Изменить приватность опубликованной истории | media/view/media_view_overlay_widget.cpp:2520, boxes/send_story_box.cpp:795 | stories/post.rs:541, stories/post.rs:765, stories/post.rs:813 | есть | – | – | редкое |
-| Изменить историю: медиа и подпись | media/view/media_view_overlay_widget.cpp:2506, media/stories/media_stories_post.cpp:2061 | stories/shelf.rs:243, stories/post.rs:679, stories/post.rs:712 | есть | – | – | редкое |
+| Изменить историю: медиа и подпись | media/view/media_view_overlay_widget.cpp:2506, media/stories/media_stories_post.cpp:2061 | stories/shelf.rs:248, stories/post.rs:679, stories/post.rs:712 | есть | – | – | редкое |
 | Оставить в профиле или убрать в архив | media/view/media_view_overlay_widget.cpp:2348, data/data_stories.cpp:2205 | stories/shelf.rs:173, stories/menu.rs:127 | есть | – | – | повседневное |
 | Закрепить историю вверху профиля | data/data_stories.cpp:2299, info/media/info_media_list_widget.cpp:1650 | stories/shelf.rs:208, stories/albums.rs:373 | есть | – | – | редкое |
-| Истории в профиле сеткой | info/stories/info_stories_inner_widget.cpp:58, info/stories/info_stories_widget.cpp:406 | stories/shelf.rs:90, stories/shelf.rs:250 | есть | – | – | повседневное |
+| Истории в профиле сеткой | info/stories/info_stories_inner_widget.cpp:58, info/stories/info_stories_widget.cpp:406 | stories/shelf.rs:90, stories/shelf.rs:255 | есть | – | – | повседневное |
 | Архив своих историй | info/stories/info_stories_inner_widget.cpp:389, :615 | stories/shelf.rs:39, stories/shelf.rs:63, people/profile.rs:855 | есть | – | – | редкое |
 | Альбомы: создать, переименовать, удалить, добавить и убрать историю | info/stories/info_stories_albums.cpp:39, info/stories/info_stories_inner_widget.cpp:815, :922, :932, data/data_stories.cpp:1981 | stories/albums.rs:250, stories/albums.rs:262, stories/albums.rs:308, stories/albums.rs:334 | есть | – | – | редкое |
 | Альбомы: поделиться ссылкой, изменить порядок | info/stories/info_stories_inner_widget.cpp:917, :927, data/data_stories.cpp:2073 | stories/albums.rs:155, stories/albums.rs:239 | есть | – | – | редкое |
