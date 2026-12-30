@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::{
-    chats::swipe::Goal,
+    chats::{archive, swipe::Goal},
     kit::anim,
     kit::boxes::Dialog,
     kit::emoji,
@@ -216,7 +216,7 @@ impl Rustgram {
             Page::Sites => self.sites_page(settings, cx),
             Page::Password => self.password_page(settings, cx),
             Page::Code => self.code_page(cx),
-            Page::Chats => self.chats_page(settings, scale, cx),
+            Page::Chats => self.chats_page(scale, cx),
             Page::Stickers => self.stickers_page(cx),
             Page::Data => self.data_page(settings, cx),
             Page::Folders => self.folders_page(scale, cx),
@@ -439,7 +439,7 @@ impl Rustgram {
         body
     }
 
-    pub fn chats_page(&self, settings: &Settings, scale: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub fn chats_page(&self, scale: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let backdrop = self.backdrop_rows(cx);
         let (tiles, accents, auto_night) = (self.theme_tiles(cx), self.theme_accents(cx), self.theme_auto_row(scale, cx));
         let (system_accent, font) = (self.theme_system_accent_row(scale, cx), self.font_row(scale, cx));
@@ -584,9 +584,11 @@ impl Rustgram {
                 .into_any_element(),
         ]);
         body.extend(quick_action);
-        body.extend(self.archive_rows(settings, cx));
         body.extend([
             gap().into_any_element(),
+            row("archive-settings", t("lng_context_archive_settings"), String::new())
+                .on_click(cx.listener(|this, _, window, cx| this.archive_open(archive::Page::Settings, window, cx)))
+                .into_any_element(),
             row("moving", t("lng_settings_power_menu"), String::new())
                 .on_click(cx.listener(|this, _, window, cx| this.open_power_box(window, cx)))
                 .into_any_element(),
@@ -639,6 +641,8 @@ impl Rustgram {
         body.push(
             note("Правая кнопка мыши на папке – порядок и удаление.").into_any_element(),
         );
+        body.push(gap().into_any_element());
+        body.extend(self.folder_look_rows(cx));
         body.push(gap().into_any_element());
         body.push(
             toggle("folder-tags", "Метки папок в списке чатов", self.folder_tags)

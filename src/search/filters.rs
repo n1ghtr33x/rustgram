@@ -5,6 +5,7 @@ use crate::{
     kit::boxes::Dialog,
     kit::emoji,
     kit::icons::icon,
+    kit::lang::t,
     telegram::model::{self, CardKind, ChatKind, MediaKind, Message},
     kit::theme::c,
     ui::{Rustgram, avatar, popup},
@@ -45,6 +46,8 @@ pub struct Filters {
     pub kind: Kind,
     /// Only for all chats
     pub place: Option<ChatKind>,
+    /// Without the chats of the archive; also only for all chats
+    pub unarchived: bool,
     pub period: Period,
     /// Only inside a chat
     pub sender: Option<(i64, String)>,
@@ -193,7 +196,7 @@ impl Filters {
 }
 
 /// A round button that shows what is chosen.
-fn chip(id: &'static str, label: String, on: bool, scale: f32) -> Stateful<Div> {
+fn chip(id: &'static str, label: String, on: bool, lists: bool, scale: f32) -> Stateful<Div> {
     let (bg, fg) = if on {
         (c("windowBgActive"), c("windowFgActive"))
     } else {
@@ -206,7 +209,7 @@ fn chip(id: &'static str, label: String, on: bool, scale: f32) -> Stateful<Div> 
         .min_w_0()
         .h(px(26.))
         .pl(px(10.))
-        .pr(px(3.))
+        .pr(px(if lists { 3. } else { 10. }))
         .rounded(px(13.))
         .bg(bg)
         .text_color(fg)
@@ -214,7 +217,9 @@ fn chip(id: &'static str, label: String, on: bool, scale: f32) -> Stateful<Div> 
         .cursor_pointer()
         .hover(|s| s.opacity(0.85))
         .child(div().min_w_0().truncate().child(emoji::text(&label)))
-        .child(icon("history_down_arrow", fg, scale * 0.6).flex_none().size(px(18.)))
+        .when(lists, |el| el.child(icon("history_down_arrow", fg, scale * 0.6).flex_none().size(px(18.))))
+        // The search field keeps the focus.
+        .on_mouse_down(gpui::MouseButton::Left, |_, window, _| window.prevent_default())
 }
 
 impl Rustgram {
@@ -223,7 +228,7 @@ impl Rustgram {
     }
 
     /// Searches again with another choice.
-    fn use_filters(&mut self, inside: bool, filters: Filters, cx: &mut Context<Self>) {
+    pub fn use_filters(&mut self, inside: bool, filters: Filters, cx: &mut Context<Self>) {
         self.filter_menu = None;
         cx.notify();
         if *self.filters(inside) == filters {
@@ -246,7 +251,8 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let choice = self.filters(inside).get(which);
-        let on = choice != Filters::default().get(which);
+        let unarchived = which == Which::Place && self.filters(inside).unarchived;
+        let on = unarchived || choice != Filters::default().get(which);
         let id = match which {
             Which::Kind => "filter-kind",
             Which::Place => "filter-place",
@@ -254,11 +260,12 @@ impl Rustgram {
         };
         let label = match choice {
             Choice::Kind(Kind::Any) => "Тип",
+            Choice::Place(None) if unarchived => t("lng_search_filter_non_archived"),
             Choice::Place(None) => "Чаты",
             Choice::Period(Period::Any) => "Время",
             choice => choice.label(),
         };
-        chip(id, label.into(), on, scale).on_click(cx.listener(
+        chip(id, label.into(), on, true, scale).on_click(cx.listener(
             move |this, event: &gpui::ClickEvent, _, cx| {
                 this.filter_menu = Some((inside, which, event.position()));
                 cx.notify();
@@ -279,43 +286,36 @@ impl Rustgram {
 
     /// Below the field above the chat list.
     pub fn global_filters(&self, scale: f32, cx: &mut Context<Self>) -> Div {
-        let chips = [Which::Kind, Which::Place, Which::Period]
-            .map(|which| self.filter_chip(false, which, scale, cx));
-        let row = || {
-            div().flex_none().flex().items_center().gap(px(6.)).px(px(10.)).pb(px(7.))
-        };
-        let posts = self.global.posts;
-        let some = !self.search.read(cx).text().trim().is_empty();
-        let tabs = some.then(|| {
-            row().children([("В моих чатах", false), ("Во всех каналах", true)].map(
-                |(label, wanted)| {
-                    let on = posts == wanted;
-                    div()
-                        .id(label)
-                        .flex_1()
-                        .h(px(28.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(14.))
-                        .cursor_pointer()
-                        .when(on, |el| el.bg(c("windowBgActive")).text_color(c("windowFgActive")))
-                        .when(!on, |el| {
-                            el.bg(c("filterInputInactiveBg")).text_color(c("windowSubTextFg"))
-                        })
-                        .child(label)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.global.posts = wanted;
-                            this.search_everywhere(cx);
-                            cx.notify();
-                        }))
-                },
-            ))
+        let inside = self.global.inside;
+        let whole = [Which::Place, Which::Period].map(|which| self.filter_chip(false, which, scale, cx));
+        // ThisPeer: the open chat only
+        let here = self.selected.and_then(|id| self.chat(id));
+        let here = here.map(|chat| {
+            let words = match chat.kind {
+                ChatKind::Private => "lng_search_tab_this_chat",
+                ChatKind::Group => "lng_search_tab_this_group",
+                ChatKind::Channel => "lng_search_tab_this_channel",
+            };
+            let id = chat.id;
+            chip("search-here", t(words).into(), false, false, scale)
+                .on_click(cx.listener(move |this, _, window, cx| this.search_in_chat(id, window, cx)))
         });
-        // Telegram has no filters for public posts.
-        let chips =
-            (!posts).then(|| row().children(chips).children(self.filter_reset(false, cx)));
-        div().flex_none().children(tabs).children(chips)
+        // Telegram has no filters for public posts, and the names have none.
+        // Nor does the search in one chat take any.
+        let plain = self.global.posts || self.global.channels || inside.is_some() || self.search.read(cx).text().trim().is_empty();
+        let chips = (!plain).then(|| {
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .px(px(10.))
+                .py(px(7.))
+                .children(here)
+                .children(whole)
+                .children(self.filter_reset(false, cx))
+        });
+        div().flex_none().child(self.search_tabs(cx)).children(self.search_in_plate(scale, cx)).children(chips)
     }
 
     /// Below the field of the search inside a chat.
@@ -336,7 +336,7 @@ impl Rustgram {
                 .border_color(c("shadowFg"))
                 .child(self.filter_chip(true, Which::Kind, scale, cx))
                 .when(!channel, |el| {
-                    el.child(chip("filter-sender", label, sender.is_some(), scale).on_click(
+                    el.child(chip("filter-sender", label, sender.is_some(), true, scale).on_click(
                         cx.listener(|this, _, window, cx| this.ask_sender(window, cx)),
                     ))
                 })
@@ -347,30 +347,37 @@ impl Rustgram {
     pub fn render_filter_menu(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (inside, which, at) = self.filter_menu?;
         let chosen = self.filters(inside).get(which);
-        let items = Choice::all(which)
-            .into_iter()
-            .enumerate()
-            .map(|(ix, choice)| {
-                div()
-                    .id(("filter", ix))
-                    .relative()
-                    .pl(px(17.))
-                    .pr(px(44.))
-                    .py(px(8.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(c("windowBgOver")))
-                    .child(choice.label())
-                    .when(choice == chosen, |el| {
-                        let mark = icon("history_sent", c("windowActiveTextFg"), scale);
-                        el.child(mark.absolute().right(px(14.)).top(px(10.)))
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let mut filters = this.filters(inside).clone();
-                        filters.set(choice);
-                        this.use_filters(inside, filters, cx);
-                    }))
-            })
-            .collect();
+        let item = |ix: usize, label: &'static str, on: bool| {
+            div()
+                .id(("filter", ix))
+                .relative()
+                .pl(px(17.))
+                .pr(px(44.))
+                .py(px(8.))
+                .cursor_pointer()
+                .hover(|s| s.bg(c("windowBgOver")))
+                .child(label)
+                .when(on, |el| {
+                    let mark = icon("history_sent", c("windowActiveTextFg"), scale);
+                    el.child(mark.absolute().right(px(14.)).top(px(10.)))
+                })
+        };
+        let archive = (which == Which::Place && !inside).then(|| {
+            let on = !self.global.filters.unarchived;
+            item(99, t("lng_search_filter_from_archive"), on).on_click(cx.listener(|this, _, _, cx| {
+                let mut filters = this.global.filters.clone();
+                filters.unarchived = !filters.unarchived;
+                this.use_filters(false, filters, cx);
+            }))
+        });
+        let choices = Choice::all(which).into_iter().enumerate().map(|(ix, choice)| {
+            item(ix, choice.label(), choice == chosen).on_click(cx.listener(move |this, _, _, cx| {
+                let mut filters = this.filters(inside).clone();
+                filters.set(choice);
+                this.use_filters(inside, filters, cx);
+            }))
+        });
+        let items = archive.into_iter().chain(choices).collect();
         Some(popup(
             at,
             items,

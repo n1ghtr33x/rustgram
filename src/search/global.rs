@@ -3,9 +3,11 @@
 
 use crate::{
     kit::emoji,
-    search::filters::Filters,
+    kit::icons::icon,
+    kit::lang::{t, tf},
+    search::filters::{Filters, Kind},
     search::finder::{around_marked, matches},
-    telegram::model::{self, ChatKind, Mark, Message, plural},
+    telegram::model::{self, ARCHIVE, ChatKind, Mark, Message, plural},
     kit::theme::c,
     ui::{Rustgram, avatar},
 };
@@ -58,6 +60,12 @@ pub struct Global {
     pub filters: Filters,
     /// Posts of all public channels instead of the user's own chats
     pub posts: bool,
+    /// Only channels: a tab without messages
+    pub channels: bool,
+    /// The only chat whose messages are looked for
+    pub inside: Option<i64>,
+    /// Channels that Telegram suggests, once it was asked
+    pub advised: Option<Vec<i64>>,
     /// How often posts can still be searched by any words
     pub limits: Option<types::PublicPostSearchLimits>,
     /// Whether that search has been started
@@ -75,6 +83,8 @@ pub struct Global {
     /// How many answers are still on their way
     waiting: usize,
     failed: bool,
+    /// The hashtags that begin like the one in the field, used lately
+    tags: Vec<String>,
     /// Changes with every search, so that late answers are dropped
     pub number: u64,
 }
@@ -96,13 +106,20 @@ impl Rustgram {
         let query = self.global_query(cx);
         let number = self.global.number + 1;
         let filters = std::mem::take(&mut self.global.filters);
-        let posts = self.global.posts;
+        let Global { posts, channels, inside, .. } = self.global;
+        let advised = self.global.advised.take();
         let costly = posts && hashtag(&query).is_none();
-        self.global = Global { query, number, posts, ..Global::default() };
-        if self.global.query.is_empty() {
+        self.global = Global { query, number, posts, channels, inside, advised, ..Global::default() };
+        // The media of all chats are there without a word.
+        let kind = filters.kind;
+        if self.global.query.is_empty() && (kind == Kind::Any && inside.is_none() || posts) {
+            return;
+        }
+        if channels {
             return;
         }
         self.global.filters = filters;
+        self.find_tags(cx);
         if costly {
             return self.load_post_limits(number, cx);
         }
@@ -110,12 +127,18 @@ impl Rustgram {
             self.find_demo_messages();
             return;
         }
-        self.global.waiting = if posts { 1 } else { 2 };
+        // The names of chats are looked for only among all of them.
+        let names = !posts && inside.is_none() && !self.global.query.is_empty();
+        self.global.waiting = if names { 2 } else { 1 };
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PAUSE).await;
             let _ = this.update(cx, |this, cx| {
                 if this.global.number == number {
-                    if !posts {
+                    let forum = inside.filter(|id| this.chat(*id).is_some_and(|chat| chat.forum));
+                    if let Some(forum) = forum.filter(|_| !this.global.query.is_empty()) {
+                        this.find_topics(forum, this.global.query.clone(), cx);
+                    }
+                    if names {
                         this.find_chats(cx);
                     }
                     this.find_messages(cx);
@@ -141,14 +164,92 @@ impl Rustgram {
         self.find_messages(cx);
     }
 
+    /// The next part of the messages, when the list is scrolled to its end:
+    /// searchMore
+    pub fn find_more(&mut self, cx: &mut Context<Self>) {
+        let global = &self.global;
+        if global.waiting == 0 && !global.failed && !global.next.is_empty() && !global.messages.is_empty() {
+            self.global.waiting = 1;
+            self.find_messages(cx);
+            cx.notify();
+        }
+    }
+
+    /// onHashtagFilterUpdate
+    fn find_tags(&self, cx: &mut Context<Self>) {
+        let Some(start) = self.global.query.strip_prefix('#').filter(|start| !start.contains(' ')) else { return };
+        let (start, number, client) = (start.to_string(), self.global.number, self.client());
+        cx.spawn(async move |this, cx| {
+            let found = match client {
+                Some(client) => functions::search_hashtags(start.clone(), 20, client).await.map(|found| {
+                    let enums::Hashtags::Hashtags(found) = found;
+                    found.hashtags
+                }),
+                None => Ok(["rust", "настолки", "погода"].map(String::from).to_vec()),
+            };
+            let Ok(found) = found else { return };
+            let _ = this.update(cx, |this, cx| {
+                if this.global.number == number {
+                    this.global.tags = offered_tags(found, &start);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The hashtags above everything that is found
+    fn tag_rows(&self, scale: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let row = |(at, tag): (usize, &String)| {
+            let (chosen, dropped) = (tag.clone(), tag.clone());
+            div()
+                .id(("search-tag", at))
+                .flex_none()
+                .h(px(40.)) // mentionHeight
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .justify_between()
+                .cursor_pointer()
+                .hover(|s| s.bg(c("dialogsBgOver")))
+                .child(div().min_w_0().truncate().child(emoji::text(&format!("#{tag}"))))
+                .child(
+                    div()
+                        .id("drop")
+                        .flex_none()
+                        .size(px(30.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon("simple_close", c("dialogsMenuIconFg"), scale))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.global.tags.retain(|tag| *tag != dropped);
+                            cx.notify();
+                            if let Some(client) = this.client() {
+                                this.request(cx, functions::remove_recent_hashtag(dropped.clone(), client));
+                            }
+                        })),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.search.update(cx, |input, cx| input.set(&format!("#{chosen} "), cx));
+                    this.find_everywhere(cx);
+                }))
+                .into_any_element()
+        };
+        self.global.tags.iter().enumerate().map(row).collect()
+    }
+
     fn find_demo_messages(&mut self) {
         let (query, filters, now) = (&self.global.query, &self.global.filters, model::now());
-        let posts = self.global.posts;
+        let (posts, inside) = (self.global.posts, self.global.inside);
         let chats = self
             .chats
             .iter()
+            .filter(|chat| inside.is_none_or(|id| id == chat.id))
             .filter(|chat| !chat.lists.is_empty() && (!posts || chat.kind == ChatKind::Channel))
-            .filter(|chat| filters.place.is_none_or(|kind| kind == chat.kind));
+            .filter(|chat| filters.place.is_none_or(|kind| kind == chat.kind))
+            .filter(|chat| !filters.unarchived || !chat.lists.contains_key(&ARCHIVE));
         let mut found: Vec<Hit> = chats
             .flat_map(|chat| chat.messages.iter().map(move |message| (chat.id, message)))
             .filter(|(_, message)| matches(&message.preview(), query) && filters.fits(message, now))
@@ -201,11 +302,25 @@ impl Rustgram {
         let global = &self.global;
         let (number, query, next) = (global.number, global.query.clone(), global.next.clone());
         let (kind, place) = (global.filters.kind(), global.filters.place());
+        let list = global.filters.unarchived.then_some(enums::ChatList::Main);
         let since = global.filters.since(model::now()) as i32;
-        let posts = global.posts;
+        let (posts, inside) = (global.posts, global.inside);
         let tag = hashtag(&query).filter(|_| posts).map(String::from);
         cx.spawn(async move |this, cx| {
             let answer = match tag {
+                _ if inside.is_some() => {
+                    let (chat, from) = (inside.unwrap_or(0), next.parse().unwrap_or(0));
+                    let found =
+                        functions::search_chat_messages(chat, None, query, None, from, 0, PAGE, kind, client).await;
+                    found.map(|enums::FoundChatMessages::FoundChatMessages(page)| {
+                        let next = Some(page.next_from_message_id).filter(|id| *id != 0);
+                        FoundMessages::FoundMessages(types::FoundMessages {
+                            total_count: page.total_count,
+                            messages: page.messages,
+                            next_offset: next.map(|id| id.to_string()).unwrap_or_default(),
+                        })
+                    })
+                }
                 Some(tag) => {
                     functions::search_public_messages_by_tag(tag, next, PAGE, client).await
                 }
@@ -228,7 +343,7 @@ impl Rustgram {
                 }
                 None => {
                     functions::search_messages(
-                        None, query, next, PAGE, kind, place, since, 0, client,
+                        list, query, next, PAGE, kind, place, since, 0, client,
                     )
                     .await
                 }
@@ -273,20 +388,26 @@ impl Rustgram {
     }
 
     /// Everything below the chats of the user. `shown` are those chats.
-    pub fn global_rows(&self, shown: &[i64], cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub fn global_rows(&self, shown: &[i64], scale: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let global = &self.global;
-        let mut rows: Vec<AnyElement> = Vec::new();
+        let mut rows = self.tag_rows(scale, cx);
         if self.posts_wait() {
             return vec![self.posts_button(cx)];
         }
-        let public: Vec<_> = global
-            .public
+        rows.extend(self.found_topics(&global.query, scale, cx));
+        let public = if global.channels && global.query.is_empty() {
+            global.advised.as_ref().unwrap_or(&global.public)
+        } else {
+            &global.public
+        };
+        let public: Vec<_> = public
             .iter()
             .filter(|id| !shown.contains(id) && !global.filters.active())
             .filter_map(|id| self.chat(*id))
             .collect();
         if !public.is_empty() {
-            rows.push(header("Глобальный поиск".into()).into_any_element());
+            let words = if global.channels { t("lng_channels_recommended") } else { t("lng_search_global_results") };
+            rows.push(header(words.into()).into_any_element());
         }
         for chat in public {
             let id = chat.id;
@@ -298,7 +419,8 @@ impl Rustgram {
             let row = found_row(("public", id as u64), None, &chat.title, None, emoji::text(&status));
             let photo = avatar(id, &chat.title, chat.photo.as_ref(), 46.);
             rows.push(
-                row.child(photo.absolute().left(px(10.)).top(px(8.)))
+                self.found_menu(id, row, cx)
+                    .child(photo.absolute().left(px(10.)).top(px(8.)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.add_recent(id, cx);
                         this.open(id, window, cx)
@@ -325,7 +447,8 @@ impl Rustgram {
             let photo = avatar(chat.id, &chat.title, chat.photo.as_ref(), 46.);
             let (chat, id) = (hit.chat, hit.id);
             rows.push(
-                row.child(photo.absolute().left(px(10.)).top(px(8.)))
+                self.found_menu(chat, row, cx)
+                    .child(photo.absolute().left(px(10.)).top(px(8.)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.show_message(chat, id, window, cx)
                     }))
@@ -345,12 +468,10 @@ impl Rustgram {
                     .cursor_pointer()
                     .text_color(c("windowActiveTextFg"))
                     .child(if loading { "Загрузка..." } else { "Показать ещё" })
+                    // After an error the next part is only asked for here.
                     .on_click(cx.listener(|this, _, _, cx| {
-                        if this.global.waiting == 0 {
-                            this.global.waiting = 1;
-                            this.find_messages(cx);
-                            cx.notify();
-                        }
+                        this.global.failed = false;
+                        this.find_more(cx);
                     }))
                     .into_any_element(),
             );
@@ -358,20 +479,78 @@ impl Rustgram {
         rows
     }
 
-    /// What to say when there is nothing to show.
-    pub fn global_state(&self) -> &'static str {
-        match &self.global {
-            global if global.waiting > 0 => "Поиск...",
-            global if global.failed && global.posts => {
-                "Посты не нашлись. Возможно, нужен Telegram Premium"
-            }
-            global if global.failed => "Не удалось выполнить поиск",
-            _ => "Ничего не найдено",
+    /// fillFoundMessageMenu: what is found has the menu of its chat.
+    fn found_menu(&self, chat: i64, row: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
+        row.on_mouse_down(
+            gpui::MouseButton::Right,
+            cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| this.open_chat_menu(chat, event.position, cx)),
+        )
+    }
+
+    /// What to say when there is nothing to show: MakeSearchEmpty.
+    // ponytail: the picture does not move, there is no player here for the
+    // pictures of the program itself.
+    pub fn search_empty(&self, scale: f32, cx: &mut Context<Self>) -> Div {
+        let global = &self.global;
+        let look = |words: String| {
+            let picture = icon("menu_search", c("windowSubTextFg"), scale * 2.).size(px(48.)).mb(px(10.));
+            div()
+                .p(px(20.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .text_center()
+                .text_color(c("windowSubTextFg"))
+                .child(picture)
+                .child(words)
+        };
+        if global.waiting > 0 {
+            return look(t(if hashtag(&global.query).is_some() { "lng_search_tab_by_hashtag" } else { "lng_dlg_search_for_messages" }).into());
+        } else if global.failed {
+            return look(if global.posts {
+                "Посты не нашлись. Возможно, нужен Telegram Premium".into()
+            } else {
+                "Не удалось выполнить поиск".into()
+            });
         }
+        if global.channels && global.query.is_empty() {
+            return look(t("lng_channels_none_about").into());
+        }
+        // kQueryPreviewLimit
+        let query: String = global.query.chars().take(32).collect();
+        let words = tf("lng_search_tab_no_results_text", &[("query", &query)]);
+        let narrowed = global.filters.active() && !global.posts;
+        look(String::new())
+            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(c("windowFg")).child(t("lng_search_tab_no_results")))
+            .child(emoji::text(&words))
+            .when(hashtag(&global.query).is_some() && !narrowed, |el| el.child(t("lng_search_tab_no_results_retry")))
+            .when(narrowed, |el| {
+                el.child(
+                    div()
+                        .id("search-all")
+                        .mt(px(16.))
+                        .cursor_pointer()
+                        .text_color(c("windowActiveTextFg"))
+                        .hover(|s| s.underline())
+                        .child(t("lng_search_tab_try_in_all"))
+                        .on_click(cx.listener(|this, _, _, cx| this.use_filters(false, Filters::default(), cx))),
+                )
+            })
     }
 
     /// Whether there was anything to clear.
     pub fn clear_search(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.carry_forget() {
+            cx.notify();
+            return true;
+        }
+        // cancelSelection: Esc gives up the chosen chats before anything else.
+        if self.choice_clear(cx) {
+            return true;
+        }
+        if self.search.read(cx).text().is_empty() && self.search_tab_reset(cx) {
+            return true;
+        }
         let some = !self.search.read(cx).text().is_empty();
         if some {
             self.search.update(cx, |input, cx| input.set("", cx));
@@ -381,7 +560,16 @@ impl Rustgram {
     }
 }
 
-fn header(text: String) -> Div {
+/// The first hashtags that go on from `start`, without their sign
+fn offered_tags(found: Vec<String>, start: &str) -> Vec<String> {
+    let start = start.to_lowercase();
+    let tags = found.into_iter().map(|tag| tag.trim_start_matches('#').to_string());
+    let longer = |tag: &String| tag.to_lowercase().strip_prefix(&start).is_some_and(|rest| !rest.is_empty());
+    // kHashtagResultsLimit
+    tags.filter(longer).take(5).collect()
+}
+
+pub fn header(text: String) -> Div {
     div()
         .flex_none()
         .h(px(HEADER))
@@ -462,6 +650,13 @@ mod tests {
         assert_eq!(hashtag("#rust и ещё"), Some("#rust"));
         assert_eq!(hashtag("$TON"), Some("$TON"));
         assert!(hashtag("#").is_none() && hashtag("rust #a").is_none() && hashtag("").is_none());
+    }
+
+    #[test]
+    fn a_hashtag_is_completed() {
+        let found = || ["#rust", "Rustacean", "ruby"].map(String::from).to_vec();
+        assert_eq!(offered_tags(found(), "rust"), ["Rustacean"]);
+        assert_eq!(offered_tags(found(), "").len(), 3);
     }
 
     #[test]

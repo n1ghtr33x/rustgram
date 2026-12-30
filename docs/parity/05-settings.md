@@ -125,7 +125,7 @@
 | Исключения по типам: пользователи Premium, боты и мини-приложения | boxes/edit_privacy_box.cpp:242; boxes/edit_privacy_box.cpp:359 | settings/window/rules.rs:112; settings/window/rules.rs:224 | есть | – | – | редкое |
 | Вариант «Близкие друзья» в правилах | boxes/edit_privacy_box.cpp:620 | — | невозможно | нет в TDLib 1.8.61: в TDLib нет такого правила: 11 видов UserPrivacySettingRule (api.tl:8104-8134), близких друзей нет; эталон: inputPrivacyValueAllowCloseFriends (api/api_user_privacy.cpp:98) | – | редкое |
 | Новые чаты от незнакомых сразу в архив | settings/sections/settings_privacy_security.cpp:988 | settings/window/privacy.rs:286; settings/window/privacy.rs:525 | есть | – | – | редкое |
-| Настройки архива: держать в архиве чаты со звуком и чаты из папок | settings/sections/settings_chat.cpp:969; settings/sections/settings_advanced.cpp:1955 | settings/window/privacy.rs:608 | есть | – | – | редкое |
+| Настройки архива: держать в архиве чаты со звуком и чаты из папок | settings/sections/settings_chat.cpp:969; settings/sections/settings_advanced.cpp:1955 | chats/archive.rs:158; settings/window/main_page.rs:588 | есть | – | – | редкое |
 | Боты: очистить платёжные данные и адрес доставки | settings/sections/settings_privacy_security.cpp:1024 | settings/window/privacy.rs:567; settings/account.rs:383 | есть | – | – | редкое |
 | Предлагать частые контакты | settings/sections/settings_privacy_security.cpp:1048 | settings/window/privacy.rs:576 | есть | – | – | редкое |
 | Деликатный контент 18+ | settings/sections/settings_privacy_security.cpp:272; settings/sections/settings_chat.cpp:944 | settings/window/privacy.rs:584 | есть | – | – | редкое |

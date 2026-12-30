@@ -4,6 +4,7 @@ use crate::{
     kit::boxes::Dialog,
     telegram::model::{ALL, ARCHIVE, Chat, ChatKind},
     chats::secret::{Ask, State},
+    kit::lang::t,
     ui::{Rustgram, menu_item, popup},
 };
 use gpui::{AnyElement, Context, Pixels, Point, prelude::*};
@@ -29,6 +30,7 @@ impl Rustgram {
         self.menu = None;
         self.profile_menu = None;
         self.folder_menu = None;
+        self.mute_forget();
         self.chat_menu = Some((chat, at));
         cx.notify();
     }
@@ -36,12 +38,24 @@ impl Rustgram {
     pub fn render_chat_menu(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (id, at) = self.chat_menu?;
         let chat = self.chat(id)?;
+        if let Some(menu) = self.mute_menu((id, None), at, scale, cx) {
+            return Some(menu);
+        }
         let (own, private) = (id == self.me, chat.kind == ChatKind::Private);
         let listed = !chat.lists.is_empty();
         let mut items = Vec::new();
         if own {
             let item = menu_item("chat-saved", "menu_saved_messages", "Разделы", scale);
             items.push(item.on_click(cx.listener(|this, _, window, cx| this.ask_saved(window, cx))));
+        }
+        if chat.forum && self.forums.open == Some(id) && self.topics_searched(id) {
+            // addSearchTopics
+            let words = t("lng_dlg_filter");
+            let item = menu_item("chat-search-topics", "menu_search", words, scale);
+            items.push(item.on_click(cx.listener(move |this, _, window, cx| {
+                this.chat_menu = None;
+                this.search_in_chat(id, window, cx);
+            })));
         }
         if chat.forum {
             let listed = self.forums.open == Some(id);
@@ -71,6 +85,10 @@ impl Rustgram {
                 },
             )));
         };
+        if self.search.read(cx).text().is_empty() && self.recent_chats().contains(&id) {
+            let words = t("lng_recent_remove");
+            add("chat-forget", "menu_remove", words, |this, id, cx| this.drop_recent(id, cx));
+        }
         // An announcement that Telegram has put on top can be sent away.
         if matches!(chat.promo, Some(crate::telegram::model::Promo::News(_))) {
             let words = crate::kit::lang::t("lng_context_hide_psa");
@@ -117,12 +135,10 @@ impl Rustgram {
                     this.set_muted(id, false, cx)
                 });
             } else {
+                let look = if self.mute_silent((id, None)) { "menu_silent" } else { "menu_mute" };
                 items.push(
-                    menu_item("chat-mute", "menu_mute", "Отключить уведомления...", scale).on_click(
-                        cx.listener(move |this, _, window, cx| {
-                            this.ask(Dialog::Mute { chat: id, topic: None }, window, cx)
-                        }),
-                    ),
+                    menu_item("chat-mute", look, "Отключить уведомления...", scale)
+                        .on_click(cx.listener(move |this, _, _, cx| this.mute_open((id, None), at, cx))),
                 );
             }
         }
@@ -271,6 +287,7 @@ impl Rustgram {
             }
             None => {}
         }
+        items.extend(self.block_stranger(chat, scale, cx));
         if let Some((revoke, choice)) = erasure(private, own, chat.erase).filter(|_| listed) {
             let mut erase = |key, icon, label, remove: bool| {
                 items.push(menu_item(key, icon, label, scale).on_click(cx.listener(
@@ -283,6 +300,16 @@ impl Rustgram {
             if private || !chat.joined {
                 erase("chat-delete", "menu_delete", "Удалить чат", true);
             }
+        }
+        // «Select» of the chats begins with this one, where the list is in sight.
+        if self.chat_list.drawn.get() && self.may_choose_here(id, cx) {
+            let words = t("lng_dialogs_select");
+            items.push(menu_item("chat-choose", "menu_select", words, scale).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    this.chat_menu = None;
+                    this.choose_chat(id, false, window, cx);
+                },
+            )));
         }
         if !private && chat.joined && listed {
             let label =
@@ -305,12 +332,18 @@ impl Rustgram {
     /// the lists for good. Nothing if it cannot be deleted from here.
     pub fn deletion(&self, id: i64) -> Option<Dialog> {
         let chat = self.chat(id)?;
-        let private = chat.kind == ChatKind::Private;
-        if !private && chat.joined {
+        if chat.kind != ChatKind::Private && chat.joined {
             return Some(Dialog::Leave { chat: id });
         }
-        let (revoke, choice) = erasure(private, id == self.me, chat.erase)?;
-        Some(Dialog::Erase { chat: id, remove: true, revoke, choice })
+        self.erasing(id, true)
+    }
+
+    /// The question before the messages of a chat are deleted, and with
+    /// `remove` the chat itself
+    pub fn erasing(&self, id: i64, remove: bool) -> Option<Dialog> {
+        let chat = self.chat(id)?;
+        let (revoke, choice) = erasure(chat.kind == ChatKind::Private, id == self.me, chat.erase)?;
+        Some(Dialog::Erase { chat: id, remove, revoke, choice })
     }
 
     pub fn archive_chat(&mut self, id: i64, archive: bool, cx: &mut Context<Self>) {

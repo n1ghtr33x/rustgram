@@ -411,7 +411,11 @@ impl Rustgram {
                 self.close_dialog(window, cx);
             }
         } else if self.settings.is_some() {
-            self.settings_back(window, cx);
+            // That of an exception of the notifications
+            match self.chat_menu.take() {
+                Some(_) => cx.notify(),
+                None => self.settings_back(window, cx),
+            }
         } else if !self.articles.is_empty() {
             self.leave_article(window, cx);
         } else if !self.photos.is_empty() {

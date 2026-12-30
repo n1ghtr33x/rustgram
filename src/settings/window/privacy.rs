@@ -32,7 +32,6 @@ const OPTIONS: [&str; 7] = [
     "thousand_star_to_usd_rate",
 ];
 
-const STRANGERS: &str = "can_archive_and_mute_new_chats_from_unknown_users";
 
 impl Rustgram {
     pub fn load_privacy(&mut self, cx: &mut Context<Self>) {
@@ -58,7 +57,7 @@ impl Rustgram {
             }
         })
         .detach();
-        self.load_archive_rules(cx);
+        self.archive_load(cx);
         self.load_blocked(false, cx);
         cx.spawn(async move |this, cx| {
             let password = functions::get_password_state(client).await;
@@ -72,25 +71,6 @@ impl Rustgram {
                     cx,
                 );
             });
-        })
-        .detach();
-    }
-
-    /// What goes to the archive and stays there. The first row is for those
-    /// whom Telegram lets have it.
-    pub fn load_archive_rules(&mut self, cx: &mut Context<Self>) {
-        self.load_options(&[STRANGERS], cx);
-        let Some(client) = self.client() else {
-            return self.change_settings(|settings| _ = settings.archive.get_or_insert_default(), cx);
-        };
-        cx.spawn(async move |this, cx| {
-            if let Ok(enums::ArchiveChatListSettings::ArchiveChatListSettings(found)) =
-                functions::get_archive_chat_list_settings(client).await
-            {
-                let _ = this.update(cx, |this, cx| {
-                    this.change_settings(|settings| settings.archive = Some(found), cx)
-                });
-            }
         })
         .detach();
     }
@@ -303,33 +283,8 @@ impl Rustgram {
         .detach();
     }
 
-    /// Which chats go to the archive by themselves, and which leave it
-    pub fn change_archive(
-        &mut self,
-        change: impl FnOnce(&mut types::ArchiveChatListSettings),
-        cx: &mut Context<Self>,
-    ) {
-        let found = self.settings.as_mut().and_then(|settings| settings.archive.as_mut());
-        let Some(archive) = found else { return };
-        let old = archive.clone();
-        change(archive);
-        let wanted = archive.clone();
-        cx.notify();
-        let Some(client) = self.td.as_ref().map(|td| td.client) else { return };
-        cx.spawn(async move |this, cx| {
-            let done = functions::set_archive_chat_list_settings(wanted, client).await;
-            if let Err(error) = done {
-                let _ = this.update(cx, |this, cx| {
-                    this.change_settings(|settings| settings.archive = Some(old), cx);
-                    this.notify_user(format!("Не удалось изменить: {}", error.message), cx);
-                });
-            }
-        })
-        .detach();
-    }
-
     pub fn demo_privacy(&mut self, cx: &mut Context<Self>) {
-        self.load_archive_rules(cx);
+        self.archive_load(cx);
         self.load_blocked(false, cx);
         self.change_settings(|settings| _ = settings.read_date.get_or_insert(true), cx);
         let session = |id, app: &str, device: &str, system: &str, kind, ago: i32| types::Session {
@@ -580,13 +535,13 @@ impl Rustgram {
             let words = "Если выключить, вы тоже не увидите, когда прочитали ваши сообщения. С Premium увидите.";
             body.push(note(words).into_any_element());
         }
-        if let Some(archive) = settings.archive.as_ref().filter(|_| settings.on(STRANGERS) == Some(true)) {
+        if let Some(archive) = self.chat_list.archive.rules.as_ref().filter(|_| self.chat_list.archive.strangers) {
             let on = archive.archive_and_mute_new_chats_from_unknown_users;
             body.push(gap().into_any_element());
             body.push(
                 toggle("hide-unknown", "Незнакомых сразу в архив", on)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.change_archive(|archive| archive.archive_and_mute_new_chats_from_unknown_users = !on, cx)
+                        this.archive_rule(|rules| rules.archive_and_mute_new_chats_from_unknown_users = !on, cx)
                     }))
                     .into_any_element(),
             );
@@ -631,35 +586,6 @@ impl Rustgram {
                     .into_any_element(),
             );
             body.push(note(t(about)).into_any_element());
-        }
-        body
-    }
-
-    /// Which chats come out of the archive when something new comes:
-    /// ArchiveSettingsBox of settings_chat.cpp
-    pub fn archive_rows(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(archive) = &settings.archive else { return Vec::new() };
-        let (unmuted, folders) = (archive.keep_unmuted_chats_archived, archive.keep_chats_from_folders_archived);
-        let mut body = vec![
-            gap().into_any_element(),
-            head(t("lng_settings_archive_title")).into_any_element(),
-            toggle("archive-unmuted", t("lng_settings_unmuted_chats"), unmuted)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.change_archive(|archive| archive.keep_unmuted_chats_archived = !unmuted, cx)
-                }))
-                .into_any_element(),
-            note(t("lng_settings_unmuted_chats_about")).into_any_element(),
-        ];
-        // The first one covers these chats as well.
-        if !unmuted {
-            body.extend([
-                toggle("archive-folders", t("lng_settings_chats_from_folders"), folders)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.change_archive(|archive| archive.keep_chats_from_folders_archived = !folders, cx)
-                    }))
-                    .into_any_element(),
-                note(t("lng_settings_chats_from_folders_about")).into_any_element(),
-            ]);
         }
         body
     }

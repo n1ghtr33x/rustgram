@@ -95,8 +95,6 @@ pub enum Dialog {
     Sure(crate::groups::manage::Sure),
     Secret(crate::chats::secret::Ask),
     StopPoll { chat: i64, message: i64 },
-    /// For how long a chat or topic stays quiet
-    Mute { chat: i64, topic: Option<i32> },
     /// Choosing the chat to send a contact to
     Pick { user: i64 },
     /// A text from a link, and the chat for it is to be chosen
@@ -532,7 +530,7 @@ impl Rustgram {
             Some(Dialog::LinkCall(Step::Invite { to, .. })) if to.is_empty() => return,
             // It has to stay open when a chat refuses the messages.
             Some(Dialog::Forward { .. }) => return self.passing_submit(Default::default(), window, cx),
-            Some(Dialog::Later { .. } | Dialog::Mute { .. }) => return,
+            Some(Dialog::Later { .. }) => return,
             Some(Dialog::Seen { .. } | Dialog::Came { .. } | Dialog::Dates { .. } | Dialog::Sender { .. }) => return,
             Some(Dialog::Secret(Ask::Timer { .. } | Ask::Key { .. })) => return,
             Some(Dialog::When(_)) => {
@@ -710,7 +708,7 @@ impl Rustgram {
             Dialog::FolderInvite(invite) => self.accept_folder(invite, cx),
             Dialog::LeaveSite { id, .. } => self.leave_site(id, cx),
             Dialog::Terms { id, .. } => self.accept_terms(id, cx),
-            Dialog::Devices | Dialog::ShowScreen | Dialog::Later { .. } | Dialog::Mute { .. } => {}
+            Dialog::Devices | Dialog::ShowScreen | Dialog::Later { .. } => {}
             Dialog::When(_) | Dialog::Poll(_) | Dialog::Manage(_) | Dialog::Forward { .. } | Dialog::Topic { .. } => {}
             Dialog::Seen { .. } | Dialog::Came { .. } | Dialog::Export { .. } | Dialog::Boosts(_) => {}
             Dialog::Giveaway(_) | Dialog::Status(_) | Dialog::Calls(_) => {}
@@ -1037,9 +1035,6 @@ impl Rustgram {
                 "Остановить",
                 "attentionButtonFg",
             ),
-            Dialog::Mute { chat, topic } => {
-                ("Уведомления", self.mute_box(*chat, *topic, cx), "", "lightButtonFg")
-            }
             Dialog::Share { user, to } => (
                 "Отправка контакта",
                 text(format!(

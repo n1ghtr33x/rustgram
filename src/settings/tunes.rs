@@ -19,6 +19,8 @@ pub const USUAL: i64 = -1;
 pub enum Whose {
     Kind(ChatKind),
     Chat(i64),
+    /// A topic of a forum
+    Topic(i64, i32),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -93,9 +95,10 @@ impl Rustgram {
         let now = match whose {
             Whose::Kind(kind) => self.scope_sound(kind),
             Whose::Chat(chat) => self.chat_tune(chat),
+            Whose::Topic(chat, id) => self.topic_tune(chat, id),
         };
         let mut offered: Vec<(Option<i64>, String)> = Vec::new();
-        if matches!(whose, Whose::Chat(_)) {
+        if !matches!(whose, Whose::Kind(_)) {
             offered.push((None, "Как у остальных чатов".into()));
         }
         let saved = self.tunes.saved.iter().flatten().map(|tune| tune.id);
@@ -141,11 +144,12 @@ impl Rustgram {
                 let request = functions::set_chat_notification_settings(chat, settings, client);
                 self.attempt("Не удалось изменить звук", cx, request);
             }
+            Whose::Topic(chat, topic) => self.mute_topic_tune(chat, topic, id, cx),
         }
         if let Some(id) = id {
             let kind = match whose {
                 Whose::Kind(kind) => Some(kind),
-                Whose::Chat(chat) => self.chat(chat).map(|chat| chat.kind),
+                Whose::Chat(chat) | Whose::Topic(chat, _) => self.chat(chat).map(|chat| chat.kind),
             };
             self.play_tune(id, self.layout.volume(kind), cx);
         }

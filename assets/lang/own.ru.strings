@@ -47,3 +47,15 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_todo_title_long" = "Название списка длиннее 32 знаков";
 "own_todo_task_long" = "Задача длиннее 64 знаков";
 "own_translate_original" = "Оригинал";
+"own_delete_chats" = "Удаление чатов";
+"own_more_chats#one" = "и ещё {count} чат";
+"own_more_chats#few" = "и ещё {count} чата";
+"own_more_chats#many" = "и ещё {count} чатов";
+"own_more_chats#other" = "и ещё {count} чата";
+"own_folder_failed" = "Не удалось изменить папку: {error}";
+"own_settings_failed" = "Не удалось изменить";
+"own_order_failed" = "Не удалось изменить порядок";
+"own_part_failed" = "Не удалось удалить раздел";
+"own_topic_failed" = "Не удалось сохранить тему";
+"own_folder_look" = "Вид папок";
+"own_join_failed" = "Не удалось присоединиться к чатам";

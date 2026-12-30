@@ -1,12 +1,13 @@
 //! Making and changing folders of chats.
 
 use crate::{
+    chats::{rows::photo_of, secret::Ask},
     kit::boxes::{Dialog, checkbox},
     kit::emoji,
     kit::icons::icon,
     kit::input::{InputEvent, TextInput},
-    kit::lang::t,
-    telegram::model::{ALL, ARCHIVE, Chat, ChatKind, Folder, folder_icon, plural},
+    kit::lang::{t, tf, tn},
+    telegram::model::{ALL, ARCHIVE, Chat, ChatKind, Folder, folder_icon},
     kit::theme::c,
     ui::{Rustgram, avatar, menu_item, popup},
 };
@@ -85,6 +86,20 @@ fn toggle(folder: &mut types::ChatFolder, chat: i64, inside: bool) {
         let list =
             if inside { &mut folder.included_chat_ids } else { &mut folder.excluded_chat_ids };
         list.push(chat);
+    }
+}
+
+/// ChangedFilter: the chats are always in the folder, or are not in it any
+/// more, also when its rules would take them.
+fn put(folder: &mut types::ChatFolder, chats: &[i64], add: bool) {
+    let rules = INSIDE.iter().any(|(_, _, rule)| *rule(folder));
+    for list in [&mut folder.pinned_chat_ids, &mut folder.included_chat_ids, &mut folder.excluded_chat_ids] {
+        list.retain(|id| !chats.contains(id));
+    }
+    if add {
+        folder.included_chat_ids.extend(chats);
+    } else if rules {
+        folder.excluded_chat_ids.extend(chats);
     }
 }
 
@@ -196,6 +211,10 @@ impl Rustgram {
                 }),
             ));
         }
+        let words = t("own_folder_look");
+        items.push(menu_item("folder-look", "menu_customize", words, scale).on_click(cx.listener(
+            |this, _, window, cx| this.ask(Dialog::Secret(Ask::FolderLook), window, cx),
+        )));
         items.push(menu_item("folder-new", "menu_add", "Новая папка", scale).on_click(cx.listener(
             |this, _, window, cx| {
                 this.folder_menu = None;
@@ -206,7 +225,7 @@ impl Rustgram {
             items.push(menu_item("folder-delete", "menu_delete", "Удалить папку", scale).on_click(
                 cx.listener(move |this, _, window, cx| {
                     this.folder_menu = None;
-                    this.ask(Dialog::DeleteFolder { id }, window, cx);
+                    this.folder_drop_ask(id, window, cx);
                 }),
             ));
         }
@@ -248,9 +267,14 @@ impl Rustgram {
     }
 
     /// Opens the box for a new folder, with a chat in it already if there is one.
-    pub fn new_folder(&mut self, chat: Option<i64>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn new_folder(
+        &mut self,
+        chats: impl IntoIterator<Item = i64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let mut folder = blank();
-        folder.included_chat_ids.extend(chat);
+        folder.included_chat_ids.extend(chats);
         self.open_editing(None, folder, window, cx);
     }
 
@@ -385,14 +409,22 @@ impl Rustgram {
     }
 
     pub fn delete_folder(&mut self, id: i32, cx: &mut Context<Self>) {
+        self.drop_folder(id, Vec::new(), cx);
+    }
+
+    /// Deletes a folder, and leaves these chats of it.
+    pub fn drop_folder(&mut self, id: i32, leave: Vec<i64>, cx: &mut Context<Self>) {
         if let Some(client) = self.td.as_ref().map(|td| td.client) {
-            let request = functions::delete_chat_folder(id, Vec::new(), client);
+            let request = functions::delete_chat_folder(id, leave, client);
             self.attempt("Не удалось удалить папку", cx, request);
             return;
         }
         self.folders.retain(|folder| folder.id != id);
         for chat in &mut self.chats {
-            chat.lists.remove(&id);
+            match leave.contains(&chat.id) {
+                true => chat.lists.clear(),
+                false => drop(chat.lists.remove(&id)),
+            }
         }
         if self.folder == id {
             self.folder = ALL;
@@ -400,47 +432,52 @@ impl Rustgram {
         cx.notify();
     }
 
-    /// Puts a chat into a folder, or takes it out.
-    fn put_in_folder(&mut self, chat: i64, id: i32, cx: &mut Context<Self>) {
+    /// ChangeSelectedChats: puts chats into a folder or, without `add`, takes
+    /// them out. Those that are there already do not count.
+    pub fn put_in_folder(&mut self, mut chats: Vec<i64>, id: i32, add: bool, cx: &mut Context<Self>) {
         let name = self.folders.iter().find(|f| f.id == id).map(|f| f.name.clone());
         let name = name.unwrap_or_default();
-        let inside = self.chat(chat).is_some_and(|chat| chat.lists.contains_key(&id));
-        let Some(client) = self.td.as_ref().map(|td| td.client) else {
-            if let Some(chat) = self.chat_mut(chat) {
-                let place = chat.lists.get(&ALL).copied().unwrap_or((1, false));
-                if inside {
-                    chat.lists.remove(&id);
-                } else {
-                    chat.lists.insert(id, (place.0, false));
+        chats.retain(|chat| self.chat(*chat).is_some_and(|chat| chat.lists.contains_key(&id) != add));
+        let who = match chats.as_slice() {
+            [] => return,
+            [chat] => self.chat_name(*chat),
+            chats => tn("lng_filters_chats_count", chats.len() as i64, &[]),
+        };
+        let text = if add { "lng_filters_toast_add" } else { "lng_filters_toast_remove" };
+        let text = tf(text, &[("chat", &who), ("folder", &name)]);
+        let Some(client) = self.client() else {
+            for chat in chats {
+                let Some(chat) = self.chat_mut(chat) else { continue };
+                match add {
+                    true => {
+                        let place = chat.lists.get(&ALL).copied().unwrap_or((1, false));
+                        chat.lists.insert(id, (place.0, false));
+                    }
+                    false => {
+                        chat.lists.remove(&id);
+                    }
                 }
             }
-            cx.notify();
-            return;
+            return self.notify_user(text, cx);
         };
-        let request = async move {
-            let enums::ChatFolder::ChatFolder(mut folder) =
-                functions::get_chat_folder(id, client).await?;
-            for list in [
-                &mut folder.pinned_chat_ids,
-                &mut folder.included_chat_ids,
-                &mut folder.excluded_chat_ids,
-            ] {
-                list.retain(|other| *other != chat);
-            }
-            // It may also be there because of its kind.
-            let list =
-                if inside { &mut folder.excluded_chat_ids } else { &mut folder.included_chat_ids };
-            list.push(chat);
-            if is_empty(&folder) {
-                let message = "The last chat of a folder".into();
-                return Err(types::Error { code: 400, message });
-            }
-            functions::edit_chat_folder(id, folder, client).await?;
-            Ok(())
-        };
-        self.attempt("Не удалось изменить папку", cx, request);
-        let text = if inside { "Чат убран из папки" } else { "Чат добавлен в папку" };
-        self.notify_user(format!("{text} «{name}»"), cx);
+        cx.spawn(async move |this, cx| {
+            let done = async {
+                let enums::ChatFolder::ChatFolder(mut folder) = functions::get_chat_folder(id, client).await?;
+                put(&mut folder, &chats, add);
+                if is_empty(&folder) {
+                    let message = t("lng_filters_empty").into();
+                    return Err(types::Error { code: 400, message });
+                }
+                functions::edit_chat_folder(id, folder, client).await?;
+                Ok(())
+            };
+            let text = match done.await {
+                Ok(()) => text,
+                Err(error) => tf("own_folder_failed", &[("error", &error.message)]),
+            };
+            let _ = this.update(cx, |this, cx| this.notify_user(text, cx));
+        })
+        .detach();
     }
 
     /// The folders a chat can be put into.
@@ -455,7 +492,7 @@ impl Rustgram {
                 .when(inside, |el| el.child(icon("history_sent", c("windowActiveTextFg"), scale)))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.close_dialog(window, cx);
-                    this.put_in_folder(chat, id, cx);
+                    this.put_in_folder(vec![chat], id, !inside, cx);
                 }))
         });
         let rows: Vec<_> = rows.collect();
@@ -512,16 +549,42 @@ impl Rustgram {
             div().children(boxes)
         };
         let (inside, outside) = (rules(&INSIDE), rules(&OUTSIDE));
-        let chats = |key: &'static str, inside: bool| {
-            let count = if inside {
-                folder.included_chat_ids.len() + folder.pinned_chat_ids.len()
-            } else {
-                folder.excluded_chat_ids.len()
-            } as i32;
-            let label = match count {
-                0 => "Выбрать чаты".to_string(),
-                n => format!("Выбрано: {n} {}", plural(n, ["чат", "чата", "чатов"])),
+        // FilterChatsPreview: the chosen chats, each with a cross
+        let shown = |inside: bool| {
+            let ids: Vec<i64> = match inside {
+                true => folder.pinned_chat_ids.iter().chain(&folder.included_chat_ids).copied().collect(),
+                false => folder.excluded_chat_ids.clone(),
             };
+            let rows = ids.into_iter().filter_map(|id| self.chat(id)).map(|chat| {
+                let id = chat.id;
+                let cross = div()
+                    .id(("folder-chat-drop", id as u64))
+                    .flex_none()
+                    .p(px(4.))
+                    .rounded_full()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(c("windowBgRipple")))
+                    .child(icon("simple_close", c("menuIconFg"), scale))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(editing) = this.editing() {
+                            toggle(&mut editing.folder, id, inside);
+                        }
+                        cx.notify();
+                    }));
+                div()
+                    .h(px(44.)) // windowFilterSmallItem
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(photo_of(chat, self.me, 34., scale))
+                    .child(div().flex_1().min_w_0().truncate().child(emoji::text(&self.chat_name(id))))
+                    .child(cross)
+            });
+            div().mt(px(8.)).children(rows.collect::<Vec<_>>())
+        };
+        let (kept, barred) = (shown(true), shown(false));
+        let chats = |key: &'static str, inside: bool| {
+            let label = if inside { t("lng_filters_add_chats") } else { t("lng_filters_remove_chats") };
             div()
                 .id(key)
                 .mt(px(12.))
@@ -598,9 +661,11 @@ impl Rustgram {
                     .child(head("В папке"))
                     .child(inside)
                     .child(add)
+                    .child(kept)
                     .child(head("Кроме"))
                     .child(outside)
                     .child(drop)
+                    .child(barred)
                     .child(head("Цвет метки"))
                     .child(div().mt(px(8.)).flex().gap(px(5.)).children(colors))
                     .child(head("Значок"))
@@ -704,6 +769,22 @@ mod tests {
         assert!(!is_empty(&folder));
         toggle(&mut folder, 7, true);
         assert!(is_empty(&folder));
+    }
+
+    #[test]
+    fn several_chats_go_into_a_folder_and_out() {
+        let mut folder = blank();
+        folder.pinned_chat_ids = vec![1, 2];
+        folder.excluded_chat_ids = vec![3];
+        put(&mut folder, &[1, 3, 4], true);
+        assert_eq!((&folder.pinned_chat_ids[..], &folder.included_chat_ids[..]), (&[2][..], &[1, 3, 4][..]));
+        assert!(folder.excluded_chat_ids.is_empty());
+        put(&mut folder, &[1, 2], false);
+        // Nothing else would bring them back, so nothing has to keep them out.
+        assert!(folder.excluded_chat_ids.is_empty() && folder.included_chat_ids == [3, 4]);
+        folder.include_groups = true;
+        put(&mut folder, &[3], false);
+        assert_eq!(folder.excluded_chat_ids, [3]);
     }
 
     #[test]

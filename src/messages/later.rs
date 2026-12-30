@@ -9,7 +9,6 @@ use crate::{
     kit::lang::t,
     messages::dates::{Page, date_name},
     telegram::model::{self, Message},
-    settings::window::row,
     kit::theme::c,
     ui::{Rustgram, menu_item, popup},
 };
@@ -516,44 +515,6 @@ impl Rustgram {
                     this.ask(Dialog::Later { chat }, window, cx)
                 }))
         })
-    }
-
-    // Notifications
-
-    /// Rows with how long a chat or topic stays quiet.
-    pub fn mute_box(&self, chat: i64, topic: Option<i32>, cx: &mut Context<Self>) -> Div {
-        const HOUR: i32 = 3600;
-        let spans = [
-            ("mute-hour", "На 1 час", HOUR),
-            ("mute-hours", "На 8 часов", 8 * HOUR),
-            ("mute-day", "На 1 день", 24 * HOUR),
-            ("mute-week", "На неделю", 7 * 24 * HOUR),
-            ("mute-always", "Навсегда", FOREVER),
-        ];
-        let tune = topic.is_none().then(|| {
-            row("mute-tune", "Выбрать звук...", String::new()).on_click(cx.listener(
-                move |this, _, window, cx| {
-                    this.ask_tune(crate::settings::tunes::Whose::Chat(chat), window, cx)
-                },
-            ))
-        });
-        div().mx(px(-24.)).children(tune).children(spans.map(|(id, label, seconds)| {
-            row(id, label, String::new()).on_click(cx.listener(move |this, _, window, cx| {
-                this.close_dialog(window, cx);
-                match topic {
-                    Some(topic) => this.mute_topic(chat, topic, seconds, cx),
-                    None => this.mute_for(chat, seconds, cx),
-                }
-                let text = match seconds {
-                    FOREVER => "Уведомления выключены".into(),
-                    seconds => {
-                        let until = model::date_time(model::now() + seconds as i64);
-                        format!("Уведомления выключены до {}", until.replace("сегодня в ", ""))
-                    }
-                };
-                this.notify_user(text, cx);
-            }))
-        }))
     }
 }
 
