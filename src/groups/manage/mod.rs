@@ -196,9 +196,6 @@ pub struct Known {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Page {
-    Create { channel: bool },
-    /// People to add
-    Add,
     Main,
     Public,
     Slow,
@@ -221,12 +218,10 @@ pub enum Page {
 /// A box about a group or channel. It stays open until Telegram has agreed.
 #[derive(Clone)]
 pub struct Manage {
-    /// Zero for a new one
     pub chat: i64,
     pub page: Page,
     pub first: Entity<TextInput>,
     second: Entity<TextInput>,
-    people: Vec<i64>,
     permissions: ChatPermissions,
     rights: Rights,
     span: i32,
@@ -235,7 +230,6 @@ pub struct Manage {
     ask: bool,
     /// The link that is being changed
     editing: Option<String>,
-    topics: bool,
     color: i32,
     pub reactions: crate::groups::journal::Allowed,
     error: Option<String>,
@@ -410,12 +404,6 @@ impl Rustgram {
         let public = self.public_link(chat);
         let about = known.map(|known| known.about.clone()).unwrap_or_default();
         let (first, second) = match page {
-            Page::Create { channel } => {
-                (if channel { ("Название канала", "") } else { ("Название группы", "") }, {
-                    if channel { ("Описание", "") } else { ("Кого добавить", "") }
-                })
-            }
-            Page::Add => (("Поиск", ""), ("", "")),
             Page::Main => (("Название", title.as_str()), ("Описание", about.as_str())),
             Page::Public => (("Например, my_blog", public.as_str()), ("", "")),
             Page::Admin(_) => (("Должность, например «модератор»", custom.as_str()), ("", "")),
@@ -451,14 +439,12 @@ impl Rustgram {
             page,
             first,
             second,
-            people: Vec::new(),
             permissions,
             rights,
             span: 0,
             uses: 0,
             ask: false,
             editing: None,
-            topics: false,
             color: COLORS[0],
             reactions: self.known.get(&chat).map(|known| known.extra.allowed()).unwrap_or_default(),
             error: None,
@@ -466,12 +452,6 @@ impl Rustgram {
             number: self.manage_number,
         };
         self.ask(Dialog::Manage(manage), window, cx);
-        if matches!(page, Page::Create { channel: false } | Page::Add)
-            && let Some(client) = self.td.as_ref().map(|td| td.client)
-        {
-            // The people themselves arrive as updates.
-            self.request(cx, async move { functions::get_contacts(client).await.map(|_| ()) });
-        }
         if chat != 0 && !self.known.get(&chat).is_some_and(|known| known.ready) {
             self.load_known(chat, cx);
         }
@@ -717,7 +697,7 @@ impl Rustgram {
         let first = manage.first.read(cx).text().trim().to_string();
         let second = manage.second.read(cx).text().trim().to_string();
         let client = self.td.as_ref().map(|td| td.client);
-        let named = matches!(manage.page, Page::Create { .. } | Page::Main | Page::Topic(_));
+        let named = matches!(manage.page, Page::Main | Page::Topic(_));
         if named && first.is_empty() {
             return self.manage_failed("Введите название".into(), cx);
         }
@@ -725,9 +705,7 @@ impl Rustgram {
             return self.manage_failed("Слишком длинное название".into(), cx);
         }
         match manage.page {
-            Page::Create { channel } => self.create(manage, first, second, channel, window, cx),
-            Page::Add if !manage.people.is_empty() => self.add(chat, manage.people, window, cx),
-            Page::Add | Page::Slow | Page::Discussion | Page::Stickers | Page::Removed | Page::Links | Page::Requests => {}
+            Page::Slow | Page::Discussion | Page::Stickers | Page::Removed | Page::Links | Page::Requests => {}
             Page::Main => {
                 if !self.chat(chat).is_some_and(|chat| chat.power.info) {
                     return;
@@ -818,76 +796,6 @@ impl Rustgram {
             }
             Page::Topic(id) => self.save_topic(chat, id, first, manage.color, window, cx),
         }
-    }
-
-    fn create(
-        &mut self,
-        manage: Manage,
-        name: String,
-        about: String,
-        channel: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (people, topics, number) = (manage.people, manage.topics, manage.number);
-        let Some(client) = self.td.as_ref().map(|td| td.client) else {
-            let id = self.chats.iter().map(|chat| chat.id).max().unwrap_or(0) + 1000;
-            let kind = if channel { ChatKind::Channel } else { ChatKind::Group };
-            let mut chat = model::Chat::new(id, kind, name);
-            let count = people.len() as i32 + 1;
-            chat.status = crate::telegram::td::members(count, channel);
-            (chat.manages, chat.power, chat.forum) = (true, Power::ALL, topics);
-            (chat.joined, chat.loaded, chat.complete) = (true, true, true);
-            chat.place(model::ALL, model::now(), false);
-            self.chats.push(chat);
-            self.make_up_known(id);
-            if let Some(known) = self.known.get_mut(&id) {
-                known.about = about;
-                let member = |id| (id, Status::Member(Default::default()));
-                known.statuses.extend(people.into_iter().map(member));
-            }
-            self.close_boxes(window, cx);
-            return self.open(id, window, cx);
-        };
-        if let Some(manage) = self.manage() {
-            manage.busy = true;
-        }
-        cx.notify();
-        cx.spawn_in(window, async move |this, cx| {
-            let work = async {
-                if !channel && !topics {
-                    let enums::CreatedBasicGroupChat::CreatedBasicGroupChat(made) =
-                        functions::create_new_basic_group_chat(people, name, 0, client).await?;
-                    let failed = made.failed_to_add_members.failed_to_add_members;
-                    let failed = failed.into_iter().map(|failed| failed.user_id).collect();
-                    return Ok((made.chat_id, failed));
-                }
-                let about = if channel { about } else { String::new() };
-                let made = functions::create_new_supergroup_chat(
-                    name, topics, channel, about, None, 0, false, client,
-                );
-                let enums::Chat::Chat(chat) = made.await?;
-                // The group is there even if nobody could be added.
-                let everyone = people.clone();
-                let failed = add_people(chat.id, people, client).await.unwrap_or(everyone);
-                Ok::<(i64, Vec<i64>), types::Error>((chat.id, failed))
-            };
-            let result = work.await;
-            let _ = this.update_in(cx, |this, window, cx| match result {
-                Ok((id, failed)) => {
-                    if this.manage().is_some_and(|manage| manage.number == number) {
-                        this.close_boxes(window, cx);
-                        this.open(id, window, cx);
-                    }
-                    this.tell_failed(&failed, cx);
-                }
-                Err(error) => {
-                    eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.manage_failed(explain(&error.message), cx);
-                }
-            });
-        })
-        .detach();
     }
 
     fn set_slow(&mut self, chat: i64, delay: i32, window: &mut Window, cx: &mut Context<Self>) {

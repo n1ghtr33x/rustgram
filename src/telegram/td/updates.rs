@@ -581,6 +581,7 @@ impl Rustgram {
                 self.on_topic_deletion(u.chat_id, &u.message_ids, cx);
                 self.depart(u.chat_id, &u.message_ids, cx);
                 self.unchoose_deleted(u.chat_id, &u.message_ids);
+                self.media_gone(u.chat_id, &u.message_ids);
                 crate::media::player_bar::forget((self.client(), u.chat_id), &u.message_ids);
                 u.message_ids.iter().for_each(|id| self.passing_changed(u.chat_id, *id, None));
                 if let Some(chat) = self.chat_mut(u.chat_id) {

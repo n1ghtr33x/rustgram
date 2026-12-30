@@ -279,6 +279,16 @@ impl Rustgram {
         cx.notify();
     }
 
+    /// Takes messages that were deleted out of the open section.
+    pub fn media_gone(&mut self, chat: i64, ids: &[i64]) {
+        let Some(profile) = self.profile.as_mut().filter(|profile| profile.peer == chat) else { return };
+        // Stories and songs have numbers of their own.
+        if profile.section.is_some_and(|section| Section::SHARED.contains(&section)) {
+            profile.shared.retain(|message| !ids.contains(&message.id));
+            profile.media.chosen.retain(|id| !ids.contains(id));
+        }
+    }
+
     /// Asks Telegram what may be done with these messages of the section.
     fn media_rights(
         &mut self,

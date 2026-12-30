@@ -30,6 +30,16 @@ pub enum Contacts {
     Invite(Invite),
 }
 
+impl Contacts {
+    /// Of the main button: attentionBoxButton under what cannot be taken back
+    pub fn color(&self) -> &'static str {
+        match self {
+            Self::Drop(_) | Self::Block(_) | Self::Stranger(Stranger::Spam { .. }) => "attentionButtonFg",
+            _ => "lightButtonFg",
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct List {
     find: Entity<TextInput>,

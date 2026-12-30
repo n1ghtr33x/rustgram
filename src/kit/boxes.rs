@@ -10,7 +10,7 @@ use crate::{
     kit::input::{InputEvent, TextInput},
     calls::link_call::Step,
     app::login::qr,
-    telegram::model::{ChatKind, plural},
+    telegram::model::ChatKind,
     kit::theme::c,
     chats::secret::Ask,
     ui::{Rustgram, key_stop, step_focus},
@@ -196,8 +196,6 @@ pub enum Dialog {
     Pay(Box<crate::bots::pay::Bill>),
     /// Choosing the folder to put a chat into
     ToFolder { chat: i64 },
-    /// Whether to accept an invitation
-    Join { link: String, title: String, members: i32, request: bool },
     /// Whether all key combinations become the usual ones again
     ResetKeys,
     /// Whether what was changed in a message is thrown away
@@ -677,7 +675,6 @@ impl Rustgram {
             }
             Dialog::App(launch) => self.start_app(launch, window, cx),
             Dialog::Pay(bill) => self.pay(*bill, window, cx),
-            Dialog::Join { link, .. } => self.join_by_link(link, window, cx),
             Dialog::Hand(hand) => self.hand_over(hand, cx),
             Dialog::Pin { chat, message, more } => self.pin(chat, message, more, cx),
             Dialog::Unpin { chat, message } => self.unpin(chat, message, cx),
@@ -1152,7 +1149,7 @@ impl Rustgram {
             Dialog::Saved => ("Разделы «Избранного»", self.saved_box(scale, cx), "", "lightButtonFg"),
             Dialog::Contacts(contacts) => {
                 let (title, body, action) = self.contacts_box(contacts, cx);
-                (title, body, action, "lightButtonFg")
+                (title, body, action, contacts.color())
             }
             Dialog::FolderLinks(links) => {
                 let (body, action) = self.folder_links_box(links, cx);
@@ -1328,12 +1325,6 @@ impl Rustgram {
             }
             Dialog::ToFolder { chat } => {
                 ("Папки чата", self.folder_picker(*chat, scale, cx), "", "lightButtonFg")
-            }
-            Dialog::Join { title, members, request, .. } => {
-                let people = plural(*members, ["участник", "участника", "участников"]);
-                let body = text(format!("{title}\n{members} {people}"));
-                let action = if *request { "Подать заявку" } else { "Вступить" };
-                ("Приглашение", body, action, "lightButtonFg")
             }
             // MakeConfirmBox of settings_shortcuts.cpp
             Dialog::ResetKeys => {

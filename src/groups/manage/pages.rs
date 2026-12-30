@@ -4,15 +4,14 @@ use super::*;
 use crate::{
     kit::boxes::Dialog,
     kit::emoji,
-    kit::input::TextInput,
     messages::later::small,
     telegram::model::{self, ChatKind},
     settings::window::{danger, row, toggle},
     kit::theme::c,
-    ui::{Rustgram, avatar},
+    ui::Rustgram,
 };
 use gpui::{
-    ClipboardItem, Context, Div, Entity, Stateful, div, px,
+    ClipboardItem, Context, Div, Stateful, div, px,
 };
 use tdlib_rs::{
     enums::ChatMemberStatus as Status,
@@ -24,9 +23,6 @@ impl Rustgram {
     pub fn manage_words(&self, manage: &Manage) -> (&'static str, &'static str) {
         let channel = self.is_channel(manage.chat);
         match manage.page {
-            Page::Create { channel: true } => ("Новый канал", "Создать"),
-            Page::Create { channel: false } => ("Новая группа", "Создать"),
-            Page::Add => ("Добавить участников", if manage.people.is_empty() { "" } else { "Добавить" }),
             Page::Main => (
                 if channel { "Управление каналом" } else { "Управление группой" },
                 if self.chat(manage.chat).is_some_and(|chat| chat.power.info) { "Сохранить" } else { "" },
@@ -67,7 +63,7 @@ impl Rustgram {
         let known = self.known.get(&chat);
         let waiting = chat != 0
             && !known.is_some_and(|known| known.ready)
-            && !matches!(manage.page, Page::Add | Page::Topic(_));
+            && !matches!(manage.page, Page::Topic(_));
         let body = if waiting {
             div().text_color(c("windowSubTextFg")).child("Загружаем...")
         } else {
@@ -85,29 +81,6 @@ impl Rustgram {
             div().id(id).mx(px(-24.)).max_h(px(height)).overflow_y_scroll()
         };
         match manage.page {
-            Page::Create { channel: true } => div()
-                .child(line(&manage.first))
-                .child(line(&manage.second))
-                .child(hint("Канал будет закрытым. Публичную ссылку можно задать в управлении.")),
-            Page::Create { channel: false } => div()
-                .child(line(&manage.first))
-                .child(
-                    div().mx(px(-24.)).mt(px(6.)).child(
-                        toggle("new-topics", "С темами", manage.topics).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                if let Some(manage) = this.manage() {
-                                    manage.topics = !manage.topics;
-                                }
-                                cx.notify();
-                            },
-                        )),
-                    ),
-                )
-                .child(line(&manage.second))
-                .child(self.people_list(manage, &manage.second, 230., cx)),
-            Page::Add => div()
-                .child(line(&manage.first))
-                .child(self.people_list(manage, &manage.first, 320., cx)),
             Page::Main => self.manage_main(manage, cx),
             Page::Public => div()
                 .child(
@@ -321,7 +294,6 @@ impl Rustgram {
             if found.requests > 0 {
                 open("Заявки на вступление", found.requests.to_string(), Page::Requests);
             }
-            open("Добавить участников", String::new(), Page::Add);
         }
         if power.ban {
             if !channel {
@@ -335,6 +307,12 @@ impl Rustgram {
             }
             let count = known.map_or(0, |known| known.removed.len());
             open("Удалённые пользователи", count.to_string(), Page::Removed);
+        }
+        if power.invite {
+            let label = "Добавить участников";
+            rows.push(row(label, label, String::new()).on_click(
+                cx.listener(move |this, _, window, cx| this.ask_adding(chat, window, cx)),
+            ));
         }
         if power.info {
             rows.insert(
@@ -390,70 +368,6 @@ impl Rustgram {
                     .overflow_y_scroll()
                     .children(rows),
             )
-    }
-
-    /// People to choose from: those one has talked to and contacts
-    pub fn people_list(
-        &self,
-        manage: &Manage,
-        find: &Entity<TextInput>,
-        height: f32,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let query = find.read(cx).text().trim().to_lowercase();
-        let statuses = self.known.get(&manage.chat).map(|known| &known.statuses);
-        let mut people: Vec<(i64, String)> = self
-            .people
-            .iter()
-            .filter(|(id, person)| {
-                let talks = self.chats.iter().any(|chat| chat.peer == **id && !chat.lists.is_empty());
-                **id != self.me && (person.contact || talks)
-            })
-            .filter(|(id, _)| {
-                statuses.and_then(|all| all.get(id)).is_none_or(|status| !is_member(status))
-            })
-            .map(|(id, person)| (*id, person.name.clone()))
-            .filter(|(_, name)| name.to_lowercase().contains(&query))
-            .collect();
-        people.sort_by_key(|(id, name)| (!manage.people.contains(id), name.to_lowercase(), *id));
-        let empty = people.is_empty();
-        let rows = people.into_iter().map(|(id, name)| {
-            let photo = self.people.get(&id).and_then(|person| self.files.get(&person.photo));
-            let on = manage.people.contains(&id);
-            div()
-                .id(("choose-person", id as u64))
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .px(px(24.))
-                .py(px(6.))
-                .cursor_pointer()
-                .hover(|s| s.bg(c("windowBgOver")))
-                .child(avatar(id, &name, photo, 32.))
-                .child(div().flex_1().min_w_0().truncate().child(emoji::text(&name)))
-                .when(on, |el| el.child(mark()))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(manage) = this.manage() {
-                        match manage.people.iter().position(|other| *other == id) {
-                            Some(at) => drop(manage.people.remove(at)),
-                            None => manage.people.push(id),
-                        }
-                    }
-                    cx.notify();
-                }))
-        });
-        let rows: Vec<_> = rows.collect();
-        div()
-            .id("people")
-            .mt(px(8.))
-            .mx(px(-24.))
-            .h(px(height))
-            .overflow_y_scroll()
-            .children(rows)
-            .when(empty, |el| {
-                let text = "Никого не найдено";
-                el.child(div().p(px(24.)).text_color(c("windowSubTextFg")).child(text))
-            })
     }
 
     pub fn links_page(&self, manage: &Manage, cx: &mut Context<Self>) -> Div {

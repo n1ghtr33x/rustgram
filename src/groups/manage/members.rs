@@ -46,13 +46,9 @@ pub fn role(status: Option<&Status>) -> String {
     }
 }
 
-pub async fn add_people(chat: i64, people: Vec<i64>, client: i32) -> Result<Vec<i64>, types::Error> {
-    add_people_seen(chat, people, 100, client).await
-}
-
 /// Adds people and returns those who could not be. In a small group `past`
 /// messages are shown to them.
-pub async fn add_people_seen(
+pub async fn add_people(
     chat: i64,
     people: Vec<i64>,
     past: i32,
@@ -176,19 +172,6 @@ impl Rustgram {
                 cx.notify();
             }),
         ))
-    }
-
-    pub fn tell_failed(&mut self, failed: &[i64], cx: &mut Context<Self>) {
-        if !failed.is_empty() {
-            let names: Vec<String> = failed.iter().map(|id| self.chat_name(*id)).collect();
-            let names = names.join(", ");
-            let text = format!("Не удалось добавить: {names}. Отправьте им пригласительную ссылку");
-            self.notify_user(text, cx);
-        }
-    }
-
-    pub fn add(&mut self, chat: i64, people: Vec<i64>, window: &mut Window, cx: &mut Context<Self>) {
-        self.people_add(chat, people, true, window, cx)
     }
 
     pub fn set_member(

@@ -39,7 +39,7 @@ pub struct Topic {
     /// The colour of the bubble with the first letter
     pub(super) color: i32,
     /// The custom emoji shown instead of it, or zero
-    pub(super) emoji: i64,
+    pub emoji: i64,
     pub closed: bool,
     hidden: bool,
     pinned: bool,
@@ -208,14 +208,14 @@ fn letter(name: &str) -> String {
 }
 
 /// defaultForumTopicIcon with a side of 21, and largeForumTopicIcon with 26
-pub(super) fn topic_icon(
+pub fn topic_icon(
     topic: &Topic,
     own: Option<gpui::Img>,
     custom: &HashMap<i64, CustomEmoji>,
     active: bool,
     side: f32,
 ) -> Div {
-    let (letters, top) = if side > 21. { (13., 3.) } else { (11., 2.) };
+    let (letters, top) = if side > 21. { (side / 2., side * 3. / 26.) } else { (11., 2.) };
     let base = div().relative().flex_none().size(px(side));
     if own.is_some() {
         return base.children(own);

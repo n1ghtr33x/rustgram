@@ -504,7 +504,16 @@ impl Rustgram {
                     .left(px((width - side) / 2.))
                     .top(px(between(-20., 24.))) // infoProfileTopBarPhotoTop
                     .when(ringed || !profile.photos.is_empty(), |el| el.cursor_pointer())
-                    .child(avatar(peer, &name, photo.as_ref(), side))
+                    .child(match topic {
+                        Some(topic) => {
+                            let motions = self.motions.of(crate::media::power::EMOJI_CHAT);
+                            let own = crate::ui::custom_picture(
+                                topic.emoji, side, scale, &self.custom, &self.files, &motions,
+                            );
+                            crate::chats::forum::topic_icon(topic, own, &self.custom, false, side)
+                        }
+                        None => avatar(peer, &name, photo.as_ref(), side),
+                    })
                     .children(circle)
                     .when(ringed, |el| crate::kit::tooltip::tip(el, crate::kit::lang::t("lng_view_button_story")))
                     .on_click(cx.listener(move |this, _, window, cx| {

@@ -3,7 +3,7 @@
 //! boxes/peers/add_participants_box.cpp.
 
 use crate::{
-    groups::manage::{Power, add_people_seen, is_member},
+    groups::manage::{Power, add_people, is_member},
     kit::{
         boxes::{Dialog, checkbox, label},
         icons::icon,
@@ -298,7 +298,7 @@ impl Rustgram {
                     let enums::Chat::Chat(chat) = made.await?;
                     // The group is there even if nobody could be added.
                     let everyone = people.clone();
-                    (chat.id, add_people_seen(chat.id, people, 0, client).await.unwrap_or(everyone))
+                    (chat.id, add_people(chat.id, people, 0, client).await.unwrap_or(everyone))
                 };
                 if let Some(photo) = photo {
                     let photo = InputFile::Local(types::InputFileLocal { path: photo.display().to_string() });
@@ -492,7 +492,7 @@ impl Rustgram {
         };
         cx.spawn_in(window, async move |this, cx| {
             let count = people.len();
-            let done = add_people_seen(chat, people, if history { 100 } else { 0 }, client).await;
+            let done = add_people(chat, people, if history { 100 } else { 0 }, client).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 match done {
                     Ok(failed) => {

@@ -64,8 +64,6 @@ impl Rustgram {
     }
 
     /// A link in a made-up chat
-    // Links are followed in telegram/requests.rs, which does not call this yet.
-    #[allow(dead_code)]
     pub fn demo_invite(&mut self, link: String, window: &mut Window, cx: &mut Context<Self>) {
         let info = types::ChatInviteLinkInfo {
             title: "Походы выходного дня".into(),

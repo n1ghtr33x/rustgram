@@ -306,6 +306,7 @@ impl Rustgram {
             self.reply_to = None;
         }
         self.depart(chat, &ids, cx);
+        self.media_gone(chat, &ids);
         if let Some(chat) = self.chat_mut(chat) {
             chat.messages.retain(|m| !ids.contains(&m.id));
             chat.last = chat.messages.last().cloned();
