@@ -435,6 +435,7 @@ impl Rustgram {
             .gap(px(12.))
             .child(pill("notify-name", t("lng_notification_show_name"), name, scale).on_click(cx.listener(
                 move |this, _, _, cx| {
+                    this.cover_toasts(name, cx);
                     this.change_layout(
                         |layout| {
                             layout.no_names = name;
@@ -447,6 +448,7 @@ impl Rustgram {
             )))
             .child(pill("notify-text", t("lng_notification_show_text"), text, scale).on_click(cx.listener(
                 move |this, _, _, cx| {
+                    this.cover_toasts(text, cx);
                     this.change_layout(
                         |layout| {
                             layout.no_preview = text;
@@ -469,6 +471,14 @@ impl Rustgram {
                     .child(bubble)
                     .child(pills),
             )
+    }
+
+    /// Notifications that say more than they may from now on go, those that
+    /// still wait too.
+    fn cover_toasts(&self, less: bool, cx: &mut Context<Self>) {
+        if less {
+            self.toaster.all.clear(cx);
+        }
     }
 
     fn show_reaction_sender(&mut self, on: bool, cx: &mut Context<Self>) {

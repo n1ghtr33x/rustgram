@@ -156,6 +156,18 @@ impl Rustgram {
         .detach();
     }
 
+    /// Telegram tells of new rules, whoever has made them.
+    pub fn rules_changed(
+        &mut self,
+        setting: &enums::UserPrivacySetting,
+        rules: &types::UserPrivacySettingRules,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(private) = PRIVATE.into_iter().find(|private| private.setting() == *setting) {
+            self.change_settings(|settings| drop(settings.rules.insert(private, Access::read(&rules.rules))), cx);
+        }
+    }
+
     pub fn load_sessions(&mut self, cx: &mut Context<Self>) {
         let Some(client) = self.td.as_ref().map(|td| td.client) else { return };
         cx.spawn(async move |this, cx| {
@@ -392,20 +404,18 @@ impl Rustgram {
         self.store_rules(private, old.with(wanted), cx);
     }
 
-    /// Shows the new rules at once, and the old ones again if Telegram refuses.
+    /// Shows the new rules at once, and then those that Telegram has, whether
+    /// it took them or not.
     pub fn store_rules(&mut self, private: Private, new: Access, cx: &mut Context<Self>) {
-        let old = self.settings.as_ref().and_then(|settings| settings.rules.get(&private).cloned());
-        let Some(old) = old else { return };
         self.change_settings(|settings| drop(settings.rules.insert(private, new.clone())), cx);
         let Some(client) = self.td.as_ref().map(|td| td.client) else { return };
         cx.spawn(async move |this, cx| {
             let rules = types::UserPrivacySettingRules { rules: new.rules() };
             let result =
                 functions::set_user_privacy_setting_rules(private.setting(), rules, client).await;
-            let _ = this.update(cx, |this, cx| match result {
-                Ok(()) => this.load_rules(private, client, cx),
-                Err(error) => {
-                    this.change_settings(|s| drop(s.rules.insert(private, old)), cx);
+            let _ = this.update(cx, |this, cx| {
+                this.load_rules(private, client, cx);
+                if let Err(error) = result {
                     this.settings_failed(error, cx);
                 }
             });
@@ -811,7 +821,7 @@ impl Rustgram {
             );
         };
         let Some(blocked) = self.settings.as_mut().map(|settings| &mut settings.blocked) else { return };
-        if std::mem::replace(&mut blocked.busy, true) {
+        if std::mem::replace(&mut blocked.busy, true) && more {
             return;
         }
         let from = if more { blocked.ids.len() as i32 } else { 0 };
@@ -820,8 +830,9 @@ impl Rustgram {
             let _ = this.update(cx, |this, cx| {
                 this.change_settings(
                     |settings| {
-                        settings.blocked.busy = false;
+                        // After an error no more are asked for until the page is opened anew.
                         if let Ok(enums::MessageSenders::MessageSenders(found)) = found {
+                            settings.blocked.busy = false;
                             let ids = found.senders.into_iter().map(|sender| match sender {
                                 MessageSender::User(user) => user.user_id,
                                 MessageSender::Chat(chat) => chat.chat_id,
@@ -857,9 +868,15 @@ impl Rustgram {
         let Some(client) = self.client() else { return };
         let sender = MessageSender::Chat(types::MessageSenderChat { chat_id: id });
         let list = block.then_some(enums::BlockList::Main);
-        self.attempt("Не получилось", cx, async move {
-            functions::set_message_sender_block_list(sender, list, client).await
-        });
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = functions::set_message_sender_block_list(sender, list, client).await {
+                let _ = this.update(cx, |this, cx| {
+                    this.load_blocked(false, cx);
+                    this.settings_failed(error, cx);
+                });
+            }
+        })
+        .detach();
     }
 
     pub fn blocked_page(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {

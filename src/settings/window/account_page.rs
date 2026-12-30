@@ -155,7 +155,10 @@ impl Rustgram {
             let fields = this.settings.as_mut().and_then(|settings| settings.fields.as_mut());
             if let Some(fields) = fields.filter(|fields| fields.bio == bio) {
                 fields.old_bio = Some(text.clone());
-                bio.update(cx, |field, cx| field.set(&text, cx));
+                // What has been typed meanwhile stays.
+                if bio.read(cx).text().is_empty() {
+                    bio.update(cx, |field, cx| field.set(&text, cx));
+                }
             }
         };
         let Some(client) = self.td.as_ref().map(|td| td.client) else {

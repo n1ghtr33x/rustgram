@@ -374,7 +374,7 @@ impl Rustgram {
             Page::System => self.load_system(cx),
             Page::Search => self.load_settings_search(window, cx),
             // A link and the search come here past the page with the choices.
-            _ if self.settings.as_ref().is_some_and(|settings| settings.rules.is_empty())
+            _ if self.settings.as_ref().is_some_and(|settings| settings.rules.len() < PRIVATE.len())
                 && std::iter::successors(page.up(), |page| page.up()).any(|page| page == Page::Privacy) =>
             {
                 self.load_privacy(cx)
