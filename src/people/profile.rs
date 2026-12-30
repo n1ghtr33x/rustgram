@@ -1,6 +1,7 @@
 //! Profiles of people, groups and channels, and the main menu.
 
 use crate::{
+    chats::swipe::Goal,
     kit::anim,
     kit::boxes::Dialog,
     kit::emoji,
@@ -367,7 +368,8 @@ impl Rustgram {
             .border_l_1()
             .border_color(c("shadowFg"));
         let Some(section) = profile.section else {
-            return Some(page.child(self.render_info(profile, width, alone, scale, cx)));
+            let info = self.render_info(profile, width, alone, scale, cx);
+            return Some(page.child(info).child(self.swipe_area("profile", Goal::Back, true, cx)));
         };
         Some(
             page.child(
@@ -402,7 +404,8 @@ impl Rustgram {
                         ))
                     }),
             )
-            .child(self.render_section(profile, section, width, scale, cx)),
+            .child(self.render_section(profile, section, width, scale, cx))
+            .child(self.swipe_area("profile", Goal::Back, true, cx)),
         )
     }
 
@@ -1281,6 +1284,7 @@ impl Rustgram {
             )
             .child(
                 div()
+                    .relative()
                     .w(px(274.)) // mainMenuWidth
                     .h_full()
                     .flex()
@@ -1399,7 +1403,8 @@ impl Rustgram {
                                         this.theme_toggle_night(window, cx)
                                     })),
                             ),
-                    ),
+                    )
+                    .child(self.swipe_area("menu", Goal::Shut, false, cx)),
             )
     }
 }

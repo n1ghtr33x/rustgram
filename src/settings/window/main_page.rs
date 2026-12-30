@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::{
+    chats::swipe::Goal,
     kit::anim,
     kit::boxes::Dialog,
     kit::emoji,
@@ -173,6 +174,7 @@ impl Rustgram {
             .shadow(crate::kit::shadow::layer())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(body)
+            .child(self.swipe_area("settings", Goal::Back, true, cx))
             .child(
                 canvas(move |area, _, _| layer.shown.set(area.size.height.as_f32()), |_, _, _, _| ())
                     .absolute()

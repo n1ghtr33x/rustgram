@@ -154,7 +154,7 @@ fn picture_of(window: &Window) -> Option<Arc<RenderImage>> {
         let _ = DeleteDC(dc);
         (size, pixels?)
     };
-    pixels.chunks_exact_mut(4).for_each(|pixel| pixel[3] = 255);
+    pixels.as_chunks_mut::<4>().0.iter_mut().for_each(|pixel| pixel[3] = 255);
     // GPUI wants the colours in the same order as Windows.
     let picture = image::RgbaImage::from_raw(size.0 as u32, size.1 as u32, pixels)?;
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(picture)])))
@@ -191,6 +191,10 @@ impl Rustgram {
         });
         sections.settings.step(page, over, window, |old, new| Some(old.up() == Some(*new)));
         self.sections = sections;
+        // A swipe back ends by itself, also where the list is not drawn.
+        if self.swipe_step() {
+            window.request_animation_frame();
+        }
     }
 
     /// What stands in the place of the chat, with the section that it has
