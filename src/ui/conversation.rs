@@ -69,6 +69,7 @@ fn spotted(ix: usize, row: AnyElement, spots: &crate::messages::history::Spots) 
 impl Rustgram {
     pub fn history(&self, width: f32, scale: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let answered = self.answered_part();
+        let beside = self.panel_wanted() && self.columns(window).1 >= BESIDE;
         let base = div()
             .relative()
             .flex_1()
@@ -757,7 +758,7 @@ impl Rustgram {
                                     .rounded_full()
                                     .border(px(1.5))
                                     // historyAttachEmojiActive
-                                    .border_color(c(if self.panel_wanted() { "windowBgActive" } else { "historyComposeIconFg" })),
+                                    .border_color(c(if beside { "windowBgActive" } else { "historyComposeIconFg" })),
                             )
                             .id("emoji-panel")
                             .on_hover(cx.listener(|this, over, window, cx| this.panel_under(false, *over, window, cx)))

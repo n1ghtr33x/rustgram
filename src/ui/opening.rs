@@ -209,7 +209,8 @@ impl Rustgram {
     /// What stands in the place of the chat, with the section that it has
     /// taken the place of while that one leaves.
     pub fn sections_draw(&self, section: impl IntoElement) -> Div {
-        let whole = div().size_full().flex().bg(c("chatBg")).child(section);
+        // Beside a column it does not grow over it.
+        let whole = div().size_full().min_w_0().flex().bg(c("chatBg")).child(section);
         match &self.sections.main.slide {
             Some(slide) => slide.draw(None, whole),
             None => whole,
@@ -348,9 +349,7 @@ impl Rustgram {
             self.load_bot(id, cx);
             self.want_greeting(id, cx);
             self.want_wall(id, cx);
-            if self.panel.open || self.panel_wanted() {
-                self.show_group_set(cx);
-            }
+            self.panel_follows(cx);
             if self.profile.is_some() && self.columns(window).1 >= BESIDE {
                 self.open_profile(id, cx);
             }

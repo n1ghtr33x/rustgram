@@ -13,6 +13,7 @@ use crate::{
     telegram::model::ChatKind,
     kit::theme::c,
     chats::secret::Ask,
+    stickers::ask::{Ask as About, Change},
     ui::{Rustgram, key_stop, step_focus},
 };
 use gpui::{
@@ -586,6 +587,12 @@ impl Rustgram {
                 return;
             }
             Some(Dialog::Giveaway(_) | Dialog::Status(_) | Dialog::Calls(_)) => return,
+            Some(Dialog::Stickers(set)) if set.installed && !set.official && set.order.is_none() => {
+                let (ids, title) = (vec![set.id], Some(set.title.clone()));
+                let ask = About::Change { ids, title, change: Change::Remove };
+                self.ask_about_stickers(ask, window, cx);
+                return;
+            }
             Some(Dialog::Color | Dialog::OwnChannel(_)) => return,
             Some(Dialog::Task { field, .. } | Dialog::SetName { field, .. } | Dialog::Album { field, .. })
                 if field.read(cx).text().trim().is_empty() =>

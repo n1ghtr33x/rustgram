@@ -191,6 +191,9 @@ pub struct Sets {
     loading: bool,
     /// There are more sets than those that were asked for.
     more: bool,
+    /// How many sets have come and which was the last, with those that are not
+    /// of the kind of the page
+    come: (i32, i64),
     /// How many times the list was asked for anew: older answers are late.
     number: u64,
     find: Option<Entity<TextInput>>,
@@ -400,8 +403,7 @@ impl Rustgram {
         let sets = &mut self.sets;
         let (pack, tab, number, query) = (sets.pack, sets.tab, sets.number, sets.query.clone());
         let searched = tab == Tab::Popular && !query.is_empty();
-        let count = if first { 0 } else { sets.rows.len() as i32 };
-        let last = if first { 0 } else { sets.rows.last().map_or(0, |row| row.id) };
+        let (count, last) = if first { (0, 0) } else { sets.come };
         sets.loading = true;
         cx.notify();
         let Some(client) = self.client() else {
@@ -437,14 +439,21 @@ impl Rustgram {
                     }
                 };
                 let paged = !searched && tab != Tab::Mine;
-                let more = paged && !found.is_empty() && count + (found.len() as i32) < total;
+                let come = count + found.len() as i32;
+                let more = paged && !found.is_empty() && come < total;
+                this.sets.come = (come, found.last().map_or(last, |info| info.id));
                 // One's own sets come all together.
                 let rows: Vec<Row> =
                     found.iter().filter(|info| Pack::of(&info.sticker_type) == pack).map(Row::new).collect();
                 let covers: Vec<i32> = rows.iter().map(|row| row.cover).filter(|file| *file != 0).collect();
                 this.want_files(&covers, cx);
                 let bare = rows.iter().filter(|row| row.cover == 0).map(|row| row.id).collect();
+                let none = rows.is_empty();
                 this.put_sets(first, rows, more, cx);
+                if none && more {
+                    // One's own ones of all kinds come together.
+                    this.more_sets(false, cx);
+                }
                 bare
             });
             // Some have no picture of their own, so their first sticker is taken.
@@ -501,7 +510,7 @@ impl Rustgram {
         let items = sticker_items(&set.stickers);
         let installed = set.is_installed && !set.is_archived;
         let pack = Pack::of(&set.sticker_type);
-        let set = Set { id: set.id, title: set.title, name: set.name, pack, installed, items, owned: set.is_owned, order: None };
+        let set = Set { id: set.id, title: set.title, name: set.name, pack, installed, items, owned: set.is_owned, official: set.is_official, order: None };
         self.ask(Dialog::Stickers(set), window, cx);
     }
 
@@ -594,7 +603,7 @@ impl Rustgram {
                 }
                 _ => self.sets.rows.retain(|row| !ids.contains(&row.id)),
             }
-            self.panel.sets_changed(&ids, change);
+            self.sets_changed(&ids, change);
             return self.notify_user(t(words).into(), cx);
         };
         cx.spawn(async move |this, cx| {
@@ -616,11 +625,21 @@ impl Rustgram {
                 };
                 this.notify_user(text, cx);
                 // The rest comes with UpdateInstalledStickerSets.
-                this.panel.sets_changed(&done, change);
+                this.sets_changed(&done, change);
                 this.refresh_sets(cx);
             });
         })
         .detach();
+    }
+
+    fn sets_changed(&mut self, ids: &[i64], change: Change) {
+        self.panel.sets_changed(ids, change);
+        // The box that has asked for it is still there.
+        if let Some(Dialog::Stickers(set)) = self.dialog.as_mut()
+            && ids.contains(&set.id)
+        {
+            set.installed = change == Change::Add;
+        }
     }
 
     /// The link of a set goes to the clipboard.

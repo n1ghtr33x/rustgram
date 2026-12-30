@@ -44,7 +44,8 @@ pub struct Statuses {
     offered: Option<Vec<StickerItem>>,
     pub find: Entity<TextInput>,
     query: String,
-    found: Vec<StickerItem>,
+    /// What the words have found, or nothing while it is looked for
+    found: Option<Vec<StickerItem>>,
     list: ListState,
 }
 
@@ -87,7 +88,7 @@ impl Rustgram {
         let client = self.client();
         // More than one row, to have something to choose from in the made-up chats
         let offered = client.is_none().then(|| made_up_custom().into_iter().cycle().take(12).collect());
-        let statuses = Statuses { offered, find, query: String::new(), found: Vec::new(), list };
+        let statuses = Statuses { offered, find, query: String::new(), found: None, list };
         self.ask(Dialog::Status(statuses), window, cx);
         // The user's own sets are those of the panel.
         self.panel_load(cx);
@@ -128,7 +129,7 @@ impl Rustgram {
         if query == statuses.query {
             return;
         }
-        (statuses.query, statuses.found) = (query.clone(), Vec::new());
+        (statuses.query, statuses.found) = (query.clone(), None);
         statuses.list.reset(0);
         cx.notify();
         if query.is_empty() {
@@ -136,7 +137,7 @@ impl Rustgram {
         }
         let Some(client) = client else {
             let known = super::panel_find::WORDS.iter().any(|(word, _)| word.starts_with(&query));
-            statuses.found = if known { made_up_custom() } else { Vec::new() };
+            statuses.found = Some(if known { made_up_custom() } else { Vec::new() });
             return;
         };
         cx.spawn(async move |this, cx| {
@@ -148,12 +149,12 @@ impl Rustgram {
             let kind = StickerType::CustomEmoji;
             let found =
                 functions::search_stickers(kind, String::new(), query.clone(), langs(), 0, 100, client).await;
-            let Ok(Stickers::Stickers(found)) = found else { return };
+            let found = found.map_or(Vec::new(), |Stickers::Stickers(found)| td::sticker_items(&found.stickers));
             let _ = this.update(cx, |this, cx| {
                 if same(this)
                     && let Some(statuses) = this.statuses()
                 {
-                    statuses.found = td::sticker_items(&found.stickers);
+                    statuses.found = Some(found);
                     cx.notify();
                 }
             });
@@ -219,7 +220,7 @@ impl Rustgram {
             rows.extend(cells(statuses.offered.as_deref().unwrap_or_default()));
             rows.extend(self.panel.custom_rows(true));
         } else {
-            rows.extend(cells(&statuses.found));
+            rows.extend(cells(statuses.found.as_deref().unwrap_or_default()));
         }
         // The sets come one after another: what is on the screen stays there.
         let known = statuses.list.item_count();
@@ -228,9 +229,9 @@ impl Rustgram {
         } else {
             statuses.list.splice(known..known, rows.len() - known);
         }
-        let nothing = rows.is_empty().then(|| match (&statuses.offered, statuses.query.is_empty()) {
-            (_, false) => t("lng_emoji_nothing_found"),
-            (None, _) => "Загружаем...",
+        let nothing = rows.is_empty().then(|| match (&statuses.offered, &statuses.found, statuses.query.is_empty()) {
+            (_, Some(_), false) => t("lng_emoji_nothing_found"),
+            (_, None, false) | (None, _, true) => "Загружаем...",
             _ => "",
         });
         let (packs, files, view) = (self.panel.packs.clone(), self.files.clone(), cx.weak_entity());
