@@ -3,6 +3,12 @@
 use super::*;
 use crate::{
     kit::boxes::Dialog,
+    kit::lang::t,
+    media::{
+        boxes::About,
+        options,
+        save::{self, Place},
+    },
     telegram::model::{self},
     kit::theme::c,
     ui::Rustgram,
@@ -32,6 +38,7 @@ pub fn heavy() -> Vec<FileType> {
 
 impl Rustgram {
     pub fn load_storage(&mut self, cx: &mut Context<Self>) {
+        crate::media::boxes::forget();
         let Some(client) = self.td.as_ref().map(|td| td.client) else {
             self.change_settings(|settings| settings.storage = Some(734_003_200), cx);
             return;
@@ -84,9 +91,9 @@ impl Rustgram {
         if let Some(td) = &mut self.td {
             td.wanted.retain(|id| !gone.contains(id));
         }
-        if !self.layout.no_photos {
-            let open = self.selected.and_then(|id| self.chat(id));
-            let shown = open.into_iter().flat_map(|chat| &chat.messages);
+        let open = self.selected.and_then(|id| self.chat(id));
+        if let Some(open) = open.filter(|chat| self.comes_alone(chat.kind, options::Kind::Photo, 0)) {
+            let shown = Some(open).into_iter().flat_map(|chat| &chat.messages);
             let shown: Vec<i32> = shown
                 .filter_map(|message| Some(message.media.as_ref()?.file))
                 .filter(|file| gone.contains(file))
@@ -103,25 +110,40 @@ impl Rustgram {
             (_, None) => "Считаем...".to_string(),
             (_, Some(size)) => model::file_size(size),
         };
+        let place = match save::place() {
+            Place::Usual => t("lng_download_path_default").to_string(),
+            Place::Cache => t("lng_download_path_temp").to_string(),
+            Place::Own(folder) => folder.to_string_lossy().into_owned(),
+        };
         let may_clear = !settings.clearing && settings.storage.is_some_and(|size| size > 0);
         vec![
-            head("Загружать автоматически").into_any_element(),
-            toggle("load-photos", "Фотографии", !layout.no_photos)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.change_layout(|layout| layout.no_photos = !layout.no_photos, cx)
-                }))
-                .into_any_element(),
-            toggle("load-films", "GIF и видеосообщения", !layout.no_films)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.change_layout(|layout| layout.no_films = !layout.no_films, cx)
-                }))
-                .into_any_element(),
+            head(t("lng_media_auto_settings")).into_any_element(),
+            self.auto_row(0, "lng_media_auto_in_private", cx),
+            self.auto_row(1, "lng_media_auto_in_groups", cx),
+            self.auto_row(2, "lng_media_auto_in_channels", cx),
             toggle("load-voices", "Голосовые сообщения", !layout.no_voices)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.change_layout(|layout| layout.no_voices = !layout.no_voices, cx)
                 }))
                 .into_any_element(),
-            note("Обычные видео, музыка и файлы загружаются только по нажатию.").into_any_element(),
+            gap().into_any_element(),
+            head(t("lng_downloads_section")).into_any_element(),
+            // It is of no use while every file is asked about.
+            div()
+                .flex_none()
+                .children((!save::asks()).then(|| {
+                    row("downloads-place", t("lng_download_path"), place)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_media_box(About::Folder(save::place()), window, cx)
+                        }))
+                }))
+                .into_any_element(),
+            toggle("downloads-ask", t("lng_download_path_ask"), save::asks())
+                .on_click(cx.listener(|this, _, _, cx| this.set_ask_place(!save::asks(), cx)))
+                .into_any_element(),
+            row("downloads", t("lng_downloads_section"), String::new())
+                .on_click(cx.listener(|this, _, window, cx| this.turn_to(Page::Downloads, window, cx)))
+                .into_any_element(),
             gap().into_any_element(),
             head("Память").into_any_element(),
             div()
@@ -132,9 +154,6 @@ impl Rustgram {
                 .justify_between()
                 .child("Загруженные файлы")
                 .child(div().text_color(c("windowSubTextFg")).child(size))
-                .into_any_element(),
-            row("downloads", "Загрузки", String::new())
-                .on_click(cx.listener(|this, _, window, cx| this.turn_to(Page::Downloads, window, cx)))
                 .into_any_element(),
             danger("clear-storage", "Удалить загруженные файлы")
                 .when(!may_clear, |el| el.opacity(0.5))
@@ -150,6 +169,39 @@ impl Rustgram {
             row("proxies", "Прокси", String::new())
                 .on_click(cx.listener(|this, _, window, cx| this.ask_proxies(window, cx)))
                 .into_any_element(),
+            div().children(self.media_box(cx)).into_any_element(),
         ]
+    }
+
+    /// A kind of chats: the row opens its box, and the switch at its end turns
+    /// everything in it on or off (AddSeparatedToggle).
+    fn auto_row(&self, source: usize, name: &'static str, cx: &mut Context<Self>) -> AnyElement {
+        let limits = options::limits(&self.layout)[source];
+        let on = limits.iter().any(|limit| *limit > 0);
+        let toggle = div()
+            .id(name)
+            .flex_none()
+            .h(px(40.))
+            .pl(px(16.))
+            .pr(px(22.))
+            .flex()
+            .items_center()
+            .border_l_1()
+            .border_color(c("windowBgOver"))
+            .cursor_pointer()
+            .child(switch(format!("{name}-switch"), on))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.set_limits(source, if on { [0; 5] } else { options::USUAL[source] }, cx)
+            }));
+        plain_row(format!("{name}-row"))
+            .py(px(0.))
+            .pr(px(0.))
+            .child(div().min_w_0().truncate().child(t(name)))
+            .child(toggle)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.open_media_box(About::Auto(source, limits), window, cx)
+            }))
+            .into_any_element()
     }
 }

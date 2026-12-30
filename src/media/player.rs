@@ -3,7 +3,12 @@
 //! The engine lives on a thread of its own. The window sends it commands and
 //! picks up the newest frame whenever it is ready to draw.
 
-use crate::{media::motion, media::video, media::voice};
+use crate::{
+    media::motion,
+    media::stream::{self, Link, Remote},
+    media::video,
+    media::voice,
+};
 use anyhow::{Context as _, Result};
 use gpui::RenderImage;
 use image::RgbaImage;
@@ -63,6 +68,10 @@ pub struct State {
     pub paused: bool,
     pub ended: bool,
     pub failed: bool,
+    /// For a file that is still coming: up to which part of the whole it is
+    /// here, and whether the player waits for more
+    pub received: Option<f32>,
+    pub waits: bool,
 }
 
 #[derive(Default)]
@@ -88,6 +97,21 @@ pub struct Track {
     pub song: bool,
     /// How long it is said to be, before the file tells
     pub seconds: i32,
+    /// The file that plays
+    pub file: i32,
+}
+
+/// Where a film or sound is read from
+pub enum Source {
+    File(PathBuf),
+    /// It is still coming.
+    Remote(Remote),
+}
+
+impl From<PathBuf> for Source {
+    fn from(path: PathBuf) -> Self {
+        Self::File(path)
+    }
 }
 
 pub struct Player {
@@ -107,6 +131,17 @@ pub struct Player {
     /// Dropping it stops the thread.
     commands: Sender<Command>,
     shared: Arc<Mutex<Shared>>,
+    /// What is known of a file that is still coming
+    pub link: Option<Arc<Link>>,
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        // The engine may be waiting for a part that will not come.
+        if let Some(link) = &self.link {
+            link.close();
+        }
+    }
 }
 
 fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
@@ -114,13 +149,26 @@ fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
 }
 
 impl Player {
-    pub fn start(track: Track, path: PathBuf) -> Self {
+    pub fn start(track: Track, source: impl Into<Source>) -> Self {
+        Self::begin(track, source.into(), false)
+    }
+
+    /// A film that is only seen, and begins anew at its end
+    pub fn silent(track: Track, source: Source) -> Self {
+        Self::begin(track, source, true)
+    }
+
+    fn begin(track: Track, source: Source, silent: bool) -> Self {
         let (commands, inbox) = channel();
         let shared = Arc::new(Mutex::new(Shared::default()));
+        let link = match &source {
+            Source::Remote(remote) => Some(remote.link.clone()),
+            Source::File(_) => None,
+        };
         thread::spawn({
             let shared = shared.clone();
             move || {
-                if let Err(error) = play(&path, &inbox, &shared) {
+                if let Err(error) = play(source, silent, &inbox, &shared) {
                     eprintln!("player: {error:#}");
                     lock(&shared).state.failed = true;
                 }
@@ -137,6 +185,7 @@ impl Player {
             turns: 0,
             commands,
             shared,
+            link,
         }
     }
 
@@ -258,6 +307,8 @@ impl Player {
     pub fn poll(&mut self) -> Option<Arc<RenderImage>> {
         let mut shared = lock(&self.shared);
         self.state = shared.state.clone();
+        self.state.received = self.link.as_ref().map(|link| link.reach());
+        self.state.waits = self.link.as_ref().is_some_and(|link| link.waits());
         let frame = shared.frame.take()?;
         self.shown.replace(frame)
     }
@@ -310,9 +361,12 @@ fn source(path: &Path) -> Result<(IMFByteStream, BSTR)> {
 /// Films may also begin in black, so an empty picture is shown after this long.
 const EMPTY: Duration = Duration::from_secs(1);
 
-fn play(path: &Path, inbox: &Receiver<Command>, shared: &Mutex<Shared>) -> Result<()> {
+fn play(from: Source, silent: bool, inbox: &Receiver<Command>, shared: &Mutex<Shared>) -> Result<()> {
     video::start_media_foundation()?;
-    let (stream, name) = source(path)?;
+    let (stream, name) = match from {
+        Source::File(path) => source(&path)?,
+        Source::Remote(remote) => (stream::open(remote)?, BSTR::from("media.mp4")),
+    };
     // SAFETY: COM calls with valid arguments, all on this thread.
     unsafe {
         let factory: IMFMediaEngineClassFactory =
@@ -324,9 +378,11 @@ fn play(path: &Path, inbox: &Receiver<Command>, shared: &Mutex<Shared>) -> Resul
         attributes.SetUnknown(&MF_MEDIA_ENGINE_CALLBACK, &notify)?;
         attributes
             .SetUINT32(&MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM.0 as u32)?;
-        let engine = Engine(factory.CreateInstance(0, &attributes)?);
+        let flags = if silent { MF_MEDIA_ENGINE_FORCEMUTE.0 as u32 } else { 0 };
+        let engine = Engine(factory.CreateInstance(flags, &attributes)?);
         let engine = &engine.0;
-        let silent = std::env::var_os("RUSTGRAM_MUTE").is_some();
+        engine.SetLoop(silent)?;
+        let silent = silent || std::env::var_os("RUSTGRAM_MUTE").is_some();
         engine.SetMuted(silent)?;
         engine.cast::<IMFMediaEngineEx>()?.SetSourceFromByteStream(&stream, &name)?;
         engine.Play()?;

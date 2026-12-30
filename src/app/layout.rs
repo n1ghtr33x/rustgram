@@ -255,6 +255,8 @@ impl Layout {
                     layout.themes.read_accent(name, color)
                 }
                 (name, value) if crate::media::player_bar::read(name, value) => {}
+                (name, value) if crate::media::options::read(name, value) => {}
+                (name, value) if crate::media::save::read(name, value) => {}
                 (name, value) => {
                     for (flag, on) in layout.flags() {
                         if flag == name {
@@ -309,7 +311,7 @@ impl Layout {
         let back = |name, back: &Option<crate::kit::backdrop::Paper>| {
             back.as_ref().map(|back| format!("{name} = {}\n", back.text())).unwrap_or_default()
         };
-        let player = crate::media::player_bar::lines();
+        let player = crate::media::player_bar::lines() + &crate::media::options::lines() + &crate::media::save::lines();
         let [day, night] = &self.backdrop;
         let back = back("wallpaper_day", day) + &back("wallpaper_night", night);
         format!("{width}chats_collapsed = {collapsed}\n{window}{quiet}{language}{devices}{size}{theme}{back}{recent}{action}{lock}{after}{player}{flags}")

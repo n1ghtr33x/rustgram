@@ -27,7 +27,6 @@ use gpui::{
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
-    fs, io,
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -311,39 +310,6 @@ pub fn shots(chat: i64, messages: &[Message]) -> Vec<Shot> {
 fn pictured(name: &str) -> bool {
     let extension = Path::new(name).extension().map(|e| e.to_string_lossy().to_ascii_lowercase());
     extension.is_some_and(|e| ["jpg", "jpeg", "png", "webp", "bmp"].contains(&e.as_str()))
-}
-
-/// Copies a file into a folder under its name, or under one that is not
-/// taken yet, as `photo (2).jpg`. A name is taken by making the file, so two
-/// copies at once never write to one file, and nothing that is there is
-/// written over. Returns where the copy is.
-fn copy_free(from: &Path, dir: &Path) -> io::Result<PathBuf> {
-    let name = from.file_name().map(PathBuf::from).unwrap_or_else(|| "photo.jpg".into());
-    let stem = name.file_stem().unwrap_or_default().to_string_lossy();
-    let extension = name.extension().map(|e| format!(".{}", e.to_string_lossy()));
-    let extension = extension.unwrap_or_default();
-    let mut source = fs::File::open(from)?;
-    let mut n = 1;
-    loop {
-        let to = match n {
-            1 => dir.join(format!("{stem}{extension}")),
-            _ => dir.join(format!("{stem} ({n}){extension}")),
-        };
-        match fs::File::create_new(&to) {
-            Ok(mut file) => {
-                let done = io::copy(&mut source, &mut file);
-                drop(file);
-                // Half a file is of no use to anybody.
-                if done.is_err() {
-                    let _ = fs::remove_file(&to);
-                }
-                return done.map(|_| to);
-            }
-            // A folder of that name is refused in another way.
-            Err(error) if error.kind() != io::ErrorKind::AlreadyExists && !to.exists() => return Err(error),
-            Err(_) => n += 1,
-        }
-    }
 }
 
 /// A date with its time, as `today at 12:38` (Ui::FormatDateTime).
@@ -651,7 +617,7 @@ impl Rustgram {
         match shot.media.clip {
             // A GIF plays as it does in the chat, beside whatever sounds.
             Some(clip) if shot.media.kind == MediaKind::Gif => self.want_files(&[clip.file], cx),
-            Some(clip) if self.files.contains_key(&clip.file) => {
+            Some(clip) if self.files.contains_key(&clip.file) || self.streams(shot.chat, shot.message) => {
                 if !goes_on {
                     self.start_playing(shot.chat, shot.message, clip.file, cx);
                 }
@@ -1019,9 +985,9 @@ impl Rustgram {
                 }
             }
             "escape" => {
+                // A film that is shown while it comes is left like any other.
                 let shot = viewer.shot().clone();
-                let file = shot.media.clip.map(|clip| clip.file);
-                match file.filter(|file| self.progress.contains_key(file) && !self.files.contains_key(file)) {
+                match shot.media.clip.map(|clip| clip.file).filter(|file| self.shot_coming(&shot, *file)) {
                     Some(file) => self.cancel_download(file, cx),
                     None => self.close_viewer(window, cx),
                 }
@@ -1215,6 +1181,10 @@ impl Rustgram {
         let film = shot.media.clip.is_some();
         let of = (viewer.born, shot.chat, shot.message);
         let Some(path) = self.shot_file() else {
+            if let Some(clip) = shot.media.clip.filter(|_| film) {
+                // It goes to the same folder once all of it is here.
+                self.download_listed(of.1, of.2, clip.file, false, cx);
+            }
             self.notify_user(t("own_file_loading").into(), cx);
             return;
         };
@@ -1222,7 +1192,7 @@ impl Rustgram {
             cx.reveal_path(&path);
             return;
         };
-        let copy = cx.background_executor().spawn(async move { copy_free(&path, &folder) });
+        let copy = cx.background_executor().spawn(async move { crate::media::save::copy_free(&path, &folder) });
         cx.spawn(async move |this, cx| {
             let done = copy.await;
             let _ = this.update(cx, |this, cx| match done {
@@ -1472,7 +1442,11 @@ impl Rustgram {
         };
         let file = media.clip.map_or(media.full, |clip| clip.file);
         let loaded = self.files.contains_key(&file);
-        let transfer = self.progress.get(&file).filter(|_| !loaded).copied();
+        // A film that plays while it comes has the line of its panel for that.
+        let transfer = self.progress.get(&file).filter(|_| !loaded && state.is_none()).copied();
+        let waits = state.as_ref().is_some_and(|(state, _)| {
+            state.received.is_some() && !state.ended && (state.waits || state.duration <= 0.)
+        });
 
         let strip = if viewer.album().len() > 1 && !viewer.full { STRIP } else { 0. };
         let panel_top = vh - strip - self.viewer_panel_tall(viewer) - SKIP;
@@ -1750,6 +1724,12 @@ impl Rustgram {
                             }))
                     })
             }))
+            .when(waits, |el| {
+                // The ring of a film that waits for its next part (waitingShown)
+                let ring = anim::infinite_radial("waiting", 50. - 2. * 5., 3., c("radialFg"));
+                let disc = div().absolute().left(px((vw - 50.) / 2.)).top(px((vh - 50.) / 2.)).size(px(50.));
+                el.child(disc.p(px(5.)).rounded(px(25.)).bg(c("radialBg")).child(ring))
+            })
             .children(saved)
             .children(viewer.ttl.filter(|(message, _)| *message == shot.message).map(|(_, ttl)| {
                 // ttlMediaBadgeSize, mediaviewTtlSkip from the corner that has no buttons
@@ -1960,26 +1940,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn saved_files_never_replace_others() {
-        let dir = std::env::temp_dir().join(format!("rustgram-free-name-{}", std::process::id()));
-        let to = dir.join("to");
-        fs::create_dir_all(&to).unwrap();
-        let from = dir.join("a b.jpg");
-        fs::write(&from, b"new").unwrap();
-        assert_eq!(copy_free(&from, &to).unwrap(), to.join("a b.jpg"));
-        // What is there stays as it is, a folder of that name too.
-        fs::write(to.join("a b.jpg"), b"old").unwrap();
-        fs::create_dir(to.join("a b (2).jpg")).unwrap();
-        assert_eq!(copy_free(&from, &to).unwrap(), to.join("a b (3).jpg"));
-        assert_eq!(fs::read(to.join("a b.jpg")).unwrap(), b"old");
-        assert_eq!(fs::read(to.join("a b (3).jpg")).unwrap(), b"new");
-        // Nothing is left of a copy that could not be begun.
-        assert!(copy_free(&dir.join("none.jpg"), &to).is_err());
-        assert!(!to.join("none.jpg").exists());
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
     fn photos_and_videos_are_leafed_through_apart_from_gifs() {
         let chats = model::demo();
         let found = shots(3, &chats[0].messages);
@@ -2014,7 +1974,7 @@ mod tests {
         picture.save(&path).unwrap();
         // Mirrored, the blue is on the left; a quarter against the clock puts the left below.
         let made = make(&path, 1, (true, false)).unwrap();
-        fs::remove_file(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
         assert_eq!((made.size(0).width.0, made.size(0).height.0), (1, 2));
         let bytes = made.as_bytes(0).unwrap();
         // BGRA: red above, blue below

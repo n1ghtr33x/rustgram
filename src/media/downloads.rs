@@ -4,14 +4,20 @@
 use crate::{
     kit::emoji,
     kit::icons::icon,
+    kit::input::{InputEvent, TextInput},
+    kit::lang::t,
+    media::boxes::About,
+    media::save,
     telegram::model::{self, Card, CardKind, MediaKind, Message},
+    media::download_bar::{self, Going},
     media::playback::Action,
     settings::window::{Page, Settings, danger, gap, note},
     kit::theme::c,
     ui::{Rustgram, avatar},
 };
-use gpui::{AnyElement, Context, FontWeight, Window, div, prelude::*, px};
-use tdlib_rs::{enums, functions};
+use gpui::{AnyElement, Context, Entity, FontWeight, Window, canvas, div, prelude::*, px};
+use std::{cell::RefCell, collections::HashSet};
+use tdlib_rs::{enums, functions, types};
 
 /// A file in the list of downloads
 #[derive(Clone, Debug, PartialEq)]
@@ -43,8 +49,48 @@ fn listed(message: &Message) -> Option<(i32, String, i64)> {
     Some((media.clip?.file, media.label.clone(), 0))
 }
 
+/// How many files are asked for at once
+const PAGE: usize = 100;
+
+/// What the page of downloads looks for
+#[derive(Default)]
+struct Found {
+    field: Option<Entity<TextInput>>,
+    query: String,
+    /// Where the next files begin; empty when there are none
+    next: String,
+    loading: bool,
+    /// The number of the last request: older answers are of no use.
+    asked: u64,
+}
+
+thread_local! {
+    static FOUND: RefCell<Found> = RefCell::default();
+}
+
+/// What TDLib knows about files
+async fn files_of(ids: impl Iterator<Item = i32>, client: i32) -> Vec<types::File> {
+    let mut files = Vec::new();
+    for id in ids {
+        if let Ok(enums::File::File(file)) = functions::get_file(id, client).await {
+            files.push(file);
+        }
+    }
+    files
+}
+
+/// The list with what has been found: instead of the old one, or with `more`
+/// after it. A file that has moved meanwhile is not there twice.
+fn joined(old: Option<Vec<Loaded>>, new: Vec<Loaded>, more: bool) -> Vec<Loaded> {
+    let mut list = old.filter(|_| more).unwrap_or_default();
+    let known: HashSet<i32> = list.iter().map(|loaded| loaded.file).collect();
+    list.extend(new.into_iter().filter(|loaded| !known.contains(&loaded.file)));
+    list
+}
+
 impl Rustgram {
-    /// Downloads a file the user clicked, and puts it in the list if it belongs there.
+    /// Downloads a file the user clicked, and puts it in the list if it belongs
+    /// there. With `downloads_ask` its place is chosen first.
     pub fn download_listed(
         &mut self,
         chat: i64,
@@ -54,19 +100,39 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) {
         let mut messages = self.chat(chat).into_iter().flat_map(|chat| &chat.messages);
-        let found = messages.find(|m| m.id == message);
-        let lists = found.and_then(listed).is_some_and(|(id, ..)| id == file);
-        let client = self.td.as_ref().map(|td| td.client);
-        self.download_and(file, play.then_some((chat, message)), cx);
-        if let Some(client) = client.filter(|_| lists) {
-            cx.spawn(async move |_, _| {
-                let added = functions::add_file_to_downloads(file, chat, message, 1, client).await;
-                if let Err(error) = added {
-                    eprintln!("downloads: {} {}", error.code, error.message);
-                }
-            })
-            .detach();
-        }
+        let found = messages.find(|m| m.id == message).and_then(listed).filter(|(id, ..)| *id == file);
+        let play = play.then_some((chat, message));
+        let Some((_, name, size)) = found else { return self.download_and(file, play, cx) };
+        let going = Going { file, chat, message, name, size, done: false, to: None };
+        let (Some(client), Some(folder), true) = (self.client(), save::downloads(), save::asks()) else {
+            return self.begin_download(going, play, cx);
+        };
+        cx.spawn(async move |this, cx| {
+            // The name comes from somebody else: TDLib makes one of it that is safe.
+            let place = folder.to_string_lossy().into_owned();
+            let name = functions::get_suggested_file_name(file, place, client).await;
+            let name = name.ok().map(|enums::Text::Text(name)| name.text);
+            let Ok(answer) = this.update(cx, |_, cx| cx.prompt_for_new_path(&folder, name.as_deref())) else { return };
+            // Without an answer the user has changed their mind.
+            let Ok(Ok(Some(to))) = answer.await else { return };
+            let _ = this.update(cx, |this, cx| this.begin_download(Going { to: Some(to), ..going }, play, cx));
+        })
+        .detach();
+    }
+
+    fn begin_download(&mut self, going: Going, play: Option<(i64, i64)>, cx: &mut Context<Self>) {
+        let Going { file, chat, message, .. } = going;
+        download_bar::add(going);
+        self.download_and(file, play, cx);
+        cx.notify();
+        let Some(client) = self.client() else { return };
+        cx.spawn(async move |_, _| {
+            let added = functions::add_file_to_downloads(file, chat, message, 1, client).await;
+            if let Err(error) = added {
+                eprintln!("downloads: {} {}", error.code, error.message);
+            }
+        })
+        .detach();
     }
 
     pub fn open_downloads(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -74,8 +140,35 @@ impl Rustgram {
         self.turn_to(Page::Downloads, window, cx);
     }
 
+    /// The page has been opened: the list from its beginning, all of it.
     pub fn load_downloads(&mut self, cx: &mut Context<Self>) {
-        let Some(client) = self.td.as_ref().map(|td| td.client) else {
+        crate::media::boxes::forget();
+        let field = cx.new(|cx| TextInput::new(t("lng_dlg_filter"), cx));
+        cx.subscribe(&field, |this, field, event, cx| {
+            if matches!(event, InputEvent::Changed) {
+                let query = field.read(cx).text().trim().to_string();
+                if FOUND.with_borrow_mut(|found| std::mem::replace(&mut found.query, query.clone()) != query) {
+                    this.find_downloads(false, cx);
+                }
+            }
+        })
+        .detach();
+        FOUND.set(Found { field: Some(field), ..Found::default() });
+        self.find_downloads(false, cx);
+    }
+
+    /// Asks for the files that the field of the page tells of: the first ones,
+    /// or with `more` those after the ones that are shown.
+    fn find_downloads(&mut self, more: bool, cx: &mut Context<Self>) {
+        let shown = self.settings.as_ref().and_then(|settings| settings.downloads.as_ref()).map_or(0, Vec::len);
+        let (query, from, asked) = FOUND.with_borrow_mut(|found| {
+            let from = if more { std::mem::take(&mut found.next) } else { String::new() };
+            found.asked += 1;
+            found.loading = true;
+            (found.query.clone(), from, found.asked)
+        });
+        let Some(client) = self.client() else {
+            FOUND.with_borrow_mut(|found| found.loading = false);
             let of = |chat: &model::Chat| {
                 let id = chat.id;
                 let loaded = move |m: &Message| {
@@ -85,27 +178,35 @@ impl Rustgram {
                 chat.messages.iter().filter_map(loaded).collect::<Vec<_>>()
             };
             let mut found: Vec<Loaded> = self.chats.iter().flat_map(of).collect();
+            found.retain(|loaded| loaded.name.to_lowercase().contains(&query.to_lowercase()));
             found.sort_by_key(|loaded| -loaded.date);
             self.change_settings(|settings| settings.downloads = Some(found), cx);
             return;
         };
+        // What has been shown already does not go when the list changes.
+        let count = if more { PAGE } else { shown.clamp(PAGE, 10 * PAGE) };
         cx.spawn(async move |this, cx| {
-            let answer =
-                functions::search_file_downloads(String::new(), false, false, String::new(), 100, client);
-            let found = match answer.await {
-                Ok(enums::FoundFileDownloads::FoundFileDownloads(found)) => found.files,
+            let answer = functions::search_file_downloads(query, false, false, from, count as i32, client).await;
+            let (found, next) = match answer {
+                Ok(enums::FoundFileDownloads::FoundFileDownloads(found)) => (found.files, found.next_offset),
                 Err(error) => {
                     eprintln!("downloads: {} {}", error.code, error.message);
-                    Vec::new()
+                    Default::default()
                 }
             };
-            let mut files = Vec::new();
-            for one in &found {
-                if let Ok(enums::File::File(file)) = functions::get_file(one.file_id, client).await {
-                    files.push(file);
-                }
-            }
+            let files = files_of(found.iter().map(|one| one.file_id), client).await;
             let _ = this.update(cx, |this, cx| {
+                // Something else has been asked for meanwhile.
+                let fresh = FOUND.with_borrow_mut(|state| {
+                    let fresh = state.asked == asked;
+                    if fresh {
+                        (state.next, state.loading) = (next, false);
+                    }
+                    fresh
+                });
+                if !fresh {
+                    return;
+                }
                 let mut list = Vec::new();
                 for one in found {
                     let message = crate::telegram::td::convert(&one.message, &this.chats, &this.people);
@@ -122,10 +223,12 @@ impl Rustgram {
                         paused: one.is_paused,
                     });
                 }
-                for file in files.iter().filter(|file| file.local.is_downloading_completed) {
-                    this.fetch(file, cx);
+                for file in &files {
+                    if file.local.is_downloading_completed || save::copy_of(file).is_some() {
+                        this.fetch(file, cx);
+                    }
                 }
-                this.change_settings(|settings| settings.downloads = Some(list), cx);
+                this.change_settings(|settings| settings.downloads = Some(joined(settings.downloads.take(), list, more)), cx);
             });
         })
         .detach();
@@ -140,8 +243,50 @@ impl Rustgram {
     /// The list has changed while it may be on the screen.
     pub fn downloads_changed(&mut self, cx: &mut Context<Self>) {
         if self.settings.as_ref().is_some_and(|settings| settings.page() == Page::Downloads) {
-            self.load_downloads(cx);
+            self.find_downloads(false, cx);
         }
+    }
+
+    /// Deletes files from the disk, these or with `all` everything that the
+    /// list has, and takes them off the list (DownloadManager::deleteFiles).
+    pub fn erase_downloads(&mut self, ids: Vec<i32>, all: bool, cx: &mut Context<Self>) {
+        for id in &ids {
+            download_bar::remove(*id);
+        }
+        self.change_settings(
+            |settings| {
+                if let Some(list) = &mut settings.downloads {
+                    list.retain(|loaded| !all && !ids.contains(&loaded.file));
+                }
+            },
+            cx,
+        );
+        let Some(client) = self.client() else { return };
+        cx.spawn(async move |this, cx| {
+            let mut ids = ids;
+            let mut from = String::new();
+            loop {
+                if !all {
+                    break;
+                }
+                let page = functions::search_file_downloads(String::new(), false, false, from, PAGE as i32, client).await;
+                let Ok(enums::FoundFileDownloads::FoundFileDownloads(page)) = page else { break };
+                ids.extend(page.files.iter().map(|one| one.file_id));
+                from = page.next_offset;
+                if from.is_empty() || page.files.is_empty() {
+                    break;
+                }
+            }
+            let files = files_of(ids.into_iter(), client).await;
+            // TDLib deletes its own files, and we the copies.
+            for file in &files {
+                if let Err(error) = functions::remove_file_from_downloads(file.id, true, client).await {
+                    eprintln!("downloads: {} {}", error.code, error.message);
+                }
+            }
+            let _ = this.update(cx, |this, cx| this.erase_copies(files, cx));
+        })
+        .detach();
     }
 
     /// Takes a file off the list, or all of them. What has been downloaded stays.
@@ -176,10 +321,28 @@ impl Rustgram {
     ) -> Vec<AnyElement> {
         let empty = |text| vec![note(text).pt(px(14.)).into_any_element()];
         let Some(list) = &settings.downloads else { return empty("Загружаем...") };
-        if list.is_empty() {
+        let (field, query, next) =
+            FOUND.with_borrow(|found| (found.field.clone(), found.query.clone(), !found.next.is_empty() && !found.loading));
+        if list.is_empty() && query.is_empty() {
             return empty("Здесь появятся видео, музыка и файлы, которые вы скачаете из чатов.");
         }
         let mut body = Vec::new();
+        body.extend(field.map(|field| {
+            div()
+                .flex_none()
+                .px(px(22.))
+                .py(px(10.))
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(icon("top_bar_search", c("menuIconFg"), scale))
+                .child(div().flex_1().min_w_0().child(field))
+                .into_any_element()
+        }));
+        if list.is_empty() {
+            body.extend(empty(t("lng_media_file_empty_search")));
+            return body;
+        }
         let missing = || list.iter().filter(|loaded| !self.files.contains_key(&loaded.file));
         let going = missing().any(|loaded| self.progress.contains_key(&loaded.file));
         if going || missing().any(|loaded| loaded.paused) {
@@ -196,7 +359,7 @@ impl Rustgram {
         }
         for (i, loaded) in list.iter().enumerate() {
             let Loaded { file, chat, message, paused, .. } = *loaded;
-            let transfer = self.progress.get(&file);
+            let (transfer, here) = (self.progress.get(&file), self.files.contains_key(&file));
             let (picture, about) = match (transfer, self.files.contains_key(&file)) {
                 (Some((done, total)), _) => ("history_file_cancel", model::transferred(*done, *total)),
                 (None, false) if paused => ("history_file_download", "На паузе".to_string()),
@@ -285,21 +448,49 @@ impl Rustgram {
                             .justify_center()
                             .cursor_pointer()
                             .hover(|s| s.bg(c("windowBgOver")))
-                            .child(icon("box_button_close", c("menuIconFg"), scale))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.forget_downloads(Some(file), cx)
+                            .child(icon(if here { "menu_delete" } else { "box_button_close" }, c("menuIconFg"), scale))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if here {
+                                    this.open_media_box(About::Erase(vec![file], false), window, cx)
+                                } else {
+                                    this.forget_downloads(Some(file), cx)
+                                }
                             })),
                     )
                     .into_any_element(),
             );
         }
+        if next {
+            // The next ones are asked for when the end of the list is seen.
+            let view = cx.entity().downgrade();
+            let end = canvas(
+                move |bounds, window, cx| {
+                    if window.content_mask().bounds.intersects(&bounds) {
+                        cx.defer(move |cx| drop(view.update(cx, |this, cx| this.find_downloads(true, cx))));
+                    }
+                },
+                |_, _, _, _| {},
+            );
+            body.push(div().flex_none().h(px(1.)).child(end.size_full()).into_any_element());
+        }
+        if !query.is_empty() {
+            return body;
+        }
         body.push(gap().into_any_element());
         body.push(
-            danger("forget-downloads", "Очистить список")
+            crate::settings::window::row("forget-downloads", "Очистить список", String::new())
                 .on_click(cx.listener(|this, _, _, cx| this.forget_downloads(None, cx)))
                 .into_any_element(),
         );
         body.push(note("Сами файлы останутся на компьютере и в чатах.").into_any_element());
+        body.push(
+            danger("erase-downloads", t("lng_context_delete_all_files"))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.open_media_box(About::Erase(Vec::new(), true), window, cx)
+                }))
+                .into_any_element(),
+        );
+        body.extend(self.media_box(cx));
         body
     }
 
@@ -427,6 +618,17 @@ impl Rustgram {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_next_files_come_after_the_shown_ones() {
+        let list = |files: &[i32]| -> Vec<Loaded> {
+            let of = |file| Loaded { file, chat: 1, message: 1, name: String::new(), size: 0, date: 0, paused: false };
+            files.iter().map(|file| of(*file)).collect()
+        };
+        assert_eq!(joined(Some(list(&[1, 2])), list(&[2, 3]), true), list(&[1, 2, 3]));
+        assert_eq!(joined(Some(list(&[1, 2])), list(&[2, 3]), false), list(&[2, 3]));
+        assert_eq!(joined(None, list(&[4]), true), list(&[4]));
+    }
 
     #[test]
     fn only_what_the_user_asks_for_is_listed() {

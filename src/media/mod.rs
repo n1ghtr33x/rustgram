@@ -2,9 +2,13 @@
 
 pub mod album;
 pub mod attach;
+pub mod autoplay;
 mod blobs;
+pub mod boxes;
+pub mod download_bar;
 pub mod downloads;
 pub mod motion;
+pub mod options;
 pub mod playback;
 pub mod player;
 pub mod player_bar;
@@ -14,6 +18,7 @@ mod record_lock;
 mod record_trim;
 pub mod save;
 pub mod speech;
+pub mod stream;
 pub mod video;
 pub mod viewer;
 mod viewer_film;

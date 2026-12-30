@@ -84,16 +84,24 @@ impl Rustgram {
     }
 
     pub fn cancel_download(&mut self, id: i32, cx: &mut Context<Self>) {
-        let Some(td) = &mut self.td else { return };
+        let asked = crate::media::download_bar::asked(id);
+        crate::media::download_bar::remove(id);
+        let Some(td) = &mut self.td else { return cx.notify() };
         td.to_play.remove(&id);
         let client = td.client;
         self.request(cx, functions::cancel_download_file(id, false, client));
+        // The list of downloads goes on by itself otherwise.
+        if asked {
+            self.request(cx, functions::remove_file_from_downloads(id, false, client));
+        }
     }
 
     /// Downloads a file unless TDLib already has it.
     pub fn fetch(&mut self, file: &types::File, cx: &mut Context<Self>) {
         let id = file.id;
-        if file.local.is_downloading_completed {
+        if let Some(copy) = crate::media::save::copy_of(file) {
+            self.file_ready(id, &copy.to_string_lossy(), cx);
+        } else if file.local.is_downloading_completed {
             self.file_ready(id, &file.local.path, cx);
         } else {
             self.download(id, cx);
@@ -131,6 +139,7 @@ impl Rustgram {
             chat.photo = Some(path.into());
         }
         Rc::make_mut(&mut self.files).insert(id, path.into());
+        self.download_done(id, cx);
         if self.td.as_ref().is_some_and(|td| td.faces.contains(&id)) {
             self.refresh();
         }

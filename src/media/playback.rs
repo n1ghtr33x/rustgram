@@ -6,16 +6,20 @@ use crate::{
     kit::lang::t,
     kit::radial,
     telegram::model::{self, Card, CardKind, ChatKind, Clip, MediaKind, Message},
+    media::autoplay,
     media::blobs::{self, blobs},
-    media::player::{Player, Track},
+    media::download_bar,
+    media::options,
+    media::player::{Player, Source, Track},
     media::player_bar::{self, Repeat},
+    media::stream::Remote,
     kit::theme::c,
-    ui::{PLAY, RowContext, Rustgram, length_plate, play_circle},
+    ui::{PLAY, Progress, RowContext, Rustgram, length_plate, play_circle},
     media::voice,
 };
 use gpui::{
     App, Bounds, Context, Div, FontWeight, HitboxBehavior, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ObjectFit, PathBuilder, Pixels, Point, Stateful, canvas, div, fill, img, point, prelude::*,
+    MouseUpEvent, ObjectFit, PathBuilder, Pixels, Point, Stateful, Window, canvas, div, fill, img, point, prelude::*,
     px, size,
 };
 use std::{
@@ -66,8 +70,10 @@ impl Rustgram {
             } else if action == Action::Reveal {
                 cx.reveal_path(&path);
             }
-        } else if self.progress.contains_key(&file) {
+        } else if transfer(&self.progress, &self.playing, chat, message, file).is_some() {
             self.cancel_download(file, cx);
+        } else if action == Action::Play && self.streams(chat, message) {
+            self.start_playing(chat, message, file, cx);
         } else {
             self.download_listed(chat, message, file, action == Action::Play, cx);
         }
@@ -132,17 +138,41 @@ impl Rustgram {
             song: song(&m).is_some(),
             film: m.media.as_ref().is_some_and(|media| media.kind == MediaKind::Video),
             seconds: seconds(&m),
+            file: 0,
         })
     }
 
+    /// Whether a film may play while it is still coming. The files of secret
+    /// chats are locked until all of them is here.
+    pub fn streams(&self, chat: i64, message: i64) -> bool {
+        self.streams_in(chat) && self.track(chat, message).film
+    }
+
+    pub fn streams_in(&self, chat: i64) -> bool {
+        self.chat(chat).is_none_or(|chat| chat.secret.is_none())
+    }
+
+    /// The parts of a film as they come.
+    pub fn remote(&self, file: i32, seconds: i32) -> Remote {
+        match self.client() {
+            Some(client) => Remote::telegram(client, file, seconds),
+            None => Remote::demo(),
+        }
+    }
+
+    /// Plays a file, or a film that is still coming.
     pub fn start_playing(&mut self, chat: i64, message: i64, file: i32, cx: &mut Context<Self>) {
-        let Some(path) = self.files.get(&file).cloned() else { return };
+        let track = Track { file, ..self.track(chat, message) };
+        let source = match self.files.get(&file).cloned() {
+            Some(path) => Source::File(path),
+            None if self.streams(chat, message) => Source::Remote(self.remote(file, track.seconds)),
+            None => return,
+        };
         self.stop_playing(cx);
         self.mark_opened(chat, message, cx);
-        let track = self.track(chat, message);
         // What is around it, for the list and for the track that comes next
         self.player_load(&track, cx);
-        let player = Player::start(track, path);
+        let player = Player::start(track, source);
         if player.track.film {
             // Films have their own loudness and speed, set on their panel.
             player.volume(crate::media::viewer_film::volume());
@@ -154,7 +184,10 @@ impl Rustgram {
                 player.rate(speed);
             }
         }
-        if let Some((_, seconds)) = self.start_at.take().filter(|(wanted, _)| *wanted == message) {
+        // A film that played by itself goes on from where it is.
+        let silent = autoplay::state(chat, message).map(|state| state.position).filter(|_| player.track.film);
+        let asked = self.start_at.take().filter(|(wanted, _)| *wanted == message).map(|(_, seconds)| seconds);
+        if let Some(seconds) = asked.or(silent) {
             player.go_to(seconds);
         }
         *self.playing.borrow_mut() = Some(player);
@@ -190,11 +223,20 @@ impl Rustgram {
                 || before.paused != state.paused
                 || before.ended != state.ended
                 || before.duration != state.duration
+                || before.waits != state.waits
+                || before.received != state.received
                 || (before.position * 30.) as i64 != (state.position * 30.) as i64;
             (moved, state.ended && !before.ended, old, state)
         };
         if let Some(old) = old {
             cx.drop_image(old, None);
+        }
+        // What cannot play while it comes may do so once all of it is here.
+        let remote = self.playing.borrow().as_ref().filter(|_| state.failed && state.received.is_some()).map(|p| p.track.clone());
+        if let Some(Track { chat, message, file, .. }) = remote {
+            self.stop_playing(cx);
+            self.download_and(file, Some((chat, message)), cx);
+            return false;
         }
         if state.failed {
             self.notify_user("Windows не смог воспроизвести этот файл".into(), cx);
@@ -389,28 +431,35 @@ pub fn overlay(
     (w, h): (f32, f32),
 ) -> Stateful<Div> {
     let scale = context.scale;
+    let transfer = transfer(&context.progress, &context.playing, context.chat, message, clip.file);
     let playing = context.playing.borrow();
     let player = playing.as_ref().filter(|player| player.plays(context.chat, message));
     let loaded = context.files.contains_key(&clip.file);
-    let transfer = context.progress.get(&clip.file);
-    let status = match (transfer, player) {
-        (Some((done, total)), _) => Some(model::transferred(*done, *total)),
-        (None, Some(player)) => {
+    let (circle, film) = (kind == MediaKind::Circle, kind == MediaKind::Video);
+    // It plays by itself, without sound.
+    let silent = autoplay::state(context.chat, message).filter(|_| film && player.is_none());
+    let status = match (&transfer, player, &silent) {
+        (Some((done, total)), ..) if !film => Some(model::transferred(*done, *total)),
+        (_, Some(player), _) => {
             let now = model::duration(player.state.position as i32);
             Some(format!("{now} / {}", model::duration(clip.seconds)))
         }
-        (None, None) if kind == MediaKind::Gif => (!loaded).then(|| "GIF".into()),
-        (None, None) => Some(model::duration(clip.seconds)),
+        // What is left of it (updateStatusText)
+        (_, None, Some(state)) => Some(model::duration((state.duration - state.position) as i32 + 1)),
+        _ if kind == MediaKind::Gif => (!loaded).then(|| "GIF".into()),
+        _ => Some(model::duration(clip.seconds)),
     };
     let button = match player {
         Some(player) if !player.state.paused => None,
         Some(_) => Some("history_file_play"),
-        None if loaded && kind != MediaKind::Video => None,
+        None if silent.is_some() || (loaded && !film) => None,
+        None if film => Some("history_file_play"),
         None if !loaded && transfer.is_some() => Some("history_file_cancel"),
-        None if kind == MediaKind::Video => Some("history_file_play"),
         None => Some("history_file_download"),
     };
-    let (circle, film) = (kind == MediaKind::Circle, kind == MediaKind::Video);
+    // A part of a film that is not here yet (waitingShown)
+    let waits = player.map(|player| &player.state).or(silent.as_ref()).is_some_and(|state| state.waits);
+    let view = context.view.clone();
     let action = if kind == MediaKind::Gif { Action::Load } else { Action::Play };
     div()
         .id(("video", message as u64))
@@ -422,15 +471,29 @@ pub fn overlay(
                 .top(px((h - PLAY) / 2.))
                 .id("play")
                 // RadialAnimation: msgFileRadialLine inside the circle
-                .children(transfer.map(|(done, total)| {
-                    let share = *done as f32 / (*total).max(1) as f32;
+                .children(transfer.filter(|_| !film).map(|(done, total)| {
+                    let share = done as f32 / total.max(1) as f32;
                     // The middle of the line is msgFileRadialLine inside the circle.
                     radial::radial("radial", share, c("historyFileThumbRadialFg")).absolute().inset(px(1.5))
                 }))
                 .when(film, |el| el.on_click(presser(context, message, clip.file, action)))
         }))
-        .children(status.map(|text| {
-            length_plate(text).when(circle, |el| el.left_0().top(px(h - 22.)))
+        .when(film, |el| {
+            // Whether it plays by itself is found out after it has been drawn.
+            el.child(canvas(move |_, _, cx| autoplay::wake(&view, cx), |_, _, _, _| {}).absolute().size_0())
+        })
+        .when(waits, |el| {
+            let ring = anim::infinite_radial("waits", PLAY - 6., 3., c("historyFileThumbRadialFg"));
+            let disc = div().absolute().left(px((w - PLAY) / 2.)).top(px((h - PLAY) / 2.)).size(px(PLAY));
+            el.child(disc.p(px(3.)).rounded(px(PLAY / 2.)).bg(c("msgDateImgBg")).child(ring))
+        })
+        .children(status.map(|text| match film {
+            true => {
+                let size = autoplay::size_of(clip.file, context);
+                let press = (!loaded && w >= CORNER).then(|| presser(context, message, clip.file, Action::Load));
+                film_plate(text, (transfer, size), press, silent.is_some(), scale)
+            }
+            false => length_plate(text).when(circle, |el| el.left_0().top(px(h - 22.))),
         }))
         .when(circle && player.is_none() && loaded, |el| {
             // historyVideoMessageMuteSize 25
@@ -487,6 +550,70 @@ pub fn overlay(
         })
 }
 
+/// A film narrower than this has no room for the button in its corner.
+const CORNER: f32 = 160.;
+
+/// A file of a message that is on its way: how much of it is here, and how
+/// much there is. What only a player asks for is not counted.
+pub(super) fn transfer(progress: &Progress, playing: &Playing, chat: i64, message: i64, file: i32) -> Option<(i64, i64)> {
+    let playing = playing.borrow();
+    let heard = playing.as_ref().is_some_and(|player| player.plays(chat, message) && player.link.is_some());
+    let played = heard || autoplay::streams(chat, message);
+    progress.get(&file).filter(|_| !played || download_bar::asked(file)).copied()
+}
+
+/// PaintVideoCornerStatus: how long a film is, or what is left of it, with
+/// the button that downloads it (`press`) and what there is to download, or
+/// the sign that it plays without sound.
+fn film_plate(
+    text: String,
+    (transfer, size): (Option<(i64, i64)>, i64),
+    press: Option<impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) + 'static>,
+    silent: bool,
+    scale: f32,
+) -> Div {
+    let Some(press) = press else {
+        // historyVideoMuteSize
+        return length_plate(text).when(silent, |el| {
+            let place = div().absolute().right(px(2.)).top_0().bottom_0().w(px(22.)).flex().items_center();
+            el.pr(px(8. + 22.)).child(place.child(icon("volume_mute", c("historyFileThumbIconFg"), scale)))
+        });
+    };
+    let below = match transfer {
+        Some((done, total)) => model::transferred(done, total),
+        None if size > 0 => model::file_size(size),
+        None => t("lng_media_download").into(),
+    };
+    let name = if transfer.is_some() { "player_playlist_cancel" } else { "player_playlist_download" };
+    let line = |top: f32, text: String| div().absolute().left(px(8. + 48.)).top(px(top)).child(text);
+    // The longer line makes the plate as wide as it is, the other lies over it.
+    let widest = if below.chars().count() > text.chars().count() { &below } else { &text };
+    let room = div().pl(px(48.)).opacity(0.).child(widest.clone());
+    length_plate(String::new())
+        .h(px(44. + 4.)) // historyVideoDownloadSize
+        .child(room)
+        .child(line(4., text))
+        .child(line(26., below))
+        .child(
+            div()
+                .id("save")
+                .absolute()
+                .left(px(2.))
+                .top(px(2.))
+                .size(px(44.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .child(icon(name, c("historyFileThumbIconFg"), scale))
+                .children(transfer.map(|(done, total)| {
+                    let share = done as f32 / total.max(1) as f32;
+                    radial::radial("radial", share, c("historyFileThumbRadialFg")).absolute().inset(px(1.5))
+                }))
+                .on_click(press),
+        )
+}
+
 fn bar(width: f32, color: Hsla) -> Div {
     div().absolute().left_0().top(px(5.)).h(px(4.)).w(px(width)).rounded(px(2.)).bg(color)
 }
@@ -494,27 +621,26 @@ fn bar(width: f32, color: Hsla) -> Div {
 /// A part of a circle from the top on, drawn `inset` inside the edge of its
 /// element; `turn` moves its beginning round.
 fn arc(turn: f32, part: f32, line: f32, inset: f32, color: Hsla) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let center = bounds.center();
-            let radius = bounds.size.width / 2. - px(line / 2. + inset);
-            let mut path = PathBuilder::stroke(px(line));
-            let steps = (part * 90.).ceil().max(1.) as usize;
-            for step in 0..=steps {
-                let angle = (turn + part * step as f32 / steps as f32) * std::f32::consts::TAU;
-                let at = point(center.x + radius * angle.sin(), center.y - radius * angle.cos());
-                if step == 0 { path.move_to(at) } else { path.line_to(at) }
-            }
-            if part > 0.
-                && let Ok(path) = path.build()
-            {
-                window.paint_path(path, color);
-            }
-        },
-    )
-    .absolute()
-    .size_full()
+    canvas(|_, _, _| {}, move |bounds, _, window, _| paint_arc(window, bounds, turn, part, line, inset, color))
+        .absolute()
+        .size_full()
+}
+
+pub fn paint_arc(window: &mut Window, bounds: Bounds<Pixels>, turn: f32, part: f32, line: f32, inset: f32, color: Hsla) {
+    let center = bounds.center();
+    let radius = bounds.size.width / 2. - px(line / 2. + inset);
+    let mut path = PathBuilder::stroke(px(line));
+    let steps = (part * 90.).ceil().max(1.) as usize;
+    for step in 0..=steps {
+        let angle = (turn + part * step as f32 / steps as f32) * std::f32::consts::TAU;
+        let at = point(center.x + radius * angle.sin(), center.y - radius * angle.cos());
+        if step == 0 { path.move_to(at) } else { path.line_to(at) }
+    }
+    if part > 0.
+        && let Ok(path) = path.build()
+    {
+        window.paint_path(path, color);
+    }
 }
 
 /// How the line along the edge of a round message that plays looks
@@ -755,6 +881,11 @@ pub fn card_row(
         .w(px(width))
         .h(px(CARD))
         .cursor_pointer()
+        .when(!sounds && !loaded && !message.vanishes, |el| {
+            let (view, chat, file, size) = (context.view.clone(), context.chat, card.file, card.size);
+            let seen = canvas(move |_, _, cx| options::seen(&view, chat, file, size, cx), |_, _, _, _| {});
+            el.child(seen.absolute().size_0())
+        })
         .on_click(presser(context, message.id, card.file, action))
         .children(player.and_then(|player| {
             // paintPlaybackBlobs: the shapes behind the button of a voice

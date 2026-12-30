@@ -7,7 +7,7 @@ use crate::{
     kit::icons::icon,
     kit::lang::t,
     kit::theme::c,
-    media::viewer::{FADE, Fade, SHOW, Viewer},
+    media::viewer::{FADE, Fade, SHOW, Shot, Viewer},
     messages::forward::Parcel,
     telegram::model::MediaKind,
     ui::{LINE, Rustgram, measure},
@@ -208,11 +208,18 @@ pub(super) fn acts(
 }
 
 impl Rustgram {
+    /// Whether the file of what is shown is on its way, and not only for the
+    /// player that shows it.
+    pub(super) fn shot_coming(&self, shot: &Shot, file: i32) -> bool {
+        !self.files.contains_key(&file)
+            && super::playback::transfer(&self.progress, &self.playing, shot.chat, shot.message, file).is_some()
+    }
+
     fn viewer_acts(&self, viewer: &Viewer) -> Vec<Act> {
         let shot = viewer.shot();
         let file = shot.media.clip.map_or(shot.media.full, |clip| clip.file);
         let here = self.files.contains_key(&file);
-        let coming = self.progress.contains_key(&file) && !here;
+        let coming = self.shot_coming(shot, file);
         // Of a film there is a frame to copy while it has a player; a GIF plays without one.
         let frame = self.playing.borrow().as_ref().is_some_and(|player| {
             player.plays(shot.chat, shot.message) && player.shown.is_some()
