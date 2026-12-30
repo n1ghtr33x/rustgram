@@ -74,6 +74,8 @@ pub enum Ask {
     Shared(crate::chats::shared::Pick),
     /// Where the folders stand: `chats/folder_look.rs`
     FolderLook,
+    /// The name of a link to a folder, or its end: `chats/folder_links.rs`
+    FolderLink { named: bool },
 }
 
 /// The timers that Telegram offers, in seconds
@@ -192,6 +194,7 @@ impl Rustgram {
                 (title, body, "", "lightButtonFg")
             }
             Ask::FolderLook => (t("own_folder_look"), self.folder_look_box(cx), "", "lightButtonFg"),
+            Ask::FolderLink { .. } => self.folder_link_box(),
             Ask::Topic => {
                 let (title, body, button) = self.topic_box(cx);
                 (title, body, button, "lightButtonFg")
@@ -241,6 +244,7 @@ impl Rustgram {
             Ask::Topic => self.topic_save(window, cx),
             Ask::Part(id) => self.drop_part(id, window, cx),
             Ask::Shared(pick) => self.shared_agreed(pick, window, cx),
+            Ask::FolderLink { .. } => self.folder_link_changed(window, cx),
         }
     }
 

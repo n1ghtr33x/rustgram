@@ -12,6 +12,7 @@ use crate::{
         lang::{t, tf, tn},
         theme::c,
     },
+    settings::window::Page,
     telegram::model::{Chat, ChatKind},
     ui::{Rustgram, active_button},
 };
@@ -48,6 +49,11 @@ pub struct Shared {
     picked: Picked,
     /// The folder that is asked about before it goes away
     leaving: i32,
+    /// The link to a folder that is asked about
+    pub change: Option<super::folder_links::Change>,
+    /// The folders that go away as soon as the page with them is left, and
+    /// the chats that are left with each: FilterRow::removed
+    pub dropped: Vec<(i32, Vec<i64>)>,
 }
 
 /// chatlist_update_period, which Telegram has set to an hour
@@ -209,9 +215,28 @@ impl Rustgram {
     /// that is asked about before the chats.
     fn folder_drop_asked(&mut self, id: i32, left: Picked, window: &mut Window, cx: &mut Context<Self>) {
         let links = self.folders.iter().any(|folder| folder.id == id && folder.links);
+        // There it can be taken back, so nothing is asked.
+        if self.folders_shown() && !links && left.is_empty() {
+            return self.drop_folder(id, Vec::new(), cx);
+        }
         match links || left.is_empty() {
             true => self.ask(Dialog::DeleteFolder { id, left }, window, cx),
             false => self.shared_ask(Pick::Leave(id), left, window, cx),
+        }
+    }
+
+    /// Whether the page with all folders is open
+    pub fn folders_shown(&self) -> bool {
+        self.settings.as_ref().is_some_and(|settings| settings.page() == Page::Folders)
+    }
+
+    /// The page saves what was changed when it is left. Called with every frame.
+    pub fn folders_let_go(&mut self, cx: &mut Context<Self>) {
+        if self.folders_shown() {
+            return;
+        }
+        for (id, leave) in std::mem::take(&mut self.chat_list.shared.dropped) {
+            self.drop_folder(id, leave, cx);
         }
     }
 

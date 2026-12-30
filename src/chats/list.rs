@@ -225,6 +225,7 @@ impl Rustgram {
         self.forum_rows_preload(cx);
         self.shared_follow(cx);
         let folder = self.folder;
+        self.folders_let_go(cx);
         let account = self.client();
         if std::mem::replace(&mut self.chat_list.account, account) != account {
             self.chats_rest();

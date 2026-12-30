@@ -416,6 +416,10 @@ impl Rustgram {
 
     /// Deletes a folder, and leaves these chats of it.
     pub fn drop_folder(&mut self, id: i32, leave: Vec<i64>, cx: &mut Context<Self>) {
+        if self.folders_shown() {
+            self.chat_list.shared.dropped.push((id, leave));
+            return cx.notify();
+        }
         if let Some(client) = self.td.as_ref().map(|td| td.client) {
             let request = functions::delete_chat_folder(id, leave, client);
             self.attempt(t("own_could_not_delete_the_folder"), cx, request);
