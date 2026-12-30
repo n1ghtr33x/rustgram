@@ -866,6 +866,7 @@ impl Rustgram {
             .flex_1()
             .min_h_0()
             .child(page)
+            .child(crate::kit::scroll::bar(&profile.scroll))
             .child(self.render_cover(profile, width, alone, scale, cx))
             .child(wheel.absolute().inset_0())
             .into_any_element()
@@ -996,10 +997,9 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let base = div().id("section").flex_1().min_h_0().overflow_y_scroll().py(px(6.));
+        let scrolled = |list| crate::kit::scroll::scrolled("section-scroll", list, |bar| bar).into_any_element();
         if section == Section::Groups {
-            return base
-                .children(profile.groups.iter().map(|id| self.peer_row(*id, true, cx)))
-                .into_any_element();
+            return scrolled(base.children(profile.groups.iter().map(|id| self.peer_row(*id, true, cx))));
         }
         let album = matches!(section, Section::Stories | Section::OldStories);
         let grid = matches!(section, Section::Photos | Section::Videos | Section::Gifs);
@@ -1022,7 +1022,8 @@ impl Rustgram {
         let note = |text: &'static str| {
             div().p(px(20.)).text_color(c("windowSubTextFg")).flex().justify_center().child(text)
         };
-        base.when(profile.loading, |el| el.child(note("Загрузка...")))
+        let base = base
+            .when(profile.loading, |el| el.child(note("Загрузка...")))
             .when(!profile.loading && profile.shared.is_empty() && profile.stories.is_empty(), |el| {
                 el.child(note("Здесь пока ничего нет"))
             })
@@ -1039,8 +1040,8 @@ impl Rustgram {
                         .child("Показать ещё")
                         .on_click(cx.listener(|this, _, _, cx| this.load_shared(cx))),
                 )
-            })
-            .into_any_element()
+            });
+        scrolled(base)
     }
 
     fn tile(
@@ -1326,7 +1327,8 @@ impl Rustgram {
                             )
                             .child(line(103.).text_color(c("windowSubTextFg")).child(phone)),
                     )
-                    .child(
+                    .child(crate::kit::scroll::scrolled(
+                        "menu-scroll",
                         div()
                             .id("menu-items")
                             .flex_1()
@@ -1420,7 +1422,8 @@ impl Rustgram {
                                         this.theme_toggle_night(window, cx)
                                     })),
                             ),
-                    )
+                        |bar| bar.solid(),
+                    ))
                     .child(self.swipe_area("menu", Goal::Shut, false, cx)),
             )
     }
