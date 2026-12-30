@@ -1239,15 +1239,15 @@ impl Element for Grow {
 const SLIDE_SHIFT: f32 = 100.;
 
 /// One section in the place of another: window_slide_animation.cpp. The new
-/// one is alive from the start, so nothing that is pressed is lost; the old one
-/// is only a picture, and nothing in it can be pressed any more.
+/// one is alive from the start, and the old one is only a picture. The mouse
+/// reaches neither before the end: hideChildWidgets.
 #[derive(Clone)]
 pub struct Slide {
     /// The whole window as it was
     pub picture: Arc<RenderImage>,
     /// Whether the new section was here before: it comes from the left
     back: bool,
-    start: Instant,
+    pub start: Instant,
 }
 
 impl Slide {
@@ -1299,11 +1299,12 @@ impl Slide {
                 .child(shadow.child(half(0., 0.067, 0.)).child(half(0.067, 0.247, 24.)))
         };
         let area = div().relative().size_full().overflow_hidden();
-        match (layer, self.back) {
+        let area = match (layer, self.back) {
             (Some(_), _) => area.child(old).child(new),
             (None, false) => area.child(old).child(shade(look.new.0)).child(new),
             (None, true) => area.child(new).child(shade(look.old.0)).child(old),
-        }
+        };
+        area.child(div().absolute().inset_0().occlude())
     }
 }
 

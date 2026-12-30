@@ -3,8 +3,8 @@
 
 use super::*;
 use crate::{
-    app::{hidden, layout::{folders_width, is_single}},
-    kit::{anim::{STILL, Slide}, theme::c},
+    app::{hidden, layout::is_single},
+    kit::{anim::{STILL, Slide}, grab, theme::c},
     people::profile::Section,
     settings::window::Page,
 };
@@ -12,15 +12,6 @@ use gpui::{
     Context, Div, Focusable, RenderImage, Window, div,
 };
 use std::sync::{Arc, atomic::Ordering::Relaxed};
-use windows::Win32::{
-    Foundation::{HWND, RECT},
-    Graphics::Gdi::{
-        BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC,
-        DeleteObject, GdiFlush, SelectObject,
-    },
-    Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow},
-    UI::WindowsAndMessaging::GetClientRect,
-};
 
 /// What stands in the place of the chat
 #[derive(Clone, Debug, PartialEq)]
@@ -34,6 +25,17 @@ pub struct Main {
     room: (bool, bool),
 }
 
+/// How a chat takes the place of another: SectionShow::Way
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Way {
+    /// From the list or by a key: no way leads back to the chat before it.
+    #[default]
+    ClearStack,
+    /// From what is in a chat or in a profile: back is the chat before it.
+    Forward,
+    Backward,
+}
+
 /// The sections of the window (MainWidget, Info::WrapWidget): what is shown in
 /// each place, and what is leaving it.
 #[derive(Default)]
@@ -42,8 +44,9 @@ pub struct Sections {
     stack: Vec<(i64, Option<Thread>)>,
     /// The open chat, as it was drawn last
     open: Option<(i64, Option<Thread>)>,
-    /// The next chat is one step back: Way::Backward
-    back: bool,
+    /// The way to the chat that is opened now. Whoever opens it says so right
+    /// before, and the next frame takes it.
+    pub next: Way,
     pub main: Turn<Main>,
     /// The chat, whose profile is beside it or over it, and what is open there
     pub profile: Turn<(Option<i64>, i64, Option<Section>)>,
@@ -65,6 +68,19 @@ impl<K> Default for Turn<K> {
     }
 }
 
+impl<K> Turn<K> {
+    /// Whether something slides here: _showAnimation
+    pub fn moves(&self) -> bool {
+        self.slide.as_ref().is_some_and(|slide| !slide.is_over())
+    }
+
+    fn end(&mut self, window: &mut Window) {
+        if let Some(slide) = self.slide.take() {
+            let _ = window.drop_image(slide.picture);
+        }
+    }
+}
+
 impl<K: PartialEq> Turn<K> {
     /// Notes what is shown now. `way` tells of what was shown and of what is,
     /// whether that is a step back, or that nothing slides. This is called
@@ -73,22 +89,22 @@ impl<K: PartialEq> Turn<K> {
         if self.shown != now {
             let way = self.shown.as_ref().zip(now.as_ref()).and_then(|(old, new)| way(old, new));
             self.shown = now;
-            // _showAnimation: a change in the middle of a slide only ends it.
-            let running = self.slide.take().map(|slide| window.drop_image(slide.picture)).is_some();
+            // A change in the middle of a slide only ends it.
+            let running = self.moves();
+            self.end(window);
             if !running && !covered && !STILL.load(Relaxed) {
                 self.slide = way.and_then(|back| Some(Slide::new(picture_of(window)?, back)));
             }
-        } else if let Some(slide) = self.slide.take_if(|slide| slide.is_over()) {
-            let _ = window.drop_image(slide.picture);
+        } else if !self.moves() {
+            self.end(window);
         }
     }
 }
 
 impl Sections {
     /// showHistory and showNewSection of mainwidget.cpp: whether the change is
-    /// a step back, or that it does not slide. `listed` when the chat comes
-    /// from the list or from a key: Way::ClearStack.
-    fn way(&mut self, old: &Main, new: &Main, listed: bool, back: bool) -> Option<bool> {
+    /// a step back, or that it does not slide.
+    fn way(&mut self, old: &Main, new: &Main, next: Way) -> Option<bool> {
         let single = new.room.0;
         let way = match (old.chat, new.chat) {
             (from, to) if from == to => match (old.profile, new.profile) {
@@ -96,14 +112,19 @@ impl Sections {
                 _ => Some(false),
             },
             // isOneColumn: the list of chats is the section under the chat.
-            (_, None) | (None, _) => {
+            (_, None) => {
                 self.stack.clear();
-                single.then_some(new.chat.is_none())
+                single.then_some(true)
             }
-            _ if back => Some(true),
-            _ if listed => {
+            (None, _) => {
                 self.stack.clear();
-                None
+                (single || next == Way::Forward).then_some(false)
+            }
+            _ if next == Way::Backward => Some(true),
+            (Some((_, from)), Some((_, to))) if next == Way::ClearStack => {
+                self.stack.clear();
+                // animatesNewSection: comments and topics are sections of their own.
+                (single && (from.is_some() || to.is_some())).then_some(false)
             }
             (_, Some((id, thread))) => {
                 let same = |(chat, open): &(i64, Option<Thread>)| (*chat, open.as_ref().map(|t| t.root)) == (id, thread);
@@ -117,46 +138,34 @@ impl Sections {
         };
         way.filter(|_| old.room == new.room)
     }
+
+    /// The chat that all the others were reached from
+    pub fn root(&self) -> Option<i64> {
+        self.stack.first().map(|(chat, _)| *chat)
+    }
+
+    /// No way leads back to a chat that is no more, or to comments on it.
+    pub fn forget_chat(&mut self, id: i64) {
+        self.stack.retain(|(chat, thread)| *chat != id && thread.as_ref().is_none_or(|t| t.channel != id));
+    }
+
+    pub fn forget_topic(&mut self, group: i64, id: i32) {
+        self.stack.retain(|(chat, thread)| *chat != group || thread.as_ref().is_none_or(|t| t.topic != Some(id)));
+    }
+
+    /// Something else has the whole window from now on, another account or the
+    /// page of the code: when this is seen again, nothing slides at first.
+    pub fn leave(&mut self, window: &mut Window) {
+        self.covered = (true, true);
+        self.main.end(window);
+        self.profile.end(window);
+        self.settings.end(window);
+    }
 }
 
-/// What the window shows at the moment: Ui::GrabWidget.
+/// What the window shows at the moment.
 fn picture_of(window: &Window) -> Option<Arc<RenderImage>> {
-    let hwnd = HWND(hidden::handle(window)? as *mut _);
-    // SAFETY: plain calls for the window's own handle. The bitmap has four
-    // bytes for each pixel, and is read before it is given back.
-    let (size, mut pixels) = unsafe {
-        let mut area = RECT::default();
-        GetClientRect(hwnd, &mut area).ok()?;
-        let size = (area.right, area.bottom);
-        if size.0 <= 0 || size.1 <= 0 {
-            return None;
-        }
-        let header = BITMAPINFOHEADER {
-            biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: size.0,
-            biHeight: -size.1, // from the top
-            biPlanes: 1,
-            biBitCount: 32,
-            ..Default::default()
-        };
-        let info = BITMAPINFO { bmiHeader: header, ..Default::default() };
-        let mut bits = std::ptr::null_mut();
-        let bitmap = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
-        let dc = CreateCompatibleDC(None);
-        let old = SelectObject(dc, bitmap.into());
-        // PW_CLIENTONLY and PW_RENDERFULLCONTENT
-        let done = PrintWindow(hwnd, dc, PRINT_WINDOW_FLAGS(3)).as_bool();
-        let _ = GdiFlush();
-        let count = size.0 as usize * size.1 as usize * 4;
-        let pixels = done.then(|| std::slice::from_raw_parts(bits.cast::<u8>(), count).to_vec());
-        SelectObject(dc, old);
-        let _ = DeleteObject(bitmap.into());
-        let _ = DeleteDC(dc);
-        (size, pixels?)
-    };
-    pixels.as_chunks_mut::<4>().0.iter_mut().for_each(|pixel| pixel[3] = 255);
-    // GPUI wants the colours in the same order as Windows.
-    let picture = image::RgbaImage::from_raw(size.0 as u32, size.1 as u32, pixels)?;
+    let picture = grab::grab(hidden::handle(window)?)?;
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(picture)])))
 }
 
@@ -165,12 +174,7 @@ impl Rustgram {
     /// `covers` tells that a profile takes the place of the chat.
     pub fn sections_step(&mut self, covers: bool, window: &mut Window) {
         let single = is_single(window);
-        let (left, room) = self.columns(window);
-        // ponytail: whoever opens a chat does not tell whether it comes from
-        // the list, so the place of the pointer does; a way of its own for
-        // `open` would, if that is ever wrong.
-        let listed = window.last_input_was_keyboard()
-            || !single && window.mouse_position().x < px(folders_width() + left);
+        let (_, room) = self.columns(window);
         let open = self.selected.map(|id| (id, self.thread.clone()));
         let chat = open.as_ref().map(|(id, thread)| (*id, thread.as_ref().map(|thread| thread.root)));
         let peer = self.profile.as_ref().map(|profile| profile.peer);
@@ -178,10 +182,10 @@ impl Rustgram {
         let page = self.settings.as_ref().map(|settings| settings.page());
         let mut sections = std::mem::take(&mut self.sections);
         let mut main = std::mem::take(&mut sections.main);
-        let back = std::mem::take(&mut sections.back);
+        let next = std::mem::take(&mut sections.next);
         let (under, over) = sections.covered;
         let now = Main { chat, profile: peer.filter(|_| covers), room: (single, room >= BESIDE) };
-        main.step(Some(now), under, window, |old, new| sections.way(old, new, listed, back));
+        main.step(Some(now), under, window, |old, new| sections.way(old, new, next));
         sections.main = main;
         sections.open = open;
         sections.profile.step(profile, under, window, |old, new| match old.1 == new.1 {
@@ -195,6 +199,11 @@ impl Rustgram {
         if self.swipe_step() {
             window.request_animation_frame();
         }
+    }
+
+    /// The chat that is opened next comes from what is in this one.
+    pub fn section_forward(&mut self) {
+        self.sections.next = Way::Forward;
     }
 
     /// What stands in the place of the chat, with the section that it has
@@ -253,7 +262,7 @@ impl Rustgram {
         self.selecting.borrow_mut().clear();
         self.chosen = Default::default();
         // What unfolds in the old chat does not fold up in the new one.
-        self.glide.start(0., 0.);
+        self.glide.number += 1;
         self.flash = None;
         self.leaving.clear();
         self.burst = None;
@@ -289,12 +298,21 @@ impl Rustgram {
             }
             // showBackFromStack
             None => match self.sections.stack.pop() {
-                Some((_, Some(thread))) => self.enter_thread(thread, window, cx),
+                Some((_, Some(mut thread))) => {
+                    // Only what is open takes an answer, so there is none to
+                    // wait for: the first part has to be asked for again.
+                    let empty = thread.start == i64::MAX;
+                    thread.loading = false;
+                    self.enter_thread(thread, window, cx);
+                    if empty {
+                        self.load_thread(0, cx);
+                    }
+                }
                 Some((id, None)) => self.open_whole(id, window, cx),
                 None => self.leave_chat(cx),
             },
         }
-        self.sections.back = true;
+        self.sections.next = Way::Backward;
     }
 
     /// Opens a chat, or the list of topics if it has them.
@@ -358,26 +376,70 @@ mod tests {
             profile: None,
             room: (single, false),
         };
-        let mut go = |from: i64, to: i64, single, listed, back| {
+        let mut go = |from: i64, to: i64, single, next| {
             sections.open = (from != 0).then_some((from, None));
-            let way = sections.way(&at(from, single), &at(to, single), listed, back);
+            let way = sections.way(&at(from, single), &at(to, single), next);
             (way, sections.stack.iter().map(|(chat, _)| *chat).collect::<Vec<_>>())
         };
+        use Way::*;
         // From the list: at once beside it, as a section over it without it.
-        assert_eq!(go(0, 1, false, true, false), (None, vec![]));
-        assert_eq!(go(0, 1, true, true, false), (Some(false), vec![]));
-        assert_eq!(go(1, 2, false, true, false), (None, vec![]));
+        assert_eq!(go(0, 1, false, ClearStack), (None, vec![]));
+        assert_eq!(go(0, 1, true, ClearStack), (Some(false), vec![]));
+        assert_eq!(go(0, 1, false, Forward), (Some(false), vec![]));
+        assert_eq!(go(1, 2, false, ClearStack), (None, vec![]));
+        assert_eq!(go(1, 2, true, ClearStack), (None, vec![]));
         // A link leads on, and a link to a chat under this one leads back.
-        assert_eq!(go(2, 3, false, false, false), (Some(false), vec![2]));
-        assert_eq!(go(3, 4, false, false, false), (Some(false), vec![2, 3]));
-        assert_eq!(go(4, 2, false, false, false), (Some(true), vec![]));
-        assert_eq!(go(2, 5, false, false, false), (Some(false), vec![2]));
-        assert_eq!(go(5, 0, true, false, false), (Some(true), vec![]));
+        assert_eq!(go(2, 3, false, Forward), (Some(false), vec![2]));
+        assert_eq!(go(3, 4, false, Forward), (Some(false), vec![2, 3]));
+        assert_eq!(go(4, 2, false, Forward), (Some(true), vec![]));
+        assert_eq!(go(2, 5, false, Forward), (Some(false), vec![2]));
+        assert_eq!(go(5, 0, true, Backward), (Some(true), vec![]));
+        // The list has no way back to the chat before.
+        assert_eq!(go(1, 2, false, Forward), (Some(false), vec![1]));
+        assert_eq!(go(2, 3, false, ClearStack), (None, vec![]));
         // The window has become narrow meanwhile: nothing slides.
-        assert_eq!(sections.way(&at(1, false), &at(0, true), false, false), None);
+        assert_eq!(sections.way(&at(1, false), &at(0, true), ClearStack), None);
         // A profile lies over its chat.
         let over = Main { profile: Some(1), ..at(1, true) };
-        assert_eq!(sections.way(&at(1, true), &over, true, false), Some(false));
-        assert_eq!(sections.way(&over, &at(1, true), true, false), Some(true));
+        assert_eq!(sections.way(&at(1, true), &over, ClearStack), Some(false));
+        assert_eq!(sections.way(&over, &at(1, true), ClearStack), Some(true));
+    }
+
+    #[test]
+    fn no_way_leads_back_to_what_is_deleted() {
+        let topic = |id: i32| Thread {
+            chat: 2,
+            root: id as i64,
+            roots: Vec::new(),
+            channel: 2,
+            post: 0,
+            count: 0,
+            topic: Some(id),
+            saved: false,
+            direct: false,
+            start: 0,
+            end: i64::MAX,
+            complete: true,
+            loading: false,
+        };
+        let stack = vec![(1, None), (2, Some(topic(7))), (2, Some(topic(8))), (1, None), (3, None)];
+        let mut sections = Sections { stack, ..Sections::default() };
+        let left = |sections: &Sections| {
+            sections.stack.iter().map(|(id, thread)| (*id, thread.as_ref().map_or(0, |t| t.root))).collect::<Vec<_>>()
+        };
+        sections.forget_topic(2, 7);
+        assert_eq!(left(&sections), [(1, 0), (2, 8), (1, 0), (3, 0)]);
+        sections.forget_chat(1);
+        assert_eq!(left(&sections), [(2, 8), (3, 0)]);
+    }
+
+    #[test]
+    fn a_slide_that_is_over_does_not_stop_the_next_one() {
+        let picture = Arc::new(RenderImage::new(vec![image::Frame::new(image::RgbaImage::new(1, 1))]));
+        let mut turn = Turn { shown: Some(1), slide: Some(Slide::new(picture, false)) };
+        assert!(turn.moves());
+        turn.slide.as_mut().unwrap().start -= std::time::Duration::from_secs(1);
+        // It waits for the next frame to be taken away, but moves no more.
+        assert!(turn.slide.is_some() && !turn.moves());
     }
 }

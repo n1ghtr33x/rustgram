@@ -169,18 +169,10 @@ struct Ghosts {
     panel: anim::Ghost<()>,
 }
 
-/// How the messages come into view: a number that changes each time, and from
-/// how far they slide.
+/// A number that changes with the chat, for what unfolds in it.
 #[derive(Clone, Copy, Default)]
 pub struct Glide {
     pub number: u64,
-    pub from: (f32, f32),
-}
-
-impl Glide {
-    pub fn start(&mut self, x: f32, y: f32) {
-        *self = Self { number: self.number + 1, from: (x, y) };
-    }
 }
 
 /// The context menu of a message and what it offers.

@@ -579,6 +579,7 @@ impl Rustgram {
     /// The main button, which exists only for a post
     pub fn leave_stats(&mut self, stats: &Stats, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(message) = stats.message {
+            self.section_forward();
             self.show_message(stats.chat, message, window, cx);
         }
     }
@@ -678,6 +679,7 @@ impl Rustgram {
             row(format!("stats-copy-{at}"), name, format!("{} просм.", short_count(seen))).on_click(
                 cx.listener(move |this, _, window, cx| {
                     this.close_boxes(window, cx);
+                    this.section_forward();
                     match message {
                         0 => this.open_far(chat, window, cx),
                         message => this.show_message(chat, message, window, cx),

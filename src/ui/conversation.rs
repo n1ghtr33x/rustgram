@@ -483,9 +483,7 @@ impl Rustgram {
                 .on_mouse_move(cx.listener(|this, _, _, cx| this.dates_keep(cx)))
                 .overflow_hidden()
                 .children(self.wall_layer(id, &self.layout))
-                .child(anim::show(
-                ("chat-in", self.glide.number),
-                anim::USUAL,
+                .child(
                 div().relative().size_full().child(guide).child({
                     let spots = self.bar.shown.spots.clone();
                     list(self.list.clone(), move |ix, window, _| {
@@ -497,11 +495,7 @@ impl Rustgram {
                 .child(self.chosen_sweeper(covered, cx))
                 .children(self.faces_layer(cx))
                 .child(self.dates_layer(cx)),
-                {
-                    let (x, y) = self.glide.from;
-                    move |el, t| el.opacity(t).left(px(x * (1. - t))).top(px(y * (1. - t)))
-                },
-                ))
+                )
                 .child(crate::kit::scroll::list_bar(&self.list).history().moved(cx.listener(|this, _, _, cx| {
                     this.on_scroll(this.list.logical_scroll_top().item_ix, cx)
                 })))
@@ -558,7 +552,10 @@ impl Rustgram {
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 match this.part_source() {
-                                    Some(chat) => this.open_peer(chat, window, cx),
+                                    Some(chat) => {
+                                        this.section_forward();
+                                        this.open_peer(chat, window, cx)
+                                    }
                                     None if this.talk_missing() => this.ask_talks(id, window, cx),
                                     None => action(this, id, cx),
                                 }
