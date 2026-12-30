@@ -3,6 +3,7 @@
 //! (ArchiveSettingsBox) and about_box.cpp (ArchiveHintBox).
 
 use crate::{
+    app::rooms::room_item,
     chats::secret::Ask,
     kit::{
         boxes::Dialog,
@@ -50,6 +51,10 @@ impl Rustgram {
     pub fn archive_actions(&self, at: Point<Pixels>, scale: f32, cx: &mut Context<Self>) -> AnyElement {
         let (folded, aside) = (self.layout.archive_folded, self.layout.archive_in_menu);
         let mut items = Vec::new();
+        items.push(room_item("archive-window", scale).on_click(cx.listener(|this, _, window, cx| {
+            this.chat_list.archive_menu = None;
+            this.room_ask(crate::app::rooms::Kind::Archive, window, cx)
+        })));
         if !aside {
             let (name, words) = match folded {
                 true => ("menu_expand", t("lng_context_archive_expand")),

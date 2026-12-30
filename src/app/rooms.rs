@@ -308,6 +308,13 @@ pub fn hide_away<V: 'static>(window: WindowHandle<V>, (w, h): (f32, f32), cx: &m
     }
 }
 
+/// «Open in new window» in a menu, with the line below it: addNewWindow
+pub fn room_item(id: &'static str, scale: f32) -> gpui::Stateful<gpui::Div> {
+    let line = div().absolute().left_0().right_0().bottom(px(-6.)).h(px(1.)).bg(c("menuSeparatorFg"));
+    let words = t("lng_context_new_window");
+    crate::ui::menu_item(id, "menu_new_window", words, scale).mb(px(11.)).child(line)
+}
+
 impl Shell {
     /// ensureSeparateWindowFor: opens a window, or raises the one that is
     /// there, and goes to a message in it.
@@ -705,6 +712,11 @@ impl Shell {
         .is_ok()
     }
 
+    /// Whether something is so in one of the other windows
+    pub fn rooms_any(&self, so: impl Fn(&Rustgram) -> bool, cx: &App) -> bool {
+        self.rooms.all.borrow().iter().filter_map(|open| open.view.upgrade()).any(|view| so(view.read(cx)))
+    }
+
     pub fn rooms_close(&mut self, which: impl Fn(&Open) -> bool, cx: &mut Context<Self>) {
         let gone: Vec<_> = self.rooms.all.borrow().iter().filter(|open| which(open)).map(|open| open.window).collect();
         for room in gone {
@@ -822,6 +834,11 @@ impl Rustgram {
         cx.notify();
     }
 
+    /// Whether the list of the window is this one, so that it has no way back
+    pub fn room_lists(&self, kind: Kind) -> bool {
+        self.windows.kind == Some(kind)
+    }
+
     /// The window of a chat, or of its topics
     pub fn room_ask_chat(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         let forum = self.chat(id).is_some_and(|chat| chat.forum);
@@ -872,6 +889,12 @@ impl Rustgram {
             });
         });
         true
+    }
+
+    /// Whether the message to go to is in a chat that opens elsewhere
+    pub fn room_jumps(&mut self, message: i64) -> bool {
+        let passed = self.windows.passed.as_mut();
+        passed.map(|passed| *passed = message).is_some()
     }
 
     /// Shows what the window is for: showByInitialId
@@ -955,6 +978,11 @@ impl Rustgram {
         self.switch(None, None, cx);
     }
 
+    /// Under which name the wallpaper of this window is made: each has its own size
+    pub fn room_wall(&self) -> gpui::SharedString {
+        self.windows.kind.map_or("chat".into(), |kind| format!("chat-{}-{kind:?}", self.number).into())
+    }
+
     /// Whether another window with this account shows a chat
     pub fn room_shares(&self, id: i64, cx: &Context<Self>) -> bool {
         self.room_others(cx).iter().any(|view| {
@@ -970,6 +998,23 @@ impl Rustgram {
         let mains = mains.borrow().iter().map(|(_, view)| view.clone()).collect::<Vec<_>>();
         let own = cx.entity_id();
         rooms.into_iter().chain(mains).filter(|view| view.entity_id() != own).filter_map(|view| view.upgrade()).collect()
+    }
+
+    /// Calls belong to the main window of the account. Returns whether this is
+    /// another one, so that the main one does it.
+    pub fn room_to_main(&self, act: impl FnOnce(&mut Self, &mut Context<Self>), cx: &mut Context<Self>) -> bool {
+        if self.windows.kind.is_none() {
+            return false;
+        }
+        let mains = self.windows.mains.borrow();
+        let main = mains.iter().find(|(number, _)| *number == self.number).map(|(_, view)| view.clone());
+        if let Some(main) = main {
+            let _ = main.update(cx, |main, cx| {
+                act(main, cx);
+                cx.emit(Ask::Call);
+            });
+        }
+        true
     }
 
     /// Only one window plays: what is heard in the others stops.

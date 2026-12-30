@@ -215,7 +215,10 @@ impl Rustgram {
                             cx.notify();
                         },
                     ))
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        if event.modifiers().control {
+                            return this.room_ask_chat(id, window, cx);
+                        }
                         this.add_recent(id, cx);
                         this.open(id, window, cx)
                     }))

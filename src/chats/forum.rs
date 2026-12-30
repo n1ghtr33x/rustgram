@@ -2,6 +2,7 @@
 //! themselves, which are shown like comments.
 
 use crate::{
+    app::rooms::{Kind as Room, room_item},
     chats::drafts::Draft,
     kit::emoji,
     kit::icons::icon,
@@ -749,7 +750,7 @@ impl Rustgram {
             .bg(c("topBarBg"))
             .border_b_1()
             .border_color(c("shadowFg"))
-            .child(
+            .children((!self.room_lists(Room::Forum(forum))).then(|| {
                 div()
                     .id("leave-forum")
                     .flex_none()
@@ -763,12 +764,13 @@ impl Rustgram {
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.forums.open = None;
                         cx.notify();
-                    })),
-            )
+                    }))
+            }))
             .when(!narrow, |el| {
                 el.child(
                     div()
                         .id("forum-title")
+                        .when(self.room_lists(Room::Forum(forum)), |el| el.ml(px(12.)))
                         .relative()
                         .flex_1()
                         .min_w_0()
@@ -919,8 +921,11 @@ impl Rustgram {
                     el.hover(|s| s.bg(c("dialogsBgOver")))
                 }
             })
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.open_topic(forum, id, 0, window, cx)
+            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                match event.modifiers().control {
+                    true => this.room_ask(Room::Topic(forum, id), window, cx),
+                    false => this.open_topic(forum, id, 0, window, cx),
+                }
             }))
             .on_mouse_down(
                 MouseButton::Right,
@@ -1017,6 +1022,10 @@ impl Rustgram {
         }
         let (chat, topic) = (self.chat(forum)?, self.forums.topic(forum, id)?);
         let mut items = Vec::new();
+        items.push(room_item("topic-window", scale).on_click(cx.listener(move |this, _, window, cx| {
+            this.forums.menu = None;
+            this.room_ask(Room::Topic(forum, id), window, cx)
+        })));
         let mut add = |key, icon, label, act: fn(&mut Self, i64, i32, &mut Context<Self>)| {
             items.push(menu_item(key, icon, label, scale).on_click(cx.listener(
                 move |this, _, _, cx| {

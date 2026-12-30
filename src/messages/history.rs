@@ -627,6 +627,10 @@ impl Rustgram {
     /// Scrolls to a message of the open chat, loading that part of the
     /// history when it is not there.
     pub fn jump_to(&mut self, id: i64, cx: &mut Context<Self>) {
+        // The chat is being opened in another window.
+        if self.room_jumps(id) {
+            return;
+        }
         self.bar.shown.quote = None;
         self.go_to(id, cx);
     }

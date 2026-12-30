@@ -76,7 +76,7 @@ impl Rustgram {
         }
         let free = self.can_write()
             && self.dialog.is_none()
-            && self.viewer.is_none()
+            && !self.viewer_covers()
             && self.editor_focus(cx).is_none();
         let dropping = &mut *self.bar.shown.dropping.borrow_mut();
         if !std::mem::replace(&mut dropping.known, true) {

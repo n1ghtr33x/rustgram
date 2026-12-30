@@ -104,7 +104,7 @@ impl Shell {
                 let done = this.update_in(cx, |shell, window, cx| {
                     let wait = shell.view().read(cx).layout.lock_after.unwrap_or(USUAL);
                     // Nothing may be interrupted.
-                    let busy = shell.views().any(|view| view.read(cx).is_busy());
+                    let busy = shell.views().any(|view| view.read(cx).is_busy()) || shell.rooms_any(Rustgram::is_busy, cx);
                     if wait > 0 && !busy && idle() >= Duration::from_secs(wait as u64 * 60) {
                         shell.lock(window, cx);
                     }

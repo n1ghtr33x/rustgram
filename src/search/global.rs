@@ -419,7 +419,10 @@ impl Rustgram {
             rows.push(
                 self.found_menu(id, row, cx)
                     .child(photo.absolute().left(px(10.)).top(px(8.)))
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        if event.modifiers().control {
+                            return this.room_ask_chat(id, window, cx);
+                        }
                         this.add_recent(id, cx);
                         this.open(id, window, cx)
                     }))

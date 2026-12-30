@@ -183,7 +183,7 @@ impl Rustgram {
     /// something lies over it.
     fn autoplay_held(&self) -> bool {
         let layer = self.settings.is_some() || self.dialog.is_some() || self.drawer || !self.photos.is_empty();
-        let covered = layer || self.viewer.is_some() || self.story.is_some();
+        let covered = layer || self.viewer_covers() || self.story.is_some();
         // A hidden check never is in front.
         covered || !(self.active || crate::app::hidden::on())
     }

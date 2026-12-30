@@ -708,6 +708,9 @@ impl Rustgram {
     /// Opens the panel. The call begins with the button there, so that a wrong
     /// click calls nobody.
     pub fn open_call(&mut self, user: i64, cx: &mut Context<Self>) {
+        if self.room_to_main(move |main, cx| main.open_call(user, cx), cx) {
+            return;
+        }
         if self.others_call(cx) {
             self.notify_user("Сначала завершите звонок в другом аккаунте".into(), cx);
             return;
@@ -1032,7 +1035,6 @@ impl Rustgram {
             CallState::Pending(_) => {
                 if call.stage == Stage::Asking {
                     self.set_stage(Stage::Incoming, cx);
-                    self.call_forward(cx);
                     cx.emit(crate::app::accounts::Ask::Call);
                 }
             }
@@ -1215,7 +1217,8 @@ impl Rustgram {
 
     /// The strip over the chats while the panel is put away.
     pub fn call_strip(&self, scale: f32, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let call = self.call.as_ref().filter(|call| call.small)?;
+        // createCallTopBar: beside the window of the call once somebody talks
+        let call = self.call.as_ref().filter(|call| call.small || call.stage == Stage::Talking)?;
         let small = |id, name, cx: &mut Context<Self>, action: fn(&mut Self, &mut Context<Self>)| {
             div()
                 .id(id)
@@ -1256,12 +1259,7 @@ impl Rustgram {
                 )
                 .child(div().flex_none().px(px(10.)).child(self.call_status(call)))
                 .child(small("strip-end", "calls_call_discard", cx, Self::hang_up))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(call) = &mut this.call {
-                        call.small = false;
-                    }
-                    cx.notify();
-                })),
+                .on_click(cx.listener(|this, _, _, cx| this.call_large(cx))),
         )
     }
 }

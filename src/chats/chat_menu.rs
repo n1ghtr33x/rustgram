@@ -1,13 +1,14 @@
 //! What can be done with a whole chat: the menu in the list and above the chat.
 
 use crate::{
+    app::rooms::room_item,
     kit::boxes::Dialog,
     telegram::model::{ALL, ARCHIVE, Chat, ChatKind},
     chats::secret::{Ask, State},
     kit::lang::t,
-    ui::{Rustgram, menu_item, popup},
+    ui::{Rustgram, TITLE, TOP_BAR, menu_item, popup},
 };
-use gpui::{AnyElement, Context, Pixels, Point, prelude::*};
+use gpui::{AnyElement, Context, Pixels, Point, prelude::*, px};
 use tdlib_rs::functions;
 
 /// The chat with messages from Telegram itself; it cannot be archived.
@@ -44,6 +45,12 @@ impl Rustgram {
         let (own, private) = (id == self.me, chat.kind == ChatKind::Private);
         let listed = !chat.lists.is_empty();
         let mut items = Vec::new();
+        // addNewWindow: only for a row of the list, not for the menu above the chat
+        if at.y > px(TITLE + TOP_BAR) {
+            items.push(room_item("chat-window", scale).on_click(cx.listener(move |this, _, window, cx| {
+                this.room_ask_chat(id, window, cx)
+            })));
+        }
         if own {
             let item = menu_item("chat-saved", "menu_saved_messages", "Разделы", scale);
             items.push(item.on_click(cx.listener(|this, _, window, cx| this.ask_saved(window, cx))));

@@ -272,7 +272,7 @@
 | Меню значка в трее | tray.cpp:89 | app/tray.rs:143 | есть | – | – | повседневное |
 | Запускать вместе с Windows | settings/sections/settings_advanced.cpp:713 | app/tray.rs:461; app/tray.rs:317 | есть | – | – | повседневное |
 | Запускать свёрнутым | settings/sections/settings_advanced.cpp:720 | app/tray.rs:466 | есть | – | – | повседневное |
-| Восстанавливать открытые окна | settings/sections/settings_advanced.cpp:784 | app/rooms.rs:454 | частично | Окна восстанавливаются, выключатель на странице «Система» лежит в правке wave7-rooms-5-lock-and-tray.patch | S | редкое |
+| Восстанавливать открытые окна | settings/sections/settings_advanced.cpp:784 | app/tray.rs:714; app/rooms.rs:461 | есть | – | – | редкое |
 | Пункт «Отправить» в проводнике Windows | settings/sections/settings_advanced.cpp:807 | — | нет | Ярлык в папке SendTo и приём файлов из командной строки | S | редкое |
 | Пункты только для macOS и Linux | settings/sections/settings_advanced.cpp:604; settings/sections/settings_advanced.cpp:643 | — | не применимо | Предупреждение перед выходом, круглый значок, системные замены текста собраны под Q_OS_MACOS | – | редкое |
 | Энергосбережение: что анимировать | settings/settings_power_saving.cpp:146; settings/sections/settings_main.cpp:448 | media/power.rs:107, :128, :251; settings/window/storage.rs:134 | есть | пунктов «звонки» и «фото профиля» нет: там ничего не движется | – | вид |
