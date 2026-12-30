@@ -12,7 +12,7 @@
 | Метка справа от имени: «владелец», «админ», свой титул, «канал» у поста в обсуждении | history/view/history_view_message.cpp:1108, :1173 | messages/ranks.rs:41, 54, 90, 119, ui/bubble.rs:558 | есть | – | – | вид |
 | Аватар отправителя в группах у последнего сообщения группы | history/view/history_view_message.cpp:3463, history/history_inner_widget.cpp:1077 | messages/faces.rs:34, messages/faces.rs:60 | есть | – | – | вид |
 | Блок ответа в пузыре (автор, текст оригинала), клик — переход | history/view/history_view_reply.cpp:825 | ui/bubble.rs:169, ui/bubble.rs:669, telegram/td/content.rs:570 | частично | нет миниатюры медиа оригинала (рисовать её умеет messages/thumb.rs:90); ответ на историю не показывается (разбирается только MessageReplyTo::Message); ответ на сообщение из другого чата не ведёт в тот чат; нет знака цитаты | M | повседневное |
-| Строка «Переслано от …», клик по автору | history/view/history_view_message.cpp:2925 | ui/bubble.rs:671, messages/side.rs:161, messages/forward.rs:31 | частично | нет подписи автора поста | S | повседневное |
+| Строка «Переслано от …», клик по автору | history/view/history_view_message.cpp:2925 | ui/bubble.rs:637; messages/side.rs:224; messages/forward.rs:34, 50 | есть | – | – | повседневное |
 | «через @бота», клик подставляет бота в поле | history/view/history_view_message.cpp:3087 | ui/bubble.rs:497 | есть | – | – | повседневное |
 | Время и пометка «изменено» | history/view/history_view_bottom_info.cpp:73, :266 | telegram/model.rs:413 | есть | – | – | вид |
 | Статус отправки: часы, одна и две галочки, ошибка | history/view/history_view_bottom_info.cpp:284 | ui/pictures.rs:31, ui/bubble.rs:168 | есть | – | – | вид |
@@ -111,7 +111,7 @@
 | Особые превью (канал, группа, бот, набор стикеров, тема, обои, история, сообщение, подарок, звонок) с кнопкой действия | history/view/media/history_view_web_page.cpp:167, data/data_web_page.h:26 | messages/previews.rs:70 | частично | общий вид для всех; нет кнопок «Открыть канал / Посмотреть стикеры / Написать» и вложений (стикеры набора, аудио, документ) | M | повседневное |
 | Видео, GIF и коллаж в превью | history/view/media/history_view_web_page.cpp:319 | messages/previews.rs:144, messages/previews.rs:80 | частично | только значок Play и переход по ссылке, ничего не играет на месте; из альбома берётся первая картинка | M | повседневное |
 | Кнопка «Быстрый просмотр» (Instant View) | history/view/media/history_view_web_page.cpp:172 | messages/previews.rs:201, messages/article.rs:326 | есть | – | – | повседневное |
-| Превью ссылки над полем ввода до отправки, крестик отключает | history/view/controls/history_view_webpage_processor.cpp:135 | messages/link_bar.rs:53, 151, 168 | частично | нет выбора ссылки, когда их несколько; настройки открываются меню, а не окном с образцом | S | повседневное |
+| Превью ссылки над полем ввода до отправки, крестик отключает | history/view/controls/history_view_webpage_processor.cpp:135 | messages/link_bar.rs:197, 213 | частично | ссылка выбирается; настройки открываются меню, а не окном с образцом | S | повседневное |
 
 ## Служебные сообщения
 
@@ -177,11 +177,11 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Окно выбора чатов с поиском, несколько получателей сразу | window/window_peer_menu.cpp:3112, boxes/share_box.cpp:253 | messages/forward.rs:70, 105; messages/passing.rs:322, 335; chats/forum.rs, topic_picker | частично | у личных сообщений своего канала не выбирается собеседник | S | повседневное |
+| Окно выбора чатов с поиском, несколько получателей сразу | window/window_peer_menu.cpp:3112, boxes/share_box.cpp:253 | messages/forward.rs:120; messages/passing.rs:329, 375 | есть | – | – | повседневное |
 | Скрыть имя отправителя | ui/chat/forward_options_box.cpp:16 (lang.strings:7522) | kit/boxes.rs:689, messages/forward.rs:213 | есть | – | – | повседневное |
 | Скрыть подписи к медиа при пересылке | ui/chat/forward_options_box.cpp:16 (lang.strings:7524) | messages/passing.rs:58, 430 | есть | – | – | редкое |
 | Панель «N пересылаемых сообщений» над полем ввода: свой текст, смена получателя, отмена | history/view/controls/history_view_forward_panel.cpp:48, :251 | messages/passing.rs:188, 231, 404; ui/composer.rs:157 | есть | – | – | повседневное |
-| Перетащить сообщение или выделенный текст мышью в другой чат | history/history_inner_widget.cpp:2372 | — | нет | – | M | редкое |
+| Перетащить сообщение или выделенный текст мышью в другой чат | history/history_inner_widget.cpp:2372 | chats/carry.rs:54, 349, 366 | частично | выбранные сообщения тянутся на чат или тему в списке; нельзя тянуть невыбранное сообщение и выделенный текст | S | редкое |
 | Быстрая пересылка частым получателям (правый клик по кнопке «поделиться») | history/view/history_view_top_peers_selector.cpp:92, history/history_inner_widget.cpp:2902 | — | нет | – | M | редкое |
 | Предложение поставить тег после пересылки в «Избранное» | history/view/history_view_self_forwards_tagger.cpp:45 | — | нет | – | S | редкое |
 
@@ -207,7 +207,7 @@
 | Стрелка вверх в пустом поле открывает правку последнего своего сообщения | history/history_widget.cpp:9938 | app/keys.rs:1224; telegram/td/loading.rs:367 | есть | – | S | повседневное |
 | Правка или отключение превью ссылки при правке сообщения | history/view/controls/history_view_webpage_processor.cpp:135 | messages/link_bar.rs:42 | нет | при правке панель превью нарочно выключена | S | редкое |
 | Вопрос «отменить правку?», если текст изменён | history/history_widget.cpp:11769 | ui/composer.rs:111 | нет | правка отменяется без вопроса | S | редкое |
-| Счётчик превышения длины сообщения или подписи | history/view/controls/history_view_characters_limit.cpp:27, history/history_widget.cpp:11042 | — | нет | длина не проверяется до ответа сервера | S | редкое |
+| Счётчик превышения длины сообщения или подписи | history/view/controls/history_view_characters_limit.cpp:27, history/history_widget.cpp:11042 | messages/long.rs:23, 130; ui/composer.rs:166 | частично | длинный текст уходит частями; при правке говорится, на сколько он длиннее; числа у кнопки при наборе нет | S | редкое |
 
 ## Удаление
 
@@ -294,7 +294,7 @@
 | Запись голосового и кружка | history/view/controls/history_view_voice_record_bar.cpp:2525 | media/record_bar.rs:450, media/record_bar.rs:1308, media/record_trim.rs:67, media/record.rs:533, media/record.rs:962 | есть | – | – | повседневное |
 | Диктовка: голос в текст на устройстве | settings/sections/settings_dictation.cpp:141, history/view/controls/history_view_voice_live_text.cpp:236 | — | нет | нужна своя модель распознавания | L | редкое |
 | Кнопки вместо поля: «Подписаться», «Вступить», «Начать», уведомления, «Обсудить» | history/history_widget.cpp:327 | ui/conversation.rs:76 | частично | нет «Разблокировать» в чате с заблокированным (есть только в профиле, people/profile.rs:632) | S | повседневное |
-| Пояснение, что в чате нельзя слать текст или отдельные виды медиа | chat_helpers/message_field.cpp:1346 | ui/composer.rs:73 | частично | проверяется только право писать вообще; запреты на медиа, стикеры, опросы узнаются по ошибке сервера | M | редкое |
+| Пояснение, что в чате нельзя слать текст или отдельные виды медиа | chat_helpers/message_field.cpp:1346 | messages/attaching.rs:73, 135 | частично | запрет на вид медиа сказан словами эталона, но после отказа Telegram; панель стикеров и микрофон надписью не закрываются | S | редкое |
 | Эффект сообщения: выбор в меню кнопки отправки | menu/menu_send.cpp:43 | messages/effects.rs:119, messages/later.rs:143 | частично | только бесплатные эмодзи-эффекты; нет Premium-эффектов и поиска | S | платное |
 | Эффект сообщения: значок у времени и проигрывание при отправке и получении | history/view/history_view_bottom_info.cpp:89, history/view/history_view_emoji_interactions.cpp:157 | messages/effects.rs:179, messages/effects.rs:94 | есть | – | – | вид |
 | Платные сообщения: цена за сообщение и подтверждение | history/history_widget.cpp:6037, :6572 | — | нет | `paid_message_star_count` не задаётся, цена чата не читается | M | платное |
@@ -320,9 +320,9 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Перевод сообщения или выделенного в окне | boxes/translate_box.cpp:447 | messages/translate.rs:54, 93, 124; messages/tongue.rs:74 | частично | в списке языков нет поиска | S | повседневное |
+| Перевод сообщения или выделенного в окне | boxes/translate_box.cpp:447 | messages/translate.rs:225, 245; messages/tongue.rs:122 | есть | – | – | повседневное |
 | Панель «Перевести весь чат» над лентой | history/view/history_view_translate_bar.cpp:224 | — | нет | – | M | платное |
-| Настройки перевода: язык, «не переводить», скрыть кнопку | ui/boxes/choose_language_box.cpp:380 | messages/translate.rs:124, app/layout.rs | частично | язык перевода запоминается; нет списка «не переводить» и выключателя кнопки | S | редкое |
+| Настройки перевода: язык, «не переводить», скрыть кнопку | ui/boxes/choose_language_box.cpp:380 | messages/translate.rs:40; settings/window/language.rs:81, 194 | есть | – | – | редкое |
 | Расшифровка голосовых и кружков | history/view/history_view_transcribe_button.cpp:77, api/api_transcribes.cpp:158 | media/speech.rs:47, ui/message_menu.rs:98 | частично | вызывается из меню и показывает текст в окне; нет кнопки у самого сообщения и текста под ним | M | платное |
 | Кто прочитал (малые группы) и когда прочитано (личный чат) | api/api_who_reacted.cpp:594, history/view/history_view_context_menu.cpp:2651 | messages/seen.rs:68, messages/seen.rs:149 | есть | – | – | повседневное |
 
