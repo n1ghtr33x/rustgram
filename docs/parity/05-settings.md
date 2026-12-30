@@ -17,8 +17,8 @@
 | Поиск по настройкам | settings/settings_search.cpp:144 | settings/window/search.rs:300; settings/window/search.rs:469 | есть | – | – | повседневное |
 | Масштаб интерфейса | settings/sections/settings_main.cpp:1054; settings/settings_scale_preview.cpp | settings/window/scale.rs:26; kit/scale.rs:140; kit/scale.rs:62 | есть | – | – | вид |
 | Клавиши в настройках | settings/settings_key_navigation.cpp:107 | settings/window/rows.rs:170; ui/frame.rs:583 | есть | – | – | вид |
-| Подсказка «ваш номер ещё актуален?» | settings/sections/settings_main.cpp:862 | — | нет | Плашка по suggestedActionCheckPhoneNumber с ответами «да/нет» | S | редкое |
-| Подсказка «помните облачный пароль?» | settings/sections/settings_main.cpp:979 | — | нет | Плашка по suggestedActionCheckPassword и шаг проверки пароля | S | редкое |
+| Подсказка «ваш номер ещё актуален?» | settings/sections/settings_main.cpp:862 | app/safety.rs:763; app/safety.rs:745 | есть | – | – | редкое |
+| Подсказка «помните облачный пароль?» | settings/sections/settings_main.cpp:979 | app/safety.rs:763; app/safety.rs:491 | есть | – | – | редкое |
 | Раздел Telegram Premium | settings/sections/settings_main.cpp:511; settings/sections/settings_premium.cpp | — | нет | Весь раздел; подробности у агента 6 | L | платное |
 | «Мои звёзды» и баланс TON | settings/sections/settings_main.cpp:522; settings/sections/settings_main.cpp:540 | — | нет | Оба раздела с балансом и историей; подробности у агента 6 | L | платное |
 | Telegram Business | settings/sections/settings_main.cpp:557; settings/sections/settings_business.cpp; settings/business/* | — | нет | Приветствие, «нет на месте», быстрые ответы, часы работы, адрес, ссылки на чат, вступление, чат-боты (они же «Автоматизация чатов», settings/sections/settings_information.cpp:501). В Rustgram есть только показ чужих данных компании (groups/boosts.rs:101). Подробности у агента 6 | L | платное |
@@ -52,19 +52,19 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Стартовый экран с кнопкой начала | intro/intro_start.cpp:25 | app/login.rs:283-316, 412-426, 511-513, 614, 684; Enter и пробел: ui/frame.rs:532-541 | есть | – | – | вид |
-| Вход по QR-коду | intro/intro_qr.cpp:239 | app/login.rs:151; app/login.rs:59 | есть | – | – | повседневное |
-| Вход по номеру телефона | intro/intro_phone.cpp:91 | app/entry.rs:334; app/login.rs:413 | есть | – | – | повседневное |
-| Ввод кода входа | intro/intro_code.cpp:100 | app/entry.rs:261; app/entry.rs:314 | частично | Таймер «позвоним через…» есть; нет кнопки Fragment (:425), есть только текст | S | повседневное |
-| Привязка почты и код из письма при входе | intro/intro_email.cpp:45 | app/entry.rs:84; app/entry.rs:153 | есть | – | – | редкое |
-| Облачный пароль при входе с подсказкой | intro/intro_password_check.cpp:60 | app/login.rs:202; telegram/td/signing.rs:66 | есть | – | – | повседневное |
+| Стартовый экран с кнопкой начала | intro/intro_start.cpp:25 | app/login.rs:285-318, 414-428, 570-572, 685, 756; Enter и пробел: ui/frame.rs:532-541 | есть | – | – | вид |
+| Вход по QR-коду | intro/intro_qr.cpp:239 | app/login.rs:153; app/login.rs:60 | есть | – | – | повседневное |
+| Вход по номеру телефона | intro/intro_phone.cpp:91 | app/entry.rs:391; app/login.rs:415 | есть | – | – | повседневное |
+| Ввод кода входа | intro/intro_code.cpp:100 | app/entry.rs:280; app/entry.rs:497 | есть | – | – | повседневное |
+| Привязка почты и код из письма при входе | intro/intro_email.cpp:45 | app/entry.rs:134; app/entry.rs:203 | есть | – | – | редкое |
+| Облачный пароль при входе с подсказкой | intro/intro_password_check.cpp:60 | app/login.rs:204; telegram/td/signing.rs:108 | есть | – | – | повседневное |
 | Восстановление пароля по почте при входе | intro/intro_password_check.cpp:79 | settings/account.rs:632; settings/account.rs:475 | есть | – | – | редкое |
-| Сброс аккаунта, когда пароль забыт и почты нет | intro/intro_widget.cpp:497 | — | нет | Вместо сброса показан текст «только в официальном приложении» (app/login.rs:232); нужен deleteAccount при входе и ожидание срока (эталон :579–617) | S | редкое |
-| Вход по ключу доступа (passkey) | intro/intro_qr.cpp:384 | — | нет | getAuthenticationPasskeyParameters, checkAuthenticationPasskey и вызов WebAuthn Windows | L | редкое |
-| Регистрация нового аккаунта | intro/intro_signup.cpp:57 | — | нет | На шаге WaitRegistration показан отказ «создайте аккаунт на телефоне» (app/entry.rs:93); нужны имя, фамилия, фото, registerUser | M | редкое |
-| Условия использования: принять или отклонить | intro/intro_widget.cpp:662 | chats/greet.rs:203; kit/boxes.rs:947 | частично | Есть окно с кнопкой «Принять» при обновлении условий; нет отказа с удалением аккаунта и показа условий при регистрации (:517) | S | редкое |
-| Окно «номер заблокирован» со ссылкой на помощь | boxes/phone_banned_box.cpp:61 | settings/account.rs:321 | частично | Только строка ошибки; нет кнопки письма в поддержку | S | редкое |
-| Настройки с экрана входа: язык, масштаб, тема, прокси | settings/settings_intro.cpp:253; intro/intro_widget.cpp:89 | settings/window/main_page.rs:332; app/login.rs:714 | есть | – | – | редкое |
+| Сброс аккаунта, когда пароль забыт и почты нет | intro/intro_widget.cpp:497 | app/safety.rs:575; app/safety.rs:580; app/safety.rs:941 | есть | – | – | редкое |
+| Вход по ключу доступа (passkey) | intro/intro_qr.cpp:384 | app/passkey.rs:390; app/login.rs:530 | есть | Живьём не проверено: настоящее окно Windows вызывать было нельзя | – | редкое |
+| Регистрация нового аккаунта | intro/intro_signup.cpp:57 | app/entry.rs:403; app/login.rs:450 | есть | – | – | редкое |
+| Условия использования: принять или отклонить | intro/intro_widget.cpp:662 | app/safety.rs:837; app/entry.rs:462; chats/greet.rs:204 | есть | – | – | редкое |
+| Окно «номер заблокирован» со ссылкой на помощь | boxes/phone_banned_box.cpp:61 | app/safety.rs:825; app/safety.rs:172 | есть | – | – | редкое |
+| Настройки с экрана входа: язык, масштаб, тема, прокси | settings/settings_intro.cpp:253; intro/intro_widget.cpp:89 | settings/window/main_page.rs:332; app/login.rs:803 | есть | – | – | редкое |
 | Несколько аккаунтов: добавить и переключить | settings/sections/settings_information.cpp:1266; main/main_domain.h:39 | app/accounts.rs:337; app/accounts.rs:533 | есть | Лимит другой: 5 против 3 (6 с Premium) в эталоне | – | повседневное |
 | Счётчик непрочитанного у других аккаунтов | settings/sections/settings_information.cpp:1576 | app/accounts.rs:561 | есть | – | – | повседневное |
 | Порядок аккаунтов перетаскиванием | settings/sections/settings_information.cpp:1111 | app/accounts.rs:104 | есть | – | – | редкое |
@@ -131,7 +131,7 @@
 | Деликатный контент 18+ | settings/sections/settings_privacy_security.cpp:272; settings/sections/settings_chat.cpp:944 | settings/window/privacy.rs:584 | есть | – | – | редкое |
 | Открытие файлов: белый список расширений, предупреждение о раскрытии IP | settings/sections/settings_privacy_security.cpp:1130; settings/sections/settings_privacy_security.cpp:383 | — | нет | Список расширений без вопроса и предупреждение перед открытием файлов, которые ходят в сеть. Пока спрашивать не о чем: Rustgram показывает файл в папке (media/playback.rs:67) и сам открывает только фильмы (ui/message_menu.rs:280) | M | редкое |
 | Удалить аккаунт при неактивности: срок | settings/sections/settings_privacy_security.cpp:1097; boxes/self_destruction_box.cpp:96 | settings/window/privacy.rs:503; settings/window/mod.rs:261 | есть | – | – | редкое |
-| Удалить аккаунт сейчас | boxes/self_destruction_box.cpp:55 | — | нет | Пункт меню, пароль и deleteAccount | S | редкое |
+| Удалить аккаунт сейчас | boxes/self_destruction_box.cpp:55 | app/safety.rs:735; app/safety.rs:644 | есть | – | – | редкое |
 
 ## 6. Безопасность: устройства, сайты, пароли, код-пароль, автоудаление
 
@@ -144,7 +144,7 @@
 | Завершить сеанс и все другие сеансы | settings/sections/settings_active_sessions.cpp:479; settings/sections/settings_active_sessions.cpp:957 | settings/window/privacy.rs:401; settings/window/privacy.rs:694 | есть | – | – | повседневное |
 | Незавершённые попытки входа отдельным блоком | settings/sections/settings_active_sessions.cpp:969 | settings/window/devices.rs:200 | есть | – | – | редкое |
 | Завершать неактивные сеансы через срок | settings/sections/settings_active_sessions.cpp:995 | settings/window/privacy.rs:685; settings/window/mod.rs:260 | есть | – | – | редкое |
-| Переименовать это устройство | settings/sections/settings_active_sessions.cpp:122 | settings/window/devices.rs:167; telegram/td/signing.rs:52 | частично | Новое имя доходит до Telegram при следующем запуске, эталон переподключается сразу | S | редкое |
+| Переименовать это устройство | settings/sections/settings_active_sessions.cpp:122 | settings/window/devices.rs:167; telegram/td/signing.rs:118 | частично | Новое имя доходит до Telegram при следующем запуске, эталон переподключается сразу | S | редкое |
 | Подтверждение нового входа «Это вы?» | boxes/unconfirmed_auth_denied_box.cpp:63 | people/strangers.rs:224 | есть | – | – | редкое |
 | Сайты: список, выйти с одного и со всех | settings/sections/settings_websites.cpp:747; settings/sections/settings_websites.cpp:504 | settings/window/privacy.rs:217; settings/window/privacy.rs:143 | есть | – | – | редкое |
 | Карточка сайта и «заблокировать бота» при выходе | settings/sections/settings_websites.cpp:149; settings/sections/settings_websites.cpp:543 | settings/window/devices.rs:337; settings/window/devices.rs:327 | есть | – | – | редкое |
@@ -154,16 +154,16 @@
 | Сменить или задать почту восстановления | settings/cloud_password/settings_cloud_password_manage.cpp:155 | settings/account.rs:1325; settings/account.rs:468 | есть | – | – | редкое |
 | Отключить пароль | settings/cloud_password/settings_cloud_password_manage.cpp:230 | settings/account.rs:1348; settings/account.rs:464 | есть | – | – | редкое |
 | Забыли пароль: восстановление через почту | settings/cloud_password/settings_cloud_password_input.cpp:469 | settings/account.rs:632; settings/account.rs:1328 | есть | – | – | редкое |
-| Сброс пароля без почты (ожидание и отмена) | settings/cloud_password/settings_cloud_password_input.cpp:281; settings/cloud_password/settings_cloud_password_input.cpp:482 | — | нет | resetPassword, показ даты pending_reset_date, отмена сброса | S | редкое |
-| Почта для входа: смена в настройках | settings/sections/settings_privacy_security.cpp:706; settings/cloud_password/settings_cloud_password_login_email.cpp:61 | — | нет | setLoginEmailAddress и код; сейчас почта задаётся только при входе (app/entry.rs:84) | M | редкое |
-| Ключи доступа (passkey): список, создание, удаление | settings/sections/settings_passkeys.cpp:97; settings/sections/settings_passkeys.cpp:214 | — | нет | getLoginPasskeys, addLoginPasskey, removeLoginPasskey и WebAuthn Windows (в эталоне platform/win/webauthn_win.cpp) | L | редкое |
-| Код-пароль: включить, сменить, выключить | settings/sections/settings_local_passcode.cpp:458; settings/sections/settings_local_passcode.cpp:1684 | app/lock.rs:350; app/lock.rs:372 | есть | – | – | повседневное |
-| Экран блокировки с вводом кода | window/window_lock_widgets.cpp:124 | app/lock.rs:252; app/lock.rs:168 | есть | – | – | повседневное |
+| Сброс пароля без почты (ожидание и отмена) | settings/cloud_password/settings_cloud_password_input.cpp:281; settings/cloud_password/settings_cloud_password_input.cpp:482 | app/safety.rs:696; app/safety.rs:662 | есть | – | – | редкое |
+| Почта для входа: смена в настройках | settings/sections/settings_privacy_security.cpp:706; settings/cloud_password/settings_cloud_password_login_email.cpp:61 | app/safety.rs:726; app/safety.rs:444 | есть | – | – | редкое |
+| Ключи доступа (passkey): список, создание, удаление | settings/sections/settings_passkeys.cpp:97; settings/sections/settings_passkeys.cpp:214 | app/passkey.rs:493; app/passkey.rs:412; app/passkey.rs:248 | есть | Живьём не проверено: настоящее окно Windows вызывать было нельзя | – | редкое |
+| Код-пароль: включить, сменить, выключить | settings/sections/settings_local_passcode.cpp:458; settings/sections/settings_local_passcode.cpp:1684 | app/lock.rs:535; app/lock.rs:692 | есть | – | – | повседневное |
+| Экран блокировки с вводом кода | window/window_lock_widgets.cpp:124 | app/lock.rs:368; app/lock.rs:226 | есть | – | – | повседневное |
 | Заблокировать сейчас: клавиши и кнопка | settings/sections/settings_local_passcode.cpp:1403; settings/sections/settings_shortcuts.cpp:65 | ui/chat_list.rs:529, 605 (lock-now); app/keys.rs:993-996 | есть | – | S | вид |
-| Автоблокировка при бездействии | settings/sections/settings_local_passcode.cpp:1536; boxes/auto_lock_box.cpp:37 | app/lock.rs:430; settings/account.rs:103 | есть | – | – | редкое |
-| Разблокировка через Windows Hello | settings/sections/settings_local_passcode.cpp:1672 | — | нет | Выключатель и запрос биометрии Windows | M | редкое |
-| Шифрование локальных данных код-паролем | storage/storage_domain.cpp:492 | — | нет | Rustgram прямо не шифрует (app/lock.rs:1); нужен setDatabaseEncryptionKey для каждой базы TDLib | M | редкое |
-| Забыли код: выход из аккаунтов | window/window_lock_widgets.cpp:126 | app/lock.rs:205 | есть | – | – | редкое |
+| Автоблокировка при бездействии | settings/sections/settings_local_passcode.cpp:1536; boxes/auto_lock_box.cpp:37 | app/lock.rs:773; settings/account.rs:103 | есть | – | – | редкое |
+| Разблокировка через Windows Hello | settings/sections/settings_local_passcode.cpp:1672 | app/lock.rs:236; app/hello.rs:56 | есть | Живьём не проверено: настоящее окно Windows вызывать было нельзя | – | редкое |
+| Шифрование локальных данных код-паролем | storage/storage_domain.cpp:492 | app/vault.rs:123; app/lock.rs:578; telegram/td/signing.rs:49 | частично | Включается отдельным вопросом. Скачанные файлы не шифрует сам TDLib, сообщения шифруются при следующем запуске; на настоящей базе не проверено | S | редкое |
+| Забыли код: выход из аккаунтов | window/window_lock_widgets.cpp:126 | app/lock.rs:311 | есть | – | – | редкое |
 | Автоудаление в новых чатах: выкл, день, неделя, месяц | settings/sections/settings_global_ttl.cpp:307 | settings/window/privacy.rs:494; settings/window/mod.rs:262 | есть | – | – | редкое |
 | Автоудаление: свой срок | settings/sections/settings_global_ttl.cpp:393 | settings/window/timer.rs:78 | есть | – | – | редкое |
 | Автоудаление: применить к существующим чатам | settings/sections/settings_global_ttl.cpp:421 | settings/window/timer.rs:114 | есть | – | – | редкое |
