@@ -82,6 +82,10 @@ impl Rustgram {
     /// «Save» of the box with a colour: it is seen at once and is written down
     /// beside the settings, over the theme that was on.
     pub fn palette_change(&mut self, name: &str, color: u32, cx: &mut Context<Self>) {
+        // The colours of a theme that is only tried must not get in.
+        if own::take_off(None).is_some() {
+            crate::kit::theme::again(cx);
+        }
         let night = self.layout.themes.dark;
         let mut colors = own::now();
         let Some(was) = colors.get(name) else { return };

@@ -605,6 +605,7 @@ impl Rustgram {
 
     /// Another account comes in front.
     pub fn step_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.theme_trial_over(window, cx);
         self.close_viewer(window, cx);
         self.close_story(window, cx);
         self.stop_playing(cx);

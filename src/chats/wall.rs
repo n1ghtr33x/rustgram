@@ -307,7 +307,7 @@ impl Rustgram {
         let special = own.or_else(themed);
         // adjustPaletteRequired: service messages keep the colours of the
         // theme only over the wallpaper that the theme itself has.
-        let tint = special.is_some() || common.backdrop[dark as usize].is_some();
+        let tint = special.is_some() || common.has_backdrop();
         let paper = special.or_else(|| backdrop::common(common));
         Some(backdrop::layer(self.room_wall(), chat, paper.as_ref(), self.wall_turn(chat), tint, Lines::High))
     }

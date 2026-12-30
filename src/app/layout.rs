@@ -276,8 +276,10 @@ impl Layout {
         let mut layout = Self { kept: true, ..Self::parse(&text) };
         // Copies of wallpapers that the settings no longer name. A file that
         // could not be read names none, and then none is removed.
+        // Every window reads the settings, and a wallpaper may be tried on by then.
+        static TIDY: std::sync::Once = std::sync::Once::new();
         if !text.trim().is_empty() {
-            crate::kit::backdrop::tidy(&layout.folder(), &layout.backdrop);
+            TIDY.call_once(|| crate::kit::backdrop::tidy(&layout.folder(), &layout.backdrop));
         }
         // The words have to be known before the first of them.
         crate::kit::lang_pack::start(&layout.language, &layout.folder());
@@ -293,6 +295,12 @@ impl Layout {
     /// ChatBackground::tile: whether a picture behind the messages is repeated
     pub fn backdrop_tiled(&self) -> bool {
         if self.themes.dark { !self.no_tile_night } else { self.tile_day }
+    }
+
+    /// Whether the messages have a wallpaper that the theme does not have itself
+    pub fn has_backdrop(&self) -> bool {
+        let night = self.themes.dark;
+        self.backdrop[night as usize].is_some() || crate::kit::theme::own::tried_paper(night).is_some()
     }
 
     pub fn tile_backdrop(&mut self, night: bool, tiled: bool) {
@@ -973,6 +981,28 @@ mod tests {
         assert_eq!(Layout::parse("nothing"), Layout::default());
         assert_eq!(Layout::parse("chats_width = 9999\nchats_collapsed = no").width, Some(MOST));
         assert_eq!(Layout::parse("chats_width = NaN\nnonsense"), Layout::default());
+    }
+
+    /// A theme that is tried is seen, and nothing of it is written down.
+    #[test]
+    fn what_is_tried_is_not_written_down() {
+        use crate::kit::{backdrop::{Paper, common}, theme::own::{self, Own, Trial}};
+        for night in [false, true] {
+            let old = Paper::parse("colors:17212b,0e1621 angle:45");
+            let mut layout = Layout { backdrop: [old.clone(), old.clone()], ..Layout::default() };
+            layout.themes.dark = night;
+            let before = (layout.text(), common(&layout), layout.has_backdrop());
+            let of = Rc::new(Own::of("a", "windowBg: #010203;").unwrap());
+            let paper = Paper { tile: true, ..Paper::usual() };
+            own::try_on(Trial { own: of.clone(), night, paper: Some(paper.clone()) });
+            assert_eq!((layout.text(), common(&layout)), (before.0.clone(), Some(paper)));
+            // The other time of day has nothing to do with it.
+            let other = Layout { themes: Themes { dark: !night, ..layout.themes }, ..layout.clone() };
+            assert_eq!(common(&other).map(|paper| paper.colors), old.map(|paper| paper.colors));
+            assert!(own::take_off(Some(&Rc::new(Own::default()))).is_none() && own::is_tried(&of));
+            assert!(own::take_off(Some(&of)).is_some() && !own::is_tried(&of));
+            assert_eq!((layout.text(), common(&layout), layout.has_backdrop()), before);
+        }
     }
 
     #[test]

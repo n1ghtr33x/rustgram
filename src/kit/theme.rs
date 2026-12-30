@@ -296,10 +296,21 @@ impl Themes {
 static COLORS: LazyLock<RwLock<Colors>> =
     LazyLock::new(|| RwLock::new(Themes::default().theme().colors()));
 
+/// What the settings said the last time
+static SET: RwLock<Themes> = RwLock::new(Themes::NEW);
+
 /// Everything that is drawn from now on has the colours of the theme that is
 /// on, with its accent.
 pub fn set(themes: Themes) {
+    *SET.write().unwrap() = themes;
     *COLORS.write().unwrap() = themes.colors();
+}
+
+/// The same after a theme was tried on or taken off, in every window
+pub fn again(cx: &mut gpui::App) {
+    let themes = *SET.read().unwrap();
+    set(themes);
+    cx.refresh_windows();
 }
 
 /// The colours as GPUI draws them

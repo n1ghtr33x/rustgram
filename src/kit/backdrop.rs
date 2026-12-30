@@ -268,6 +268,10 @@ pub fn new_name(extension: &str) -> String {
 /// themes have one colour there, `chatBg`.
 pub fn common(layout: &Layout) -> Option<Paper> {
     let night = layout.themes.dark;
+    // One that is tried lies over what the settings say.
+    if let Some(paper) = crate::kit::theme::own::tried_paper(night) {
+        return Some(paper);
+    }
     let chosen = layout.backdrop[night as usize].clone().map(|mut paper| {
         if let Some(Picture::File(name)) = &mut paper.picture {
             *name = home(layout).join(&*name);

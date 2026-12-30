@@ -594,7 +594,7 @@ impl Rustgram {
             self.making_closed(page, window, cx);
         }
         if let Some(Dialog::ThemeKeep(keep)) = &closed {
-            self.theme_file_back(keep, cx);
+            keep.back(cx);
         }
         cx.notify();
     }

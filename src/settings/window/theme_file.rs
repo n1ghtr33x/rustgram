@@ -9,13 +9,13 @@ use crate::{
         backdrop::{self, Lines, Paper, Picture},
         boxes::Dialog,
         lang::{t, tf, tn},
-        theme::{c, own::{self, Own}},
+        theme::{self, c, own::{self, Own, Trial}},
     },
     telegram::model::CardKind,
     ui::Rustgram,
 };
-use gpui::{Context, Div, Hsla, PathPromptOptions, Stateful, Window, div, px, rgba};
-use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc, time::Duration};
+use gpui::{App, AsyncApp, Context, Div, Hsla, PathPromptOptions, Stateful, Window, div, px, rgba};
+use std::{collections::HashMap, path::PathBuf, rc::Rc, time::Duration};
 
 /// kWaitBeforeRevertMs: the number of whole seconds that are counted down
 const SECONDS: u32 = 15;
@@ -33,21 +33,20 @@ pub struct ThemeFile {
     paper: Option<Paper>,
 }
 
-/// The question whether to keep a theme that is on already
+/// The question whether to keep a theme that is tried, `own::Trial`
 #[derive(Clone)]
 pub struct ThemeKeep {
     own: Rc<Own>,
-    before: Rc<RefCell<Option<Before>>>,
     seconds: u32,
 }
 
-/// What a theme from a file has replaced
-struct Before {
-    night: bool,
-    named: bool,
-    colors: Option<String>,
-    paper: Option<Paper>,
-    tiled: bool,
+impl ThemeKeep {
+    /// The look that was before comes back, unless that was decided already.
+    pub fn back(&self, cx: &mut App) {
+        if own::take_off(Some(&self.own)).is_some() {
+            theme::again(cx);
+        }
+    }
 }
 
 /// Reads a theme and lays its picture down beside the settings. One that is
@@ -127,86 +126,72 @@ impl Rustgram {
         .detach();
     }
 
-    /// Everything is drawn with the settings as they are now, which are not
-    /// written down by this.
-    fn theme_file_shown(&mut self, cx: &mut Context<Self>) {
-        self.layout.apply();
-        self.list.remeasure();
-        cx.refresh_windows();
-        cx.notify();
-    }
-
     /// «Apply this theme»: it lies over the theme of this time of day at once,
     /// and the user is asked whether it stays.
     pub fn theme_file_try(&mut self, file: ThemeFile, window: &mut Window, cx: &mut Context<Self>) {
-        let night = self.layout.themes.dark;
-        let at = night as usize;
-        let before = Before {
-            night,
-            named: self.layout.themes.files[at],
-            colors: own::put(night, Some(file.own.colors.clone())),
-            paper: self.layout.backdrop[at].clone(),
-            tiled: self.layout.backdrop_tiled(),
-        };
-        self.layout.themes.files[at] = true;
         // A theme without a picture leaves the wallpaper as it is.
-        if let Some(mut paper) = file.paper {
-            let name = paper.kept().and_then(|path| backdrop::copied(&backdrop::home(&self.layout), path));
-            self.layout.tile_backdrop(night, paper.tile);
-            paper.picture = name.map(Picture::File);
-            self.layout.backdrop[at] = Some(paper);
-        }
-        self.theme_file_shown(cx);
-        let before = Rc::new(RefCell::new(Some(before)));
-        let keep = ThemeKeep { own: file.own, before, seconds: SECONDS };
+        own::try_on(Trial { own: file.own.clone(), night: self.layout.themes.dark, paper: file.paper });
+        theme::again(cx);
+        let keep = ThemeKeep { own: file.own, seconds: SECONDS };
         self.ask(Dialog::ThemeKeep(keep.clone()), window, cx);
         cx.spawn_in(window, async move |this, cx| {
             for left in (0..SECONDS).rev() {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let goes_on = this.update_in(cx, |this, window, cx| {
-                    let same = |dialog: &Dialog| matches!(dialog, Dialog::ThemeKeep(box_of) if Rc::ptr_eq(&box_of.before, &keep.before));
+                    let same = |dialog: &Dialog| matches!(dialog, Dialog::ThemeKeep(box_of) if Rc::ptr_eq(&box_of.own, &keep.own));
                     let shown = this.open_box(|dialog| match dialog {
                         Dialog::ThemeKeep(keep) => Some(keep),
                         _ => None,
                     });
-                    if let Some(shown) = shown.filter(|shown| Rc::ptr_eq(&shown.before, &keep.before) && left > 0) {
+                    let on = left > 0 && own::is_tried(&keep.own);
+                    if let Some(shown) = shown.filter(|shown| on && Rc::ptr_eq(&shown.own, &keep.own)) {
                         shown.seconds = left;
                         cx.notify();
                         return true;
                     }
                     // The time is over, or the box went in some other way.
                     this.close_box(same, window, cx);
-                    this.theme_file_back(&keep, cx);
+                    keep.back(cx);
                     false
                 });
-                if !goes_on.unwrap_or(false) {
-                    break;
+                match goes_on {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    // The window with the question was closed.
+                    Err(_) => return AsyncApp::update(cx, |cx| keep.back(cx)),
                 }
             }
         })
         .detach();
     }
 
-    /// The look that was before comes back, unless that was decided already.
-    pub fn theme_file_back(&mut self, keep: &ThemeKeep, cx: &mut Context<Self>) {
-        let Some(before) = keep.before.take() else { return };
-        let at = before.night as usize;
-        self.layout.themes.files[at] = before.named;
-        self.layout.backdrop[at] = before.paper;
-        self.layout.tile_backdrop(before.night, before.tiled);
-        own::put(before.night, before.colors);
-        self.theme_file_shown(cx);
+    /// This account is no longer shown, or nobody may see it: nothing stays on trial.
+    pub fn theme_trial_over(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_box(|dialog| matches!(dialog, Dialog::ThemeKeep(_)), window, cx);
+        if own::take_off(None).is_some() {
+            theme::again(cx);
+        }
     }
 
     /// «Keep changes»: the colours are written down beside the settings, which name them.
     pub fn theme_file_keep(&mut self, keep: ThemeKeep, cx: &mut Context<Self>) {
-        let Some(night) = keep.before.borrow().as_ref().map(|before| before.night) else { return };
-        if let Err(error) = own::keep(&self.layout.folder(), night, &keep.own.colors) {
-            self.theme_file_back(&keep, cx);
+        let Some(Trial { own, night, paper }) = own::take_off(Some(&keep.own)) else { return };
+        if let Err(error) = own::keep(&self.layout.folder(), night, &own.colors) {
+            theme::again(cx);
             return self.notify_user(tf("own_theme_not_kept", &[("error", &error.to_string())]), cx);
         }
-        keep.before.take();
-        self.change_layout(|_| {}, cx);
+        own::put(night, Some(own.colors.clone()));
+        let home = backdrop::home(&self.layout);
+        self.change_layout(|layout| {
+            layout.themes.files[night as usize] = true;
+            if let Some(mut paper) = paper {
+                let name = paper.kept().and_then(|path| backdrop::copied(&home, path));
+                layout.tile_backdrop(night, paper.tile);
+                paper.picture = name.map(Picture::File);
+                layout.backdrop[night as usize] = Some(paper);
+            }
+        }, cx);
+        cx.refresh_windows();
     }
 
     /// The text of the question
