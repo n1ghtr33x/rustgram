@@ -154,11 +154,11 @@ fn pull(pointer: f32, top: f32, bottom: f32) -> f32 {
 
 /// What may be done with one message.
 #[derive(Clone, Copy)]
-struct Rights {
+pub struct Rights {
     alone: bool,
     all: bool,
-    forward: bool,
-    copy: bool,
+    pub forward: bool,
+    pub copy: bool,
 }
 
 /// Whether to delete for everyone, and whether that is for the user to choose.
@@ -203,6 +203,11 @@ pub fn may_choose(message: &Message) -> bool {
 
 impl Chosen {
     /// HistoryInner::itemRemoved: what is deleted is not chosen any more.
+    /// Whether the left button is held in the bubble where it went down
+    pub fn held_inside(&self) -> bool {
+        self.press.is_some_and(|(.., inside)| inside)
+    }
+
     fn forget(&mut self, gone: &[i64]) {
         self.ids.retain(|id| !gone.contains(id));
         if gone.contains(&self.last) {
@@ -611,12 +616,30 @@ impl Rustgram {
         then: impl FnOnce(&mut Self, i64, Vec<Message>, Vec<Rights>, &mut Window, &mut Context<Self>)
         + 'static,
     ) {
-        let (Some(chat), messages) = (self.selected, self.chosen_messages()) else { return };
+        let messages = self.chosen_messages();
         if messages.is_empty() {
             self.chosen = Chosen::default();
             cx.notify();
             return;
         }
+        self.rights_of(messages, window, cx, |this, chat, messages, rights, window, cx| {
+            // The user may have changed the choice.
+            if messages.iter().all(|message| this.chosen.ids.contains(&message.id)) {
+                then(this, chat, messages, rights, window, cx);
+            }
+        });
+    }
+
+    /// The same for some messages of the open chat.
+    pub fn rights_of(
+        &mut self,
+        messages: Vec<Message>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, i64, Vec<Message>, Vec<Rights>, &mut Window, &mut Context<Self>)
+        + 'static,
+    ) {
+        let Some(chat) = self.selected else { return };
         let Some(client) = self.td.as_ref().map(|td| td.client) else {
             let own = self.can_write();
             let forward = self.chat(chat).is_some_and(|chat| chat.secret.is_none());
@@ -640,9 +663,8 @@ impl Rustgram {
                 });
             }
             let _ = this.update_in(cx, |this, window, cx| {
-                // The user may have gone elsewhere or changed the choice.
-                let same = messages.iter().all(|m| this.chosen.ids.contains(&m.id));
-                if this.selected == Some(chat) && same {
+                // The user may have gone elsewhere.
+                if this.selected == Some(chat) {
                     then(this, chat, messages, rights, window, cx);
                 }
             });
@@ -789,6 +811,8 @@ pub fn cover(message: &Message, row: &RowContext) -> Option<Stateful<gpui::Div>>
     row.chosen.as_ref()?;
     let (id, view) = (message.id, row.view.clone());
     let (menu, message) = (view.clone(), message.clone());
+    // One that is chosen goes to another chat with all the others.
+    let pulled = row.chosen.clone().filter(|chosen| chosen.contains(&id));
     Some(
         div()
             .id(("choose", id as u64))
@@ -803,7 +827,8 @@ pub fn cover(message: &Message, row: &RowContext) -> Option<Stateful<gpui::Div>>
                 cx.stop_propagation();
                 let shift = event.modifiers().shift;
                 let _ = view.update(cx, |this, cx| this.choose_message(id, shift, cx));
-            }),
+            })
+            .when_some(pulled, |el, ids| crate::chats::carry::pulls(el, ids, row)),
     )
 }
 

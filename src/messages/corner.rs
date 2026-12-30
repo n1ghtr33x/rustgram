@@ -106,6 +106,8 @@ pub struct Corner {
     waits: Option<Instant>,
     /// A right click on a reaction: where, and on which
     menu: Option<(Point<Pixels>, ReactionKind)>,
+    /// The menu of a tag on a message in «Избранное»: `chats/tags.rs`
+    pub tag: Option<(Point<Pixels>, i64, ReactionKind)>,
 }
 
 /// How much is added to the button when it is open, and how high all is that
@@ -560,12 +562,15 @@ impl Rustgram {
     pub fn has_corner_menu(&self) -> bool {
         let box_menu = self.passing.ways.or(self.passing.mark.map(|(_, at)| at));
         let others = [self.passing.menu, box_menu, self.pins.menu, self.link_bar.menu];
-        self.attaching.open || self.bar.shown.corner.borrow().menu.is_some() || others.iter().any(Option::is_some)
+        let corner = self.bar.shown.corner.borrow();
+        self.attaching.open || corner.menu.is_some() || corner.tag.is_some() || others.iter().any(Option::is_some)
     }
 
     pub fn close_corner_menu(&mut self) -> bool {
         let had = self.has_corner_menu();
-        self.bar.shown.corner.borrow_mut().menu = None;
+        let mut corner = self.bar.shown.corner.borrow_mut();
+        (corner.menu, corner.tag) = (None, None);
+        drop(corner);
         (self.passing.menu, self.pins.menu, self.link_bar.menu) = (None, None, None);
         (self.passing.ways, self.passing.mark) = (None, None);
         self.attach_close();

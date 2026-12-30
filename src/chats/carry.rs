@@ -1,5 +1,5 @@
 //! What the mouse carries over the list: chats to a folder, a folder to its
-//! place among the others, and files to a chat.
+//! place among the others, and files and messages to a chat.
 
 use crate::kit::lang::t;
 use crate::{
@@ -7,16 +7,18 @@ use crate::{
         moving::{Shift, give_way},
         rows::photo_of,
     },
+    kit::anim,
     kit::theme::c,
     media::attach::Source,
-    telegram::model::{ALL, Folder},
-    ui::{Rustgram, badge},
+    messages::forward::Parcel,
+    telegram::model::{ALL, Folder, Message},
+    ui::{RowContext, Rustgram, badge},
 };
 use gpui::{
-    AnyElement, Bounds, Canvas, Context, Div, DragMoveEvent, ExternalPaths, Pixels, Point, Stateful, Task, Window, anchored,
-    canvas, deferred, div, point, prelude::*, px,
+    AnyElement, Bounds, Canvas, Context, CursorStyle, Div, DragMoveEvent, Empty, ExternalPaths, Pixels, Point, Stateful,
+    Task, Window, anchored, canvas, deferred, div, point, prelude::*, px,
 };
-use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
+use std::{cell::RefCell, collections::{BTreeSet, HashMap}, rc::Rc, time::Duration};
 use tdlib_rs::functions;
 
 /// kStartDragToFilterThresholdX, and kStartDragToFilterThresholdY for a pinned
@@ -43,6 +45,27 @@ struct Lifted {
     order: Vec<(i64, f32)>,
 }
 
+/// Messages on their way out of the open chat: setMimeForwardIds
+pub struct Pulled(Rc<BTreeSet<i64>>);
+
+/// Lets the mouse pull `ids` by an element of a message: HistoryInner::prepareDrag.
+// ponytail: only into the list of this window, the words of a message do not
+// go to other programs.
+pub fn pulls(el: Stateful<Div>, ids: Rc<BTreeSet<i64>>, row: &RowContext) -> Stateful<Div> {
+    let view = row.view.clone();
+    el.on_drag(Pulled(ids), move |pulled, _, window, cx| {
+        let free = view.update(cx, |this, cx| this.pull_begins(&pulled.0, cx)).unwrap_or(false);
+        window.defer(cx, move |window, cx| {
+            match free {
+                true => cx.set_active_drag_cursor_style(CursorStyle::OperationNotAllowed, window),
+                false => cx.stop_active_drag(window),
+            };
+        });
+        // Telegram Desktop gives such a drag no picture.
+        cx.new(|_| Empty)
+    })
+}
+
 #[derive(Default)]
 pub struct Carry {
     /// The chat that was pressed, and where
@@ -55,6 +78,8 @@ pub struct Carry {
     spots: Rc<RefCell<HashMap<i32, Bounds<Pixels>>>>,
     /// The chat that files rest over, where, and what opens it
     over: Option<(i64, Point<Pixels>, Task<()>)>,
+    /// Messages are held over the list: `_dragInScroll`
+    offered: bool,
 }
 
 /// Whether a pressed chat has gone far enough to be carried away
@@ -291,6 +316,91 @@ impl Rustgram {
         let carry = &mut self.chat_list.carry;
         carry.shifts.retain(|_, shift| shift.now() != 0.);
         !carry.shifts.is_empty()
+    }
+
+    // Messages
+
+    /// Whether messages of the open chat may be pulled out of it. A drag that
+    /// begins beside the bubble of a chosen message goes on to choose.
+    fn pull_begins(&mut self, ids: &BTreeSet<i64>, cx: &mut Context<Self>) -> bool {
+        if ids.iter().any(|id| self.is_kept(*id)) || !self.chosen.held_inside() {
+            return false;
+        }
+        self.chat_list.carry.offered = false;
+        self.selecting.borrow_mut().clear();
+        self.chosen_cancel(cx);
+        true
+    }
+
+    /// Notes whether messages are held over the list of the chats.
+    pub fn watches_messages(&self, list: Div, cx: &mut Context<Self>) -> Div {
+        list.on_drag_move(cx.listener(|this, event: &DragMoveEvent<Pulled>, window, cx| {
+            let over = event.bounds.contains(&event.event.position);
+            if over != this.chat_list.carry.offered {
+                this.chat_list.carry.offered = over;
+                cx.set_active_drag_cursor_style(CursorStyle::OperationNotAllowed, window);
+                cx.notify();
+            }
+        }))
+    }
+
+    /// Messages can be dropped on the row of a chat or, with `topic`, of a
+    /// topic in it.
+    pub fn takes_messages(&self, id: i64, topic: i32, row: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
+        row.drag_over::<Pulled>(|el, _, window, cx| {
+            // The rows of the list are drawn anew while the mouse moves.
+            window.defer(cx, |window, cx| {
+                if cx.active_drag_cursor_style() != Some(CursorStyle::DragCopy) {
+                    cx.set_active_drag_cursor_style(CursorStyle::DragCopy, window);
+                }
+            });
+            el.bg(c("dialogsBgOver"))
+        })
+        .on_drop(cx.listener(move |this, pulled: &Pulled, window, cx| {
+            cx.stop_propagation();
+            this.drop_messages(&pulled.0, (id, topic), window, cx);
+        }))
+    }
+
+    /// MainWidget::setForwardDraft
+    fn drop_messages(&mut self, ids: &BTreeSet<i64>, to: (i64, i32), window: &mut Window, cx: &mut Context<Self>) {
+        cx.notify();
+        let Some(from) = self.selected.and_then(|id| self.chat(id)) else { return };
+        let messages: Vec<Message> = from.messages.iter().filter(|one| ids.contains(&one.id)).cloned().collect();
+        if messages.is_empty() {
+            return;
+        }
+        self.rights_of(messages, window, cx, move |this, from, messages, rights, window, cx| {
+            if rights.iter().any(|right| !right.forward) {
+                return;
+            }
+            if !this.chat(to.0).is_some_and(|chat| this.is_target(chat)) || this.topic_shut(to.0, to.1) {
+                return this.notify_user(t("lng_forward_cant").into(), cx);
+            }
+            let may_hide = rights.iter().all(|right| right.copy);
+            this.ask_forward(Parcel { from, messages, nameless: false, may_hide }, window, cx);
+            match to.1 {
+                0 => this.passing_choose(to.0, window, cx),
+                topic => this.passing_put(to.0, topic, window, cx),
+            }
+        });
+    }
+
+    /// Window::HistoryHider while messages are held over the list
+    pub fn offered_hint(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        (self.chat_list.carry.offered && cx.has_active_drag()).then(|| {
+            let plate = div()
+                // historyForwardChooseMargins and historyForwardChooseFont
+                .px(px(30.))
+                .py(px(10.))
+                .rounded(px(8.))
+                .bg(c("historyForwardChooseBg"))
+                .text_color(c("historyForwardChooseFg"))
+                .text_size(px(16.))
+                .child(t("lng_forward_choose"));
+            let layer = div().absolute().inset_0().flex().items_center().justify_center().bg(c("layerBg")).child(plate);
+            anim::show("offered", 200, layer, |el, t| el.opacity(t)).into_any_element()
+        })
     }
 
     // Files

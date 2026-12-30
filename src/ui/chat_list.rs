@@ -899,6 +899,7 @@ impl Rustgram {
                 }),
             );
         let row = self.takes_files(id, row, cx);
+        let row = self.takes_messages(id, 0, row, cx);
         if !plain {
             return row;
         }
@@ -1112,6 +1113,7 @@ impl Rustgram {
         // One folder comes in place of another in its own way: `chats_slide`.
         let key = format!("list-{}-{:?}-{narrow}", self.folder == ARCHIVE, self.forums.open);
         let list = self.dialogs(end, single, scale, cx).relative();
+        let list = self.watches_messages(list, cx);
         div()
             .relative()
             .flex_none()

@@ -601,6 +601,7 @@ impl Rustgram {
                 .children(self.render_empty_topic())
                 .children(silent.then(|| self.render_bot_about(id, width, scale, cx)).flatten())
                 .children(self.corner_menu(scale, cx))
+                .children(self.tag_menu(scale, cx))
                 .children(self.corner_buttons(away, scale, cx).filter(|_| !self.panel.open && !self.record_covers()))
                 .children(inline)
                 .children(hints)
@@ -859,5 +860,6 @@ impl Rustgram {
         .children(self.link_menu(scale, cx))
         .children(self.attach_menu(scale, window, cx))
         .child(self.dropping_layer(Some(window), scale, cx))
+        .children(self.offered_hint(cx))
     }
 }

@@ -6,7 +6,7 @@ use crate::{
     kit::emoji,
     kit::input::{InputEvent, TextInput},
     messages::passing::{Request, Waiting, request},
-    telegram::model::{self, ALL, ChatKind, Message, Origin},
+    telegram::model::{self, ALL, Chat, ChatKind, Message, Origin},
     telegram::written::{Written, markdown},
     telegram::requests::thread_of,
     kit::theme::c,
@@ -77,16 +77,19 @@ impl Rustgram {
         self.ask(Dialog::Forward { parcel, find, to: Vec::new() }, window, cx);
     }
 
+    /// Whether messages can be passed on to a chat.
+    pub fn is_target(&self, chat: &Chat) -> bool {
+        let posts = chat.kind != ChatKind::Channel || chat.power.post;
+        posts && (chat.joined || chat.kind == ChatKind::Private) && chat.secret.is_none()
+    }
+
     /// The chats of a folder that can be written to, the user's own notes first.
     fn targets(&self, query: &str, folder: i32) -> Vec<i64> {
         let query = query.trim().to_lowercase();
         let mut chats: Vec<(i64, i64)> = self
             .chats
             .iter()
-            .filter(|chat| chat.kind != ChatKind::Channel || chat.power.post)
-            .filter(|chat| chat.id != self.me)
-            .filter(|chat| chat.joined || chat.kind == ChatKind::Private)
-            .filter(|chat| chat.secret.is_none())
+            .filter(|chat| chat.id != self.me && self.is_target(chat))
             .filter(|chat| folder == ALL || chat.lists.contains_key(&folder))
             .filter_map(|chat| {
                 let place = chat.lists.get(&ALL).or(chat.lists.get(&model::ARCHIVE))?;

@@ -877,6 +877,7 @@ impl Rustgram {
                     .flex_none()
                     .when(topic.hidden, |el| el.opacity(0.5))
                     .child(row);
+                let row = self.takes_messages(forum, topic.id, row, cx);
                 if topic.pinned && chat.manages {
                     self.movable_topic(row, (forum, topic.id as i64), topic.name.clone(), width, false, cx)
                 } else {

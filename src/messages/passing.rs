@@ -345,7 +345,7 @@ impl Rustgram {
         self.passing_put(chat, topic, window, cx)
     }
 
-    fn passing_put(&mut self, to: i64, topic: i32, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn passing_put(&mut self, to: i64, topic: i32, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Dialog::Forward { parcel, .. }) = &self.dialog else { return };
         let (parcel, bare) = (parcel.clone(), self.passing.bare);
         self.close_boxes(window, cx);
