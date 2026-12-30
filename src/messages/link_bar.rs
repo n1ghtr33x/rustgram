@@ -1,16 +1,18 @@
 //! What the first link of a message will look like, shown above the composer
-//! before it is sent. The cross sends the link without it, and a click on the
-//! bar offers where the page stands and how large its picture is.
+//! before it is sent. The cross sends the links without it, and a click on the
+//! bar offers where the page stands, how large its picture is and which of the
+//! links it is of.
 
 use crate::{
     kit::emoji,
     kit::lang::t,
+    kit::theme::c,
     messages::{previews, thumb},
     people::profile::find_link,
     telegram::model::{Media, MediaKind, demo_media},
     ui::{Rustgram, field_bar, menu_item, popup},
 };
-use gpui::{AnyElement, ClickEvent, Context, Div, Pixels, Point, Stateful, prelude::*};
+use gpui::{AnyElement, ClickEvent, Context, Div, Pixels, Point, Stateful, prelude::*, px};
 use std::time::Duration;
 use tdlib_rs::{
     enums::{LinkPreview, MessageContent},
@@ -23,10 +25,12 @@ const PAUSE: Duration = Duration::from_millis(600);
 
 #[derive(Default)]
 pub struct LinkBar {
+    /// All that are in the text, and the one that the page is of
+    links: Vec<String>,
     link: Option<String>,
     page: Option<Shown>,
-    /// The link that should go without its page
-    off: Option<String>,
+    /// Whether the text should go without a page
+    off: bool,
     /// Above the text, and whether the picture is large if that was chosen
     way: (bool, Option<bool>),
     pub menu: Option<Point<Pixels>>,
@@ -49,15 +53,27 @@ fn lines(site: &str, title: &str, about: &str, url: &str) -> (String, String) {
     (first.replace('\n', " "), second.replace('\n', " "))
 }
 
-/// What is sent along with a text.
+fn links(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for link in text.split_whitespace().filter_map(find_link) {
+        if !found.contains(&link) {
+            found.push(link);
+        }
+    }
+    found
+}
+
+/// What is sent along with a text. Telegram takes the first link by itself.
 fn options(bar: &LinkBar, text: &str) -> Option<types::LinkPreviewOptions> {
-    let link = find_link(text)?;
-    if bar.off.as_ref() == Some(&link) {
+    let links = links(text);
+    if bar.off && !links.is_empty() {
         return Some(types::LinkPreviewOptions { is_disabled: true, ..Default::default() });
     }
+    let link = bar.link.as_ref().filter(|link| links.contains(link))?;
     let (above, large) = bar.way;
-    let chosen = bar.link.as_ref() == Some(&link) && (above || large.is_some());
+    let chosen = above || large.is_some() || *link != links[0];
     chosen.then(|| types::LinkPreviewOptions {
+        url: link.clone(),
         show_above_text: above,
         force_large_media: large == Some(true),
         force_small_media: large == Some(false),
@@ -71,37 +87,64 @@ impl Rustgram {
         let text = self.composer.read(cx).text().to_string();
         // Telegram must not hear about links in secret chats.
         let secret = self.selected.and_then(|id| self.chat(id)).is_some_and(|c| c.secret.is_some());
-        let link = find_link(&text).filter(|_| !secret && self.editing.is_none());
-        if link == self.link_bar.link {
+        let found = if secret || self.editing.is_some() { Vec::new() } else { links(&text) };
+        let bar = &mut self.link_bar;
+        if found == bar.links {
             return;
         }
-        let number = self.link_bar.number + 1;
-        let off = self.link_bar.off.take().filter(|off| Some(off) == link.as_ref());
-        self.link_bar = LinkBar { link: link.clone(), off, number, ..LinkBar::default() };
         cx.notify();
-        let Some(link) = link.filter(|_| self.link_bar.off.is_none()) else { return };
+        let stays = bar.page.is_some() && bar.link.as_ref().is_some_and(|link| found.contains(link));
+        if stays {
+            bar.links = found;
+            return;
+        }
+        // «Do not preview» is for all the links, until there are none.
+        let off = bar.off && !found.is_empty();
+        *bar = LinkBar { links: found.clone(), off, number: bar.number + 1, ..LinkBar::default() };
+        if !off && !found.is_empty() {
+            self.load_link(found, false, cx);
+        }
+    }
+
+    /// Shows the page of the first of the links that has one. The user chose
+    /// it from the menu if it is `chosen`.
+    fn load_link(&mut self, links: Vec<String>, chosen: bool, cx: &mut Context<Self>) {
+        self.link_bar.number += 1;
+        let number = self.link_bar.number;
         let Some(client) = self.client() else {
-            let site = t("own_example");
             let picture = Media { preview: Some(thumb::made_up()), ..demo_media(MediaKind::Photo) };
+            // The first link has the name of an example, and the others their own.
+            let site = links[0].split('/').nth(2).filter(|_| chosen).unwrap_or(t("own_example"));
             self.link_bar.page = Some(Shown {
-                lines: lines(site, t("own_this_is_how_the"), "", &link),
+                lines: lines(site, t("own_this_is_how_the"), "", &links[0]),
                 picture: Some(picture),
                 sizes: (true, true),
                 film: false,
             });
-            return;
+            self.link_bar.link = links.into_iter().next();
+            return cx.notify();
         };
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(PAUSE).await;
-            let same = this.update(cx, |this, _| this.link_bar.number == number);
-            if !same.unwrap_or(false) {
-                return;
+            if !chosen {
+                cx.background_executor().timer(PAUSE).await;
             }
-            let text = types::FormattedText { text: link.clone(), entities: Vec::new() };
-            // Many links have no page, that is not a mistake.
-            let Ok(LinkPreview::LinkPreview(page)) =
-                functions::get_link_preview(text, None, client).await
-            else {
+            let mut found = None;
+            for link in links {
+                let same = this.update(cx, |this, _| this.link_bar.number == number);
+                if !same.unwrap_or(false) {
+                    return;
+                }
+                let text = types::FormattedText { text: link.clone(), entities: Vec::new() };
+                // Many links have no page, that is not a mistake.
+                if let Ok(LinkPreview::LinkPreview(page)) = functions::get_link_preview(text, None, client).await {
+                    found = Some((link, page));
+                    break;
+                }
+            }
+            let Some((link, page)) = found else {
+                if chosen {
+                    let _ = this.update(cx, |this, cx| this.notify_user(t("lng_preview_cant").into(), cx));
+                }
                 return;
             };
             let _ = this.update(cx, |this, cx| {
@@ -122,6 +165,7 @@ impl Rustgram {
                         None => (None, false),
                     };
                     this.link_bar.page = Some(Shown { lines, picture, sizes, film });
+                    this.link_bar.link = Some(link);
                     cx.notify();
                 }
             });
@@ -132,13 +176,15 @@ impl Rustgram {
     /// The keys take the page of the link away, or bring it back: the command
     /// that Telegram Desktop calls «Toggle link preview».
     pub fn toggle_link_page(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(link) = self.link_bar.link.clone() else { return false };
-        if self.link_bar.off.take().is_none() {
-            (self.link_bar.off, self.link_bar.page) = (Some(link), None);
-        } else {
+        let bar = &mut self.link_bar;
+        if bar.links.is_empty() {
+            return false;
+        }
+        (bar.off, bar.page) = (!bar.off, None);
+        if !bar.off {
             // Telegram is asked about the page anew.
-            self.link_bar.link = None;
-            self.update_link_bar(cx);
+            let links = bar.links.clone();
+            self.load_link(links, false, cx);
         }
         cx.notify();
         true
@@ -152,8 +198,7 @@ impl Rustgram {
         let Shown { lines: (first, second), picture, .. } = self.link_bar.page.as_ref()?;
         let picture = picture.as_ref().and_then(|media| thumb::square(media, false, &self.files, 32.));
         let bar = field_bar("menu_link", first, emoji::text(second), picture, scale, cx, |this, cx| {
-            this.link_bar.off = this.link_bar.link.clone();
-            this.link_bar.page = None;
+            (this.link_bar.off, this.link_bar.page) = (true, None);
             cx.notify();
         });
         Some(bar.id("link-options").cursor_pointer().on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
@@ -163,8 +208,8 @@ impl Rustgram {
     }
 
     /// What Telegram Desktop has in the box «Настройки предпросмотра».
-    /// ponytail: a menu, without the message drawn above it, and the page is
-    /// always of the first link.
+    /// ponytail: a menu, without the message drawn above it, so that the links
+    /// to choose from stand in the menu and not in the text.
     pub fn link_menu(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (at, page) = (self.link_bar.menu?, self.link_bar.page.as_ref()?);
         let (above, large) = (self.link_bar.way.0, self.link_bar.way.1.unwrap_or(page.sizes.1));
@@ -189,8 +234,25 @@ impl Rustgram {
             };
             items.push(item("link-size", name, words, |bar, large| bar.way.1 = Some(large), large));
         }
-        let remove = |bar: &mut LinkBar, _| (bar.off, bar.page) = (bar.link.clone(), None);
+        let remove = |bar: &mut LinkBar, _| (bar.off, bar.page) = (true, None);
         items.push(item("link-remove", "menu_delete", "lng_link_remove", remove, false));
+        let several = self.link_bar.links.iter().enumerate().filter(|_| self.link_bar.links.len() > 1);
+        for (at, link) in several {
+            let now = self.link_bar.link.as_ref() == Some(link);
+            let name = if now { "player_player_check" } else { "menu_link" };
+            let words = link.split_once("://").map_or(&**link, |(_, words)| words).to_string();
+            let link = link.clone();
+            let item = menu_item(("link-of", at), name, words, scale).max_w(px(320.)).truncate();
+            items.push(item.when(at == 0, |s| s.border_t_1().border_color(c("menuSeparatorFg"))).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.link_bar.menu = None;
+                    if !now {
+                        this.load_link(vec![link.clone()], true, cx);
+                    }
+                    cx.notify();
+                },
+            )));
+        }
         Some(popup(at, items, cx.listener(|this, _, _, cx| {
             this.link_bar.menu = None;
             cx.notify();
@@ -211,12 +273,17 @@ mod tests {
     }
 
     #[test]
-    fn only_the_dismissed_link_goes_without_a_page() {
+    fn what_was_chosen_for_a_link_goes_with_it() {
         let link = Some("https://a.example/x".to_string());
-        let off = LinkBar { off: link.clone(), ..LinkBar::default() };
+        let off = LinkBar { off: true, ..LinkBar::default() };
         assert!(options(&off, "смотри https://a.example/x").is_some_and(|o| o.is_disabled));
-        assert!(options(&off, "смотри https://b.example/x").is_none());
-        assert!(options(&LinkBar::default(), "без ссылок").is_none());
+        assert!(options(&off, "без ссылок").is_none());
+        assert!(options(&LinkBar::default(), "смотри https://a.example/x").is_none());
+        // Only a link that is not the first one has to be named.
+        let bar = LinkBar { link: link.clone(), ..LinkBar::default() };
+        assert!(options(&bar, "https://a.example/x и https://b.example/x").is_none());
+        let second = options(&bar, "https://b.example/x и https://a.example/x").unwrap();
+        assert_eq!(second.url, "https://a.example/x");
         // What was chosen for one link is not for another.
         let way = LinkBar { link, way: (true, Some(false)), ..LinkBar::default() };
         let chosen = options(&way, "смотри https://a.example/x").unwrap();
