@@ -88,6 +88,11 @@ pub struct Layout {
     pub font: Option<String>,
     /// The code of the language of the interface, or nothing for Russian
     pub language: String,
+    /// Windows says which proxy is used, and another one is used when one stops working,
+    /// after so many seconds
+    pub proxy_system: bool,
+    pub proxy_switch: bool,
+    pub proxy_wait: Option<u32>,
     /// The scale of the interface in percent, if it is not that of Windows
     pub scale: Option<u32>,
     /// Size of the text in messages
@@ -309,9 +314,11 @@ impl Layout {
     }
 
     /// The settings that are only written down when they are on
-    fn flags(&mut self) -> [(&'static str, &mut bool); 42] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 44] {
         let [day, night] = &mut self.themes.files;
         [
+            ("use_system_proxy", &mut self.proxy_system),
+            ("switch_proxies", &mut self.proxy_switch),
             ("theme_file_day", day),
             ("theme_file_night", night),
             ("spelling_off", &mut self.no_spelling),
@@ -445,6 +452,10 @@ impl Layout {
                         _ => layout.viewer = place,
                     }
                 }
+                ("switch_proxies_after", value) => {
+                    let known = |wait: &u32| crate::settings::proxy_ways::WAITS.contains(wait);
+                    layout.proxy_wait = value.parse().ok().filter(known)
+                }
                 ("scale", value) => layout.scale = value.parse().ok().and_then(crate::kit::scale::known),
                 ("text_size", value) => {
                     let size = value.parse().ok();
@@ -519,6 +530,7 @@ impl Layout {
             + &device("device_name", &self.device);
         let size = self.text.map(|size| format!("text_size = {size}\n")).unwrap_or_default();
         let size = self.scale.map(|scale| format!("scale = {scale}\n")).unwrap_or_default() + &size;
+        let size = self.proxy_wait.map(|wait| format!("switch_proxies_after = {wait}\n")).unwrap_or_default() + &size;
         let Themes { day, night, .. } = self.themes;
         let (day, night, theme) = (day.name(), night.name(), self.themes.theme().name());
         let theme = format!("theme_day = {day}\ntheme_night = {night}\ntheme = {theme}\n");
@@ -917,7 +929,7 @@ mod tests {
             let layout = Layout { folders_look, ..Layout::default() };
             assert_eq!(Layout::parse(&layout.text()), layout);
         }
-        let layout = Layout { scale: Some(150), ..Layout::default() };
+        let layout = Layout { scale: Some(150), proxy_wait: Some(30), proxy_switch: true, ..Layout::default() };
         assert_eq!(Layout::parse(&layout.text()), layout);
         assert_eq!(Layout::parse("scale = 7"), Layout::default());
         // Russian is the language until another one is named.

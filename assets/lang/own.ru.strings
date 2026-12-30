@@ -1320,3 +1320,7 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_scale_sample_text" = "Не знаете, который час?";
 "own_theme_file" = "Тема из файла";
 "own_theme_not_kept" = "Не удалось сохранить тему: {error}";
+"own_proxy_failed" = "Не удалось изменить прокси";
+"own_proxy_switched" = "Прокси не отвечал, включён другой";
+"own_proxy_no_system" = "В Windows прокси не задан: соединение прямое";
+"own_proxy_drop_sure" = "Удалить все прокси? Нажмите ещё раз";

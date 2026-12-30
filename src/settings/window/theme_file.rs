@@ -340,7 +340,7 @@ mod tests {
         let file = ThemeFile::new(Own::of("a", "windowBg: #ffffff;").unwrap(), None);
         let names = source.split('"').skip(1).step_by(2).filter(|word| {
             let last = |ends: &[&str]| ends.iter().any(|end| word.ends_with(end));
-            !word.contains(' ') && last(&["Bg", "Fg", "FgActive", "BgActive", "Service"])
+            !word.contains([' ', '{']) && last(&["Bg", "Fg", "FgActive", "BgActive", "Service"])
         });
         let names: Vec<&str> = names.collect();
         assert!(names.len() > 15, "{names:?}");
