@@ -70,8 +70,9 @@ impl Rustgram {
             (None, true) => t("own_manage_everybody_in").into(),
             (None, false) => t("own_manage_everybody_out").into(),
         };
+        let number = self.manage().map_or(0, |manage| manage.number);
         let answered = move |this: &mut Self, cx: &mut Context<Self>| {
-            if let Some(manage) = this.manage() {
+            if let Some(manage) = this.manage_of(number) {
                 manage.busy = false;
                 manage.crew.forget(person);
             }
@@ -106,10 +107,7 @@ impl Rustgram {
             };
             let _ = this.update(cx, |this, cx| match result {
                 Ok(()) => answered(this, cx),
-                Err(error) => {
-                    eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.manage_failed(explain(&error.message), cx)
-                }
+                Err(error) => this.manage_refused(number, error, cx),
             });
         })
         .detach();

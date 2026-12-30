@@ -260,8 +260,9 @@ impl Rustgram {
         let words = tf(key, &[("link", &link), ("group", &group)]);
         let action = t("lng_channels_too_much_public_revoke");
         self.manage_quest("", words, action, cx, move |this, _, _, cx| {
+            let number = this.manage().map_or(0, |manage| manage.number);
             let again = move |this: &mut Self, cx: &mut Context<Self>| {
-                if let Some(manage) = this.manage() {
+                if let Some(manage) = this.manage_of(number) {
                     (manage.page, manage.busy) = (Page::Kind, false);
                     manage.kind.open = true;
                 }
@@ -287,7 +288,7 @@ impl Rustgram {
                         }
                         again(this, cx)
                     }
-                    Err(error) => this.manage_failed(explain(&error.message), cx),
+                    Err(error) => this.manage_refused(number, error, cx),
                 });
             })
             .detach();

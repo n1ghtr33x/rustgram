@@ -301,7 +301,9 @@ impl Rustgram {
                     Ok(found) => found,
                     Err(error) => {
                         eprintln!("TDLib: {} {}", error.code, error.message);
-                        this.manage_failed(explain(&error.message), cx);
+                        if let Some(manage) = this.manage() {
+                            manage.error = Some(explain(&error.message));
+                        }
                         (Vec::new(), 0)
                     }
                 };

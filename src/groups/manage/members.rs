@@ -201,7 +201,8 @@ impl Rustgram {
             return self.manage_next(chat, next, window, cx);
         };
         self.act("", next, window, cx, async move {
-            let plain = matches!(status, Status::Left | Status::Member(_));
+            // A small group can remove people as it is: ChatParticipants::kick.
+            let plain = matches!(status, Status::Left | Status::Member(_) | Status::Banned(_));
             let chat = if plain { chat } else { lift(chat, client).await? };
             functions::set_chat_member_status(chat, user(id), status, client).await?;
             Ok(chat)

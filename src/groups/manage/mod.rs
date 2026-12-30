@@ -752,6 +752,21 @@ impl Rustgram {
         cx.notify();
     }
 
+    /// The box that asked for something, unless it is another one by now
+    fn manage_of(&mut self, number: u64) -> Option<&mut Manage> {
+        self.manage().filter(|manage| manage.number == number)
+    }
+
+    /// A refusal is shown in the box that asked. Without it, as a note.
+    fn manage_refused(&mut self, number: u64, error: types::Error, cx: &mut Context<Self>) {
+        eprintln!("TDLib: {} {}", error.code, error.message);
+        let text = explain(&error.message);
+        match self.manage_of(number).is_some() {
+            true => self.manage_failed(text, cx),
+            false => self.notify_user(text, cx),
+        }
+    }
+
     /// Waits for Telegram and then shows the next page, or closes the box. The
     /// work returns the chat, which is another one after a group was raised.
     pub fn act(
@@ -782,11 +797,10 @@ impl Rustgram {
                 _ => None,
             };
             let _ = this.update_in(cx, |this, window, cx| {
-                let open = number != 0 && this.manage().is_some_and(|m| m.number == number);
                 match result {
                     Ok(id) => {
                         this.put_known(id, known, cx);
-                        if open {
+                        if this.manage_of(number).is_some() {
                             this.manage_next(id, next, window, cx);
                         }
                         if chat != 0 && id != chat && this.selected == Some(chat) {
@@ -797,10 +811,8 @@ impl Rustgram {
                         }
                     }
                     Err(error) => {
-                        eprintln!("TDLib: {} {}", error.code, error.message);
                         this.put_known(chat, known, cx);
-                        let text = explain(&error.message);
-                        if open { this.manage_failed(text, cx) } else { this.notify_user(text, cx) }
+                        this.manage_refused(number, error, cx);
                     }
                 }
             });

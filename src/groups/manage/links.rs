@@ -192,7 +192,9 @@ impl Rustgram {
                     Err(error) => {
                         eprintln!("TDLib: {} {}", error.code, error.message);
                         links.end = true;
-                        this.manage_failed(explain(&error.message), cx);
+                        if let Some(manage) = this.manage().filter(|manage| manage.chat == chat) {
+                            manage.error = Some(explain(&error.message));
+                        }
                     }
                 }
                 cx.notify();
