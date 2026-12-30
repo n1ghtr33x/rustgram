@@ -99,6 +99,10 @@ pub struct ListState {
     account: Option<i32>,
     /// The plate about the connection: its words, also while it leaves
     pub plate: Option<(&'static str, bool)>,
+    /// The mouse is over that plate
+    pub plate_over: bool,
+    /// Telegram is reached through a proxy
+    pub proxy: bool,
     /// The wheel stands for a touchpad: the scene `--touchpad`
     pub touchpad: bool,
 }

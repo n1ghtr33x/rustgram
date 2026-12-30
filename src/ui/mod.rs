@@ -15,7 +15,7 @@ use crate::{
         CustomEmoji,
         self, ALL, Chat, ChatKind, Folder, Message, attached,
     },
-    media::motion::{self, Motions},
+    media::motion::Motions,
     stickers::panel::Panel,
     media::playback::Playing,
     people::profile::{NARROW, Person, Profile},
@@ -123,6 +123,8 @@ pub struct RowContext {
     covered: bool,
     kind: ChatKind,
     width: f32,
+    /// All messages stand at the left: ElementChatMode::Wide
+    pub wide: bool,
     pub scale: f32,
     pub files: Files,
     pub progress: Progress,
@@ -152,7 +154,7 @@ pub struct RowContext {
 
 /// What was open a moment ago and still fades.
 #[derive(Default)]
-struct Ghosts {
+pub struct Ghosts {
     menu: anim::Ghost<Menu>,
     commands: anim::Ghost<Point<Pixels>>,
     send: anim::Ghost<Point<Pixels>>,
@@ -356,7 +358,7 @@ pub struct Rustgram {
     /// Downloaded pictures by TDLib file id.
     pub files: Files,
     pub progress: Progress,
-    ghosts: Ghosts,
+    pub ghosts: Ghosts,
     /// How much is still seen of the emoji panel while it closes
     panel_seen: Option<f32>,
     /// The widths of the chat list and of the profile
@@ -686,7 +688,6 @@ impl Rustgram {
     fn animate(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
-                let start = Instant::now();
                 let Ok(jobs) = this.update(cx, |this, cx| {
                     let (jobs, old) = this.motions.plan();
                     for image in old {
@@ -701,19 +702,25 @@ impl Rustgram {
                     let work = jobs.into_iter().map(|job| executor.spawn(async move { job.run() }));
                     let done = futures::future::join_all(work).await;
                     let shown = this.update(cx, |this, cx| {
+                        let mut new = false;
                         for done in done {
-                            if let Some(old) = this.motions.finish(done) {
+                            let (moved, old) = this.motions.finish(done);
+                            new |= moved;
+                            if let Some(old) = old {
                                 cx.drop_image(old, None);
                             }
                         }
-                        cx.notify();
+                        if new {
+                            cx.notify();
+                        }
                     });
                     if shown.is_err() {
                         break;
                     }
                 }
-                let rest = motion::STEP.saturating_sub(start.elapsed());
-                cx.background_executor().timer(rest.max(Duration::from_millis(5))).await;
+                let Ok(rest) = this.read_with(cx, |this, _| this.motions.rest()) else { break };
+                // A little later, so that the time of the frame has surely come
+                cx.background_executor().timer(rest + Duration::from_millis(1)).await;
             }
         })
         .detach();
@@ -839,15 +846,30 @@ impl Rustgram {
         }
         self.leaving.extend(gone);
         cx.spawn(async move |this, cx| {
-            let time = anim::span(anim::USUAL) + Duration::from_millis(20);
-            cx.background_executor().timer(time).await;
-            let _ = this.update(cx, |this, cx| {
-                this.leaving.retain(|(_, start)| anim::growing(*start));
-                this.refresh();
-                cx.notify();
-            });
+            let mut rest = anim::span(anim::USUAL);
+            // Only when the window is drawn is it known which of them fall to
+            // dust: the rows of those take longer.
+            while !rest.is_zero() {
+                cx.background_executor().timer(rest + Duration::from_millis(20)).await;
+                let left = this.update(cx, |this, cx| {
+                    let all = std::mem::take(&mut this.leaving).into_iter();
+                    let (left, gone): (Vec<_>, Vec<_>) = all.partition(|leaving| !this.departing(leaving).is_zero());
+                    this.leaving = left;
+                    if !gone.is_empty() {
+                        this.refresh();
+                        cx.notify();
+                    }
+                    this.leaving.iter().map(|leaving| this.departing(leaving)).max()
+                });
+                rest = left.ok().flatten().unwrap_or_default();
+            }
         })
         .detach();
+    }
+
+    /// For how long the row of a message that leaves still closes.
+    fn departing(&self, (message, start): &(Message, Instant)) -> Duration {
+        anim::span(self.dust_closing(message.id)).saturating_sub(start.elapsed())
     }
 
     /// A message that has been sent gets another number.

@@ -420,6 +420,16 @@ impl Rustgram {
                 .child(quick)
                 .on_click(cx.listener(|this, _, window, cx| this.ask(Dialog::Quick, window, cx)))
                 .into_any_element(),
+            toggle("adaptive-wide", t("lng_settings_adaptive_wide"), !layout.no_wide)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.change_layout(|layout| layout.no_wide = !layout.no_wide, cx)
+                }))
+                .into_any_element(),
+            toggle("corner-reaction", t("lng_settings_chat_corner_reaction"), !layout.no_corner)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.change_layout(|layout| layout.no_corner = !layout.no_corner, cx)
+                }))
+                .into_any_element(),
         ]);
         body.extend(quick_action);
         body.extend([

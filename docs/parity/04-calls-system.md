@@ -36,7 +36,7 @@
 | Автоскрытие кнопок поверх видео | calls/calls_panel.cpp:1328 | – | нет | Кнопки видны всегда | S | вид |
 | Выбор устройств прямо из звонка | calls/calls_panel.cpp:1099; calls/ui/calls_device_menu.cpp:218 | calls/call_view.rs:366; calls/call.rs:460 | есть | – (окошко вместо выпадающего меню) | – | повседневное |
 | Свернуть звонок в полоску над чатами (микрофон, имя, время, завершить) | calls/calls_top_bar.cpp:228 | calls/call.rs:1065; calls/call_view.rs:371 | есть | – | – | повседневное |
-| Живой фон полоски звонка (волны, градиент по состоянию) | calls/calls_top_bar.cpp:443; calls/calls_top_bar_waves.cpp:1 | calls/call.rs:1090 | частично | Полоска залита одним цветом | M | вид |
+| Живой фон полоски звонка (волны, градиент по состоянию) | calls/calls_top_bar.cpp:443; calls/calls_top_bar_waves.cpp:1 | calls/call.rs:1090; у группового звонка градиент по состоянию и волны: calls/loudness.rs:438, 463, calls/group_view.rs:148, 207 | частично | Полоска личного звонка залита одним цветом | S | вид |
 | Повторный вызов после «занято» или сбоя | calls/calls_call.cpp:786; calls/calls_panel.cpp:1874 | calls/call.rs:765 | нет | Панель сама закрывается через 1,8 с, кнопки «Перезвонить» нет | S | повседневное |
 | Оценка звонка звёздами | calls/calls_panel.cpp:1158; calls/calls_rate_call.cpp:124 | messages/taps.rs:91; messages/taps.rs:83 | есть | – | – | редкое |
 | Текстовый комментарий к низкой оценке | ui/boxes/rate_call_box.cpp:85 | messages/taps.rs:86 | частично | Вместо комментария список проблем; текст не отправляется | S | редкое |
@@ -251,7 +251,7 @@
 | Ключи -workdir (несколько установок) и -scale | core/launcher.cpp:610; core/launcher.cpp:612 | main.rs:55 | нет | Папка данных и масштаб не задаются ключами | S | редкое |
 | Отправка файлов через «Отправить» в Проводнике | platform/win/specific_win.cpp:834; settings/sections/settings_advanced.cpp:808 | – | нет | Нет ярлыка в SendTo и его настройки | S | редкое |
 | Файлы в аргументах запуска открывают окно отправки | mainwindow.cpp:801; core/application.cpp:1319 | main.rs:78 | нет | `--photo=` действует только в примере без сети | S | редкое |
-| Перетаскивание файлов из Проводника в окно | history/history_widget.cpp:739 | ui/frame.rs:328 | частично | Файлы принимаются, но нет зон «как фото» и «как файл» с подсветкой | S | вид |
+| Перетаскивание файлов из Проводника в окно | history/history_widget.cpp:739 | messages/dropping.rs:47, 72, 90, ui/frame.rs:325 | есть | – | – | вид |
 | Перетаскивание фото и файлов из чата в Проводник | window/main_window.cpp:1309; history/history_inner_widget.cpp:2508 | – | нет | GPUI не умеет отдавать файлы наружу, нужен свой источник перетаскивания | M | повседневное |
 | Автообновление программы | core/update_checker.cpp:2050; core/update_checker.cpp:2378; settings/sections/settings_advanced.cpp:1178 | settings/window/main_page.rs:213 | нет | Только номер версии; нет проверки, загрузки и установки | L | повседневное |
 | «Проверить обновления», бета-версии, кнопка «Обновить» в списке чатов | settings/sections/settings_advanced.cpp:1230; settings/sections/settings_advanced.cpp:1222; dialogs/dialogs_widget.cpp:2677 | – | нет | Зависит от автообновления | S | редкое |

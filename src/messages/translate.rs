@@ -126,14 +126,18 @@ impl Rustgram {
                     .child(emoji::text(&translation.original)),
             )
             .child(div().my(px(12.)).h(px(1.)).bg(c("shadowFg")))
-            .child(
+            .child(crate::kit::scroll::scrolled(
+                "translation-scroll",
                 div()
                     .id("translation")
+                    .mx(px(-24.))
+                    .px(px(24.))
                     .max_h(px(320.))
                     .overflow_y_scroll()
                     .text_color(c(color))
                     .child(emoji::text(text)),
-            )
+                |bar| bar.solid().edges(),
+            ))
     }
 }
 

@@ -170,11 +170,14 @@ impl Rustgram {
 pub fn reply_bar(
     message: &Message,
     own: Vec<emoji::Own>,
+    picture: Option<Div>,
     editing: bool,
     scale: f32,
     cx: &mut Context<Rustgram>,
 ) -> Div {
-    let line = || div().absolute().left(px(53.)).right(px(49.)).h(px(LINE)).truncate(); // historyReplySkip
+    // historyReplySkip, and after the picture msgReplyBarSkip
+    let left = 53. + if picture.is_some() { 32. + 10. } else { 0. };
+    let line = || div().absolute().left(px(left)).right(px(49.)).h(px(LINE)).truncate();
     div()
         .relative()
         .flex_none()
@@ -190,6 +193,8 @@ pub fn reply_bar(
                 .left(px(7.)) // historyReplyIconPosition
                 .top(px(7.)),
         )
+        // historyReplyPreview, in the middle of the height
+        .children(picture.map(|picture| picture.absolute().left(px(53.)).top(px((49. - 32.) / 2.))))
         .child(
             line()
                 .top(px(6.)) // msgReplyPadding.top

@@ -2,13 +2,14 @@
 //! The durations and curves with the names of Telegram Desktop have its
 //! values: basic.style and animation_value.cpp of lib_ui.
 
-use crate::kit::theme::c;
+use crate::kit::{grab, theme::c};
+use image::Frame;
 use gpui::{
     Animation, AnimationElement, AnimationExt, AnyElement, App, AvailableSpace, Bounds,
     Canvas, ContentMask, Corners, Div, Element, ElementId, GlobalElementId, HitboxBehavior, Hsla,
     InspectorElementId, IntoElement, LayoutId, LineCap, LineJoin, MouseButton, MouseDownEvent,
     MouseUpEvent, PathBuilder, PathStyle, Pixels, Point, RenderImage, Rgba, SpringAnimation, SpringConfig,
-    StrokeOptions, Style, Window, canvas, div, fill, linear_color_stop, linear_gradient, point,
+    StrokeOptions, Style, Window, canvas, div, fill, img, linear_color_stop, linear_gradient, point,
     prelude::*, px, relative, size,
 };
 use std::{
@@ -109,8 +110,7 @@ pub fn sine_in_out(t: f32) -> f32 {
 // The other curves of animation_value.cpp. Nothing takes them yet: they are
 // here for the screens that are brought to Telegram Desktop next.
 
-/// anim::halfSine
-#[allow(dead_code)]
+/// anim::halfSine: the row of a message that has fallen to dust
 pub fn half_sine(t: f32) -> f32 {
     (PI * t.clamp(0., 1.) / 2.).sin()
 }
@@ -242,12 +242,59 @@ pub fn unfolded_alpha(t: f32) -> f32 {
     unfolded(t).2
 }
 
+/// A menu that was seen lately: where it was opened, its place, when, and how
+/// it looked in the end once it leaves
+type Kept = (Point<Pixels>, Bounds<Pixels>, Instant, Option<Arc<RenderImage>>);
+
+thread_local! {
+    static LOOKS: RefCell<Vec<Kept>> = RefCell::default();
+}
+
+/// Notes where a menu is drawn, if it has opened as a whole.
+/// ponytail: the last picture stays in memory until another menu opens.
+fn look_kept(at: Point<Pixels>, place: Option<Bounds<Pixels>>, window: &mut Window) {
+    LOOKS.with_borrow_mut(|looks| {
+        looks.retain(|(other, _, seen, picture)| {
+            let keeps = *other != at && seen.elapsed() < Duration::from_secs(5);
+            if let Some(picture) = picture.as_ref().filter(|_| !keeps) {
+                let _ = window.drop_image(picture.clone());
+            }
+            keeps
+        });
+        looks.extend(place.map(|place| (at, place, Instant::now(), None)));
+    });
+}
+
+/// Another account comes, or the lock: no picture of a menu is left.
+pub fn looks_forget(window: &mut Window) {
+    for picture in LOOKS.take().into_iter().filter_map(|look| look.3) {
+        let _ = window.drop_image(picture);
+    }
+}
+
+/// What a menu that leaves looked like: PopupMenu::prepareCache. What has
+/// been done in it may have changed its entries since. The picture is taken
+/// while the window still shows the menu, that is when it is drawn without it
+/// for the first time.
+fn look_left(at: Point<Pixels>, window: &Window) -> Option<(Bounds<Pixels>, Arc<RenderImage>)> {
+    LOOKS.with_borrow_mut(|looks| {
+        let (_, place, _, picture) = looks.iter_mut().find(|look| look.0 == at)?;
+        if picture.is_none() {
+            let all = grab::grab(crate::app::hidden::handle(window)?)?;
+            let look = grab::cut(&all, grab::whole(*place, window.scale_factor()))?;
+            *picture = Some(Arc::new(RenderImage::new(vec![Frame::new(look)])));
+        }
+        Some((*place, picture.clone()?))
+    })
+}
+
 /// PanelAnimation of Telegram Desktop: a panel that opens from its corner at
 /// `at`, where the pointer is. `seen` holds the share of its time that has
 /// passed and how solid it is while it leaves: whoever animates the body
 /// writes both. The body brings neither a background nor a shadow.
 pub fn unfold(body: impl IntoElement, at: Point<Pixels>, seen: Rc<Cell<(f32, f32)>>, bg: Hsla) -> Unfold {
-    Unfold { body: body.into_any_element(), at, seen, bg }
+    let leaves = SEEN.get().is_some() && !STILL.load(Ordering::Relaxed);
+    Unfold { body: body.into_any_element(), at, seen, bg, leaves, picture: None }
 }
 
 pub struct Unfold {
@@ -255,6 +302,9 @@ pub struct Unfold {
     at: Point<Pixels>,
     seen: Rc<Cell<(f32, f32)>>,
     bg: Hsla,
+    /// Whether it fades away as a picture, and that picture in its place
+    leaves: bool,
+    picture: Option<(Bounds<Pixels>, AnyElement)>,
 }
 
 impl Element for Unfold {
@@ -294,6 +344,12 @@ impl Element for Unfold {
         // by its full place while it opens, and Menu::handleMousePress
         // presses the entry there.
         self.body.prepaint(window, cx);
+        if let Some((place, look)) = self.leaves.then(|| look_left(self.at, window)).flatten() {
+            let look = img(look).w(place.size.width).h(place.size.height).rounded(px(8.));
+            let mut look = look.opacity(self.seen.get().1).into_any_element();
+            look.prepaint_as_root(place.origin, place.size.into(), window, cx);
+            self.picture = Some((place, look));
+        }
         // PopupMenu::prepareGeometryFor: the corner that the pointer is at.
         let center = bounds.center();
         (self.at.x > center.x, self.at.y > center.y)
@@ -310,6 +366,7 @@ impl Element for Unfold {
         cx: &mut App,
     ) {
         let (t, fade) = self.seen.get();
+        let bounds = self.picture.as_ref().map_or(bounds, |(place, _)| *place);
         let (wide, high, solid, clear) = unfolded(t);
         let alpha = solid * fade;
         let frame = size(bounds.size.width * wide, bounds.size.height * high);
@@ -321,6 +378,12 @@ impl Element for Unfold {
         let mut shadow = crate::kit::shadow::menu();
         shadow.iter_mut().for_each(|shadow| shadow.color.a *= alpha);
         window.paint_drop_shadows(frame, Corners::all(round), &shadow);
+        if let Some((_, look)) = &mut self.picture {
+            return look.paint(window, cx);
+        }
+        if !self.leaves {
+            look_kept(self.at, (t >= 1.).then_some(bounds), window);
+        }
         window.paint_quad(fill(frame, self.bg.opacity(alpha)).corner_radii(round));
         let within = |bounds| Some(ContentMask { bounds });
         window.with_content_mask(within(frame), |window| self.body.paint(window, cx));
@@ -1135,7 +1198,7 @@ pub struct Grow {
     /// It gives its room back instead.
     leaving: bool,
     /// How long it takes, and along which curve
-    pace: (u64, fn(f32) -> f32),
+    pace: Pace,
 }
 
 impl Grow {
@@ -1164,16 +1227,19 @@ pub fn revealing(start: Instant) -> bool {
     part(start.elapsed(), ITEM_REVEAL_DURATION) < 1.
 }
 
+/// How long something takes, and along which curve
+pub type Pace = (u64, fn(f32) -> f32);
+
 /// The same for a row that goes away. It can no longer be clicked.
-pub fn shrink(child: AnyElement, width: f32, start: Instant) -> Grow {
+pub fn shrink(child: AnyElement, width: f32, start: Instant, pace: Pace) -> Grow {
     let child = div()
         .relative()
         .w_full()
-        .opacity(1. - passed(start, USUAL))
+        .opacity(1. - pace.1(part(start.elapsed(), pace.0)))
         .child(child)
         .child(div().absolute().inset_0().occlude())
         .into_any_element();
-    Grow { child, width, start, leaving: true, pace: (USUAL, ease) }
+    Grow { child, width, start, leaving: true, pace }
 }
 
 impl Element for Grow {
@@ -1305,6 +1371,51 @@ impl Slide {
             (None, true) => area.child(new).child(shade(look.old.0)).child(old),
         };
         area.child(div().absolute().inset_0().occlude())
+    }
+}
+
+/// The tabs of a panel, one in the place of another:
+/// TabbedSelector::SlideAnimation. What leaves is a picture.
+#[derive(Default)]
+pub struct Tabs {
+    shown: Cell<Option<usize>>,
+    place: Rc<Cell<Bounds<Pixels>>>,
+    left: RefCell<Option<(Arc<RenderImage>, bool, Instant)>>,
+}
+
+impl Tabs {
+    /// Draws the contents of the tab `now`. The window still shows those of
+    /// the tab before it when this is called for the first time.
+    pub fn draw(&self, now: usize, body: impl IntoElement, window: &mut Window) -> Div {
+        let left = &mut *self.left.borrow_mut();
+        let was = self.shown.replace(Some(now)).filter(|was| *was != now);
+        let over = was.is_some() || left.as_ref().is_some_and(|(.., start)| progress(*start, BOX_DURATION) >= 1.);
+        if over && let Some((picture, ..)) = left.take() {
+            let _ = window.drop_image(picture);
+        }
+        if let Some(was) = was.filter(|_| !STILL.load(Ordering::Relaxed)) {
+            let all = crate::app::hidden::handle(window).and_then(grab::grab);
+            let look = all.and_then(|all| grab::cut(&all, grab::whole(self.place.get(), window.scale_factor())));
+            *left = look.map(|look| (Arc::new(RenderImage::new(vec![Frame::new(look)])), was > now, Instant::now()));
+        }
+        let place = self.place.clone();
+        let note = canvas(move |bounds, _, _| place.set(bounds), |_, _, _, _| {});
+        let whole = div().relative().size_full().overflow_hidden().child(note.absolute().inset_0());
+        let layer = |at: f32, seen: f32| div().absolute().top_0().left(relative(at)).size_full().opacity(seen);
+        let Some((picture, back, start)) = left.as_ref() else {
+            return whole.child(layer(0., 1.).child(body));
+        };
+        window.request_animation_frame();
+        let look = slide_look(progress(*start, BOX_DURATION), *back, true);
+        whole
+            .child(layer(look.old.0, look.old_seen).child(img(picture.clone()).size_full()))
+            .child(layer(look.new.0, look.new_seen).child(body))
+            .child(div().absolute().inset_0().occlude())
+    }
+
+    /// The panel is gone: it opens without a slide.
+    pub fn forget(&self) {
+        self.shown.set(None);
     }
 }
 

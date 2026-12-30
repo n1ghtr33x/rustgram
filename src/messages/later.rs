@@ -379,15 +379,9 @@ impl Rustgram {
             })
             .collect();
         let empty = rows.is_empty();
+        let list = div().id("later").mx(px(-24.)).max_h(px(360.)).overflow_y_scroll().children(rows);
         div()
-            .child(
-                div()
-                    .id("later")
-                    .mx(px(-24.))
-                    .max_h(px(360.))
-                    .overflow_y_scroll()
-                    .children(rows),
-            )
+            .child(crate::kit::scroll::scrolled("later-scroll", list, |bar| bar.solid().edges()))
             .when(empty, |el| {
                 el.child(div().text_color(c("windowSubTextFg")).child("Здесь пока ничего нет"))
             })

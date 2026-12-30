@@ -311,7 +311,8 @@ impl Rustgram {
         if message.service.is_some() || message.way != Way::Sent {
             return None;
         }
-        let out = message.out && self.chat(self.selected?)?.kind != ChatKind::Channel;
+        // hasRightLayout
+        let out = message.out && !shown.wide.get() && self.chat(self.selected?)?.kind != ChatKind::Channel;
         let (mut body, below) = (*bodies.get(&message.id)?, interact::below(message));
         body.size.height -= px(below);
         Some(Over { message: message.id, out, body, below, inside: body.contains(&at) })
@@ -320,6 +321,7 @@ impl Rustgram {
     /// The mouse has moved over the open chat, or is elsewhere now.
     pub fn corner_mouse(&mut self, at: Option<Point<Pixels>>, on_button: bool, cx: &mut Context<Self>) {
         let free = self.chosen.ids.is_empty() && self.menu.is_none() && self.viewer.is_none();
+        let free = free && !self.layout.no_corner;
         let at = at.filter(|_| free);
         let mut corner = std::mem::take(&mut *self.bar.shown.corner.borrow_mut());
         if corner.menu.is_none() {

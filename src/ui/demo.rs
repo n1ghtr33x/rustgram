@@ -86,7 +86,7 @@ impl Rustgram {
             CustomEmoji { emoji: "🚀".into(), media: Some(model::demo_stickers()[2].media()) },
         );
         self.add_demo_transfer(cx);
-        self.add_demo_effects();
+        self.add_demo_effects(cx);
         self.rebuild();
         self.load_pins(cx);
         self.typing.show(12, "Лена Соколова");
@@ -164,7 +164,7 @@ impl Rustgram {
 
     /// A chat for what moves in messages: reactions, spoilers, a poll and the
     /// button of a bot. `--demo=9200` opens it.
-    fn add_demo_effects(&mut self) {
+    fn add_demo_effects(&mut self, cx: &mut Context<Self>) {
         use crate::messages::rich::{Entity, Kind};
         use model::{Button, ButtonLook, Poll, PollChoice, Press, Reaction, ReactionKind};
         const CHAT: i64 = 9200;
@@ -243,12 +243,16 @@ impl Rustgram {
             said(2, 33, "Лена Соколова", "А я тут за порядком слежу", vec![reaction("❤", 2, false)]),
             said(3, 47, "Марат", "Просто читаю", vec![reaction("😁", 1, false)]),
             said(4, 1, "Вы", "И я тоже", vec![reaction("👏", 2, false)]),
-            said(5, 9211, "Вера", "У меня звезда у имени", Vec::new()),
+            said(5, 9213, "Вера", "У меня звезда у имени", Vec::new()),
             said(6, 9212, "Тимур", "А у меня эмодзи", Vec::new()),
         ];
+        // Of a few reactions it is known whose they are.
+        for (message, given) in group.messages[1..4].iter_mut().zip([vec![21, 47], vec![33], vec![21, 33]]) {
+            message.given = vec![(message.reactions[0].kind.clone(), given)];
+        }
         let star = crate::kit::badges::Badge { premium: true, ..Default::default() };
         let emoji = crate::kit::badges::Badge { emoji: Some(model::DEMO_EMOJI), ..star };
-        self.badges.extend([(9211, star), (9212, emoji)]);
+        self.badges.extend([(9213, star), (9212, emoji)]);
         group.last = group.messages.last().cloned();
         self.chats.push(group);
 
@@ -274,7 +278,64 @@ impl Rustgram {
         way.last = way.messages.last().cloned();
         self.chats.push(way);
         Rc::make_mut(&mut self.progress).extend([(9202, (1 << 20, 4 << 20)), (9203, (3 << 20, 4 << 20))]);
+        // With `--alive` they arrive, and after a while they are on their way again.
+        if std::env::args().any(|arg| arg == "--alive") {
+            cx.spawn(async move |this, cx| {
+                for step in 0.. {
+                    cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                    let done = this.update(cx, |this, cx| {
+                        for file in [9202, 9203] {
+                            match step % 6 {
+                                part @ 0..4 => drop(Rc::make_mut(&mut this.progress).insert(file, (part << 20, 4 << 20))),
+                                4 => this.transfer_over(file, cx),
+                                _ => {}
+                            }
+                        }
+                        cx.notify();
+                    });
+                    if done.is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         self.add_demo_hidden();
+        self.add_demo_pins();
+    }
+
+    /// A chat with words, a photo and a hidden photo that are pinned:
+    /// `--demo=9210` opens it.
+    fn add_demo_pins(&mut self) {
+        const CHAT: i64 = 9210;
+        let mut chat = model::Chat::new(CHAT, ChatKind::Private, "Закреплённое");
+        (chat.loaded, chat.complete, chat.start) = (true, true, 0);
+        chat.status = "был(а) недавно".into();
+        chat.place(model::ALL, 1, false);
+        let photo = model::demo_media(MediaKind::Photo);
+        let hidden = Media { veiled: true, ..photo.clone() };
+        let pinned = [("Встреча в семь", None), ("Вот карта", Some(photo)), ("А это сюрприз", Some(hidden)), ("Ключ у охраны", None)];
+        chat.messages = (1..)
+            .zip(pinned)
+            .map(|(id, (text, media))| Message {
+                id,
+                sender_id: CHAT,
+                sender: chat.title.clone(),
+                text: text.into(),
+                media,
+                pinned: true,
+                date: model::now() - 7200 + id * 60,
+                ..Message::default()
+            })
+            .collect();
+        chat.last = chat.messages.last().cloned();
+        self.chats.push(chat);
+        // Somebody who has deleted the account
+        let mut gone = model::Chat::new(9211, ChatKind::Private, crate::kit::lang::t("lng_deleted"));
+        (gone.loaded, gone.complete, gone.start) = (true, true, 0);
+        gone.status = "аккаунт удалён".into();
+        gone.place(model::ALL, 1, false);
+        self.chats.push(gone);
     }
 
     /// Where a hidden text is told of in one line, and emoji that are hidden:

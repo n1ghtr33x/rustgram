@@ -194,6 +194,7 @@ impl Rustgram {
         let (rows, spots): (_, Spots) = (self.rows.clone(), self.bar.shown.spots.clone());
         let dates = &self.bar.shown.dates;
         let (wanted, solid) = (dates.shown, dates.solid.clone());
+        let most = if self.bar.shown.wide.get() { px(crate::ui::WIDE_LINE) } else { Pixels::MAX };
         let view = cx.weak_entity();
         canvas(
             move |bounds, window, cx| {
@@ -219,7 +220,7 @@ impl Rustgram {
                             let _ = view.update(cx, |this, cx| this.ask_day(date, window, cx));
                         })
                     });
-                    let line = div().w(bounds.size.width).flex().justify_center().opacity(solid).child(plate);
+                    let line = div().w(bounds.size.width.min(most)).flex().justify_center().opacity(solid).child(plate);
                     let mut line = line.into_any_element();
                     let room = size(bounds.size.width, px(PLATE));
                     line.prepaint_as_root(point(bounds.left(), px(y)), room.into(), window, cx);

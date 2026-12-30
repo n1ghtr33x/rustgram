@@ -69,10 +69,14 @@ pub struct Shown {
     pub sending: crate::messages::sending::Sending,
     /// What the deleted messages have become
     pub dusts: RefCell<crate::messages::dust::Dusts>,
+    /// The files that are held over the chat
+    pub dropping: RefCell<crate::messages::dropping::Dropping>,
     /// Who runs the group
     pub ranks: crate::messages::ranks::Ranks,
     /// The polls whose votes were seen
     pub counts: crate::messages::polls::Counts,
+    /// The chat is wide: all its messages stand at the left
+    pub wide: Cell<bool>,
     /// How far the choosing of messages has come in
     pub choosing: Cell<Option<anim::Run>>,
     /// How many messages the bar of the chosen ones has counted last

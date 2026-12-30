@@ -1,6 +1,7 @@
 //! The panel with emoji and stickers above the composer.
 
 use crate::{
+    kit::anim,
     kit::emoji,
     kit::icons::icon,
     kit::input::TextInput,
@@ -13,9 +14,9 @@ use crate::{
 };
 use gpui::{
     Context, Div, Entity, FontWeight, ListAlignment, ListOffset, ListState, MouseButton,
-    WeakEntity, div, img, list, prelude::*, px,
+    WeakEntity, Window, div, img, list, prelude::*, px,
 };
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 const WIDTH: f32 = 345.; // emojiPanWidth
 pub const INNER: f32 = WIDTH - 14. - 11.; // defaultEmojiPan margin and padding
@@ -53,7 +54,14 @@ pub enum StickerRow {
 
 pub struct Panel {
     pub open: bool,
+    /// Whether it stays without the mouse: it was opened with a click
+    kept: bool,
+    /// Whether the mouse is over the button and over the panel
+    over: [bool; 2],
+    /// How many times it has left them: only the last one hides the panel
+    left: usize,
     pub tab: Tab,
+    tabs: anim::Tabs,
     emoji: ListState,
     emoji_rows: Rc<Vec<EmojiRow>>,
     /// Where the recent ones and each category start
@@ -107,7 +115,11 @@ impl Panel {
         let state = || ListState::new(0, ListAlignment::Top, px(200.));
         let mut panel = Self {
             open: false,
+            kept: false,
+            over: [false; 2],
+            left: 0,
             tab: Tab::Emoji,
+            tabs: anim::Tabs::default(),
             emoji: state(),
             emoji_rows: Rc::default(),
             starts: [0; 8],
@@ -266,9 +278,50 @@ fn with_bar(rows: gpui::List, state: &ListState) -> gpui::AnyElement {
 }
 
 impl Rustgram {
-    pub fn toggle_panel(&mut self, cx: &mut Context<Self>) {
+    /// The mouse comes to the button of the panel or to the panel itself, or
+    /// leaves them: TabbedPanel::otherEnter and leaveEventHook.
+    pub fn panel_under(&mut self, panel: bool, over: bool, cx: &mut Context<Self>) {
+        // It may have been closed under the mouse.
+        self.panel.over[1] &= self.panel.open;
+        self.panel.over[usize::from(panel)] = over;
+        self.panel.left += 1;
+        if over && !panel && !self.panel.open {
+            self.toggle_panel(cx);
+            self.panel.kept = false;
+        }
+        if over || self.panel.kept || !self.panel.open {
+            return;
+        }
+        let left = self.panel.left;
+        cx.spawn(async move |this, cx| {
+            // kHideTimeoutMs
+            cx.background_executor().timer(std::time::Duration::from_millis(300)).await;
+            let _ = this.update(cx, |this, cx| {
+                // preventAutoHide: what was opened from the panel is in the way of the mouse.
+                let busy = this.thing_menu.is_some() || this.dialog.is_some();
+                if !this.panel.kept && this.panel.left == left && this.panel.over == [false; 2] && !busy {
+                    this.panel.open = false;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The button is pressed. A panel that the mouse has opened by passing
+    /// stays then, as the third column of Telegram does.
+    pub fn press_panel(&mut self, cx: &mut Context<Self>) {
+        if self.panel.open && !std::mem::replace(&mut self.panel.kept, true) {
+            return;
+        }
+        self.toggle_panel(cx);
+    }
+
+    fn toggle_panel(&mut self, cx: &mut Context<Self>) {
         self.panel.open = !self.panel.open;
+        self.panel.kept = self.panel.open;
         if self.panel.open {
+            self.panel.tabs.forget();
             self.load_stickers(cx);
             self.show_group_set(cx);
             self.load_gifs(cx);
@@ -280,7 +333,7 @@ impl Rustgram {
         cx.notify();
     }
 
-    pub fn render_panel(&self, height: f32, scale: f32, cx: &mut Context<Self>) -> Div {
+    pub fn render_panel(&self, height: f32, scale: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let panel = &self.panel;
         let tab = |tab: Tab, id: &'static str, label: &'static str| {
             let active = panel.tab == tab;
@@ -363,10 +416,41 @@ impl Rustgram {
         let top = panel.emoji.logical_scroll_top().item_ix;
         let current = panel.starts.iter().rposition(|start| *start <= top).unwrap_or(0);
         let has_recent = panel.starts[1] > 0;
-        div()
-            .absolute()
-            .right(px(2.))
-            .bottom(px(2.))
+        let categories = (panel.tab == Tab::Emoji && panel.query.is_empty()).then(|| {
+            div()
+                .flex_none()
+                .h(px(36.)) // footer
+                .flex()
+                .bg(c("emojiPanCategories"))
+                .children(CATEGORIES.iter().enumerate().filter(|(i, _)| *i > 0 || has_recent).map(|(i, (name, _))| {
+                    let color = if i == current { c("emojiSubIconFgActive") } else { c("emojiIconFg") };
+                    div()
+                        .id(("category", i))
+                        .flex_1()
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .child(icon(name, color, scale))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.panel.emoji.scroll_to(ListOffset {
+                                item_ix: this.panel.starts[i],
+                                offset_in_item: px(0.),
+                            });
+                            cx.notify();
+                        }))
+                }))
+        });
+        let body = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(div().flex_1().min_h_0().pl(px(14.)).pr(px(11.)).child(body))
+            .children(categories);
+        let whole = div()
+            .id("emoji-pan")
+            .on_hover(cx.listener(|this, over, _, cx| this.panel_under(true, *over, cx)))
             .w(px(WIDTH))
             .h(px(height))
             .flex()
@@ -374,8 +458,6 @@ impl Rustgram {
             .occlude()
             .rounded(px(8.)) // emojiPanRadius
             .overflow_hidden()
-            .bg(c("emojiPanBg"))
-            .shadow(crate::kit::shadow::menu())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()
@@ -402,34 +484,20 @@ impl Rustgram {
                     .child(icon("menu_search", c("menuIconFg"), scale))
                     .child(div().flex_1().min_w_0().child(panel.find.clone())),
             )
-            .child(div().flex_1().min_h_0().pl(px(14.)).pr(px(11.)).child(body))
-            .when(panel.tab == Tab::Emoji && panel.query.is_empty(), |el| {
-                el.child(
-                    div()
-                        .flex_none()
-                        .h(px(36.)) // footer
-                        .flex()
-                        .bg(c("emojiPanCategories"))
-                        .children(CATEGORIES.iter().enumerate().filter(|(i, _)| *i > 0 || has_recent).map(|(i, (name, _))| {
-                            let color = if i == current { c("emojiSubIconFgActive") } else { c("emojiIconFg") };
-                            div()
-                                .id(("category", i))
-                                .flex_1()
-                                .h_full()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .child(icon(name, color, scale))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.panel.emoji.scroll_to(ListOffset {
-                                        item_ix: this.panel.starts[i],
-                                        offset_in_item: px(0.),
-                                    });
-                                    cx.notify();
-                                }))
-                        })),
-                )
-            })
+            .child(div().flex_1().min_h_0().child(panel.tabs.draw(panel.tab as usize, body, window)))
+            .children(anim::shield());
+        // It unfolds from the corner at the button in emojiPanShowDuration, and
+        // fades as a picture in emojiPanDuration.
+        let (leaving, seen) = (anim::shield().is_some(), Rc::new(Cell::new((1., 1.))));
+        let shown = anim::show_as("panel-in", anim::FADE_WRAP_DURATION, anim::linear, whole, {
+            let seen = seen.clone();
+            move |el, t| {
+                let (time, fade) = if leaving { (1., t) } else { (t, 1.) };
+                seen.set((time, fade));
+                el.opacity(anim::unfolded_alpha(time) * fade)
+            }
+        });
+        let corner = gpui::point(px(f32::MAX), px(f32::MAX));
+        div().absolute().right(px(2.)).bottom(px(2.)).child(anim::unfold(shown, corner, seen, c("emojiPanBg")))
     }
 }

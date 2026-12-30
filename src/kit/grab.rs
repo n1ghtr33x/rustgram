@@ -1,5 +1,6 @@
 //! What a window shows at the moment, as a picture: Ui::GrabWidget.
 
+use gpui::{Bounds, Pixels};
 use image::RgbaImage;
 use windows::Win32::{
     Foundation::{HWND, RECT},
@@ -53,4 +54,23 @@ pub fn grab(handle: isize) -> Option<RgbaImage> {
         pixels?
     };
     RgbaImage::from_raw(area.right as u32, area.bottom as u32, pixels)
+}
+
+/// A part of a picture, as far as it is there.
+pub fn cut(all: &RgbaImage, place: Bounds<i32>) -> Option<RgbaImage> {
+    let (left, top) = (place.left().max(0) as u32, place.top().max(0) as u32);
+    let (right, bottom) = (all.width().min(place.right().max(0) as u32), all.height().min(place.bottom().max(0) as u32));
+    if left >= right || top >= bottom {
+        return None;
+    }
+    let part = image::imageops::crop_imm(all, left, top, right - left, bottom - top).to_image();
+    // Windows gives black for what must not be pictured.
+    part.pixels().any(|pixel| pixel.0[..3] != [0; 3]).then_some(part)
+}
+
+/// A place in the pixels of the screen
+pub fn whole(place: Bounds<Pixels>, scale: f32) -> Bounds<i32> {
+    let of = |v: Pixels| (v.as_f32() * scale).round() as i32;
+    let (from, till) = (place.origin.map(of), place.bottom_right().map(of));
+    Bounds::from_corners(from, till)
 }

@@ -676,7 +676,8 @@ impl Rustgram {
                     .when(loading, |el| {
                         el.child(div().text_color(c("windowSubTextFg")).child("Загрузка..."))
                     })
-                    .children(pieces),
+                    .children(pieces)
+                    .child(crate::kit::scroll::bar(&article.scroll)),
             );
         Some(
             div()

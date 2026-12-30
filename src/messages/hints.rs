@@ -2,13 +2,13 @@
 //! emoji after `:` and hashtags that were used before after `#`.
 
 use crate::{
-    kit::emoji,
+    kit::{anim, emoji},
     telegram::model::ChatKind,
     kit::theme::c,
     ui::{Rustgram, avatar},
 };
-use gpui::{AnyElement, Context, Focusable, FontWeight, ScrollHandle, div, prelude::*, px};
-use std::ops::Range;
+use gpui::{AnyElement, Context, Focusable, FontWeight, ScrollHandle, Window, div, prelude::*, px};
+use std::{cell::RefCell, ops::Range, time::Instant};
 use tdlib_rs::{
     enums::{ChatMembers, ChatMembersFilter, EmojiKeywords, Hashtags, MessageSender},
     functions, types,
@@ -26,6 +26,8 @@ pub struct Hints {
     scroll: ScrollHandle,
     /// Changes with every question to Telegram
     number: u64,
+    /// What was offered a moment ago and still fades, and what was picked of it
+    left: RefCell<anim::Ghost<(Vec<Hint>, usize)>>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -244,7 +246,8 @@ impl Rustgram {
 
     pub fn close_hints(&mut self) {
         // An answer that is on its way is not wanted any more.
-        self.hints = Hints { number: self.hints.number + 1, ..Hints::default() };
+        let left = std::mem::take(&mut self.hints.left);
+        self.hints = Hints { number: self.hints.number + 1, left, ..Hints::default() };
     }
 
     /// Returns whether there was something to close.
@@ -307,11 +310,16 @@ impl Rustgram {
     }
 
     /// The list above the field.
-    pub fn render_hints(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.hints.found.is_empty() {
-            return None;
+    pub fn render_hints(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let hints = &self.hints;
+        let current = (!hints.found.is_empty()).then(|| (hints.found.clone(), hints.pick));
+        let last = hints.left.borrow_mut().step_for(current.as_ref(), Instant::now(), anim::FADE_WRAP_DURATION);
+        let seen = last.as_ref().map(|(_, seen)| *seen);
+        if seen.is_some() {
+            window.request_animation_frame();
         }
-        let rows = self.hints.found.iter().enumerate().map(|(at, hint)| {
+        let (found, pick) = current.or(last.map(|(last, _)| last))?;
+        let rows = found.iter().enumerate().map(|(at, hint)| {
             let (face, name, about) = match hint {
                 Hint::Command { name, about } => (None, format!("/{name}"), about.clone()),
                 Hint::Emoji { symbol, word } => (None, symbol.clone(), word.clone()),
@@ -319,7 +327,7 @@ impl Rustgram {
                 Hint::Person(id) => {
                     let person = self.people.get(id).cloned().unwrap_or_default();
                     let photo = self.files.get(&person.photo);
-                    let face = avatar(*id, &person.name, photo, 28.); // mentionPhotoSize
+                    let face = avatar(*id, &person.name, photo, 33.); // mentionPhotoSize
                     let about = match person.username.as_str() {
                         "" => String::new(),
                         username => format!("@{username}"),
@@ -336,7 +344,7 @@ impl Rustgram {
                 .items_center()
                 .gap(px(8.))
                 .cursor_pointer()
-                .when(at == self.hints.pick, |el| el.bg(c("windowBgOver")))
+                .when(at == pick, |el| el.bg(c("windowBgOver")))
                 .hover(|s| s.bg(c("windowBgOver")))
                 .children(face.map(|face| face.flex_none()))
                 .child(
@@ -377,8 +385,13 @@ impl Rustgram {
             .text_color(c("windowFg"))
             .border_t_1()
             .border_color(c("shadowFg"))
-            .children(rows);
-        Some(list.into_any_element())
+            .children(rows)
+            .child(crate::kit::scroll::bar(&self.hints.scroll))
+            .children(seen.and_then(|_| anim::with_seen(seen, anim::shield)));
+        // showAnimated and hideAnimated: emojiPanDuration
+        let ms = anim::FADE_WRAP_DURATION;
+        let shown = || anim::show_as("hints-in", ms, anim::linear, list, |el, t| el.opacity(t)).into_any_element();
+        Some(anim::with_seen(seen, shown))
     }
 }
 

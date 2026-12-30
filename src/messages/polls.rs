@@ -4,6 +4,7 @@ use crate::{
     kit::anim,
     kit::boxes::{Dialog, checkbox},
     kit::input::{InputEvent, TextInput},
+    messages::fireworks::Fireworks,
     telegram::model::{Poll, PollChoice},
     kit::theme::c,
     ui::Rustgram,
@@ -53,12 +54,22 @@ pub struct Count {
     now: Vec<Answer>,
     to: Vec<Answer>,
     start: Option<Instant>,
+    /// Whether the user has just answered here: _votedFromHere
+    pub mine: bool,
+    /// What flies over the message
+    pub fireworks: Option<Fireworks>,
 }
 
 /// The polls of a chat by their messages
 pub type Counts = Rc<RefCell<HashMap<i64, Count>>>;
 
 impl Count {
+    pub fn celebrate(&mut self) {
+        if !anim::STILL.load(Ordering::Relaxed) {
+            self.fireworks.get_or_insert_with(Fireworks::new);
+        }
+    }
+
     /// The answers as they are now, and whether they still move. A poll that
     /// is seen for the first time is at rest.
     pub fn step(&mut self, poll: &Poll) -> (Vec<Answer>, bool) {
@@ -74,6 +85,11 @@ impl Count {
             let runs = self.to.len() == to.len() && !anim::STILL.load(Ordering::Relaxed);
             self.from = if runs { self.now.clone() } else { to.clone() };
             (self.to, self.start) = (to, runs.then(Instant::now));
+            // checkQuizAnswered
+            let right = poll.quiz.and_then(|right| poll.options.get(usize::try_from(right).ok()?));
+            if shows && std::mem::take(&mut self.mine) && right.is_some_and(|right| right.chosen) {
+                self.celebrate();
+            }
         }
         let t = self.start.map_or(1., |start| anim::progress(start, 300)); // historyPollDuration
         let line = if shows { anim::ease_out_circ(t) } else { t };
@@ -292,20 +308,22 @@ impl Rustgram {
                 .text_color(c("windowActiveTextFg"))
                 .child(text)
         };
-        div().child(
-            div()
-                .id("poll-box")
-                .max_h(px(420.))
-                .overflow_y_scroll()
-                .child(line(&making.question))
-                .child(head(if quiz { "Ответы, отметьте правильный" } else { "Варианты ответа" }))
-                .children(options)
-                .child(head("Настройки"))
-                .children(secret)
-                .children(many)
-                .child(test)
-                .when(quiz, |el| el.child(line(&making.explanation).mt(px(16.)))),
-        )
+        let all = div()
+            .id("poll-box")
+            // The bar is at the edge of the box.
+            .mx(px(-24.))
+            .px(px(24.))
+            .max_h(px(420.))
+            .overflow_y_scroll()
+            .child(line(&making.question))
+            .child(head(if quiz { "Ответы, отметьте правильный" } else { "Варианты ответа" }))
+            .children(options)
+            .child(head("Настройки"))
+            .children(secret)
+            .children(many)
+            .child(test)
+            .when(quiz, |el| el.child(line(&making.explanation).mt(px(16.))));
+        div().child(crate::kit::scroll::scrolled("poll-scroll", all, |bar| bar.solid().edges()))
     }
 
     pub fn send_poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -427,6 +445,17 @@ mod tests {
         count.start = Instant::now().checked_sub(std::time::Duration::from_secs(9));
         let (now, moves) = count.step(&poll);
         assert_eq!((now[0].percent, now[1].percent, now[0].shown, moves), (75., 25., 1., false));
+        // Only the right answer of a quiz is celebrated, and only when it was given here.
+        let quiz = |right, mine| {
+            let mut poll = Poll { quiz: Some(right), ..poll.clone() };
+            poll.options.iter_mut().for_each(|option| option.chosen = false);
+            let mut count = Count { mine, ..Count::default() };
+            count.step(&poll);
+            poll.vote(&[1]);
+            count.step(&poll);
+            count.fireworks.is_some()
+        };
+        assert_eq!([quiz(1, true), quiz(0, true), quiz(1, false)], [true, false, false]);
     }
 
     #[test]

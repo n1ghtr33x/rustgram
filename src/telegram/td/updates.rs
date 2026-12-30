@@ -3,6 +3,7 @@
 use super::*;
 use crate::{
     chats::drafts::Draft,
+    kit::{anim, lang::t},
     telegram::model::{
         Card, CardKind, Chat, ChatKind,
     },
@@ -20,6 +21,29 @@ use tdlib_rs::{
 };
 
 impl Rustgram {
+    /// The whole file is there: its arc closes and fades (RadialAnimation),
+    /// and only then nothing is known of the transfer any more.
+    pub fn transfer_over(&mut self, file: i32, cx: &mut Context<Self>) {
+        let Some((done, total)) = self.progress.get(&file).copied() else { return };
+        // It may be told again meanwhile.
+        if total > 0 && done >= total {
+            return;
+        }
+        let total = total.max(1);
+        Rc::make_mut(&mut self.progress).insert(file, (total, total));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(anim::span(anim::RADIAL_DURATION)).await;
+            let _ = this.update(cx, |this, cx| {
+                // Unless it goes again
+                if this.progress.get(&file).is_some_and(|(done, total)| done >= total) {
+                    Rc::make_mut(&mut this.progress).remove(&file);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Applies one update. Returns whether the open chat has to be laid out again.
     pub fn on_update(&mut self, update: Update, cx: &mut Context<Self>) -> bool {
         let is_open = |this: &Self, id: i64| this.selected == Some(id);
@@ -57,7 +81,10 @@ impl Rustgram {
                     self.own_pattern = user.background_custom_emoji_id;
                     self.own_backdrop = user.profile_background_custom_emoji_id;
                 }
-                let name = format!("{} {}", user.first_name, user.last_name).trim().to_string();
+                let name = match user.r#type {
+                    UserType::Deleted => t("lng_deleted").into(),
+                    _ => format!("{} {}", user.first_name, user.last_name).trim().to_string(),
+                };
                 let (online, status) = match &user.r#type {
                     UserType::Bot(_) => (false, "бот".into()),
                     UserType::Deleted => (false, "аккаунт удалён".into()),
@@ -163,7 +190,8 @@ impl Rustgram {
             }
             Update::ChatTitle(u) => {
                 if let Some(chat) = self.chat_mut(u.chat_id) {
-                    chat.title = u.title;
+                    // Somebody who has deleted the account has no name any more.
+                    chat.title = if u.title.is_empty() { t("lng_deleted").into() } else { u.title };
                 }
             }
             Update::ChatMessageSender(u) => self.put_speaker(u.chat_id, u.message_sender_id, cx),
@@ -177,10 +205,15 @@ impl Rustgram {
                 } else {
                     None
                 };
-                let progress = Rc::make_mut(&mut self.progress);
+                let whole = file.local.is_downloading_completed || file.remote.is_uploading_completed;
                 match done {
-                    Some(done) => drop(progress.insert(file.id, (done, total))),
-                    None => drop(progress.remove(&file.id)),
+                    // All of it is there only when the file is told to be whole.
+                    Some(done) => {
+                        let done = if total > 0 { done.min(total - 1) } else { done };
+                        Rc::make_mut(&mut self.progress).insert(file.id, (done, total));
+                    }
+                    None if whole => self.transfer_over(file.id, cx),
+                    None => drop(Rc::make_mut(&mut self.progress).remove(&file.id)),
                 }
                 if file.local.is_downloading_completed {
                     self.file_ready(file.id, &file.local.path, cx);
@@ -392,7 +425,9 @@ impl Rustgram {
             }
             Update::MessageContent(u) => {
                 self.on_invitation_changed(u.chat_id, u.message_id, &u.new_content, cx);
+                let mut tasks = None;
                 if let Some(message) = self.message_mut(u.chat_id, u.message_id) {
+                    tasks = message.tasks.clone();
                     let told = message.service.map(|_| message.text.clone());
                     fill(message, &u.new_content);
                     // What happened stays the same, and it names people.
@@ -407,6 +442,13 @@ impl Rustgram {
                 }
                 // Bots change their messages often; the chat must not jump.
                 if is_open(self, u.chat_id) {
+                    // What is answered and what is pinned are copies: what is
+                    // hidden from now on may not stay in sight there.
+                    if let Some(reply) = self.reply_to.as_mut().filter(|reply| reply.id == u.message_id) {
+                        fill(reply, &u.new_content);
+                    }
+                    self.pins_changed(u.message_id, cx);
+                    self.tasks_changed(u.chat_id, u.message_id, tasks);
                     self.refresh();
                 }
             }
@@ -426,14 +468,17 @@ impl Rustgram {
                 let reactions = requests::reactions(&u.interaction_info);
                 self.want_custom(&reactions, cx);
                 let count = requests::comments(&u.interaction_info);
+                let (repliers, fresh) = repliers(&u.interaction_info);
                 if let Some(message) = self.message_mut(u.chat_id, u.message_id) {
                     message.reactions = reactions;
+                    message.given = given(&u.interaction_info);
                     if message.views > 0 {
                         message.views = u.interaction_info.as_ref().map_or(0, |i| i.view_count).max(message.views);
                     }
                     // Only posts have them from the start.
                     if message.comments.is_some() && count.is_some() {
                         message.comments = count;
+                        (message.repliers, message.fresh_comments) = (repliers, fresh);
                     }
                 }
                 if let (Some(thread), Some(count)) = (&mut self.thread, count)
@@ -625,6 +670,9 @@ impl Rustgram {
         } else if let Some(user) = self.people.get(&chat.peer) {
             chat.online = user.online;
             chat.status = user.status.clone();
+            if chat.title.is_empty() {
+                chat.title = user.name.clone();
+            }
         }
         if let Some(group) = self.td.as_ref().and_then(|td| td.groups.get(&raw.id)) {
             group.describe(&mut chat);

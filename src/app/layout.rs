@@ -52,6 +52,10 @@ pub struct Layout {
     pub ctrl_enter: bool,
     /// A double click reacts instead of answering
     pub quick: bool,
+    /// A wide chat has the messages of the user at the right too
+    pub no_wide: bool,
+    /// No button of reactions at the corner of a message under the mouse
+    pub no_corner: bool,
     /// What the middle button and a swipe do with a chat of the list
     pub quick_action: crate::chats::quick::Quick,
     /// No animations
@@ -179,7 +183,7 @@ impl Layout {
     }
 
     /// The settings that are only written down when they are on
-    fn flags(&mut self) -> [(&'static str, &mut bool); 19] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 21] {
         [
             ("wallpaper_tile", &mut self.tile_day),
             ("wallpaper_night_tile_off", &mut self.no_tile_night),
@@ -190,6 +194,8 @@ impl Layout {
             ("notification_text_off", &mut self.no_preview),
             ("send_with_ctrl_enter", &mut self.ctrl_enter),
             ("double_click_reacts", &mut self.quick),
+            ("adaptive_wide_off", &mut self.no_wide),
+            ("corner_reaction_off", &mut self.no_corner),
             ("animations_off", &mut self.still),
             ("echo_cancellation", &mut self.echo_goes),
             ("noise_suppression_off", &mut self.noise_stays),
