@@ -57,8 +57,7 @@ impl Rustgram {
             };
         }
         if menu.for_self || menu.for_all {
-            let chosen = self.chosen.ids.iter().copied();
-            self.dust_look(&chosen.chain([menu.message.id]).collect::<Vec<_>>());
+            self.dust_look(self.chosen.ids.iter().copied().chain([menu.message.id]));
         }
         let useful = self.can_write()
             || !menu.offered.is_empty()

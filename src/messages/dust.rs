@@ -2,11 +2,15 @@
 //! shaders thanos_init.comp, thanos_update.comp and thanos.vert. Each pixel
 //! that the message had on the screen becomes a particle.
 
-use crate::{app::hidden, kit::anim, ui::Rustgram};
+use crate::{
+    app::hidden,
+    kit::{anim, boxes::Dialog},
+    ui::Rustgram,
+};
 use gpui::{Bounds, Canvas, Context, Pixels, RenderImage, Window, canvas, point, prelude::*, px, size};
 use image::{Frame, RgbaImage};
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     sync::{Arc, atomic::Ordering},
     time::Instant,
 };
@@ -26,13 +30,6 @@ const PACE: f32 = 1.65;
 /// kMaxParticleCount
 const MOST: usize = 120_000;
 
-/// What a message looked like: its pixels as blue, green, red.
-struct Look {
-    wide: usize,
-    high: usize,
-    pixels: Vec<[u8; 3]>,
-}
-
 struct Particle {
     /// Its first pixel in the picture
     from: (u32, u32),
@@ -42,7 +39,8 @@ struct Particle {
 }
 
 struct Dust {
-    look: Look,
+    /// What the message looked like, in the order of colours that the screen has
+    look: RgbaImage,
     /// Pixels of the picture that make a side of a particle
     grain: usize,
     /// Where the message was in the window
@@ -53,10 +51,12 @@ struct Dust {
 
 #[derive(Default)]
 pub struct Dusts {
-    /// The window as Windows knows it, and its pixels to one of the styles
-    window: Option<(isize, f32)>,
-    /// What may be deleted next, as it looked before a menu or a box lay over it
-    taken: HashMap<i64, Look>,
+    /// What may be deleted next. It is pictured when the window is drawn the
+    /// next time, before a menu or a box lies over it.
+    wanted: Vec<i64>,
+    taken: HashMap<i64, RgbaImage>,
+    /// Since when nothing asks any more whether to delete it
+    idle: Option<Instant>,
     /// The messages that have left already
     gone: HashSet<i64>,
     flying: Vec<Dust>,
@@ -84,22 +84,23 @@ fn begun(phase: f32, across: f32) -> f32 {
 }
 
 impl Dust {
-    fn new(look: Look, at: gpui::Point<Pixels>) -> Self {
-        let grain = (look.wide * look.high).div_ceil(MOST) as f32;
+    fn new(look: RgbaImage, at: gpui::Point<Pixels>) -> Self {
+        let (wide, high) = look.dimensions();
+        let grain = ((wide * high) as usize).div_ceil(MOST) as f32;
         let grain = grain.sqrt().ceil().max(1.) as usize;
-        let mut seed = (look.wide * 31 + look.high) as u32 | 1;
+        let mut seed = (wide * 31 + high) | 1;
         let mut random = || {
             seed ^= seed << 13;
             seed ^= seed >> 17;
             seed ^= seed << 5;
             seed as f32 / u32::MAX as f32
         };
-        let places = (0..look.high).step_by(grain).flat_map(|y| (0..look.wide).step_by(grain).map(move |x| (x, y)));
-        let particle = |(x, y): (usize, usize)| {
+        let places = (0..high).step_by(grain).flat_map(|y| (0..wide).step_by(grain).map(move |x| (x, y)));
+        let particle = |from: (u32, u32)| {
             let (sin, cos) = (random() * std::f32::consts::TAU).sin_cos();
             let speed = (0.1 + random() * 0.1) * 320.;
             let life = 1.5 + random() * 1.5;
-            Particle { from: (x as u32, y as u32), offset: (0., 0.), speed: (cos * speed, sin * speed), life }
+            Particle { from, offset: (0., 0.), speed: (cos * speed, sin * speed), life }
         };
         let particles = places.map(particle).collect();
         Self { look, grain, at, particles, phase: 0. }
@@ -108,7 +109,7 @@ impl Dust {
     fn step(&mut self, seconds: f32) {
         let step = seconds * hurry(self.phase) * PACE;
         self.phase += step;
-        let wide = self.look.wide as f32;
+        let wide = self.look.width() as f32;
         for one in &mut self.particles {
             let step = step * begun(self.phase, one.from.0 as f32 / wide);
             one.offset.0 += one.speed.0 * step;
@@ -153,15 +154,15 @@ fn draw(dusts: &[Dust], room: Bounds<i32>, scale: f32) -> Option<(RgbaImage, gpu
             let alpha = ((one.life / 0.6).min(1.) * small.powi(3) * 255.) as u8;
             for (dx, dy) in (0..dust.grain).flat_map(|dy| (0..dust.grain).map(move |dx| (dx, dy))) {
                 let (px, py) = (x + dx as i32 - left_edge, y + dy as i32 - top);
-                let from = (one.from.0 as usize + dx, one.from.1 as usize + dy);
-                if px < 0 || py < 0 || px as u32 >= wide || py as u32 >= tall || from.0 >= dust.look.wide || from.1 >= dust.look.high {
+                if px < 0 || py < 0 || px as u32 >= wide || py as u32 >= tall {
                     continue;
                 }
+                let from = dust.look.get_pixel_checked(one.from.0 + dx as u32, one.from.1 + dy as u32);
+                let Some(&image::Rgba([b, g, r, _])) = from else { continue };
                 // ponytail: of two particles on a pixel the denser one is
                 // seen; mixing them would not be told from this.
                 let pixel = picture.get_pixel_mut(px as u32, py as u32);
                 if alpha >= pixel.0[3] {
-                    let [b, g, r] = dust.look.pixels[from.1 * dust.look.wide + from.0];
                     pixel.0 = [b, g, r, alpha];
                 }
             }
@@ -170,8 +171,11 @@ fn draw(dusts: &[Dust], room: Bounds<i32>, scale: f32) -> Option<(RgbaImage, gpu
     Some((picture, point(left_edge, top)))
 }
 
-/// The pixels of the window as they are on the screen now.
-fn window_pixels(handle: isize) -> Option<Look> {
+/// The window as it is on the screen now, in the order of colours that the
+/// screen has. Only for the time when the window is drawn: Windows asks the
+/// window to draw itself for this, and GPUI, busy at any other time, would
+/// lose what waits for the next frame.
+fn grab(handle: isize) -> Option<RgbaImage> {
     let hwnd = HWND(handle as *mut _);
     let mut rect = RECT::default();
     // SAFETY: the bitmap has four bytes for each pixel and is read before it
@@ -200,7 +204,7 @@ fn window_pixels(handle: isize) -> Option<Look> {
         let done = PrintWindow(hwnd, dc, PRINT_WINDOW_FLAGS(3)).as_bool();
         let _ = GdiFlush();
         let bytes = std::slice::from_raw_parts(bits.cast::<[u8; 4]>(), wide * high);
-        let look = done.then(|| Look { wide, high, pixels: bytes.iter().map(|&[b, g, r, _]| [b, g, r]).collect() });
+        let look = done.then(|| RgbaImage::from_raw(wide as u32, high as u32, bytes.as_flattened().to_vec())).flatten();
         SelectObject(dc, old);
         let _ = DeleteObject(bitmap.into());
         let _ = DeleteDC(dc);
@@ -208,18 +212,16 @@ fn window_pixels(handle: isize) -> Option<Look> {
     }
 }
 
-impl Look {
-    fn cut(&self, place: Bounds<i32>) -> Option<Self> {
-        let (left, top) = (place.left().max(0) as usize, place.top().max(0) as usize);
-        let (right, bottom) = ((place.right().max(0) as usize).min(self.wide), (place.bottom().max(0) as usize).min(self.high));
-        if left >= right || top >= bottom {
-            return None;
-        }
-        let rows = (top..bottom).flat_map(|y| self.pixels[y * self.wide + left..y * self.wide + right].iter().copied());
-        let pixels: Vec<_> = rows.collect();
-        // Windows gives black for what must not be pictured.
-        pixels.iter().any(|pixel| *pixel != [0; 3]).then_some(Self { wide: right - left, high: bottom - top, pixels })
+/// A part of a picture, as far as it is there.
+fn cut(all: &RgbaImage, place: Bounds<i32>) -> Option<RgbaImage> {
+    let (left, top) = (place.left().max(0) as u32, place.top().max(0) as u32);
+    let (right, bottom) = (all.width().min(place.right().max(0) as u32), all.height().min(place.bottom().max(0) as u32));
+    if left >= right || top >= bottom {
+        return None;
     }
+    let part = image::imageops::crop_imm(all, left, top, right - left, bottom - top).to_image();
+    // Windows gives black for what must not be pictured.
+    part.pixels().any(|pixel| pixel.0[..3] != [0; 3]).then_some(part)
 }
 
 fn whole(place: Bounds<Pixels>, scale: f32) -> Bounds<i32> {
@@ -229,46 +231,68 @@ fn whole(place: Bounds<Pixels>, scale: f32) -> Bounds<i32> {
 }
 
 impl Rustgram {
-    /// Notes how messages look that may be deleted next, before a menu or a
-    /// box comes over them.
-    pub fn dust_look(&self, ids: &[i64]) {
-        let shown = &self.bar.shown;
-        let dusts = &mut *shown.dusts.borrow_mut();
-        dusts.taken.clear();
-        let Some((window, scale)) = dusts.window.filter(|_| !anim::STILL.load(Ordering::Relaxed)) else { return };
-        let (bodies, view) = (shown.bodies.borrow(), self.list.viewport_bounds());
-        let places: Vec<_> = ids.iter().filter_map(|id| Some((*id, bodies.get(id)?.intersect(&view)))).collect();
-        let places = places.into_iter().filter(|(_, place)| place.size.height > px(0.));
-        let places: Vec<_> = places.collect();
-        if places.is_empty() {
-            return;
+    /// Notes what may be deleted next. How it looks is found out when the
+    /// window is drawn again: until then it shows no menu and no box over it.
+    pub fn dust_look(&self, ids: impl IntoIterator<Item = i64>) {
+        let dusts = &mut *self.bar.shown.dusts.borrow_mut();
+        let ids: Vec<i64> = ids.into_iter().collect();
+        // The menu that has asked to delete them may be on the screen still.
+        if !ids.iter().all(|id| dusts.taken.contains_key(id) || dusts.wanted.contains(id)) {
+            dusts.taken.clear();
+            dusts.wanted = ids;
         }
-        let Some(all) = window_pixels(window) else { return };
-        dusts.taken = places.into_iter().filter_map(|(id, place)| Some((id, all.cut(whole(place, scale))?))).collect();
     }
 
-    /// Whether it is known how all of them look.
-    pub fn dust_ready(&self, ids: &BTreeSet<i64>) -> bool {
-        let dusts = self.bar.shown.dusts.borrow();
-        ids.iter().all(|id| dusts.taken.contains_key(id))
+    /// Pictures messages while the window still shows its last frame.
+    fn dust_take(&self, ids: &[i64], window: &Window) {
+        if anim::STILL.load(Ordering::Relaxed) {
+            return;
+        }
+        let shown = &self.bar.shown;
+        let (bodies, view) = (shown.bodies.borrow(), self.list.viewport_bounds());
+        let places = ids.iter().filter_map(|id| Some((*id, bodies.get(id)?.intersect(&view))));
+        let mut places = places.filter(|(_, place)| place.size.height > px(0.)).peekable();
+        let Some(all) = places.peek().and_then(|_| grab(hidden::handle(window)?)) else { return };
+        let scale = window.scale_factor();
+        shown.dusts.borrow_mut().taken = places.filter_map(|(id, place)| Some((id, cut(&all, whole(place, scale))?))).collect();
+    }
+
+    /// Another chat or another account comes, or the lock: nothing is left
+    /// of how the messages looked.
+    pub fn dust_forget(&self, cx: &mut Context<Self>) {
+        let dusts = self.bar.shown.dusts.take();
+        if let Some((old, _)) = dusts.drawn {
+            cx.drop_image(old, None);
+        }
     }
 
     /// Lets the messages that have just gone fall to dust. Returns all that
-    /// do: their rows only close.
-    pub fn dust_gone(&self, window: &Window) -> HashSet<i64> {
+    /// do: their rows only close. The window is being drawn.
+    pub fn dust_gone(&self, window: &mut Window) -> HashSet<i64> {
         let dusts = &self.bar.shown.dusts;
-        dusts.borrow_mut().window = hidden::handle(window).map(|handle| (handle, window.scale_factor()));
+        let wanted = std::mem::take(&mut dusts.borrow_mut().wanted);
+        self.dust_take(&wanted, window);
         let new: Vec<i64> = {
             let dusts = dusts.borrow();
             self.leaving.iter().map(|(message, _)| message.id).filter(|id| !dusts.gone.contains(id)).collect()
         };
+        let asks = self.menu.is_some() || matches!(self.dialog, Some(Dialog::Delete { .. }));
         if new.is_empty() {
-            return dusts.borrow().gone.clone();
+            let dusts = &mut *dusts.borrow_mut();
+            if asks || dusts.taken.is_empty() {
+                dusts.idle = None;
+            } else if dusts.idle.get_or_insert_with(Instant::now).elapsed() > anim::span(anim::BOX_DURATION) {
+                // The box has faded away, so the window shows them again.
+                dusts.taken.clear();
+            } else {
+                window.request_animation_frame();
+            }
+            return dusts.gone.clone();
         }
         // Somebody else has deleted them: the window still shows them, if nothing lies over it.
-        let free = self.menu.is_none() && self.dialog.is_none() && self.viewer.is_none() && self.story.is_none();
+        let free = !asks && self.dialog.is_none() && self.viewer.is_none() && self.story.is_none();
         if free && !new.iter().any(|id| dusts.borrow().taken.contains_key(id)) {
-            self.dust_look(&new);
+            self.dust_take(&new, window);
         }
         let (bodies, view) = (self.bar.shown.bodies.borrow(), self.list.viewport_bounds());
         let mut dusts = dusts.borrow_mut();
@@ -321,7 +345,11 @@ mod tests {
 
     #[test]
     fn a_message_falls_from_the_left_and_is_gone_in_the_end() {
-        let look = Look { wide: 40, high: 10, pixels: vec![[1, 2, 3]; 400] };
+        let look = RgbaImage::from_pixel(40, 10, image::Rgba([1, 2, 3, 255]));
+        // Of a message at the edge only what is in the window is taken.
+        let part = cut(&look, Bounds::new(point(30, -5), size(20, 10))).unwrap();
+        assert_eq!(part.dimensions(), (10, 5));
+        assert!(cut(&RgbaImage::new(40, 10), Bounds::new(point(0, 0), size(9, 9))).is_none());
         let mut dust = Dust::new(look, point(px(0.), px(0.)));
         assert_eq!((dust.particles.len(), dust.grain), (400, 1));
         dust.step(0.1);
@@ -335,6 +363,6 @@ mod tests {
         });
         // A little more than two seconds
         assert!((100..180).contains(&steps.count()));
-        assert!(Dust::new(Look { wide: 700, high: 500, pixels: vec![[0; 3]; 350_000] }, point(px(0.), px(0.))).particles.len() <= MOST);
+        assert!(Dust::new(RgbaImage::new(700, 500), point(px(0.), px(0.))).particles.len() <= MOST);
     }
 }

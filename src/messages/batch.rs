@@ -645,16 +645,13 @@ impl Rustgram {
     }
 
     pub fn delete_chosen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // The menu that has asked for it may still be on the screen: it has noted them itself.
-        if !self.dust_ready(&self.chosen.ids) {
-            self.dust_look(&self.chosen.ids.iter().copied().collect::<Vec<_>>());
-        }
         self.with_rights(window, cx, |this, chat, messages, rights, window, cx| {
             let Some((revoke, choice)) = erasure(&rights) else {
                 this.notify_user("Среди выбранных есть то, что нельзя удалить".into(), cx);
                 return;
             };
-            let messages = messages.iter().map(|message| message.id).collect();
+            let messages: Vec<i64> = messages.iter().map(|message| message.id).collect();
+            this.dust_look(messages.clone());
             this.ask(Dialog::Delete { chat, messages, revoke, choice }, window, cx);
         });
     }

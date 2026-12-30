@@ -499,6 +499,7 @@ impl Rustgram {
         self.close_viewer(window, cx);
         self.close_story(window, cx);
         self.stop_playing(cx);
+        self.dust_forget(cx);
         self.drawer = false;
         self.panel.open = false;
         (self.menu, self.chat_menu, self.folder_menu) = (None, None, None);

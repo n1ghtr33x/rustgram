@@ -248,6 +248,7 @@ fn transfer(message: i64, media: &Media, context: &RowContext) -> Option<Div> {
             let _ = view.update(cx, |this, cx| {
                 if loaded {
                     // PhotoCancelClickHandler: what is not sent yet is deleted, if the user is sure.
+                    this.dust_look([message]);
                     this.ask(Dialog::Delete { chat, messages: vec![message], revoke: true, choice: false }, window, cx);
                 } else {
                     this.press(chat, message, file, playback::Action::Load, cx);
