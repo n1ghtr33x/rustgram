@@ -124,7 +124,7 @@ Messages in other languages can be translated from their menu (`src/messages/tra
 
 The menu of a message also has its link, who voted or reacted, favourite stickers and complaints (`src/messages/about.rs`). Proxies are kept by TDLib for each account (`src/settings/proxies.rs`); calls do not go through them.
 The contacts are in `src/people/contacts.rs`.
-Recent actions, reactions of a group and writing in a channel's name are in `src/groups/journal.rs`.
+Recent actions are in `src/groups/journal/`, reactions of a group in `src/groups/manage/reactions.rs`, writing in a channel's name in `src/groups/speakers.rs`.
 Links to folders are in `src/chats/folder_links.rs`.
 Recently found chats, slow mode and discussion groups are in `src/chats/recent.rs`.
 

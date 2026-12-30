@@ -177,7 +177,8 @@ pub enum Page {
     Links,
     Others(i64),
     Link,
-    EditLink,
+    /// Whether it was opened over the page of that link, not from a list
+    EditLink(bool),
     /// What to do about those who wrote something bad
     Moderate,
     /// The name of a topic
@@ -488,7 +489,7 @@ impl Rustgram {
             Page::Kind => (("", own_name), none()),
             Page::Admin(_) => ((t("lng_admin_badge"), String::new()), none()),
             Page::Crew(_) | Page::Choose(_) => ((t("lng_dlg_filter"), String::new()), none()),
-            Page::EditLink => {
+            Page::EditLink(_) => {
                 ((t("lng_group_invite_label_header"), String::new()), (t("lng_group_invite_custom_limit"), String::new()))
             }
             Page::Topic(id) => {
@@ -957,7 +958,7 @@ impl Rustgram {
             Page::Admin(id) => self.save_admin(manage, id, window, cx),
             Page::Limit(id) => self.save_limit(manage, id, window, cx),
             Page::NewGroup => self.make_discussion(chat, first, window, cx),
-            Page::EditLink => self.save_link(manage, window, cx),
+            Page::EditLink(_) => self.save_link(manage, window, cx),
             Page::Moderate => self.do_moderate(manage, window, cx),
             Page::Topic(Some(id)) => self.save_topic(chat, id, first, window, cx),
             Page::Crew(role) => self.crew_enter(role, false, &first, window, cx),

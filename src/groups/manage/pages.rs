@@ -25,7 +25,7 @@ impl Manage {
     /// The field that filters the open list
     pub fn find(&self) -> Option<&Entity<TextInput>> {
         let list = matches!(self.page, Page::Crew(_) | Page::Choose(_));
-        Some(&self.first).filter(|_| list && self.quest.is_none() && self.menu.is_none())
+        (list && self.quest.is_none() && self.menu.is_none()).then_some(&self.first)
     }
 }
 
@@ -64,10 +64,10 @@ impl Rustgram {
             Page::Choose(role) => (role.title(channel, true), ""),
             Page::Links | Page::Others(_) => (t("lng_group_invite_title"), ""),
             Page::Link => (t("lng_manage_peer_link_invite"), ""),
-            Page::EditLink if manage.chosen.is_empty() => {
+            Page::EditLink(_) if manage.chosen.is_empty() => {
                 (t("lng_group_invite_new_title"), t("lng_formatting_link_create"))
             }
-            Page::EditLink => (t("lng_group_invite_edit_title"), save),
+            Page::EditLink(_) => (t("lng_group_invite_edit_title"), save),
             Page::Moderate => self.moderate_words(manage),
             Page::Topic(_) => (t("lng_forum_topic_edit"), save),
         }
@@ -86,9 +86,8 @@ impl Rustgram {
             Page::Crew(role) => Some(role.parent()),
             Page::Choose(role) => Some(Page::Crew(role)),
             Page::Others(_) => Some(Page::Links),
-            Page::Link => manage.from.or(Some(Page::Links)),
-            Page::EditLink if manage.chosen.is_empty() => Some(Page::Links),
-            Page::EditLink => Some(Page::Link),
+            Page::EditLink(true) => Some(Page::Link),
+            Page::Link | Page::EditLink(_) => manage.from.or(Some(Page::Links)),
             _ => Some(Page::Main),
         }
     }
@@ -172,7 +171,7 @@ impl Rustgram {
             Page::Links => self.links_page(manage, self.me, cx),
             Page::Others(maker) => self.links_page(manage, maker, cx),
             Page::Link => self.link_page(manage, cx),
-            Page::EditLink => self.edit_link_page(manage, cx),
+            Page::EditLink(_) => self.edit_link_page(manage, cx),
             Page::Moderate => self.moderate_page(manage, cx),
             Page::Reactions => self.reactions_page(manage, cx),
             Page::Discussion => self.discussion_page(chat, cx),

@@ -68,13 +68,13 @@ net: -66 строк (-592 КБ), -0 зависимостей.
 | src/ui/mod.rs:241 `Rustgram.reaction_alerts` | `types::ReactionNotificationSettings` |
 | src/settings/window/mod.rs:211-232 `Settings` | `ScopeNotificationSettings`, `UserPrivacySettingRule`, `Session`, `PasswordState`, `ArchiveChatListSettings`, `Birthdate`, `RecommendedChatFolder`, `ConnectedWebsite` |
 | src/kit/boxes.rs:117, :164 `Dialog::Audience`, `Dialog::UseProxy` | `enums::StoryPrivacySettings`, `types::Proxy` |
-| src/groups/manage/mod.rs:181, :189, :226-227 | `ChatPermissions`, `ChatMemberStatus`, `ChatAdministratorRights` |
-| src/groups/boosts.rs:13 | `ChatBoostStatus` |
+| src/groups/manage/mod.rs:132, :149, :234 | `ChatPermissions`, `ChatMemberStatus`, `ChatAdministratorRights` |
+| src/groups/boosts.rs:20 | `ChatBoostStatus` |
 | src/bots/pay.rs:21, :88 | `InputInvoice`, `PaymentForm` |
 | src/chats/folders.rs:42, src/chats/forum.rs:50 | `ChatFolder`, `ChatNotificationSettings` |
 | src/settings/proxies.rs:58 | `Vec<AddedProxy>` |
 | src/stories/story.rs:54 | `StoryPrivacySettings` |
-| src/search/global.rs:62, src/messages/effects.rs:27, src/groups/journal.rs:67 | `PublicPostSearchLimits`, `File`, `ReactionType` |
+| src/search/global.rs:62, src/messages/effects.rs:27 | `PublicPostSearchLimits`, `File` |
 | src/calls/group_call.rs:209, src/calls/link_call.rs:47 | `InputGroupCall` |
 
 Пример отрисовки прямо из TDLib: `sessions_page` читает `session.device_model, session.platform, session.system_version` (src/settings/window/privacy.rs:601-617).
