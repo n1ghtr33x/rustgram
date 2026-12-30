@@ -310,6 +310,7 @@ impl Rustgram {
         self.add_demo_hidden();
         self.add_demo_pins();
         self.add_demo_tabs();
+        self.add_demo_posts();
         self.add_demo_shared();
     }
 
