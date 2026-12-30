@@ -13,6 +13,7 @@ use gpui::{
 };
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     path::PathBuf,
     rc::Rc,
     sync::Arc,
@@ -53,30 +54,62 @@ pub struct Face {
     pub photo: Option<PathBuf>,
 }
 
-/// InlineListDataFromMessage: in a chat with one person it is known whose
-/// every reaction is, and their photos stand in place of the count. `pair` is
-/// that person and the user.
-fn whose<'a>(reaction: &Reaction, pair: Option<&'a [Face; 2]>) -> Vec<&'a Face> {
-    let Some([other, me]) = pair else { return Vec::new() };
-    let other = (!reaction.chosen || reaction.count > 1).then_some(other);
-    other.into_iter().chain(reaction.chosen.then_some(me)).collect()
+/// InlineListDataFromMessage: the people whose photos stand in place of the
+/// count of each reaction. In a chat with one person all of them are known:
+/// `pair` is that person and the user. Elsewhere there are no more than three
+/// of them for the whole message (kMaxRecentUserpics), or else only counts.
+pub fn whose(message: &Message, pair: Option<&[Face; 2]>, faces: &HashMap<i64, Face>) -> Vec<Vec<Face>> {
+    if let Some([other, me]) = pair {
+        let whose = |reaction: &Reaction| {
+            let other = (!reaction.chosen || reaction.count > 1).then_some(other);
+            other.into_iter().chain(reaction.chosen.then_some(me)).cloned().collect()
+        };
+        return message.reactions.iter().map(whose).collect();
+    }
+    let all = |reaction: &Reaction| {
+        let (_, given) = message.given.iter().find(|(kind, _)| *kind == reaction.kind)?;
+        let known: Vec<Face> = given.iter().filter_map(|id| faces.get(id).cloned()).collect();
+        (known.len() == reaction.count as usize).then_some(known)
+    };
+    let few = message.reactions.iter().map(|reaction| reaction.count).sum::<i32>() <= 3;
+    let shown = message.reactions.iter().map(all).collect::<Option<Vec<_>>>();
+    shown.filter(|_| few).unwrap_or_else(|| vec![Vec::new(); message.reactions.len()])
+}
+
+/// GenerateUserpicsInRow: the first photo lies on the second, with a line
+/// around it in the colour of what is under both. `size` is that of a photo
+/// and how far the next one is under it.
+pub fn photos(faces: &[Face], (size, shift): (f32, f32), ground: Hsla) -> Div {
+    let many = faces.len() as f32 - 1.;
+    let row = div().relative().flex_none().h(px(size)).w(px(size + many * (size - shift)));
+    row.children(faces.iter().enumerate().rev().map(|(at, face)| {
+        div()
+            .absolute()
+            .left(px(at as f32 * (size - shift) - 1.))
+            .top(px(-1.))
+            .p(px(1.))
+            .rounded_full()
+            .when(at + 1 < faces.len(), |el| el.bg(ground))
+            .child(avatar(face.id, &face.name, face.photo.as_ref(), size))
+    }))
 }
 
 type Measure<'a> = &'a dyn Fn(&str, FontWeight) -> f32;
 
-/// How reactions share the lines: the width of each, and the height and the
-/// width of the last line of all.
+/// How reactions share the lines: the width of each and whose they are, and
+/// the height and the width of the last line of all.
 pub struct Chips {
     widths: Vec<f32>,
+    faces: Vec<Vec<Face>>,
     pub width: f32,
     pub last: f32,
     pub height: f32,
 }
 
-pub fn lay_chips(reactions: &[Reaction], pair: Option<&[Face; 2]>, max: f32, measure: Measure) -> Chips {
-    let mut chips = Chips { widths: Vec::new(), width: 0., last: 0., height: 0. };
-    for reaction in reactions {
-        let width = LEFT + INLINE + match whose(reaction, pair).len() {
+pub fn lay_chips(reactions: &[Reaction], faces: Vec<Vec<Face>>, max: f32, measure: Measure) -> Chips {
+    let mut chips = Chips { widths: Vec::new(), faces, width: 0., last: 0., height: 0. };
+    for (reaction, faces) in reactions.iter().zip(&chips.faces) {
+        let width = LEFT + INLINE + match faces.len() {
             0 => SKIP + measure(&short_count(reaction.count), FontWeight::SEMIBOLD) + RIGHT,
             // reactionInlineUserpicsPadding is 1 on every side.
             faces => 2. + FACE + (faces - 1) as f32 * (FACE - FACE_SHIFT),
@@ -128,13 +161,13 @@ impl Ground {
 pub fn chips(
     message: &Message,
     laid: &Chips,
-    pair: Option<&[Face; 2]>,
     max: f32,
     ground: Ground,
     context: &RowContext,
 ) -> Div {
     let (chat, id) = (context.chat, message.id);
-    let items = message.reactions.iter().zip(&laid.widths).enumerate().map(|(i, (reaction, width))| {
+    let sizes = laid.widths.iter().zip(&laid.faces);
+    let items = message.reactions.iter().zip(sizes).enumerate().map(|(i, (reaction, (width, faces)))| {
         let (kind, view) = (reaction.kind.clone(), context.view.clone());
         let burst = context.burst.as_ref().filter(|burst| {
             (burst.chat, burst.message) == (chat, id) && burst.kind == reaction.kind
@@ -168,9 +201,6 @@ pub fn chips(
             Some(found) => emoji::picture(found[0], INLINE, context.scale).into_any_element(),
             None => div().w(px(INLINE)).child(symbol).into_any_element(),
         };
-        let faces = whose(reaction, pair);
-        // The first photo lies on the second, with a ring of the colour that
-        // is under both.
         let ring = match ground {
             Ground::Bubble { bg: under, .. } => anim::mix(under, Hsla { a: 1., ..bg }, bg.a),
             Ground::Wall => bg,
@@ -178,17 +208,8 @@ pub fn chips(
         let beside = if faces.is_empty() {
             div().ml(px(SKIP)).child(short_count(reaction.count))
         } else {
-            let two = faces.len() > 1;
-            div().relative().h(px(FACE)).children(faces.iter().enumerate().rev().map(|(at, face)| {
-                div()
-                    .absolute()
-                    .left(px(at as f32 * (FACE - FACE_SHIFT)))
-                    .top(px(-1.))
-                    .p(px(1.))
-                    .rounded_full()
-                    .when(two && at == 0, |el| el.bg(ring))
-                    .child(avatar(face.id, &face.name, face.photo.as_ref(), FACE))
-            }))
+            // reactionInlineUserpicsPadding
+            photos(faces, (FACE, FACE_SHIFT), ring).ml(px(1.))
         };
         div()
             .id(("reaction", (id as u64).wrapping_mul(1000) + i as u64))
@@ -817,15 +838,31 @@ mod tests {
     fn reactions_wrap() {
         let measure = |_: &str, _: FontWeight| 7.;
         let reaction = Reaction { kind: ReactionKind::Paid, count: 1, chosen: false };
-        let laid = lay_chips(&vec![reaction.clone(); 3], None, 100., &measure);
+        let laid = lay_chips(&vec![reaction.clone(); 3], vec![vec![]; 3], 100., &measure);
         assert_eq!((laid.width, laid.last, laid.height), (84., 40., 48.));
         // With one person it is known who has reacted.
         let face = |id| Face { id, name: String::new(), photo: None };
         let pair = [face(3), face(1)];
-        assert_eq!(whose(&reaction, Some(&pair)).iter().map(|face| face.id).collect::<Vec<_>>(), [3]);
-        let both = Reaction { count: 2, chosen: true, ..reaction };
-        assert_eq!(whose(&both, Some(&pair)).len(), 2);
-        assert_eq!(lay_chips(&[both], Some(&pair), 100., &measure).width, 58.);
+        let ids = |message: &Message, pair, faces: &HashMap<i64, Face>| -> Vec<Vec<i64>> {
+            whose(message, pair, faces).iter().map(|faces| faces.iter().map(|face| face.id).collect()).collect()
+        };
+        let mut message = Message { reactions: vec![reaction.clone()], ..Message::default() };
+        assert_eq!(ids(&message, Some(&pair), &HashMap::new()), [[3]]);
+        message.reactions = vec![Reaction { count: 2, chosen: true, ..reaction.clone() }];
+        let faces = whose(&message, Some(&pair), &HashMap::new());
+        assert_eq!(lay_chips(&message.reactions, faces, 100., &measure).width, 58.);
+        // In a group, when all who have reacted are known
+        let known: HashMap<i64, Face> = [3, 4, 5].map(|id| (id, face(id))).into();
+        message.given = vec![(ReactionKind::Paid, vec![5, 4])];
+        assert_eq!(ids(&message, None, &known), [[5, 4]]);
+        message.reactions.push(Reaction { kind: ReactionKind::Custom(1), ..reaction });
+        assert_eq!(ids(&message, None, &known), [[], []] as [[i64; 0]; 2]);
+        message.given.push((ReactionKind::Custom(1), vec![3]));
+        assert_eq!(ids(&message, None, &known), [vec![5, 4], vec![3]]);
+        // More than three are only counted.
+        message.reactions[0].count = 3;
+        message.given[0].1.push(3);
+        assert_eq!(ids(&message, None, &known), [[], []] as [[i64; 0]; 2]);
     }
 
     #[test]

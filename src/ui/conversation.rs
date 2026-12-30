@@ -175,6 +175,7 @@ impl Rustgram {
             flights: self.flights_now(written),
             dusty: self.dust_gone(window),
             pair: self.reaction_pair(chat),
+            faces: self.reacted_faces(cx),
             part: shown.part.clone(),
             places: shown.places.clone(),
             choosing,

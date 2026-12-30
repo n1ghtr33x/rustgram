@@ -425,14 +425,17 @@ impl Rustgram {
                 let reactions = requests::reactions(&u.interaction_info);
                 self.want_custom(&reactions, cx);
                 let count = requests::comments(&u.interaction_info);
+                let (repliers, fresh) = repliers(&u.interaction_info);
                 if let Some(message) = self.message_mut(u.chat_id, u.message_id) {
                     message.reactions = reactions;
+                    message.given = given(&u.interaction_info);
                     if message.views > 0 {
                         message.views = u.interaction_info.as_ref().map_or(0, |i| i.view_count).max(message.views);
                     }
                     // Only posts have them from the start.
                     if message.comments.is_some() && count.is_some() {
                         message.comments = count;
+                        (message.repliers, message.fresh_comments) = (repliers, fresh);
                     }
                 }
                 if let (Some(thread), Some(count)) = (&mut self.thread, count)

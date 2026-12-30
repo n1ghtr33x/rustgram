@@ -9,10 +9,13 @@ use crate::{
         model::{self, ChatKind, ReactionKind},
         requests::{reaction_kind, reaction_type},
     },
-    ui::{Menu, Rustgram, avatar},
+    ui::{Menu, Row, Rustgram, avatar},
 };
 use gpui::{AnyElement, Context, Div, FontWeight, ScrollHandle, Stateful, Window, canvas, div, prelude::*, px};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::{
+    collections::HashMap,
+    sync::atomic::{AtomicU64, Ordering},
+};
 use tdlib_rs::{enums::AddedReactions, functions};
 
 /// kPerPageFirst and kPerPage
@@ -204,6 +207,26 @@ impl Rustgram {
             });
         })
         .detach();
+    }
+
+    /// The people whose photos stand in the open chat beside reactions and
+    /// before the number of comments. The photos that are missing are asked for.
+    pub fn reacted_faces(&self, cx: &mut Context<Self>) -> HashMap<i64, Face> {
+        let ids = self.rows.iter().filter_map(|row| match row {
+            Row::Message { message, album, .. } => Some(std::iter::once(message).chain(album)),
+            _ => None,
+        });
+        let ids = ids.flatten().flat_map(|message| {
+            message.repliers.iter().chain(message.given.iter().flat_map(|(_, given)| given))
+        });
+        let faces: HashMap<i64, Face> = ids.map(|id| (*id, self.reacted_face(*id))).collect();
+        let bare = faces.values().filter(|face| face.photo.is_none());
+        let missing: Vec<i32> = bare.filter_map(|face| Some(self.people.get(&face.id)?.photo)).collect();
+        if !missing.is_empty() {
+            let view = cx.entity();
+            cx.defer(move |cx| view.update(cx, |this, cx| this.want_files(&missing, cx)));
+        }
+        faces
     }
 
     fn reacted_face(&self, id: i64) -> Face {
