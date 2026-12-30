@@ -93,3 +93,17 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "lng_manage_messages_ttl_after3" = "1 month";
 "lng_profile_export_channel" = "Export channel history";
 "lng_recent_hide_button" = "Hide";
+"own_page_failed" = "Could not open the page";
+"own_app_failed" = "The app did not open: {reason}";
+"own_bot_not_found" = "No such bot";
+"own_demo_copied" = "Text of the example";
+"own_status_premium" = "An emoji status needs Telegram Premium";
+"own_choose_most" = "No more than {count} can be chosen";
+"own_bot_learns" = "{bot} will learn whom you have chosen.";
+"own_app_learns" = "This is a web page of the bot. It will learn your name and ID.";
+"own_demo_choice" = "Nothing is sent anywhere in the example";
+"own_bot_rights" = "What {bot} will be able to do in “{chat}”:";
+"own_bot_added" = "The bot was added to “{chat}”";
+"own_bot_texts_wrong" = "Not saved: the name is empty or one of the texts is too long";
+"own_bot_without_name" = "The bot has no username";
+"own_name_first" = "Make it the first";

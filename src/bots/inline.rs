@@ -1,10 +1,11 @@
 //! Bots that answer while a message is being written: `@bot question`.
 
 use crate::{
-    kit::emoji,
-    telegram::model::{ChatKind, Media, MediaKind, StickerItem},
+    bots::webapp::{From, Launch},
+    kit::{emoji, icons::icon, lang::t, scroll, theme::c},
+    media::{playback::Action, viewer::Shot},
+    telegram::model::{Card, CardKind, ChatKind, Media, MediaKind, Message, StickerItem, duration, file_size, transferred},
     telegram::td,
-    kit::theme::c,
     ui::{Rustgram, avatar},
 };
 use gpui::{
@@ -17,7 +18,8 @@ use tdlib_rs::{
         self, InlineQueryResult as Answer, InlineQueryResults, InlineQueryResultsButtonType,
         InputMessageReplyTo, UserType,
     },
-    functions, types,
+    functions,
+    types::{self, TargetChatTypes},
 };
 
 /// Typing pauses this long before a bot is asked.
@@ -38,8 +40,8 @@ pub struct Inline {
     found: Vec<Found>,
     /// Where more answers begin
     next: String,
-    /// Starts the bot with these words
-    start: Option<(String, String)>,
+    /// The button over the answers: it starts the bot or opens an app of it.
+    start: Option<(String, InlineQueryResultsButtonType)>,
     waiting: bool,
     failed: bool,
     /// Closed by hand until the question changes
@@ -61,6 +63,9 @@ struct Found {
     face: i32,
     /// Shown as a picture alone
     tile: Option<Media>,
+    /// What can be played or looked at before it is sent, as a message that
+    /// is in no chat. Its number is negative.
+    play: Option<Message>,
 }
 
 /// The bot and the question in what is being written
@@ -81,6 +86,7 @@ fn read(answer: &Answer) -> Found {
         about: about.replace('\n', " "),
         face,
         tile: None,
+        play: None,
     };
     let or = |text: &str, other: &str| if text.is_empty() { other.into() } else { text.to_string() };
     match answer {
@@ -98,16 +104,29 @@ fn read(answer: &Answer) -> Found {
         Answer::Audio(m) => {
             let audio = &m.audio;
             let title = or(&audio.title, &audio.file_name);
-            row(&m.id, &title, &audio.performer, small(&audio.album_cover_thumbnail))
+            let play = Some(sound(&title, td::song(audio).0));
+            Found { play, ..row(&m.id, &title, &audio.performer, small(&audio.album_cover_thumbnail)) }
         }
         Answer::Document(m) => {
             let title = or(&m.title, &m.document.file_name);
-            row(&m.id, &title, &m.description, small(&m.document.thumbnail))
+            let file = &m.document.document;
+            let kind = CardKind::Document { name: m.document.file_name.clone() };
+            let play = Some(sound(&title, Card { file: file.id, size: file.size.max(file.expected_size), kind }));
+            Found { play, ..row(&m.id, &title, &m.description, small(&m.document.thumbnail)) }
         }
-        Answer::Video(m) => row(&m.id, &or(&m.title, "Видео"), &m.description, small(&m.video.thumbnail)),
+        Answer::Video(m) => {
+            let title = or(&m.title, t("lng_media_video"));
+            let media = td::video_media(&m.video).0;
+            let file = media.clip.map_or(0, |clip| clip.file);
+            let play = Message { id: -i64::from(file), sender: title.clone(), media: Some(media), ..Message::default() };
+            Found { play: Some(play), ..row(&m.id, &title, &m.description, small(&m.video.thumbnail)) }
+        }
         Answer::VoiceNote(m) => {
-            let length = crate::telegram::model::duration(m.voice_note.duration);
-            row(&m.id, &or(&m.title, "Голосовое сообщение"), &length, 0)
+            let (note, title) = (&m.voice_note, or(&m.title, t("lng_media_audio")));
+            // What is only heard here says nothing about what was sent.
+            let kind = CardKind::Voice { seconds: note.duration, shape: Vec::new(), heard: true };
+            let play = Some(sound(&title, Card { file: note.voice.id, size: note.voice.size, kind }));
+            Found { play, ..row(&m.id, &title, "", 0) }
         }
         Answer::Animation(m) => {
             Found { tile: Some(td::gif_media(&m.animation)), ..row(&m.id, &m.title, "", 0) }
@@ -125,6 +144,19 @@ fn read(answer: &Answer) -> Found {
             Found { tile: item.map(|item| item.media()), ..row(&m.id, "Стикер", "", 0) }
         }
     }
+}
+
+/// A file of an answer as a message in no chat
+fn sound(title: &str, card: Card) -> Message {
+    Message { id: -i64::from(card.file), sender: title.into(), card: Some(card), ..Message::default() }
+}
+
+/// The number of a result and what it looks like in short, for a message that
+/// a bot has made ready
+pub(super) fn brief(answer: &Answer) -> (String, String) {
+    let found = read(answer);
+    let about = if found.about.is_empty() { String::new() } else { format!("\n{}", found.about) };
+    (found.id, found.title + &about)
 }
 
 /// The bot behind a name, if it answers questions
@@ -222,12 +254,7 @@ impl Rustgram {
                 match answer {
                     Ok(InlineQueryResults::InlineQueryResults(answer)) => {
                         let found: Vec<Found> = answer.results.iter().map(read).collect();
-                        let start = answer.button.and_then(|button| match button.r#type {
-                            InlineQueryResultsButtonType::StartBot(start) => {
-                                Some((button.text, start.parameter))
-                            }
-                            InlineQueryResultsButtonType::WebApp(_) => None,
-                        });
+                        let start = answer.button.map(|button| (button.text, button.r#type));
                         let stills: Vec<i32> = found
                             .iter()
                             .flat_map(|one| [one.face, one.tile.as_ref().map_or(0, |t| t.file)])
@@ -264,7 +291,7 @@ impl Rustgram {
 
     /// Answers for the made-up chats
     fn make_up_answers(&mut self, name: &str, question: &str) {
-        let known = matches!(name, "gif" | "wiki");
+        let known = matches!(name, "gif" | "wiki" | "music");
         let bot = known.then(|| (120, "Поиск...".to_string()));
         self.inline.bots.insert(name.into(), bot);
         let row = |id: usize, title: String, about: &str| Found {
@@ -273,6 +300,7 @@ impl Rustgram {
             about: about.into(),
             face: 0,
             tile: None,
+            play: None,
         };
         self.inline.found = match name {
             "gif" => (0..7)
@@ -291,10 +319,37 @@ impl Rustgram {
                     row(i, format!("{title}: {what}"), "Короткое описание того, что нашлось")
                 })
                 .collect(),
+            // Everything that can be played or looked at from the list
+            "music" => {
+                let made = |id: usize, title: &str, about: &str, play: Message| {
+                    Found { play: Some(play), ..row(id, title.into(), about) }
+                };
+                let card = |file, kind| Card { file, size: 3_400_000, kind };
+                let song = CardKind::Song { name: "Дорога домой".into(), seconds: 187, cover: None };
+                let note = CardKind::Voice { seconds: 12, shape: Vec::new(), heard: true };
+                let paper = CardKind::Document { name: "Ноты.pdf".into() };
+                let film = crate::telegram::model::demo_media(MediaKind::Video);
+                let film = Message { id: -73, sender: "Клип".into(), media: Some(film), ..Message::default() };
+                vec![
+                    made(1, "Дорога домой", "Северный ветер", sound("Дорога домой", card(70, song))),
+                    made(2, "Голосовая запись", "", sound("Голосовая запись", card(71, note))),
+                    made(3, "Ноты.pdf", "Для фортепиано", sound("Ноты.pdf", card(72, paper))),
+                    made(4, "Клип", "Снят этой зимой", film),
+                ]
+            }
             _ => Vec::new(),
         };
-        self.inline.start =
-            (name == "wiki").then(|| ("Настроить бота".to_string(), "settings".to_string()));
+        self.inline.start = match name {
+            "wiki" => {
+                let start = types::InlineQueryResultsButtonTypeStartBot { parameter: "settings".into() };
+                Some(("Настроить бота".into(), InlineQueryResultsButtonType::StartBot(start)))
+            }
+            "music" => {
+                let app = types::InlineQueryResultsButtonTypeWebApp { url: super::webapp::DEMO.into() };
+                Some(("Открыть плеер".into(), InlineQueryResultsButtonType::WebApp(app)))
+            }
+            _ => None,
+        };
     }
 
     pub fn close_inline(&mut self) {
@@ -394,17 +449,134 @@ impl Rustgram {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        match self.selected.filter(|_| here && self.can_write()) {
+            Some(chat) => self.ask_bot_in(chat, bot, question, window, cx),
+            None => {
+                let every = TargetChatTypes {
+                    allow_user_chats: true,
+                    allow_bot_chats: true,
+                    allow_group_chats: true,
+                    allow_channel_chats: true,
+                };
+                self.ask_switch(bot, question, every, window, cx)
+            }
+        }
+    }
+
+    /// Opens a chat with the question to the bot in its field.
+    pub(super) fn ask_bot_in(
+        &mut self,
+        chat: i64,
+        bot: i64,
+        question: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let name = self.people.get(&bot).map(|person| person.username.clone()).unwrap_or_default();
         if name.is_empty() {
-            return self.notify_user("У бота нет имени пользователя".into(), cx);
+            return self.notify_user(t("own_bot_without_name").into(), cx);
         }
         let text = format!("@{name} {question}");
-        if here && self.can_write() {
-            self.composer.update(cx, |field, cx| field.set(&text, cx));
-            window.focus(&self.composer.focus_handle(cx), cx);
-        } else {
+        if self.selected != Some(chat) {
             self.inline.carry = Some(text);
-            self.notify_user("Откройте чат, куда это отправить".into(), cx);
+            self.section_forward();
+            return self.open(chat, window, cx);
+        }
+        self.composer.update(cx, |field, cx| field.set(&text, cx));
+        window.focus(&self.composer.focus_handle(cx), cx);
+    }
+
+    /// What an answer of the list plays, for the player and the viewer
+    pub fn answer_message(&self, message: i64) -> Option<&Message> {
+        self.inline.found.iter().filter_map(|found| found.play.as_ref()).find(|play| play.id == message)
+    }
+
+    /// The round button or the picture of an answer: plays or shows it, and
+    /// sends nothing.
+    fn play_answer(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(chat) = self.selected else { return };
+        let Some(play) = self.inline.found.get(at).and_then(|found| found.play.clone()) else { return };
+        if let Some(media) = play.media {
+            let shot = Shot {
+                chat,
+                message: play.id,
+                title: play.sender,
+                date: 0,
+                caption: String::new(),
+                media,
+                vanishes: false,
+            };
+            return self.view(vec![shot], play.id, window, cx);
+        }
+        let Some(card) = play.card else { return };
+        let action = match card.kind {
+            CardKind::Document { .. } if self.files.contains_key(&card.file) => Action::Reveal,
+            CardKind::Document { .. } => Action::Load,
+            _ => Action::Play,
+        };
+        self.press(chat, play.id, card.file, action, cx);
+    }
+
+    /// The round button of a sound or a file: File::paint of
+    /// inline_bot_layout_internal.cpp
+    fn answer_button(&self, at: usize, play: &Message, card: &Card, scale: f32, cx: &mut Context<Self>) -> Stateful<Div> {
+        let playing = self.playing.borrow();
+        let sounds = !matches!(card.kind, CardKind::Document { .. });
+        let runs = playing.as_ref().is_some_and(|player| {
+            player.plays(self.selected.unwrap_or_default(), play.id) && !player.state.paused
+        });
+        let name = match () {
+            _ if self.answer_comes(card).is_some() => "history_file_cancel",
+            _ if runs => "history_file_pause",
+            _ if sounds => "history_file_play",
+            _ if self.files.contains_key(&card.file) => "history_file_document",
+            _ => "history_file_download",
+        };
+        div()
+            .id(("inline-play", at))
+            .relative()
+            .size(px(44.)) // inlineFileSize
+            .rounded(px(22.))
+            .bg(c("msgFileInBg"))
+            .hover(|s| s.bg(c("msgFileInBgOver")))
+            .flex()
+            .items_center()
+            .justify_center()
+            .children(self.answer_comes(card).map(|(done, all)| {
+                let share = done as f32 / all.max(1) as f32;
+                let radial = crate::kit::radial::radial(("inline-radial", at), share, c("historyFileInRadialFg"));
+                radial.absolute().inset(px(1.5))
+            }))
+            .child(icon(name, c("historyFileInIconFg"), scale))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.play_answer(at, window, cx)
+            }))
+    }
+
+    fn answer_comes(&self, card: &Card) -> Option<(i64, i64)> {
+        self.progress.get(&card.file).copied()
+    }
+
+    /// What is under the name of a sound or a file: updateStatusText
+    fn answer_status(&self, found: &Found, play: &Message, card: &Card) -> String {
+        if let Some((done, all)) = self.answer_comes(card) {
+            return transferred(done, all);
+        }
+        let playing = self.playing.borrow();
+        let player = playing.as_ref().filter(|player| player.plays(self.selected.unwrap_or_default(), play.id));
+        let seconds = match card.kind {
+            CardKind::Song { seconds, .. } | CardKind::Voice { seconds, .. } => Some(seconds),
+            _ => None,
+        };
+        match (player, seconds) {
+            (Some(player), Some(seconds)) => {
+                let whole = if seconds > 0 { seconds } else { player.state.duration as i32 };
+                format!("{} / {}", duration(player.state.position as i32), duration(whole))
+            }
+            _ if !found.about.is_empty() => found.about.clone(),
+            (_, Some(seconds)) => format!("{}, {}", duration(seconds), file_size(card.size)),
+            _ => file_size(card.size),
         }
     }
 
@@ -425,9 +597,8 @@ impl Rustgram {
             _ => Some("Ничего не найдено"),
         };
         let cells: Vec<Stateful<Div>> = (0..inline.found.len())
-            .map(|at| if tiles { self.answer_tile(at, scale) } else { self.answer_row(at) })
-            .enumerate()
-            .map(|(at, el)| {
+            .map(|at| {
+                let el = if tiles { self.answer_tile(at, scale) } else { self.answer_row(at, scale, cx) };
                 el.on_click(cx.listener(move |this, _, window, cx| this.send_answer(at, window, cx)))
             })
             .collect();
@@ -446,10 +617,21 @@ impl Rustgram {
                 .hover(|s| s.bg(c("windowBgOver")))
                 .child(emoji::text(&text))
         };
-        let start = inline.start.clone().map(|(text, parameter)| {
+        let start = inline.start.clone().map(|(text, what)| {
             button("inline-start", text).on_click(cx.listener(move |this, _, window, cx| {
                 let Some((name, _)) = this.inline.asked.clone() else { return };
-                this.open_public(name, Some(parameter.clone()), window, cx);
+                match &what {
+                    InlineQueryResultsButtonType::StartBot(start) => {
+                        this.open_public(name, Some(start.parameter.clone()), window, cx)
+                    }
+                    // Source::InlineSwitch
+                    InlineQueryResultsButtonType::WebApp(app) => {
+                        let Some(Some((bot, _))) = this.inline.bots.get(&name) else { return };
+                        let from = From::Switch { url: app.url.clone() };
+                        let launch = Launch { chat: this.selected.unwrap_or(*bot), bot: *bot, from };
+                        this.launch(launch, window, cx);
+                    }
+                }
             }))
         });
         let more = (!inline.next.is_empty() && !inline.waiting).then(|| {
@@ -460,18 +642,9 @@ impl Rustgram {
         });
         let list = div()
             .id("inline")
-            .absolute()
-            .left_0()
-            .right_0()
-            .bottom_0()
             .max_h(px(330.))
             .overflow_y_scroll()
             .track_scroll(&inline.scroll)
-            .occlude()
-            .bg(c("windowBg"))
-            .text_color(c("windowFg"))
-            .border_t_1()
-            .border_color(c("shadowFg"))
             .children(start)
             .children(nothing.map(|text| {
                 div().p(px(14.)).text_color(c("windowSubTextFg")).child(text)
@@ -484,7 +657,17 @@ impl Rustgram {
                     .children(cells),
             )
             .children(more);
-        Some(list.into_any_element())
+        let frame = div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .occlude()
+            .bg(c("windowBg"))
+            .text_color(c("windowFg"))
+            .border_t_1()
+            .border_color(c("shadowFg"));
+        Some(frame.child(list).child(scroll::bar(&inline.scroll).solid().edges()).into_any_element())
     }
 
     fn answer_tile(&self, at: usize, scale: f32) -> Stateful<Div> {
@@ -511,8 +694,13 @@ impl Rustgram {
             .children(frame.map(|el| el.size_full().rounded(px(4.)).object_fit(fit)))
     }
 
-    fn answer_row(&self, at: usize) -> Stateful<Div> {
+    fn answer_row(&self, at: usize, scale: f32, cx: &mut Context<Self>) -> Stateful<Div> {
         let found = &self.inline.found[at];
+        let play = found.play.as_ref();
+        let about = match play.and_then(|play| Some((play, play.card.as_ref()?))) {
+            Some((play, card)) => self.answer_status(found, play, card),
+            None => found.about.clone(),
+        };
         let face = found.tile.as_ref().map_or(found.face, |tile| tile.file);
         let face = match self.files.get(&face) {
             Some(path) => {
@@ -520,6 +708,40 @@ impl Rustgram {
                 div().size(px(40.)).child(picture.object_fit(gpui::ObjectFit::Cover))
             }
             None => avatar(at as i64, &found.title, None, 40.),
+        };
+        let face = match play {
+            Some(play @ Message { card: Some(card), .. }) => self.answer_button(at, play, card, scale, cx),
+            // Video::paint: a click on the picture shows the film.
+            Some(Message { media: Some(media), .. }) => {
+                let length = media.clip.map_or(0, |clip| clip.seconds);
+                let plate = div()
+                    .absolute()
+                    .bottom(px(1.))
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .justify_center()
+                    .child(
+                        div()
+                            .px(px(4.))
+                            .rounded(px(6.))
+                            .bg(c("msgDateImgBg"))
+                            .text_color(c("msgDateImgFg"))
+                            .text_size(px(11.))
+                            .line_height(px(14.))
+                            .child(duration(length)),
+                    );
+                div()
+                    .id(("inline-play", at))
+                    .relative()
+                    .child(face)
+                    .child(plate)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.play_answer(at, window, cx)
+                    }))
+            }
+            _ => div().id(("inline-face", at)).child(face),
         };
         div()
             .id(("inline-row", at))
@@ -542,12 +764,12 @@ impl Rustgram {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(emoji::text(&found.title)),
                     )
-                    .when(!found.about.is_empty(), |el| {
+                    .when(!about.is_empty(), |el| {
                         el.child(
                             div()
                                 .truncate()
                                 .text_color(c("windowSubTextFg"))
-                                .child(emoji::text(&found.about)),
+                                .child(emoji::text(&about)),
                         )
                     }),
             )

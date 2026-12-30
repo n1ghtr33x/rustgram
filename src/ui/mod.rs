@@ -304,6 +304,7 @@ pub struct Rustgram {
     pub web_pending: Option<crate::bots::webapp::Pending>,
     /// Bots whose mini apps the user has allowed since the start
     pub trusted_bots: std::collections::HashSet<i64>,
+    pub bots: crate::bots::Bots,
     /// What is paid when the card is known
     pub bill: Option<crate::bots::pay::Bill>,
     /// What a link asked to start a bot with
@@ -599,6 +600,7 @@ impl Rustgram {
             web_card: None,
             web_pending: None,
             trusted_bots: Default::default(),
+            bots: Default::default(),
             bill: None,
             start_param: None,
             stories: Vec::new(),

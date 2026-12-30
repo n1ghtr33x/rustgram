@@ -89,3 +89,17 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_set_own_about" = "Правая кнопка мыши на стикере: обложка набора и удаление.";
 "own_find_emoji" = "Поиск эмодзи";
 "own_found" = "Найдено";
+"own_page_failed" = "Не удалось открыть страницу";
+"own_app_failed" = "Приложение не открылось: {reason}";
+"own_bot_not_found" = "Бот не найден";
+"own_demo_copied" = "Текст из примера";
+"own_status_premium" = "Эмодзи-статус доступен только с Telegram Premium";
+"own_choose_most" = "Можно выбрать не больше {count}";
+"own_bot_learns" = "«{bot}» узнает, кого вы выбрали.";
+"own_app_learns" = "Это веб-страница бота. Она узнает ваше имя и ID.";
+"own_demo_choice" = "В примере ничего никуда не отправляется";
+"own_bot_rights" = "Что {bot} сможет делать в чате «{chat}»:";
+"own_bot_added" = "Бот добавлен в чат «{chat}»";
+"own_bot_texts_wrong" = "Не сохранено: название пустое или один из текстов слишком длинный";
+"own_bot_without_name" = "У бота нет имени пользователя";
+"own_name_first" = "Сделать первой";

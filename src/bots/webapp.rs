@@ -1,23 +1,33 @@
-//! Mini apps of bots: opening them, and answering what they ask for.
+//! Mini apps of bots: who may open one, what it is told at first, and the
+//! window that it gets. What a page asks for later is in `events`.
 
 use crate::{
-    kit::boxes::Dialog,
-    app::hidden,
-    messages::rich::Link,
+    app::{accounts::Ask, hidden},
+    bots::{
+        asks::Goal,
+        events::Asked,
+        panel::{self, Panel, Tint, number},
+        webview::{Job, Page, Permit, WebPage, is_safe},
+    },
+    kit::{boxes::Dialog, lang::t, theme::c},
     telegram::td,
-    kit::theme::c,
     ui::Rustgram,
-    bots::webview::{Event, Page, WebWindow},
 };
-use futures::StreamExt as _;
-use gpui::{AsyncWindowContext, Context, Rgba, WeakEntity, Window};
+use futures::{FutureExt as _, StreamExt as _, channel::mpsc};
+use gpui::{App, Bounds, Context, Entity, Window, WindowHandle, px, size};
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::{collections::HashSet, path::PathBuf, rc::Rc, time::{Duration, Instant}};
 use tdlib_rs::{enums, functions, types};
 
 /// The page of the made-up bot
 pub const DEMO: &str = "demo";
 const DEMO_PAGE: &str = include_str!("../../assets/demo/miniapp.html");
+/// The option of TDLib with the bots that the user trusts. TDLib keeps it with
+/// the account, so every account has its own, and it goes with the log out.
+const TRUSTED: &str = "x_trusted_bots";
+/// The page looks at its size again: viewport_changed of attach_bot_webview.cpp
+pub const VIEWPORT: &str = "window.Telegram?.WebView?.receiveEvent?.('viewport_changed', \
+    { height: window.innerHeight, is_state_stable: true, is_expanded: true })";
 
 /// Where a mini app was opened from.
 #[derive(Clone, Debug)]
@@ -32,6 +42,12 @@ pub enum From {
     Game { message: i64 },
     /// A link to one of the bot's apps
     Link { name: String, start: String },
+    /// The menu of the paper clip, or a link to what the bot has there
+    Attach { url: String },
+    /// The main menu
+    Side,
+    /// The button over the answers of an inline bot
+    Switch { url: String },
 }
 
 #[derive(Clone, Debug)]
@@ -52,28 +68,69 @@ pub enum Kind {
 
 /// An open window with a page.
 pub struct Web {
-    window: WebWindow,
-    launch: Option<Launch>,
+    /// Another one for every window: answers that come late are for this one.
+    pub(super) serial: u64,
+    pub(super) window: WindowHandle<Panel>,
+    pub(super) panel: Entity<Panel>,
+    /// The page goes when this is dropped, and the window after it.
+    page: Rc<WebPage>,
+    pub(super) launch: Option<Launch>,
     /// What TDLib calls the open app, or zero
     id: i64,
     /// Whether to ask before closing
-    confirm: bool,
+    pub(super) confirm: bool,
+    /// When the user has touched the page or what is around it, and whether
+    /// that has opened a link already
+    touch: Option<(Instant, bool)>,
+    /// The question over the page, and its number
+    pub(super) asked: Option<(u64, Asked)>,
+    /// What the page wants of the computer, one after the other
+    pub(super) permits: Vec<(Permit, u32)>,
+    pub(super) full: bool,
+    /// The page has settings of its own: an entry in the menu
+    pub(super) settings: bool,
+    /// The bot is in a menu of the user, who has put it there.
+    pub(super) in_menu: Option<Place>,
+    /// Whether the page has sent a preview of a story, or is getting it
+    pub(super) busy: bool,
+}
+
+/// Where the user has put a bot
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    pub side: bool,
+    pub attach: bool,
 }
 
 /// What a mini app waits for while a box is open.
 pub enum Pending {
-    Phone,
     Invoice(String),
+    /// A message of the bot, for a chat that the user chooses
+    Message,
 }
 
-fn rgb(name: &str) -> u32 {
-    let color: Rgba = c(name).into();
-    let part = |value: f32| (value * 255.).round() as u32;
-    part(color.r) << 16 | part(color.g) << 8 | part(color.b)
+/// What an app needs to be allowed before it opens
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Gate {
+    /// The user has to say yes even to a bot that is trusted.
+    pub always: bool,
+    /// The bot wants to write to the user, and what the user has ticked.
+    pub write: Option<bool>,
+    /// The bot is not in the menu yet that it is opened from.
+    pub menu: Option<Join>,
+}
+
+/// How a bot asks for its place in a menu
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Join {
+    Attach,
+    Side,
+    /// Telegram wants its own words there about apps that are not from it.
+    Warned,
 }
 
 pub fn theme() -> types::ThemeParameters {
-    let color = |name| rgb(name) as i32;
+    let color = |name| number(c(name)) as i32;
     types::ThemeParameters {
         background_color: color("windowBg"),
         secondary_background_color: color("boxDividerBg"),
@@ -94,7 +151,7 @@ pub fn theme() -> types::ThemeParameters {
 }
 
 /// The same colours as a page expects them.
-fn theme_json() -> Value {
+pub(super) fn theme_json() -> Value {
     let color = |value: i32| format!("#{value:06x}");
     let t = theme();
     json!({ "theme_params": {
@@ -124,61 +181,6 @@ fn parameters() -> types::WebAppOpenParameters {
     }
 }
 
-/// "#c6613f" as a number
-fn color_of(value: &Value) -> Option<u32> {
-    let digits = value.as_str()?.strip_prefix('#').filter(|digits| digits.len() == 6)?;
-    u32::from_str_radix(digits, 16).ok()
-}
-
-/// What a page has sent: the name of the event and its data.
-fn parse(message: &str) -> Option<(String, Value)> {
-    let (name, data): (String, String) = serde_json::from_str(message).ok()?;
-    Some((name, serde_json::from_str(&data).unwrap_or(Value::Null)))
-}
-
-/// Answers to requests that this program cannot fulfil.
-fn refusal(name: &str, data: &Value) -> Option<(&'static str, Value)> {
-    let id = &data["req_id"];
-    let unsupported = json!({ "error": "UNSUPPORTED" });
-    let named = json!({ "req_id": id, "error": "UNSUPPORTED" });
-    Some(match name {
-        // A page must not read what the user has copied elsewhere.
-        "web_app_read_text_from_clipboard" => ("clipboard_text_received", json!({ "req_id": id })),
-        "web_app_request_write_access" => {
-            ("write_access_requested", json!({ "status": "cancelled" }))
-        }
-        "web_app_request_fullscreen" => ("fullscreen_failed", unsupported),
-        "web_app_biometry_get_info" => ("biometry_info_received", json!({ "available": false })),
-        "web_app_check_location" => ("location_checked", json!({ "available": false })),
-        "web_app_request_location" => ("location_requested", json!({ "available": false })),
-        "web_app_start_accelerometer" => ("accelerometer_failed", unsupported),
-        "web_app_start_gyroscope" => ("gyroscope_failed", unsupported),
-        "web_app_start_device_orientation" => ("device_orientation_failed", unsupported),
-        "web_app_set_emoji_status" => ("emoji_status_failed", unsupported),
-        "web_app_request_emoji_status_access" => {
-            ("emoji_status_access_requested", json!({ "status": "cancelled" }))
-        }
-        "web_app_send_prepared_message" => ("prepared_message_failed", unsupported),
-        "web_app_request_file_download" => {
-            ("file_download_requested", json!({ "status": "cancelled" }))
-        }
-        "web_app_add_to_home_screen" => ("home_screen_failed", unsupported),
-        "web_app_check_home_screen" => {
-            ("home_screen_checked", json!({ "status": "unsupported" }))
-        }
-        "web_app_open_scan_qr_popup" => ("scan_qr_popup_closed", Value::Null),
-        "web_app_request_safe_area" => {
-            ("safe_area_changed", json!({ "top": 0, "bottom": 0, "left": 0, "right": 0 }))
-        }
-        "web_app_request_content_safe_area" => {
-            ("content_safe_area_changed", json!({ "top": 0, "bottom": 0, "left": 0, "right": 0 }))
-        }
-        name if name.starts_with("web_app_device_storage") => ("device_storage_failed", named),
-        name if name.starts_with("web_app_secure_storage") => ("secure_storage_failed", named),
-        _ => return None,
-    })
-}
-
 /// The address of the game in a message
 async fn game(chat: i64, message: i64, client: i32) -> Result<String, types::Error> {
     let refuse = |text: &str| Err(types::Error { code: 400, message: text.into() });
@@ -196,15 +198,39 @@ async fn game(chat: i64, message: i64, client: i32) -> Result<String, types::Err
     }
 }
 
-impl Web {
-    fn answer(&self, name: &str, data: &Value) {
-        // JSON is also JavaScript.
-        self.window.run(format!("window.Telegram?.WebView?.receiveEvent?.({}, {data})", json!(name)));
-    }
+/// The address of an app, its number at Telegram, and whether it fills the screen
+async fn address(launch: &Launch, write: bool, client: i32) -> Result<(String, i64, bool), types::Error> {
+    let Launch { chat, bot, from } = launch.clone();
+    let plain = |enums::HttpUrl::HttpUrl(url)| (url.url, 0, false);
+    Ok(match from {
+        From::Button { url } | From::Attach { url } => {
+            let enums::WebAppInfo::WebAppInfo(info) =
+                functions::open_web_app(chat, bot, url, None, None, parameters(), client).await?;
+            (info.url, info.launch_id, false)
+        }
+        From::Keyboard { url, .. } | From::Switch { url } => {
+            plain(functions::get_web_app_url(bot, url, parameters(), client).await?)
+        }
+        From::Side => plain(functions::get_web_app_url(bot, String::new(), parameters(), client).await?),
+        From::Game { message } => (game(chat, message, client).await?, 0, false),
+        From::Main { start } => {
+            let enums::MainWebApp::MainWebApp(app) =
+                functions::get_main_web_app(chat, bot, start, parameters(), client).await?;
+            (app.url, 0, app.mode == enums::WebAppOpenMode::FullScreen)
+        }
+        From::Link { name, start } => {
+            plain(functions::get_web_app_link_url(chat, bot, name, start, write, parameters(), client).await?)
+        }
+    })
+}
+
+/// The trusted bots as they are kept: their numbers with commas between them
+fn read_trusted(text: &str) -> HashSet<i64> {
+    text.split(',').filter_map(|id| id.parse().ok()).filter(|id| *id > 0).collect()
 }
 
 /// Where pages keep their own data.
-fn data_folder(demo: bool, account: u32) -> PathBuf {
+pub(super) fn data_folder(demo: bool, account: u32) -> PathBuf {
     match account {
         _ if demo => std::env::temp_dir().join("rustgram-web-demo"),
         1 => td::root().join("web-data"),
@@ -213,27 +239,168 @@ fn data_folder(demo: bool, account: u32) -> PathBuf {
     }
 }
 
+impl Web {
+    pub(super) fn answer(&self, name: &str, data: &Value) {
+        // JSON is also JavaScript.
+        self.page.tell(Job::Run(format!("window.Telegram?.WebView?.receiveEvent?.({}, {data})", json!(name))));
+    }
+
+    pub(super) fn tell(&self, job: Job) {
+        self.page.tell(job);
+    }
+
+    pub(super) fn touched(&mut self) {
+        self.touch = Some((Instant::now(), false));
+    }
+
+    /// Whether the user has done something with the page lately
+    pub(super) fn fresh(&self, within: Duration) -> bool {
+        self.touch.is_some_and(|(at, _)| at.elapsed() < within)
+    }
+
+    /// The same for a link, and only one link opens by one touch.
+    pub(super) fn may_link(&mut self) -> bool {
+        // kProcessClickTimeout
+        let may = self.fresh(Duration::from_secs(3)) && self.touch.is_some_and(|(_, used)| !used);
+        if let (true, Some((_, used))) = (may, &mut self.touch) {
+            *used = true;
+        }
+        may
+    }
+}
+
 impl Rustgram {
-    fn client_id(&self) -> Option<i32> {
+    pub(super) fn client_id(&self) -> Option<i32> {
         self.td.as_ref().map(|td| td.client)
     }
 
     /// Opens a mini app. The first time the user is asked, because the bot
     /// learns who opens it.
     pub fn launch(&mut self, launch: Launch, window: &mut Window, cx: &mut Context<Self>) {
-        // A game may be passed on by anybody, so it is asked about every time.
-        let game = matches!(launch.from, From::Game { .. });
-        if self.trusted_bots.contains(&launch.bot) && !game {
-            self.start_app(launch, window, cx);
-        } else {
-            self.ask(Dialog::App(launch), window, cx);
+        self.launch_from(launch, false, window, cx)
+    }
+
+    /// `hidden` is for a link with other words over it. They may promise
+    /// something else, so the user is asked about it every time.
+    pub fn launch_from(&mut self, mut launch: Launch, hidden: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::app::lock::on() {
+            return;
+        }
+        match &launch.from {
+            // Anybody may pass a game on, so it is asked about every time.
+            From::Game { .. } => return self.ask(Dialog::App(launch), window, cx),
+            From::Button { url } if url.is_empty() => launch.from = From::Attach { url: String::new() },
+            _ => {}
+        }
+        let Some(client) = self.client_id() else {
+            let mut gate = Gate { always: hidden, ..Gate::default() };
+            match launch.from {
+                From::Link { .. } => gate.write = Some(true),
+                From::Attach { .. } if !self.trusted_bots.contains(&launch.bot) => gate.menu = Some(Join::Attach),
+                From::Side if !self.trusted_bots.contains(&launch.bot) => gate.menu = Some(Join::Warned),
+                _ => {}
+            }
+            return self.ask_launch(launch, gate, window, cx);
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            if !this.update(cx, |this, _| this.bots.known).unwrap_or(true) {
+                let kept = functions::get_option(TRUSTED.into(), client).await;
+                let _ = this.update(cx, |this, _| {
+                    // What could not be read must not be written over.
+                    this.bots.known = kept.is_ok();
+                    if let Ok(enums::OptionValue::String(kept)) = kept {
+                        this.trusted_bots.extend(read_trusted(&kept.value));
+                    }
+                });
+            }
+            let mut gate = Gate { always: hidden, ..Gate::default() };
+            let trouble = match &launch.from {
+                // It must be known before a link to it can be made.
+                From::Link { name, .. } => match functions::search_web_app(launch.bot, name.clone(), client).await {
+                    Ok(enums::FoundWebApp::FoundWebApp(app)) => {
+                        gate.always |= !app.skip_confirmation;
+                        gate.write = app.request_write_access.then_some(true);
+                        None
+                    }
+                    Err(_) => Some("lng_username_app_not_found"),
+                },
+                From::Attach { .. } | From::Side => {
+                    match functions::get_attachment_menu_bot(launch.bot, client).await {
+                        Ok(enums::AttachmentMenuBot::AttachmentMenuBot(bot)) => {
+                            let side = matches!(launch.from, From::Side);
+                            gate.menu = join(&bot, side);
+                            gate.write = bot.request_write_access.then_some(true).filter(|_| gate.menu.is_some());
+                            let there = if side { bot.show_in_side_menu } else { bot.show_in_attachment_menu };
+                            (!there).then_some("lng_bot_menu_not_supported")
+                        }
+                        Err(_) => Some("lng_bot_menu_not_supported"),
+                    }
+                }
+                _ => None,
+            };
+            let _ = this.update_in(cx, |this, window, cx| match trouble {
+                Some(words) => this.notify_user(t(words).into(), cx),
+                None => this.ask_launch(launch, gate, window, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// confirmOpen, confirmAppOpen and confirmAddToMenu
+    fn ask_launch(&mut self, launch: Launch, gate: Gate, window: &mut Window, cx: &mut Context<Self>) {
+        // It may have been locked while Telegram was asked.
+        if crate::app::lock::on() {
+            return;
+        }
+        let known = matches!(launch.from, From::Attach { .. } | From::Side)
+            || self.trusted_bots.contains(&launch.bot)
+            || self.badges.get(&launch.bot).is_some_and(|badge| badge.verified);
+        if known && !gate.always && gate.menu.is_none() {
+            return self.run_app(launch, false, window, cx);
+        }
+        self.ask_goal(Goal::Launch(launch, gate), window, cx);
+    }
+
+    /// The user has agreed.
+    pub fn launch_agreed(&mut self, launch: Launch, gate: Gate, window: &mut Window, cx: &mut Context<Self>) {
+        let write = gate.write == Some(true);
+        self.trust(launch.bot, cx);
+        let Some(join) = gate.menu else { return self.run_app(launch, write, window, cx) };
+        let done = if join == Join::Attach { "lng_bot_add_to_menu_done" } else { "lng_bot_add_to_side_menu_done" };
+        let Some(client) = self.client_id() else {
+            self.notify_user(t(done).into(), cx);
+            return self.run_app(launch, write, window, cx);
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let added = functions::toggle_bot_is_added_to_attachment_menu(launch.bot, true, write, client).await;
+            let _ = this.update_in(cx, |this, window, cx| match added {
+                Ok(_) => {
+                    this.notify_user(t(done).into(), cx);
+                    this.run_app(launch, write, window, cx);
+                }
+                Err(error) => this.notify_user(app_trouble(&error.message), cx),
+            });
+        })
+        .detach();
+    }
+
+    fn trust(&mut self, bot: i64, cx: &mut Context<Self>) {
+        if !self.trusted_bots.insert(bot) {
+            return;
+        }
+        if let Some(client) = self.client_id().filter(|_| self.bots.known) {
+            let all: Vec<String> = self.trusted_bots.iter().map(i64::to_string).collect();
+            let value = enums::OptionValue::String(types::OptionValueString { value: all.join(",") });
+            self.request(cx, functions::set_option(TRUSTED.into(), Some(value), client));
         }
     }
 
+    /// Opens what the user has agreed to in the box about a game.
     pub fn start_app(&mut self, launch: Launch, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(launch.from, From::Game { .. }) {
-            self.trusted_bots.insert(launch.bot);
-        }
+        self.run_app(launch, false, window, cx);
+    }
+
+    fn run_app(&mut self, launch: Launch, write: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.close_web(Kind::App, cx);
         let title = self.chat_name(launch.bot);
         let Some(client) = self.client_id() else {
@@ -241,57 +408,20 @@ impl Rustgram {
             return;
         };
         cx.spawn_in(window, async move |this, cx| {
-            let Launch { chat, bot, from } = launch.clone();
-            let address = |found: Result<enums::HttpUrl, _>| {
-                found.map(|enums::HttpUrl::HttpUrl(url)| (url.url, 0))
-            };
-            let found = match from {
-                From::Button { url } => {
-                    functions::open_web_app(chat, bot, url, None, None, parameters(), client)
-                        .await
-                        .map(|enums::WebAppInfo::WebAppInfo(info)| (info.url, info.launch_id))
-                }
-                From::Keyboard { url, .. } => {
-                    address(functions::get_web_app_url(bot, url, parameters(), client).await)
-                }
-                From::Game { message } => game(chat, message, client).await.map(|url| (url, 0)),
-                From::Main { start } => {
-                    functions::get_main_web_app(chat, bot, start, parameters(), client)
-                        .await
-                        .map(|enums::MainWebApp::MainWebApp(app)| (app.url, 0))
-                }
-                From::Link { name, start } => {
-                    // It must be known before a link to it can be made.
-                    match functions::search_web_app(bot, name.clone(), client).await {
-                        Ok(_) => address(
-                            functions::get_web_app_link_url(
-                                chat,
-                                bot,
-                                name,
-                                start,
-                                false,
-                                parameters(),
-                                client,
-                            )
-                            .await,
-                        ),
-                        Err(error) => Err(error),
-                    }
-                }
-            };
+            let found = address(&launch, write, client).await;
             let _ = this.update_in(cx, |this, window, cx| match found {
-                Ok((url, id)) => {
+                Ok((url, id, full)) => {
                     let page = Page::Url(url);
+                    this.bots.full = full;
                     this.show_page(Kind::App, title, page, Some(launch), id, window, cx);
                 }
-                Err(error) => this
-                    .notify_user(format!("Мини-приложение не открылось: {}", error.message), cx),
+                Err(error) => this.notify_user(app_trouble(&error.message), cx),
             });
         })
         .detach();
     }
 
-    fn slot(&mut self, kind: Kind) -> &mut Option<Web> {
+    pub(super) fn slot(&mut self, kind: Kind) -> &mut Option<Web> {
         if kind == Kind::App { &mut self.web_app } else { &mut self.web_card }
     }
 
@@ -305,49 +435,137 @@ impl Rustgram {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let full = std::mem::take(&mut self.bots.full) && kind == Kind::App;
         // The passcode has closed the pages, and one that was on its way stays away.
-        if crate::app::lock::on() {
+        if crate::app::lock::on() || matches!(&page, Page::Url(url) if !is_safe(url)) {
             if let (true, Some(client)) = (id != 0, self.client_id()) {
                 self.request(cx, functions::close_web_app(id, client));
             }
+            if !crate::app::lock::on() {
+                self.notify_user(t("own_page_failed").into(), cx);
+            }
             return;
         }
-        let near = hidden::handle(window);
+        self.bots.serial += 1;
+        let serial = self.bots.serial;
         let folder = data_folder(self.td.is_none(), self.number);
-        let colors = (rgb("windowBg"), rgb("windowFg"));
+        let back = number(c("windowBg"));
+        let bot = launch.as_ref().map(|launch| launch.bot);
+        let name = bot.and_then(|bot| match &self.td {
+            Some(td) => td.usernames.get(&bot).cloned(),
+            None => Some("weather_bot".into()),
+        });
+        let foot = name.map(|name| format!("@{name}")).unwrap_or_default();
+        let in_menu = bot.and_then(|bot| self.menu_place(bot, launch.as_ref().map(|launch| &launch.from)));
+        // botWebViewPanelSize
+        let room = if kind == Kind::App { size(px(384.), px(694.)) } else { size(px(520.), px(720.)) };
+        let near: Bounds<_> = window.bounds();
         cx.spawn_in(window, async move |this, cx| {
-            let (sender, mut events) = futures::channel::mpsc::unbounded();
-            let size = if kind == Kind::App { (420, 720) } else { (520, 720) };
+            let (sender, mut events) = mpsc::unbounded();
             // Outside of GPUI's work, see `webview`.
-            let opened = WebWindow::open(near, &title, size, colors, page, &folder, sender);
-            let opened = match opened {
+            let opened = async {
+                let (window, panel, handle) = panel::open(title, foot, (near, room), sender.clone(), cx).await?;
+                match WebPage::open(handle, back, page, &folder, sender) {
+                    Ok((page, end)) => Ok((window, panel, Rc::new(page), end)),
+                    Err(error) => {
+                        let _ = cx.update(|_, cx| panel::close(window, cx));
+                        Err(error)
+                    }
+                }
+            };
+            let (panel_window, panel, page, end) = match opened.await {
                 Ok(opened) => opened,
                 Err(error) => {
                     eprintln!("web: {error:#}");
                     let _ = this.update(cx, |this, cx| {
-                        this.notify_user("Страница не открылась. Нужен WebView2".into(), cx)
+                        this.notify_user(t("own_page_failed").into(), cx);
+                        if let (true, Some(client)) = (id != 0, this.client_id()) {
+                            this.request(cx, functions::close_web_app(id, client));
+                        }
                     });
                     return;
                 }
             };
-            let web = Web { window: opened, launch, id, confirm: false };
-            let kept = this.update(cx, |this, cx| {
+            let weak = Rc::downgrade(&page);
+            let web = Web {
+                serial,
+                window: panel_window,
+                panel: panel.clone(),
+                page,
+                launch,
+                id,
+                confirm: false,
+                touch: None,
+                asked: None,
+                permits: Vec::new(),
+                full: false,
+                settings: false,
+                in_menu,
+                busy: false,
+            };
+            let _ = this.update(cx, |this, cx| {
+                panel.update(cx, |panel, cx| panel.set_page(weak, cx));
+                // One that was opened meanwhile goes.
+                this.close_web(kind, cx);
                 *this.slot(kind) = Some(web);
+                this.app_menu(cx);
+                if full {
+                    this.app_full(true, cx);
+                }
                 // It takes a while to open, and the passcode may have come.
                 if crate::app::lock::on() {
                     this.close_web(kind, cx);
                 }
             });
-            if kept.is_err() {
-                return;
-            }
-            while let Some(event) = events.next().await {
-                if !handle(&this, kind, event, cx) {
-                    break;
+            // The page is gone when nobody holds it any more, whoever that was.
+            let mut end = end.fuse();
+            loop {
+                futures::select_biased! {
+                    _ = end => break,
+                    event = events.next() => {
+                        let Some(event) = event else { break };
+                        let _ = this.update_in(cx, |this, window, cx| {
+                            // What a window that is closed has still said
+                            if this.slot(kind).as_ref().is_some_and(|web| web.serial == serial) {
+                                this.on_web(kind, event, window, cx);
+                            }
+                        });
+                    }
                 }
             }
+            let _ = cx.update(|_, cx| panel::close(panel_window, cx));
         })
         .detach();
+    }
+
+    /// The user leaves the account. What its pages have kept is not for
+    /// whoever signs in here next.
+    pub fn forget_web(&mut self, cx: &mut Context<Self>) {
+        self.close_all_web(cx);
+        self.trusted_bots.clear();
+        if self.td.is_none() {
+            return;
+        }
+        let folder = data_folder(false, self.number);
+        // ponytail: the browser lets go of its files a while after its window;
+        // a program that is closed in these seconds leaves them there.
+        std::thread::spawn(move || {
+            for _ in 0..20 {
+                match std::fs::remove_dir_all(&folder) {
+                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                        std::thread::sleep(Duration::from_millis(500))
+                    }
+                    _ => return,
+                }
+            }
+        });
+    }
+
+    /// The account goes, and no page of it stays.
+    pub fn close_all_web(&mut self, cx: &mut Context<Self>) {
+        for kind in [Kind::App, Kind::Card, Kind::Check] {
+            self.close_web(kind, cx);
+        }
     }
 
     pub fn close_web(&mut self, kind: Kind, cx: &mut Context<Self>) {
@@ -376,11 +594,18 @@ impl Rustgram {
         }
     }
 
+    /// An answer that took its time, for the window that has asked
+    pub(super) fn answer_late(&self, serial: u64, name: &str, data: Value) {
+        if let Some(web) = self.web_app.as_ref().filter(|web| web.serial == serial) {
+            web.answer(name, &data);
+        }
+    }
+
     /// The box that a mini app has asked for was closed.
     pub fn cancel_pending(&mut self) {
         match self.web_pending.take() {
-            Some(Pending::Phone) => {
-                self.answer_app("phone_requested", json!({ "status": "cancelled" }))
+            Some(Pending::Message) => {
+                self.answer_app("prepared_message_failed", json!({ "error": "USER_DECLINED" }))
             }
             Some(Pending::Invoice(slug)) => {
                 self.answer_app("invoice_closed", json!({ "slug": slug, "status": "cancelled" }))
@@ -389,143 +614,23 @@ impl Rustgram {
         }
     }
 
-    /// Brings the main window to the front, because a box has opened there.
-    fn come_forward(&self, window: &mut Window) {
+    /// Brings the main window to the front with the account of the page,
+    /// because a box has opened there.
+    pub(super) fn come_forward(&self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(Ask::Show(self.number));
         if !hidden::on() {
             window.activate_window();
         }
     }
 
-    fn on_web_link(&mut self, kind: Kind, url: String, window: &mut Window, cx: &mut Context<Self>) {
-        // The provider sends the user back to Telegram when it is done.
-        if kind != Kind::App && crate::messages::interact::is_telegram(&url) {
-            self.close_web(kind, cx);
-            return;
+    /// Which menus of the user a bot is in
+    fn menu_place(&self, bot: i64, from: Option<&From>) -> Option<Place> {
+        if self.td.is_none() {
+            let side = matches!(from, Some(From::Side));
+            return (side || matches!(from, Some(From::Attach { .. }))).then_some(Place { side, attach: !side });
         }
-        self.come_forward(window);
-        self.follow(Link::Hidden(url), window, cx);
-    }
-
-    fn on_web_message(
-        &mut self,
-        kind: Kind,
-        name: &str,
-        data: Value,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let text = |name: &str| data[name].as_str().unwrap_or_default().to_string();
-        if kind != Kind::App {
-            match name {
-                "payment_form_submit" if kind == Kind::Card => {
-                    self.on_card(text("title"), data["credentials"].to_string(), window, cx)
-                }
-                "web_app_close" => self.close_web(kind, cx),
-                _ => {}
-            }
-            return;
-        }
-        let Some(web) = &mut self.web_app else { return };
-        match name {
-            "web_app_close" => self.close_web(kind, cx),
-            "web_app_request_theme" => web.answer("theme_changed", &theme_json()),
-            "web_app_setup_closing_behavior" => {
-                web.confirm = data["need_confirmation"].as_bool().unwrap_or(false)
-            }
-            "web_app_setup_main_button" | "web_app_setup_secondary_button" => {
-                web.window.set_strip(name == "web_app_setup_secondary_button", |strip| {
-                    let flag = |name: &str, old| data[name].as_bool().unwrap_or(old);
-                    strip.shown = flag("is_visible", strip.shown);
-                    strip.active = flag("is_active", strip.active);
-                    if let Some(text) = data["text"].as_str() {
-                        strip.text = text.trim().to_string();
-                    }
-                    if flag("is_progress_visible", false) {
-                        strip.active = false;
-                    }
-                    strip.bg = color_of(&data["color"]).unwrap_or(rgb("windowBgActive"));
-                    strip.fg = color_of(&data["text_color"]).unwrap_or(rgb("windowFgActive"));
-                    strip.shown &= !strip.text.is_empty();
-                })
-            }
-            "web_app_setup_back_button" => {
-                web.window.set_back(data["is_visible"].as_bool().unwrap_or(false))
-            }
-            "web_app_open_link" => self.on_web_link(kind, text("url"), window, cx),
-            "web_app_open_tg_link" => {
-                let path = text("path_full");
-                if path.starts_with('/') {
-                    self.on_web_link(kind, format!("https://t.me{path}"), window, cx);
-                }
-            }
-            "web_app_data_send" => self.send_app_data(text("data"), cx),
-            "web_app_request_phone" => {
-                let Some(chat) = web.launch.as_ref().map(|launch| launch.bot) else { return };
-                if self.web_pending.is_none() && self.dialog.is_none() {
-                    self.come_forward(window);
-                    self.ask(Dialog::Phone { bot: chat }, window, cx);
-                    self.web_pending = Some(Pending::Phone);
-                } else {
-                    self.answer_app("phone_requested", json!({ "status": "cancelled" }));
-                }
-            }
-            "web_app_open_invoice" => {
-                self.come_forward(window);
-                self.open_invoice(text("slug"), true, window, cx);
-            }
-            "web_app_invoke_custom_method" => self.call_custom_method(&data, cx),
-            _ => {
-                if let Some((name, data)) = refusal(name, &data) {
-                    web.answer(name, &data);
-                }
-            }
-        }
-    }
-
-    /// Buttons below the composer open apps that give their result this way.
-    fn send_app_data(&mut self, data: String, cx: &mut Context<Self>) {
-        let launch = self.web_app.as_ref().and_then(|web| web.launch.clone());
-        let Some(Launch { bot, from: From::Keyboard { text, .. }, .. }) = launch else { return };
-        if data.is_empty() || data.len() > 4096 {
-            return;
-        }
-        if let Some(client) = self.client_id() {
-            self.attempt("Бот не получил данные", cx, async move {
-                functions::send_web_app_data(bot, text, data, client).await?;
-                Ok(())
-            });
-        }
-        self.close_web(Kind::App, cx);
-    }
-
-    /// How apps keep their data at Telegram.
-    fn call_custom_method(&mut self, data: &Value, cx: &mut Context<Self>) {
-        let id = data["req_id"].clone();
-        let method = data["method"].as_str().unwrap_or_default().to_string();
-        let params = data["params"].to_string();
-        let bot = self.web_app.as_ref().and_then(|web| web.launch.as_ref()).map(|l| l.bot);
-        let (Some(client), Some(bot)) = (self.client_id(), bot) else {
-            let answer = json!({ "req_id": id, "error": "UNSUPPORTED" });
-            self.answer_app("custom_method_invoked", answer);
-            return;
-        };
-        cx.spawn(async move |this, cx| {
-            let found = functions::send_web_app_custom_request(bot, method, params, client).await;
-            let answer = match found {
-                Ok(enums::CustomRequestResult::CustomRequestResult(found)) => {
-                    let result: Value = serde_json::from_str(&found.result).unwrap_or_default();
-                    json!({ "req_id": id, "result": result })
-                }
-                Err(error) => json!({ "req_id": id, "error": error.message }),
-            };
-            let _ = this.update(cx, |this, _| {
-                let same = this.web_app.as_ref().and_then(|web| web.launch.as_ref());
-                if same.is_some_and(|launch| launch.bot == bot) {
-                    this.answer_app("custom_method_invoked", answer);
-                }
-            });
-        })
-        .detach();
+        let known = self.attaching.bots.iter().find(|known| known.bot_user_id == bot && known.is_added)?;
+        Some(Place { side: known.show_in_side_menu, attach: known.show_in_attachment_menu })
     }
 
     /// The button that a bot has instead of the list of its commands.
@@ -540,7 +645,8 @@ impl Rustgram {
         }
     }
 
-    /// A link to an app of a bot. Without a name it is the main one.
+    /// A link to an app of a bot. Without a name it is the main one. The
+    /// words of a hidden link may promise something else.
     pub fn open_app_link(
         &mut self,
         bot: String,
@@ -549,66 +655,91 @@ impl Rustgram {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(client) = self.client_id() else { return };
+        let from = match name {
+            Some(name) => From::Link { name, start },
+            None => From::Main { start },
+        };
+        self.open_bot_link(bot, from, true, window, cx);
+    }
+
+    /// Finds the bot of a link and opens its app.
+    pub fn open_bot_link(
+        &mut self,
+        bot: String,
+        from: From,
+        hidden: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(client) = self.client_id() else {
+            let known = self.people.iter().find(|(_, person)| person.username == bot).map(|(id, _)| *id);
+            let bot = known.or(self.selected).unwrap_or_default();
+            return self.launch_from(Launch { chat: bot, bot, from }, hidden, window, cx);
+        };
         cx.spawn_in(window, async move |this, cx| {
-            let found = functions::search_public_chat(bot, client).await;
-            let user = match found {
-                Ok(enums::Chat::Chat(types::Chat {
-                    r#type: enums::ChatType::Private(person),
-                    ..
-                })) => person.user_id,
-                _ => {
-                    let text = "Не удалось найти этого бота".to_string();
-                    let _ = this.update(cx, |this, cx| this.notify_user(text, cx));
-                    return;
-                }
-            };
-            let from = match name {
-                Some(name) => From::Link { name, start },
-                None => From::Main { start },
+            let Some(user) = named_user(bot, client).await else {
+                let _ = this.update(cx, |this, cx| this.notify_user(t("own_bot_not_found").into(), cx));
+                return;
             };
             let launch = Launch { chat: user, bot: user, from };
-            let _ = this.update_in(cx, |this, window, cx| this.launch(launch, window, cx));
+            let _ = this.update_in(cx, |this, window, cx| this.launch_from(launch, hidden, window, cx));
         })
         .detach();
     }
 }
 
-/// Returns whether the window is still there.
-fn handle(
-    this: &WeakEntity<Rustgram>,
-    kind: Kind,
-    event: Event,
-    cx: &mut AsyncWindowContext,
-) -> bool {
-    this.update_in(cx, |this, window, cx| {
-        if this.slot(kind).is_none() {
-            return false;
-        }
-        match event {
-            Event::Message(message) => {
-                if let Some((name, data)) = parse(&message) {
-                    this.on_web_message(kind, &name, data, window, cx);
-                }
-            }
-            Event::Link(url) => this.on_web_link(kind, url, window, cx),
-            Event::Main => this.answer_app("main_button_pressed", Value::Null),
-            Event::Second => this.answer_app("secondary_button_pressed", Value::Null),
-            Event::Back => this.answer_app("back_button_pressed", Value::Null),
-            Event::Closed => match this.slot(kind) {
-                Some(web) if web.confirm => web.window.run(
-                    "TelegramWebviewProxy.postEvent('rustgram_confirm_close')".into(),
-                ),
-                _ => this.close_web(kind, cx),
-            },
-            Event::Failed(error) => {
-                this.close_web(kind, cx);
-                this.notify_user(format!("Страница не открылась: {error}"), cx);
-            }
-        }
-        this.slot(kind).is_some()
-    })
-    .unwrap_or(false)
+/// Whose name it is, unless it is a group or a channel
+pub(super) async fn named_user(name: String, client: i32) -> Option<i64> {
+    match functions::search_public_chat(name, client).await {
+        Ok(enums::Chat::Chat(types::Chat { r#type: enums::ChatType::Private(person), .. })) => Some(person.user_id),
+        _ => None,
+    }
+}
+
+/// Whether the user has to be asked about the place of a bot in a menu
+fn join(bot: &types::AttachmentMenuBot, side: bool) -> Option<Join> {
+    match (bot.is_added, side) {
+        (_, true) if bot.show_disclaimer_in_side_menu => Some(Join::Warned),
+        (true, _) => None,
+        (false, true) => Some(Join::Side),
+        (false, false) => Some(Join::Attach),
+    }
+}
+
+fn app_trouble(message: &str) -> String {
+    match message {
+        "BOT_INVALID" => t("lng_bot_menu_not_supported").into(),
+        "BOT_APP_INVALID" | "BOT_APP_SHORTNAME_INVALID" => t("lng_username_app_not_found").into(),
+        other => crate::kit::lang::tf("own_app_failed", &[("reason", other)]),
+    }
+}
+
+/// The colour that a page has chosen for a part of its window
+pub(super) fn tint(value: &Value) -> Option<Tint> {
+    match value["color_key"].as_str() {
+        Some("secondary_bg_color") => return Some(Tint::Named("boxDividerBg")),
+        Some("bottom_bar_bg_color" | "bg_color") => return Some(Tint::Named("windowBg")),
+        _ => {}
+    }
+    color_of(&value["color"]).map(Tint::Rgb)
+}
+
+/// "#c6613f" as a number
+pub(super) fn color_of(value: &Value) -> Option<u32> {
+    let digits = value.as_str()?.strip_prefix('#').filter(|digits| digits.len() == 6)?;
+    let right = digits.bytes().all(|digit| digit.is_ascii_hexdigit());
+    u32::from_str_radix(digits, 16).ok().filter(|_| right)
+}
+
+/// Asks a page's window for something, if there is one.
+pub(super) fn on_panel(
+    web: &Option<Web>,
+    cx: &mut App,
+    change: impl FnOnce(&mut Panel, &mut Context<Panel>),
+) {
+    if let Some(web) = web {
+        web.panel.update(cx, change);
+    }
 }
 
 #[cfg(test)]
@@ -616,22 +747,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pages_are_understood() {
-        let (name, data) = parse(r#"["web_app_open_link","{\"url\":\"https://a.b\"}"]"#).unwrap();
-        assert_eq!((name.as_str(), data["url"].as_str()), ("web_app_open_link", Some("https://a.b")));
-        assert_eq!(parse(r#"["web_app_close",""]"#), Some(("web_app_close".into(), Value::Null)));
-        assert!(parse("[1,2]").is_none() && parse("").is_none());
+    fn only_real_colours_are_taken() {
         assert_eq!(color_of(&json!("#c6613f")), Some(0xC6613F));
-        assert!(color_of(&json!("red")).is_none() && color_of(&Value::Null).is_none());
+        for bad in [json!("red"), Value::Null, json!("#+12345"), json!("#12345"), json!("#ййй"), json!(7)] {
+            assert!(color_of(&bad).is_none(), "{bad}");
+        }
+        let named = json!({ "color_key": "secondary_bg_color", "color": "#000000" });
+        assert_eq!(tint(&named), Some(Tint::Named("boxDividerBg")));
+        assert_eq!(tint(&json!({ "color": "#000001" })), Some(Tint::Rgb(1)));
+        assert_eq!(tint(&json!({ "color_key": "historyTextInFg" })), None);
+        let color = theme_json()["theme_params"]["button_color"].as_str().unwrap().to_string();
+        assert!(color.len() == 7 && color.starts_with('#'), "{color}");
     }
 
     #[test]
-    fn copied_text_is_not_given_away() {
-        let (name, data) =
-            refusal("web_app_read_text_from_clipboard", &json!({ "req_id": "7" })).unwrap();
-        assert_eq!((name, data), ("clipboard_text_received", json!({ "req_id": "7" })));
-        assert!(refusal("web_app_ready", &Value::Null).is_none());
-        let color = theme_json()["theme_params"]["button_color"].as_str().unwrap().to_string();
-        assert!(color.len() == 7 && color.starts_with('#'), "{color}");
+    fn trusted_bots_are_read_back() {
+        assert_eq!(read_trusted("5,7"), HashSet::from([5, 7]));
+        assert_eq!(read_trusted("5,,x,-3, 8,7"), HashSet::from([5, 7]));
+        assert!(read_trusted("").is_empty());
+    }
+
+    #[test]
+    fn a_bot_asks_for_its_place_once() {
+        let mut bot = types::AttachmentMenuBot::default();
+        assert_eq!(join(&bot, false), Some(Join::Attach));
+        assert_eq!(join(&bot, true), Some(Join::Side));
+        bot.is_added = true;
+        assert_eq!((join(&bot, false), join(&bot, true)), (None, None));
+        // Telegram wants its words to be read even about a bot that is there.
+        bot.show_disclaimer_in_side_menu = true;
+        assert_eq!((join(&bot, false), join(&bot, true)), (None, Some(Join::Warned)));
     }
 }
