@@ -184,16 +184,16 @@
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
 | Лента историй над списком чатов | dialogs/ui/dialogs_stories_list.cpp:96, :420 | stories/story.rs:472, 528; stories/unfold.rs:131 | частично | протяжка тачпадом без пружины | S | вид |
-| Кольцо историй на аватарах, новое и просмотренное | dialogs/ui/dialogs_stories_list.cpp:420 | stories/story.rs:432, ui/chat_list.rs:362 | частично | кольцо одного цвета, без градиента, сегментов и цвета «близкие друзья»; из профиля и шапки чата истории не открываются | S | вид |
+| Кольцо историй на аватарах, новое и просмотренное | dialogs/ui/dialogs_stories_list.cpp:420 | stories/ring.rs:101, stories/story.rs:527, :559, ui/chat_list.rs:1089 | частично | градиент и сегменты по числу историй есть (отдельного цвета «близкие друзья» в эталоне нет); из профиля и шапки чата истории не открываются | S | вид |
 | Меню автора в ленте: скрыть в архив, профиль, написать | dialogs/ui/dialogs_stories_content.cpp:300 | – | нет | правая кнопка по автору | S | редкое |
 | Скрытые истории в папке «Архив» | data/data_stories.cpp:297, :1375 | – (telegram/requests.rs:847, :857: только основной список) | нет | второй список и перенос между ними | S | редкое |
 | Просмотр: фото 5 с, видео, полоски прогресса, переход к следующему автору | media/stories/media_stories_controller.cpp:71, :853, :1417, media/stories/media_stories_slider.cpp:26 | stories/story.rs:20, :213, :325, :341, :573 | есть | – | – | повседневное |
 | Листание: клик по краям, стрелки, ←/→, Esc | media/stories/media_stories_controller.cpp:1916, media/view/media_view_overlay_widget.cpp:7939 | stories/story.rs:376, :639, :787 | есть | – | – | повседневное |
 | Пауза: пробел, кнопка, удержание мыши | media/stories/media_stories_controller.cpp:1520, media/stories/media_stories_header.cpp:340 | stories/story.rs:392, :399, :691 | частично | нет паузы удержанием | S | вид |
-| Превью соседних авторов по бокам | media/stories/media_stories_sibling.cpp:253, media/stories/media_stories_controller.cpp:74 | – (stories/story.rs:787: только стрелки) | нет | уменьшенные истории соседей с именем | M | вид |
+| Превью соседних авторов по бокам | media/stories/media_stories_sibling.cpp:253, media/stories/media_stories_controller.cpp:74 | stories/beside.rs:91, :251 | есть | – | – | вид |
 | Шапка: автор, время, переход в профиль | media/stories/media_stories_header.cpp:303 | stories/story.rs:652 | частично | нет значка приватности, пометки «изменено», автора репоста | S | вид |
 | Звук видео: выключить, громкость | media/stories/media_stories_header.cpp:341, media/view/media_view_overlay_widget.cpp:6409 | stories/story.rs:728 | частично | только «без звука», ползунка нет | S | вид |
-| Подпись истории | media/view/media_view_story_caption.cpp:18, media/view/media_view_overlay_widget.cpp:2020, media/stories/media_stories_caption_full_view.cpp:27 | stories/story.rs:610, :741 | частично | простой текст без оформления, ссылок и упоминаний; длинная обрезается, «Показать ещё» нет | M | повседневное |
+| Подпись истории | media/view/media_view_story_caption.cpp:18, media/view/media_view_overlay_widget.cpp:2020, media/stories/media_stories_caption_full_view.cpp:27 | stories/caption.rs:33, :90; stories/story.rs:120 | есть | – | – | повседневное |
 | Отметка о просмотре | media/stories/media_stories_controller.cpp:1380, data/data_stories.cpp:1275 | telegram/requests.rs:872, :907, stories/story.rs:309 | есть | – | – | повседневное |
 | Ответ текстом | media/stories/media_stories_reply.cpp:175, :251 | stories/story.rs:416, :753, telegram/requests.rs:922 | есть | – | – | повседневное |
 | Ответ стикером, GIF, панель эмодзи в поле | media/stories/media_stories_reply.cpp:385, :464 | – | нет | панель и отправка в ответ на историю | M | повседневное |
@@ -210,7 +210,7 @@
 | Прямые эфиры в историях | media/view/media_view_video_stream.cpp:30, media/stories/media_stories_header.cpp:310, media/view/media_view_overlay_widget.cpp:5215 | – (telegram/requests.rs:862, :1021: эфиры отброшены) | нет | показ эфира в ленте, поток видео, комментарии, платные реакции | L | редкое |
 | Открыть историю по ссылке и из пересланного сообщения | window/window_session_controller.cpp:847 | telegram/deep.rs:52, :150, stories/story.rs:141, :187 | есть | – | – | редкое |
 | Заглушка для неподдерживаемой истории | media/stories/media_stories_controller.cpp:254 | stories/story.rs:566 | есть | – | – | редкое |
-| Предзагрузка следующих историй | media/stories/media_stories_controller.cpp:828, data/data_stories.cpp:602 | – | нет | загрузка заранее | S | вид |
+| Предзагрузка следующих историй | media/stories/media_stories_controller.cpp:828, data/data_stories.cpp:602 | stories/beside.rs:131, :179 | есть | – | – | вид |
 
 ## Истории: свои, профиль, публикация
 

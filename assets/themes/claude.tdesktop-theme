@@ -211,6 +211,11 @@ groupCallMenuBgOver: #3a3a37;
 groupCallMenuBgRipple: #454541;
 mediaviewMenuBgOver: #454541;
 mediaviewTextLinkFg: #e08a6d;
+// The ring of the stories and the microphone of a group call
+groupCallLive1: #6fae73;
+groupCallLive2: #a9ad5c;
+groupCallMuted1: #d97757;
+groupCallMuted2: #e6a45f;
 // The field under a story
 groupCallMembersBg: historyComposeAreaBg;
 groupCallMembersFg: historyComposeAreaFg;
