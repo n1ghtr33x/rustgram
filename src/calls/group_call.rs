@@ -2,15 +2,16 @@
 //! user sees of them is in `group_view`, the sound itself in `call_helper`.
 
 use crate::{
-    calls::call_video::Picture,
-    calls::call_view::Films,
-    calls::call::Helper,
+    calls::call_video::{OWN, Picture, THEIRS},
+    calls::call_view::{Films, Images},
+    calls::call::{Awake, Helper, Tune, tune},
+    kit::lang::t,
     calls::loudness::{self, Heard, Own},
     telegram::model::{self, ChatKind},
     ui::Rustgram,
 };
 use futures::{StreamExt as _, channel::mpsc};
-use gpui::{Context, Pixels, Point, RenderImage};
+use gpui::{Context, Pixels, Point, Window};
 use serde_json::{Value, json};
 use std::{
     cell::RefCell,
@@ -26,6 +27,7 @@ use tdlib_rs::{
     enums::{self, GroupCallVideoQuality, InputGroupCall, MessageSender},
     functions, types,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SPACE};
 
 /// What is known about the call of a chat, joined or not
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -51,6 +53,9 @@ pub struct Info {
     pub words: bool,
     pub may_write: bool,
     pub may_words: bool,
+    /// Whether an administrator records it, and the pictures too
+    pub recorded: bool,
+    pub filmed: bool,
     /// For calls by link: the link, whether the user has made it, who has its
     /// keys, and what everybody sees if nobody listens in
     pub link: String,
@@ -77,6 +82,8 @@ impl Info {
             words: call.are_messages_allowed,
             may_write: call.can_send_messages,
             may_words: call.can_toggle_are_messages_allowed,
+            recorded: call.record_duration > 0,
+            filmed: call.is_video_recorded,
             link: call.invite_link.clone(),
             owned: call.is_owned,
             // These come on their own.
@@ -159,6 +166,53 @@ impl Member {
     pub fn films(&self) -> impl Iterator<Item = &Film> {
         self.screen.iter().chain(&self.camera)
     }
+
+    /// Whether they are heard now. Who holds a key to speak stays muted for
+    /// the server, as `Rustgram::room_talk` does.
+    pub fn speaks(&self) -> bool {
+        self.speaking && (!self.muted || self.free)
+    }
+}
+
+/// So many films are watched at once.
+/// ponytail: each of them comes and is drawn at up to 30 pictures in a second;
+/// for more of them the helper has to ask for smaller ones.
+const MOST: usize = 4;
+
+/// What is watched: the pinned film alone, or as many as there is room for.
+/// Those that are watched already keep their places.
+fn choose(members: &[Member], before: &[Film], pinned: Option<&str>, blind: bool) -> Vec<Film> {
+    let films = || members.iter().filter(|m| !m.me).flat_map(Member::films);
+    if let Some(film) = pinned.and_then(|name| films().find(|film| film.name == name)) {
+        return vec![film.clone()];
+    }
+    if blind {
+        return Vec::new();
+    }
+    let old = |film: &Film| before.iter().any(|old| old.name == film.name);
+    let kept = before.iter().filter_map(|old| films().find(|film| film.name == old.name));
+    kept.chain(films().filter(|film| !old(film))).take(MOST).cloned().collect()
+}
+
+/// The words about a recording that has begun or ended, in a broadcast or not
+fn recording(begun: bool, filmed: bool, channel: bool) -> &'static str {
+    match (begun, channel) {
+        (true, true) => "lng_group_call_recording_started_channel",
+        (true, _) if filmed => "lng_group_call_recording_started_video",
+        (true, _) => "lng_group_call_recording_started",
+        (false, true) => "lng_group_call_recording_stopped_channel",
+        (false, _) => "lng_group_call_recording_stopped",
+    }
+}
+
+/// kSpacePushToTalkDelay
+const TALK_ENDS: Duration = Duration::from_millis(250);
+
+/// Whether the space bar is down. This also ends when the window has lost the
+/// keyboard meanwhile and hears nothing of the key any more.
+fn is_space_held() -> bool {
+    // SAFETY: a plain question about a key.
+    unsafe { GetAsyncKeyState(VK_SPACE.0 as i32) < 0 }
 }
 
 pub fn sender(id: &MessageSender) -> i64 {
@@ -217,7 +271,13 @@ pub struct Group {
     /// Who came before the number was known
     early: Vec<(i32, Member)>,
     pub connected: bool,
+    /// Whether it was connected before
+    joined: bool,
+    /// The sound of connecting
+    tune: Option<Tune>,
     pub muted: bool,
+    /// The space bar is held: heard for a moment though `muted`
+    talking: bool,
     /// Requests to be heard or not that Telegram has not answered yet
     asking: u32,
     /// Only the strip is shown.
@@ -235,8 +295,10 @@ pub struct Group {
     pub showing: Option<String>,
     pub sharing: Option<String>,
     pub films: Arc<Films>,
-    pub shown: [Option<Arc<RenderImage>>; 2],
-    pub watching: Option<Film>,
+    pub shown: Images,
+    pub watching: Vec<Film>,
+    /// The name of the film that is watched alone
+    pub pinned: Option<String>,
     /// Whether the list stands beside the film in a wide window
     pub column: bool,
     /// The voices of the members, and the own one in the button of the microphone
@@ -244,6 +306,7 @@ pub struct Group {
     pub own: Rc<RefCell<Own>>,
     /// The user wants to see no film.
     blind: bool,
+    _awake: Option<Awake>,
     /// The menu of somebody, and the one of the call
     pub menu: Option<(i64, Point<Pixels>)>,
     pub more: Option<Point<Pixels>>,
@@ -256,6 +319,11 @@ pub struct Group {
 impl Group {
     pub fn me(&self) -> Option<&Member> {
         self.members.iter().find(|member| member.me)
+    }
+
+    /// Whether nobody hears the user
+    pub fn silent(&self) -> bool {
+        self.muted && !self.talking
     }
 
     /// Whether an administrator has to allow the user to speak
@@ -345,12 +413,22 @@ impl Rustgram {
         let before = self.rooms.insert(call.id, info.clone());
         cx.notify();
         let Some(group) = self.group.as_ref().filter(|group| group.room == call.id) else { return };
-        let word = self.room_word(group.chat);
+        let (chat, connected) = (group.chat, group.connected);
+        let word = self.room_word(chat);
+        let recorded = before.as_ref().map_or(info.recorded, |before| before.recorded);
+        if info.active && connected && recorded != info.recorded {
+            if info.recorded {
+                let _ = tune!("group_call_recording_start", None);
+            }
+            // What is said at the end knows only what is recorded now.
+            let channel = self.chat(chat).is_some_and(|chat| chat.kind == ChatKind::Channel);
+            self.notify_user(t(recording(info.recorded, info.filmed, channel)).into(), cx);
+        }
         if !info.active {
             self.close_room(Some(format!("{word}: завершено")), cx);
         } else if info.lost && !before.as_ref().is_some_and(|before| before.lost) {
             self.enter_room(cx);
-        } else if group.connected && before.is_some_and(|b| b.joined) && !info.joined && !info.lost {
+        } else if connected && before.is_some_and(|b| b.joined) && !info.joined && !info.lost {
             self.close_room(Some(format!("{word}: вы больше не участвуете")), cx);
         }
     }
@@ -378,11 +456,13 @@ impl Rustgram {
         let Some(group) = self.group.as_mut().filter(|group| group.room == room) else { return };
         // An administrator has muted the user.
         let hushed = member.me && member.muted && !group.muted && group.asking == 0;
+        let forbidden = group.forbidden();
         place(&mut group.members, member);
-        if hushed {
-            group.muted = true;
+        if hushed || group.talking && group.forbidden() {
+            (group.muted, group.talking) = (true, false);
             group.tell(json!({ "mute": true }));
         }
+        let allowed = forbidden && group.me().is_some() && !group.forbidden();
         let volumes = volumes(&group.members);
         if group.volumes != volumes {
             group.tell(json!({ "volumes": volumes }));
@@ -395,6 +475,10 @@ impl Rustgram {
         }
         if hushed {
             self.notify_user("Администратор выключил вам микрофон".into(), cx);
+        }
+        if allowed {
+            let _ = tune!("group_call_allowed", None);
+            self.notify_user(t("lng_group_call_can_speak_here").into(), cx);
         }
         self.want_files(&[photo.unwrap_or(0)], cx);
         self.choose_film(cx);
@@ -409,7 +493,7 @@ impl Rustgram {
         for (source, level) in levels {
             let (Ok(source), Some(level)) = (source.parse::<i32>(), level.as_f64()) else { continue };
             let own = source == 0;
-            let level = if own && group.muted { 0. } else { level as f32 };
+            let level = if own && group.silent() { 0. } else { level as f32 };
             if own {
                 group.own.borrow_mut().hear(level);
             }
@@ -430,42 +514,49 @@ impl Rustgram {
 
     /// Watches what somebody shows, unless the user does not want to.
     fn choose_film(&mut self, cx: &mut Context<Self>) {
-        let Some(group) = &self.group else { return };
-        let films = || group.members.iter().filter(|m| !m.me).flat_map(Member::films);
-        let still = group.watching.as_ref().and_then(|old| films().find(|film| film.name == old.name));
-        let next = match still {
-            Some(film) => Some(film.clone()),
-            None if group.blind => None,
-            None => films().next().cloned(),
-        };
+        let Some(group) = &mut self.group else { return };
+        let next = choose(&group.members, &group.watching, group.pinned.as_deref(), group.blind);
+        if group.pinned.as_ref().is_some_and(|pinned| next.iter().all(|film| film.name != *pinned)) {
+            group.pinned = None;
+        }
         if group.watching != next {
-            self.watch_film(next, cx);
+            group.watching = next;
+            self.watch_films(cx);
         }
     }
 
-    fn watch_film(&mut self, film: Option<Film>, cx: &mut Context<Self>) {
+    /// Tells the helper what is watched, and forgets the pictures of the rest.
+    fn watch_films(&mut self, cx: &mut Context<Self>) {
         let Some(group) = &mut self.group else { return };
-        group.watching = film;
         if group.connected {
-            let film = &group.watching;
             let user = |film: &Film| {
                 let whose = |m: &&Member| m.films().any(|other| other.name == film.name);
                 group.members.iter().find(whose).map_or(0, |m| m.id)
             };
-            let film = film
-                .as_ref()
-                .map(|f| json!({ "endpoint": f.name, "groups": f.groups, "user": user(f) }));
-            group.tell(json!({ "watch": film }));
+            let film = |f: &Film| json!({ "endpoint": f.name, "groups": f.groups, "user": user(f) });
+            let films: Vec<Value> = group.watching.iter().map(film).collect();
+            group.tell(json!({ "watch": films }));
         }
-        self.drop_room_picture(false, cx);
+        let gone = |name: &&String| *name != OWN && group.watching.iter().all(|film| film.name != **name);
+        let gone: Vec<String> = group.shown.keys().filter(gone).cloned().collect();
+        gone.iter().for_each(|name| self.drop_room_picture(name, cx));
+        cx.notify();
     }
 
-    /// A click on a camera or a screen of the list
-    pub fn click_film(&mut self, film: Option<Film>, cx: &mut Context<Self>) {
+    /// Pins a camera or a screen, so that it is watched alone, or lets it go.
+    pub fn pin_film(&mut self, name: &str, cx: &mut Context<Self>) {
         let Some(group) = &mut self.group else { return };
-        let film = film.filter(|film| group.watching.as_ref().is_none_or(|old| old.name != film.name));
-        group.blind = film.is_none();
-        self.watch_film(film, cx);
+        group.pinned = (group.pinned.as_deref() != Some(name)).then(|| name.to_string());
+        (group.blind, group.menu) = (false, None);
+        self.choose_film(cx);
+        cx.notify();
+    }
+
+    /// Watches nothing until a film of the list is clicked.
+    pub fn close_films(&mut self, cx: &mut Context<Self>) {
+        let Some(group) = &mut self.group else { return };
+        (group.blind, group.pinned) = (true, None);
+        self.choose_film(cx);
     }
 
     // ---- Coming and going ----
@@ -498,7 +589,7 @@ impl Rustgram {
             self.notify_user("Сначала завершите другой звонок".into(), cx);
             return;
         }
-        self.stop_playing(cx);
+        self.pause_for_call(cx);
         self.call = None;
         if self.group.is_some() {
             self.leave_room(None, cx);
@@ -515,8 +606,11 @@ impl Rustgram {
             voices: json!([]),
             early: Vec::new(),
             connected: false,
+            joined: false,
+            tune: None,
             // Nobody is heard without meaning to.
             muted: true,
+            talking: false,
             asking: 0,
             small: false,
             members: Vec::new(),
@@ -529,11 +623,13 @@ impl Rustgram {
             sharing: None,
             films: Default::default(),
             shown: Default::default(),
-            watching: None,
+            watching: Vec::new(),
+            pinned: None,
             column: true,
             heard: HashMap::new(),
             own: Rc::new(RefCell::new(Own::new())),
             blind: false,
+            _awake: Awake::start(),
             menu: None,
             more: None,
         });
@@ -551,6 +647,9 @@ impl Rustgram {
         let Some(group) = &mut self.group else { return };
         (group.number, group.connected, group.asking) = (number, false, 0);
         group.helper = None;
+        group.talking = false;
+        // kPlayConnectingEach: as long as it takes
+        group.tune = tune!("group_call_connect", Some(2000));
         group.own.borrow_mut().hear(0.);
         cx.notify();
         if demo {
@@ -794,8 +893,11 @@ impl Rustgram {
     fn room_connected(&mut self, cx: &mut Context<Self>) {
         let client = self.room_client();
         let Some(group) = &mut self.group else { return };
-        (group.connected, group.lost) = (true, 0);
-        let (room, watching) = (group.room, group.watching.clone());
+        (group.connected, group.lost, group.tune) = (true, 0, None);
+        if !std::mem::replace(&mut group.joined, true) {
+            let _ = tune!("group_call_start", None);
+        }
+        let (room, watches) = (group.room, !group.watching.is_empty());
         if let Some(client) = client {
             cx.spawn(async move |_, _| {
                 let _ = functions::load_group_call_participants(room, 100, client).await;
@@ -803,8 +905,8 @@ impl Rustgram {
             .detach();
         }
         // After a break everything has to be asked for again.
-        if watching.is_some() {
-            self.watch_film(watching, cx);
+        if watches {
+            self.watch_films(cx);
         }
         if let Some(group) = &mut self.group {
             if group.showing.is_some() {
@@ -833,9 +935,12 @@ impl Rustgram {
     }
 
     fn close_room(&mut self, text: Option<String>, cx: &mut Context<Self>) {
-        self.drop_room_picture(false, cx);
-        self.drop_room_picture(true, cx);
-        self.group = None;
+        let shown = self.group.as_ref().map_or(Vec::new(), |group| group.shown.keys().cloned().collect());
+        shown.iter().for_each(|name| self.drop_room_picture(name, cx));
+        if self.group.take().is_some() {
+            let _ = tune!("group_call_end", None);
+        }
+        self.resume_after_call(cx);
         if let Some(text) = text {
             self.notify_user(text, cx);
         }
@@ -941,7 +1046,7 @@ impl Rustgram {
             cx.notify();
             return;
         }
-        group.muted = !group.muted;
+        (group.muted, group.talking) = (!group.muted, false);
         let muted = group.muted;
         group.tell(json!({ "mute": muted }));
         cx.notify();
@@ -977,6 +1082,45 @@ impl Rustgram {
         .detach();
     }
 
+    /// GroupCall::pushToTalk: while the space bar is held, the user is heard.
+    /// Returns whether the key was meant for the call. The server is told
+    /// nothing, as in Telegram Desktop: the user stays muted for it.
+    pub fn room_talk(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        let free = self.root_focus.is_focused(window);
+        let Some(group) = self.group.as_mut().filter(|group| !group.small && free) else { return false };
+        if !group.connected || group.pieces || !group.silent() || group.forbidden() {
+            return true;
+        }
+        group.talking = true;
+        group.tell(json!({ "mute": false }));
+        let number = group.number;
+        cx.spawn(async move |this, cx| {
+            let begun = Instant::now();
+            let mut held = begun;
+            while held.elapsed() < TALK_ENDS {
+                cx.background_executor().timer(Duration::from_millis(30)).await;
+                // The keys of a hidden window are not those of the keyboard.
+                let made_up = crate::app::hidden::on() && begun.elapsed().as_millis() < 1000;
+                if made_up || is_space_held() {
+                    held = Instant::now();
+                }
+            }
+            let _ = this.update(cx, |this, cx| {
+                let same = this.group.as_mut().filter(|group| group.number == number && group.talking);
+                let Some(group) = same else { return };
+                group.talking = false;
+                if group.muted {
+                    group.tell(json!({ "mute": true }));
+                    group.own.borrow_mut().hear(0.);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+        true
+    }
+
     /// The devices were changed.
     pub fn tell_room(&mut self, message: Value) {
         if let Some(group) = &mut self.group {
@@ -999,18 +1143,37 @@ impl Rustgram {
         cx.notify();
     }
 
-    /// `volume` is in percent.
-    pub fn set_member_volume(&mut self, id: i64, volume: i32, cx: &mut Context<Self>) {
+    /// The slider is pulled to so many percent, or let go there. Without any
+    /// sound the member is silenced for the user: MenuVolumeItem.
+    pub fn set_member_volume(&mut self, id: i64, percent: i32, done: bool, cx: &mut Context<Self>) {
         let client = self.room_client();
         let Some(group) = &mut self.group else { return };
-        group.menu = None;
-        let level = (volume * 100).clamp(1, 20_000);
-        if let Some(client) = client {
-            let request =
-                functions::set_group_call_participant_volume_level(group.room, sender_of(id), level, client);
+        let Some(member) = group.members.iter_mut().find(|m| m.id == id) else { return };
+        let [.., hush, hear] = member.may;
+        let least = if member.silenced || hush { 0 } else { 1 };
+        let percent = percent.clamp(least, 200);
+        let turned = done && (percent == 0) != member.silenced && (hush || hear);
+        // At nothing the loudness from before is kept for later.
+        let level = if done && percent == 0 { 10_000 } else { percent * 100 };
+        member.volume = level;
+        if turned && client.is_none() {
+            member.silenced = percent == 0;
+        }
+        let (room, menu) = (group.room, group.menu);
+        let volumes = volumes(&group.members);
+        if !done || percent > 0 {
+            group.tell(json!({ "volumes": volumes }));
+            group.volumes = volumes;
+        }
+        if turned && client.is_some() {
+            self.mute_member(id, percent == 0, cx);
+            if let Some(group) = &mut self.group {
+                group.menu = menu;
+            }
+        }
+        if let Some(client) = client.filter(|_| done && percent > 0) {
+            let request = functions::set_group_call_participant_volume_level(room, sender_of(id), level, client);
             self.attempt("Не удалось изменить громкость", cx, request);
-        } else if let Some(member) = group.members.iter_mut().find(|m| m.id == id) {
-            member.volume = level;
         }
         cx.notify();
     }
@@ -1033,35 +1196,33 @@ impl Rustgram {
         cx.notify();
     }
 
-    pub fn copy_room_link(&mut self, cx: &mut Context<Self>) {
+    /// Copies the link of the call, or asks which chats it is sent to.
+    pub fn take_room_link(&mut self, share: bool, window: &mut Window, cx: &mut Context<Self>) {
         let client = self.room_client();
         let Some(group) = &mut self.group else { return };
         group.more = None;
         let room = group.room;
-        if group.way.is_some() {
-            let link = self.rooms.get(&room).map(|info| info.link.clone()).filter(|link| !link.is_empty());
-            let text = if link.is_some() { "Ссылка скопирована" } else { "Ссылка пока неизвестна" };
-            if let Some(link) = link {
-                crate::app::hidden::copy(cx, gpui::ClipboardItem::new_string(link));
-            }
-            self.notify_user(text.into(), cx);
-            return;
-        }
-        let Some(client) = client else {
-            self.notify_user("В примере ссылок нет".into(), cx);
-            return;
+        let known = match (group.way.is_some(), client) {
+            (true, _) => Some(self.rooms.get(&room).map(|info| info.link.clone()).unwrap_or_default()),
+            (false, None) => Some("https://t.me/primer?videochat".into()),
+            (false, Some(_)) => None,
         };
-        cx.spawn(async move |this, cx| {
-            let found = functions::get_video_chat_invite_link(room, false, client).await;
-            let _ = this.update(cx, |this, cx| {
-                let text = match found {
-                    Ok(enums::HttpUrl::HttpUrl(link)) => {
-                        crate::app::hidden::copy(cx, gpui::ClipboardItem::new_string(link.url));
-                        "Ссылка скопирована".into()
-                    }
-                    Err(error) => format!("Не удалось получить ссылку: {}", error.message),
-                };
-                this.notify_user(text, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let found = match (known, client) {
+                (Some(link), _) if link.is_empty() => Err("Ссылка пока неизвестна".to_string()),
+                (Some(link), _) => Ok(link),
+                (None, client) => functions::get_video_chat_invite_link(room, false, client.unwrap_or(0))
+                    .await
+                    .map(|enums::HttpUrl::HttpUrl(link)| link.url)
+                    .map_err(|error| format!("Не удалось получить ссылку: {}", error.message)),
+            };
+            let _ = this.update_in(cx, |this, window, cx| match found {
+                Ok(link) if share => this.ask_whom(room, link, window, cx),
+                Ok(link) => {
+                    crate::app::hidden::copy(cx, gpui::ClipboardItem::new_string(link));
+                    this.notify_user("Ссылка скопирована".into(), cx);
+                }
+                Err(text) => this.notify_user(text, cx),
             });
         })
         .detach();
@@ -1093,7 +1254,7 @@ impl Rustgram {
         group.showing = camera;
         group.tell(json!({ "show": group.showing }));
         let room = group.room;
-        self.drop_room_picture(true, cx);
+        self.drop_room_picture(OWN, cx);
         if let Some(client) = client.filter(|_| changed) {
             cx.spawn(async move |_, _| {
                 let _ = functions::toggle_group_call_is_my_video_enabled(room, on, client).await;
@@ -1113,7 +1274,7 @@ impl Rustgram {
         group.tell(share_message(&group.sharing, self.layout.share_sound));
         let (room, alone) = (group.room, group.showing.is_none());
         if alone {
-            self.drop_room_picture(true, cx);
+            self.drop_room_picture(OWN, cx);
         }
         cx.notify();
         if let Some(client) = client.filter(|_| before) {
@@ -1129,20 +1290,22 @@ impl Rustgram {
         // A broadcast has one film, which is always there.
         let stream = self.rooms.get(&group.room).is_some_and(|info| info.stream);
         let own = group.showing.is_some() || group.sharing.is_some();
-        let wanted = [group.watching.is_some() || stream, own];
-        for (i, image) in group.films.take().into_iter().enumerate() {
-            if let Some(image) = image.filter(|_| wanted[i])
-                && let Some(old) = group.shown[i].replace(image)
-            {
+        for (name, image) in group.films.take() {
+            let wanted = match name.as_str() {
+                OWN => own,
+                THEIRS => stream,
+                name => group.watching.iter().any(|film| film.name == name),
+            };
+            if wanted && let Some(old) = group.shown.insert(name, image) {
                 cx.drop_image(old, None);
             }
         }
         cx.notify();
     }
 
-    fn drop_room_picture(&mut self, own: bool, cx: &mut Context<Self>) {
+    fn drop_room_picture(&mut self, name: &str, cx: &mut Context<Self>) {
         if let Some(group) = &mut self.group
-            && let Some(old) = group.shown[own as usize].take()
+            && let Some(old) = group.shown.remove(name)
         {
             cx.drop_image(old, None);
         }
@@ -1161,6 +1324,7 @@ impl Rustgram {
             words: true,
             may_write: true,
             may_words: true,
+            recorded: true,
             ..Info::default()
         };
         let start = model::now() + 86_400;
@@ -1203,9 +1367,9 @@ impl Rustgram {
                                 muted: i != 0,
                                 free: i != 1,
                                 hand: i == 1,
-                                camera: if i == 0 { film("face") } else { None },
+                                camera: if i < 2 { film(if i == 0 { "face" } else { "other" }) } else { None },
                                 screen: if i == 2 { film("screen") } else { None },
-                                may: [*id != me, *id != me, false, false],
+                                may: [*id != me, *id != me, *id != me, *id != me],
                                 ..Member::default()
                             };
                             this.put_member(room, member, cx);
@@ -1228,15 +1392,15 @@ impl Rustgram {
                     {
                         let voice = |on: bool| if on { 0.3 + 0.7 * (step as f32 * 0.4).sin().abs() } else { 0. };
                         let first = group.members.first().is_some_and(|first| first.speaking);
-                        let levels = json!({ "1": voice(first), "0": voice(!group.muted) });
+                        let levels = json!({ "1": voice(first), "0": voice(!group.silent()) });
                         this.hear_room(levels.as_object().unwrap(), cx);
                     }
                     let Some(group) = &this.group else { return false };
-                    if group.watching.is_some() {
-                        group.films.put(false, &Picture::sample((640, 360), step));
+                    for (at, film) in group.watching.iter().enumerate() {
+                        group.films.put(&film.name, &Picture::sample((640, 360), step + at * 20));
                     }
                     if group.showing.is_some() || group.sharing.is_some() {
-                        group.films.put(true, &Picture::sample((320, 180), step));
+                        group.films.put(OWN, &Picture::sample((320, 180), step));
                     }
                     this.take_room_pictures(cx);
                     true
@@ -1305,6 +1469,35 @@ mod tests {
         assert_eq!(film.groups, json!([{ "semantics": "SIM", "sources": [-5, 7] }]));
         info.is_paused = true;
         assert_eq!(Film::read(&Some(info)), None);
+    }
+
+    #[test]
+    fn a_pinned_film_is_watched_alone() {
+        let film = |name: &str| Some(Film { name: name.into(), groups: json!([]) });
+        let mut all: Vec<_> = (1..=6).map(|id| member(id, "1")).collect();
+        all.iter_mut().for_each(|m| m.camera = film(&format!("camera-{}", m.id)));
+        (all[0].me, all[1].screen) = (true, film("screen-2"));
+        let names = |films: &[Film]| films.iter().map(|film| film.name.clone()).collect::<Vec<_>>();
+        let four = choose(&all, &[], None, false);
+        // Nobody watches themselves, and there is a limit.
+        assert_eq!(names(&four), ["screen-2", "camera-2", "camera-3", "camera-4"]);
+        // Another order of the members moves nothing.
+        all.reverse();
+        assert_eq!(choose(&all, &four, None, false), four);
+        // Who has stopped makes room for another one, at the end.
+        all.retain(|member| member.id != 3);
+        assert_eq!(names(&choose(&all, &four, None, false))[2..], ["camera-4", "camera-6"]);
+        assert_eq!(names(&choose(&all, &four, Some("camera-6"), true)), ["camera-6"]);
+        assert_eq!(choose(&all, &four, Some("camera-3"), true), []);
+        assert_eq!(choose(&all, &four, Some("camera-3"), false).len(), MOST);
+    }
+
+    #[test]
+    fn who_holds_a_key_to_speak_is_seen_speaking() {
+        let mut one = Member { speaking: true, muted: true, free: true, ..member(1, "1") };
+        assert!(one.speaks());
+        one.free = false;
+        assert!(!one.speaks());
     }
 
     #[test]

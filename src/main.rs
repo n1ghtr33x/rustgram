@@ -173,7 +173,7 @@ fn main() {
                     if quiet || std::env::args().any(|arg| arg == "--room") {
                         app.join_room(12, cx);
                         if quiet {
-                            app.click_film(None, cx);
+                            app.close_films(cx);
                         }
                     }
                     // `--link` is in a made-up call by link; `made`, `join` and

@@ -9,6 +9,7 @@ use crate::{
     calls::group_call::{Info, sender},
     kit::icons::icon,
     kit::input::TextInput,
+    kit::lang::t,
     telegram::model::{self, ChatKind, plural},
     kit::theme::c,
     ui::{Rustgram, avatar},
@@ -39,13 +40,18 @@ const DEMO_LINK: &str = "https://t.me/call/primer";
 /// How long an invitation rings, in seconds
 const PATIENCE: i64 = 60;
 
+/// Telegram itself, Replies and Verification Codes: nobody to call
+const SERVICES: [i64; 3] = [777000, 1271266957, 489000];
+
 /// What a box asks about such a call
 #[derive(Clone)]
 pub enum Step {
     /// The link is there; does the user want to come in too?
     Made { link: String },
     Join { way: InputGroupCall, count: i32, ids: Vec<i64> },
-    Invite { room: i32, find: Entity<TextInput>, to: Vec<i64> },
+    /// Asks people in; those of the group, if they are known. With a link
+    /// the chats are chosen that it is sent to.
+    Invite { room: i32, link: String, members: Vec<i64>, find: Entity<TextInput>, to: Vec<i64> },
     Remove { room: i32, user: i64 },
     NewLink { room: i32 },
 }
@@ -177,10 +183,39 @@ impl Rustgram {
 
     pub fn ask_people_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_room_menus();
-        let Some(room) = self.group.as_ref().map(|group| group.room) else { return };
+        let Some((room, chat)) = self.group.as_ref().map(|group| (group.room, group.chat)) else { return };
+        self.ask_whom(room, String::new(), window, cx);
+        if chat == 0 {
+            return;
+        }
+        let Some(client) = self.link_client() else {
+            return self.know_members(room, self.demo_people(), cx);
+        };
+        cx.spawn(async move |this, cx| {
+            // ponytail: the first 200; a large group needs a request for each search
+            let found = functions::search_chat_members(chat, String::new(), 200, None, client).await;
+            let Ok(enums::ChatMembers::ChatMembers(found)) = found else { return };
+            let ids = found.members.iter().map(|member| sender(&member.member_id)).collect();
+            let _ = this.update(cx, |this, cx| this.know_members(room, ids, cx));
+        })
+        .detach();
+    }
+
+    fn know_members(&mut self, of: i32, ids: Vec<i64>, cx: &mut Context<Self>) {
+        if let Some(Dialog::LinkCall(Step::Invite { room, members, .. })) = &mut self.dialog
+            && *room == of
+        {
+            *members = ids;
+            cx.notify();
+        }
+    }
+
+    /// With a link it asks where that is sent: ShareInviteLinkBox.
+    pub fn ask_whom(&mut self, room: i32, link: String, window: &mut Window, cx: &mut Context<Self>) {
         let find = cx.new(|cx| TextInput::new("Поиск", cx));
         cx.observe(&find, |_, _, cx| cx.notify()).detach();
-        self.ask(Dialog::LinkCall(Step::Invite { room, find, to: Vec::new() }), window, cx);
+        let step = Step::Invite { room, link, members: Vec::new(), find, to: Vec::new() };
+        self.ask(Dialog::LinkCall(step), window, cx);
     }
 
     /// The main button of the box
@@ -192,6 +227,15 @@ impl Rustgram {
                 self.join_link_call(way, cx);
             }
             Step::Join { way, .. } => self.join_link_call(way, cx),
+            Step::Invite { link, to, .. } if !link.is_empty() => {
+                for chat in to {
+                    match client {
+                        Some(_) => self.answer_in(chat, 0, link.clone().into(), None, cx),
+                        None => self.add_demo_message(chat, link.clone(), None, None, None),
+                    }
+                }
+                self.notify_user(t("lng_share_done").into(), cx);
+            }
             Step::Invite { room, to, .. } => {
                 let Some(client) = client else {
                     self.notify_user(format!("Позвали: {}", self.names(&to)), cx);
@@ -199,8 +243,12 @@ impl Rustgram {
                 };
                 // Calls of chats tell the members in the chat instead of ringing.
                 if self.group.as_ref().is_some_and(|g| g.room == room && g.way.is_none()) {
-                    let request = functions::invite_video_chat_participants(room, to, client);
-                    return self.attempt("Не удалось позвать", cx, request);
+                    // At most ten at a time
+                    for some in to.chunks(10) {
+                        let request = functions::invite_video_chat_participants(room, some.to_vec(), client);
+                        self.attempt("Не удалось позвать", cx, request);
+                    }
+                    return;
                 }
                 for user in to {
                     self.call_in(room, user, client, cx);
@@ -271,8 +319,9 @@ impl Rustgram {
         names.join(", ")
     }
 
-    /// People who can be asked in: contacts and those the user writes with
-    fn guests(&self, query: &str) -> Vec<i64> {
+    /// People who can be asked in: the members of the group, or contacts and
+    /// those the user writes with
+    fn guests(&self, members: &[i64], query: &str) -> Vec<i64> {
         let query = query.trim().to_lowercase();
         let inside =
             |id: i64| self.group.as_ref().is_some_and(|group| group.members.iter().any(|m| m.id == id));
@@ -284,7 +333,8 @@ impl Rustgram {
                     Some(chat) => chat.kind == ChatKind::Private,
                     None => person.contact,
                 };
-                near && !person.bot && **id != self.me && !inside(**id)
+                let near = if members.is_empty() { near } else { members.contains(*id) };
+                near && !person.bot && **id != self.me && !SERVICES.contains(*id) && !inside(**id)
             })
             .map(|(id, person)| (person.name.to_lowercase(), *id))
             .filter(|(name, _)| !name.is_empty() && name.contains(&query))
@@ -353,9 +403,10 @@ impl Rustgram {
                     );
                 ("Групповой звонок", body, "Присоединиться", "lightButtonFg")
             }
-            Step::Invite { find, to, .. } => {
-                let targets = self.guests(find.read(cx).text());
-                let list = self.picker(targets, to, cx, |this, id, _, cx| {
+            Step::Invite { find, to, members, link, .. } => {
+                let share = !link.is_empty();
+                let query = find.read(cx).text().to_string();
+                let pick = |this: &mut Self, id: i64, _: &mut Window, cx: &mut Context<Self>| {
                     if let Some(Dialog::LinkCall(Step::Invite { to, .. })) = &mut this.dialog {
                         match to.iter().position(|other| *other == id) {
                             Some(at) => drop(to.remove(at)),
@@ -363,15 +414,23 @@ impl Rustgram {
                         }
                     }
                     cx.notify();
-                });
+                };
+                let list = match share {
+                    true => self.chat_picker(&query, to, cx, pick),
+                    false => self.picker(self.guests(members, &query), to, cx, pick),
+                };
                 let field = div()
                     .mt(px(10.))
                     .pb(px(6.))
                     .border_b_2()
                     .border_color(c("activeLineFg"))
                     .child(find.clone());
-                let action = if to.is_empty() { "" } else { "Позвать" };
-                ("Позвать в звонок", div().child(field).child(list.mt(px(8.))), action, "lightButtonFg")
+                let (title, action) = match share {
+                    true => (t("lng_group_call_share"), t("lng_group_invite_share")),
+                    false => ("Позвать в звонок", "Позвать"),
+                };
+                let action = if to.is_empty() { "" } else { action };
+                (title, div().child(field).child(list.mt(px(8.))), action, "lightButtonFg")
             }
             Step::Remove { user, .. } => {
                 let name = self.member_name(*user);
@@ -538,7 +597,7 @@ impl Rustgram {
     }
 
     pub fn demo_people(&self) -> Vec<i64> {
-        self.guests("").into_iter().take(3).collect()
+        self.guests(&[], "").into_iter().take(3).collect()
     }
 
     /// `--link=<what>` shows one of the parts.
