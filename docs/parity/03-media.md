@@ -190,10 +190,10 @@
 | Просмотр: фото 5 с, видео, полоски прогресса, переход к следующему автору | media/stories/media_stories_controller.cpp:71, :853, :1417, media/stories/media_stories_slider.cpp:26 | stories/story.rs:20, :213, :325, :341, :573 | есть | – | – | повседневное |
 | Листание: клик по краям, стрелки, ←/→, Esc | media/stories/media_stories_controller.cpp:1916, media/view/media_view_overlay_widget.cpp:7939 | stories/story.rs:376, :639, :787 | есть | – | – | повседневное |
 | Пауза: пробел, кнопка, удержание мыши | media/stories/media_stories_controller.cpp:1520, media/stories/media_stories_header.cpp:340 | stories/story.rs:392, :399, :691 | частично | нет паузы удержанием | S | вид |
-| Превью соседних авторов по бокам | media/stories/media_stories_sibling.cpp:253, media/stories/media_stories_controller.cpp:74 | stories/beside.rs:91, :251 | есть | – | – | вид |
+| Превью соседних авторов по бокам | media/stories/media_stories_sibling.cpp:253, media/stories/media_stories_controller.cpp:74 | stories/beside.rs:97, :292 | есть | – | – | вид |
 | Шапка: автор, время, переход в профиль | media/stories/media_stories_header.cpp:303 | stories/story.rs:652 | частично | нет значка приватности, пометки «изменено», автора репоста | S | вид |
 | Звук видео: выключить, громкость | media/stories/media_stories_header.cpp:341, media/view/media_view_overlay_widget.cpp:6409 | stories/story.rs:728 | частично | только «без звука», ползунка нет | S | вид |
-| Подпись истории | media/view/media_view_story_caption.cpp:18, media/view/media_view_overlay_widget.cpp:2020, media/stories/media_stories_caption_full_view.cpp:27 | stories/caption.rs:33, :90; stories/story.rs:120 | есть | – | – | повседневное |
+| Подпись истории | media/view/media_view_story_caption.cpp:18, media/view/media_view_overlay_widget.cpp:2020, media/stories/media_stories_caption_full_view.cpp:27 | stories/caption.rs:34, :85, :133; stories/story.rs:147 | есть | – | – | повседневное |
 | Отметка о просмотре | media/stories/media_stories_controller.cpp:1380, data/data_stories.cpp:1275 | telegram/requests.rs:872, :907, stories/story.rs:309 | есть | – | – | повседневное |
 | Ответ текстом | media/stories/media_stories_reply.cpp:175, :251 | stories/story.rs:416, :753, telegram/requests.rs:922 | есть | – | – | повседневное |
 | Ответ стикером, GIF, панель эмодзи в поле | media/stories/media_stories_reply.cpp:385, :464 | – | нет | панель и отправка в ответ на историю | M | повседневное |
@@ -210,7 +210,7 @@
 | Прямые эфиры в историях | media/view/media_view_video_stream.cpp:30, media/stories/media_stories_header.cpp:310, media/view/media_view_overlay_widget.cpp:5215 | – (telegram/requests.rs:862, :1021: эфиры отброшены) | нет | показ эфира в ленте, поток видео, комментарии, платные реакции | L | редкое |
 | Открыть историю по ссылке и из пересланного сообщения | window/window_session_controller.cpp:847 | telegram/deep.rs:52, :150, stories/story.rs:141, :187 | есть | – | – | редкое |
 | Заглушка для неподдерживаемой истории | media/stories/media_stories_controller.cpp:254 | stories/story.rs:566 | есть | – | – | редкое |
-| Предзагрузка следующих историй | media/stories/media_stories_controller.cpp:828, data/data_stories.cpp:602 | stories/beside.rs:131, :179 | есть | – | – | вид |
+| Предзагрузка следующих историй | media/stories/media_stories_controller.cpp:828, data/data_stories.cpp:602 | stories/beside.rs:153, :209 | есть | – | – | вид |
 
 ## Истории: свои, профиль, публикация
 

@@ -880,6 +880,13 @@ impl Rustgram {
             let found = functions::get_story(chat, id, false, client).await;
             let story = match found {
                 Ok(enums::Story::Story(story)) => {
+                    // Who has gone on meanwhile has not seen it.
+                    let here = this.update(cx, |this, _| {
+                        this.story.as_ref().is_some_and(|watching| watching.now() == (chat, id))
+                    });
+                    if !here.unwrap_or(false) {
+                        return;
+                    }
                     let _ = functions::open_story(chat, id, client).await;
                     Story {
                         date: story.date as i64,

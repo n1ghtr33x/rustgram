@@ -3,6 +3,7 @@
 //! for: media_stories_controller.cpp and media_stories_sibling.cpp.
 
 use crate::{
+    people::profile::Person,
     kit::{anim, emoji, icons::icon, lang::t, theme::c},
     stories::story::{Watching, demo_story},
     telegram::{model::Media, requests::{entities, story_media}, written::Written},
@@ -12,6 +13,7 @@ use gpui::{
     AnyElement, Context, Div, FontWeight, ObjectFit, Pixels, Point, Stateful, Window, div, img, prelude::*, px,
 };
 use std::rc::Rc;
+use tdlib_rs::enums::StoryContent;
 
 /// storiesControlSize: the arrows are so wide and stand right beside the story.
 pub const ARROW: f32 = 64.;
@@ -33,6 +35,8 @@ const OVER: u64 = 150;
 /// kPreloadPreviousMediaCount
 const NEXT: usize = 2;
 const PREVIOUS: usize = 1;
+/// kDefaultPreloadPrefix
+const HEAD: i64 = 4 * 1024 * 1024;
 
 /// What the mouse is over beside the story
 #[derive(Clone, Copy, PartialEq)]
@@ -48,6 +52,8 @@ pub enum Over {
 pub struct Near {
     pub media: Option<Media>,
     pub caption: Written,
+    /// How many bytes of its film are loaded before it is shown
+    pub head: i64,
 }
 
 /// Where the story stands in the window
@@ -114,7 +120,23 @@ fn name_left(side: &Side, right: bool, wide: f32) -> f32 {
     ((side.w - wide) / 2.).min(to - wide).max(from)
 }
 
+/// PeerData::shortName
+fn short_name<'a>(person: Option<&'a Person>, title: &'a str) -> &'a str {
+    let names = person.into_iter().flat_map(|person| [&*person.first, &*person.last]);
+    names.chain([title]).find(|name| !name.is_empty()).unwrap_or_default()
+}
+
 impl Watching {
+    /// Keeps what is known of a story near, unless it was asked for by an
+    /// earlier watching.
+    fn found(&mut self, number: u64, key: (i64, i32), near: Near) -> bool {
+        let ours = self.number == number;
+        if ours {
+            Rc::make_mut(&mut self.near).insert(key, near);
+        }
+        ours
+    }
+
     /// The neighbour before or after the one who is watched
     fn beside(&self, right: bool) -> Option<usize> {
         self.who.checked_add_signed(if right { 1 } else { -1 }).filter(|who| *who < self.all.len())
@@ -138,16 +160,16 @@ impl Rustgram {
         let sides = [false, true].into_iter().filter_map(|right| watching.beside(right));
         let sides = sides.map(|who| (watching.story_of(who), false));
         let wanted: Vec<_> = own.chain(sides).collect();
+        let (number, known) = (watching.number, watching.near.clone());
         for (key, film) in wanted {
-            if let Some(near) = self.story.as_ref().and_then(|watching| watching.near.get(&key)) {
-                let media = near.media.clone();
-                self.story_load(media, film, cx);
+            if known.contains_key(&key) {
+                self.story_load(key, film, cx);
                 continue;
             }
             let Some(client) = self.td.as_ref().map(|td| td.client) else {
                 let story = demo_story(key.0, key.1, self.me);
                 let caption = crate::stories::caption::demo(key.1);
-                self.story_found(key, film, Near { media: story.media, caption }, cx);
+                self.story_found(number, key, film, Near { media: story.media, caption, head: 0 }, cx);
                 continue;
             };
             cx.spawn(async move |this, cx| {
@@ -158,28 +180,47 @@ impl Rustgram {
                 };
                 let caption =
                     Written { text: story.caption.text.clone(), entities: entities(&story.caption) };
-                let media = story_media(&story.content);
-                let _ = this.update(cx, |this, cx| this.story_found(key, film, Near { media, caption }, cx));
+                // ChoosePreloadPrefix
+                let head = match &story.content {
+                    StoryContent::Video(content) if content.video.preload_prefix_size > 0 => {
+                        content.video.preload_prefix_size.into()
+                    }
+                    _ => HEAD,
+                };
+                let near = Near { media: story_media(&story.content), caption, head };
+                let _ = this.update(cx, |this, cx| this.story_found(number, key, film, near, cx));
             })
             .detach();
         }
     }
 
-    fn story_found(&mut self, key: (i64, i32), film: bool, near: Near, cx: &mut Context<Self>) {
-        let Some(watching) = &mut self.story else { return };
-        let (media, caption) = (near.media.clone(), near.caption.clone());
-        Rc::make_mut(&mut watching.near).insert(key, near);
-        self.story_load(media, film, cx);
+    fn story_found(&mut self, number: u64, key: (i64, i32), film: bool, near: Near, cx: &mut Context<Self>) {
+        let caption = near.caption.clone();
+        if !self.story.as_mut().is_some_and(|watching| watching.found(number, key, near)) {
+            return;
+        }
+        self.story_load(key, film, cx);
         self.story_emoji(&caption, cx);
         cx.notify();
     }
 
-    /// Loads the picture of a story, and its film if it may come next.
-    // ponytail: the whole film, the player cannot begin with a part of it
-    fn story_load(&mut self, media: Option<Media>, film: bool, cx: &mut Context<Self>) {
-        let Some(media) = media else { return };
-        let film = media.clip.filter(|_| film).map_or(0, |clip| clip.file);
-        self.want_files(&[media.file, film], cx);
+    /// Loads the picture of a story, and the beginning of its film if it may
+    /// come next: VideoPreload. The whole film is asked for once it is shown.
+    fn story_load(&mut self, key: (i64, i32), film: bool, cx: &mut Context<Self>) {
+        let Some(watching) = &self.story else { return };
+        let Some(Near { media: Some(media), head, .. }) = watching.near.get(&key) else { return };
+        // The one that is watched is loaded whole, and TDLib would stop at the head.
+        let film = media.clip.filter(|_| film && watching.now() != key).map(|clip| clip.file);
+        let (picture, head) = (media.file, *head);
+        self.want_files(&[picture], cx);
+        let Some(film) = film.filter(|film| !self.files.contains_key(film)) else { return };
+        let Some(client) = self.client() else { return };
+        cx.spawn(async move |_, _| {
+            if let Err(error) = tdlib_rs::functions::download_file(film, 1, 0, head, false, client).await {
+                eprintln!("TDLib: {} {}", error.code, error.message);
+            }
+        })
+        .detach();
     }
 
     /// jumpFor: on to the neighbour
@@ -262,7 +303,11 @@ impl Rustgram {
             Some(me) => self.files.get(&me.photo).cloned(),
             None => self.chat(chat).and_then(|chat| chat.photo.clone()),
         };
-        let name = if chat == self.me { t("lng_stories_my_name").to_string() } else { title.clone() };
+        let name = match chat == self.me {
+            true => t("lng_stories_my_name"),
+            false => short_name(self.people.get(&chat), &title),
+        };
+        let name = name.to_string();
         let media = watching.near.get(&key).and_then(|near| near.media.as_ref());
         let blurred = media.and_then(|media| media.preview.clone());
         let picture = media.and_then(|media| self.files.get(&media.file)).cloned();
@@ -331,6 +376,26 @@ impl Rustgram {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stories::story::Stories;
+
+    #[test]
+    fn answers_to_an_earlier_watching_are_dropped() {
+        let all = vec![Stories { chat: 3, order: 1, read: 0, ids: vec![1, 2] }];
+        let mut watching = Watching::new(7, all, 0, 0);
+        let near = || Near { media: None, caption: Written::default(), head: HEAD };
+        assert!(!watching.found(6, (3, 1), near()));
+        assert!(watching.near.is_empty());
+        assert!(watching.found(7, (3, 2), near()));
+        assert!(watching.near.contains_key(&(3, 2)));
+    }
+
+    #[test]
+    fn people_have_short_names() {
+        let person = |first: &str, last: &str| Person { first: first.into(), last: last.into(), ..Person::default() };
+        assert_eq!(short_name(Some(&person("Anna", "Wind")), "Anna Wind"), "Anna");
+        assert_eq!(short_name(Some(&person("", "Wind")), "Wind"), "Wind");
+        assert_eq!(short_name(None, "Board games"), "Board games");
+    }
 
     #[test]
     fn a_story_and_its_neighbours_have_room() {

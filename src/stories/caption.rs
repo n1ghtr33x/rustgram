@@ -4,7 +4,7 @@
 
 use crate::{
     kit::{anim, lang::t, theme::c},
-    messages::rich::{self, Kind},
+    messages::rich::{self, Kind, Link},
     stories::{beside::RADIUS, story::Watching},
     telegram::{
         model::{Reaction, ReactionKind},
@@ -15,6 +15,7 @@ use crate::{
 use gpui::{
     AnyElement, Context, Div, FontWeight, Stateful, Window, div, linear_color_stop, linear_gradient, prelude::*, px,
 };
+use unicode_segmentation::UnicodeSegmentation;
 
 /// kMaxShownCaptionLines and kCollapsedCaptionLines
 const MOST_LINES: usize = 4;
@@ -32,7 +33,7 @@ const FADE: f32 = 0.6;
 /// longest that `fits`, at the end of a letter.
 fn cut(text: &str, fits: impl Fn(&str) -> bool) -> usize {
     // No more than this can be in two lines.
-    let ends: Vec<usize> = text.char_indices().map(|(at, _)| at).take(400).collect();
+    let ends: Vec<usize> = text.grapheme_indices(true).map(|(at, _)| at).take(400).collect();
     let count = ends.partition_point(|end| fits(&text[..*end]));
     text[..ends[count.saturating_sub(1)]].trim_end().len()
 }
@@ -45,12 +46,16 @@ pub fn demo(id: i32) -> Written {
     };
     match id {
         4 => {
-            let start = "Дневник похода. День первый: вышли рано, на перевале туман, тропа мокрая. Подробности на example.com";
+            let start = "Дневник похода, карта на сайте. День первый: вышли рано, на перевале туман, тропа мокрая. \
+                Вопросы Ане, погода /weather, подробности на example.com";
             let day = "\n\nДальше шли вдоль реки, дважды переходили её вброд, а к вечеру поставили палатки у старой мельницы.";
             let text = format!("{start}{}", day.repeat(14));
             let entities = vec![
-                entity(&text, "Дневник похода.", Kind::Bold),
-                entity(&text, "example.com", Kind::Link(rich::Link::Url("example.com".into()))),
+                entity(&text, "Дневник похода", Kind::Bold),
+                entity(&text, "на сайте", Kind::Link(Link::Hidden("https://example.com/map".into()))),
+                entity(&text, "Ане", Kind::Link(Link::User(3))),
+                entity(&text, "/weather", Kind::Link(Link::Command("/weather".into()))),
+                entity(&text, "example.com", Kind::Link(Link::Url("example.com".into()))),
             ];
             Written { text, entities }
         }
@@ -69,9 +74,47 @@ impl Rustgram {
     /// Whether the whole caption is there, and shows or hides it.
     pub fn story_unfold(&mut self, full: bool, cx: &mut Context<Self>) {
         if let Some(watching) = &mut self.story {
-            watching.full = full;
+            (watching.full, watching.followed) = (full, false);
             cx.notify();
         }
+    }
+
+    /// A click on a link in the caption, before `follow` does what the link
+    /// says. Pages and mini apps follow links too: those are let through.
+    /// Returns whether nothing else is to be done.
+    pub fn story_link(&mut self, link: &Link, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let pressed = self.selecting.borrow().key();
+        let Some(watching) = &mut self.story else { return false };
+        let is = |entity: &rich::Entity| matches!(&entity.kind, Kind::Link(own) if own == link);
+        if watching.message() != pressed || !watching.words().entities.iter().any(is) {
+            return false;
+        }
+        watching.followed = watching.full;
+        let number = watching.number;
+        match link {
+            // BotCommandClickHandler: there is no chat to send it to.
+            Link::Command(_) => return true,
+            // What the link leads to may be under the story already, and then
+            // nothing changes there.
+            Link::User(_) | Link::Tag(_) => self.close_story(window, cx),
+            Link::Mention(name) => {
+                let Some(client) = self.client() else { return false };
+                let name = name.trim_start_matches('@').to_string();
+                cx.spawn_in(window, async move |this, cx| {
+                    let found = tdlib_rs::functions::search_public_chat(name.clone(), client).await.is_ok();
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        if found && this.story.as_ref().is_some_and(|watching| watching.number == number) {
+                            this.close_story(window, cx);
+                        }
+                        this.open_public(name, None, window, cx);
+                    });
+                })
+                .detach();
+                return true;
+            }
+            _ => {}
+        }
+        false
     }
 
     /// Asks for the emoji in a caption.
@@ -172,6 +215,9 @@ impl Rustgram {
         let all = long.then(|| draw(&words, cx));
         let unfold = cx.listener(|this, _, _, cx| this.story_unfold(true, cx));
         let fold = cx.listener(move |this, _, _, cx| {
+            if this.story.as_mut().is_some_and(|watching| std::mem::take(&mut watching.followed)) {
+                return;
+            }
             // A text that was marked with the mouse stays.
             let marked = this.selecting.borrow();
             if marked.key() != key || marked.picked_range(key, &this.story_text()).is_none() {
@@ -249,8 +295,15 @@ mod tests {
         // Not after a space
         assert_eq!(&text[..cut(text, |text| text.chars().count() <= 8)], "Дневник");
         assert_eq!(cut(text, |_| false), 0);
+        // An emoji of several characters stays whole: a family, a flag and a tone.
+        let text = "Мы 👨‍👩‍👧 🇺🇦 👍🏽 и ещё";
+        let whole: Vec<usize> = text.grapheme_indices(true).map(|(at, _)| at).collect();
+        for most in 0..text.chars().count() {
+            let end = cut(text, |text| text.chars().count() <= most);
+            assert!(whole.contains(&end), "{}", &text[..end]);
+        }
         // The long one of the example has its marks where they belong.
         let long = demo(4);
-        assert_eq!(&long.text[long.entities[1].range.clone()], "example.com");
+        assert_eq!(&long.text[long.entities[4].range.clone()], "example.com");
     }
 }

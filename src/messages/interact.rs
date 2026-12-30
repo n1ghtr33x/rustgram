@@ -88,6 +88,9 @@ impl Rustgram {
 
     /// A click on a link in a message.
     pub fn follow(&mut self, link: Link, window: &mut Window, cx: &mut Context<Self>) {
+        if self.story.is_some() && self.story_link(&link, window, cx) {
+            return;
+        }
         match link {
             Link::Url(url) | Link::Hidden(url) if is_telegram(&url) => {
                 self.open_telegram_link(url, window, cx)

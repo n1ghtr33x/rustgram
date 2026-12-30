@@ -14,7 +14,7 @@ use crate::{
     },
     telegram::{model::{self, Media, MediaKind}, written::Written},
     kit::theme::c,
-    ui::{Rustgram, avatar, rounded_avatar},
+    ui::{Rustgram, avatar, menu_shown, rounded_avatar},
 };
 use gpui::{
     AnyElement, ClickEvent, Context, Div, Focusable, FontWeight, KeyDownEvent, MouseButton, ObjectFit,
@@ -86,6 +86,10 @@ pub struct Watching {
     pub over: Option<Over>,
     /// The whole caption lies over the story.
     pub full: bool,
+    /// The click in the whole caption is for a link and does not fold it.
+    pub followed: bool,
+    /// Which watching this is: answers to an earlier one are dropped.
+    pub number: u64,
     story: Option<Story>,
     /// How long the current photo has been shown
     spent: Duration,
@@ -95,6 +99,8 @@ pub struct Watching {
     restore: bool,
     /// What was open under the stories: a link in a caption changes it.
     beneath: Beneath,
+    /// There is a box over the story.
+    boxed: bool,
 }
 
 /// The chat, the profile and what is looked for
@@ -106,7 +112,28 @@ fn message(id: i32) -> i64 {
 }
 
 impl Watching {
-    fn now(&self) -> (i64, i32) {
+    pub fn new(number: u64, all: Vec<Stories>, who: usize, at: usize) -> Self {
+        Self {
+            last: all.iter().map(Stories::start).collect(),
+            all,
+            who,
+            at,
+            near: Rc::default(),
+            over: None,
+            full: false,
+            followed: false,
+            number,
+            story: None,
+            spent: Duration::ZERO,
+            paused: false,
+            began: false,
+            restore: false,
+            beneath: Default::default(),
+            boxed: false,
+        }
+    }
+
+    pub fn now(&self) -> (i64, i32) {
         let stories = &self.all[self.who];
         (stories.chat, stories.ids[self.at])
     }
@@ -292,26 +319,12 @@ impl Rustgram {
         if !window.is_fullscreen() {
             crate::app::hidden::toggle_fullscreen(window);
         }
-        let last = all.iter().map(Stories::start).collect();
-        self.story = Some(Watching {
-            all,
-            who,
-            at,
-            last,
-            near: Rc::default(),
-            over: None,
-            full: false,
-            story: None,
-            spent: Duration::ZERO,
-            paused: false,
-            began: false,
-            restore,
-            beneath: self.story_beneath(cx),
-        });
-        window.focus(&self.viewer_focus, cx);
-        self.show_story(cx);
         self.story_number += 1;
         let number = self.story_number;
+        let beneath = self.story_beneath(cx);
+        self.story = Some(Watching { restore, beneath, ..Watching::new(number, all, who, at) });
+        window.focus(&self.viewer_focus, cx);
+        self.show_story(cx);
         cx.spawn_in(window, async move |this, cx| {
             let mut last = Instant::now();
             loop {
@@ -412,6 +425,16 @@ impl Rustgram {
         }
     }
 
+    /// updatePlayingAllowed: whether something else than the story has the user.
+    fn story_waits(&self, window: &Window, cx: &Context<Self>) -> bool {
+        // Nobody ever has a hidden check in front.
+        let away = !self.active && !crate::app::hidden::on();
+        let calls = self.call.as_ref().is_some_and(|call| !call.small)
+            || self.group.as_ref().is_some_and(|group| !group.small)
+            || self.invited.is_some();
+        away || calls || self.dialog.is_some() || menu_shown(window, cx)
+    }
+
     /// Moves the time on. False when nothing is watched any more.
     fn tick_story(&mut self, passed: Duration, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let writing = self.story_reply.read(cx).focus_handle(cx).is_focused(window);
@@ -420,9 +443,14 @@ impl Rustgram {
         if self.story.as_ref().is_some_and(|watching| watching.beneath != beneath) {
             self.close_story(window, cx);
         }
+        let (waits, boxed) = (self.story_waits(window, cx), self.dialog.is_some());
         let Some(watching) = &mut self.story else { return false };
+        if std::mem::replace(&mut watching.boxed, boxed) && !boxed {
+            // The box has given the focus to the field of the chat below.
+            window.focus(&self.viewer_focus, cx);
+        }
         let Some(story) = &watching.story else { return true };
-        let still = watching.paused || watching.full || writing;
+        let still = watching.paused || watching.full || writing || waits;
         let (chat, id) = watching.now();
         let over = match &story.media {
             Some(media) if media.clip.is_some() => {
@@ -459,7 +487,8 @@ impl Rustgram {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.story.is_none() {
+        // A box or a menu over the story has the keys.
+        if self.story.is_none() || self.dialog.is_some() || menu_shown(window, cx) {
             return false;
         }
         let writing = self.story_reply.read(cx).focus_handle(cx).is_focused(window);
