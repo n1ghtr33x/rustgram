@@ -42,7 +42,7 @@ pub struct Links {
 /// One change of the settings of Windows. All keys are the user's own, and a
 /// value without a name is the main one of its key.
 #[derive(Debug, PartialEq)]
-enum Change {
+pub enum Change {
     Set(String, String, String),
     Forget(String, String),
     /// A key with everything in it
@@ -144,7 +144,7 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 /// Changes the settings of Windows. What is not there needs no deleting.
-fn write(changes: Vec<Change>) -> windows::core::Result<()> {
+pub fn write(changes: Vec<Change>) -> windows::core::Result<()> {
     let gone = |result: WIN32_ERROR| if result == ERROR_FILE_NOT_FOUND { Ok(()) } else { result.ok() };
     for change in changes {
         // SAFETY: the texts live until the end of the calls, and the size is

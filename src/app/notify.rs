@@ -4,6 +4,7 @@
 
 use crate::{
     app::accounts::Ask,
+    app::system_notes::{self, Act, Words},
     kit::anim::{self, Run},
     kit::emoji, app::hidden,
     kit::icons::icon,
@@ -13,6 +14,7 @@ use crate::{
     kit::theme::c,
     ui::{Rustgram, avatar},
 };
+use futures::{StreamExt as _, channel::mpsc};
 use gpui::{
     AnyElement, AnyWindowHandle, App, Bounds, Context, Entity, Focusable, FontWeight,
     KeyDownEvent, PlatformDisplay, Render, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds,
@@ -107,11 +109,13 @@ pub struct Place {
     pub count: usize,
     /// What Windows calls the screen, if it is not the main one
     pub display: Option<String>,
+    /// Windows shows them instead.
+    pub system: bool,
 }
 
 impl Default for Place {
     fn default() -> Self {
-        Self { corner: Corner::default(), count: 3, display: None }
+        Self { corner: Corner::default(), count: 3, display: None, system: false }
     }
 }
 
@@ -125,6 +129,7 @@ impl Place {
             }
             "notification_count" => self.count = value.parse().unwrap_or(self.count).clamp(1, MOST),
             "notification_display" => self.display = Some(value.to_string()).filter(|id| !id.is_empty()),
+            "notification_system" => self.system = value == "true",
             _ => return false,
         }
         true
@@ -143,6 +148,9 @@ impl Place {
         }
         if let Some(display) = &self.display {
             text += &format!("notification_display = {display}\n");
+        }
+        if self.system {
+            text += "notification_system = true\n";
         }
         text
     }
@@ -345,6 +353,8 @@ struct Stack {
     /// Those that were closed and have not faded away yet
     leaving: Vec<Shown>,
     queue: VecDeque<(Key, Note, WeakEntity<Rustgram>)>,
+    /// Those that Windows shows
+    given: Vec<(Key, Note)>,
     ticking: bool,
     /// Whether one is looked at or answered
     held: bool,
@@ -352,6 +362,11 @@ struct Stack {
 
 #[derive(Clone, Default)]
 pub struct Toasts(Rc<RefCell<Stack>>);
+
+/// What Windows knows a notification by
+fn tag((account, id): Key) -> String {
+    format!("{account}-{id}")
+}
 
 pub struct Toaster {
     /// Older messages came while the program was closed
@@ -546,6 +561,10 @@ fn sound(play: Option<u32>) -> bool {
 
 impl Toasts {
     fn add(&self, id: Key, note: Note, main: WeakEntity<Rustgram>, cx: &mut App) {
+        // Checks must not show anything on the screen.
+        if PLACE.with_borrow(|place| place.system) && !hidden::on() {
+            return self.give(id, note, main, cx);
+        }
         if self.join(id.0, &note, cx) {
             return;
         }
@@ -556,6 +575,52 @@ impl Toasts {
         }
         drop(stack);
         self.fill(cx);
+    }
+
+    /// Lets Windows show it, together with what belongs to it.
+    fn give(&self, id: Key, note: Note, main: WeakEntity<Rustgram>, cx: &mut App) {
+        let mut stack = self.0.borrow_mut();
+        let of = |(old, before): &(Key, Note)| Some((*old, before.with(&note)?)).filter(|_| old.0 == id.0);
+        let joined = stack.given.iter().find_map(of);
+        let silent = joined.is_some();
+        let (id, note) = joined.unwrap_or((id, note));
+        stack.given.retain(|(old, _)| *old != id);
+        let (sender, mut acts) = mpsc::unbounded();
+        let title = match &note.account {
+            Some(account) => format!("{} ➜ {account}", note.title),
+            None => note.title.clone(),
+        };
+        let words = Words {
+            title: &title,
+            author: note.author.as_deref(),
+            text: &note.text,
+            photo: note.photo.as_deref(),
+            buttons: !note.hides,
+        };
+        system_notes::show(&words, tag(id), silent, sender);
+        stack.given.push((id, note));
+        let all = self.clone();
+        // This ends with the notification, which has the other end.
+        cx.spawn(async move |cx| {
+            while let Some(act) = acts.next().await {
+                cx.update(|cx| all.heard(id, act, &main, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// What the user has done with one of Windows
+    fn heard(&self, id: Key, act: Act, main: &WeakEntity<Rustgram>, cx: &mut App) {
+        let found = self.0.borrow().given.iter().find(|(given, _)| *given == id).cloned();
+        let Some((_, note)) = found else { return };
+        let may = !note.hides && !crate::app::lock::on();
+        let _ = match act {
+            Act::Read if may => main.update(cx, |main, cx| main.read_toast(id, &note, cx)),
+            Act::Answer(text) if may => main.update(cx, |main, cx| main.answer_toast(id, note, text, cx)),
+            Act::Close => Ok(()),
+            _ => main.update(cx, |_, cx| cx.emit(Ask::Open { chat: note.chat, message: note.message })),
+        };
+        self.close(id, cx);
     }
 
     /// Puts a message to those that it came with, if they are here.
@@ -855,6 +920,7 @@ impl Toasts {
     pub fn clear(&self, cx: &mut App) {
         let stack = &mut *self.0.borrow_mut();
         stack.queue.clear();
+        stack.given.drain(..).for_each(|(id, _)| system_notes::hide(tag(id)));
         for shown in stack.shown.drain(..).chain(stack.leaving.drain(..)).chain(stack.hide_all.take()) {
             remove(shown.window, cx);
         }
@@ -865,6 +931,7 @@ impl Toasts {
             let all: Vec<Shown> = {
                 let stack = &mut *self.0.borrow_mut();
                 stack.queue.clear();
+                stack.given.drain(..).for_each(|(id, _)| system_notes::hide(tag(id)));
                 stack.shown.drain(..).chain(stack.hide_all.take()).collect()
             };
             self.leave(all, cx);
@@ -872,6 +939,10 @@ impl Toasts {
         }
         let found = {
             let mut stack = self.0.borrow_mut();
+            if let Some(at) = stack.given.iter().position(|(given, _)| *given == id) {
+                stack.given.remove(at);
+                system_notes::hide(tag(id));
+            }
             let at = stack.shown.iter().position(|shown| shown.id == id);
             at.map(|at| stack.shown.remove(at))
         };
@@ -890,7 +961,9 @@ impl Toasts {
             });
             let mine = stack.shown.iter().filter(|shown| shown.id.0 == account);
             let newest = |shown: &Shown| shown.view.read(cx).note.as_ref().map_or(shown.id.1, |note| note.newest);
-            mine.filter(|s| over(newest(s), s.chat, s.topic)).map(|shown| shown.id).collect()
+            let given = stack.given.iter().filter(|((owner, _), _)| *owner == account);
+            let given = given.filter(|(_, note)| over(note.newest, note.chat, note.topic)).map(|(id, _)| *id);
+            mine.filter(|s| over(newest(s), s.chat, s.topic)).map(|shown| shown.id).chain(given).collect()
         };
         for id in old {
             self.close(id, cx);

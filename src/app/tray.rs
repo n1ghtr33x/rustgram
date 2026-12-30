@@ -4,7 +4,7 @@
 use crate::{
     app::accounts::{Ask, Shell},
     app::counter::{self, Badge},
-    app::{hidden, lock, outside},
+    app::{hidden, lock, outside, system_notes},
     kit::lang::{t, tn},
     ui::Rustgram,
 };
@@ -640,6 +640,10 @@ impl Rustgram {
     pub fn quit(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.note_window(window);
         self.layout.save();
+        if self.layout.place.system {
+            self.toaster.all.clear(cx);
+            system_notes::finish();
+        }
         cx.quit();
     }
 
@@ -733,7 +737,10 @@ impl Rustgram {
                 }))
                 .into_any_element(),
             gap().into_any_element(),
+            head(t("lng_settings_native_title")).into_any_element(),
         ]);
+        page.extend(self.system_notes_rows(cx));
+        page.push(gap().into_any_element());
         page.extend(self.links_rows(cx));
         page
     }

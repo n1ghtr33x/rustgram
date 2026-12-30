@@ -694,6 +694,7 @@ mod tests {
             corner: crate::app::notify::Corner::TopLeft,
             count: 5,
             display: Some("e2ab-9".into()),
+            system: true,
         };
         let layout = Layout { loud: [80, 0, 50, 0], place, ..Layout::default() };
         assert_eq!(Layout::parse(&layout.text()), layout);
