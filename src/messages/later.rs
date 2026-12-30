@@ -251,6 +251,14 @@ impl Rustgram {
         cx.notify();
     }
 
+    /// Esc takes only the calendar away, which is a box of its own there.
+    pub fn when_shut(&mut self) -> bool {
+        match &mut self.dialog {
+            Some(Dialog::When(when)) => when.month.take().is_some(),
+            _ => false,
+        }
+    }
+
     fn when_calendar(&mut self, cx: &mut Context<Self>) {
         let Some(Dialog::When(when)) = &mut self.dialog else { return };
         when.month = match when.month {

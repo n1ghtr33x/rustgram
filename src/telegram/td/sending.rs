@@ -150,6 +150,11 @@ impl Rustgram {
                 checklist_task_id: 0,
             })
         });
+        let root = requests::thread_of(&topic);
+        let written = match &contents[..] {
+            [InputMessageContent::InputMessageText(text)] if marks => Some(Written::read(&text.text)),
+            _ => None,
+        };
         cx.spawn(async move |this, cx| {
             for content in contents.iter_mut().filter(|_| marks) {
                 let text = match content {
@@ -174,7 +179,12 @@ impl Rustgram {
                     .map(|_| ())
             };
             if let Err(error) = result {
-                let _ = this.update(cx, |this, cx| this.not_sent(&error, cx));
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(text) = written {
+                        this.give_back(chat, root, &text, cx);
+                    }
+                    this.not_sent(&error, cx)
+                });
             }
         })
         .detach();

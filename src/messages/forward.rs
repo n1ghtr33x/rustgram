@@ -7,6 +7,7 @@ use crate::{
     messages::passing::{Request, Waiting, request},
     telegram::model::{self, ALL, ChatKind, Message, Origin},
     telegram::written::{Written, markdown},
+    telegram::requests::thread_of,
     kit::theme::c,
     ui::{Rustgram, avatar},
 };
@@ -242,16 +243,19 @@ impl Rustgram {
     }
 
     /// Sends a text, if there is one, and then the messages. `sent` is told
-    /// to the user when it is done; mistakes always are.
+    /// to the user when it is done; mistakes always are, and what comes from
+    /// the composer, which has no `sent`, is there again after them.
     pub fn forward_to(
         &mut self,
-        Waiting { parcel, bare }: Waiting,
+        waiting: Waiting,
         to: i64,
         topic: Option<MessageTopic>,
         first: Option<(types::InputMessageText, Option<InputMessageReplyTo>)>,
         sent: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        let back = sent.is_none().then(|| waiting.clone());
+        let Waiting { parcel, bare } = waiting;
         let how = self.how_for(to);
         let Request { ids, options, copy, bare } = request(&parcel, bare, how);
         let Parcel { from, messages, .. } = parcel;
@@ -265,6 +269,8 @@ impl Rustgram {
         };
         let own = to == self.me;
         let one = ids.len() == 1;
+        let root = thread_of(&topic);
+        let mut written = first.as_ref().map(|(text, _)| Written::read(&text.text));
         cx.spawn(async move |this, cx| {
             let result = async {
                 if own {
@@ -277,12 +283,15 @@ impl Rustgram {
                     let content = InputMessageContent::InputMessageText(text);
                     let options = how.options();
                     functions::send_message(to, topic.clone(), reply_to, options, content, client).await?;
+                    written = None;
                 }
                 functions::forward_messages(to, topic, from, ids, options, copy, bare, client).await
             }
             .await;
+            let mut back = back;
             let text = match result {
                 Ok(Messages::Messages(found)) if found.messages.iter().any(Option::is_some) => {
+                    back = None;
                     if found.messages.iter().all(Option::is_some) {
                         sent
                     } else {
@@ -293,9 +302,17 @@ impl Rustgram {
                 Ok(_) => Some(format!("Эти сообщения нельзя переслать: {name}")),
                 Err(error) => Some(format!("Не удалось переслать ({name}): {}", error.message)),
             };
-            if let Some(text) = text {
-                let _ = this.update(cx, |this, cx| this.notify_user(text, cx));
-            }
+            let _ = this.update(cx, |this, cx| {
+                if let Some(back) = back {
+                    this.passing_back(to, root, back);
+                    if let Some(written) = written {
+                        this.give_back(to, root, &written, cx);
+                    }
+                }
+                if let Some(text) = text {
+                    this.notify_user(text, cx);
+                }
+            });
         })
         .detach();
     }

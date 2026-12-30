@@ -241,6 +241,7 @@ impl Rustgram {
         self.restore_draft(cx);
         self.menu = None;
         self.chat_menu = None;
+        self.close_corner_menu();
         self.panel.open = false;
         self.photos.clear();
         self.editor_forget();

@@ -44,9 +44,9 @@ pub struct Passing {
     comment: Option<Entity<TextInput>>,
     pub bare: bool,
     /// The chat whose menu is open there, and where
-    mark: Option<(i64, Point<Pixels>)>,
+    pub mark: Option<(i64, Point<Pixels>)>,
     /// Where the menu of the button that sends is open
-    ways: Option<Point<Pixels>>,
+    pub ways: Option<Point<Pixels>>,
 }
 
 /// What TDLib is told about messages that are passed on
@@ -151,6 +151,11 @@ impl Rustgram {
         waiting.parcel.messages = self.passing_now(&waiting.parcel).into_iter().cloned().collect();
         self.passing.menu = None;
         Some(waiting).filter(|waiting| !waiting.parcel.messages.is_empty())
+    }
+
+    /// Telegram did not take them: they wait again, unless others do by now.
+    pub fn passing_back(&mut self, chat: i64, root: i64, waiting: Waiting) {
+        self.passing.waiting.entry((chat, root)).or_insert(waiting);
     }
 
     /// ApiWrap::finishForwarding: what waits goes after whatever was sent.

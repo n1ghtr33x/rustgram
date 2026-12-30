@@ -18,7 +18,7 @@ use tdlib_rs::{
 
 #[derive(Default)]
 pub struct Attaching {
-    open: bool,
+    pub open: bool,
     /// Whether the mouse is over the clip, and over the menu
     over: [bool; 2],
     /// What the open chat takes
@@ -128,6 +128,11 @@ impl Rustgram {
         .detach();
     }
 
+    /// The menu goes, and the mouse does not leave what is no longer there.
+    pub fn attach_close(&mut self) {
+        (self.attaching.open, self.attaching.over) = (false, [false; 2]);
+    }
+
     fn attach_open(&mut self, chat: i64, cx: &mut Context<Self>) {
         let Some(client) = self.client() else {
             (self.attaching.allowed, self.attaching.open) = (all(), true);
@@ -160,7 +165,7 @@ impl Rustgram {
         let mut items = Vec::new();
         let mut add = |id, icon, label: &str, act: fn(&mut Self, i64, &mut Window, &mut Context<Self>)| {
             items.push(menu_item(id, icon, label.to_string(), scale).on_click(cx.listener(move |this, _, window, cx| {
-                this.attaching.open = false;
+                this.attach_close();
                 act(this, chat, window, cx);
                 cx.notify();
             })));
@@ -203,7 +208,7 @@ impl Rustgram {
             for (index, (bot, name)) in self.attach_bots(chat, kind).into_iter().enumerate() {
                 let item = menu_item(("attach-bot", index), "menu_bot", name, scale);
                 items.push(item.on_click(cx.listener(move |this, _, window, cx| {
-                    this.attaching.open = false;
+                    this.attach_close();
                     let from = From::Button { url: String::new() };
                     this.launch(Launch { chat, bot, from }, window, cx)
                 })));
@@ -222,7 +227,7 @@ impl Rustgram {
         // It stands on the row of the clip: moveFieldControls.
         let at = point(self.list.viewport_bounds().left(), window.viewport_size().height - px(46.));
         Some(popup_of(at, vec![body], cx.listener(|this, _, _, cx| {
-            this.attaching.open = false;
+            this.attach_close();
             cx.notify();
         })))
     }

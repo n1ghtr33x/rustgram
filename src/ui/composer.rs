@@ -58,7 +58,6 @@ impl Rustgram {
         let reply_to = self.reply_to.take();
         if self.td.is_some() {
             self.post_photos(id, photos, (as_files, veil), caption, reply_to.map(|m| m.id), cx);
-            self.passing_go(id, cx);
             return;
         }
         let mut first = Some((caption, reply_to));
@@ -73,7 +72,6 @@ impl Rustgram {
             let album = chat.messages.get(known).map_or(0, |message| message.id);
             chat.messages[known..].iter_mut().for_each(|message| message.album = album);
         }
-        self.passing_go(id, cx);
         self.rebuild();
     }
 

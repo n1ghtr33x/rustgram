@@ -480,6 +480,8 @@ impl Rustgram {
         let (found, preview) = (self.found_list(cx), self.record_preview(scale));
         let covered =
             self.panel.open || inline.is_some() || hints.is_some() || found.is_some() || preview.is_some();
+        // PinnedWidget has nothing between its top bar and the messages.
+        let pins = self.pins_open();
         base.child(top)
         .children(self.finder_filters(scale, cx))
         .children(self.tag_row(scale, cx))
@@ -493,19 +495,19 @@ impl Rustgram {
             ("room-in", id as u64),
             crate::messages::pinned::HEIGHT,
             c("topBarBg"),
-            self.room_bar(id, cx),
+            self.room_bar(id, cx).filter(|_| !pins),
         ))
         .child(anim::fold(
             ("asks-in", id as u64),
             crate::messages::pinned::HEIGHT,
             c("topBarBg"),
-            self.asks_bar(scale, cx),
+            self.asks_bar(scale, cx).filter(|_| !pins),
         ))
         .child(anim::fold(
             ("stranger-in", id as u64),
             crate::messages::pinned::HEIGHT,
             c("topBarBg"),
-            self.stranger_bar(scale, cx),
+            self.stranger_bar(scale, cx).filter(|_| !pins),
         ))
         .child(
             div()
