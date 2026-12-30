@@ -202,7 +202,7 @@ impl Rustgram {
                         .text_color(color)
                         .when(height >= LEAST, |el| el.child(icon(name, color, scale).mb(px(4.))))
                         // dragFont and dragSubfont; the box has no room for the first
-                        .child(line(HEIGHT - 26., if boxed { 22. } else { 27. }, t(text)))
+                        .child(line(HEIGHT - 26., if boxed { 20. } else { 27. }, t(text)))
                         .child(line(26., if boxed { 16. } else { 19. }, t(more)))
                 })
             });
