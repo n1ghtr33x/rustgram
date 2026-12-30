@@ -153,14 +153,20 @@ impl Rustgram {
         div()
             .child(quiet("Его увидят все рядом с вашим именем."))
             .child(
-                div()
-                    .id("statuses")
-                    .mt(px(10.))
-                    .max_h(px(300.))
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_wrap()
-                    .children(cells),
+                crate::kit::scroll::scrolled(
+                    "statuses-scroll",
+                    div()
+                        .id("statuses")
+                        .mt(px(10.))
+                        .mx(px(-24.))
+                        .px(px(24.))
+                        .max_h(px(300.))
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_wrap()
+                        .children(cells),
+                    |bar| bar.solid().edges(),
+                ),
             )
             .when(now.is_some(), |el| {
                 el.child(

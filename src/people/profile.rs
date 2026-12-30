@@ -6,15 +6,15 @@ use crate::{
     kit::boxes::Dialog,
     kit::emoji,
     kit::icons::icon,
-    telegram::model::{self, CardKind, ChatKind, Media, MediaKind, Message},
-    media::playback::Action,
+    kit::lang::t,
+    telegram::model::{self, CardKind, ChatKind, MediaKind, Message},
     kit::theme::c,
-    ui::{Rustgram, avatar, menu_item, popup},
-    media::viewer::{Shot, shots},
+    ui::{Rustgram, avatar},
+    media::viewer::Shot,
 };
 use gpui::{
-    AnyElement, ClickEvent, ClipboardItem, Context, Div, FontWeight, HitboxBehavior, MouseButton, ObjectFit,
-    Pixels, Point, ScrollDelta, ScrollEvent, ScrollHandle, Stateful, Window, canvas, div, img, point, prelude::*, px,
+    AnyElement, ClickEvent, Context, Div, FontWeight, HitboxBehavior, MouseButton,
+    ScrollDelta, ScrollEvent, ScrollHandle, Stateful, Window, canvas, div, point, prelude::*, px,
 };
 use std::{cell::Cell, path::PathBuf, rc::Rc, time::Instant};
 
@@ -112,7 +112,7 @@ impl Section {
         }
     }
 
-    fn title(self) -> &'static str {
+    pub fn title(self) -> &'static str {
         match self {
             Self::Photos => "Фотографии",
             Self::Videos => "Видео",
@@ -147,7 +147,7 @@ impl Section {
         format!("{n} {}", model::plural(n, forms))
     }
 
-    fn holds(self, message: &Message) -> bool {
+    pub fn holds(self, message: &Message) -> bool {
         let media = message.media.as_ref().map(|media| media.kind);
         match self {
             Self::Photos => media == Some(MediaKind::Photo),
@@ -169,7 +169,10 @@ impl Section {
     }
 }
 
-/// The line of a profile that opens the channel of the person
+/// What some lines of a profile are
+pub const BIRTHDAY: &str = "День рождения";
+pub const NAMES: &str = "Имя пользователя";
+/// The line that the old loader makes for the channel of a person
 pub const PERSONAL: &str = "Личный канал";
 
 pub struct Profile {
@@ -183,6 +186,13 @@ pub struct Profile {
     pub personal: i64,
     /// Values and what they are, such as a phone number
     pub lines: Vec<(String, &'static str)>,
+    /// The links in the text about oneself
+    pub about: Vec<crate::messages::rich::Entity>,
+    /// All public names, the main one first
+    pub names: Vec<String>,
+    /// The last post of the channel that the person shows
+    pub post: Option<Message>,
+    pub crowd: crate::people::loading::Crowd,
     pub counts: Vec<(Section, i32)>,
     pub members: Vec<i64>,
     pub groups: Vec<i64>,
@@ -193,6 +203,11 @@ pub struct Profile {
     pub stories: Vec<crate::stories::shelf::Kept>,
     /// Where to go on, or zero at the end
     pub next: i64,
+    pub media: crate::people::media::Looking,
+    /// The topic of a forum that the page is about, or zero
+    pub topic: i32,
+    /// How many groups there are in common, with those not loaded yet
+    pub common: i32,
     pub loading: bool,
     scroll: ScrollHandle,
     /// The wheel moves the page: since when, from where and to where
@@ -215,7 +230,7 @@ pub fn find_link(text: &str) -> Option<String> {
     })
 }
 
-fn top_button(id: &'static str, name: &'static str, scale: f32) -> Stateful<Div> {
+pub fn top_button(id: &'static str, name: &'static str, scale: f32) -> Stateful<Div> {
     top_button_of(id, name, c("boxTitleCloseFg"), scale)
 }
 
@@ -246,24 +261,42 @@ impl Rustgram {
 
     /// Opens a profile, or closes it when it is the one shown.
     pub fn toggle_profile(&mut self, peer: i64, cx: &mut Context<Self>) {
-        if self.profile.as_ref().is_some_and(|profile| profile.peer == peer) {
+        let topic = self.thread.as_ref().filter(|thread| thread.chat == peer).and_then(|thread| thread.topic);
+        let topic = topic.unwrap_or(0);
+        if self.profile.as_ref().is_some_and(|profile| (profile.peer, profile.topic) == (peer, topic)) {
             self.profile = None;
             cx.notify();
         } else {
-            self.open_profile(peer, cx);
+            self.open_profile_of(peer, topic, cx);
         }
     }
 
+    /// Whether it is somebody, and not a group or channel. The made-up ones
+    /// have numbers like those of people.
+    pub fn is_person(&self, peer: i64) -> bool {
+        self.chat(peer).map_or(peer > 0, |chat| chat.kind == ChatKind::Private)
+    }
+
     pub fn open_profile(&mut self, peer: i64, cx: &mut Context<Self>) {
+        self.open_profile_of(peer, 0, cx);
+    }
+
+    /// The profile of a chat, or of one topic of a forum
+    fn open_profile_of(&mut self, peer: i64, topic: i32, cx: &mut Context<Self>) {
         self.drawer = false;
         let user = self.chat(peer).map_or(peer, |chat| chat.peer);
+        let person = self.is_person(peer);
         let mut profile = Profile {
             peer,
             user,
-            gifts: if self.td.is_none() && user > 0 { 2 } else { 0 },
+            gifts: if self.td.is_none() && person { 2 } else { 0 },
             blocked: false,
             personal: 0,
             lines: Vec::new(),
+            about: Vec::new(),
+            names: Vec::new(),
+            post: None,
+            crowd: Default::default(),
             counts: Vec::new(),
             members: Vec::new(),
             groups: Vec::new(),
@@ -272,29 +305,31 @@ impl Rustgram {
             shared: Vec::new(),
             stories: Vec::new(),
             next: 0,
+            media: Default::default(),
+            topic,
+            common: 0,
             loading: false,
             scroll: ScrollHandle::new(),
             roll: Rc::default(),
         };
-        if let Some(person) = self.people.get(&user) {
+        if let Some(person) = self.people.get(&user).filter(|_| person) {
             if !person.phone.is_empty() {
                 profile.lines.push((format!("+{}", person.phone), "Телефон"));
             }
             if !person.username.is_empty() {
-                profile.lines.push((format!("@{}", person.username), "Имя пользователя"));
+                profile.lines.push((format!("@{}", person.username), NAMES));
             }
         }
         if self.td.is_none() {
             // Made-up chats have everything at hand.
-            if user == 3 {
-                profile.personal = 101;
-                profile.lines.push((self.chat_name(101), PERSONAL));
-            }
             if let Some(note) = self.notes.get(&user).filter(|note| !note.is_empty()) {
                 profile.lines.push((note.clone(), crate::settings::account::NOTE));
             }
             if let Some(chat) = self.chat(peer) {
-                let count = |s: Section| chat.messages.iter().filter(|m| s.holds(m)).count() as i32;
+                let count = |s: Section| {
+                    let own = |m: &&Message| s.holds(m) && (topic == 0 || m.thread == topic as i64);
+                    chat.messages.iter().filter(own).count() as i32
+                };
                 profile.counts = Section::SHARED
                     .into_iter()
                     .map(|s| (s, count(s)))
@@ -310,42 +345,27 @@ impl Rustgram {
         if group && self.td.is_none() {
             self.load_known(peer, cx);
         }
-        self.load_profile(peer, cx);
-        self.count_stories(peer, cx);
+        self.load_page(peer, cx);
+        if topic == 0 {
+            self.count_stories(peer, cx);
+        }
         cx.notify();
     }
 
     /// One step back in the profile, or out of it. Returns whether there was one.
     pub fn profile_back(&mut self) -> bool {
+        if self.profile.as_mut().is_some_and(|profile| profile.media.back()) {
+            return true;
+        }
         match &mut self.profile {
             Some(profile) if profile.section.is_some() => {
                 profile.section = None;
+                profile.media = Default::default();
                 profile.shared.clear();
             }
             profile => return profile.take().is_some(),
         }
         true
-    }
-
-    fn open_section(&mut self, section: Section, cx: &mut Context<Self>) {
-        let Some(peer) = self.profile.as_ref().map(|profile| profile.peer) else { return };
-        let tunes = self.td.is_none() && section == Section::Tunes;
-        let tunes = tunes.then(|| self.demo_tunes());
-        let demo = self.td.is_none().then(|| self.chat(peer)).flatten().map(|chat| {
-            chat.messages.iter().rev().filter(|m| section.holds(m)).cloned().collect::<Vec<_>>()
-        });
-        let Some(profile) = &mut self.profile else { return };
-        profile.section = Some(section);
-        profile.shared = tunes.or(demo).unwrap_or_default();
-        profile.stories.clear();
-        profile.next = 0;
-        if section == Section::Stories {
-            self.load_albums(peer, cx);
-        }
-        if section != Section::Groups {
-            self.load_shared(cx);
-        }
-        cx.notify();
     }
 
     /// `alone` when the profile takes the place of the chat.
@@ -372,40 +392,9 @@ impl Rustgram {
             return Some(page.child(info).child(self.swipe_area("profile", Goal::Back, true, cx)));
         };
         Some(
-            page.child(
-                div()
-                    .flex_none()
-                    .h(px(54.)) // infoTopBarHeight
-                    .flex()
-                    .items_center()
-                    .border_b_1()
-                    .border_color(c("shadowFg"))
-                    .child(top_button("profile-back", "info_back", scale).on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.profile_back();
-                            cx.notify();
-                        },
-                    )))
-                    .child(
-                        div()
-                            .flex_1()
-                            .pl(px(6.))
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c("windowBoldFg"))
-                            .child(section.title()),
-                    )
-                    .when(!alone, |el| {
-                        el.child(top_button("profile-close", "info_close", scale).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.profile = None;
-                                cx.notify();
-                            }),
-                        ))
-                    }),
-            )
-            .child(self.render_section(profile, section, width, scale, cx))
-            .child(self.swipe_area("profile", Goal::Back, true, cx)),
+            page.child(self.media_bar(profile, section, alone, scale, cx))
+                .child(self.media_page(profile, section, width, scale, cx))
+                .child(self.swipe_area("profile", Goal::Back, true, cx)),
         )
     }
 
@@ -420,9 +409,11 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) -> Div {
         let peer = profile.peer;
-        let (name, status, online, photo) = self.peer(peer);
-        let chat = self.chat(peer);
-        let (user, person) = (profile.user, profile.user > 0);
+        let (mut name, status, online, photo) = self.peer(peer);
+        let topic = self.forums.topic(peer, profile.topic);
+        if let Some(topic) = topic {
+            name = topic.name.clone();
+        }
         let badge_of = self.chat(peer).map_or(peer, |chat| chat.peer);
         let tint = crate::people::tints::behind(badge_of);
         let tinted = tint.is_some();
@@ -536,7 +527,7 @@ impl Rustgram {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(fg)
                     .child(div().min_w_0().truncate().child(emoji::text(&name)))
-                    .children(self.badge(badge_of, false, scale)),
+                    .children(self.badge(badge_of, false, scale).filter(|_| topic.is_none())),
             ))
             .child(line(
                 between(28., 134.), // infoProfileTopBarStatusTop
@@ -559,36 +550,19 @@ impl Rustgram {
                         .h(px(BUTTONS.0 * buttons))
                         .flex()
                         .gap(px(10.))
-                        .child(action("profile-chat", "profile_message", "Чат").on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.section_forward();
-                                this.open_peer(peer, window, cx)
-                            },
-                        )))
-                        .children(chat.filter(|_| user != self.me).map(|chat| {
-                            let muted = chat.muted;
-                            let name = if muted { "profile_unmute" } else { "profile_mute" };
-                            action("profile-mute", name, "Звук").on_click(cx.listener(
-                                move |this, event: &ClickEvent, _, cx| {
-                                    if muted {
-                                        this.set_muted(peer, false, cx);
-                                        this.notify_user("Уведомления включены".into(), cx);
-                                    } else {
-                                        let at = event.position();
-                                        this.open_chat_menu(peer, at, cx);
-                                        this.mute_open((peer, None), at, cx);
-                                    }
-                                },
+                        .children(self.profile_acts(profile).into_iter().map(|act| {
+                            let (id, icon, words) = act.look();
+                            action(id, icon, words).on_click(cx.listener(
+                                move |this, event: &ClickEvent, window, cx| this.profile_act(act, event, window, cx),
                             ))
                         }))
-                        .when(person && user != self.me, |el| {
-                            el.child(action("profile-call", "profile_call", "Звонок").on_click(
-                                cx.listener(move |this, _, _, cx| this.open_call(user, cx)),
-                            ))
-                        })
-                        .child(action("profile-more", "profile_profile_more", "Ещё").on_click(
-                            cx.listener(|this, event: &ClickEvent, _, cx| {
-                                this.profile_menu = Some(event.position());
+                        .child(action("profile-more", "profile_profile_more", t("lng_profile_action_short_more")).on_click(
+                            cx.listener(move |this, event: &ClickEvent, _, cx| {
+                                this.media_menu_shut();
+                                match this.profile.as_ref().map_or(0, |profile| profile.topic) {
+                                    0 => this.profile_menu = Some(event.position()),
+                                    topic => this.forums.menu = Some((peer, topic, event.position())),
+                                }
                                 cx.notify();
                             }),
                         )),
@@ -620,57 +594,12 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (user, peer) = (profile.user, profile.peer);
-        let person = self.people.get(&user).filter(|_| user > 0).cloned();
+        let person = self.people.get(&user).filter(|_| self.is_person(peer)).cloned();
         let other = person.as_ref().filter(|_| user != self.me);
         let gap = || div().flex_none().h(px(8.)).bg(c("boxDividerBg"));
-        let id = (user.to_string(), "ID");
-        let personal = profile.personal;
-        let lines = profile.lines.iter().cloned().chain([id]).enumerate().map(|(i, (value, label))| {
-            let copied = value.clone();
-            let link = value.strip_prefix('@').map(|name| format!("https://t.me/{name}"));
-            div()
-                .id(("line", i))
-                .relative()
-                .pl(px(23.)) // infoProfileLabeledPadding
-                .pr(px(if link.is_some() { 60. } else { 20. }))
-                .pt(px(9.))
-                .pb(px(7.))
-                .cursor_pointer()
-                .hover(|s| s.bg(c("windowBgOver")))
-                .child(
-                    div()
-                        .when(link.is_some() || label == PERSONAL, |el| {
-                            el.text_color(c("windowActiveTextFg"))
-                        })
-                        .child(emoji::text(&value)),
-                )
-                .child(div().mt(px(3.)).text_color(c("windowSubTextFg")).child(label))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if label == PERSONAL {
-                        this.section_forward();
-                        return this.open_far(personal, window, cx);
-                    }
-                    crate::app::hidden::copy(cx, ClipboardItem::new_string(copied.clone()));
-                    this.notify_user("Скопировано".into(), cx);
-                }))
-                .children(link.map(|link| {
-                    div()
-                        .id("profile-qr")
-                        .absolute()
-                        .right(px(15.))
-                        .top(px(10.))
-                        .size(px(34.)) // infoProfileLabeledButtonQr
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(icon("menu_qr_code", c("windowActiveTextFg"), scale))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.ask(Dialog::Qr(link.clone()), window, cx);
-                        }))
-                }))
-        });
-        let lines: Vec<_> = lines.collect();
+        let lines = self.profile_fields(profile, scale, cx);
+        let channel = self.profile_channel(profile, cx);
+        let small = |name: &str| name == "chat_input_gift" || name.starts_with("menu");
         let row = |id: &'static str, name: &'static str, label: String, color: &str| {
             div()
                 .id(id)
@@ -683,9 +612,9 @@ impl Rustgram {
                 .child(
                     icon(name, c(color), scale)
                         .absolute()
-                        // infoSharedMediaButtonIconPosition; the gift has smaller margins
-                        .left(px(if name == "chat_input_gift" { 24. } else { 20. }))
-                        .top(px(if name == "chat_input_gift" { 7. } else { 3. })),
+                        // infoSharedMediaButtonIconPosition; some have smaller margins
+                        .left(px(if small(name) { 24. } else { 20. }))
+                        .top(px(if small(name) { 7. } else { 3. })),
                 )
                 .child(emoji::text(&label))
         };
@@ -733,6 +662,8 @@ impl Rustgram {
             .overflow_y_scroll()
             .track_scroll(&profile.scroll)
             .child(div().h(px(COVER.1)))
+            .when_some(self.profile_app(profile, cx), |el, button| el.child(button))
+            .when_some(channel, |el, channel| el.child(channel).child(gap()))
             .child(
                 div().py(px(8.)).children(lines).when(
                     other.is_some_and(|person| !person.contact && !person.bot),
@@ -767,11 +698,8 @@ impl Rustgram {
             })
             .when_some(other, |el, person| {
                 let blocked = profile.blocked;
-                let (label, color) = if blocked {
-                    ("Разблокировать", "lightButtonFg")
-                } else {
-                    ("Заблокировать", "attentionButtonFg")
-                };
+                let label = self.block_words(user, blocked);
+                let color = if blocked { "lightButtonFg" } else { "attentionButtonFg" };
                 el.child(gap()).child(
                     div()
                         .py(px(8.))
@@ -784,13 +712,21 @@ impl Rustgram {
                                     })),
                             )
                         })
-                        .when(person.contact && !profile.lines.iter().any(|(_, what)| *what == "День рождения"), |el| {
+                        .when(person.contact && !profile.lines.iter().any(|(_, what)| what.starts_with(BIRTHDAY)), |el| {
                             let label = "Предложить день рождения".to_string();
                             el.child(
                                 clickable(row("birthday", "chat_input_gift", label, "windowBoldFg"))
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.ask_offer_birthday(user, window, cx)
                                     })),
+                            )
+                        })
+                        .when(person.contact, |el| {
+                            let label = t("lng_info_edit_contact").to_string();
+                            el.child(
+                                clickable(row("rename", "menu_edit", label, "windowBoldFg")).on_click(cx.listener(
+                                    move |this, _, window, cx| this.ask_contact_name(user, window, cx),
+                                )),
                             )
                         })
                         .when(person.contact, |el| {
@@ -811,58 +747,21 @@ impl Rustgram {
                         ),
                 )
             })
-            .children(self.chat(peer).is_some_and(|chat| chat.kind == model::ChatKind::Channel).then(|| {
+            .children(self.chat(peer).is_some_and(|chat| chat.kind == ChatKind::Channel).then(|| {
                 clickable(row("similar", "menu_channel", "Похожие каналы".into(), "windowBoldFg"))
                     .mt(px(6.))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.ask_similar(peer, window, cx)
                     }))
             }))
-            .children(self.may_manage(peer).then(|| {
+            .children((profile.topic == 0 && self.may_manage(peer)).then(|| {
                 clickable(row("manage", "menu_manage", "Управление".into(), "windowBoldFg"))
                     .mt(px(6.))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.ask_manage(peer, crate::groups::manage::Page::Main, window, cx)
                     }))
             }))
-            .when(!profile.members.is_empty(), |el| {
-                el.child(gap())
-                    .child(
-                        row("members", "info_members", "Участники".into(), "windowBoldFg")
-                            .mt(px(6.)),
-                    )
-                    .children(self.chat(peer).filter(|chat| chat.power.invite).map(|_| {
-                        let label = "Добавить участников".to_string();
-                        clickable(row("add-members", "menu_invite", label, "lightButtonFg")).on_click(
-                            cx.listener(move |this, _, window, cx| {
-                                this.ask_manage(peer, crate::groups::manage::Page::Add, window, cx)
-                            }),
-                        )
-                    }))
-                    .children(profile.members.iter().map(|&id| {
-                        let role = self.role_of(peer, id);
-                        self.peer_row(id, false, cx)
-                            .when(!role.is_empty(), |el| {
-                                el.child(
-                                    div()
-                                        .absolute()
-                                        .right(px(12.))
-                                        .top(px(9.))
-                                        .pl(px(8.))
-                                        .bg(c("windowBg"))
-                                        .text_size(px(12.))
-                                        .text_color(c("windowSubTextFg"))
-                                        .child(emoji::text(&role)),
-                                )
-                            })
-                            .on_mouse_down(MouseButton::Right, cx.listener(
-                                move |this, event: &gpui::MouseDownEvent, _, cx| {
-                                    this.member_menu = Some((peer, id, event.position));
-                                    cx.notify();
-                                },
-                            ))
-                    }))
-            });
+            .when(profile.topic == 0 && !profile.members.is_empty(), |el| el.child(gap()).child(self.profile_members(profile, scale, cx)));
         div()
             .relative()
             .flex_1()
@@ -874,94 +773,75 @@ impl Rustgram {
             .into_any_element()
     }
 
-    fn press_block(&mut self, user: i64, blocked: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.profile_menu = None;
-        if blocked {
-            self.set_blocked(user, false, cx);
-        } else {
-            self.ask(Dialog::Block { user }, window, cx);
-        }
-    }
-
-    /// What the button with three dots shows.
-    pub fn render_profile_menu(
-        &self,
-        at: Point<Pixels>,
-        scale: f32,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let profile = self.profile.as_ref()?;
-        let (user, blocked) = (profile.user, profile.blocked);
-        let person = self.people.get(&user).filter(|_| user > 0 && user != self.me);
-        let copy = |id: &'static str, name: &'static str, label: &'static str, text: String| {
-            menu_item(id, name, label, scale).on_click(cx.listener(move |this, _, _, cx| {
-                this.profile_menu = None;
-                crate::app::hidden::copy(cx, ClipboardItem::new_string(text.clone()));
-                this.notify_user("Скопировано".into(), cx);
-            }))
+    /// Members::setupHeader, and the list with the search in it
+    fn profile_members(&self, profile: &Profile, scale: f32, cx: &mut Context<Self>) -> Div {
+        let peer = profile.peer;
+        let button = |id: &'static str, name: &'static str, right: f32| {
+            div()
+                .id(id)
+                .absolute()
+                .right(px(right))
+                .top(px(7.))
+                .size(px(40.))
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(|s| s.bg(c("windowBgOver")))
+                .child(icon(name, c("windowBoldFg"), scale))
         };
-        let mut items = vec![copy("menu-id", "menu_copy", "Копировать ID", user.to_string())];
-        let link = profile.lines.iter().find_map(|(value, _)| match value.strip_prefix('@') {
-            Some(name) => Some(format!("https://t.me/{name}")),
-            None => value.starts_with("https://t.me/").then(|| value.clone()),
-        });
-        items.extend(link.map(|link| copy("menu-link", "menu_copy", "Копировать ссылку", link)));
-        if let Some(person) = person {
-            if !person.phone.is_empty() {
-                items.push(
-                    menu_item("menu-share", "menu_share", "Поделиться контактом", scale).on_click(
-                        cx.listener(move |this, _, window, cx| {
-                            this.ask(Dialog::Pick { user }, window, cx)
-                        }),
-                    ),
-                );
-            }
-            if person.contact {
-                items.push(
-                    menu_item("menu-contact", "menu_delete", "Удалить контакт", scale).on_click(
-                        cx.listener(move |this, _, window, cx| {
-                            this.ask(Dialog::RemoveContact { user }, window, cx)
-                        }),
-                    ),
-                );
-            } else if !person.bot {
-                items.push(
-                    menu_item("menu-contact", "menu_invite", "Добавить контакт", scale).on_click(
-                        cx.listener(move |this, _, window, cx| {
-                            this.profile_menu = None;
-                            this.ask_contact(user, window, cx)
-                        }),
-                    ),
-                );
-            }
-            let secret = self.chat(profile.peer).is_some_and(|chat| chat.secret.is_some());
-            if !secret && self.may_be_secret(user) {
-                items.push(
-                    menu_item("menu-secret", "menu_lock", "Начать секретный чат", scale).on_click(
-                        cx.listener(move |this, _, window, cx| {
-                            this.ask_secret(crate::chats::secret::Ask::Start { user }, window, cx)
-                        }),
-                    ),
-                );
-            }
-            let label = if blocked { "Разблокировать" } else { "Заблокировать" };
-            items.push(menu_item("menu-block", "menu_block", label, scale).on_click(cx.listener(
-                move |this, _, window, cx| this.press_block(user, blocked, window, cx),
-            )));
-        }
-        Some(popup(
-            at,
-            items,
-            cx.listener(|this, _, _, cx| {
-                this.profile_menu = None;
-                cx.notify();
-            }),
-        ))
+        let head = div().relative().h(px(56.)); // infoMembersHeader
+        let head = match &profile.crowd.find {
+            Some(find) => head
+                .child(div().absolute().left(px(23.)).right(px(60.)).top(px(17.)).child(find.clone()))
+                .child(button("members-find", "info_close", 8.).on_click(cx.listener(|this, _, window, cx| this.crowd_find(window, cx)))),
+            None => head
+                .child(icon("info_members", c("windowBoldFg"), scale).absolute().left(px(20.)).top(px(16.)))
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(79.))
+                        .top(px(19.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(c("windowBoldFg"))
+                        .child(t("lng_profile_participants_section")),
+                )
+                .child(button("members-find", "info_search", 8.).on_click(cx.listener(|this, _, window, cx| this.crowd_find(window, cx))))
+                .when(self.chat(peer).is_some_and(|chat| chat.power.invite), |el| {
+                    el.child(button("add-members", "info_add_member", 50.).on_click(cx.listener(move |this, _, window, cx| {
+                        this.ask_adding(peer, window, cx)
+                    })))
+                }),
+        };
+        let searched = !profile.crowd.query.is_empty();
+        let shown = if searched { &profile.crowd.found } else { &profile.members };
+        div()
+            .child(head)
+            .children(shown.iter().map(|&id| {
+                self.peer_row(id, Some(self.role_of(peer, id)), cx)
+                    .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                        this.member_menu = Some((peer, id, event.position));
+                        cx.notify();
+                    }))
+            }))
+            .when(searched && shown.is_empty() && !self.crowd_goes_on(profile), |el| {
+                el.child(div().p(px(20.)).flex().justify_center().text_color(c("windowSubTextFg")).child(t("lng_blocked_list_not_found")))
+            })
+            .when(self.crowd_goes_on(profile), |el| el.child(self.when_near(cx, |this, cx| this.load_crowd(cx))))
     }
 
     /// A person or group in a list: infoMembersList.
-    fn peer_row(&self, id: i64, chat: bool, cx: &mut Context<Self>) -> Stateful<Div> {
-        let (name, status, online, photo) = self.peer(id);
+    /// A chat, or a member with what they are in the group.
+    pub fn peer_row(&self, id: i64, role: Option<String>, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (name, mut status, online, photo) = self.peer(id);
+        let chat = role.is_none();
+        let role = role.unwrap_or_default();
+        // MemberListRow::refreshStatus
+        if let Some(profile) = self.profile.as_ref().filter(|_| !chat && self.people.get(&id).is_some_and(|p| p.bot)) {
+            let reads = profile.crowd.readers.contains(&id) || !role.is_empty();
+            status = t(if reads { "lng_status_bot_reads_all" } else { "lng_status_bot_not_reads_all" }).into();
+        }
         let line = || div().absolute().left(px(79.)).right(px(12.)).h(px(18.)).truncate();
         let status_fg = if online { "contactsStatusFgOnline" } else { "contactsStatusFg" };
         div()
@@ -975,9 +855,21 @@ impl Rustgram {
             .child(
                 line()
                     .top(px(9.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(c("windowBoldFg"))
-                    .child(emoji::text(&name)),
+                    .flex()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(c("windowBoldFg"))
+                            .child(emoji::text(&name)),
+                    )
+                    .when(!role.is_empty(), |el| {
+                        let small = div().flex_none().text_size(px(12.)).text_color(c("windowSubTextFg"));
+                        el.child(small.child(emoji::text(&role)))
+                    }),
             )
             .child(line().top(px(28.)).text_color(c(status_fg)).child(status))
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -988,247 +880,6 @@ impl Rustgram {
                     this.open_profile(id, cx)
                 }
             }))
-    }
-
-    fn render_section(
-        &self,
-        profile: &Profile,
-        section: Section,
-        width: f32,
-        scale: f32,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let base = div().id("section").flex_1().min_h_0().overflow_y_scroll().py(px(6.));
-        let scrolled = |list| crate::kit::scroll::scrolled("section-scroll", list, |bar| bar).into_any_element();
-        if section == Section::Groups {
-            return scrolled(base.children(profile.groups.iter().map(|id| self.peer_row(*id, true, cx))));
-        }
-        let album = matches!(section, Section::Stories | Section::OldStories);
-        let grid = matches!(section, Section::Photos | Section::Videos | Section::Gifs);
-        let base = if album {
-            base.children(self.album_bar(profile, cx)).child(self.render_album(profile, width, cx))
-        } else if grid {
-            // infoMediaLeft 3, infoMediaSkip 2
-            let columns = ((width - 6.) / 110.).floor().max(3.);
-            let side = ((width - 7. - (columns - 1.) * 2.) / columns).floor();
-            base.child(
-                div().px(px(3.)).flex().flex_wrap().gap(px(2.)).children(
-                    profile.shared.iter().map(|message| self.tile(profile.peer, message, side, cx)),
-                ),
-            )
-        } else {
-            base.children(
-                profile.shared.iter().map(|m| self.shared_row(profile.peer, m, section, scale, cx)),
-            )
-        };
-        let note = |text: &'static str| {
-            div().p(px(20.)).text_color(c("windowSubTextFg")).flex().justify_center().child(text)
-        };
-        let base = base
-            .when(profile.loading, |el| el.child(note("Загрузка...")))
-            .when(!profile.loading && profile.shared.is_empty() && profile.stories.is_empty(), |el| {
-                el.child(note("Здесь пока ничего нет"))
-            })
-            .when(!profile.loading && profile.next != 0, |el| {
-                el.child(
-                    div()
-                        .id("more")
-                        .p(px(16.))
-                        .flex()
-                        .justify_center()
-                        .cursor_pointer()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(c("windowActiveTextFg"))
-                        .child("Показать ещё")
-                        .on_click(cx.listener(|this, _, _, cx| this.load_shared(cx))),
-                )
-            });
-        scrolled(base)
-    }
-
-    fn tile(
-        &self,
-        chat: i64,
-        message: &Message,
-        side: f32,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let (id, media) = (message.id, message.media.clone());
-        let gif = media.as_ref().is_some_and(|media| media.kind == MediaKind::Gif);
-        let clip = media.as_ref().and_then(|media| media.clip);
-        let layer = |image: gpui::Img| {
-            image.absolute().left_0().top_0().size_full().object_fit(ObjectFit::Cover)
-        };
-        let picture = |media: &Media| {
-            self.files.get(&media.thumb).or_else(|| self.files.get(&media.file)).cloned()
-        };
-        div()
-            .id(("tile", id as u64))
-            .relative()
-            .flex_none()
-            .size(px(side))
-            .overflow_hidden()
-            .bg(c("windowBgOver"))
-            .cursor_pointer()
-            .children(media.as_ref().and_then(|m| m.preview.clone()).map(|p| layer(img(p))))
-            .children(media.as_ref().and_then(picture).map(|path| layer(img(path))))
-            .children(clip.map(|clip| {
-                div()
-                    .absolute()
-                    .left(px(4.))
-                    .bottom(px(4.))
-                    .px(px(5.))
-                    .rounded(px(9.))
-                    .bg(c("msgDateImgBg"))
-                    .text_color(c("msgDateImgFg"))
-                    .text_size(px(12.))
-                    .child(if gif { "GIF".into() } else { model::duration(clip.seconds) })
-            }))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                if gif {
-                    this.section_forward();
-                    this.show_message(chat, id, window, cx);
-                    return;
-                }
-                let mut found = this
-                    .profile
-                    .as_ref()
-                    .map(|profile| shots(chat, &profile.shared))
-                    .unwrap_or_default();
-                // Older ones to the left, as in the chat.
-                found.reverse();
-                this.view(found, id, window, cx);
-            }))
-    }
-
-    fn shared_row(
-        &self,
-        chat: i64,
-        message: &Message,
-        section: Section,
-        scale: f32,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let id = message.id;
-        let file = message
-            .card
-            .as_ref()
-            .map(|card| card.file)
-            .or(message.media.as_ref().and_then(|media| media.clip).map(|clip| clip.file))
-            .unwrap_or(0);
-        let playing = self.playing.borrow();
-        let player = playing.as_ref().filter(|player| player.plays(chat, id));
-        let paused = player.is_none_or(|player| player.state.paused);
-        let loaded = self.files.contains_key(&file);
-        let transfer = self.progress.get(&file).filter(|_| !loaded);
-        let date = model::date_time(message.date);
-        let (name, title, detail) = match section {
-            Section::Links => {
-                let link = find_link(&message.text).unwrap_or_default();
-                ("info_media_link", link, format!("{} · {date}", message.sender))
-            }
-            Section::Voices => {
-                let seconds = match (&message.card, &message.media) {
-                    (Some(card), _) => match card.kind {
-                        CardKind::Voice { seconds, .. } => seconds,
-                        _ => 0,
-                    },
-                    (_, Some(media)) => media.clip.map_or(0, |clip| clip.seconds),
-                    _ => 0,
-                };
-                let name = if paused { "history_file_play" } else { "history_file_pause" };
-                (name, message.sender.clone(), format!("{} · {date}", model::duration(seconds)))
-            }
-            Section::Music | Section::Tunes => {
-                let (title, seconds) = match message.card.as_ref().map(|card| &card.kind) {
-                    Some(CardKind::Song { name, seconds, .. }) => (name.clone(), *seconds),
-                    _ => (String::new(), 0),
-                };
-                let name = if paused { "history_file_play" } else { "history_file_pause" };
-                let length = model::duration(seconds);
-                // A song in a profile has no date.
-                let about = if message.date == 0 { length } else { format!("{length} · {date}") };
-                (name, title, about)
-            }
-            _ => {
-                let (title, size) = match &message.card {
-                    Some(card) => match &card.kind {
-                        CardKind::Document { name } => (name.clone(), card.size),
-                        _ => (String::new(), card.size),
-                    },
-                    None => (String::new(), 0),
-                };
-                let name =
-                    if loaded { "history_file_document" } else { "history_file_download" };
-                (name, title, format!("{} · {date}", model::file_size(size)))
-            }
-        };
-        let name = if transfer.is_some() { "history_file_cancel" } else { name };
-        let detail = transfer.map_or(detail, |(done, total)| model::transferred(*done, *total));
-        let line = || div().absolute().left(px(74.)).right(px(12.)).h(px(18.)).truncate();
-        let text = message.text.clone();
-        div()
-            .id(("shared", id as u64))
-            .relative()
-            .h(px(60.))
-            .cursor_pointer()
-            .hover(|s| s.bg(c("windowBgOver")))
-            .child(
-                div()
-                    .absolute()
-                    .left(px(18.))
-                    .top(px(8.))
-                    .size(px(44.))
-                    .rounded(px(22.))
-                    .bg(c("msgFileInBg"))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(icon(name, c("historyFileInIconFg"), scale))
-                    .children(transfer.map(|(done, total)| {
-                        let share = *done as f32 / (*total).max(1) as f32;
-                        crate::kit::radial::radial("radial", share, c("historyFileInRadialFg")).absolute().inset(px(3.))
-                    })),
-            )
-            .child(
-                line()
-                    .top(px(12.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(c("windowBoldFg"))
-                    .child(emoji::text(&title)),
-            )
-            .child(line().top(px(31.)).text_color(c("windowSubTextFg")).child(detail))
-            .on_click(cx.listener(move |this, _, _, cx| match section {
-                Section::Links => {
-                    if let Some(link) = find_link(&text) {
-                        cx.open_url(&link);
-                    }
-                }
-                Section::Voices | Section::Music | Section::Tunes => {
-                    this.press(chat, id, file, Action::Play, cx)
-                }
-                _ => this.press(chat, id, file, Action::Reveal, cx),
-            }))
-            .when(section == Section::Tunes && chat == self.me, |el| {
-                el.child(
-                    div()
-                        .id(("tune-gone", id as u64))
-                        .absolute()
-                        .right(px(8.))
-                        .top(px(12.))
-                        .size(px(36.))
-                        .rounded(px(18.))
-                        .bg(c("windowBg"))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(icon("menu_delete", c("menuIconFg"), scale))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.show_tune(file, false, cx);
-                        })),
-                )
-            })
     }
 
     /// Opens the chat of a message and scrolls to it if it is loaded.
@@ -1355,16 +1006,12 @@ impl Rustgram {
                             ))
                             .child(item("menu-group", "menu_groups_create", "Создать группу").on_click(
                                 cx.listener(|this, _, window, cx| {
-                                    this.drawer = false;
-                                    let page = crate::groups::manage::Page::Create { channel: false };
-                                    this.ask_manage(0, page, window, cx)
+                                    this.ask_making(false, window, cx)
                                 }),
                             ))
                             .child(item("menu-channel", "menu_channel", "Создать канал").on_click(
                                 cx.listener(|this, _, window, cx| {
-                                    this.drawer = false;
-                                    let page = crate::groups::manage::Page::Create { channel: true };
-                                    this.ask_manage(0, page, window, cx)
+                                    this.ask_making(true, window, cx)
                                 }),
                             ))
                             .child(item("menu-contacts", "menu_profile", "Контакты").on_click(

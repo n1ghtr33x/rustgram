@@ -59,3 +59,4 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_topic_failed" = "Не удалось сохранить тему";
 "own_folder_look" = "Вид папок";
 "own_join_failed" = "Не удалось присоединиться к чатам";
+"own_create_group_ttl_about" = "Автоматически удалять сообщения в этой группе у всех участников спустя указанное время.";
