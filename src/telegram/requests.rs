@@ -645,10 +645,7 @@ impl Rustgram {
 
     /// Follows a link to something inside Telegram.
     pub fn open_telegram_link(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(client) = self.client() else {
-            self.notify_user("В примере ссылки на чаты не открываются".into(), cx);
-            return;
-        };
+        let Some(client) = self.client() else { return self.open_demo_link(url, window, cx) };
         cx.spawn_in(window, async move |this, cx| {
             let kind = functions::get_internal_link_type(url.clone(), client).await;
             match kind {

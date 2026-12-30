@@ -7,6 +7,7 @@ use gpui::RenderImage;
 use image::{RgbImage, RgbaImage, imageops};
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     io::{BufRead, Write},
     sync::{
         Arc, Condvar, Mutex, PoisonError,
@@ -88,6 +89,23 @@ impl Picture {
         })
     }
 
+    /// Every second point of it
+    fn half(&self) -> Self {
+        let (w, h) = (self.width as usize, self.height as usize);
+        let (width, height) = (w / 2, h / 2);
+        let (bright, colours) = self.data.split_at(w * h);
+        let (blue, red) = colours.split_at(w.div_ceil(2) * h.div_ceil(2));
+        let thin = |from: &[u8], row: usize, (width, height): (usize, usize)| -> Vec<u8> {
+            (0..height).flat_map(|y| (0..width).map(move |x| from[(y * row + x) * 2])).collect()
+        };
+        // `y * row * 2` is the row before the next one.
+        let rows = (width.div_ceil(2), height.div_ceil(2));
+        let mut data = thin(bright, w, (width, height));
+        data.extend(thin(blue, w.div_ceil(2), rows));
+        data.extend(thin(red, w.div_ceil(2), rows));
+        Self { width: width as u32, height: height as u32, turn: self.turn, data }
+    }
+
     /// Upright, in the order of colours that GPUI takes. The own picture is
     /// shown as in a mirror.
     pub fn bgra(&self, mirrored: bool) -> RgbaImage {
@@ -141,9 +159,13 @@ impl Picture {
 /// What the helper tells. A picture is a line about it and then its bytes.
 pub enum Event {
     Message(Value),
-    /// Whether it is the own one
-    Picture(bool, Picture),
+    /// The name of its film: one of a group, or `OWN` or `THEIRS`
+    Picture(String, Picture),
 }
+
+pub const OWN: &str = "own";
+/// The only film of the other side
+pub const THEIRS: &str = "";
 
 pub fn read_event(input: &mut impl BufRead) -> Result<Option<Event>> {
     let mut line = String::new();
@@ -158,14 +180,14 @@ pub fn read_event(input: &mut impl BufRead) -> Result<Option<Event>> {
     let mut data = vec![0; length(width, height)];
     input.read_exact(&mut data)?;
     let picture = Picture { width, height, turn: number("turn"), data };
-    Ok(Some(Event::Picture(about["own"] == true, picture)))
+    Ok(Some(Event::Picture(about["of"].as_str().unwrap_or(THEIRS).into(), picture)))
 }
 
 /// Only the newest pictures wait here; the pipe must never hold up the call.
 #[derive(Default)]
 pub struct Outlet {
-    /// Theirs and the own one
-    waiting: Mutex<[Option<Picture>; 2]>,
+    /// By the names of their films
+    waiting: Mutex<HashMap<String, Picture>>,
     came: Condvar,
 }
 
@@ -176,27 +198,26 @@ impl Outlet {
         thread::spawn(move || {
             loop {
                 let mut waiting = own.waiting.lock().unwrap_or_else(PoisonError::into_inner);
-                while waiting.iter().all(Option::is_none) {
+                while waiting.is_empty() {
                     waiting = own.came.wait(waiting).unwrap_or_else(PoisonError::into_inner);
                 }
                 let ready = std::mem::take(&mut *waiting);
                 drop(waiting);
-                for (i, picture) in ready.into_iter().enumerate() {
-                    if let Some(picture) = picture {
-                        write(&mut std::io::stdout().lock(), i == 1, &picture);
-                    }
+                for (name, picture) in ready {
+                    write(&mut std::io::stdout().lock(), &name, &picture);
                 }
             }
         });
         outlet
     }
 
-    pub fn put(&self, own: bool, picture: Picture) {
-        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)[own as usize] = Some(picture);
+    pub fn put(&self, name: &str, picture: Picture) {
+        self.waiting.lock().unwrap_or_else(PoisonError::into_inner).insert(name.into(), picture);
         self.came.notify_one();
     }
 
-    pub fn put_frame(&self, frame: &ntgcalls::Frame) {
+    /// A film among others is only sent as large as it can be seen.
+    pub fn put_frame(&self, name: &str, frame: &ntgcalls::Frame, among: bool) {
         let about = &frame.frame_data;
         let (width, height) = (about.width as u32, about.height as u32);
         if width == 0 || height == 0 || frame.data.len() != length(width, height) {
@@ -209,13 +230,14 @@ impl Outlet {
             VideoRotation270 => 270,
             _ => 0,
         };
-        self.put(false, Picture { width, height, turn, data: frame.data.clone() });
+        let picture = Picture { width, height, turn, data: frame.data.clone() };
+        self.put(name, if among && width.max(height) > 640 { picture.half() } else { picture });
     }
 }
 
-fn write(out: &mut impl Write, own: bool, picture: &Picture) {
+fn write(out: &mut impl Write, name: &str, picture: &Picture) {
     let Picture { width, height, turn, data } = picture;
-    let about = json!({ "picture": { "own": own, "width": width, "height": height, "turn": turn } });
+    let about = json!({ "picture": { "of": name, "width": width, "height": height, "turn": turn } });
     let _ = writeln!(out, "{about}").and_then(|()| out.write_all(data)).and_then(|()| out.flush());
 }
 
@@ -570,6 +592,9 @@ mod tests {
         let mut picture = Picture::sample((64, 36), 1);
         assert!(close(corners(&picture.bgra(false)), [RED, GREEN, BLUE, WHITE]));
         assert!(close(corners(&picture.bgra(true)), [GREEN, RED, WHITE, BLUE]));
+        let half = picture.half();
+        assert_eq!((half.width, half.height, half.data.len()), (32, 18, length(32, 18)));
+        assert!(close(corners(&half.bgra(false)), [RED, GREEN, BLUE, WHITE]));
         // A phone held upright
         picture.turn = 90;
         let turned = picture.bgra(false);
@@ -585,12 +610,12 @@ mod tests {
     fn pictures_and_messages_share_a_pipe() {
         let picture = Picture::sample((48, 32), 0);
         let mut pipe = b"{\"state\":\"connected\"}\n".to_vec();
-        write(&mut pipe, true, &picture);
+        write(&mut pipe, OWN, &picture);
         pipe.extend(b"{\"muted\":true}\n");
         let mut pipe = &pipe[..];
         let mut next = || read_event(&mut pipe).unwrap();
         assert!(matches!(next(), Some(Event::Message(m)) if m["state"] == "connected"));
-        assert!(matches!(next(), Some(Event::Picture(true, got)) if got == picture));
+        assert!(matches!(next(), Some(Event::Picture(name, got)) if name == OWN && got == picture));
         assert!(matches!(next(), Some(Event::Message(m)) if m["muted"] == true));
         assert!(next().is_none());
     }

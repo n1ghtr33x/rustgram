@@ -350,14 +350,16 @@ impl Rustgram {
                     )
                     .child(close),
             )
-            .child(
+            .child(crate::kit::scroll::scrolled(
+                "legend-scroll",
                 div()
                     .id("legend")
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
                     .child(div().px(px(PADDING)).pb(px(PADDING)).flex().gap(px(GAP)).children(columns)),
-            );
+                |bar| bar.solid().edges(),
+            ));
         let whole = div()
             .absolute()
             .inset_0()

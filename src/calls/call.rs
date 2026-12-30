@@ -31,7 +31,13 @@ use tdlib_rs::{
     enums::{self, CallDiscardReason, CallServerType, CallState},
     functions, types,
 };
-use windows::{Win32::Media::Multimedia::mciSendStringW, core::HSTRING};
+use windows::{
+    Win32::Media::Multimedia::mciSendStringW,
+    Win32::System::Power::{
+        ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, EXECUTION_STATE, SetThreadExecutionState,
+    },
+    core::HSTRING,
+};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -72,6 +78,9 @@ pub struct Call {
     /// What the other side has sent before the helper was there
     early: Vec<String>,
     tune: Option<Tune>,
+    /// Whether the other side has turned its microphone off
+    pub hushed: bool,
+    awake: Option<Awake>,
     /// The bot of a made-up call must not be confused with a later one.
     pub number: u64,
 }
@@ -116,8 +125,8 @@ impl Helper {
                         continue;
                     }
                     Event::Message(message) => message,
-                    Event::Picture(own, picture) => {
-                        if !films.put(own, &picture) {
+                    Event::Picture(name, picture) => {
+                        if !films.put(&name, &picture) {
                             continue;
                         }
                         json!({ "seen": true })
@@ -145,26 +154,60 @@ impl Drop for Helper {
     }
 }
 
-/// One of Telegram's sounds for calls, which stops when dropped.
+/// While it is there, the computer does not fall asleep and the screen stays
+/// on: togglePowerSaveBlocker. There is only one call at a time.
+pub struct Awake(());
+
+impl Awake {
+    pub fn start() -> Option<Self> {
+        (!hidden::on()).then(|| stay_awake(true))?;
+        Some(Self(()))
+    }
+}
+
+impl Drop for Awake {
+    fn drop(&mut self) {
+        stay_awake(false);
+    }
+}
+
+/// Windows remembers this for the thread and forgets it with the thread; no
+/// setting is changed. Returns what was asked for before.
+fn stay_awake(on: bool) -> EXECUTION_STATE {
+    let screen = if on { ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED } else { EXECUTION_STATE(0) };
+    // SAFETY: a plain call with known flags.
+    unsafe { SetThreadExecutionState(ES_CONTINUOUS | screen) }
+}
+
+/// A file of assets/sounds, and the pause before it sounds again
+macro_rules! tune {
+    ($name:literal, $again:expr) => {
+        Tune::play($name, include_bytes!(concat!("../../assets/sounds/", $name, ".mp3")), $again)
+    };
+}
+pub(crate) use tune;
+
+/// One of Telegram's sounds for calls. One that repeats stops when dropped.
 pub struct Tune(#[allow(dead_code)] Sender<()>);
 
 impl Tune {
     /// Somebody calls.
     pub fn ring() -> Option<Self> {
-        Self::play("call_incoming", include_bytes!("../../assets/sounds/call_incoming.mp3"), true)
+        tune!("call_incoming", Some(0))
     }
 
-    fn play(name: &'static str, bytes: &'static [u8], repeat: bool) -> Option<Self> {
+    /// It sounds again after so many milliseconds, or once.
+    pub fn play(name: &'static str, bytes: &'static [u8], again: Option<u64>) -> Option<Self> {
         if std::env::var_os("RUSTGRAM_MUTE").is_some_and(|value| value == "1") {
             return None;
         }
         let (sender, stop) = channel();
-        std::thread::spawn(move || play_tune(name, bytes, repeat, &stop));
+        std::thread::spawn(move || play_tune(name, bytes, again, &stop));
         Some(Self(sender))
     }
 }
 
-fn play_tune(name: &str, bytes: &[u8], repeat: bool, stop: &Receiver<()>) {
+fn play_tune(name: &str, bytes: &[u8], again: Option<u64>, stop: &Receiver<()>) {
     let ask = |command: &str| {
         let mut answer = [0u16; 32];
         // SAFETY: the answer has room for what is asked here.
@@ -178,22 +221,28 @@ fn play_tune(name: &str, bytes: &[u8], repeat: bool, stop: &Receiver<()>) {
     {
         return;
     }
-    if ask(&format!("open \"{}\" type mpegvideo alias ring", path.display())).is_none() {
+    // Each has a name of its own: one may begin while another ends.
+    if ask(&format!("open \"{}\" type mpegvideo alias {name}", path.display())).is_none() {
         return;
     }
-    let mut playing = ask("play ring from 0");
+    let start = format!("play {name} from 0");
+    let mut playing = ask(&start);
     while playing.is_some() {
         match stop.recv_timeout(Duration::from_millis(60)) {
             Err(RecvTimeoutError::Timeout) => {}
             // A short sound is played to its end.
-            _ if !repeat => std::thread::sleep(Duration::from_millis(60)),
+            _ if again.is_none() => std::thread::sleep(Duration::from_millis(60)),
             _ => break,
         }
-        if ask("status ring mode").is_none_or(|mode| mode == "stopped") {
-            playing = if repeat { ask("play ring from 0") } else { None };
+        if ask(&format!("status {name} mode")).is_none_or(|mode| mode == "stopped") {
+            let goes_on = again.is_some_and(|rest| {
+                let stopped = stop.recv_timeout(Duration::from_millis(rest));
+                stopped == Err(RecvTimeoutError::Timeout)
+            });
+            playing = if goes_on { ask(&start) } else { None };
         }
     }
-    ask("close ring");
+    ask(&format!("close {name}"));
 }
 
 fn protocol() -> types::CallProtocol {
@@ -246,6 +295,15 @@ fn start_message(ready: &types::CallStateReady, out: bool) -> Value {
         "extra": ready.custom_parameters,
     }})
 }
+
+/// Whether the panel stays after these last words, to call once more
+pub fn may_redial(text: &str) -> bool {
+    [BUSY, "Нет ответа", LOST].contains(&text) || text.starts_with(FAILED)
+}
+
+const BUSY: &str = "Занято";
+const LOST: &str = "Связь прервалась";
+const FAILED: &str = "Звонок не удался";
 
 fn end_text(reason: &CallDiscardReason, out: bool) -> &'static str {
     match reason {
@@ -370,6 +428,8 @@ pub struct Devices {
     microphones: Vec<(String, String)>,
     speakers: Vec<(String, String)>,
     cameras: Vec<(String, String)>,
+    /// How loud the microphone is now, from 0 to 1
+    level: f32,
 }
 
 fn devices(list: &Value) -> Devices {
@@ -377,7 +437,7 @@ fn devices(list: &Value) -> Devices {
         let list = list[name].as_array().cloned().unwrap_or_default();
         list.into_iter().filter_map(|pair| serde_json::from_value(pair).ok()).collect()
     };
-    Devices { microphones: read("microphones"), speakers: read("speakers"), cameras: Vec::new() }
+    Devices { microphones: read("microphones"), speakers: read("speakers"), ..Devices::default() }
 }
 
 impl Rustgram {
@@ -402,10 +462,37 @@ impl Rustgram {
             if !cameras.is_empty() {
                 cameras.insert(0, (String::new(), String::new()));
             }
-            let _ = this.update(cx, |this, cx| {
+            let demo = this.update(cx, |this, cx| {
                 this.devices = Some(Devices { cameras, ..devices(&answer["devices"]) });
                 cx.notify();
+                this.td.is_none()
             });
+            let Ok(demo) = demo else { return };
+            // MicTester: the microphone is only open while the box is.
+            let mut open = None::<Option<String>>;
+            for step in 0.. {
+                let microphone = this.update(cx, |this, _| {
+                    let shown = matches!(this.dialog, Some(Dialog::Devices));
+                    shown.then(|| this.layout.microphone.clone())
+                });
+                let Ok(Some(microphone)) = microphone else { break };
+                if !demo && open.as_ref() != Some(&microphone) {
+                    helper.send(json!({ "listen": { "microphone": microphone } }));
+                    open = Some(microphone);
+                }
+                // kLevelMeterUpdateInterval is 100 too.
+                cx.background_executor().timer(Duration::from_millis(100)).await;
+                let mut level = demo.then(|| (step as f32 * 0.4).sin().abs() * 0.8);
+                while let Ok(event) = events.try_recv() {
+                    level = event["levels"]["0"].as_f64().map(|level| level as f32).or(level);
+                }
+                let _ = this.update(cx, |this, cx| {
+                    if let (Some(level), Some(devices)) = (level, &mut this.devices) {
+                        devices.level = level;
+                        cx.notify();
+                    }
+                });
+            }
             drop(helper);
         })
         .detach();
@@ -523,6 +610,13 @@ impl Rustgram {
             part("Микрофон", "microphone", &devices.microphones, &self.layout.microphone);
         let speakers = part("Динамик", "speaker", &devices.speakers, &self.layout.speaker);
         let cameras = part("Камера", "camera", &devices.cameras, &self.layout.camera);
+        // defaultLevelMeter: 44 lines, 3 wide, 18 high
+        let lines = (0..44).map(|at| {
+            let on = at as f32 / 44. < devices.level;
+            let color = c(if on { "mediaPlayerActiveFg" } else { "mediaPlayerInactiveFg" });
+            div().flex_none().w(px(3.)).h(px(18.)).rounded(px(1.5)).bg(color)
+        });
+        let meter = div().pb(px(20.)).flex().justify_between().children(lines);
         let clean = |id, label, on, change: fn(&mut crate::app::layout::Layout)| {
             crate::settings::window::toggle(id, label, on).mx(px(-22.)).on_click(cx.listener(
                 move |this, _, _, cx| {
@@ -549,12 +643,15 @@ impl Rustgram {
             .line_height(px(16.))
             .text_color(c("windowSubTextFg"))
             .child("Микрофон действует для звонков и голосовых, динамик и камера для звонков.");
-        div().child(note).child(
+        let list = {
             div()
                 .id("devices")
+                .mx(px(-24.))
+                .px(px(24.))
                 .max_h(px(340.))
                 .overflow_y_scroll()
                 .child(microphones)
+                .child(meter)
                 .child(
                     div()
                         .pb(px(10.))
@@ -563,8 +660,9 @@ impl Rustgram {
                         .child(crate::settings::window::note("Для звонков. В наушниках эхо лучше не убирать: голос может пропадать.").px_0()),
                 )
                 .child(speakers)
-                .child(cameras),
-        )
+                .child(cameras)
+        };
+        div().child(note).child(crate::kit::scroll::scrolled("devices-scroll", list, |bar| bar.solid().edges()))
     }
 }
 
@@ -580,6 +678,9 @@ impl Rustgram {
 
     fn new_call(&mut self, id: i32, user: i64, out: bool, stage: Stage, cx: &mut Context<Self>) {
         self.drop_pictures(cx);
+        if stage != Stage::Ready {
+            self.pause_for_call(cx);
+        }
         self.call_number += 1;
         self.call = Some(Call {
             id,
@@ -598,6 +699,8 @@ impl Rustgram {
             shown: Default::default(),
             early: Vec::new(),
             tune: None,
+            hushed: false,
+            awake: None,
             number: self.call_number,
         });
     }
@@ -630,6 +733,7 @@ impl Rustgram {
         let Some(call) = &mut self.call else { return };
         call.stage = Stage::Asking;
         call.video = video;
+        call.awake = Awake::start();
         let (user, number) = (call.user, call.number);
         cx.notify();
         let Some(client) = self.call_client() else {
@@ -685,9 +789,14 @@ impl Rustgram {
                     let Some(call) = call.filter(|c| !matches!(c.stage, Stage::Ended(_))) else {
                         return false;
                     };
+                    // One of them talks to somebody else.
+                    if call.user == 13 && stage == Stage::Keys {
+                        this.end_call(BUSY.into(), cx);
+                        return false;
+                    }
                     call.emojis = ["🐼", "🎈", "🍋", "🚀"].map(String::from).to_vec();
                     if stage == Stage::Talking {
-                        call.theirs = call.video;
+                        (call.theirs, call.hushed) = (call.video, true);
                         this.pretend_pictures(number, cx);
                     }
                     this.set_stage(stage, cx);
@@ -714,17 +823,12 @@ impl Rustgram {
         if call.stage == stage {
             return;
         }
-        macro_rules! tune {
-            ($name:literal, $repeat:expr) => {
-                Tune::play($name, include_bytes!(concat!("../../assets/sounds/", $name, ".mp3")), $repeat)
-            };
-        }
         call.tune = match &stage {
-            Stage::Ringing => tune!("call_outgoing", true),
-            Stage::Incoming => tune!("call_incoming", true),
-            Stage::Connecting if call.since.is_none() => tune!("call_connect", false),
-            Stage::Ended(text) if text == "Занято" => tune!("call_busy", false),
-            Stage::Ended(_) if call.stage != Stage::Ready => tune!("call_end", false),
+            Stage::Ringing => tune!("call_outgoing", Some(0)),
+            Stage::Incoming => Tune::ring(),
+            Stage::Connecting if call.since.is_none() => tune!("call_connect", None),
+            Stage::Ended(text) if text == BUSY => tune!("call_busy", None),
+            Stage::Ended(_) if call.stage != Stage::Ready => tune!("call_end", None),
             _ => None,
         };
         if stage == Stage::Talking && call.since.is_none() {
@@ -745,11 +849,16 @@ impl Rustgram {
             })
             .detach();
         }
+        if matches!(stage, Stage::Ended(_)) {
+            call.awake = None;
+        } else if call.awake.is_none() {
+            call.awake = Awake::start();
+        }
         call.stage = stage;
         cx.notify();
     }
 
-    /// Shows the last words for a moment.
+    /// Shows the last words for a moment, or until the user calls once more.
     fn end_call(&mut self, text: String, cx: &mut Context<Self>) {
         let Some(call) = &mut self.call else { return };
         if matches!(call.stage, Stage::Ended(_)) {
@@ -757,11 +866,16 @@ impl Rustgram {
         }
         call.helper = None;
         let number = call.number;
-        if self.td.is_none() {
+        let (talked, stays) = (call.since.is_some(), !call.small && may_redial(&text));
+        if self.td.is_none() && talked {
             self.ask_rating(0, false, cx);
         }
         self.drop_pictures(cx);
         self.set_stage(Stage::Ended(text), cx);
+        self.resume_after_call(cx);
+        if stays {
+            return;
+        }
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(1800)).await;
             let _ = this.update(cx, |this, cx| {
@@ -774,9 +888,42 @@ impl Rustgram {
         .detach();
     }
 
-    /// The sound of videos and voice messages would mix with the talk.
-    fn pause_for_call(&mut self, cx: &mut Context<Self>) {
-        self.stop_playing(cx);
+    /// Call::redial
+    pub fn redial(&mut self, cx: &mut Context<Self>) {
+        let Some((user, video)) = self.call.as_ref().map(|call| (call.user, call.video)) else { return };
+        self.open_call(user, cx);
+        if self.call.as_ref().is_some_and(|call| call.stage == Stage::Ready) {
+            self.dial(video, cx);
+        }
+    }
+
+    /// pauseOnCall: music and voice messages would mix with the talk. A film
+    /// ends, because it covers what the call is shown on.
+    pub fn pause_for_call(&mut self, cx: &mut Context<Self>) {
+        let going = self.playing.borrow().as_ref().map(|player| {
+            let sounds = !player.track.film && !player.state.paused;
+            if sounds {
+                player.toggle();
+            }
+            (player.track.film, sounds.then_some((player.track.chat, player.track.message)))
+        });
+        match going {
+            Some((true, _)) => self.stop_playing(cx),
+            Some((_, Some(track))) => self.held_by_call = Some(track),
+            _ => {}
+        }
+    }
+
+    /// resumeOnCall: only what the call has stopped, and only if it still waits
+    pub fn resume_after_call(&mut self, cx: &mut Context<Self>) {
+        let Some((chat, message)) = self.held_by_call.take() else { return };
+        if let Some(player) = self.playing.borrow().as_ref()
+            && player.plays(chat, message)
+            && player.state.paused
+        {
+            player.toggle();
+        }
+        cx.notify();
     }
 
     pub fn answer_call(&mut self, video: bool, cx: &mut Context<Self>) {
@@ -807,7 +954,7 @@ impl Rustgram {
     }
 
     pub fn hang_up(&mut self, cx: &mut Context<Self>) {
-        if self.call.as_ref().is_some_and(|call| call.stage == Stage::Ready) {
+        if self.call.as_ref().is_some_and(|call| matches!(call.stage, Stage::Ready | Stage::Ended(_))) {
             self.call = None;
             cx.notify();
             return;
@@ -899,7 +1046,7 @@ impl Rustgram {
                 }
             }
             CallState::Error(state) => {
-                self.end_call(format!("Звонок не удался: {}", state.error.message), cx)
+                self.end_call(format!("{FAILED}: {}", state.error.message), cx)
             }
         }
     }
@@ -997,7 +1144,7 @@ impl Rustgram {
         if let Some(request) = self.discard(true) {
             cx.spawn(async move |_, _| request.await).detach();
         }
-        self.end_call("Связь прервалась".into(), cx);
+        self.end_call(LOST.into(), cx);
     }
 
     fn on_helper(&mut self, event: Value, cx: &mut Context<Self>) {
@@ -1012,6 +1159,11 @@ impl Rustgram {
             .detach();
         } else if event.get("seen").is_some() {
             self.take_pictures(cx);
+        } else if let Some(hushed) = event["hushed"].as_bool() {
+            if let Some(call) = &mut self.call {
+                call.hushed = hushed;
+            }
+            cx.notify();
         } else if let Some(on) = event["theirs"].as_bool() {
             self.set_theirs(on, cx);
         } else if event.get("lost").is_some() {
@@ -1138,6 +1290,24 @@ mod tests {
     }
 
     #[test]
+    fn the_computer_stays_awake_for_a_call() {
+        // Windows keeps this for the thread, and the thread ends with the test.
+        stay_awake(true);
+        assert!(stay_awake(false).contains(ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED));
+        assert!(!stay_awake(false).contains(ES_DISPLAY_REQUIRED));
+    }
+
+    #[test]
+    fn who_was_not_reached_is_called_again() {
+        for (reason, again) in [(CallDiscardReason::Declined, true), (CallDiscardReason::Missed, true)] {
+            assert_eq!(may_redial(end_text(&reason, true)), again);
+            assert!(!may_redial(end_text(&reason, false)));
+        }
+        assert!(may_redial(LOST) && may_redial("Звонок не удался: 400"));
+        assert!(!may_redial("Звонок завершён") && !may_redial("Программа собеседника не поддерживается"));
+    }
+
+    #[test]
     fn the_helper_gets_what_telegram_says() {
         let relay = types::CallServerTypeTelegramReflector { peer_tag: "AQI=".into(), is_tcp: true };
         let ready = types::CallStateReady {
@@ -1246,7 +1416,8 @@ mod tests {
             let Ok((side, event)) = events.recv_timeout(Duration::from_secs(1)) else { continue };
             let event = match event {
                 Event::Message(event) => event,
-                Event::Picture(mine, picture) => {
+                Event::Picture(name, picture) => {
+                    let mine = name == crate::calls::call_video::OWN;
                     let image = picture.bgra(false);
                     let upright = image.height() > image.width();
                     let right = like_sample(&image) && upright == ((side == 0) != mine);

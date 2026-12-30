@@ -272,6 +272,7 @@ impl Rustgram {
                 if let Some(chat) = self.chat_mut(u.chat_id) {
                     chat.hearts = u.unread_reaction_count;
                 }
+                self.on_unread_reactions(u, cx);
             }
             Update::ChatReadOutbox(u) => {
                 if let Some(chat) = self.chat_mut(u.chat_id) {

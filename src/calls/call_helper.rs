@@ -6,7 +6,7 @@
 
 use crate::{
     calls::call_sound::{PIECE, Queue, Running, Voice, listen, pitch, play, read},
-    calls::call_video::{Outlet, Picture, show},
+    calls::call_video::{OWN, Outlet, Picture, THEIRS, show},
     calls::computer_sound::{self, Whose},
     media::record::{CHOSEN, RATE},
 };
@@ -300,12 +300,17 @@ async fn talk() -> Result<()> {
     });
     let outlet = Outlet::start();
     let shown = outlet.clone();
+    // The names of the films that are watched, by the numbers of their pictures
+    let films = Arc::new(Mutex::new(HashMap::<u32, String>::new()));
+    let numbered = films.clone();
     // Whether the other side shows its camera and its screen
     let theirs = Mutex::new([false; 2]);
     calls.on_remote_source_change(move |_, source| {
         let place = match source.device {
             StreamDevice::Camera => 0,
             StreamDevice::Screen => 1,
+            // Without its sound such a microphone is not active: MediaStateMessage
+            StreamDevice::Microphone => return say(json!({ "hushed": source.state != StreamStatus::Active })),
             _ => return,
         };
         let mut theirs = theirs.lock().unwrap_or_else(PoisonError::into_inner);
@@ -343,8 +348,12 @@ async fn talk() -> Result<()> {
             return;
         }
         if matches!(device, StreamDevice::Camera | StreamDevice::Screen) {
-            if let Some(frame) = frames.last() {
-                shown.put_frame(frame);
+            let films = numbered.lock().unwrap_or_else(PoisonError::into_inner);
+            // A single film needs no number to be known.
+            let only = films.values().next().filter(|_| films.len() == 1);
+            for frame in frames.iter() {
+                let name = films.get(&(frame.ssrc as u32)).or(only).map_or(THEIRS, String::as_str);
+                shown.put_frame(name, frame, films.len() > 1);
             }
             return;
         }
@@ -384,8 +393,8 @@ async fn talk() -> Result<()> {
     let mut computer: Option<Running> = None;
     let (played, mut plays) = unbounded_channel::<Vec<i16>>();
     let mut beside = Queue::default();
-    // Which film of the others is being watched
-    let mut watched = None::<String>;
+    // Only the level of the microphone is wanted, and nobody hears it.
+    let mut trying = false;
     // kBlobUpdateInterval
     let mut check = tokio::time::interval(Duration::from_millis(100));
     let began = Instant::now();
@@ -421,7 +430,7 @@ async fn talk() -> Result<()> {
             }
             Some(mut piece) = spoken.recv() => {
                 sound.voice.cleaner.clean(&mut piece);
-                if grouped.load(Relaxed)
+                if (grouped.load(Relaxed) || trying)
                     && !silent
                     && speakers.lock().unwrap_or_else(PoisonError::into_inner).hear(0, &piece)
                 {
@@ -508,7 +517,7 @@ async fn talk() -> Result<()> {
                 let _ = calls.send_external_frame(CALL, device, &picture.data, &about).await;
                 // The user knows their screen; the camera is worth more to see.
                 if place == 0 || showing[0].is_none() {
-                    outlet.put(true, picture);
+                    outlet.put(OWN, picture);
                 }
                 continue;
             }
@@ -555,17 +564,34 @@ async fn talk() -> Result<()> {
             if let Err(error) = calls.update_audio_ssrc_mappings(CALL, &voices).await {
                 eprintln!("call: voices: {error:?}");
             }
-        } else if let Some(film) = message.get("watch") {
-            if let Some(old) = watched.take() {
-                let _ = calls.remove_incoming_video(CALL, &old).await;
+        } else if let Some(wanted) = message["watch"].as_array() {
+            // Those that are watched already go on.
+            let known: Vec<(u32, String)> = {
+                let films = films.lock().unwrap_or_else(PoisonError::into_inner);
+                films.iter().map(|(number, name)| (*number, name.clone())).collect()
+            };
+            for (number, old) in &known {
+                if wanted.iter().all(|film| film["endpoint"] != **old) {
+                    films.lock().unwrap_or_else(PoisonError::into_inner).remove(number);
+                    let _ = calls.remove_incoming_video(CALL, old).await;
+                }
             }
-            if let Some(name) = film["endpoint"].as_str() {
+            for film in wanted {
+                let Some(name) = film["endpoint"].as_str() else { continue };
+                if known.iter().any(|(_, old)| old == name) {
+                    continue;
+                }
                 let sources = film_sources(&film["groups"]);
                 match calls.add_incoming_video(CALL, film["user"].as_i64().unwrap_or(0), name, &sources).await {
-                    Ok(_) => watched = Some(name.into()),
+                    Ok(number) => {
+                        films.lock().unwrap_or_else(PoisonError::into_inner).insert(number, name.into());
+                    }
                     Err(error) => eprintln!("call: watch: {error:?}"),
                 }
             }
+        } else if let Some(named) = message.get("listen") {
+            trying = true;
+            sound.open(named);
         } else if let Some(time) = message["clock"].as_i64() {
             let _ = calls.send_broadcast_timestamp(CALL, time).await;
         } else if let Some(part) = message.get("part") {

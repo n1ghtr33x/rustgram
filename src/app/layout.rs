@@ -93,6 +93,10 @@ pub struct Layout {
     /// The cross ends the program, and Windows starts it with an open window
     pub no_tray: bool,
     pub start_open: bool,
+    /// WindowTitleContent: what the title of the window does not name
+    pub no_title_chat: bool,
+    pub no_title_account: bool,
+    pub no_title_count: bool,
     /// What is not downloaded before a click
     pub no_photos: bool,
     pub no_films: bool,
@@ -228,7 +232,7 @@ impl Layout {
     }
 
     /// The settings that are only written down when they are on
-    fn flags(&mut self) -> [(&'static str, &mut bool); 32] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 35] {
         [
             ("wallpaper_tile", &mut self.tile_day),
             ("wallpaper_night_tile_off", &mut self.no_tile_night),
@@ -258,6 +262,9 @@ impl Layout {
             ("share_sound", &mut self.share_sound),
             ("close_to_tray_off", &mut self.no_tray),
             ("start_in_tray_off", &mut self.start_open),
+            ("caption_chat_off", &mut self.no_title_chat),
+            ("caption_account_off", &mut self.no_title_account),
+            ("caption_unread_off", &mut self.no_title_count),
             ("load_photos_off", &mut self.no_photos),
             ("load_films_off", &mut self.no_films),
             ("load_voices_off", &mut self.no_voices),
@@ -728,6 +735,7 @@ mod tests {
             corner: crate::app::notify::Corner::TopLeft,
             count: 5,
             display: Some("e2ab-9".into()),
+            system: true,
         };
         let layout = Layout { loud: [80, 0, 50, 0], place, ..Layout::default() };
         assert_eq!(Layout::parse(&layout.text()), layout);

@@ -973,6 +973,8 @@ impl Rustgram {
     /// Something lies over the chats and takes their commands: isLayerShown.
     pub fn keys_covered(&self, cx: &App) -> bool {
         self.dialog.is_some()
+            || self.call.as_ref().is_some_and(|call| !call.small)
+            || self.group.as_ref().is_some_and(|group| !group.small)
             || self.settings.is_some()
             || !self.photos.is_empty()
             || !self.articles.is_empty()
@@ -1211,6 +1213,10 @@ impl Rustgram {
         }
         if self.dialog.is_some() {
             return self.dialog_key(key, shift, window, cx);
+        }
+        // Over everything lies the panel of a group call.
+        if key == "space" && self.room_talk(window, cx) {
+            return true;
         }
         if self.settings.is_some() || self.login.is_some() {
             return self.page_key(key, shift, window, cx);

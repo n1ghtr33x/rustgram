@@ -57,3 +57,14 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_topic_failed" = "Could not save the topic";
 "own_folder_look" = "Look of the folders";
 "own_join_failed" = "Could not join the chats";
+"own_link_theme" = "Themes from links are not supported yet";
+"own_language_switch" = "The language of the program becomes {lang_name}. This happens after a restart of Rustgram.";
+"own_links" = "Links";
+"own_links_open" = "Open tg:// links in Rustgram";
+"own_links_about" = "Links to chats and channels from the browser will open here. Turn it off to give them back to the program that had them before.";
+"own_links_elsewhere" = "Windows opens these links with another program now. To open them here, choose Rustgram in the settings of Windows, under Default apps.";
+"own_links_failed" = "Could not change the settings of Windows";
+"own_note_read" = "Mark read";
+"own_system_notes_about" = "Windows itself shows them, and they stay in the notification centre. It also chooses the corner and how many there are.";
+"own_tray_open" = "Open Rustgram";
+"own_tray_quit" = "Quit";

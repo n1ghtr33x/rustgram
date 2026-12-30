@@ -209,11 +209,9 @@ impl Rustgram {
             ))
         });
         let top = div().flex().gap(px(20.)).children(tabs).child(div().flex_1()).children(clear);
-        div().child(top).child(
+        let list = {
             div()
                 .id("talks")
-                .mt(px(10.))
-                .mx(px(-24.))
                 .h(px(380.))
                 .overflow_y_scroll()
                 .children(note.map(|note| div().px(px(24.)).text_color(dim).child(note)))
@@ -226,8 +224,10 @@ impl Rustgram {
                                 .on_click(cx.listener(|this, _, _, cx| this.load_calls(cx))),
                         ),
                     )
-                }),
-        )
+                })
+        };
+        let list = crate::kit::scroll::scrolled("talks-scroll", list, |bar| bar.solid().edges());
+        div().child(top).child(div().mt(px(10.)).mx(px(-24.)).child(list))
     }
 }
 

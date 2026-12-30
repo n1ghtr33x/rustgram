@@ -418,6 +418,11 @@ impl Rustgram {
                         ))
                     })
                 })
+                .when(kind != ChatKind::Private && self.has_room_button(id), |el| {
+                    el.child(top_button("top_bar_group_call").ml(px(-1.)).id("group-call").on_click(
+                        cx.listener(move |this, _, window, cx| this.press_room_button(id, window, cx)),
+                    ))
+                })
                 .when(!single, |el| {
                     el.child(top_button("top_bar_profile").id("show-profile").on_click(
                         cx.listener(move |this, _, _, cx| this.toggle_profile(id, cx)),

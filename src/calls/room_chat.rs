@@ -158,6 +158,7 @@ impl Rustgram {
                             .track_scroll(&group.scroll)
                             .children(rows),
                     )
+                    .child(crate::kit::scroll::bar(&group.scroll))
                 })
                 .when(may_write, |el| {
                     el.child(

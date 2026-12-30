@@ -736,6 +736,7 @@ impl Rustgram {
             .text_color(c("windowFg"))
             .children(rows)
             .on_hover(cx.listener(|this, over: &bool, _, cx| this.player_over(Open::List, true, *over, cx)));
+        let body = div().child(crate::kit::scroll::scrolled("player-list-scroll", body, |bar| bar));
         let shown = anim::show("player-list-in", anim::QUICK, body, |el, t| el.opacity(t));
         // Panel::bestPositionFor: its pictures stand under the name
         deferred(div().absolute().left(px((left - 17. - 18.).max(0.))).top(px(HEIGHT)).child(shown))

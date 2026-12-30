@@ -1,6 +1,7 @@
 //! The program itself: accounts, signing in, the tray, the lock, notifications.
 
 pub mod accounts;
+mod counter;
 pub mod entry;
 pub mod hidden;
 pub mod keys;
@@ -9,5 +10,8 @@ pub mod legend;
 pub mod lock;
 pub mod login;
 pub mod notify;
+pub mod outside;
+pub mod protocol;
 pub mod switcher;
+mod system_notes;
 pub mod tray;

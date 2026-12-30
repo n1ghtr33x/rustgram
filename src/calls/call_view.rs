@@ -3,11 +3,12 @@
 
 use crate::{
     kit::boxes::Dialog,
-    calls::call_video::{self, CAMERAS, Picture},
-    calls::call::{Call, Stage},
+    calls::call_video::{self, CAMERAS, OWN, Picture, THEIRS},
+    calls::call::{Call, Stage, may_redial},
     kit::anim,
     kit::emoji,
     kit::icons::icon,
+    kit::lang::{t, tf},
     kit::theme::c,
     ui::{Rustgram, avatar},
 };
@@ -16,6 +17,7 @@ use gpui::{
     RenderImage, Stateful, Window, div, img, prelude::*, px,
 };
 use std::{
+    collections::HashMap,
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -33,9 +35,10 @@ const PHOTO: f32 = 160.;
 /// callButton
 const BUTTON: (f32, f32) = (68., 79.);
 
-type Images = [Option<Arc<RenderImage>>; 2];
+/// Pictures by the names of their films
+pub type Images = HashMap<String, Arc<RenderImage>>;
 
-/// Pictures on their way from the helper: theirs and the own one
+/// Pictures on their way from the helper
 #[derive(Default)]
 pub struct Films {
     waiting: Mutex<Images>,
@@ -44,11 +47,13 @@ pub struct Films {
 }
 
 impl Films {
-    /// Whether the program has to be told, because it took the last one already.
-    pub fn put(&self, own: bool, picture: &Picture) -> bool {
-        let image = picture.image(own && self.mirror.load(Ordering::Relaxed));
+    /// Whether the program has to be told, because it took the last ones already.
+    pub fn put(&self, name: &str, picture: &Picture) -> bool {
+        let image = picture.image(name == OWN && self.mirror.load(Ordering::Relaxed));
         let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
-        waiting[own as usize].replace(image).is_none()
+        let first = waiting.is_empty();
+        waiting.insert(name.into(), image);
+        first
     }
 
     pub fn set_mirror(&self, on: bool) {
@@ -109,9 +114,10 @@ impl Rustgram {
     pub fn take_pictures(&mut self, cx: &mut Context<Self>) {
         let Some(call) = &mut self.call else { return };
         let wanted = [call.theirs, call.showing.is_some()];
-        for (i, image) in call.films.take().into_iter().enumerate() {
+        for (name, image) in call.films.take() {
+            let i = (name == OWN) as usize;
             // One may still come after the end.
-            if let Some(image) = image.filter(|_| wanted[i])
+            if wanted[i]
                 && let Some(old) = call.shown[i].replace(image)
             {
                 cx.drop_image(old, None);
@@ -262,14 +268,19 @@ impl Rustgram {
         let about = crate::settings::window::note(
             "С экраном слышны все программы, кроме самого звонка, с окном только его программа.",
         );
-        div().child(note).child(sound).child(about.px_0()).child(
-            div()
-                .id("shareable")
-                .max_h(px(340.))
-                .overflow_y_scroll()
-                .child(part("Экран", screens))
-                .when(!windows.is_empty(), |el| el.child(part("Окно", windows))),
-        )
+        let list = div()
+            .id("shareable")
+            .mx(px(-24.))
+            .px(px(24.))
+            .max_h(px(340.))
+            .overflow_y_scroll()
+            .child(part("Экран", screens))
+            .when(!windows.is_empty(), |el| el.child(part("Окно", windows)));
+        div()
+            .child(note)
+            .child(sound)
+            .child(about.px_0())
+            .child(crate::kit::scroll::scrolled("shareable-scroll", list, |bar| bar.solid().edges()))
     }
 
     /// Made-up pictures for a made-up call.
@@ -284,10 +295,10 @@ impl Rustgram {
                     };
                     let films = call.films.clone();
                     if call.theirs {
-                        films.put(false, &Picture::sample((640, 360), step));
+                        films.put(THEIRS, &Picture::sample((640, 360), step));
                     }
                     if call.showing.is_some() {
-                        films.put(true, &Picture::sample((320, 180), step));
+                        films.put(OWN, &Picture::sample((320, 180), step));
                     }
                     this.take_pictures(cx);
                     true
@@ -308,6 +319,16 @@ impl Rustgram {
         };
         let buttons = div().flex_none().h(px(BUTTON.1)).flex().justify_center();
         match call.stage {
+            // toggleButton(_cancel, isBusy) and lng_call_redial
+            Stage::Ended(ref text) if may_redial(text) => buttons
+                .child(
+                    round("call-close", "calls_call_cancel", "windowBgOver", t("lng_call_cancel"))
+                        .on_click(cx.listener(|this, _, _, cx| this.hang_up(cx))),
+                )
+                .child(
+                    round("call-again", "calls_call_answer", "callAnswerBg", t("lng_call_redial"))
+                        .on_click(cx.listener(|this, _, _, cx| this.redial(cx))),
+                ),
             Stage::Ended(_) => buttons,
             Stage::Ready => buttons
                 .child(
@@ -362,6 +383,35 @@ impl Rustgram {
                     .child(end("Завершить", cx))
             }
         }
+    }
+
+    /// createRemoteAudioMute
+    fn call_hushed(&self, call: &Call, scale: f32) -> Option<Div> {
+        let name = self.chat_name(call.user);
+        let words = tf("lng_call_microphone_off", &[("user", &name)]);
+        (call.hushed && call.stage == Stage::Talking).then(|| {
+            div()
+                .relative()
+                .max_w(px(CARD.0 - 24.))
+                .pl(px(41.)) // callTooltipPadding
+                .pr(px(15.))
+                .pt(px(7.))
+                .pb(px(8.))
+                .mb(px(12.)) // callRemoteAudioMuteSkip
+                .rounded_full()
+                .bg(c("videoPlayIconBg"))
+                .text_color(c("videoPlayIconFg"))
+                .text_size(px(12.))
+                .line_height(px(16.))
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(10.)) // callTooltipMutedIconPosition
+                        .top(px(5.))
+                        .child(icon("calls_calls_mute_tooltip", c("videoPlayIconFg"), scale)),
+                )
+                .child(div().truncate().child(emoji::text(&words)))
+        })
     }
 
     fn call_links(&self, call: &Call, color: &str, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
@@ -461,6 +511,7 @@ impl Rustgram {
             .text_color(c(if filmed { "windowFgActive" } else { "windowSubTextFg" }))
             .child(self.call_status(call));
         let buttons = self.call_buttons(call, scale, cx);
+        let hushed = self.call_hushed(call, scale);
         if filmed {
             let shade = |down| {
                 let (from, to) = (gpui::black().opacity(0.6), gpui::black().opacity(0.));
@@ -510,7 +561,18 @@ impl Rustgram {
                         .children(secret.map(|secret| secret.mt(px(8.)))),
                 )
                 .children(own.as_ref().map(|image| corner(image, 200.).right(px(16.)).bottom(px(120.))))
-                .child(div().absolute().left_0().right_0().bottom(px(8.)).child(buttons))
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom(px(8.))
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .children(hushed)
+                        .child(buttons),
+                )
                 .children(self.call_links(call, "windowFgActive", cx));
             return Some(panel.into_any_element());
         }
@@ -539,6 +601,7 @@ impl Rustgram {
             .child(body)
             .child(div().flex_none().pt(px(6.)).h(px(66.)).children(secret))
             .child(div().flex_1())
+            .children(hushed)
             .child(buttons.mb(px(8.))) // callBottomControlsHeight
             .children(self.call_links(call, "windowActiveTextFg", cx));
         let shade = div()

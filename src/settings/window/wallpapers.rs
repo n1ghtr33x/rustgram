@@ -24,7 +24,7 @@ use std::{
     rc::Rc,
 };
 use tdlib_rs::{
-    enums::{Backgrounds, InputBackground, InputFile},
+    enums::{Background, Backgrounds, InputBackground, InputFile},
     functions,
 };
 
@@ -223,6 +223,25 @@ impl Rustgram {
             papers.tried = Some(Tried { wall, own: None, blurred, dim, sliding: false });
         }
         cx.notify();
+    }
+
+    /// ResolveBackground: the wallpaper of a link is tried on, and nothing
+    /// changes before the user takes it.
+    pub fn wallpaper_show(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let show = |this: &mut Self, wall: Wall, window: &mut Window, cx: &mut Context<Self>| {
+            let papers = Wallpapers { chat: None, list: None, tried: None, listed: false, removing: None };
+            this.ask(Dialog::Wallpaper(papers), window, cx);
+            this.wallpaper_try(wall, cx);
+        };
+        let Some(client) = self.client() else { return show(self, demo_walls().swap_remove(4), window, cx) };
+        cx.spawn_in(window, async move |this, cx| {
+            let found = functions::search_background(name, client).await;
+            let _ = this.update_in(cx, |this, window, cx| match found {
+                Ok(Background::Background(found)) => show(this, Wall::read(&found, 0), window, cx),
+                Err(_) => this.notify_user(t("lng_background_bad_link").into(), cx),
+            });
+        })
+        .detach();
     }
 
     /// ChooseFromFile: a picture of the user is tried on, for all chats or for one.
