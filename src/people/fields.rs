@@ -174,6 +174,11 @@ impl Rustgram {
         let last = profile.post.as_ref();
         let date = last.map(|post| model::date_time(post.date)).unwrap_or_default();
         let words = last.map(post_line).unwrap_or_else(|| chat.status.clone());
+        // channelLabelFactory: with the number of subscribers when it is known
+        let head = match chat.status.starts_with(|ch: char| ch.is_ascii_digit()) {
+            true => format!("{PERSONAL} • {}", chat.status),
+            false => PERSONAL.to_string(),
+        };
         Some(
             div()
                 .id("profile-channel")
@@ -196,7 +201,7 @@ impl Rustgram {
                         .child(div().text_size(px(12.)).text_color(c("windowSubTextFg")).child(SharedString::from(date))),
                 )
                 .child(
-                    div().absolute().left(px(23.)).top(px(9.)).text_color(c("windowActiveTextFg")).font_weight(FontWeight::SEMIBOLD).child(PERSONAL),
+                    div().absolute().left(px(23.)).top(px(9.)).text_color(c("windowActiveTextFg")).font_weight(FontWeight::SEMIBOLD).child(head),
                 )
                 .child(line(63.).child(
                     div().flex_1().min_w_0().truncate().text_color(c("windowSubTextFg")).child(emoji::text(&words)),
