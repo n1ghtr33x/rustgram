@@ -360,6 +360,15 @@ fn words(shown: &[&Message], pictures: bool, peer: i64) -> Words {
 }
 
 impl Rustgram {
+    /// SessionController::openPeerStories: the stories of the chat whose photo
+    /// has the ring, and of nobody after it. Returns whether there are any.
+    pub fn watch_ring(&mut self, chat: i64, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(stories) = self.stories.iter().find(|stories| stories.chat == chat).cloned() else { return false };
+        let at = stories.ids.iter().position(|id| *id > stories.read).unwrap_or(0);
+        self.watch_all(vec![stories], 0, at, window, cx);
+        true
+    }
+
     /// The small pictures of the last message of a chat, up to three for an
     /// album (kMaxPreviewImages), and its words.
     pub fn chat_row_last(&self, chat: &Chat, active: bool, scale: f32) -> (Vec<Div>, Words) {

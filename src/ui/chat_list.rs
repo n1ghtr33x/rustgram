@@ -807,7 +807,7 @@ impl Rustgram {
             let id = chat.id;
             let row = self.chat_row(chat, place.pinned, narrow, width, scale, cx);
             let row = match live {
-                Some(_) => self.chat_row_answers(row, id, plain, place.pinned, cx),
+                Some(_) => self.chat_row_answers(row, id, (plain, narrow), place.pinned, cx),
                 None => row,
             };
             let by = match dragged {
@@ -854,14 +854,19 @@ impl Rustgram {
         &self,
         row: Stateful<Div>,
         id: i64,
-        plain: bool,
+        (plain, narrow): (bool, bool),
         pinned: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let row = row
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                 // The press has moved the row to another place.
                 if this.chat_list.moving.was_dragged() {
+                    return;
+                }
+                // isUserpicPressOnWide: left of nameLeft
+                let photo = event.position().x - this.chat_list.scroll.bounds().left() < px(68.);
+                if photo && !narrow && id != this.me && this.watch_ring(id, window, cx) {
                     return;
                 }
                 if !plain {

@@ -552,6 +552,7 @@ impl Rustgram {
 
     /// Copies code that was clicked in a message, by its chat and number.
     pub fn copy_code(&mut self, key: (i64, i64), code: String, cx: &mut Context<Self>) {
+        self.story_pressed(key);
         if self.chat(key.0).is_some_and(|chat| kept_in(chat, key.1)) {
             return self.tell_kept(cx);
         }

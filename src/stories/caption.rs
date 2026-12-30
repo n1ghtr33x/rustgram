@@ -5,7 +5,11 @@
 use crate::{
     kit::{anim, lang::t, theme::c},
     messages::rich::{self, Kind, Link},
-    stories::{beside::RADIUS, story::Watching},
+    stories::{
+        beside::RADIUS,
+        ring::{Ring, ring},
+        story::Watching,
+    },
     telegram::{
         model::{Reaction, ReactionKind},
         written::Written,
@@ -13,7 +17,8 @@ use crate::{
     ui::{Rustgram, measure},
 };
 use gpui::{
-    AnyElement, Context, Div, FontWeight, Stateful, Window, div, linear_color_stop, linear_gradient, prelude::*, px,
+    AnyElement, Canvas, Context, Div, FontWeight, Stateful, Window, div, linear_color_stop, linear_gradient, prelude::*,
+    px,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -47,7 +52,7 @@ pub fn demo(id: i32) -> Written {
     match id {
         4 => {
             let start = "Дневник похода, карта на сайте. День первый: вышли рано, на перевале туман, тропа мокрая. \
-                Вопросы Ане, погода /weather, подробности на example.com";
+                Вопросы Ане, погода /weather, подробности на example.com, лагерь 48.16, 24.50";
             let day = "\n\nДальше шли вдоль реки, дважды переходили её вброд, а к вечеру поставили палатки у старой мельницы.";
             let text = format!("{start}{}", day.repeat(14));
             let entities = vec![
@@ -56,6 +61,7 @@ pub fn demo(id: i32) -> Written {
                 entity(&text, "Ане", Kind::Link(Link::User(3))),
                 entity(&text, "/weather", Kind::Link(Link::Command("/weather".into()))),
                 entity(&text, "example.com", Kind::Link(Link::Url("example.com".into()))),
+                entity(&text, "48.16, 24.50", Kind::Code),
             ];
             Written { text, entities }
         }
@@ -77,6 +83,31 @@ impl Rustgram {
             (watching.full, watching.followed) = (full, false);
             cx.notify();
         }
+    }
+
+    /// A click that did something to the words of `message`, such as copying
+    /// their code: the caption stays unfolded.
+    pub fn story_pressed(&mut self, message: (i64, i64)) {
+        if let Some(watching) = self.story.as_mut().filter(|watching| watching.message() == message) {
+            watching.followed = watching.full;
+        }
+    }
+
+    /// The ring around the photo in the profile of someone who has stories,
+    /// `side` is the photo's: updateStoryOutline and paintStoryOutline. It is
+    /// white on a cover with a colour.
+    pub fn story_circle(&self, chat: i64, side: f32, tinted: bool) -> Option<Canvas<()>> {
+        let stories = self.stories.iter().find(|stories| stories.chat == chat)?;
+        Some(ring(Ring {
+            count: stories.ids.len(),
+            new: stories.news(),
+            fresh: (3., side / 2. + 5.),
+            seen: (1.5, side / 2. + 5.),
+            corners: None,
+            open: 1.,
+            seen_fg: if tinted { gpui::white().opacity(0.25) } else { c("dialogsUnreadBgMuted") },
+            plain: tinted.then(|| gpui::white().opacity(0.5)),
+        }))
     }
 
     /// A click on a link in the caption, before `follow` does what the link
@@ -265,13 +296,13 @@ impl Rustgram {
                 let large = (tall + 2. * SKIP + line).min(outer);
                 // A click above the words folds them too.
                 let above = if shown >= 1. { outer - large } else { 0. };
-                el.h(px(small + (large - small) * shown + above)).pt(px(above)).child(
-                    div()
-                        .id("story-words-all")
-                        .size_full()
-                        .overflow_y_scroll()
-                        .child(pad(div()).pb(px(SKIP + line * shown)).child(all)),
-                )
+                let words = div()
+                    .id("story-words-all")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .child(pad(div()).pb(px(SKIP + line * shown)).child(all));
+                let words = crate::kit::scroll::scrolled("story-words-scroll", words, |bar| bar.long());
+                el.h(px(small + (large - small) * shown + above)).pt(px(above)).child(words)
             },
         );
         [shades.into_any_element(), words.into_any_element()]
