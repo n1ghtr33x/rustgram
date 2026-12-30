@@ -1,6 +1,6 @@
 //! Forwarding messages, and choosing a chat for them.
 
-use crate::kit::lang::{say, t};
+use crate::kit::lang::{say, t, tf};
 use crate::{
     kit::boxes::Dialog,
     kit::emoji,
@@ -34,14 +34,23 @@ pub fn origin(
     info: &types::MessageForwardInfo,
     name_of: impl Fn(i64) -> Option<String>,
 ) -> Origin {
-    let (id, name) = match &info.origin {
-        MessageOrigin::User(o) => (o.sender_user_id, name_of(o.sender_user_id)),
-        MessageOrigin::HiddenUser(o) => (0, Some(o.sender_name.clone())),
-        MessageOrigin::Chat(o) => (o.sender_chat_id, name_of(o.sender_chat_id)),
-        MessageOrigin::Channel(o) => (o.chat_id, name_of(o.chat_id)),
+    let (id, name, author) = match &info.origin {
+        MessageOrigin::User(o) => (o.sender_user_id, name_of(o.sender_user_id), ""),
+        MessageOrigin::HiddenUser(o) => (0, Some(o.sender_name.clone()), ""),
+        MessageOrigin::Chat(o) => (o.sender_chat_id, name_of(o.sender_chat_id), &*o.author_signature),
+        MessageOrigin::Channel(o) => (o.chat_id, name_of(o.chat_id), &*o.author_signature),
     };
     let name = name.filter(|name| !name.is_empty()).unwrap_or_else(|| t("own_an_unknown_one").into());
-    Origin { id, name }
+    Origin { id, name: signed(&name, author) }
+}
+
+/// HistoryMessageForwarded::phrase: a post may tell who of the channel wrote it.
+/// ponytail: a part of the name, so the strip over the field shows it too.
+pub fn signed(name: &str, author: &str) -> String {
+    match author {
+        "" => name.into(),
+        author => tf("lng_forwarded_signed", &[("channel", name), ("user", author)]),
+    }
 }
 
 /// The field over a list that it filters
@@ -384,6 +393,8 @@ mod tests {
         let names = |id| (id == 5).then(|| "Лена".to_string());
         assert_eq!(origin(&info(user(5)), names), Origin { id: 5, name: "Лена".into() });
         assert_eq!(origin(&info(user(6)), names).name, "неизвестного");
+        let post = types::MessageOriginChannel { chat_id: 5, message_id: 1, author_signature: "Ира".into() };
+        assert_eq!(origin(&info(MessageOrigin::Channel(post)), names).name, "Лена (Ира)");
         let hidden = types::MessageOriginHiddenUser { sender_name: "Кто-то".into() };
         assert_eq!(
             origin(&info(MessageOrigin::HiddenUser(hidden)), names),
