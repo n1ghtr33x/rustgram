@@ -5,7 +5,7 @@ use crate::{
     telegram::model::ChatKind,
     settings::window::choice,
     telegram::td::{CHANNELS, sticker_items},
-    kit::theme::c,
+    kit::{scroll::scrolled, theme::c},
     ui::Rustgram,
 };
 use gpui::{Context, Div, Window, div, prelude::*, px};
@@ -36,15 +36,10 @@ impl Rustgram {
                 move |this, _, window, cx| this.choose_group_set(chat, set, window, cx),
             ))
         });
-        div().child(div().text_color(c("windowSubTextFg")).child(note)).child(
-            div()
-                .id("group-sets")
-                .mt(px(8.))
-                .mx(px(-24.))
-                .max_h(px(330.))
-                .overflow_y_scroll()
-                .children(rows),
-        )
+        let list = div().id("group-sets").mt(px(8.)).mx(px(-24.)).max_h(px(330.)).overflow_y_scroll();
+        div()
+            .child(div().text_color(c("windowSubTextFg")).child(note))
+            .child(scrolled("group-sets-scroll", list.children(rows), |bar| bar.solid().edges()))
     }
 
     fn choose_group_set(&mut self, chat: i64, set: i64, window: &mut Window, cx: &mut Context<Self>) {

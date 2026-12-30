@@ -1,5 +1,5 @@
-//! What Telegram Desktop puts in place of what is typed: dashes, angle quotes
-//! and emoji by their `:names:`.
+//! What Telegram Desktop puts in place of what is typed: dashes, angle quotes,
+//! emoji for faces of signs and by their `:names:`.
 
 use std::{collections::HashMap, sync::LazyLock};
 
@@ -13,6 +13,39 @@ const SIGNS: [(&str, &str); 5] = [
     ("xD ", "\u{1F606}"),
 ];
 
+/// Signs that are faces: GetReplacementPairs.
+/// ponytail: the list lies in the sources of `codegen`, which are not at hand,
+/// so it is written from memory; compare it with emoji/replaces.cpp there.
+const FACES: [(&str, &str); 26] = [
+    (":-)", "\u{1F60A}"),
+    ("8-)", "\u{1F60D}"),
+    ("<3", "\u{2764}\u{FE0F}"),
+    (":-*", "\u{1F61A}"),
+    ("B-)", "\u{1F60E}"),
+    (":-D", "\u{1F603}"),
+    (";-)", "\u{1F609}"),
+    (";-P", "\u{1F61C}"),
+    (":-p", "\u{1F60B}"),
+    ("3(", "\u{1F614}"),
+    (":-(", "\u{1F61E}"),
+    (":]", "\u{1F60F}"),
+    (":'(", "\u{1F622}"),
+    (":_(", "\u{1F62D}"),
+    (":((", "\u{1F629}"),
+    (":|", "\u{1F610}"),
+    ("3-)", "\u{1F60C}"),
+    (">((", "\u{1F621}"),
+    (">(", "\u{1F620}"),
+    ("O:)", "\u{1F607}"),
+    (";o", "\u{1F630}"),
+    ("8|", "\u{1F633}"),
+    ("8o", "\u{1F632}"),
+    (":X", "\u{1F637}"),
+    ("}:)", "\u{1F608}"),
+    // Not there, but it is what the setting is known by
+    (":)", "\u{1F642}"),
+];
+
 /// Emoji by the names of Telegram Desktop's `emoji_autocomplete.json`,
 /// without the colons. `assets/emoji/names.txt` is made from it.
 static NAMES: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
@@ -22,9 +55,12 @@ static NAMES: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
 
 /// What the text becomes when `typed` follows `before`: how many bytes at
 /// the end of `before` go away, and what stands there instead of them and
-/// of the typed sign.
+/// of the typed sign. Nothing if the user has turned it off.
 pub fn find(before: &str, typed: char) -> Option<(usize, &'static str)> {
-    let sign = SIGNS.iter().find_map(|(what, with)| {
+    if !crate::stickers::options::options().replace {
+        return None;
+    }
+    let sign = SIGNS.iter().chain(&FACES).find_map(|(what, with)| {
         let rest = what.strip_suffix(typed)?;
         before.ends_with(rest).then_some((rest.len(), *with))
     });
@@ -48,6 +84,10 @@ mod tests {
         assert_eq!(find("слово>", '>'), Some((1, "\u{BB}")));
         assert_eq!(find("ну :o", ' '), Some((2, "\u{1F628}")));
         assert_eq!(find("xD", ' '), Some((2, "\u{1F606}")));
+        assert_eq!(find("да :-", ')'), Some((2, "\u{1F60A}")));
+        assert_eq!(find("да :", ')'), Some((1, "\u{1F642}")));
+        // The longer one goes first.
+        assert_eq!(find("O:", ')'), Some((2, "\u{1F607}")));
         // Only the very signs, in their case.
         assert_eq!(find("так", '-'), None);
         assert_eq!(find("xd", ' '), None);
@@ -71,8 +111,8 @@ mod tests {
     #[test]
     fn every_name_has_an_emoji() {
         assert!(NAMES.len() > 4000);
-        for (name, emoji) in NAMES.iter() {
-            assert!(!name.is_empty() && !name.contains(':'), "{name}");
+        assert!(NAMES.keys().all(|name| !name.is_empty() && !name.contains(':')));
+        for (name, emoji) in NAMES.iter().chain(FACES.iter().map(|(sign, emoji)| (sign, emoji))) {
             assert_eq!(crate::kit::emoji::all(emoji).len(), 1, "{name}");
         }
     }

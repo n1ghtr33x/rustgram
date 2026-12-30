@@ -3,6 +3,7 @@
 use super::*;
 use crate::{
     media::attach::Attachment,
+    stickers::footer::Part,
     kit::boxes::Dialog,
     app::layout::Layout,
     telegram::model::{
@@ -74,6 +75,9 @@ impl Rustgram {
         self.selected = open.or(self.chats.first().map(|chat| chat.id));
         self.panel.clear_stickers();
         self.panel.add_stickers("Недавние".into(), &model::demo_stickers());
+        for (id, title, _) in crate::stickers::sets::SETS {
+            self.panel.add_part(Part::made_up(id, title, true), &model::demo_stickers());
+        }
         let gif = model::demo_media(MediaKind::Gif);
         let square = Media { width: 400., height: 400., ..gif.clone() };
         self.panel.set_gifs(&[gif.clone(), square, gif]);

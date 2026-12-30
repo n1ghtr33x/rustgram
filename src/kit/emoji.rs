@@ -74,6 +74,33 @@ pub fn symbol(index: u16) -> &'static str {
     table().list[index as usize]
 }
 
+/// Whether an emoji has one of the five tones of skin
+fn toned(index: usize) -> bool {
+    table().list.get(index).is_some_and(|emoji| emoji.contains(|ch| ('\u{1F3FB}'..='\u{1F3FF}').contains(&ch)))
+}
+
+/// The same emoji without its tone: nonColoredId
+pub fn plain(index: u16) -> u16 {
+    // The ones with a tone follow it.
+    (0..=index).rev().find(|index| !toned(*index as usize)).unwrap_or(index)
+}
+
+/// An emoji without a tone and the same in the five tones, if it can have
+/// them: One::variant
+pub fn tones(plain: u16) -> Option<[u16; 6]> {
+    let first = plain as usize;
+    if toned(first) {
+        return None;
+    }
+    let step = match (first + 1..).take_while(|index| toned(*index)).count() {
+        0 => return None,
+        // Two people come in every pair of tones; here both have the same one.
+        25 => 6,
+        _ => 1,
+    };
+    Some(std::array::from_fn(|tone| plain + if tone == 0 { 0 } else { 1 + (tone as u16 - 1) * step }))
+}
+
 fn find(grapheme: &str) -> Option<u16> {
     // Digits, "©" and "™" are emoji only with an explicit selector.
     if grapheme.len() < HOLDER.len() || grapheme == "™" {
@@ -349,6 +376,15 @@ mod tests {
         assert_eq!(isolated("😀🔥❤️👍"), None);
         assert_eq!(isolated("да 😀"), None);
         assert_eq!(isolated(""), None);
+    }
+
+    #[test]
+    fn hands_and_pairs_have_five_tones() {
+        let all = |emoji: &str| tones(find(emoji).unwrap()).map(|tones| tones.map(symbol));
+        assert_eq!(all("👋"), Some(["👋", "👋🏻", "👋🏼", "👋🏽", "👋🏾", "👋🏿"]));
+        assert_eq!(all("🤝"), Some(["🤝", "🤝🏻", "🤝🏼", "🤝🏽", "🤝🏾", "🤝🏿"]));
+        assert_eq!((all("😀"), all("👋🏽")), (None, None));
+        assert_eq!(["👋🏽", "👋", "😀"].map(|emoji| symbol(plain(find(emoji).unwrap()))), ["👋", "👋", "😀"]);
     }
 
     #[test]

@@ -272,16 +272,9 @@ impl Rustgram {
                 .child(img(path.clone()).size_full().object_fit(ObjectFit::Contain))
         });
         let cells: Vec<_> = cells.collect();
+        let list = div().id("new-stickers").max_h(px(210.)).overflow_y_scroll().flex().flex_wrap();
         div()
-            .child(
-                div()
-                    .id("new-stickers")
-                    .max_h(px(210.))
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_wrap()
-                    .children(cells),
-            )
+            .child(crate::kit::scroll::scrolled("new-stickers-scroll", list.children(cells), |bar| bar.solid().edges()))
             .map(|el| match &maker.set {
                 Some((_, title)) => {
                     el.child(div().mt(px(10.)).child(emoji::text(&format!("В набор «{title}»"))))
