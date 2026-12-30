@@ -156,6 +156,11 @@ impl Rustgram {
         }
     }
 
+    /// How many messages a text makes
+    pub fn pieces(&self, text: &Written) -> usize {
+        ranges(text, self.text_limit(false)).len()
+    }
+
     /// A text without links that the composer knows something of
     pub fn letter(&self, text: Written) -> Letter {
         let parts = ranges(&text, self.text_limit(false)).into_iter().map(|part| (part, None)).collect();

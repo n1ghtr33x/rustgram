@@ -667,6 +667,7 @@ impl Rustgram {
         if matches!(self.dialog, Some(Dialog::Devices)) {
             self.drop_boxes();
         }
+        self.star_leave(cx);
         // Nothing of it fades when it comes back, least of all as it looks in another account.
         self.ghosts = Default::default();
         crate::kit::anim::looks_forget(window);

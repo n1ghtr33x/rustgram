@@ -189,6 +189,7 @@ pub fn mosaic(whole: &Message, album: &[Message], width: f32, radii: [f32; 4], c
         let round = std::array::from_fn(|i| if corners[i] { radii[i] } else { 0. });
         // Films in the small places stand (fullFeaturedGrouped).
         let picture = cell(message.id, message.media.as_ref()?, context, (w, h), round, true, left && right);
+        let picture = picture.children(crate::stars::post::cover(whole, message.id, context));
         let (view, whole, part) = (context.view.clone(), whole.clone(), message.clone());
         // Without its whole album it is chosen alone.
         let veiled = context.chosen.as_ref().is_some_and(|ids| ids.contains(&part.id));

@@ -92,7 +92,8 @@ impl Rustgram {
 
     pub fn invite_join(&mut self, invite: Invite, window: &mut Window, cx: &mut Context<Self>) {
         if invite.paid {
-            return;
+            self.close_boxes(window, cx);
+            return self.star_join(invite.link, window, cx);
         }
         self.close_boxes(window, cx);
         if self.client().is_none() {
@@ -138,8 +139,6 @@ impl Rustgram {
                 let key = if invite.channel { "lng_group_request_about_channel" } else { "lng_group_request_about" };
                 el.child(grey(t(key).into()).mt(px(9.)).px(px(12.)))
             })
-            // ponytail: until subscriptions can be paid here, ConfirmSubscriptionBox
-            .when(invite.paid, |el| el.child(grey(t("own_invite_paid").into()).mt(px(9.)).px(px(12.))))
             .when(!invite.members.is_empty(), |el| {
                 el.child(div().mt(px(18.)).flex().justify_center().children(people))
             });
@@ -148,7 +147,7 @@ impl Rustgram {
             (_, true) => "lng_profile_join_channel",
             _ => "lng_profile_join_group",
         };
-        ("", body, if invite.paid { "" } else { t(action) })
+        ("", body, t(action))
     }
 }
 

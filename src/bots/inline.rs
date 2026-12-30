@@ -415,6 +415,15 @@ impl Rustgram {
 
     fn post_answer(&mut self, found: Found, id: i64, name: String, cx: &mut Context<Self>) {
         let Some(chat) = self.selected.filter(|_| self.can_write()) else { return };
+        let again = (found.clone(), name.clone());
+        let again = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+            if this.selected == Some(chat) {
+                this.post_answer(again.0.clone(), id, again.1.clone(), cx);
+            }
+        };
+        if !self.star_may_send(&[chat], 1, cx, again) {
+            return;
+        }
         let (result, title, tile) = (found.id, found.title, found.tile);
         let bot = self.inline.bots.get(&name).cloned().flatten().map_or(0, |(bot, _)| bot);
         let topic = self.topic(chat);

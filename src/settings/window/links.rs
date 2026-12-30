@@ -91,6 +91,11 @@ const LINKS: &[(&str, Page, &str)] = &[
     ("devices", Page::Sessions, ""),
     ("devices/terminate-sessions", Page::Sessions, "end-sessions"),
     ("devices/auto-terminate", Page::Sessions, "session-ttl"),
+    ("stars", Page::Stars { ton: false }, ""),
+    ("stars/top-up", Page::Stars { ton: false }, "star-top-up"),
+    ("stars/stats", Page::Stars { ton: false }, "star-stats"),
+    ("stars/gift", Page::Stars { ton: false }, "star-gift"),
+    ("ton", Page::Stars { ton: true }, ""),
     ("folders", Page::Folders, ""),
     ("folders/create", Page::Folders, "settings-new-folder"),
     ("folders/show-tags", Page::Folders, "folder-tags"),
@@ -125,6 +130,8 @@ fn written(section: &SettingsSection) -> String {
         S::Notifications(section) => ("notifications", section.subsection.as_str()),
         S::PowerSaving(section) => ("power-saving", section.subsection.as_str()),
         S::PrivacyAndSecurity(section) => ("privacy", section.subsection.as_str()),
+        S::MyStars(section) => ("stars", section.subsection.as_str()),
+        S::MyToncoins => ("ton", ""),
         _ => ("", ""),
     };
     [name, rest].join("/").trim_end_matches('/').into()
@@ -168,6 +175,13 @@ impl Rustgram {
         let page = if matches!(section, Some(SettingsSection::Search)) { Page::Search } else { page };
         self.turn_to(page, window, cx);
         light(row);
+        // Some links open what the row would.
+        match row {
+            "star-top-up" => self.star_top_up(0, crate::stars::topup::Why::Own, window, cx),
+            "star-stats" => self.star_open_earn(self.me, window, cx),
+            "star-gift" => self.star_choose_friend(window, cx),
+            _ => {}
+        }
         let name = self.people.get(&self.me).map(|me| me.username.clone()).filter(|name| !name.is_empty());
         if let (Some(SettingsSection::QrCode(_)), Some(name)) = (section, name) {
             self.ask(Dialog::Qr(format!("https://t.me/{name}")), window, cx);
@@ -193,6 +207,9 @@ mod tests {
         let section = types::SettingsSectionDevices::default();
         assert_eq!(meant(&written(&SettingsSection::Devices(section))), (Page::Sessions, ""));
         assert_eq!(meant(&written(&SettingsSection::Premium)), (Page::Main, ""));
+        let section = types::SettingsSectionMyStars { subsection: "gift".into() };
+        assert_eq!(meant(&written(&SettingsSection::MyStars(section))), (Page::Stars { ton: false }, "star-gift"));
+        assert_eq!(meant(&written(&SettingsSection::MyToncoins)), (Page::Stars { ton: true }, ""));
         assert_eq!(address(Page::Privacy, "account-ttl").unwrap(), "tg://settings/privacy/self-destruct");
         assert_eq!(address(Page::Data, "downloads"), None);
     }
