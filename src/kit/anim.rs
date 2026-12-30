@@ -1367,6 +1367,51 @@ impl Slide {
     }
 }
 
+/// The tabs of a panel, one in the place of another:
+/// TabbedSelector::SlideAnimation. What leaves is a picture.
+#[derive(Default)]
+pub struct Tabs {
+    shown: Cell<Option<usize>>,
+    place: Rc<Cell<Bounds<Pixels>>>,
+    left: RefCell<Option<(Arc<RenderImage>, bool, Instant)>>,
+}
+
+impl Tabs {
+    /// Draws the contents of the tab `now`. The window still shows those of
+    /// the tab before it when this is called for the first time.
+    pub fn draw(&self, now: usize, body: impl IntoElement, window: &mut Window) -> Div {
+        let left = &mut *self.left.borrow_mut();
+        let was = self.shown.replace(Some(now)).filter(|was| *was != now);
+        let over = was.is_some() || left.as_ref().is_some_and(|(.., start)| progress(*start, BOX_DURATION) >= 1.);
+        if over && let Some((picture, ..)) = left.take() {
+            let _ = window.drop_image(picture);
+        }
+        if let Some(was) = was.filter(|_| !STILL.load(Ordering::Relaxed)) {
+            let all = crate::app::hidden::handle(window).and_then(grab::grab);
+            let look = all.and_then(|all| grab::cut(&all, grab::whole(self.place.get(), window.scale_factor())));
+            *left = look.map(|look| (Arc::new(RenderImage::new(vec![Frame::new(look)])), was > now, Instant::now()));
+        }
+        let place = self.place.clone();
+        let note = canvas(move |bounds, _, _| place.set(bounds), |_, _, _, _| {});
+        let whole = div().relative().size_full().overflow_hidden().child(note.absolute().inset_0());
+        let layer = |at: f32, seen: f32| div().absolute().top_0().left(relative(at)).size_full().opacity(seen);
+        let Some((picture, back, start)) = left.as_ref() else {
+            return whole.child(layer(0., 1.).child(body));
+        };
+        window.request_animation_frame();
+        let look = slide_look(progress(*start, BOX_DURATION), *back, true);
+        whole
+            .child(layer(look.old.0, look.old_seen).child(img(picture.clone()).size_full()))
+            .child(layer(look.new.0, look.new_seen).child(body))
+            .child(div().absolute().inset_0().occlude())
+    }
+
+    /// The panel is gone: it opens without a slide.
+    pub fn forget(&self) {
+        self.shown.set(None);
+    }
+}
+
 /// Where two sections are while one takes the place of the other: shares of
 /// the width and pixels.
 #[derive(Debug, PartialEq)]

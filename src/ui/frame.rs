@@ -73,7 +73,7 @@ impl Render for Rustgram {
                 drawn
             }};
         }
-        let panel = self.ghosts.panel.step(self.panel.open.then_some(&()), now);
+        let panel = self.ghosts.panel.step_for(self.panel.open.then_some(&()), now, anim::FADE_WRAP_DURATION);
         self.panel_seen = panel.map(|(_, seen)| seen);
         if self.panel_seen.is_some() {
             window.request_animation_frame();

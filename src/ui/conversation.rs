@@ -456,7 +456,7 @@ impl Rustgram {
             .border_color(c("shadowFg"))
             .child(slide);
         // What lies over the rows of the chat keeps the drags of the mouse.
-        let (inline, hints) = (self.render_inline(scale, cx), self.render_hints(cx));
+        let (inline, hints) = (self.render_inline(scale, cx), self.render_hints(window, cx));
         let (found, preview) = (self.found_list(cx), self.record_preview(scale));
         let covered =
             self.panel.open || inline.is_some() || hints.is_some() || found.is_some() || preview.is_some();
@@ -526,12 +526,7 @@ impl Rustgram {
                     let room = window.viewport_size().height.as_f32() - TITLE - TOP_BAR - 46. - 35.;
                     let room = room - if self.has_pins() { crate::messages::pinned::HEIGHT } else { 0. };
                     let height = (room * 0.75).clamp(278., 640.).min(room - 4.);
-                    el.child(anim::with_seen(self.panel_seen, || {
-                        let panel = self.render_panel(height, scale, cx).children(anim::shield());
-                        anim::show("panel-in", anim::QUICK, panel, |el, t| {
-                            el.opacity(t).bottom(px(2. - 14. * (1. - t)))
-                        })
-                    }))
+                    el.child(anim::with_seen(self.panel_seen, || self.render_panel(height, scale, window, cx)))
                 })
                 .children(self.corner_menu(scale, cx))
                 .children(self.corner_buttons(away, scale, cx).filter(|_| !self.panel.open && !self.record_covers()))
@@ -703,7 +698,8 @@ impl Rustgram {
                                     .border_color(c("historyComposeIconFg")),
                             )
                             .id("emoji-panel")
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(cx))),
+                            .on_hover(cx.listener(|this, over, _, cx| this.panel_under(false, *over, cx)))
+                            .on_click(cx.listener(|this, _, _, cx| this.press_panel(cx))),
                         )
                         // send_button.cpp: the button is another one at once, its sign takes universalDuration
                         .child(div().relative().flex_none().child(if has_text {
