@@ -260,7 +260,7 @@ impl Rustgram {
         for chat in &mut self.chats {
             for message in chat.messages.iter_mut().chain(chat.last.as_mut()) {
                 if message.story == Some(key) {
-                    kinds.push(chat.kind);
+                    kinds.push((chat.id, chat.kind));
                     (message.media, message.text, message.entities) = (media.clone(), text.text.clone(), text.entities.clone());
                     if let Some(name) = owner.clone() {
                         message.origin = Some(model::Origin { id: key.0, name });

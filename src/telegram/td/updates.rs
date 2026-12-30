@@ -449,7 +449,7 @@ impl Rustgram {
                     let wanted = crate::telegram::model::marks(&message.entities);
                     self.want_marks(&wanted, cx);
                     let kind = self.chat(u.chat_id).map_or(ChatKind::Private, |chat| chat.kind);
-                    self.fetch_content_in(kind, &u.new_content, cx);
+                    self.fetch_content_in((u.chat_id, kind), &u.new_content, cx);
                 }
                 // Bots change their messages often; the chat must not jump.
                 if is_open(self, u.chat_id) {

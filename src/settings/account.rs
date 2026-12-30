@@ -151,6 +151,8 @@ pub enum Purpose {
     Alerts(ChatKind),
     /// They become blocked.
     Block,
+    /// What is in these chats of one kind always comes by itself, or never.
+    Auto(usize, bool),
 }
 
 /// The box where people and groups are chosen
@@ -1657,6 +1659,9 @@ impl Rustgram {
             Purpose::Block => chosen.people.into_iter().for_each(|id| self.block_sender(id, true, cx)),
             Purpose::Timer => self.time_chats([chosen.people, chosen.groups].concat(), cx),
             Purpose::Alerts(kind) => self.add_alerts(kind, [chosen.people, chosen.groups].concat(), cx),
+            Purpose::Auto(of, always) => {
+                self.force_downloads(of, always, [chosen.people, chosen.groups].concat(), cx)
+            }
             Purpose::Rule(private, allow) => {
                 let rules = self.settings.as_ref().and_then(|settings| settings.rules.get(&private));
                 if let Some(access) = rules {
@@ -1677,6 +1682,7 @@ impl Rustgram {
             .iter()
             .filter(|chat| match (except.purpose, chat.kind) {
                 (Purpose::Alerts(kind), other) => kind == other,
+                (Purpose::Auto(of, _), other) => of == crate::media::options::source(other),
                 (Purpose::Block, other) => other == ChatKind::Private,
                 (_, ChatKind::Private) => self.people.get(&chat.peer).is_none_or(|p| !p.bot),
                 (_, ChatKind::Group) => true,
@@ -1939,6 +1945,8 @@ impl Except {
             Purpose::Timer => t("lng_settings_ttl_title"),
             Purpose::Block => t("lng_blocked_list_add"),
             Purpose::Alerts(_) => t("lng_notification_exceptions_add"),
+            Purpose::Auto(_, true) => t("lng_media_auto_always_title"),
+            Purpose::Auto(_, false) => t("lng_media_auto_never_title"),
             Purpose::Rule(Private::Unpaid, _) => Private::Unpaid.label(),
             Purpose::Rule(_, true) => t("lng_edit_privacy_calls_always_title"),
             Purpose::Rule(_, false) => t("lng_edit_privacy_calls_never_title"),

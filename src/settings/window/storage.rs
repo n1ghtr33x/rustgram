@@ -66,7 +66,7 @@ impl Rustgram {
             td.wanted.retain(|id| !gone.contains(id));
         }
         let open = self.selected.and_then(|id| self.chat(id));
-        if let Some(open) = open.filter(|chat| self.comes_alone(chat.kind, options::Kind::Photo, 0)) {
+        if let Some(open) = open.filter(|chat| self.comes_alone((chat.id, chat.kind), options::Kind::Photo, 0)) {
             let shown = Some(open).into_iter().flat_map(|chat| &chat.messages);
             let shown: Vec<i32> = shown
                 .filter_map(|message| Some(message.media.as_ref()?.file))

@@ -74,10 +74,10 @@ pub fn size_of(file: i32, context: &RowContext) -> i64 {
 }
 
 /// Whether a GIF or round message plays by itself in such a chat.
-pub fn alone(account: EntityId, chat: ChatKind, kind: MediaKind, file: i32) -> bool {
+pub fn alone(account: EntityId, chat: (i64, ChatKind), kind: MediaKind, file: i32) -> bool {
     let kind = if kind == MediaKind::Circle { Kind::Round } else { Kind::Gif };
     let size = size(account, file);
-    with(account, |own| options::within(own.limits[options::source(chat)][kind as usize], size))
+    with(account, |own| options::within(options::limit_in(chat, kind, &own.limits), size))
 }
 
 /// Whether a click has begun a GIF that would stand
@@ -195,7 +195,7 @@ impl Rustgram {
         // The made-up films are small.
         (size > 0 || self.client().is_none())
             && (self.files.contains_key(&file) || self.streams_in(chat))
-            && self.comes_alone(found.kind, Kind::Film, size)
+            && self.comes_alone((chat, found.kind), Kind::Film, size)
     }
 
     /// Starts the films that have come into view, takes over their new
@@ -282,7 +282,7 @@ mod tests {
         for account in [one, other] {
             with(account, |own| own.limits = options::USUAL);
         }
-        let gif = |account| alone(account, ChatKind::Group, MediaKind::Gif, 5);
+        let gif = |account| alone(account, (1, ChatKind::Group), MediaKind::Gif, 5);
         assert!(!gif(one) && gif(other));
         begin(one, (1, 1));
         assert!(begun(one, (1, 1)) && !begun(other, (1, 1)));

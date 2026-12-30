@@ -234,7 +234,7 @@ impl Rustgram {
                 files.extend(messages.iter().filter_map(|m| {
                     let media = m.media.as_ref().filter(|media| media.kind == MediaKind::Gif)?;
                     let file = media.clip?.file;
-                    autoplay::alone(cx.entity_id(), kind, media.kind, file).then_some(file)
+                    autoplay::alone(cx.entity_id(), (peer, kind), media.kind, file).then_some(file)
                 }));
                 this.want_files(&files, cx);
                 profile.shared.extend(messages);
@@ -616,7 +616,7 @@ impl Rustgram {
         let picture = |media: &Media| self.files.get(&media.thumb).or_else(|| self.files.get(&media.file)).cloned();
         let kind = self.chat(chat).map_or(ChatKind::Private, |chat| chat.kind);
         let moving = media.as_ref().filter(|_| gif).zip(clip).and_then(|(media, clip)| {
-            if self.client().is_some() && !autoplay::alone(cx.entity_id(), kind, media.kind, clip.file) {
+            if self.client().is_some() && !autoplay::alone(cx.entity_id(), (chat, kind), media.kind, clip.file) {
                 return None;
             }
             let fit = side * scale / media.width.min(media.height).max(1.);
