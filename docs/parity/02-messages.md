@@ -11,16 +11,16 @@
 | Имя отправителя в группах, цвет имени по выбранному цвету профиля, клик открывает профиль | history/view/history_view_message.cpp:2534 | ui/bubble.rs:630, messages/ranks.rs:68 | есть | – | – | вид |
 | Метка справа от имени: «владелец», «админ», свой титул, «канал» у поста в обсуждении | history/view/history_view_message.cpp:1108, :1173 | messages/ranks.rs:41, 54, 90, 119, ui/bubble.rs:558 | есть | – | – | вид |
 | Аватар отправителя в группах у последнего сообщения группы | history/view/history_view_message.cpp:3463, history/history_inner_widget.cpp:1077 | messages/faces.rs:34, messages/faces.rs:60 | есть | – | – | вид |
-| Блок ответа в пузыре (автор, текст оригинала), клик — переход | history/view/history_view_reply.cpp:825 | ui/bubble.rs:169, ui/bubble.rs:669, telegram/td/content.rs:570 | частично | нет миниатюры медиа оригинала; ответ на историю не показывается (разбирается только MessageReplyTo::Message); ответ на сообщение из другого чата не ведёт в тот чат; нет знака цитаты | M | повседневное |
+| Блок ответа в пузыре (автор, текст оригинала), клик — переход | history/view/history_view_reply.cpp:825 | ui/bubble.rs:169, ui/bubble.rs:669, telegram/td/content.rs:570 | частично | нет миниатюры медиа оригинала (рисовать её умеет messages/thumb.rs:90); ответ на историю не показывается (разбирается только MessageReplyTo::Message); ответ на сообщение из другого чата не ведёт в тот чат; нет знака цитаты | M | повседневное |
 | Строка «Переслано от …», клик по автору | history/view/history_view_message.cpp:2925 | ui/bubble.rs:477, messages/forward.rs:29 | частично | клик всегда открывает профиль, а не исходный пост канала; нет подписи автора поста и подсказки у скрытого отправителя | S | повседневное |
 | «через @бота», клик подставляет бота в поле | history/view/history_view_message.cpp:3087 | ui/bubble.rs:497 | есть | – | – | повседневное |
 | Время и пометка «изменено» | history/view/history_view_bottom_info.cpp:73, :266 | telegram/model.rs:413 | есть | – | – | вид |
 | Статус отправки: часы, одна и две галочки, ошибка | history/view/history_view_bottom_info.cpp:284 | ui/pictures.rs:31, ui/bubble.rs:168 | есть | – | – | вид |
 | Просмотры (глаз) и подпись автора у постов канала | history/view/history_view_bottom_info.cpp:158 | telegram/model.rs:416, ui/pictures.rs:22 | есть | – | – | вид |
 | Значок закрепа и число ответов в строке времени | history/view/history_view_bottom_info.cpp:159, :182 | ui/bubble.rs:522, ui/pictures.rs:67 | частично | значок закрепа есть и в пузыре, и поверх фото; счётчика ответов ветки нет: `reply_count` не доходит до telegram/model.rs | S | вид |
-| Кнопка «N комментариев» под постом канала | history/view/history_view_message.cpp:2408 | messages/interact.rs:544, ui/bubble.rs:627 | частично | высота 40 как в эталоне; нет аватарок последних комментаторов и отметки непрочитанных: `recent_replier_ids` и `last_read_inbox_message_id` не доходят до telegram/model.rs | S | повседневное |
+| Кнопка «N комментариев» под постом канала | history/view/history_view_message.cpp:2408 | messages/interact.rs:551, ui/bubble.rs:384, telegram/td/content.rs:684, 726, telegram/td/updates.rs:457-467 | есть | – | – | повседневное |
 | Боковая круглая кнопка у сообщения: поделиться постом, перейти к оригиналу, комментарии у медиа без пузыря | history/view/history_view_message.cpp:6175, :6137, :6159 | — | нет | кнопки справа от пузыря нет совсем (у стикера с комментариями рисуется полоса, ui/bubble.rs:228) | M | повседневное |
-| Реакции под пузырём или внутри него чипами со счётчиком | history/view/reactions/history_view_reactions.cpp:449 | messages/reactions.rs:59, 76, 128, ui/bubble.rs:784 | частично | аватарки вместо счётчика есть в личных чатах; в группах нет: `recent_sender_ids` не доходит до telegram/model.rs | S | вид |
+| Реакции под пузырём или внутри него чипами со счётчиком | history/view/reactions/history_view_reactions.cpp:449 | messages/reactions.rs:61, 109, 161, messages/reacted.rs:214, telegram/td/content.rs:639, 718 | есть | – | – | вид |
 | Кнопки бота под сообщением (все виды: ссылка, вход, callback, копия, профиль, мини-приложение, игра, оплата, inline) | history/view/history_view_message.cpp:1497, history/history_item_reply_markup.cpp:19 | messages/interact.rs:518, telegram/requests.rs:106 | есть | – | – | повседневное |
 | Подсветка сообщения после перехода к нему | history/view/history_view_element.cpp:1447 | ui/bubble.rs:53, messages/history.rs:171, messages/history.rs:199 | есть | – | – | вид |
 | Плашка даты между днями, клик открывает календарь | history/view/history_view_element.cpp:851 | ui/conversation.rs:354 | есть | – | – | вид |
@@ -223,7 +223,7 @@
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
 | Закрепить: «также для собеседника» или «уведомить участников» | boxes/pin_messages_box.cpp:198, :86 | kit/boxes.rs:702, messages/pinned.rs:103 | есть | – | – | повседневное |
-| Панель закреплённого над чатом, клик листает закрепы, номер «#N» | history/view/history_view_pinned_bar.cpp:229 | messages/pinned.rs:146 | частично | нет миниатюры медиа, кнопки бота из закреплённого сообщения | M | повседневное |
+| Панель закреплённого над чатом, клик листает закрепы, номер «#N» | history/view/history_view_pinned_bar.cpp:229 | messages/pinned.rs:166, 330 | частично | нет кнопки бота из закреплённого сообщения | M | повседневное |
 | Скрыть панель закреплённого | window/window_peer_menu.cpp:4183 | messages/pinned.rs:212 | есть | – | – | повседневное |
 | Раздел «Закреплённые сообщения» лентой (кнопка списка на панели) | history/view/history_view_pinned_section.cpp:141 | — | нет | загружаются до 50 закрепов только для панели (pinned.rs:70) | M | повседневное |
 | Открепить все | history/view/history_view_pinned_section.cpp:321 | chats/chat_menu.rs:221, groups/manage/sure.rs:175 | есть | – | – | редкое |
@@ -270,7 +270,7 @@
 | Отправка по Enter или Ctrl+Enter (настройка), Shift+Enter — новая строка | settings/sections/settings_chat.cpp:892 | kit/input.rs:66, kit/input.rs:846, settings/window/main_page.rs:302 | есть | – | – | повседневное |
 | Поле растёт по тексту до предела высоты | history/history_widget.cpp:9756 | ui/conversation.rs:492 | есть | – | – | вид |
 | Вставка картинки или файлов из буфера обмена | history/history_widget.cpp:687 | media/attach.rs:223, ui/mod.rs:490 | есть | – | – | повседневное |
-| Перетаскивание файлов в окно | history/history_drag_area.cpp:111, :240, :278 | ui/frame.rs:328 | частично | нет двух зон «как фото» и «как файл» и подсветки при наведении; файлы сразу попадают в окно отправки | M | повседневное |
+| Перетаскивание файлов в окно | history/history_drag_area.cpp:111, :240, :278 | messages/dropping.rs:47, 72, 90, ui/conversation.rs:81, ui/frame.rs:325 | частично | папки и архивы не предлагаются отдельно; перенос из Проводника проверен только в примере (`--drag`) | S | повседневное |
 | Скрепка: выбор файлов (и Ctrl+O) | history/history_widget.cpp:6943, :9987 | ui/conversation.rs:484, media/attach.rs:206 | частично | Ctrl+O не привязан | S | повседневное |
 | Меню скрепки: фото или видео, файл, опрос, чек-лист, геопозиция, музыка, боты | inline_bots/bot_attach_web_view.cpp:3146 | chats/chat_menu.rs:177, chats/chat_menu.rs:183 | частично | у скрепки меню нет; опрос и геопозиция лежат в меню чата, чек-листа и музыки нет | M | повседневное |
 | Окно отправки файлов: превью, подпись с оформлением, отправить или отменить | boxes/send_files_box.cpp:714, :2400 | media/attach.rs:295, ui/mod.rs:508 | есть | – | – | повседневное |
@@ -306,7 +306,7 @@
 |---|---|---|---|---|---|---|
 | Поставить и снять реакцию кликом по чипу | history/view/reactions/history_view_reactions.cpp:449 | messages/interact.rs:201, messages/interact.rs:671 | есть | – | – | повседневное |
 | Полоса реакций над контекстным меню | history/view/reactions/history_view_reactions_selector.cpp:205, :1411 | messages/reactions.rs:620, 631, 754 | частично | полоса над меню и раскрытие во весь список есть; панель всех кастомных эмодзи с поиском в эталоне только у Premium (`customAllowed`, history_view_reactions_selector.cpp:221, 1046), её нет | S | повседневное |
-| Кнопка реакции, всплывающая у сообщения при наведении | history/view/reactions/history_view_reactions_button.cpp:67, settings/sections/settings_chat.cpp:919 | messages/corner.rs:321, 372, 556 | частично | нет выключателя `lng_settings_chat_corner_reaction` в настройках чатов | S | вид |
+| Кнопка реакции, всплывающая у сообщения при наведении | history/view/reactions/history_view_reactions_button.cpp:67, settings/sections/settings_chat.cpp:919 | messages/corner.rs:324, settings/window/main_page.rs:428 | есть | – | – | вид |
 | Быстрая реакция двойным кликом и её выбор в настройках | settings/sections/settings_chat.cpp:900, :1301 | messages/quick.rs:48, messages/quick.rs:53, settings/window/main_page.rs:308 | есть | – | – | повседневное |
 | Анимация поставленной реакции (эффект вокруг чипа) | ui/effects/reaction_fly_animation.cpp:66 | messages/interact.rs:404, telegram/requests.rs:462 | есть | – | – | вид |
 | Показ кастомных эмодзи-реакций | history/view/reactions/history_view_reactions.cpp:41 | messages/interact.rs:630 | есть | – | – | платное |
