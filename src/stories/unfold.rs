@@ -2,8 +2,8 @@
 //! search field to the large strip, and back: dialogs_stories_list.cpp.
 
 use crate::{
-    kit::{anim, emoji, icons::icon, theme::c},
-    ui::{Rustgram, avatar},
+    kit::{anim, emoji, icons::icon, lang::t, theme::c},
+    ui::Rustgram,
 };
 use gpui::{Context, Div, Window, div, prelude::*, px};
 use std::time::Instant;
@@ -150,40 +150,17 @@ impl Rustgram {
         let fits = (((width - 4.) / 62.) as usize).max(3);
         let photos = self.stories.iter().take(fits).enumerate().map(|(at, stories)| {
             let id = stories.chat;
-            let chat = self.chat(id);
-            let title = chat.map(|chat| chat.title.clone()).unwrap_or_default();
-            let picture = chat.and_then(|chat| chat.photo.clone());
-            let name = if id == self.me { "Моя история".into() } else { title.clone() };
+            let title = self.chat(id).map(|chat| chat.title.clone()).unwrap_or_default();
+            let name = if id == self.me { t("lng_stories_my_name").to_string() } else { title };
             let name = name.split_whitespace().next().unwrap_or_default().to_string();
             let unread = stories.unread();
-            // lineTwice and lineReadTwice, and what is free between the ring and the photo
-            let line = if unread { mix(1.5, 2.) } else { 1. };
-            let color = if unread { c("windowBgActive") } else { c("windowSubTextFg").opacity(ratio) };
             let around = mix(4.5, 4.);
             let (left, top) = place(at);
-            let ring = div()
+            let ring = self
+                .story_photo(stories, photo, ratio, anim::mix(back, c("dialogsBg"), ratio))
                 .absolute()
                 .left(px(left - around))
-                .top(px(top - around))
-                .size(px(photo + around * 2.))
-                .rounded_full()
-                .bg(anim::mix(back, c("dialogsBg"), ratio))
-                .p(px(mix(1.5, 0.)))
-                .child(
-                    div()
-                        .size_full()
-                        .rounded_full()
-                        .border(px(line))
-                        .border_color(color)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        // The small ones are pale once they were seen.
-                        .child(
-                            avatar(id, &title, picture.as_ref(), photo)
-                                .opacity(if unread { 1. } else { mix(0.6, 1.) }),
-                        ),
-                );
+                .top(px(top - around));
             let label = div()
                 .absolute()
                 .left(px(left + photo / 2. - 29.))
@@ -193,7 +170,7 @@ impl Rustgram {
                 .truncate()
                 .text_size(px(11.))
                 .line_height(px(15.))
-                .text_color(c(if unread { "dialogsNameFg" } else { "dialogsTextFg" }))
+                .text_color(c(if unread { "dialogsNameFg" } else { "windowSubTextFg" }))
                 .opacity(ratio)
                 .child(emoji::text(&name));
             let some = if at < count { 1. } else { ratio };

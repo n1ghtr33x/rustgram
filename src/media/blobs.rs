@@ -7,11 +7,11 @@ use std::{cell::RefCell, f32::consts::PI, rc::Rc, sync::atomic::Ordering, time::
 
 /// BlobData: one shape of a set
 pub struct Kind {
-    segments: usize,
-    min_scale: f32,
-    radius: (f32, f32),
-    alpha: f32,
-    max_speed: f32,
+    pub segments: usize,
+    pub min_scale: f32,
+    pub radius: (f32, f32),
+    pub alpha: f32,
+    pub max_speed: f32,
 }
 
 /// Around the button that records: history_view_voice_record_button.cpp and
@@ -46,18 +46,18 @@ struct Segment {
 
 /// anim::continuous_value: a number that goes to another at a set pace
 #[derive(Default)]
-struct Level {
-    now: f32,
-    to: f32,
-    step: f32,
+pub struct Level {
+    pub now: f32,
+    pub to: f32,
+    pub step: f32,
 }
 
 impl Level {
-    fn go(&mut self, to: f32) {
+    pub fn go(&mut self, to: f32) {
         (self.to, self.step) = (to, (to - self.now) / LEVEL);
     }
 
-    fn pass(&mut self, ms: f32) {
+    pub fn pass(&mut self, ms: f32) {
         if self.to != self.now {
             self.now += self.step * ms;
             if (self.step > 0.) == (self.now > self.to) {
@@ -67,15 +67,15 @@ impl Level {
     }
 }
 
-struct Blobs {
+pub struct Blobs {
     shapes: Vec<Vec<Segment>>,
-    level: Level,
-    last: Instant,
+    pub level: Level,
+    pub last: Instant,
     seed: u32,
 }
 
 impl Blobs {
-    fn new(kinds: &[Kind], now: Instant) -> Self {
+    pub fn new(kinds: &[Kind], now: Instant) -> Self {
         let shapes = kinds.iter().map(|kind| vec![Segment::default(); kind.segments]).collect();
         let mut blobs = Self { shapes, level: Level::default(), last: now, seed: 0x2545_F491 };
         for (shape, kind) in kinds.iter().enumerate() {
@@ -113,7 +113,7 @@ impl Blobs {
     }
 
     /// updateLevel: the loudness and the shapes after `ms` more
-    fn pass(&mut self, kinds: &[Kind], ms: f32) {
+    pub fn pass(&mut self, kinds: &[Kind], ms: f32) {
         // kRateLimit: a late frame counts as one
         let ms = if ms > 20. { FRAME.round() } else { ms };
         self.level.pass(ms);
@@ -130,7 +130,7 @@ impl Blobs {
     }
 
     /// RadialBlob::paint: the outline of one shape around `center`
-    fn outline(&self, shape: usize, kind: &Kind, outer: f32, center: Point<Pixels>) -> Option<PathBuilder> {
+    pub fn outline(&self, shape: usize, kind: &Kind, outer: f32, center: Point<Pixels>) -> Option<PathBuilder> {
         let scale = (kind.min_scale + (1. - kind.min_scale) * self.level.now) * outer;
         if scale <= 0. {
             return None;

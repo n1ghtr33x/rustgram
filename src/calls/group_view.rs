@@ -1,9 +1,12 @@
 //! What the user sees of the calls of groups; they themselves are in `group_call`.
 
 use crate::{
+    kit::anim,
     kit::boxes::Dialog,
     kit::emoji,
-    calls::group_call::{Film, Group, Info, Member, begins},
+    calls::call_view::{call_button, call_circle},
+    calls::group_call::{Group, Info, Member, begins},
+    calls::loudness::{self, Tone},
     kit::icons::icon,
     kit::lang::tn,
     calls::link_call::Step,
@@ -11,10 +14,10 @@ use crate::{
     ui::{Rustgram, avatar, menu_item, popup},
 };
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton,
+    AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton,
     ObjectFit, RenderImage, Stateful, Window, div, img, prelude::*, px,
 };
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 /// titleHeight
 const TITLE: f32 = 24.;
@@ -189,7 +192,7 @@ impl Rustgram {
         people(known.max(group.members.len() as i32))
     }
 
-    fn member_row(&self, member: &Member, watching: Option<&Film>, scale: f32, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn member_row(&self, member: &Member, group: &Group, scale: f32, cx: &mut Context<Self>) -> Stateful<Div> {
         let id = member.id;
         let mut name = self.member_name(id);
         if name.is_empty() {
@@ -199,7 +202,7 @@ impl Rustgram {
             Some(person) => self.files.get(&person.photo),
             None => self.chat(id).and_then(|chat| chat.photo.as_ref()),
         };
-        let speaking = member.speaking && !member.muted;
+        let (heard, speaking) = (group.heard.get(&id), member.speaking && !member.muted);
         let (about, color) = state(member);
         let label = if member.me { format!("{name} (вы)") } else { name.clone() };
         let films = [("room-screen", &member.screen), ("room-camera", &member.camera)];
@@ -208,7 +211,7 @@ impl Rustgram {
             .filter_map(|(key, film)| Some((key, film.clone()?)))
             .filter(|_| !member.me)
             .map(|(key, film)| {
-                let on = watching.is_some_and(|old| old.name == film.name);
+                let on = group.watching.as_ref().is_some_and(|old| old.name == film.name);
                 let name =
                     if key == "room-screen" { "calls_video_mini_screencast" } else { "calls_video_mini_video" };
                 div()
@@ -237,21 +240,14 @@ impl Rustgram {
             .id(("room-member", id as u64))
             .flex_none()
             .h(px(52.))
-            .px(px(14.))
+            .pl(px(12.))
+            .pr(px(14.))
             .flex()
             .items_center()
-            .gap(px(10.))
+            .gap(px(11.))
             .hover(|s| s.bg(c("windowBgOver")))
             .cursor_pointer()
-            .child(
-                div()
-                    .flex_none()
-                    .p(px(2.))
-                    .rounded_full()
-                    .border_2()
-                    .border_color(if speaking { c("windowBgActive") } else { gpui::transparent_black() })
-                    .child(avatar(id, &name, photo, 34.)),
-            )
+            .child(loudness::photo(heard, speaking, member.silenced, |size| avatar(id, &name, photo, size)))
             .child(
                 div()
                     .flex_1()
@@ -280,44 +276,20 @@ impl Rustgram {
     }
 
     fn room_buttons(&self, group: &Group, info: &Info, scale: f32, cx: &mut Context<Self>) -> Div {
-        let round = |id, name, color: &str, label: &'static str| {
-            // White is not seen on what is light by day.
-            let fg = if color == "windowBgOver" { "windowBoldFg" } else { "windowFgActive" };
-            div()
-                .id(id)
-                .w(px(78.))
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(8.))
-                .cursor_pointer()
-                .child(
-                    div()
-                        .size(px(50.)) // callButton
-                        .rounded_full()
-                        .bg(c(color))
-                        .hover(|s| s.opacity(0.88))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(icon(name, c(fg), scale)),
-                )
-                .child(div().text_size(px(12.)).child(label))
-        };
+        let round = |id, name, color, label| call_button(id, call_circle(name, color, scale), label);
         let (camera, screen) = (group.showing.is_some(), group.sharing.is_some());
         let color = |on| if on { "windowBgActive" } else { "windowBgOver" };
         let raised = group.me().is_some_and(|me| me.hand);
-        let (microphone, sound, label) = match (group.forbidden(), group.muted) {
-            (true, _) if raised => ("calls_group_calls_raised_hand", "windowBgActive", "Опустить руку"),
-            (true, _) => ("calls_group_calls_raised_hand", "windowBgOver", "Поднять руку"),
-            (_, true) => ("calls_call_record_muted", "windowBgOver", "Включить"),
-            _ => ("calls_call_record_active", "callAnswerBg", "Микрофон"),
+        let (microphone, tone, label) = match (group.forbidden(), group.muted) {
+            (true, _) if raised => ("calls_group_calls_raised_hand", Tone::Forced, "Опустить руку"),
+            (true, _) => ("calls_group_calls_raised_hand", Tone::Forced, "Поднять руку"),
+            (_, true) => ("calls_call_record_muted", Tone::Muted, "Включить"),
+            _ => ("calls_call_record_active", Tone::Live, "Микрофон"),
         };
         let camera_icon = if camera { "calls_call_camera_active" } else { "calls_call_camera_muted" };
         div()
             .flex_none()
-            .h(px(104.))
-            .pt(px(14.))
+            .h(px(87.)) // callBottomControlsHeight
             .flex()
             .justify_center()
             .when(info.films, |el| {
@@ -334,8 +306,11 @@ impl Rustgram {
                 ))
             })
             .when(!info.stream, |el| {
+                let fg = if group.connected { "windowFgActive" } else { "windowBoldFg" };
+                let microphone = icon(microphone, c(fg), scale);
+                let circle = loudness::button(&group.own, group.connected, tone, microphone);
                 el.child(
-                    round("room-mute", microphone, sound, label)
+                    call_button("room-mute", circle, label)
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_room_microphone(cx))),
                 )
             })
@@ -417,7 +392,7 @@ impl Rustgram {
         let rows: Vec<_> = group
             .members
             .iter()
-            .map(|member| self.member_row(member, group.watching.as_ref(), scale, cx))
+            .map(|member| self.member_row(member, group, scale, cx))
             .collect();
         // Who has the keys can hear everything and has to be seen.
         let others = info.keys.iter().filter(|id| group.members.iter().all(|m| m.id != **id));
@@ -431,7 +406,7 @@ impl Rustgram {
                     volume: 10_000,
                     ..Member::default()
                 };
-                self.member_row(&member, None, scale, cx)
+                self.member_row(&member, group, scale, cx)
             })
             .collect();
         let rows: Vec<_> = rows.into_iter().chain(others).collect();
@@ -490,12 +465,9 @@ impl Rustgram {
                     .text_color(c("windowFgActive"))
                     .child(emoji::text(&self.member_name(member.id)))
             });
-            let close = theirs.is_some().then(|| {
+            let above = |id, name| {
                 div()
-                    .id("room-film-close")
-                    .absolute()
-                    .right(px(10.))
-                    .top(px(10.))
+                    .id(id)
                     .size(px(30.))
                     .rounded_full()
                     .bg(gpui::black().opacity(0.55))
@@ -503,9 +475,23 @@ impl Rustgram {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .child(icon("box_button_close", c("windowFgActive"), scale))
+                    .child(icon(name, c("windowFgActive"), scale))
+            };
+            let close = theirs.is_some().then(|| {
+                above("room-film-close", "box_button_close")
                     .on_click(cx.listener(|this, _, _, cx| this.click_film(None, cx)))
             });
+            let column = group.column;
+            let fold = wide.then(|| {
+                let name = if column { "calls_navbar_column_filled" } else { "calls_navbar_column" };
+                above("room-column-fold", name).on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(group) = &mut this.group {
+                        group.column = !group.column;
+                    }
+                    cx.notify();
+                }))
+            });
+            let above = div().absolute().right(px(10.)).top(px(10.)).flex().gap(px(8.)).children(close).children(fold);
             let film = div()
                 .relative()
                 .overflow_hidden()
@@ -533,7 +519,7 @@ impl Rustgram {
                         .child(picture(image))
                 }))
                 .children(caption)
-                .children(close);
+                .child(above);
             let base = div()
                 .absolute()
                 .top(px(TITLE))
@@ -546,13 +532,19 @@ impl Rustgram {
                 .flex_col()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
             if wide {
+                // toggleMembersColumn: easeOutCirc on the way in is easeInCirc on the way out.
+                let side = side.flex_none().w(px(LIST)).h_full();
+                let beside = div().flex_none().h_full().overflow_hidden();
+                let beside = anim::follow("room-column", [column as u8 as f32], 200, beside, |el, [t]| {
+                    el.w(px(LIST * anim::ease_out_circ(t))).child(side)
+                });
                 base.child(
                     div()
                         .flex_1()
                         .min_h_0()
                         .flex()
                         .child(film)
-                        .child(side.flex_none().w(px(LIST)).h_full()),
+                        .child(beside),
                 )
                 .child(buttons)
             } else {
@@ -571,7 +563,7 @@ impl Rustgram {
                 .flex_col()
                 .child(side.flex_1())
                 .child(buttons);
-            div()
+            let shade = div()
                 .absolute()
                 .top(px(TITLE))
                 .left_0()
@@ -583,12 +575,8 @@ impl Rustgram {
                 .justify_center()
                 .bg(c("layerBg"))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(card)
-                .with_animation(
-                    ("room-in", group.room as u64),
-                    Animation::new(Duration::from_millis(150)),
-                    |el, shown| el.opacity(shown),
-                )
+                .child(card);
+            anim::show_as(("room-in", group.room as u64), anim::QUICK, anim::linear, shade, |el, t| el.opacity(t))
                 .into_any_element()
         };
         Some(panel)
