@@ -282,7 +282,7 @@
 | «Настройки» | window/window_main_menu.cpp:812-817 | people/profile.rs:1237-1243 | есть | – | – | повседневное |
 | Переключатель «Ночной режим» | window/window_main_menu.cpp:819-855 | people/profile.rs:1397-1418 (theme_toggle_night) | есть | – | – | вид |
 | Низ меню: версия и «О программе» | window/window_main_menu.cpp:386-411 | settings/window/main_page.rs:213 | частично | Версия написана внизу настроек; окна «О программе» нет | S | вид |
-| Кнопка сброса масштаба интерфейса | window/window_main_menu.cpp:274, 980 | settings/window/scale.rs:90; kit/scale.rs:120 | есть | – | – | редкое |
+| Кнопка сброса масштаба интерфейса | window/window_main_menu.cpp:274, 980 | settings/window/scale.rs:90; kit/scale.rs:122 | есть | – | – | редкое |
 
 ## Клавиши перехода по чатам
 
