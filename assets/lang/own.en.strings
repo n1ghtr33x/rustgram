@@ -68,3 +68,4 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_system_notes_about" = "Windows itself shows them, and they stay in the notification centre. It also chooses the corner and how many there are.";
 "own_tray_open" = "Open Rustgram";
 "own_tray_quit" = "Quit";
+"own_create_group_ttl_about" = "Automatically delete messages in this group for everyone after the chosen time.";
