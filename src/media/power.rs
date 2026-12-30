@@ -32,6 +32,9 @@ pub const CHAT_BACKGROUND: u32 = 1 << 6;
 pub const CHAT_SPOILER: u32 = 1 << 7;
 pub const EMOJI_STATUS: u32 = 1 << 9;
 pub const CHAT_EFFECTS: u32 = 1 << 10;
+/// GIFs and round messages of a chat are no such flag: they have their own
+/// switches, and only stand while nobody looks at them.
+pub const GIFS_CHAT: u32 = 1 << 31;
 
 type Group = (&'static str, &'static str, &'static [(u32, &'static str)]);
 
@@ -79,6 +82,8 @@ struct Power {
     /// Whether Windows saves power now; nothing where there is no battery
     battery: Option<bool>,
     asked: Option<Instant>,
+    /// Nobody looks at the chat.
+    held: bool,
 }
 
 impl Power {
@@ -98,11 +103,19 @@ thread_local! {
     static POWER: Cell<Power> = Cell::default();
 }
 
-/// Whether something of this kind has to stand still. Nothing without a kind
-/// does, like films and GIFs, which have their own switches.
+/// Whether something of this kind has to stand still. Nothing without a kind does.
 pub fn saves(kind: u32) -> bool {
     let power = POWER.get();
-    kind != 0 && (power.forced() || power.saved & kind != 0)
+    match kind {
+        0 => false,
+        GIFS_CHAT => power.held,
+        _ => power.forced() || power.saved & kind != 0,
+    }
+}
+
+/// Whether somebody looks at the chat has been found out.
+pub fn hold(held: bool) {
+    POWER.set(Power { held, ..POWER.get() });
 }
 
 /// `layout.txt` has been read or changed.

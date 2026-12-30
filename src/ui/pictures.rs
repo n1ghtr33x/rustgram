@@ -8,7 +8,7 @@ use crate::{
         CustomEmoji, Mark,
         self, Media, MediaKind, Message,
     },
-    media::{motion::Motions, power},
+    media::{autoplay, motion::Motions, power},
     media::playback::{self},
     messages::rich::{self, Kind},
     kit::theme::c,
@@ -95,10 +95,11 @@ pub fn picture(
     size: (f32, f32),
     radii: [f32; 4],
 ) -> Div {
-    cell(message, media, context, size, radii, false)
+    cell(message, media, context, size, radii, false, true)
 }
 
-/// With `crop` the picture fills its place, whatever its shape is.
+/// With `crop` the picture fills its place, whatever its shape is. Without
+/// `plays` a film does not play in it by itself.
 pub fn cell(
     message: i64,
     media: &Media,
@@ -106,6 +107,7 @@ pub fn cell(
     (w, h): (f32, f32),
     radii: [f32; 4],
     crop: bool,
+    plays: bool,
 ) -> Div {
     let RowContext { files, scale, .. } = context;
     let key = (context.chat, message);
@@ -146,9 +148,16 @@ pub fn cell(
         player.shown.clone()
     });
     drop(playing);
-    let frame = played.or_else(|| if veiled { None } else { crate::media::autoplay::frame(message, media, context, drawn) }).or_else(|| {
+    let film = || if plays && !veiled { autoplay::frame(message, media, context, drawn) } else { None };
+    let frame = played.or_else(film).or_else(|| {
         let file = media.motion?;
-        let kind = if media.kind == MediaKind::Sticker { power::STICKERS_CHAT } else { 0 };
+        let kind = match media.kind {
+            MediaKind::Sticker => power::STICKERS_CHAT,
+            // ShouldAutoPlay
+            MediaKind::Gif | MediaKind::Circle if !context.moves(message, media.kind, file) => return None,
+            MediaKind::Gif | MediaKind::Circle => power::GIFS_CHAT,
+            _ => 0,
+        };
         context.motions.of(kind).show(file, files.get(&file)?, drawn)
     });
     let own = match frame {
@@ -333,6 +342,16 @@ pub fn custom_picture(
 }
 
 impl RowContext {
+    /// Whether a GIF or round message plays by itself here.
+    pub fn alone(&self, kind: MediaKind, file: i32) -> bool {
+        autoplay::alone(self.view.entity_id(), self.kind, kind, file)
+    }
+
+    /// Whether it moves, by itself or after a click.
+    pub fn moves(&self, message: i64, kind: MediaKind, file: i32) -> bool {
+        self.alone(kind, file) || autoplay::begun(self.view.entity_id(), (self.chat, message))
+    }
+
     /// What is drawn for a custom emoji in a text.
     pub fn frame(&self, entity: &rich::Entity) -> Option<std::sync::Arc<gpui::RenderImage>> {
         let Kind::Custom(id) = entity.kind else { return None };

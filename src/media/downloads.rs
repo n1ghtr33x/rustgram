@@ -6,8 +6,9 @@ use crate::{
     kit::icons::icon,
     kit::input::{InputEvent, TextInput},
     kit::lang::t,
+    media::autoplay,
     media::boxes::About,
-    media::save,
+    media::save::{self, Target},
     telegram::model::{self, Card, CardKind, MediaKind, Message},
     media::download_bar::{self, Going},
     media::playback::Action,
@@ -31,22 +32,23 @@ pub struct Loaded {
     paused: bool,
 }
 
-/// The file of a message that belongs in the list: its number, name and size.
-/// Voices, round videos and GIFs are loaded on their own, so they do not.
-fn listed(message: &Message) -> Option<(i32, String, i64)> {
+/// The file of a message if it belongs in the list. Voices, round videos and
+/// GIFs are loaded on their own, so they do not.
+fn listed(message: &Message) -> Option<Going> {
     if message.vanishes {
         return None;
     }
+    let going = |file, name: &str, size, thumb| Going { file, message: message.id, name: name.into(), size, thumb, ..Going::default() };
     if let Some(Card { file, size, kind }) = &message.card {
         return match kind {
-            CardKind::Document { name } | CardKind::Song { name, .. } => {
-                Some((*file, name.clone(), *size))
-            }
+            CardKind::Document { name } => Some(going(*file, name, *size, 0)),
+            CardKind::Song { name, cover, .. } => Some(going(*file, name, *size, cover.unwrap_or(0))),
             _ => None,
         };
     }
+    // FormatDownloadsName: a film is called «Video» whatever its file is called.
     let media = message.media.as_ref().filter(|media| media.kind == MediaKind::Video)?;
-    Some((media.clip?.file, media.label.clone(), 0))
+    Some(going(media.clip?.file, &media.label, 0, media.file))
 }
 
 /// How many files are asked for at once
@@ -79,6 +81,22 @@ async fn files_of(ids: impl Iterator<Item = i32>, client: i32) -> Vec<types::Fil
     files
 }
 
+/// All that the list of TDLib has, or only what is on its way or held in it
+async fn all_listed(active: bool, client: i32) -> Option<Vec<types::FileDownload>> {
+    let (mut list, mut from) = (Vec::new(), String::new());
+    loop {
+        let page = functions::search_file_downloads(String::new(), active, false, from, PAGE as i32, client).await;
+        let page = page.map_err(|error| eprintln!("downloads: {} {}", error.code, error.message)).ok()?;
+        let enums::FoundFileDownloads::FoundFileDownloads(page) = page;
+        let last = page.next_offset.is_empty() || page.files.is_empty();
+        list.extend(page.files);
+        from = page.next_offset;
+        if last {
+            return Some(list);
+        }
+    }
+}
+
 /// The list with what has been found: instead of the old one, or with `more`
 /// after it. A file that has moved meanwhile is not there twice.
 fn joined(old: Option<Vec<Loaded>>, new: Vec<Loaded>, more: bool) -> Vec<Loaded> {
@@ -89,22 +107,35 @@ fn joined(old: Option<Vec<Loaded>>, new: Vec<Loaded>, more: bool) -> Vec<Loaded>
 }
 
 impl Rustgram {
+    /// What is known about a file that is about to be downloaded
+    fn going(&self, chat: i64, message: i64, file: i32, cx: &Context<Self>) -> Option<Going> {
+        let found = self.found_message(chat, message).and_then(listed).filter(|one| one.file == file);
+        // The list has files of chats that have not been opened too.
+        let found = found.or_else(|| {
+            let list = self.settings.as_ref()?.downloads.as_ref()?;
+            let one = list.iter().find(|one| one.file == file)?;
+            Some(Going { file, name: one.name.clone(), size: one.size, ..Going::default() })
+        })?;
+        let size = if found.size > 0 { found.size } else { autoplay::size(cx.entity_id(), file) };
+        Some(Going { chat, message, size, ..found })
+    }
+
     /// Downloads a file the user clicked, and puts it in the list if it belongs
-    /// there. With `downloads_ask` its place is chosen first.
+    /// there. With `downloads_ask` its place is chosen first, unless the file is
+    /// only wanted to `play` it or is known to go `to` some place.
     pub fn download_listed(
         &mut self,
-        chat: i64,
-        message: i64,
+        (chat, message): (i64, i64),
         file: i32,
         play: bool,
+        to: Option<Target>,
         cx: &mut Context<Self>,
     ) {
-        let mut messages = self.chat(chat).into_iter().flat_map(|chat| &chat.messages);
-        let found = messages.find(|m| m.id == message).and_then(listed).filter(|(id, ..)| *id == file);
+        let asks = save::asks() && !play && to.is_none();
         let play = play.then_some((chat, message));
-        let Some((_, name, size)) = found else { return self.download_and(file, play, cx) };
-        let going = Going { file, chat, message, name, size, done: false, to: None };
-        let (Some(client), Some(folder), true) = (self.client(), save::downloads(), save::asks()) else {
+        let Some(going) = self.going(chat, message, file, cx) else { return self.download_and(file, play, cx) };
+        let going = Going { to, ..going };
+        let (Some(client), Some(folder), true) = (self.client(), save::downloads(), asks) else {
             return self.begin_download(going, play, cx);
         };
         cx.spawn(async move |this, cx| {
@@ -115,21 +146,49 @@ impl Rustgram {
             let Ok(answer) = this.update(cx, |_, cx| cx.prompt_for_new_path(&folder, name.as_deref())) else { return };
             // Without an answer the user has changed their mind.
             let Ok(Ok(Some(to))) = answer.await else { return };
-            let _ = this.update(cx, |this, cx| this.begin_download(Going { to: Some(to), ..going }, play, cx));
+            // Windows has asked whether a file that is there may go. One that
+            // comes there later is not the one that was meant.
+            let there = to.exists();
+            let to = Some(Target::File(to, there));
+            let _ = this.update(cx, |this, cx| this.begin_download(Going { to, ..going }, play, cx));
         })
         .detach();
     }
 
     fn begin_download(&mut self, going: Going, play: Option<(i64, i64)>, cx: &mut Context<Self>) {
-        let Going { file, chat, message, .. } = going;
-        download_bar::add(going);
-        self.download_and(file, play, cx);
+        let Going { file, chat, message, thumb, .. } = going;
+        download_bar::add(cx.entity_id(), going);
+        self.want_files(&[thumb], cx);
+        self.play_later(file, play);
+        self.download_to_list(file, (chat, message), cx);
         cx.notify();
+    }
+
+    /// The list of TDLib goes on by itself after a restart: what comes from it
+    /// is waited for, so that it goes where the downloads are kept.
+    pub fn follow_downloads(&mut self, cx: &mut Context<Self>) {
         let Some(client) = self.client() else { return };
-        cx.spawn(async move |_, _| {
-            let added = functions::add_file_to_downloads(file, chat, message, 1, client).await;
-            if let Err(error) = added {
-                eprintln!("downloads: {} {}", error.code, error.message);
+        cx.spawn(async move |this, cx| {
+            let Some(active) = all_listed(true, client).await else { return };
+            let left = this.update(cx, |this, cx| {
+                let going = active.iter().filter_map(|one| {
+                    let message = crate::telegram::td::convert(&one.message, &this.chats, &this.people);
+                    let going = listed(&message).filter(|going| going.file == one.file_id)?;
+                    let size = autoplay::size(cx.entity_id(), one.file_id).max(going.size);
+                    Some((Going { chat: one.message.chat_id, size, ..going }, one.is_paused))
+                });
+                let going: Vec<(Going, bool)> = going.collect();
+                let thumbs: Vec<i32> = going.iter().filter(|(_, held)| !held).map(|(one, _)| one.thumb).collect();
+                this.want_files(&thumbs, cx);
+                cx.notify();
+                download_bar::follow(cx.entity_id(), going)
+            });
+            // They have come, or are not wanted any longer.
+            for file in files_of(left.unwrap_or_default().into_iter(), client).await {
+                let _ = this.update(cx, |this, cx| match file.local.is_downloading_completed {
+                    true => this.file_ready(file.id, &file.local.path, cx),
+                    false => download_bar::remove(cx.entity_id(), file.id),
+                });
             }
         })
         .detach();
@@ -153,7 +212,9 @@ impl Rustgram {
             }
         })
         .detach();
-        FOUND.set(Found { field: Some(field), ..Found::default() });
+        // The answers for the page that was open before, perhaps in another account, are still old.
+        let asked = FOUND.with_borrow(|found| found.asked);
+        FOUND.set(Found { field: Some(field), asked, ..Found::default() });
         self.find_downloads(false, cx);
     }
 
@@ -172,7 +233,7 @@ impl Rustgram {
             let of = |chat: &model::Chat| {
                 let id = chat.id;
                 let loaded = move |m: &Message| {
-                    let (file, name, size) = listed(m)?;
+                    let Going { file, name, size, .. } = listed(m)?;
                     Some(Loaded { file, chat: id, message: m.id, name, size, date: m.date, paused: false })
                 };
                 chat.messages.iter().filter_map(loaded).collect::<Vec<_>>()
@@ -212,7 +273,7 @@ impl Rustgram {
                     let message = crate::telegram::td::convert(&one.message, &this.chats, &this.people);
                     let file = files.iter().find(|file| file.id == one.file_id);
                     let size = file.map_or(0, |file| file.size.max(file.expected_size));
-                    let name = listed(&message).map(|(_, name, _)| name);
+                    let name = listed(&message).map(|going| going.name);
                     list.push(Loaded {
                         file: one.file_id,
                         chat: one.message.chat_id,
@@ -240,8 +301,9 @@ impl Rustgram {
         self.attempt("Не удалось изменить загрузку", cx, request);
     }
 
-    /// The list has changed while it may be on the screen.
+    /// The list has changed, and it may be on the screen.
     pub fn downloads_changed(&mut self, cx: &mut Context<Self>) {
+        self.follow_downloads(cx);
         if self.settings.as_ref().is_some_and(|settings| settings.page() == Page::Downloads) {
             self.find_downloads(false, cx);
         }
@@ -249,10 +311,10 @@ impl Rustgram {
 
     /// Deletes files from the disk, these or with `all` everything that the
     /// list has, and takes them off the list (DownloadManager::deleteFiles).
+    /// What is still on its way is stopped.
     pub fn erase_downloads(&mut self, ids: Vec<i32>, all: bool, cx: &mut Context<Self>) {
-        for id in &ids {
-            download_bar::remove(*id);
-        }
+        let going = if all { download_bar::waited(cx.entity_id()) } else { ids.clone() };
+        going.into_iter().for_each(|id| self.stop_download(id, cx));
         self.change_settings(
             |settings| {
                 if let Some(list) = &mut settings.downloads {
@@ -263,20 +325,10 @@ impl Rustgram {
         );
         let Some(client) = self.client() else { return };
         cx.spawn(async move |this, cx| {
-            let mut ids = ids;
-            let mut from = String::new();
-            loop {
-                if !all {
-                    break;
-                }
-                let page = functions::search_file_downloads(String::new(), false, false, from, PAGE as i32, client).await;
-                let Ok(enums::FoundFileDownloads::FoundFileDownloads(page)) = page else { break };
-                ids.extend(page.files.iter().map(|one| one.file_id));
-                from = page.next_offset;
-                if from.is_empty() || page.files.is_empty() {
-                    break;
-                }
-            }
+            let ids = match all {
+                true => all_listed(false, client).await.into_iter().flatten().map(|one| one.file_id).collect(),
+                false => ids,
+            };
             let files = files_of(ids.into_iter(), client).await;
             // TDLib deletes its own files, and we the copies.
             for file in &files {
@@ -289,8 +341,11 @@ impl Rustgram {
         .detach();
     }
 
-    /// Takes a file off the list, or all of them. What has been downloaded stays.
+    /// Takes a file off the list, or all of them. What has been downloaded
+    /// stays, and what is still on its way is stopped.
     fn forget_downloads(&mut self, file: Option<i32>, cx: &mut Context<Self>) {
+        let going = file.map_or_else(|| download_bar::waited(cx.entity_id()), |file| vec![file]);
+        going.into_iter().for_each(|id| self.stop_download(id, cx));
         self.change_settings(
             |settings| {
                 if let Some(list) = &mut settings.downloads {
@@ -313,12 +368,14 @@ impl Rustgram {
         }
     }
 
-    pub fn downloads_page(
-        &self,
-        settings: &Settings,
-        scale: f32,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    pub fn downloads_page(&self, settings: &Settings, scale: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut body = self.downloads_body(settings, scale, cx);
+        // Over the page, whatever it shows
+        body.extend(self.media_box(cx));
+        body
+    }
+
+    fn downloads_body(&self, settings: &Settings, scale: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let empty = |text| vec![note(text).pt(px(14.)).into_any_element()];
         let Some(list) = &settings.downloads else { return empty("Загружаем...") };
         let (field, query, next) =
@@ -491,7 +548,6 @@ impl Rustgram {
                 }))
                 .into_any_element(),
         );
-        body.extend(self.media_box(cx));
         body
     }
 
@@ -635,14 +691,14 @@ mod tests {
     fn only_what_the_user_asks_for_is_listed() {
         let card = |kind| Message { card: Some(Card { file: 7, size: 9, kind }), ..Message::default() };
         let document = card(CardKind::Document { name: "a.pdf".into() });
-        assert_eq!(listed(&document), Some((7, "a.pdf".into(), 9)));
+        assert_eq!(listed(&document), Some(Going { file: 7, name: "a.pdf".into(), size: 9, ..Going::default() }));
         assert_eq!(listed(&Message { vanishes: true, ..document }), None);
         let contact = CardKind::Contact { user: 1, name: String::new(), phone: String::new() };
         assert_eq!(listed(&card(contact)), None);
         let film = |kind| {
             let mut media = model::demo_media(kind);
             media.clip = Some(model::Clip { file: 5, seconds: 3 });
-            listed(&Message { media: Some(media), ..Message::default() }).map(|(file, ..)| file)
+            listed(&Message { media: Some(media), ..Message::default() }).map(|going| going.file)
         };
         assert_eq!(film(MediaKind::Video), Some(5));
         assert_eq!(film(MediaKind::Circle), None);

@@ -85,7 +85,7 @@ impl Rustgram {
             model::DEMO_EMOJI,
             CustomEmoji { emoji: "🚀".into(), media: Some(model::demo_stickers()[2].media()) },
         );
-        self.add_demo_transfer();
+        self.add_demo_transfer(cx);
         self.add_demo_effects();
         self.rebuild();
         self.load_pins(cx);
@@ -140,7 +140,7 @@ impl Rustgram {
 
     /// A chat with a film that is on its way for ever, so that the arc of a
     /// transfer is seen: `--demo=9100` opens it.
-    fn add_demo_transfer(&mut self) {
+    fn add_demo_transfer(&mut self, cx: &Context<Self>) {
         const CHAT: i64 = 9100;
         const FILE: i32 = 9100;
         let mut chat = model::Chat::new(CHAT, ChatKind::Private, "Загрузка файла");
@@ -148,6 +148,7 @@ impl Rustgram {
         chat.status = "был(а) недавно".into();
         chat.place(model::ALL, 1, false);
         let media = Media { clip: Some(Clip { file: FILE, seconds: 3 }), ..model::demo_media(MediaKind::Video) };
+        crate::media::download_bar::make_up(cx.entity_id(), CHAT, FILE, media.file);
         chat.messages.push(Message {
             id: 1,
             sender_id: CHAT,
@@ -159,7 +160,6 @@ impl Rustgram {
         chat.last = chat.messages.last().cloned();
         self.chats.push(chat);
         self.progress = Rc::new([(FILE, (3 << 20, 8 << 20))].into());
-        crate::media::download_bar::make_up(CHAT, FILE);
     }
 
     /// A chat for what moves in messages: reactions, spoilers, a poll and the

@@ -189,10 +189,15 @@ impl Rustgram {
         }
         if let Some((media, files)) = content_media(content) {
             let film = media.clip.map(|clip| clip.file);
-            if let (Some(client), MessageContent::MessageVideo(m)) = (self.client(), content) {
-                let file = &m.video.video;
-                crate::media::autoplay::sized(client, file.id, file.size);
-                if file.local.is_downloading_completed {
+            let moving = match content {
+                MessageContent::MessageVideo(m) => Some(&m.video.video),
+                MessageContent::MessageAnimation(m) => Some(&m.animation.animation),
+                MessageContent::MessageVideoNote(m) => Some(&m.video_note.video),
+                _ => None,
+            };
+            if let Some(file) = moving {
+                crate::media::autoplay::sized(cx.entity_id(), file.id, file.size, vanishes(content));
+                if media.kind == MediaKind::Video && file.local.is_downloading_completed {
                     self.file_ready(file.id, &file.local.path, cx);
                 }
             }
@@ -234,6 +239,7 @@ impl Rustgram {
         }
         let Some(td) = &mut self.td else { return };
         let client = td.client;
+        let first = td.lists.is_empty();
         let ids = [ALL, ARCHIVE].into_iter().chain(self.folders.iter().map(|folder| folder.id));
         let new: Vec<i32> = ids.filter(|id| td.lists.insert(*id)).collect();
         cx.spawn(async move |_, _| {
@@ -248,6 +254,9 @@ impl Rustgram {
             }
         })
         .detach();
+        if first {
+            self.follow_downloads(cx);
+        }
     }
 
     /// Opens the context menu of a message once it is known what may be done with it.

@@ -2,7 +2,7 @@
 //! (data_auto_download.cpp of Telegram Desktop), kept in `layout.txt`.
 
 use crate::{app::layout::Layout, media::{cache, power, round_float, viewer_film}, telegram::model::ChatKind, ui::Rustgram};
-use gpui::{App, WeakEntity};
+use gpui::{App, EntityId, WeakEntity};
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
@@ -30,9 +30,9 @@ const NAMES: [&str; 3] = ["auto_private", "auto_groups", "auto_channels"];
 
 thread_local! {
     static LIMITS: Cell<[Limits; 3]> = const { Cell::new(USUAL) };
-    /// Files of messages that have been seen, by chat: whether they come by
-    /// themselves has been decided.
-    static SEEN: RefCell<HashSet<(i64, i32)>> = RefCell::default();
+    /// Files of messages that have been seen, by account and chat: whether
+    /// they come by themselves has been decided.
+    static SEEN: RefCell<HashSet<(EntityId, i64, i32)>> = RefCell::default();
 }
 
 /// The place of a kind of chats among the sources (SourceFromPeer)
@@ -60,14 +60,14 @@ pub fn limits(layout: &Layout) -> [Limits; 3] {
 }
 
 /// shouldDownload: whether something of so many bytes comes by itself.
-fn within(limit: u32, size: i64) -> bool {
+pub fn within(limit: u32, size: i64) -> bool {
     limit > 0 && size <= (limit as i64) << 20
 }
 
 /// A file that is not here is seen in a chat: it comes by itself if it is
 /// small enough (automaticLoad). It is called while the chat is being drawn.
 pub fn seen(view: &WeakEntity<Rustgram>, chat: i64, file: i32, size: i64, cx: &mut App) {
-    if !SEEN.with_borrow_mut(|seen| seen.insert((chat, file))) {
+    if !SEEN.with_borrow_mut(|seen| seen.insert((view.entity_id(), chat, file))) {
         return;
     }
     let view = view.clone();

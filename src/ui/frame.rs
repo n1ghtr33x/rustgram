@@ -28,6 +28,7 @@ impl Render for Rustgram {
         let scale = window.scale_factor();
         let now = Instant::now();
         self.dress_composer(cx);
+        self.autoplay_look(cx);
         if self.view_is_over() {
             cx.defer_in(window, |this, window, cx| this.close_viewer(window, cx));
         }

@@ -13,6 +13,7 @@ use std::{
     os::windows::ffi::OsStringExt,
     path::{Path, PathBuf},
     rc::Rc,
+    time::UNIX_EPOCH,
 };
 use tdlib_rs::{enums, functions, types};
 use windows::Win32::{
@@ -34,15 +35,35 @@ pub enum Place {
     Own(PathBuf),
 }
 
+/// Where the user wants one file that is still on its way
+#[derive(Clone, Debug, PartialEq)]
+pub enum Target {
+    /// Into a folder, under its own name
+    Folder(PathBuf),
+    /// To a place of its own. `true` when there was a file already, and the
+    /// user has agreed to lose it.
+    File(PathBuf, bool),
+}
+
+/// A copy that is on the disk
+#[derive(Clone, Debug, PartialEq)]
+struct Kept {
+    /// The name that Telegram has for a file everywhere and always
+    /// (remoteFile.unique_id)
+    file: String,
+    /// When it was written, in milliseconds. Another file that has come in
+    /// its place has another time (FileLocation::check).
+    time: u64,
+    path: PathBuf,
+}
+
 /// What `layout.txt` keeps about files that are saved
 #[derive(Default)]
 struct Saves {
     place: Place,
     /// Every file is asked about.
     ask: bool,
-    /// The copies that are on the disk, by the name that Telegram has for a
-    /// file everywhere and always (remoteFile.unique_id)
-    kept: Vec<(String, PathBuf)>,
+    kept: Vec<Kept>,
 }
 
 thread_local! {
@@ -58,7 +79,8 @@ pub fn lines() -> String {
             Place::Own(folder) => format!("downloads_place = {}\n", folder.display()),
         };
         let ask = if saves.ask { "downloads_ask = true\n" } else { "" };
-        let kept = saves.kept.iter().map(|(file, path)| format!("saved_file = {file} {}\n", path.display()));
+        let kept = saves.kept.iter();
+        let kept = kept.map(|Kept { file, time, path }| format!("saved_file = {file} {time} {}\n", path.display()));
         place + ask + &kept.collect::<String>()
     })
 }
@@ -79,7 +101,12 @@ pub fn read(name: &str, value: &str) -> bool {
             true
         }
         "saved_file" => {
-            let kept = value.split_once(' ').map(|(file, path)| (file.to_string(), PathBuf::from(path)));
+            // Without a time nobody knows whose file is there now, so such a
+            // line is forgotten, and the file is left alone.
+            let kept = value.split_once(' ').and_then(|(file, rest)| {
+                let (time, path) = rest.split_once(' ')?;
+                Some(Kept { file: file.into(), time: time.parse().ok()?, path: path.into() })
+            });
             saves.kept.extend(kept);
             true
         }
@@ -96,14 +123,18 @@ pub fn asks() -> bool {
     SAVES.with_borrow(|saves| saves.ask)
 }
 
+/// When a file was written, in milliseconds
+fn written(found: &fs::Metadata) -> Option<u64> {
+    Some(found.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_millis() as u64)
+}
+
 /// The copy of a file that has been put where the user wants it, if it is
-/// still there and as large as it was.
+/// still there, as large as it was and not written since.
 pub fn copy_of(file: &types::File) -> Option<PathBuf> {
-    let path = SAVES.with_borrow(|saves| {
-        saves.kept.iter().rev().find(|(known, _)| *known == file.remote.unique_id).map(|(_, path)| path.clone())
-    })?;
-    let found = fs::metadata(&path).ok()?;
-    (found.is_file() && (file.size == 0 || found.len() == file.size as u64)).then_some(path)
+    let kept = SAVES.with_borrow(|saves| saves.kept.iter().rev().find(|kept| kept.file == file.remote.unique_id).cloned())?;
+    let found = fs::metadata(&kept.path).ok()?;
+    let same = found.is_file() && (file.size == 0 || found.len() == file.size as u64) && written(&found) == Some(kept.time);
+    same.then_some(kept.path)
 }
 
 /// Whether a file really lies in one of the folders, whatever links and dots
@@ -167,12 +198,16 @@ fn copy(from: &Path, to: &Path) -> io::Result<()> {
     fs::copy(from, to).map(|_| ())
 }
 
-/// Copies a file into a folder under its name, or under one that is not
+/// Copies a file into a folder under its name.
+pub fn copy_free(from: &Path, dir: &Path) -> io::Result<PathBuf> {
+    copy_beside(from, dir, from.file_name().map(PathBuf::from).unwrap_or_else(|| "photo.jpg".into()))
+}
+
+/// Copies a file into a folder under a name, or under one that is not
 /// taken yet, as `photo (2).jpg`. A name is taken by making the file, so two
 /// copies at once never write to one file, and nothing that is there is
 /// written over. Returns where the copy is.
-pub fn copy_free(from: &Path, dir: &Path) -> io::Result<PathBuf> {
-    let name = from.file_name().map(PathBuf::from).unwrap_or_else(|| "photo.jpg".into());
+fn copy_beside(from: &Path, dir: &Path, name: PathBuf) -> io::Result<PathBuf> {
     let stem = name.file_stem().unwrap_or_default().to_string_lossy();
     let extension = name.extension().map(|e| format!(".{}", e.to_string_lossy()));
     let extension = extension.unwrap_or_default();
@@ -200,6 +235,19 @@ pub fn copy_free(from: &Path, dir: &Path) -> io::Result<PathBuf> {
     }
 }
 
+/// Copies a file where the user wants it, and tells where that is now.
+fn put(from: &Path, to: Target) -> io::Result<PathBuf> {
+    match to {
+        Target::Folder(folder) => copy_free(from, &folder),
+        Target::File(to, true) => copy(from, &to).map(|_| to),
+        Target::File(to, false) => match (to.parent(), to.file_name()) {
+            // Somebody else may have made a file there since it was chosen.
+            (Some(folder), Some(name)) => copy_beside(from, folder, name.into()),
+            _ => Err(io::ErrorKind::InvalidInput.into()),
+        },
+    }
+}
+
 impl Rustgram {
     pub fn set_place(&mut self, place: Place, cx: &mut Context<Self>) {
         SAVES.with_borrow_mut(|saves| saves.place = place);
@@ -218,30 +266,26 @@ impl Rustgram {
     /// the copy is what is opened and shown.
     /// ponytail: the file stays in the cache of TDLib too, until that is
     /// cleared; TDLib knows no other place for its files.
-    pub fn keep_download(&mut self, file: i32, to: Option<PathBuf>, cx: &mut Context<Self>) {
+    pub fn keep_download(&mut self, file: i32, to: Option<Target>, cx: &mut Context<Self>) {
         let Some(client) = self.client() else { return };
         let Some(from) = self.files.get(&file).cloned() else { return };
-        let kept = SAVES.with_borrow(|saves| saves.kept.iter().any(|(_, path)| *path == from));
-        let folder = downloads().filter(|_| place() != Place::Cache && !kept);
-        if to.is_none() && folder.is_none() {
-            return;
-        }
+        let kept = SAVES.with_borrow(|saves| saves.kept.iter().any(|kept| kept.path == from));
+        let usual = || downloads().filter(|_| place() != Place::Cache && !kept).map(Target::Folder);
+        let Some(to) = to.or_else(usual) else { return };
         let copied = cx.background_executor().spawn(async move {
-            match (to, folder) {
-                (Some(to), _) => copy(&from, &to).map(|_| to),
-                (None, Some(folder)) => copy_free(&from, &folder),
-                (None, None) => Ok(from),
-            }
+            let path = put(&from, to)?;
+            let time = written(&fs::metadata(&path)?).ok_or(io::ErrorKind::Unsupported)?;
+            io::Result::Ok((path, time))
         });
         cx.spawn(async move |this, cx| {
             let done = copied.await;
             let found = functions::get_file(file, client).await;
             let _ = this.update(cx, |this, cx| match (done, found) {
-                (Ok(path), Ok(enums::File::File(found))) => {
+                (Ok((path, time)), Ok(enums::File::File(found))) => {
                     SAVES.with_borrow_mut(|saves| {
                         let id = found.remote.unique_id;
-                        saves.kept.retain(|(known, _)| *known != id);
-                        saves.kept.push((id, path.clone()));
+                        saves.kept.retain(|kept| kept.file != id);
+                        saves.kept.push(Kept { file: id, time, path: path.clone() });
                         let old = saves.kept.len().saturating_sub(KEPT);
                         saves.kept.drain(..old);
                     });
@@ -273,7 +317,7 @@ impl Rustgram {
         cx.spawn(async move |this, cx| {
             let (left, gone) = erased.await;
             let _ = this.update(cx, |this, cx| {
-                SAVES.with_borrow_mut(|saves| saves.kept.retain(|(_, path)| !gone.contains(path)));
+                SAVES.with_borrow_mut(|saves| saves.kept.retain(|kept| !gone.contains(&kept.path)));
                 this.layout.save();
                 let shown = Rc::make_mut(&mut this.files);
                 ids.iter().for_each(|id| drop(shown.remove(id)));
@@ -382,6 +426,23 @@ mod tests {
     }
 
     #[test]
+    fn a_chosen_place_is_written_over_only_with_leave() {
+        let dir = std::env::temp_dir().join(format!("rustgram-target-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (from, to) = (dir.join("from.txt"), dir.join("to.txt"));
+        fs::write(&from, "new").unwrap();
+        assert_eq!(put(&from, Target::File(to.clone(), false)).unwrap(), to);
+        // Another file has come there while this one was on its way.
+        fs::write(&to, "theirs").unwrap();
+        assert_eq!(put(&from, Target::File(to.clone(), false)).unwrap(), dir.join("to (2).txt"));
+        assert_eq!(fs::read_to_string(&to).unwrap(), "theirs");
+        assert_eq!(put(&from, Target::File(to.clone(), true)).unwrap(), to);
+        assert_eq!(fs::read_to_string(&to).unwrap(), "new");
+        assert_eq!(put(&from, Target::Folder(dir.clone())).unwrap(), dir.join("from (2).txt"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn only_files_of_the_folder_for_downloads_are_deleted() {
         let dir = std::env::temp_dir().join(format!("rustgram-erase-{}", std::process::id()));
         let (folder, other) = (dir.join("downloads"), dir.join("downloads-other"));
@@ -409,7 +470,8 @@ mod tests {
         fs::write(&path, "text").unwrap();
         assert!(lines().is_empty() && !read("downloads", "x"));
         assert!(read("downloads_place", r"D:\My files") && read("downloads_ask", "true"));
-        assert!(read("saved_file", &format!("AgAD {}", path.display())));
+        let time = written(&fs::metadata(&path).unwrap()).unwrap();
+        assert!(read("saved_file", &format!("AgAD {time} {}", path.display())));
         assert_eq!((place(), asks()), (Place::Own(r"D:\My files".into()), true));
         let written = lines();
         SAVES.set(Saves::default());
@@ -421,11 +483,17 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(copy_of(&file("AgAD", 4)), Some(path.clone()));
-        // Another file has come in its place.
         assert_eq!(copy_of(&file("AgAD", 5)), None);
         assert_eq!(copy_of(&file("AgAE", 4)), None);
-        fs::remove_file(&path).unwrap();
+        // Another file has come in its place, as large as the copy was.
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        fs::File::options().write(true).open(&path).unwrap().set_modified(later).unwrap();
         assert_eq!(copy_of(&file("AgAD", 4)), None);
+        // An old line has no time: whose file that is nobody knows.
+        SAVES.set(Saves::default());
+        assert!(read("saved_file", &format!("AgAD {}", path.display())) && lines().is_empty());
+        assert_eq!(copy_of(&file("AgAD", 4)), None);
+        fs::remove_file(&path).unwrap();
         SAVES.set(Saves::default());
     }
 

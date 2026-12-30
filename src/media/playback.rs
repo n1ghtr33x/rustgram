@@ -19,7 +19,7 @@ use crate::{
     media::voice,
 };
 use gpui::{
-    App, Bounds, Context, Div, FontWeight, HitboxBehavior, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent,
+    App, Bounds, Context, Div, EntityId, FontWeight, HitboxBehavior, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ObjectFit, PathBuilder, Pixels, Point, Stateful, Window, canvas, div, fill, img, point, prelude::*,
     px, size,
 };
@@ -71,13 +71,18 @@ impl Rustgram {
             } else if action == Action::Reveal {
                 cx.reveal_path(&path);
             }
-        } else if transfer(&self.progress, &self.playing, chat, message, file).is_some() {
+        } else if self.coming(chat, message, file, cx).is_some() {
             self.cancel_download(file, cx);
         } else if action == Action::Play && self.streams(chat, message) {
             self.start_playing(chat, message, file, cx);
         } else {
-            self.download_listed(chat, message, file, action == Action::Play, cx);
+            self.download_listed((chat, message), file, action == Action::Play, None, cx);
         }
+    }
+
+    /// `transfer` for the messages of this account
+    pub(super) fn coming(&self, chat: i64, message: i64, file: i32, cx: &Context<Self>) -> Option<(i64, i64)> {
+        transfer(cx.entity_id(), &self.progress, &self.playing, (chat, message), file)
     }
 
     /// Plays the film or sound a message or its reply is about from a moment on.
@@ -108,16 +113,20 @@ impl Rustgram {
         self.press(chat, message, file, Action::Play, cx);
     }
 
-    fn track(&self, chat: i64, message: i64) -> Track {
-        if self.story.as_ref().is_some_and(|story| story.shows(chat, message)) {
-            return Track { chat, message, film: true, ..Track::default() };
-        }
+    /// A message of a chat, of its shared media or of what the viewer shows
+    pub(super) fn found_message(&self, chat: i64, message: i64) -> Option<&Message> {
         // Channels number their messages alike: only what is of this chat.
         let shared = self.profile.iter().filter(|profile| profile.peer == chat).flat_map(|profile| &profile.shared);
         // What the viewer has found beyond the loaded part of the chat
         let viewed = self.viewer.iter().filter(|viewer| viewer.shows(chat, message)).flat_map(|viewer| viewer.list.found.iter());
-        let found = self.chat(chat).into_iter().flat_map(|chat| &chat.messages).chain(shared);
-        let found = found.chain(viewed).find(|m| m.id == message).cloned();
+        self.message(chat, message).or_else(|| shared.chain(viewed).find(|m| m.id == message))
+    }
+
+    fn track(&self, chat: i64, message: i64) -> Track {
+        if self.story.as_ref().is_some_and(|story| story.shows(chat, message)) {
+            return Track { chat, message, film: true, ..Track::default() };
+        }
+        let found = self.found_message(chat, message).cloned();
         // And what the player has found for its list
         let found = found.or_else(|| player_bar::found_track((self.client(), chat), message));
         let song = |m: &Message| match m.card.as_ref().map(|card| &card.kind) {
@@ -186,7 +195,7 @@ impl Rustgram {
             }
         }
         // A film that played by itself goes on from where it is.
-        let silent = autoplay::state(chat, message).map(|state| state.position).filter(|_| player.track.film);
+        let silent = autoplay::state(cx.entity_id(), chat, message).map(|state| state.position).filter(|_| player.track.film);
         let asked = self.start_at.take().filter(|(wanted, _)| *wanted == message).map(|(_, seconds)| seconds);
         if let Some(seconds) = asked.or(silent) {
             player.go_to(seconds);
@@ -437,14 +446,16 @@ pub fn overlay(
     context: &RowContext,
     (w, h): (f32, f32),
 ) -> Stateful<Div> {
-    let scale = context.scale;
-    let transfer = transfer(&context.progress, &context.playing, context.chat, message, clip.file);
+    let (scale, account) = (context.scale, context.view.entity_id());
+    let transfer = transfer(account, &context.progress, &context.playing, (context.chat, message), clip.file);
     let playing = context.playing.borrow();
     let player = playing.as_ref().filter(|player| player.plays(context.chat, message));
     let loaded = context.files.contains_key(&clip.file);
     let (circle, film) = (kind == MediaKind::Circle, kind == MediaKind::Video);
     // It plays by itself, without sound.
-    let silent = autoplay::state(context.chat, message).filter(|_| film && player.is_none());
+    let silent = autoplay::state(account, context.chat, message).filter(|_| film && player.is_none());
+    // GIFs and round messages move where they are, unless that is turned off.
+    let still = !film && !context.moves(message, kind, clip.file);
     let status = match (&transfer, player, &silent) {
         (Some((done, total)), ..) if !film => Some(model::transferred(*done, *total)),
         (_, Some(player), _) => {
@@ -453,14 +464,14 @@ pub fn overlay(
         }
         // What is left of it (updateStatusText)
         (_, None, Some(state)) => Some(model::duration((state.duration - state.position) as i32 + 1)),
-        _ if kind == MediaKind::Gif => (!loaded).then(|| "GIF".into()),
+        _ if kind == MediaKind::Gif => (!loaded || still).then(|| "GIF".into()),
         _ => Some(model::duration(clip.seconds)),
     };
     let button = match player {
         Some(player) if !player.state.paused => None,
         Some(_) => Some("history_file_play"),
-        None if silent.is_some() || (loaded && !film) => None,
-        None if film => Some("history_file_play"),
+        None if silent.is_some() || (loaded && !film && !still) => None,
+        None if film || loaded => Some("history_file_play"),
         None if !loaded && transfer.is_some() => Some("history_file_cancel"),
         None => Some("history_file_download"),
     };
@@ -468,6 +479,8 @@ pub fn overlay(
     let waits = player.map(|player| &player.state).or(silent.as_ref()).is_some_and(|state| state.waits);
     let view = context.view.clone();
     let action = if kind == MediaKind::Gif { Action::Load } else { Action::Play };
+    // A GIF that does not play by itself begins and stops with a click.
+    let clicked = kind == MediaKind::Gif && !context.alone(kind, clip.file);
     div()
         .id(("video", message as u64))
         .absolute()
@@ -502,7 +515,7 @@ pub fn overlay(
             }
             false => length_plate(text).when(circle, |el| el.left_0().top(px(h - 22.))),
         }))
-        .when(circle && player.is_none() && loaded, |el| {
+        .when(circle && player.is_none() && loaded && !still, |el| {
             // historyVideoMessageMuteSize 25
             el.child(
                 div()
@@ -549,11 +562,23 @@ pub fn overlay(
             )
         })
         // A GIF that plays here already is shown on the whole screen, as a film is.
-        .when(film || (kind == MediaKind::Gif && loaded), |el| {
-            el.cursor_pointer().on_click(viewing(context, message))
-        })
-        .when(!film && !(kind == MediaKind::Gif && loaded), |el| {
-            el.cursor_pointer().on_click(presser(context, message, clip.file, action))
+        .map(|el| {
+            let el = el.cursor_pointer();
+            match kind {
+                _ if clicked => {
+                    let (press, key) = (presser(context, message, clip.file, action), (context.chat, message));
+                    el.on_click(move |event, window, cx| {
+                        autoplay::begin(account, key);
+                        match loaded {
+                            true => window.refresh(),
+                            false => press(event, window, cx),
+                        }
+                    })
+                }
+                MediaKind::Gif if !loaded => el.on_click(presser(context, message, clip.file, action)),
+                MediaKind::Video | MediaKind::Gif => el.on_click(viewing(context, message)),
+                _ => el.on_click(presser(context, message, clip.file, action)),
+            }
         })
 }
 
@@ -562,11 +587,17 @@ const CORNER: f32 = 160.;
 
 /// A file of a message that is on its way: how much of it is here, and how
 /// much there is. What only a player asks for is not counted.
-pub(super) fn transfer(progress: &Progress, playing: &Playing, chat: i64, message: i64, file: i32) -> Option<(i64, i64)> {
+fn transfer(
+    account: EntityId,
+    progress: &Progress,
+    playing: &Playing,
+    (chat, message): (i64, i64),
+    file: i32,
+) -> Option<(i64, i64)> {
     let playing = playing.borrow();
     let heard = playing.as_ref().is_some_and(|player| player.plays(chat, message) && player.link.is_some());
-    let played = heard || autoplay::streams(chat, message);
-    progress.get(&file).filter(|_| !played || download_bar::asked(file)).copied()
+    let played = heard || autoplay::streams(account, chat, message);
+    progress.get(&file).filter(|_| !played || download_bar::asked(account, file)).copied()
 }
 
 /// PaintVideoCornerStatus: how long a film is, or what is left of it, with

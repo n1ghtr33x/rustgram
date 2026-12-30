@@ -992,7 +992,7 @@ impl Rustgram {
             "escape" => {
                 // A film that is shown while it comes is left like any other.
                 let shot = viewer.shot().clone();
-                match shot.media.clip.map(|clip| clip.file).filter(|file| self.shot_coming(&shot, *file)) {
+                match shot.media.clip.map(|clip| clip.file).filter(|file| self.shot_coming(&shot, *file, cx)) {
                     Some(file) => self.cancel_download(file, cx),
                     None => self.close_viewer(window, cx),
                 }
@@ -1188,7 +1188,8 @@ impl Rustgram {
         let Some(path) = self.shot_file() else {
             if let Some(clip) = shot.media.clip.filter(|_| film) {
                 // It goes to the same folder once all of it is here.
-                self.download_listed(of.1, of.2, clip.file, false, cx);
+                let folder = crate::media::save::downloads().map(crate::media::save::Target::Folder);
+                self.download_listed((of.1, of.2), clip.file, false, folder, cx);
             }
             self.notify_user(t("own_file_loading").into(), cx);
             return;

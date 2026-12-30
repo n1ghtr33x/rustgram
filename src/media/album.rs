@@ -187,10 +187,8 @@ pub fn mosaic(album: &[Message], width: f32, radii: [f32; 4], context: &RowConte
         let (top, below) = (near(y, 0.), near(y + h, height));
         let corners = [left && top, right && top, right && below, left && below];
         let round = std::array::from_fn(|i| if corners[i] { radii[i] } else { 0. });
-        if !(left && right) {
-            crate::media::autoplay::small(context.chat, message.id);
-        }
-        let picture = cell(message.id, message.media.as_ref()?, context, (w, h), round, true);
+        // Films in the small places stand (fullFeaturedGrouped).
+        let picture = cell(message.id, message.media.as_ref()?, context, (w, h), round, true, left && right);
         Some(picture.absolute().left(px(x)).top(px(y)))
     });
     div().relative().flex_none().w(px(width)).h(px(height)).children(pictures)

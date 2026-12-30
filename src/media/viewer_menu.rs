@@ -210,16 +210,15 @@ pub(super) fn acts(
 impl Rustgram {
     /// Whether the file of what is shown is on its way, and not only for the
     /// player that shows it.
-    pub(super) fn shot_coming(&self, shot: &Shot, file: i32) -> bool {
-        !self.files.contains_key(&file)
-            && super::playback::transfer(&self.progress, &self.playing, shot.chat, shot.message, file).is_some()
+    pub(super) fn shot_coming(&self, shot: &Shot, file: i32, cx: &Context<Self>) -> bool {
+        !self.files.contains_key(&file) && self.coming(shot.chat, shot.message, file, cx).is_some()
     }
 
-    fn viewer_acts(&self, viewer: &Viewer) -> Vec<Act> {
+    fn viewer_acts(&self, viewer: &Viewer, cx: &Context<Self>) -> Vec<Act> {
         let shot = viewer.shot();
         let file = shot.media.clip.map_or(shot.media.full, |clip| clip.file);
         let here = self.files.contains_key(&file);
-        let coming = self.shot_coming(shot, file);
+        let coming = self.shot_coming(shot, file, cx);
         // Of a film there is a frame to copy while it has a player; a GIF plays without one.
         let frame = self.playing.borrow().as_ref().is_some_and(|player| {
             player.plays(shot.chat, shot.message) && player.shown.is_some()
@@ -238,7 +237,7 @@ impl Rustgram {
     /// Opens the menu where the right button was pressed.
     pub(super) fn viewer_menu(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(viewer) = &self.viewer else { return };
-        if self.viewer_acts(viewer).is_empty() {
+        if self.viewer_acts(viewer, cx).is_empty() {
             return;
         }
         if let Some(viewer) = &mut self.viewer {
@@ -353,7 +352,7 @@ impl Rustgram {
     /// Asks where to put the file that is shown, if it may be kept (saveAs);
     /// the key for it is Ctrl+S.
     pub fn viewer_save_as(&mut self, cx: &mut Context<Self>) {
-        let may = self.viewer.as_ref().is_some_and(|v| self.viewer_acts(v).contains(&Act::SaveAs));
+        let may = self.viewer.as_ref().is_some_and(|v| self.viewer_acts(v, cx).contains(&Act::SaveAs));
         if let Some(path) = self.shot_file().filter(|_| may) {
             self.save_as(path, cx);
         }
@@ -376,7 +375,7 @@ impl Rustgram {
         if let Some(shown) = viewer.menu.as_ref().filter(|shown| !shown.gone()) {
             let film = viewer.shot().media.kind != MediaKind::Photo;
             let file = film || self.shot_is_file(viewer.shot());
-            let acts = self.viewer_acts(viewer);
+            let acts = self.viewer_acts(viewer, cx);
             let widest = acts
                 .iter()
                 .map(|act| measure(act.look(film, file).1, 4000., FontWeight::NORMAL, window).0)
