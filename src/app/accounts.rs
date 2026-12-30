@@ -66,7 +66,7 @@ impl List {
     fn parse(text: &str) -> Self {
         let mut list = Self { numbers: Vec::new(), shown: 0 };
         for (name, value) in text.lines().filter_map(|line| line.split_once('=')) {
-            let numbers = value.split_whitespace().filter_map(|n| n.parse().ok()).filter(|n| *n > 0);
+            let mut numbers = value.split_whitespace().filter_map(|n| n.parse().ok()).filter(|n| *n > 0);
             match name.trim() {
                 "accounts" => {
                     for number in numbers {
@@ -75,7 +75,7 @@ impl List {
                         }
                     }
                 }
-                "shown" => list.shown = numbers.last().unwrap_or(0),
+                "shown" => list.shown = numbers.next_back().unwrap_or(0),
                 _ => {}
             }
         }

@@ -730,7 +730,7 @@ impl Rustgram {
             Dialog::AutoNight(theme) => self.theme_auto_off(theme, cx),
             Dialog::ThemeFile(file) => self.theme_file_try(file, window, cx),
             Dialog::ThemeKeep(keep) => self.theme_file_keep(keep, cx),
-            Dialog::Accent(editor) => self.theme_accent_choose(editor.color(), cx),
+            Dialog::Accent(editor) => self.accent_save(&editor, cx),
             Dialog::Font(fonts) => self.font_save(fonts.family(), cx),
             Dialog::Wallpaper(_) => {}
             Dialog::Rate(rating) => self.send_rating(rating, cx),
@@ -1316,8 +1316,13 @@ impl Rustgram {
             // ColorsPalette::selectCustom
             Dialog::Accent(editor) => {
                 use crate::kit::lang::t;
-                let title = t("lng_settings_theme_accent_title");
-                (title, self.accent_box(editor, scale, cx), t("lng_settings_save"), "lightButtonFg")
+                let mut body = self.accent_box(editor, scale, cx);
+                let mut title = t("lng_settings_theme_accent_title");
+                if let Some(name) = &editor.name {
+                    title = t("lng_theme_editor_title");
+                    body = div().child(div().mb(px(8.)).text_color(c("windowSubTextFg")).child(name.clone())).child(body);
+                }
+                (title, body, t("lng_settings_save"), "lightButtonFg")
             }
             // ChooseFontBox
             Dialog::Font(fonts) => {
