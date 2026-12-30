@@ -86,6 +86,8 @@ pub struct Layout {
     pub recent: Vec<String>,
     /// The brushes of the photo editor, as `Brushes::line` writes them down
     pub brushes: String,
+    /// The language to translate messages into, if one was chosen
+    pub translate_to: String,
     /// The passcode as `lock.rs` writes it down
     pub lock: Option<String>,
     /// Minutes without a touch before it is asked for
@@ -259,6 +261,7 @@ impl Layout {
                     layout.recent = value.split_whitespace().map(String::from).collect();
                 }
                 ("brushes", value) => layout.brushes = value.into(),
+                ("translate_to", value) => layout.translate_to = value.into(),
                 ("window", value) => {
                     let numbers = value.split_whitespace().map(|n| n.parse::<f32>().ok());
                     let numbers: Option<Vec<f32>> = numbers.collect();
@@ -345,6 +348,10 @@ impl Layout {
         let recent = match self.brushes.is_empty() {
             true => recent,
             false => format!("{recent}brushes = {}\n", self.brushes),
+        };
+        let recent = match self.translate_to.is_empty() {
+            true => recent,
+            false => format!("{recent}translate_to = {}\n", self.translate_to),
         };
         let lock = self.lock.as_ref().map(|lock| format!("passcode = {lock}\n")).unwrap_or_default();
         let after = self.lock_after.map(|n| format!("passcode_after = {n}\n")).unwrap_or_default();

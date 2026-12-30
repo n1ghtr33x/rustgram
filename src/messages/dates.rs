@@ -1,4 +1,5 @@
-//! Going to a day of the open chat, chosen in a calendar.
+//! Going to a day of the open chat, chosen in a calendar, and the calendar
+//! itself, which the time of sending is chosen in too.
 
 use crate::{
     messages::later::small,
@@ -56,6 +57,13 @@ fn choose(days: &mut Vec<i64>, day: i64) {
     }
 }
 
+/// What a calendar lets choose: the month it shows, and the first and the last
+/// of its days
+pub struct Page {
+    pub shown: (i64, u32),
+    pub days: (i64, i64),
+}
+
 pub fn date_name(day: i64) -> String {
     let (year, month, day) = model::civil(day);
     format!("{day:02}.{month:02}.{year}")
@@ -96,6 +104,31 @@ impl Rustgram {
         true
     }
 
+    /// Another month in the calendar of the open box
+    fn dates_turn(&mut self, to: (i64, u32), cx: &mut Context<Self>) {
+        match &mut self.dialog {
+            Some(Dialog::Dates { year, month, .. }) => (*year, *month) = to,
+            Some(Dialog::When(when)) => when.month = Some(to),
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    /// A click on a day
+    fn dates_take(&mut self, day: i64, window: &mut Window, cx: &mut Context<Self>) {
+        match &mut self.dialog {
+            Some(Dialog::Dates { pick: Some(days), .. }) => {
+                choose(days, day);
+                cx.notify();
+            }
+            Some(Dialog::When(_)) => self.when_day(day, window, cx),
+            _ => {
+                self.close_dialog(window, cx);
+                self.go_to_day(day, cx);
+            }
+        }
+    }
+
     /// The date of the message at the top of what is visible.
     pub fn date_in_view(&self) -> i64 {
         let top = self.list.logical_scroll_top().item_ix;
@@ -122,13 +155,29 @@ impl Rustgram {
         scale: f32,
         cx: &mut Context<Self>,
     ) -> Div {
-        let shown = (year, month);
+        let (year_first, month_first) = FIRST;
+        let days = (model::days(year_first, month_first, 1), model::day(model::now()));
+        self.calendar(Page { shown: (year, month), days }, chosen, pick, scale, cx)
+            .children(self.drop_days_row(pick, cx))
+    }
+
+    pub fn calendar(
+        &self,
+        Page { shown, days }: Page,
+        chosen: i64,
+        pick: Option<&[i64]>,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let (year, month) = shown;
         let today = model::day(model::now());
-        let (this_year, this_month, _) = model::civil(today);
-        let last = (this_year, this_month);
+        let [earliest, last] = [days.0, days.1].map(|day| {
+            let (year, month, _) = model::civil(day);
+            (year, month)
+        });
         let arrow = |id: &'static str, by: i64, turned: bool, cx: &mut Context<Self>| {
             // A year is never more than what there is.
-            let to = step(shown, by).clamp(FIRST, last);
+            let to = step(shown, by).clamp(earliest, last);
             let on = to != shown;
             let color = c("menuIconFg");
             let name = if turned { "history_down_arrow" } else { "history_up_arrow" };
@@ -142,17 +191,12 @@ impl Rustgram {
                 .child(icon(name, if on { color } else { color.opacity(0.35) }, scale))
                 .when(on, |el| {
                     el.cursor_pointer().hover(|s| s.bg(c("windowBgOver"))).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            if let Some(Dialog::Dates { year, month, .. }) = &mut this.dialog {
-                                (*year, *month) = to;
-                            }
-                            cx.notify();
-                        },
+                        move |this, _, _, cx| this.dates_turn(to, cx),
                     ))
                 })
         };
         let year_link = |id: &'static str, by: i64, cx: &mut Context<Self>| {
-            let to = step(shown, by).clamp(FIRST, last);
+            let to = step(shown, by).clamp(earliest, last);
             let label = (year + by.signum()).to_string();
             let there = to.0 != year;
             div()
@@ -162,12 +206,7 @@ impl Rustgram {
                 .text_color(c("windowActiveTextFg"))
                 .when(there, |el| {
                     el.cursor_pointer().hover(|s| s.opacity(0.8)).child(label).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            if let Some(Dialog::Dates { year, month, .. }) = &mut this.dialog {
-                                (*year, *month) = to;
-                            }
-                            cx.notify();
-                        },
+                        move |this, _, _, cx| this.dates_turn(to, cx),
                     ))
                 })
         };
@@ -181,7 +220,7 @@ impl Rustgram {
         }
         for number in 0..count {
             let day = first + number;
-            let on = day <= today;
+            let on = (days.0..=days.1).contains(&day);
             let picked = match pick {
                 Some(days) => days.contains(&day),
                 None => day == chosen,
@@ -207,15 +246,7 @@ impl Rustgram {
                             el.cursor_pointer()
                                 .when(!picked, |el| el.hover(|s| s.bg(c("windowBgOver"))))
                                 .on_click(cx.listener(move |this, _, window, cx| {
-                                    if let Some(Dialog::Dates { pick: Some(days), .. }) =
-                                        &mut this.dialog
-                                    {
-                                        choose(days, day);
-                                        cx.notify();
-                                        return;
-                                    }
-                                    this.close_dialog(window, cx);
-                                    this.go_to_day(day, cx);
+                                    this.dates_take(day, window, cx)
                                 }))
                         }),
                 ),
@@ -247,7 +278,6 @@ impl Rustgram {
             )
             .child(div().mt(px(8.)).flex().w(px(7. * 38.)).children(weekdays))
             .child(grid)
-            .children(self.drop_days_row(pick, cx))
     }
 
     /// Telegram deletes by date only among people and in small groups.
