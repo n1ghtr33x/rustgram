@@ -44,6 +44,15 @@ impl Rustgram {
             let item = menu_item("chat-saved", "menu_saved_messages", "Разделы", scale);
             items.push(item.on_click(cx.listener(|this, _, window, cx| this.ask_saved(window, cx))));
         }
+        if chat.forum && self.forums.open == Some(id) && self.topics_searched(id) {
+            // addSearchTopics
+            let words = t("lng_dlg_filter");
+            let item = menu_item("chat-search-topics", "menu_search", words, scale);
+            items.push(item.on_click(cx.listener(move |this, _, window, cx| {
+                this.chat_menu = None;
+                this.search_in_chat(id, window, cx);
+            })));
+        }
         if chat.forum {
             let listed = self.forums.open == Some(id);
             let (key, icon, label) = if listed {

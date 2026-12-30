@@ -288,9 +288,8 @@ impl Rustgram {
     pub fn global_filters(&self, scale: f32, cx: &mut Context<Self>) -> Div {
         let inside = self.global.inside;
         let whole = [Which::Place, Which::Period].map(|which| self.filter_chip(false, which, scale, cx));
-        let whole = whole.into_iter().filter(|_| inside.is_none());
         // ThisPeer: the open chat only
-        let here = self.selected.filter(|_| inside.is_none()).and_then(|id| self.chat(id));
+        let here = self.selected.and_then(|id| self.chat(id));
         let here = here.map(|chat| {
             let words = match chat.kind {
                 ChatKind::Private => "lng_search_tab_this_chat",
@@ -302,7 +301,8 @@ impl Rustgram {
                 .on_click(cx.listener(move |this, _, window, cx| this.search_in_chat(id, window, cx)))
         });
         // Telegram has no filters for public posts, and the names have none.
-        let plain = self.global.posts || self.global.channels || self.search.read(cx).text().trim().is_empty();
+        // Nor does the search in one chat take any.
+        let plain = self.global.posts || self.global.channels || inside.is_some() || self.search.read(cx).text().trim().is_empty();
         let chips = (!plain).then(|| {
             div()
                 .flex_none()

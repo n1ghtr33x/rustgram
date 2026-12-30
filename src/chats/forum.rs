@@ -5,14 +5,16 @@ use crate::{
     chats::drafts::Draft,
     kit::emoji,
     kit::icons::icon,
+    kit::lang::t,
     telegram::model::{self, Chat, CustomEmoji, Message, Reaction, ReactionKind},
+    search::words,
     telegram::requests,
     kit::theme::c,
-    ui::{LINE, Rustgram, TOP_BAR, Thread, badge, menu_item, popup},
+    ui::{LINE, Rustgram, TOP_BAR, Thread, active_button, badge, menu_item, popup},
 };
 use gpui::{
     AnyElement, Context, Div, FontWeight, Image, ImageFormat, MouseButton, Pixels, Point, Rgba,
-    Window, div, img, prelude::*, px,
+    ScrollHandle, Window, div, img, prelude::*, px,
 };
 use std::{
     cmp::Reverse,
@@ -24,8 +26,9 @@ use tdlib_rs::{enums, functions, types};
 
 /// The topic every forum has
 const GENERAL: i32 = 1;
+/// kTopicsFirstLoad, and how many come after them
+const FIRST: i32 = 20;
 const PAGE: i32 = 100;
-const PAGES: usize = 10;
 /// How long to wait for more news before a topic is asked for again
 const PAUSE: Duration = Duration::from_millis(700);
 
@@ -34,9 +37,9 @@ pub struct Topic {
     pub id: i32,
     pub name: String,
     /// The colour of the bubble with the first letter
-    color: i32,
+    pub(super) color: i32,
     /// The custom emoji shown instead of it, or zero
-    emoji: i64,
+    pub(super) emoji: i64,
     pub closed: bool,
     hidden: bool,
     pinned: bool,
@@ -51,6 +54,13 @@ pub struct Topic {
     last: Option<Message>,
 }
 
+impl Topic {
+    /// Only what a picture of a topic needs
+    pub(super) fn looks(name: &str, color: i32, emoji: i64) -> Self {
+        Self { name: name.into(), color, emoji, ..Self::default() }
+    }
+}
+
 #[derive(Default)]
 pub struct Forums {
     /// The group whose topics are shown instead of the chats
@@ -59,6 +69,12 @@ pub struct Forums {
     pub menu: Option<(i64, i32, Point<Pixels>)>,
     topics: HashMap<i64, Vec<Topic>>,
     loading: HashSet<i64>,
+    /// Where the topics of a forum go on, until all of them have come
+    next: HashMap<i64, (i32, i64, i32)>,
+    scroll: ScrollHandle,
+    /// The box with a topic, and the icons that it offers
+    pub(super) edit: Option<super::topic_box::Edit>,
+    pub(super) icons: Vec<i64>,
     /// Topics that will soon be asked for again
     stale: HashSet<(i64, i32)>,
     /// Forums whose first topics were asked for their rows in the list of
@@ -132,15 +148,16 @@ impl Forums {
     }
 
     /// A made-up topic, or a new name for one
-    pub fn make_up(&mut self, chat: i64, id: Option<i32>, name: String, color: i32) {
+    pub fn make_up(&mut self, chat: i64, id: Option<i32>, name: String, color: i32) -> i32 {
         if let Some(topic) = id.and_then(|id| self.topic_mut(chat, id)) {
             topic.name = name;
-            return;
+            return topic.id;
         }
         let known = self.topics.get(&chat).map(Vec::as_slice).unwrap_or_default();
         let id = known.iter().map(|topic| topic.id).max().unwrap_or(GENERAL) + 1;
         let order = model::now();
         self.place(chat, Topic { id, name, color, order, own: true, ..Topic::default() });
+        id
     }
 
     /// Made-up topics for the messages of a chat
@@ -190,20 +207,22 @@ fn letter(name: &str) -> String {
     first.map_or(String::new(), |ch| ch.to_uppercase().collect())
 }
 
-/// defaultForumTopicIcon
-fn topic_icon(
+/// defaultForumTopicIcon with a side of 21, and largeForumTopicIcon with 26
+pub(super) fn topic_icon(
     topic: &Topic,
     own: Option<gpui::Img>,
     custom: &HashMap<i64, CustomEmoji>,
     active: bool,
+    side: f32,
 ) -> Div {
-    let base = div().flex_none().size(px(21.));
+    let (letters, top) = if side > 21. { (13., 3.) } else { (11., 2.) };
+    let base = div().relative().flex_none().size(px(side));
     if own.is_some() {
         return base.children(own);
     }
     if let Some(CustomEmoji { emoji: text, .. }) = custom.get(&topic.emoji) {
         let base = base.flex().items_center().justify_center();
-        return base.text_size(px(17.)).child(emoji::text(text));
+        return base.text_size(px(side * 0.8)).child(emoji::text(text));
     }
     let svg = |bytes: Vec<u8>| img(Arc::new(Image::from_bytes(ImageFormat::Svg, bytes)));
     if topic.id == GENERAL {
@@ -218,11 +237,11 @@ fn topic_icon(
             .absolute()
             .left_0()
             .right_0()
-            .top(px(2.)) // textTop
+            .top(px(top)) // textTop
             .flex()
             .justify_center()
-            .text_size(px(11.))
-            .line_height(px(15.))
+            .text_size(px(letters))
+            .line_height(px(letters + 4.))
             .font_weight(FontWeight::BOLD)
             .text_color(c("historyPeerUserpicFg"))
             .child(letter(&topic.name)),
@@ -261,14 +280,7 @@ impl Rustgram {
         let (recent, jump) = recent_topics(known, front);
         // kShowTopicNamesCount
         let titles = recent.iter().take(8).map(|topic| {
-            let own = crate::ui::custom_picture(
-                topic.emoji,
-                21.,
-                scale,
-                &self.custom,
-                &self.files,
-                &self.motions.of(crate::media::power::EMOJI_CHAT),
-            );
+            let own = self.topic_emoji(topic.emoji, 21., scale);
             // dialogsTextPaletteArchive: unread ones are bold links, and the
             // colour of its links is dialogsArchiveFg.
             let color = match (active, topic.unread > 0) {
@@ -283,15 +295,30 @@ impl Rustgram {
                 .whitespace_nowrap()
                 .text_color(c(color))
                 .when(topic.unread > 0, |el| el.font_weight(FontWeight::SEMIBOLD))
-                .child(topic_icon(topic, own, &self.custom, active))
+                .child(topic_icon(topic, own, &self.custom, active, 21.))
                 .child(div().pt(px(1.)).child(emoji::text(&topic.name)))
         });
         RowTopics { titles: titles.collect(), jump }
     }
 
+    pub(super) fn topic_emoji(&self, id: i64, side: f32, scale: f32) -> Option<gpui::Img> {
+        let motions = self.motions.of(crate::media::power::EMOJI_CHAT);
+        crate::ui::custom_picture(id, side, scale, &self.custom, &self.files, &motions)
+    }
+
     /// Asks for the first topics of the forums in the open folder, so that
-    /// their rows can name them. Called with every frame.
+    /// their rows can name them, and for more topics of the open forum when
+    /// its last ones are near. Called with every frame.
+    // ponytail: the first page of a forum is not measured yet when it comes,
+    // so the second one is asked for with it.
     pub fn forum_rows_preload(&mut self, cx: &mut Context<Self>) {
+        if let Some(chat) = self.forums.open.filter(|chat| self.forums.next.contains_key(chat)) {
+            let scroll = &self.forums.scroll;
+            // PreloadHeightsCount
+            if scroll.max_offset().y + scroll.offset().y < scroll.bounds().size.height * 3. {
+                self.load_topics(chat, cx);
+            }
+        }
         let Some(client) = self.client() else { return };
         let (folder, forums) = (self.folder, &self.forums);
         let unknown = |chat: &&Chat| {
@@ -350,11 +377,11 @@ impl Rustgram {
             return;
         }
         self.clear_search(cx);
-        self.forums.open = Some(chat);
+        self.search_tab_reset(cx);
+        self.forum_begin(chat, cx);
         if leaves {
             self.leave_chat(cx);
         }
-        self.load_topics(chat, cx);
         cx.notify();
     }
 
@@ -375,9 +402,9 @@ impl Rustgram {
             return;
         }
         self.clear_search(cx);
+        self.search_tab_reset(cx);
         if self.forums.open != Some(chat) {
-            self.forums.open = Some(chat);
-            self.load_topics(chat, cx);
+            self.forum_begin(chat, cx);
         }
         if here {
             if message != 0 {
@@ -444,48 +471,77 @@ impl Rustgram {
         .detach();
     }
 
+    fn forum_begin(&mut self, chat: i64, cx: &mut Context<Self>) {
+        self.forums.open = Some(chat);
+        self.forums.next.insert(chat, (0, 0, 0));
+        self.forums.scroll.set_offset(Default::default());
+        self.load_topics(chat, cx);
+    }
+
+    /// Forum::requestTopics
     fn load_topics(&mut self, chat: i64, cx: &mut Context<Self>) {
-        let Some(client) = self.td.as_ref().map(|td| td.client) else { return };
+        let Some(client) = self.client() else { return };
+        let at = self.forums.next.get(&chat).copied().unwrap_or_default();
         if !self.forums.loading.insert(chat) {
             return;
         }
         cx.spawn(async move |this, cx| {
-            let mut at = (0, 0, 0);
-            for _ in 0..PAGES {
-                let query = String::new();
-                let page =
-                    functions::get_forum_topics(chat, query, at.0, at.1, at.2, PAGE, client);
-                let page = match page.await {
-                    Ok(enums::ForumTopics::ForumTopics(page)) => page,
-                    Err(error) => {
-                        let text = format!("Не удалось загрузить темы: {}", error.message);
-                        let _ = this.update(cx, |this, cx| this.notify_user(text, cx));
-                        break;
-                    }
-                };
-                let next = (
-                    page.next_offset_date,
-                    page.next_offset_message_id,
-                    page.next_offset_forum_topic_id,
-                );
-                let last = page.topics.is_empty() || next == at || next == (0, 0, 0);
-                at = next;
-                let shown = this.update(cx, |this, cx| {
-                    for topic in page.topics {
-                        this.put_topic(topic, cx);
-                    }
-                    cx.notify();
-                });
-                if last || shown.is_err() {
-                    break;
-                }
-            }
+            let count = if at == (0, 0, 0) { FIRST } else { PAGE };
+            let page = functions::get_forum_topics(chat, String::new(), at.0, at.1, at.2, count, client).await;
             let _ = this.update(cx, |this, cx| {
                 this.forums.loading.remove(&chat);
+                // After an error no more are asked for until the forum is opened again.
+                this.forums.next.remove(&chat);
+                match page {
+                    Ok(enums::ForumTopics::ForumTopics(page)) => {
+                        let next =
+                            (page.next_offset_date, page.next_offset_message_id, page.next_offset_forum_topic_id);
+                        if !page.topics.is_empty() && next != at && next != (0, 0, 0) {
+                            this.forums.next.insert(chat, next);
+                        }
+                        for topic in page.topics {
+                            this.put_topic(topic, cx);
+                        }
+                    }
+                    Err(error) => this.notify_user(format!("Не удалось загрузить темы: {}", error.message), cx),
+                }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// kTopicsSearchMinCount: whether there is anything to look for.
+    pub fn topics_searched(&self, chat: i64) -> bool {
+        self.forums.topics.get(&chat).is_some_and(|topics| topics.len() > 1)
+    }
+
+    /// Dialogs::Widget::searchTopics: Telegram looks among those that have
+    /// not come yet.
+    pub fn find_topics(&mut self, chat: i64, query: String, cx: &mut Context<Self>) {
+        let Some(client) = self.client() else { return };
+        cx.spawn(async move |this, cx| {
+            let found = functions::get_forum_topics(chat, query, 0, 0, 0, FIRST, client).await;
+            let Ok(enums::ForumTopics::ForumTopics(page)) = found else { return };
+            let _ = this.update(cx, |this, cx| {
+                for topic in page.topics {
+                    this.put_topic(topic, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The topics of the chat that the search is limited to
+    pub fn found_topics(&self, query: &str, scale: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(chat) = self.global.inside.and_then(|id| self.chat(id)).filter(|chat| chat.forum) else {
+            return Vec::new();
+        };
+        let query = words::words(query);
+        let topics = self.forums.topics.get(&chat.id).into_iter().flatten();
+        let found = topics.filter(|topic| !query.is_empty() && words::fits(&words::index(&topic.name), &query));
+        found.map(|topic| self.topic_row(chat, topic, false, scale, cx)).collect()
     }
 
     fn put_topic(&mut self, raw: types::ForumTopic, cx: &mut Context<Self>) {
@@ -631,8 +687,10 @@ impl Rustgram {
         let note = match (rows.is_empty(), self.forums.loading.contains(&forum)) {
             (false, _) => None,
             (true, true) => Some("Загрузка..."),
-            (true, false) => Some("Здесь нет тем"),
+            (true, false) => Some(t("lng_forum_no_topics")),
         };
+        // _emptyTopicsButton
+        let empty = rows.is_empty() && note.is_some_and(|_| !self.forums.loading.contains(&forum));
         let line = |top: f32| {
             div().absolute().left(px(4.)).right(px(3.)).top(px(top)).h(px(LINE)).truncate()
         };
@@ -693,7 +751,7 @@ impl Rustgram {
                         .cursor_pointer()
                         .child(icon("menu_add", c("menuIconFg"), scale))
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.ask_manage(forum, crate::groups::manage::Page::Topic(None), window, cx)
+                            this.topic_ask(forum, None, window, cx)
                         }))
                 }))
                 .child(
@@ -717,6 +775,7 @@ impl Rustgram {
             });
         let list = div()
             .id("topics")
+            .track_scroll(&self.forums.scroll)
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
@@ -728,9 +787,17 @@ impl Rustgram {
                 div()
                     .p(px(20.))
                     .flex()
-                    .justify_center()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(16.))
+                    .text_center()
                     .text_color(c("windowSubTextFg"))
                     .child(note)
+                    .when(empty && chat.joined, |el| {
+                        el.child(active_button("empty-forum-add", t("lng_forum_create_topic")).on_click(cx.listener(
+                            move |this, _, window, cx| this.topic_ask(forum, None, window, cx),
+                        )))
+                    })
             }));
         // The fingers lead back to the chats.
         let list = div()
@@ -785,15 +852,8 @@ impl Rustgram {
             let bg = if muted { "dialogsUnreadBgMuted" } else { "dialogsUnreadBg" };
             badge(topic.unread.to_string(), pick(bg), pick("dialogsUnreadFg"), 19.).px(px(5.))
         });
-        let own = crate::ui::custom_picture(
-            topic.emoji,
-            21.,
-            scale,
-            &self.custom,
-            &self.files,
-            &self.motions.of(crate::media::power::EMOJI_CHAT),
-        );
-        let picture = topic_icon(topic, own, &self.custom, active).absolute().top(px(7.));
+        let own = self.topic_emoji(topic.emoji, 21., scale);
+        let picture = topic_icon(topic, own, &self.custom, active, 21.).absolute().top(px(7.));
         let mark = |name, color, top: f32| {
             div().flex_none().pl(px(4.)).pt(px(top)).child(icon(name, pick(color), scale))
         };
@@ -955,12 +1015,18 @@ impl Rustgram {
             add("topic-close", name, label, Self::close_topic);
         }
         if chat.manages || topic.own {
-            items.push(menu_item("topic-name", "menu_edit", "Переименовать", scale).on_click(
-                cx.listener(move |this, _, window, cx| {
+            let words = t("lng_forum_topic_edit");
+            items.push(menu_item("topic-name", "menu_edit", words, scale).on_click(cx.listener(
+                move |this, _, window, cx| {
                     this.forums.menu = None;
-                    this.ask_manage(forum, crate::groups::manage::Page::Topic(Some(id)), window, cx)
-                }),
-            ));
+                    // The general topic has no icon to choose.
+                    if id == GENERAL {
+                        this.ask_manage(forum, crate::groups::manage::Page::Topic(Some(id)), window, cx)
+                    } else {
+                        this.topic_ask(forum, Some(id), window, cx)
+                    }
+                },
+            )));
         }
         if chat.manages {
             items.push(menu_item("topic-unpin", "menu_unpin", "Открепить все сообщения", scale).on_click(

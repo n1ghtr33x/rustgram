@@ -3,6 +3,7 @@
 
 use crate::{
     kit::boxes::Dialog,
+    kit::lang::{t, tf},
     telegram::model::{Chat, ChatKind},
     settings::window::row,
     kit::theme::c,
@@ -64,6 +65,8 @@ pub enum Ask {
     Forget(crate::chats::recent::Forget),
     /// And about the notifications of a chat: `chats/mute.rs`
     Mute(crate::chats::mute::Page),
+    /// The name and the icon of a topic: `chats/topic_box.rs`
+    Topic,
 }
 
 /// The timers that Telegram offers, in seconds
@@ -177,6 +180,10 @@ impl Rustgram {
                 let (body, button) = self.mute_page(page, cx);
                 (crate::kit::lang::t("lng_mute_box_title"), body, button, "lightButtonFg")
             }
+            Ask::Topic => {
+                let (title, body, button) = self.topic_box(cx);
+                (title, body, button, "lightButtonFg")
+            }
             Ask::Forget(forget) => {
                 let (body, button) = self.recent_box(forget);
                 ("", body, button, "attentionButtonFg")
@@ -223,6 +230,7 @@ impl Rustgram {
             Ask::Several(several) => self.choice_agreed(several, cx),
             Ask::Forget(forget) => self.recent_forget(forget, cx),
             Ask::Mute(page) => self.mute_agreed(page, cx),
+            Ask::Topic => self.topic_save(window, cx),
         }
     }
 

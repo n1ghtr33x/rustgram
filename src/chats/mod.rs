@@ -23,4 +23,5 @@ pub mod secret;
 pub mod swipe;
 pub mod tags;
 pub mod tidy;
+pub mod topic_box;
 pub mod wall;

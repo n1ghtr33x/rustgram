@@ -134,6 +134,10 @@ impl Rustgram {
             cx.background_executor().timer(PAUSE).await;
             let _ = this.update(cx, |this, cx| {
                 if this.global.number == number {
+                    let forum = inside.filter(|id| this.chat(*id).is_some_and(|chat| chat.forum));
+                    if let Some(forum) = forum.filter(|_| !this.global.query.is_empty()) {
+                        this.find_topics(forum, this.global.query.clone(), cx);
+                    }
                     if names {
                         this.find_chats(cx);
                     }
@@ -390,6 +394,7 @@ impl Rustgram {
         if self.posts_wait() {
             return vec![self.posts_button(cx)];
         }
+        rows.extend(self.found_topics(&global.query, scale, cx));
         let public = if global.channels && global.query.is_empty() {
             global.advised.as_ref().unwrap_or(&global.public)
         } else {
@@ -507,6 +512,9 @@ impl Rustgram {
             } else {
                 "Не удалось выполнить поиск".into()
             });
+        }
+        if global.channels && global.query.is_empty() {
+            return look(t("lng_channels_none_about").into());
         }
         // kQueryPreviewLimit
         let query: String = global.query.chars().take(32).collect();

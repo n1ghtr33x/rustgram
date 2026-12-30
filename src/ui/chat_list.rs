@@ -495,7 +495,8 @@ impl Rustgram {
 
     pub fn dialogs(&self, width: f32, single: bool, scale: f32, cx: &mut Context<Self>) -> Div {
         let narrow = !single && self.layout.collapsed;
-        let topics = self.forums.open;
+        // The search in a forum takes the place of its topics.
+        let topics = self.forums.open.filter(|_| !self.searching(cx));
         if let Some(list) = topics.and_then(|id| self.render_topics(id, width, narrow, scale, cx)) {
             return list;
         }
@@ -534,7 +535,7 @@ impl Rustgram {
         let plain = !searching && !recently;
         let child = before.len() + usize::from(archive);
         let rows = self.chats_rows(chats, self.folder, Some((child, plain)), &state.scroll, narrow, width, scale, cx);
-        let stories = self.stories_shown(narrow, cx);
+        let stories = self.stories_shown(narrow, cx) && !searching;
         let unfolded = state.unfold.shown;
         // The cross is there while the user is in the search: updateCancelSearch.
         let crossed = searching || recently || state.focused;

@@ -42,3 +42,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_more_chats#other" = "и ещё {count} чата";
 "own_folder_failed" = "Не удалось изменить папку: {error}";
 "own_settings_failed" = "Не удалось изменить";
+"own_order_failed" = "Не удалось изменить порядок";
+"own_part_failed" = "Не удалось удалить раздел";
+"own_topic_failed" = "Не удалось сохранить тему";

@@ -117,7 +117,7 @@ impl Rustgram {
 
     /// The chats to show instead of the usual ones, if it is time for them
     pub fn recent_chats(&self) -> Vec<i64> {
-        if !self.recent.open {
+        if !self.recent.open || self.search_elsewhere() {
             return Vec::new();
         }
         self.recent.chats.iter().copied().filter(|id| self.chat(*id).is_some()).collect()

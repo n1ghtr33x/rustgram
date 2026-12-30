@@ -70,10 +70,14 @@ impl Rustgram {
         }
     }
 
+    /// Whether the search is at another tab than the chats, or in one chat
+    pub fn search_elsewhere(&self) -> bool {
+        self.global.inside.is_some() || self.search_tab() != Tab::Chats
+    }
+
     /// Whether something is searched for, by a text or by a tab
     pub fn searching(&self, cx: &Context<Self>) -> bool {
-        let typed = !self.search.read(cx).text().trim().is_empty();
-        typed || self.global.inside.is_some() || self.search_tab() != Tab::Chats
+        self.search_elsewhere() || !self.search.read(cx).text().trim().is_empty()
     }
 
     /// The chats that are found: those of the user, then what Telegram knows
@@ -117,7 +121,7 @@ impl Rustgram {
     /// Back to the tab of the chats and to all of them. Tells whether the
     /// search was elsewhere.
     pub fn search_tab_reset(&mut self, cx: &mut Context<Self>) -> bool {
-        let elsewhere = self.global.inside.is_some() || self.search_tab() != Tab::Chats;
+        let elsewhere = self.search_elsewhere();
         if elsewhere {
             let global = &mut self.global;
             (global.channels, global.posts, global.inside) = (false, false, None);
@@ -180,6 +184,7 @@ impl Rustgram {
         (self.global.channels, self.global.posts, self.global.inside) = (false, false, Some(chat));
         self.global.filters = Default::default();
         self.global.filters.kind = kind;
+        self.chat_list.scroll.set_offset(Default::default());
         self.search_everywhere(cx);
         window.focus(&gpui::Focusable::focus_handle(&self.search, cx), cx);
         cx.notify();
