@@ -78,7 +78,7 @@
 | Ctrl+Alt+Home, Ctrl+Alt+End | Первый и последний чат | главное окно | core/shortcuts.cpp:586-587; dialogs/dialogs_inner_widget.cpp:6954-6959 | app/keys.rs:1283 | есть | работает (проверено в латинской и русской раскладке) | – | – |
 | Ctrl+Tab, Ctrl+Shift+Tab (Ctrl удерживается) | Быстрый переключатель: сетка недавних чатов, отпускание Ctrl открывает выбранный | главное окно | core/shortcuts.cpp:990-1070; window/window_chat_switch_process.cpp:243-282; boxes/keys_legend.cpp:251-252 | app/switcher.rs:141, 195, 246 | есть | работает (проверено в латинской и русской раскладке) | – | – |
 | В переключателе: ← → ↑ ↓, Enter, Esc, Ctrl+Q | Перемещение, выбор, отмена, убрать чат из недавних | переключатель чатов | window/window_chat_switch_process.cpp:246-281; core/shortcuts.cpp:32-38 | app/switcher.rs:222 | есть | работает (не буквы; Ctrl+Q по месту клавиши) | – | – |
-| Ctrl+Tab, Ctrl+Shift+Tab | Следующая и предыдущая папка | окно «Переслать» и «Поделиться» | ui/widgets/chat_filters_tabs_strip.cpp:601-619; boxes/share_box.cpp:477 | — | нет | — | полоса папок в окне пересылки и её клавиши | S |
+| Ctrl+Tab, Ctrl+Shift+Tab | Следующая и предыдущая папка | окно «Переслать» и «Поделиться» | ui/widgets/chat_filters_tabs_strip.cpp:601-619; boxes/share_box.cpp:477 | — | нет | — | полоса папок есть (messages/passing.rs:336), клавиш у неё нет | S |
 | Ctrl+0 | «Избранное» | главное окно | core/shortcuts.cpp:615; dialogs/dialogs_inner_widget.cpp:6960-6966 | app/keys.rs:49-50 | есть | работает (цифра) | | – |
 | Ctrl+1…Ctrl+8 | Закреплённый чат по номеру | главное окно, когда сочетание не занято папками | core/shortcuts.cpp:595-602; dialogs/dialogs_inner_widget.cpp:7008-7037 | app/keys.rs:1032, 1243 (когда папок нет) | есть | работает (проверено в латинской и русской раскладке) | – | – |
 | Ctrl+1, Ctrl+2…Ctrl+7 | «Все чаты» и папки 1–6 | главное окно, есть папки | core/shortcuts.cpp:604-610; dialogs/dialogs_inner_widget.cpp:6976-7005 | app/keys.rs:51-59 | есть | работает (цифра) | | – |
@@ -178,7 +178,7 @@
 | Tab | Принять подсказку; команду бота вписать без отправки | открыты подсказки | chat_helpers/emoji_suggestions_widget.cpp:484-488; chat_helpers/field_autocomplete.cpp:2069, 2105 | ui/conversation.rs:514-518; messages/hints.rs:270-292 | есть | работает (не буква) | | – |
 | Esc | Закрыть подсказки | открыты подсказки | history/history_widget.cpp:11778-11779; chat_helpers/emoji_suggestions_widget.cpp:1117 | ui/frame.rs:264 | есть | работает (не буква) | | – |
 | Space; Enter | Прослушать запись и пауза; отправить запись | записанное голосовое до отправки | history/view/controls/history_view_voice_record_bar.cpp:4052-4070 | media/record_bar.rs:845 | есть | работает (не буква) | – | – |
-| Ctrl+E; Ctrl+O | Открыть редактор фото; заменить файл | окно правки подписи | boxes/edit_caption_box.cpp:1416-1424 | — | нет | — | редактора фото нет; замена файла есть скрепкой | S |
+| Ctrl+E; Ctrl+O | Открыть редактор фото; заменить файл | окно правки подписи | boxes/edit_caption_box.cpp:1416-1424 | — | нет | — | редактор и замена файла открываются с полосы правки, клавиш у них нет | S |
 | Enter; Ctrl+O; Esc | Отправить; добавить файл; снять выделение | окно отправки файлов | boxes/send_files_box.cpp:2827-2843 | ui/mod.rs:510 (Enter в подписи); ui/frame.rs:285-286 (Esc закрывает) | частично | работает (не буква) | Enter работает только при фокусе в подписи; нет Ctrl+O | S |
 
 ### Просмотр медиа
