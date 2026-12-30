@@ -13,7 +13,7 @@ use crate::{
         viewer_film::{Look, slider},
     },
     settings::{account::Purpose, window::Exceptions},
-    settings::window::{choice, gap, head, row, toggle},
+    settings::window::{choice, gap, head, plain_row, toggle},
     ui::Rustgram,
 };
 use gpui::{
@@ -188,6 +188,10 @@ impl Rustgram {
 
     /// The box that is open over the settings, or the one that fades away.
     pub fn media_box(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // The box of its exceptions stands in its place, and then it is back.
+        if matches!(self.dialog, Some(crate::kit::boxes::Dialog::Except(_))) {
+            return None;
+        }
         let (shown, seen) = BOXES.with_borrow_mut(|boxes| {
             let Boxes { open, gone } = boxes;
             match gone.step_for(open.as_ref(), Instant::now(), anim::BOX_DURATION) {
@@ -290,7 +294,9 @@ impl Rustgram {
             let mut chats = options::forced(always);
             chats.retain(|id| self.chat(*id).is_some_and(|chat| options::source(chat.kind) == source));
             let value = if chats.is_empty() { t(add).to_string() } else { tn(count, chats.len() as i64, &[]) };
-            row(name, t(name), value).on_click(cx.listener(move |this, _, window, cx| {
+            // The name is whole, and what is beside it gives way.
+            let value = div().min_w_0().truncate().text_color(c("windowActiveTextFg")).child(value);
+            plain_row(name).child(div().flex_none().child(t(name))).child(value).on_click(cx.listener(move |this, _, window, cx| {
                 let (people, groups) = chats.iter().partition(|id| **id > 0);
                 let chosen = Exceptions { people, groups, ..Default::default() };
                 this.choose_people(Purpose::Auto(source, always), chosen, window, cx)
