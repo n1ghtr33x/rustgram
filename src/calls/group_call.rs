@@ -422,7 +422,8 @@ impl Rustgram {
                 heard.borrow_mut().hear(level, now);
             }
         }
-        if !group.small {
+        // Without animations nothing shows how loud somebody is.
+        if !group.small && !crate::kit::anim::STILL.load(Relaxed) {
             cx.notify();
         }
     }

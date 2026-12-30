@@ -115,7 +115,8 @@ impl Heard {
 }
 
 /// paintComplexUserpic: the photo of somebody, which `draw` makes of a size, and
-/// their voice behind it. It moves only while they are heard.
+/// their voice behind it. It moves only while they are heard. Without
+/// animations a ring says who speaks.
 pub fn photo(
     heard: Option<&Rc<RefCell<Heard>>>,
     speaks: bool,
@@ -123,10 +124,12 @@ pub fn photo(
     draw: impl FnOnce(f32) -> Div,
 ) -> Div {
     let place = div().relative().flex_none().size(px(PHOTO)).flex().items_center().justify_center();
+    if STILL.load(Ordering::Relaxed) {
+        let ring = div().absolute().inset(px(-4.)).rounded_full().border_2().border_color(c("windowBgActive"));
+        return place.child(draw(PHOTO)).when(speaks, |el| el.child(ring));
+    }
     let now = Instant::now();
-    let alive = |heard: &&Rc<RefCell<Heard>>| {
-        !STILL.load(Ordering::Relaxed) && heard.borrow_mut().pass(now)
-    };
+    let alive = |heard: &&Rc<RefCell<Heard>>| heard.borrow_mut().pass(now);
     let Some(heard) = heard.filter(alive).cloned() else { return place.child(draw(PHOTO)) };
     let scale = heard.borrow().scale();
     let (tone, _) = heard.borrow_mut().tone.step(speaks as u8 as f32, anim::FADE_WRAP_DURATION, now);
@@ -207,19 +210,26 @@ pub fn button(own: &Rc<RefCell<Own>>, connected: bool, tone: Tone, icon: impl In
     let outer = if connected { anim::ease_out_back(enter) } else { 1. - anim::ease_in_circ(1. - enter) };
     let level = if still { 0. } else { state.blobs.level.now };
     drop(state);
-    let color = |muted, live_color, forced_color| {
-        anim::mix(anim::mix(c(muted), c(live_color), live), c(forced_color), forced)
-    };
-    // ponytail: two colours, the third of the forced one is only in its light
-    let colors = (
-        color("groupCallMuted1", "groupCallLive1", "groupCallForceMuted3"),
-        color("groupCallMuted2", "groupCallLive2", "groupCallForceMuted1"),
-    );
-    let colors = (anim::mix(c("windowBgOver"), colors.0, enter), anim::mix(c("windowBgOver"), colors.1, enter));
+    let from = anim::mix(c("groupCallMuted1"), c("groupCallLive1"), live);
+    let to = anim::mix(c("groupCallMuted2"), c("groupCallLive2"), live);
+    // Colors: only who may not speak has a third colour in the middle.
+    let color = |free, forced_color| anim::mix(c("windowBgOver"), anim::mix(free, c(forced_color), forced), enter);
+    let first = color(from, "groupCallForceMuted3");
+    let middle = color(anim::mix(from, to, 0.5), "groupCallForceMuted2");
+    let last = color(to, "groupCallForceMuted1");
+    // ponytail: without the middle one, the shapes hardly show around a button that is mute
+    let colors = (first, last);
+    // GPUI has gradients of two colours, so the second half lies over the first.
+    let half = CIRCLE / 2. / (CIRCLE * SQRT_2);
+    let halves = [
+        [linear_color_stop(first, 0.5 - half), linear_color_stop(middle, 0.5)],
+        [linear_color_stop(last.opacity(0.), 0.5), linear_color_stop(last, 0.5 + half)],
+    ];
+    let [below, above] = halves.map(|[from, to]| linear_gradient(225., from, to));
     // A light of kGlowAlpha in the middle and of nothing where it ends, seen
     // from the edge of the circle on; it grows from kGlowMinScale.
     let reach = GLOW * (0.6 + 0.4 * level);
-    let light = color("groupCallMuted1", "groupCallLive1", "groupCallForceMuted2")
+    let light = anim::mix(from, c("groupCallForceMuted2"), forced)
         .opacity(2. * 150. / 255. * (1. - CIRCLE / 2. / reach) * enter);
     let glow = BoxShadow::new(px(0.), px(0.), light).blur_radius(px((reach - CIRCLE / 2.) / 2.));
     let own = own.clone();
@@ -247,7 +257,13 @@ pub fn button(own: &Rc<RefCell<Own>>, connected: bool, tone: Tone, icon: impl In
         .child(around(div()).shadow(vec![glow]))
         .child(shapes.absolute().size_full())
         .child(
-            around(div()).bg(sweep(colors, CIRCLE)).flex().items_center().justify_center().child(icon),
+            around(div())
+                .bg(below)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(around(div()).bg(above))
+                .child(icon),
         )
         .into_any_element()
 }

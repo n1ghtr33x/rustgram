@@ -406,11 +406,15 @@ async fn talk() -> Result<()> {
         let message = tokio::select! {
             message = lines.recv() => message,
             _ = check.tick() => {
-                let mut speakers = speakers.lock().unwrap_or_else(PoisonError::into_inner);
-                for source in speakers.quiet() {
+                // The thread of the sound needs them too and may not wait for a pipe.
+                let (quiet, levels) = {
+                    let mut speakers = speakers.lock().unwrap_or_else(PoisonError::into_inner);
+                    (speakers.quiet(), speakers.levels())
+                };
+                for source in quiet {
                     say(json!({ "speaks": source, "on": false }));
                 }
-                if let Some(levels) = speakers.levels() {
+                if let Some(levels) = levels {
                     say(json!({ "levels": levels }));
                 }
                 continue;

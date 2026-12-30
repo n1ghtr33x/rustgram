@@ -73,7 +73,7 @@
 | Просмотр трансляции (RTMP) | calls/group/calls_group_stream_join.cpp:92; calls/group/calls_group_panel.cpp:2086; calls/group/calls_group_panel.cpp:2943 | calls/group_call.rs:630; calls/group_view.rs:334 | частично | Нет заглушки «трансляция не идёт», пишет «участников» вместо «зрителей» | S | повседневное |
 | Отдельное окно видеочата | calls/group/calls_group_panel.cpp:365; calls/calls_window.cpp:88 | calls/group_view.rs:346 | частично | Слой внутри главного окна | L | вид |
 | Список участников со статусами (говорит, слушает, хочет говорить, «о себе») | calls/group/calls_group_members.cpp:986; calls/group/calls_group_members_row.cpp:26 | calls/group_view.rs:192; calls/group_view.rs:31 | есть | – | – | повседневное |
-| Анимация громкости голоса вокруг аватара | calls/group/calls_group_members_row.cpp:26 | calls/loudness.rs:119; calls/call_helper.rs:247; calls/group_view.rs:250 | есть | – | – | вид |
+| Анимация громкости голоса вокруг аватара | calls/group/calls_group_members_row.cpp:26 | calls/loudness.rs:120; calls/call_helper.rs:247; calls/group_view.rs:250 | есть | – | – | вид |
 | Большая кнопка микрофона: включить, «вы в эфире», «выключен админом» | calls/group/calls_group_panel.cpp:883 | calls/group_view.rs:308; calls/group_call.rs:883 | есть | – | – | повседневное |
 | Поднять и опустить руку | calls/group/calls_group_panel.cpp:920; calls/group/calls_group_call.cpp:2222 | calls/group_call.rs:889 | есть | – | – | повседневное |
 | Пробел: говорить, пока нажат | calls/group/calls_group_panel.cpp:393 | – | нет | Нет клавиши | S | повседневное |
