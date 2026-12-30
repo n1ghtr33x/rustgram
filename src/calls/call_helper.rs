@@ -300,7 +300,8 @@ async fn talk() -> Result<()> {
     });
     let outlet = Outlet::start();
     let shown = outlet.clone();
-    // The names of the films that are watched, by the numbers of their pictures
+    // The names of the films that are watched, by the numbers of their pictures.
+    // One that is watched no longer has no name: its last pictures still come.
     let films = Arc::new(Mutex::new(HashMap::<u32, String>::new()));
     let numbered = films.clone();
     // Whether the other side shows its camera and its screen
@@ -349,11 +350,14 @@ async fn talk() -> Result<()> {
         }
         if matches!(device, StreamDevice::Camera | StreamDevice::Screen) {
             let films = numbered.lock().unwrap_or_else(PoisonError::into_inner);
-            // A single film needs no number to be known.
-            let only = films.values().next().filter(|_| films.len() == 1);
+            let mut watched = films.values().filter(|name| !name.is_empty());
+            let (first, several) = (watched.next(), watched.next().is_some());
             for frame in frames.iter() {
-                let name = films.get(&(frame.ssrc as u32)).or(only).map_or(THEIRS, String::as_str);
-                shown.put_frame(name, frame, films.len() > 1);
+                // A single film needs no number to be known.
+                let name = films.get(&(frame.ssrc as u32)).or(first.filter(|_| !several));
+                if name.is_none_or(|name| !name.is_empty()) {
+                    shown.put_frame(name.map_or(THEIRS, String::as_str), frame, several);
+                }
             }
             return;
         }
@@ -568,11 +572,12 @@ async fn talk() -> Result<()> {
             // Those that are watched already go on.
             let known: Vec<(u32, String)> = {
                 let films = films.lock().unwrap_or_else(PoisonError::into_inner);
-                films.iter().map(|(number, name)| (*number, name.clone())).collect()
+                let watched = films.iter().filter(|(_, name)| !name.is_empty());
+                watched.map(|(number, name)| (*number, name.clone())).collect()
             };
             for (number, old) in &known {
                 if wanted.iter().all(|film| film["endpoint"] != **old) {
-                    films.lock().unwrap_or_else(PoisonError::into_inner).remove(number);
+                    films.lock().unwrap_or_else(PoisonError::into_inner).insert(*number, String::new());
                     let _ = calls.remove_incoming_video(CALL, old).await;
                 }
             }

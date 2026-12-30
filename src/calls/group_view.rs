@@ -37,7 +37,7 @@ fn room_level(group: &Group) -> f32 {
 
 /// BarStateFromMuteState
 fn room_bar_state(group: &Group) -> Bar {
-    match (group.connected, group.forbidden(), group.muted) {
+    match (group.connected, group.forbidden(), group.silent()) {
         (false, ..) => Bar::Connecting,
         (_, true, _) => Bar::Forced,
         (_, _, true) => Bar::Muted,
@@ -189,7 +189,7 @@ impl Rustgram {
                     action(this, cx)
                 }))
         };
-        let microphone = match (group.forbidden(), group.muted) {
+        let microphone = match (group.forbidden(), group.silent()) {
             (true, _) => "calls_group_calls_raised_hand",
             (_, true) => "calls_call_record_muted",
             _ => "calls_call_record_active",

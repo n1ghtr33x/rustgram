@@ -239,6 +239,8 @@ pub fn small_icon(badge: Badge) -> Option<HICON> {
 /// MainWindow::updateTaskbarAndIconCounters: the number over the button of the
 /// taskbar, or no number any more. COM has to be ready in this thread.
 pub fn over_button(window: HWND, badge: Badge, about: &str) -> windows::core::Result<()> {
+    // SAFETY: a plain question for the taskbar.
+    let taskbar: ITaskbarList3 = unsafe { CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER)? };
     let icon = (badge.count > 0).then(|| {
         let mut picture = Picture::empty(side());
         picture.stamp(badge, false)?;
@@ -246,7 +248,6 @@ pub fn over_button(window: HWND, badge: Badge, about: &str) -> windows::core::Re
     });
     // SAFETY: the taskbar has its own copy of the icon after the call.
     unsafe {
-        let taskbar: ITaskbarList3 = CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER)?;
         let icon = icon.flatten();
         let done = taskbar.SetOverlayIcon(window, icon.unwrap_or_default(), &HSTRING::from(about));
         if let Some(icon) = icon {

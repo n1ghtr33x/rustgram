@@ -15,7 +15,7 @@ use windows::{
             HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW,
             RegSetKeyValueW,
         },
-        UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify},
+        UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, SHDeleteEmptyKeyW},
     },
     core::HSTRING,
 };
@@ -47,6 +47,8 @@ pub enum Change {
     Forget(String, String),
     /// A key with everything in it
     Drop(String),
+    /// A key that has nothing in it any more
+    Tidy(String),
 }
 
 /// What a protocol says about itself: the part of the key, the name, the value.
@@ -105,17 +107,16 @@ fn taken(exe: &str, read: impl Fn(&str, &str) -> Option<String>) -> Vec<Change> 
 fn given_back(exe: &str, read: impl Fn(&str, &str) -> Option<String>) -> Vec<Change> {
     let mut changes = Vec::new();
     if is_ours(exe, &read) {
-        let old = about(exe).map(|(part, name, _)| (part, name, read(BEFORE, &format!("{part}|{name}"))));
-        match old.iter().any(|(.., old)| old.is_some()) {
-            true => changes.extend(old.map(|(part, name, old)| {
-                let key = format!("{TG}{part}");
-                match old {
-                    Some(old) => Change::Set(key, name.into(), old),
-                    None => Change::Forget(key, name.into()),
-                }
-            })),
-            false => changes.push(Change::Drop(TG.into())),
-        }
+        changes.extend(about(exe).map(|(part, name, _)| {
+            let key = format!("{TG}{part}");
+            match read(BEFORE, &format!("{part}|{name}")) {
+                Some(old) => Change::Set(key, name.into(), old),
+                None => Change::Forget(key, name.into()),
+            }
+        }));
+        // Somebody else may have written more into them.
+        let parts = [r"\shell\open\command", r"\shell\open", r"\shell", r"\DefaultIcon", ""];
+        changes.extend(parts.map(|part| Change::Tidy(format!("{TG}{part}"))));
     }
     changes.extend([
         Change::Forget(PROGRAMS.into(), "Rustgram".into()),
@@ -127,8 +128,8 @@ fn given_back(exe: &str, read: impl Fn(&str, &str) -> Option<String>) -> Vec<Cha
 
 fn read(key: &str, name: &str) -> Option<String> {
     let (key, name) = (HSTRING::from(key), HSTRING::from(name));
-    let mut text = [0u16; 2048];
-    let mut size = size_of_val(&text) as u32;
+    let mut text = vec![0u16; 1 << 15];
+    let mut size = size_of_val(&text[..]) as u32;
     // SAFETY: the size is that of the buffer.
     let found = unsafe {
         let to = Some(text.as_mut_ptr().cast());
@@ -161,6 +162,8 @@ pub fn write(changes: Vec<Change>) -> windows::core::Result<()> {
                     gone(RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(key), &HSTRING::from(name)))?
                 }
                 Change::Drop(key) => gone(RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(key)))?,
+                // An error means that there is still something in it.
+                Change::Tidy(key) => _ = SHDeleteEmptyKeyW(HKEY_CURRENT_USER, &HSTRING::from(key)),
             }
         }
     }
@@ -222,6 +225,8 @@ mod tests {
             match change {
                 Change::Set(key, name, value) => drop(values.insert((key, name), value)),
                 Change::Forget(key, name) => drop(values.remove(&(key, name))),
+                // Here a key is there only with its values.
+                Change::Tidy(_) => {}
                 Change::Drop(key) => {
                     let inside = format!("{key}\\");
                     values.retain(|(other, _), _| *other != key && !other.starts_with(&inside));
@@ -245,7 +250,9 @@ mod tests {
             .map(|(part, name, value)| ((format!("{TG}{part}"), name.into()), value))
             .chain([((PROGRAMS.to_string(), "Telegram".to_string()), "there".to_string())])
             .collect();
-        for before in [Values::new(), telegram] {
+        // Of a program that has left something else there
+        let strange = Values::from([((format!(r"{TG}\shell\edit"), String::new()), "there".to_string())]);
+        for before in [Values::new(), strange, telegram] {
             let mut now = before.clone();
             let changes = taken(EXE, get(&now));
             apply(&mut now, changes);
@@ -282,6 +289,14 @@ mod tests {
         let back = given_back(EXE, get(&now));
         apply(&mut now, back);
         assert_eq!(now.get(&other), left.get(&other));
+    }
+
+    /// A program may have written its command with %variables% in it. This one
+    /// is in every Windows, and it is only read.
+    #[test]
+    fn variables_are_read_too() {
+        let folder = read("Environment", "TEMP").unwrap();
+        assert!(!folder.is_empty() && !folder.contains('%'), "{folder}");
     }
 
     #[test]

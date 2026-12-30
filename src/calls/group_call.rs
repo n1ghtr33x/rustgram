@@ -1109,14 +1109,19 @@ impl Rustgram {
         group.talking = true;
         group.tell(json!({ "mute": false }));
         let number = group.number;
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let begun = Instant::now();
             let mut held = begun;
             while held.elapsed() < TALK_ENDS {
                 cx.background_executor().timer(Duration::from_millis(30)).await;
                 // The keys of a hidden window are not those of the keyboard.
                 let made_up = crate::app::hidden::on() && begun.elapsed().as_millis() < 1000;
-                if made_up || is_space_held() {
+                // Nobody talks from behind another window or the passcode.
+                let here = this.update_in(cx, |this, window, _| {
+                    let open = this.group.as_ref().is_some_and(|group| !group.small);
+                    open && this.shown && window.is_window_active() && !crate::app::lock::on()
+                });
+                if made_up || here.unwrap_or(false) && is_space_held() {
                     held = Instant::now();
                 }
             }

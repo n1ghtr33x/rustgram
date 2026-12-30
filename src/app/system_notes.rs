@@ -100,8 +100,10 @@ pub struct Words<'a> {
     pub author: Option<&'a str>,
     pub text: &'a str,
     pub photo: Option<&'a Path>,
-    /// Whether it can be answered and marked as read
-    pub buttons: bool,
+    /// Whether it can be marked as read
+    pub reads: bool,
+    /// Whether it can be answered as well
+    pub answers: bool,
 }
 
 /// What Windows has to know about a program that was not installed by its rules
@@ -145,11 +147,13 @@ fn markup(words: &Words) -> String {
     let button = |act, words: &str, more| {
         format!(r#"<action content="{}" arguments="{act}" activationType="background"{more}/>"#, plain(words))
     };
-    let buttons = words.buttons.then(|| {
+    let answer = words.answers.then(|| {
         let field = plain(t("lng_message_ph"));
         let field = format!(r#"<input id="{ANSWER}" type="text" placeHolderContent="{field}"/>"#);
-        let answer = button(ANSWER, t("lng_notification_reply"), r#" hint-inputId="answer""#);
-        format!("<actions>{field}{answer}{}</actions>", button(READ, t("own_note_read"), ""))
+        field + &button(ANSWER, t("lng_notification_reply"), r#" hint-inputId="answer""#)
+    });
+    let buttons = words.reads.then(|| {
+        format!("<actions>{}{}</actions>", answer.unwrap_or_default(), button(READ, t("own_note_read"), ""))
     });
     format!(
         r#"<toast launch="open"><visual><binding template="ToastGeneric">{photo}{}{author}{}</binding></visual>{}<audio silent="true"/></toast>"#,
@@ -250,7 +254,8 @@ mod tests {
             author: Some("\"Лена\""),
             text: "a\u{1}\u{ffff} & </text><action/>\nb 😀",
             photo: Some(path),
-            buttons: true,
+            reads: true,
+            answers: true,
         };
         let page = XmlDocument::new().unwrap();
         page.LoadXml(&HSTRING::from(markup(&words))).unwrap();
@@ -260,7 +265,9 @@ mod tests {
         assert_eq!(text(2).replace('\r', ""), "a & </text><action/>\nb 😀");
         // Nobody adds a button with words.
         assert_eq!(page.GetElementsByTagName(&HSTRING::from("action")).unwrap().Length().unwrap(), 2);
-        let bare = markup(&Words { author: None, photo: None, buttons: false, ..words });
+        let read = markup(&Words { answers: false, ..words });
+        assert!(!read.contains("<input") && read.matches("<action ").count() == 1);
+        let bare = markup(&Words { author: None, photo: None, reads: false, answers: false, ..words });
         assert!(!bare.contains("<image") && !bare.contains("<action") && bare.contains("silent"));
     }
 
@@ -275,7 +282,7 @@ mod tests {
     #[test]
     fn windows_is_told_only_about_this_program() {
         let key = |change: &Change| match change {
-            Change::Set(key, ..) | Change::Forget(key, _) | Change::Drop(key) => key.clone(),
+            Change::Set(key, ..) | Change::Forget(key, _) | Change::Drop(key) | Change::Tidy(key) => key.clone(),
         };
         let all: Vec<_> = known(r"C:\a.png").iter().chain(&forgotten()).map(key).collect();
         assert_eq!(all, vec![r"Software\Classes\AppUserModelId\Rustgram.Desktop"; 3]);

@@ -222,6 +222,11 @@ enum Pack {
 }
 
 impl Note {
+    /// hideReplyButton: what is written in a channel would be a post of it.
+    fn answers(&self) -> bool {
+        !self.hides && self.kind != ChatKind::Channel
+    }
+
     /// Says only that there is something: hideNameAndPhoto
     fn covered(self) -> Self {
         Self {
@@ -368,12 +373,18 @@ fn tag((account, id): Key) -> String {
     format!("{account}-{id}")
 }
 
+/// The number of the sample in the settings
+const SAMPLE: i32 = -1;
+
 pub struct Toaster {
     /// Older messages came while the program was closed
     launched: i64,
     pub all: Toasts,
     /// The messages with a notification about a reaction, when it came and its number
+    /// or zero when the reaction has been seen
     reacted: HashMap<(i64, i64), (Instant, i32)>,
+    /// The number that the last of them has. The first is the sample of the settings.
+    reaction: i32,
     /// The window whose button on the taskbar flashes
     window: Option<isize>,
 }
@@ -595,7 +606,8 @@ impl Toasts {
             author: note.author.as_deref(),
             text: &note.text,
             photo: note.photo.as_deref(),
-            buttons: !note.hides,
+            reads: !note.hides,
+            answers: note.answers(),
         };
         system_notes::show(&words, tag(id), silent, sender);
         stack.given.push((id, note));
@@ -995,6 +1007,7 @@ impl Toaster {
             launched: model::now(),
             all: Toasts::default(),
             reacted: HashMap::new(),
+            reaction: SAMPLE,
             window: hidden::handle(window),
         }
     }
@@ -1128,9 +1141,9 @@ impl Rustgram {
     pub fn on_unread_reactions(&mut self, update: types::UpdateMessageUnreadReactions, cx: &mut Context<Self>) {
         let place = (update.chat_id, update.message_id);
         let Some(last) = update.unread_reactions.into_iter().next_back() else {
-            if let Some((_, id)) = self.toaster.reacted.get(&place) {
-                let (all, id) = (self.toaster.all.clone(), (self.number, *id));
-                all.close(id, cx);
+            if let Some((_, id)) = self.toaster.reacted.get_mut(&place) {
+                let id = (self.number, std::mem::take(id));
+                self.toaster.all.close(id, cx);
             }
             return;
         };
@@ -1150,6 +1163,7 @@ impl Rustgram {
         if self.toaster.reacted.contains_key(&place) {
             return;
         }
+        self.expect_reaction(place);
         let reaction = crate::telegram::requests::reaction_kind(&last.r#type);
         if let Some(message) = self.message(place.0, place.1).cloned() {
             return self.toast_reaction(&message, place.0, from, reaction, alerts.show_preview, cx);
@@ -1158,6 +1172,7 @@ impl Rustgram {
         cx.spawn(async move |this, cx| {
             let Ok(tdlib_rs::enums::Message::Message(raw)) = functions::get_message(place.0, place.1, client).await
             else {
+                let _ = this.update(cx, |this, _| this.toaster.reacted.remove(&place));
                 return;
             };
             let _ = this.update(cx, |this, cx| {
@@ -1166,6 +1181,12 @@ impl Rustgram {
             });
         })
         .detach();
+    }
+
+    /// It can be seen on another device before its message has come here.
+    fn expect_reaction(&mut self, place: (i64, i64)) {
+        self.toaster.reaction -= 1;
+        self.toaster.reacted.insert(place, (Instant::now(), self.toaster.reaction));
     }
 
     fn toast_reaction(
@@ -1177,7 +1198,10 @@ impl Rustgram {
         show: bool,
         cx: &mut Context<Self>,
     ) {
+        let place = (chat, message.id);
+        let Some((_, id)) = self.toaster.reacted.get(&place).copied().filter(|(_, id)| *id != 0) else { return };
         if self.sees(chat, message.thread) {
+            self.toaster.reacted.remove(&place);
             return;
         }
         // PlaceholderReactionText stands where the custom emoji is drawn.
@@ -1192,12 +1216,9 @@ impl Rustgram {
             false => tf("lng_reaction_notext", &[("reaction", &sign)]),
         };
         let mark = custom.and_then(|id| Some((text.find(&sign)?, id)));
-        // The first of them is the sample of the settings.
-        let id = -2 - self.toaster.reacted.len() as i32;
         let author = Some(self.chat_name(from)).filter(|name| from != chat && show && !name.is_empty());
         let custom = mark.map(|(at, id)| (at..at + sign.len(), id)).into_iter().collect();
         let note = self.cover_note(Note { author, text, custom, hides: true, pack: None, ..note });
-        self.toaster.reacted.insert((chat, message.id), (Instant::now(), id));
         self.want_marks(&note.custom, cx);
         self.toast(id, note, cx);
     }
@@ -1205,7 +1226,6 @@ impl Rustgram {
     /// The windows go where the user wants them now, and one more shows how
     /// they look there.
     pub fn show_sample_toast(&mut self, cx: &mut Context<Self>) {
-        const SAMPLE: i32 = -1;
         let all = self.toaster.all.clone();
         all.close((self.number, SAMPLE), cx);
         all.arrange(true, cx);
@@ -1254,6 +1274,7 @@ impl Rustgram {
         }
         let own = self.chat(3).filter(|_| more).and_then(|chat| chat.messages.iter().rev().find(|m| m.out)).cloned();
         if let Some(own) = own {
+            self.expect_reaction((3, own.id));
             self.toast_reaction(&own, 3, 3, ReactionKind::Emoji("🔥".into()), true, cx);
         }
         for (at, (chat, message)) in messages.into_iter().enumerate() {
@@ -1274,6 +1295,10 @@ impl Rustgram {
 
     /// An answer written in a notification.
     fn answer_toast(&mut self, id: Key, note: Note, text: String, cx: &mut Context<Self>) {
+        // The passcode may have come after Enter.
+        if crate::app::lock::on() || !note.answers() {
+            return;
+        }
         let chat = note.chat;
         if self.td.is_some() {
             let reply_to = (note.kind == ChatKind::Group).then_some(note.message);
@@ -1288,6 +1313,9 @@ impl Rustgram {
     /// kMarkAsReadId, readInboxTill: the message is read, though the main
     /// window is not in front.
     fn read_toast(&mut self, id: Key, note: &Note, cx: &mut Context<Self>) {
+        if crate::app::lock::on() {
+            return;
+        }
         let forum = self.chat(note.chat).is_some_and(|chat| chat.forum);
         if let Some(client) = self.client() {
             let source = forum.then_some(tdlib_rs::enums::MessageSource::ForumTopicHistory);
@@ -1415,7 +1443,7 @@ impl Popup {
         };
         let view = cx.entity();
         let may_read = self.reply.is_none() && !note.hides && !crate::app::lock::on();
-        let may_reply = may_read && note.kind != ChatKind::Channel;
+        let may_reply = may_read && note.answers();
         let (main, read) = (self.main.clone(), note.clone());
         div()
             .id("note")
