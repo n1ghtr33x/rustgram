@@ -2,6 +2,7 @@
 
 pub mod about;
 pub mod article;
+pub mod attaching;
 pub mod batch;
 pub mod code;
 pub mod corner;
@@ -20,6 +21,7 @@ pub mod hush;
 pub mod interact;
 pub mod later;
 pub mod link_bar;
+pub mod passing;
 pub mod pinned;
 pub mod places;
 pub mod polls;
@@ -32,9 +34,11 @@ pub mod reactions;
 pub mod rich;
 pub mod seen;
 pub mod sending;
+pub mod side;
 pub mod taps;
 pub mod tasks;
 pub mod thumb;
+pub mod tongue;
 pub mod translate;
 pub mod typing;
 pub mod unread;

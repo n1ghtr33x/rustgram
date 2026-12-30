@@ -65,7 +65,6 @@ pub struct State {
     ghost: RefCell<anim::Ghost<Entity<Editor>>>,
     /// The menu of a photo in the box
     offer: Option<(usize, Point<Pixels>)>,
-    brushes: Brushes,
 }
 
 /// A part of the photo as a layer needs it: how large it is in the pixels of
@@ -220,7 +219,7 @@ impl Rustgram {
         };
         let which = photo.path.clone();
         let seen = hidden::handle(window).and_then(grab::grab);
-        let (owner, brushes) = (cx.weak_entity(), self.editor.brushes.clone());
+        let (owner, brushes) = (cx.weak_entity(), Brushes::read(&self.layout.brushes).unwrap_or_default());
         let editor = cx.new(|cx| Editor::new(owner, which, source, before, scene, brushes, cx));
         editor.update(cx, |editor, cx| editor.load(seen, window, cx));
         window.focus(&editor.focus_handle(cx), cx);
@@ -259,7 +258,11 @@ impl Rustgram {
 
     fn editor_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(editor) = self.editor.open.take() {
-            self.editor.brushes = editor.read(cx).brushes.clone();
+            let brushes = editor.read(cx).brushes.line();
+            if self.layout.brushes != brushes {
+                self.layout.brushes = brushes;
+                self.layout.save();
+            }
         }
         // A photo may be done after the lock or another account has come.
         if self.shown && !crate::app::lock::on() {

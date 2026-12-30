@@ -654,6 +654,7 @@ pub fn convert(m: &types::Message, chats: &[Chat], people: &HashMap<i64, Person>
             buttons: requests::buttons(&m.reply_markup),
             reactions: requests::reactions(&m.interaction_info),
             comments: requests::comments(&m.interaction_info).filter(|_| m.is_channel_post),
+            replies: requests::comments(&m.interaction_info).filter(|_| !m.is_channel_post).unwrap_or_default(),
             given: given(&m.interaction_info),
             thread: requests::thread_of(&m.topic_id),
             album: m.media_album_id,

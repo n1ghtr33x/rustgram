@@ -44,3 +44,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_session_calls" = "Accept calls";
 "own_session_secrets" = "Accept secret chats";
 "own_device_renamed" = "Other devices will see the new name after Rustgram restarts";
+"own_todo_title_long" = "The title is longer than 32 characters";
+"own_todo_task_long" = "A task is longer than 64 characters";
+"own_translate_original" = "Original";

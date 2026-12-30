@@ -3,16 +3,17 @@
 use crate::{
     editor::{Edits, Scene, can_edit},
     kit::icons::icon,
-    kit::lang::t,
-    telegram::model::{self, fit},
+    kit::lang::{t, tf},
+    messages::attaching,
+    telegram::model::{self, ChatKind, fit},
     kit::theme::c,
     ui::{PLAY, Rustgram, length_plate, play_circle},
     media::{video, voice},
 };
 use anyhow::{Result, ensure};
 use gpui::{
-    ClipboardEntry, Context, Div, Focusable, FontWeight, MouseButton, MouseDownEvent, ObjectFit, PathPromptOptions,
-    Stateful, Window, div, img, prelude::*, px,
+    ClipboardEntry, Context, Div, DragMoveEvent, Focusable, FontWeight, MouseButton, MouseDownEvent, ObjectFit,
+    PathPromptOptions, Render, Stateful, Window, div, img, prelude::*, px,
 };
 use image::{DynamicImage, ImageDecoder, ImageReader, Rgb, RgbImage, codecs::jpeg::JpegEncoder};
 use std::{
@@ -103,6 +104,27 @@ impl Attachment {
 pub enum Source {
     File(PathBuf),
     Bytes(Vec<u8>),
+}
+
+/// A file of the box while the mouse carries it to another place there. The
+/// place changes on the way, so it is known by the file made for it.
+#[derive(Clone)]
+struct DragFile {
+    path: PathBuf,
+    shown: Option<PathBuf>,
+    name: String,
+}
+
+impl Render for DragFile {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let plate = div().opacity(0.8).rounded(px(6.)).bg(c("boxBg")).shadow(crate::kit::shadow::layer());
+        match &self.shown {
+            Some(shown) => {
+                plate.size(px(100.)).child(img(shown.clone()).size_full().rounded(px(6.)).object_fit(ObjectFit::Cover))
+            }
+            None => plate.px(px(12.)).py(px(8.)).text_color(c("windowFg")).child(self.name.clone()),
+        }
+    }
 }
 
 pub fn outgoing() -> PathBuf {
@@ -264,6 +286,16 @@ pub fn store(picture: &RgbImage, dir: &Path) -> Result<PathBuf> {
 impl Rustgram {
     /// Opens the system dialog for picking photos, videos and files.
     pub fn pick_photos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pick_files(None, window, cx)
+    }
+
+    /// The same, where it is known whether photos go as files.
+    /// ponytail: the dialog of GPUI has no filter for photos and videos.
+    pub fn pick_files(&mut self, files: Option<bool>, window: &mut Window, cx: &mut Context<Self>) {
+        // chooseAttach
+        if self.editing.as_ref().is_some_and(|message| !message.may_swap()) {
+            return self.notify_user(t("lng_edit_caption_attach").into(), cx);
+        }
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -273,7 +305,10 @@ impl Rustgram {
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = picked.await {
                 let sources = paths.into_iter().map(Source::File).collect();
-                let _ = this.update_in(cx, |this, window, cx| this.attach(sources, window, cx));
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.attach(sources, window, cx);
+                    this.as_files = files.unwrap_or(this.as_files);
+                });
             }
         })
         .detach();
@@ -295,8 +330,33 @@ impl Rustgram {
         self.attach(sources, window, cx);
     }
 
+    /// Takes a file out of the box, which is closed without the last one.
+    fn attach_remove(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.photos.len() < 2 {
+            return self.cancel_photos(window, cx);
+        }
+        self.photos.remove(index);
+        cx.notify();
+    }
+
+    /// The photo of the message that is being edited goes into the box and
+    /// into the editor there: EditCaptionBox::StartPhotoEdit.
+    pub fn attach_edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(media) = self.editing.as_ref().and_then(|message| message.media.as_ref()) else { return };
+        let (full, file) = (media.full, media.file);
+        match self.files.get(&full).or(self.files.get(&file).filter(|_| full == 0)).cloned() {
+            Some(path) => self.attach_to(vec![Source::File(path)], true, window, cx),
+            // It opens with the next click, when it has come.
+            None => self.want_files(&[full], cx),
+        }
+    }
+
     /// Prepares pictures in the background and shows them in the box.
-    pub fn attach(&mut self, mut sources: Vec<Source>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn attach(&mut self, sources: Vec<Source>, window: &mut Window, cx: &mut Context<Self>) {
+        self.attach_to(sources, false, window, cx)
+    }
+
+    fn attach_to(&mut self, mut sources: Vec<Source>, edit: bool, window: &mut Window, cx: &mut Context<Self>) {
         // Nothing gets under the editor.
         if sources.is_empty() || !self.can_write() || self.editor_focus(cx).is_some() {
             return;
@@ -339,6 +399,9 @@ impl Rustgram {
                 if !this.photos.is_empty() && this.editor_focus(cx).is_none() {
                     window.focus(&this.caption.focus_handle(cx), cx);
                 }
+                if edit {
+                    this.editor_open(0, window, cx);
+                }
                 cx.notify();
             });
         })
@@ -355,7 +418,24 @@ impl Rustgram {
         let path = photo.original.clone();
         let file = path.clone();
         let heard = cx.background_executor().spawn(async move { listen(&file) });
+        let known = self.selected.and_then(|id| self.chat(id)).map(|chat| (chat.id, chat.peer, chat.kind));
+        let (client, me) = (self.client(), self.me);
         cx.spawn(async move |this, cx| {
+            if let Some((client, (chat, peer, kind))) = client.zip(known) {
+                let private = kind == ChatKind::Private;
+                let to = if private { peer } else { chat };
+                if !attaching::allowed(to, me, private, client).await.can_send_voice_notes {
+                    let _ = this.update(cx, |this, cx| {
+                        let name = this.chat_name(peer);
+                        let text = match private {
+                            true => tf("lng_restricted_send_voice_messages", &[("user", &name)]),
+                            false => t("lng_restricted_send_voice_messages_all").into(),
+                        };
+                        this.notify_user(text, cx);
+                    });
+                    return;
+                }
+            }
             let heard = heard.await;
             let _ = this.update(cx, |this, cx| {
                 match heard {
@@ -415,10 +495,47 @@ impl Rustgram {
             (n, films) if n == films => format!("Отправить видео: {n}"),
             (n, _) => format!("Отправить фото и видео: {n}"),
         };
+        // sendBoxAlbumGroupDeleteButtonIconFile
+        let bin = |index: usize, color| {
+            div()
+                .id(("attachment-off", index))
+                .flex_none()
+                .size(px(26.))
+                .rounded(px(13.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .child(icon("history_send_media_delete", color, scale))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.attach_remove(index, window, cx)
+                }))
+        };
+        // AlbumPreview::startDrag: the others make room on the way.
+        let movable = |el: Stateful<Div>, index: usize, photo: &Attachment| {
+            if count < 2 {
+                return el;
+            }
+            let shown = photo.shown().filter(|_| !photo.plain && !self.as_files).cloned();
+            let file = DragFile { path: photo.path.clone(), shown, name: photo.name() };
+            el.on_drag(file, |file, _, _, cx| cx.new(|_| file.clone())).on_drag_move(cx.listener(
+                move |this, event: &DragMoveEvent<DragFile>, _, cx| {
+                    let path = &event.drag(cx).path;
+                    let from = this.photos.iter().position(|photo| photo.path == *path);
+                    if event.bounds.contains(&event.event.position)
+                        && let Some(from) = from.filter(|from| *from != index && index < this.photos.len())
+                    {
+                        let photo = this.photos.remove(from);
+                        this.photos.insert(index, photo);
+                        cx.notify();
+                    }
+                },
+            ))
+        };
         let preview = |photo: &Attachment, w: f32, h: f32| {
             let index = self.photos.iter().position(|other| std::ptr::eq(other, photo)).unwrap_or(0);
-            div()
-                .id(("attachment", index))
+            movable(div().id(("attachment", index)), index, photo)
                 // A photo opens in the editor: canEditPhoto.
                 .when(can_edit(photo), |el| {
                     el.cursor_pointer()
@@ -447,6 +564,11 @@ impl Rustgram {
                     el.child(play_circle("history_file_play", scale).left(px((w - PLAY) / 2.)).top(px((h - PLAY) / 2.)))
                         .child(length_plate(model::duration(film.seconds as i32)))
                 })
+                // sendBoxAlbumGroupSkip
+                .when(!swap, |el| {
+                    let bin = bin(index, c("msgDateImgFg")).bg(c("msgDateImgBg"));
+                    el.child(bin.absolute().top(px(5.)).right(px(5.)))
+                })
         };
         let previews = match &media[..] {
             [] => div(),
@@ -471,7 +593,7 @@ impl Rustgram {
         let file_row = |photo: &Attachment| {
             let line = || div().h(px(18.)).truncate();
             let index = self.photos.iter().position(|other| std::ptr::eq(other, photo)).unwrap_or(0);
-            div()
+            movable(div().id(("attachment-row", index)), index, photo)
                 .when(photo.voice && !swap, |el| {
                     el.on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                         this.editor_offer(index, event.position, cx)
@@ -506,6 +628,7 @@ impl Rustgram {
                                 }),
                         ),
                 )
+                .when(!swap, |el| el.child(bin(index, c("menuIconFg"))))
         };
         let tick = |id: &'static str, label: &'static str, on: bool| {
             let (bg, border) = if on {
@@ -563,6 +686,9 @@ impl Rustgram {
             .child(
                 div()
                     .w(px(364.)) // boxWideWidth
+                    .relative()
+                    .on_drag_move(cx.listener(|this, event, _, cx| this.files_held(true, event, cx)))
+                    .child(self.dropping_room())
                     // In a low window only the previews get smaller and scroll.
                     .max_h_full()
                     .flex()
@@ -610,6 +736,13 @@ impl Rustgram {
                             .justify_end()
                             .gap(px(8.))
                             .p(px(12.))
+                            // _addFile: openDialogToAddFileToAlbum
+                            .when(!swap, |el| {
+                                el.child(button("add-photos", t("lng_stickers_featured_add")).on_click(
+                                    cx.listener(|this, _, window, cx| this.pick_photos(window, cx)),
+                                ))
+                                .child(div().flex_1())
+                            })
                             .child(button("cancel-photos", "Отмена").on_click(
                                 cx.listener(|this, _, window, cx| this.cancel_photos(window, cx)),
                             ))
@@ -618,7 +751,8 @@ impl Rustgram {
                             ).on_mouse_down(MouseButton::Right, cx.listener(|this, event: &MouseDownEvent, _, cx| {
                                 this.open_send_menu(event.position, cx)
                             }))),
-                    ),
+                    )
+                    .child(self.dropping_layer(None, scale, cx)),
             )
             .children(self.editor_menu(scale, cx))
             .children(self.editor_layer())

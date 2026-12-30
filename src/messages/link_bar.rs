@@ -1,10 +1,21 @@
 //! What the first link of a message will look like, shown above the composer
-//! before it is sent. The cross sends the link without it.
+//! before it is sent. The cross sends the link without it, and a click on the
+//! bar offers where the page stands and how large its picture is.
 
-use crate::{kit::emoji, kit::icons::icon, people::profile::find_link, kit::theme::c, ui::Rustgram};
-use gpui::{Context, Div, FontWeight, div, prelude::*, px};
+use crate::{
+    kit::emoji,
+    kit::lang::t,
+    messages::{previews, thumb},
+    people::profile::find_link,
+    telegram::model::{Media, MediaKind, demo_media},
+    ui::{Rustgram, field_bar, menu_item, popup},
+};
+use gpui::{AnyElement, ClickEvent, Context, Div, Pixels, Point, Stateful, prelude::*};
 use std::time::Duration;
-use tdlib_rs::{enums::LinkPreview, functions, types};
+use tdlib_rs::{
+    enums::{LinkPreview, MessageContent},
+    functions, types,
+};
 
 pub const HEIGHT: f32 = 49.; // historyReplyHeight
 /// Telegram is asked when the user stops typing for this long.
@@ -13,11 +24,22 @@ const PAUSE: Duration = Duration::from_millis(600);
 #[derive(Default)]
 pub struct LinkBar {
     link: Option<String>,
-    /// The first line and the second one
-    page: Option<(String, String)>,
+    page: Option<Shown>,
     /// The link that should go without its page
     off: Option<String>,
+    /// Above the text, and whether the picture is large if that was chosen
+    way: (bool, Option<bool>),
+    pub menu: Option<Point<Pixels>>,
     number: u64,
+}
+
+struct Shown {
+    /// The first line and the second one
+    lines: (String, String),
+    picture: Option<Media>,
+    /// Whether the picture may be large, whether it is, and whether it is of a film
+    sizes: (bool, bool),
+    film: bool,
 }
 
 fn lines(site: &str, title: &str, about: &str, url: &str) -> (String, String) {
@@ -28,9 +50,19 @@ fn lines(site: &str, title: &str, about: &str, url: &str) -> (String, String) {
 }
 
 /// What is sent along with a text.
-fn options(off: &Option<String>, text: &str) -> Option<types::LinkPreviewOptions> {
-    let off = off.is_some() && *off == find_link(text);
-    off.then(|| types::LinkPreviewOptions { is_disabled: true, ..Default::default() })
+fn options(bar: &LinkBar, text: &str) -> Option<types::LinkPreviewOptions> {
+    let link = find_link(text)?;
+    if bar.off.as_ref() == Some(&link) {
+        return Some(types::LinkPreviewOptions { is_disabled: true, ..Default::default() });
+    }
+    let (above, large) = bar.way;
+    let chosen = bar.link.as_ref() == Some(&link) && (above || large.is_some());
+    chosen.then(|| types::LinkPreviewOptions {
+        show_above_text: above,
+        force_large_media: large == Some(true),
+        force_small_media: large == Some(false),
+        ..Default::default()
+    })
 }
 
 impl Rustgram {
@@ -45,12 +77,18 @@ impl Rustgram {
         }
         let number = self.link_bar.number + 1;
         let off = self.link_bar.off.take().filter(|off| Some(off) == link.as_ref());
-        self.link_bar = LinkBar { link: link.clone(), page: None, off, number };
+        self.link_bar = LinkBar { link: link.clone(), off, number, ..LinkBar::default() };
         cx.notify();
         let Some(link) = link.filter(|_| self.link_bar.off.is_none()) else { return };
         let Some(client) = self.client() else {
             let site = "Пример";
-            self.link_bar.page = Some(lines(site, "Так ссылка будет выглядеть в чате", "", &link));
+            let picture = Media { preview: Some(thumb::made_up()), ..demo_media(MediaKind::Photo) };
+            self.link_bar.page = Some(Shown {
+                lines: lines(site, "Так ссылка будет выглядеть в чате", "", &link),
+                picture: Some(picture),
+                sizes: (true, true),
+                film: false,
+            });
             return;
         };
         cx.spawn(async move |this, cx| {
@@ -68,8 +106,22 @@ impl Rustgram {
             };
             let _ = this.update(cx, |this, cx| {
                 if this.link_bar.number == number {
-                    let about = &page.description.text;
-                    this.link_bar.page = Some(lines(&page.site_name, &page.title, about, &link));
+                    let sizes = (page.has_large_media, page.show_large_media);
+                    let lines = lines(&page.site_name, &page.title, &page.description.text, &link);
+                    // As it will be in the message
+                    let content = MessageContent::MessageText(types::MessageText {
+                        text: Default::default(),
+                        link_preview: Some(page),
+                        link_preview_options: None,
+                    });
+                    let (picture, film) = match previews::page(&content) {
+                        Some((page, file)) => {
+                            this.want_files(&file.map(|file| file.id).into_iter().collect::<Vec<_>>(), cx);
+                            (page.picture, page.film)
+                        }
+                        None => (None, false),
+                    };
+                    this.link_bar.page = Some(Shown { lines, picture, sizes, film });
                     cx.notify();
                 }
             });
@@ -93,56 +145,56 @@ impl Rustgram {
     }
 
     pub fn link_options(&self, text: &str) -> Option<types::LinkPreviewOptions> {
-        options(&self.link_bar.off, text)
+        options(&self.link_bar, text)
     }
 
-    pub fn render_link_bar(&self, scale: f32, cx: &mut Context<Self>) -> Option<Div> {
-        let (first, second) = self.link_bar.page.as_ref()?;
-        let line = || div().absolute().left(px(53.)).right(px(49.)).h(px(18.)).truncate();
-        Some(
-            div()
-                .relative()
-                .flex_none()
-                .h(px(HEIGHT))
-                .bg(c("historyReplyBg"))
-                .child(
-                    icon("menu_link", c("historyReplyIconFg"), scale)
-                        .absolute()
-                        .left(px(14.))
-                        .top(px(12.)),
-                )
-                .child(
-                    line()
-                        .top(px(6.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(c("windowActiveTextFg"))
-                        .child(emoji::text(first)),
-                )
-                .child(
-                    line()
-                        .top(px(24.))
-                        .text_color(c("historyComposeAreaFg"))
-                        .child(emoji::text(second)),
-                )
-                .child(
-                    div()
-                        .id("cancel-link")
-                        .absolute()
-                        .right_0()
-                        .top_0()
-                        .size(px(HEIGHT))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .child(icon("box_button_close", c("historyReplyCancelFg"), scale))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.link_bar.off = this.link_bar.link.clone();
-                            this.link_bar.page = None;
-                            cx.notify();
-                        })),
-                ),
-        )
+    pub fn render_link_bar(&self, scale: f32, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let Shown { lines: (first, second), picture, .. } = self.link_bar.page.as_ref()?;
+        let picture = picture.as_ref().and_then(|media| thumb::square(media, false, &self.files, 32.));
+        let bar = field_bar("menu_link", first, emoji::text(second), picture, scale, cx, |this, cx| {
+            this.link_bar.off = this.link_bar.link.clone();
+            this.link_bar.page = None;
+            cx.notify();
+        });
+        Some(bar.id("link-options").cursor_pointer().on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+            this.link_bar.menu = Some(event.position());
+            cx.notify();
+        })))
+    }
+
+    /// What Telegram Desktop has in the box «Настройки предпросмотра».
+    /// ponytail: a menu, without the message drawn above it, and the page is
+    /// always of the first link.
+    pub fn link_menu(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (at, page) = (self.link_bar.menu?, self.link_bar.page.as_ref()?);
+        let (above, large) = (self.link_bar.way.0, self.link_bar.way.1.unwrap_or(page.sizes.1));
+        let item = |id, name, words, act: fn(&mut LinkBar, bool), now: bool| {
+            menu_item(id, name, t(words), scale).on_click(cx.listener(move |this, _, _, cx| {
+                this.link_bar.menu = None;
+                act(&mut this.link_bar, !now);
+                cx.notify();
+            }))
+        };
+        let (name, words) = match above {
+            true => ("menu_link_below", "lng_link_move_down"),
+            false => ("menu_link_above", "lng_link_move_up"),
+        };
+        let mut items = vec![item("link-place", name, words, |bar, above| bar.way.0 = above, above)];
+        if page.sizes.0 {
+            let (name, words) = match (large, page.film) {
+                (true, false) => ("menu_link_shrink", "lng_link_shrink_photo"),
+                (true, true) => ("menu_link_shrink", "lng_link_shrink_video"),
+                (false, false) => ("menu_link_enlarge", "lng_link_enlarge_photo"),
+                (false, true) => ("menu_link_enlarge", "lng_link_enlarge_video"),
+            };
+            items.push(item("link-size", name, words, |bar, large| bar.way.1 = Some(large), large));
+        }
+        let remove = |bar: &mut LinkBar, _| (bar.off, bar.page) = (bar.link.clone(), None);
+        items.push(item("link-remove", "menu_delete", "lng_link_remove", remove, false));
+        Some(popup(at, items, cx.listener(|this, _, _, cx| {
+            this.link_bar.menu = None;
+            cx.notify();
+        })))
     }
 }
 
@@ -160,9 +212,15 @@ mod tests {
 
     #[test]
     fn only_the_dismissed_link_goes_without_a_page() {
-        let off = Some("https://a.example/x".to_string());
+        let link = Some("https://a.example/x".to_string());
+        let off = LinkBar { off: link.clone(), ..LinkBar::default() };
         assert!(options(&off, "смотри https://a.example/x").is_some_and(|o| o.is_disabled));
         assert!(options(&off, "смотри https://b.example/x").is_none());
-        assert!(options(&None, "без ссылок").is_none());
+        assert!(options(&LinkBar::default(), "без ссылок").is_none());
+        // What was chosen for one link is not for another.
+        let way = LinkBar { link, way: (true, Some(false)), ..LinkBar::default() };
+        let chosen = options(&way, "смотри https://a.example/x").unwrap();
+        assert!(chosen.show_above_text && chosen.force_small_media && !chosen.force_large_media && !chosen.is_disabled);
+        assert!(options(&way, "смотри https://b.example/x").is_none());
     }
 }

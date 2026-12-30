@@ -42,7 +42,7 @@ pub struct Brush {
     pub ratio: f32,
 }
 
-/// The brushes, one of each kind: they are kept until the program ends.
+/// The brushes, one of each kind. The layout keeps them between launches.
 #[derive(Clone)]
 pub struct Brushes {
     pub tool: Tool,
@@ -75,6 +75,34 @@ fn number(color: Hsla) -> u32 {
 }
 
 impl Brushes {
+    /// As one line: the tool, the brushes, whether shapes are filled, and how
+    /// words look.
+    pub fn line(&self) -> String {
+        let kinds = self.kinds.map(|brush| format!("{:06x} {}", brush.color, brush.ratio)).join(" ");
+        let Text { color, size, look, face, align, .. } = &self.words;
+        let (tool, look, face, align) = (self.tool as u8, *look as u8, *face as u8, *align as u8);
+        format!("{tool} {kinds} {} {color:06x} {size} {look} {face} {align}", u8::from(self.filled))
+    }
+
+    pub fn read(line: &str) -> Option<Self> {
+        let mut parts = line.split_whitespace();
+        let tool = *Tool::ALL.get(parts.next()?.parse::<usize>().ok()?)?;
+        let mut brushes = Self { tool, ..Self::default() };
+        let color = |part: &str| u32::from_str_radix(part, 16).ok().filter(|color| *color <= 0xffffff);
+        let share = |part: &str| part.parse::<f32>().ok().filter(|share| share.is_finite() && *share > 0.);
+        for brush in &mut brushes.kinds {
+            *brush = Brush { color: color(parts.next()?)?, ratio: share(parts.next()?)?.clamp(LEAST, 1.) };
+        }
+        brushes.filled = parts.next()? == "1";
+        (brushes.words.color, brushes.words.size) = (color(parts.next()?)?, share(parts.next()?)?.min(1.));
+        let mut place = || parts.next()?.parse::<usize>().ok();
+        brushes.words.look = *[Look::Plain, Look::Framed, Look::SemiTransparent, Look::Opaque].get(place()?)?;
+        let faces = [Face::Default, Face::Italic, Face::Serif, Face::Condensed, Face::Monospace];
+        brushes.words.face = *faces.get(place()?)?;
+        brushes.words.align = *[Align::Left, Align::Center, Align::Right].get(place()?)?;
+        Some(brushes)
+    }
+
     pub fn now(&self) -> Brush {
         self.kinds[self.tool as usize]
     }
@@ -525,6 +553,20 @@ impl Editor {
 mod tests {
     use super::*;
     use crate::editor::frame::Turn;
+
+    #[test]
+    fn the_brushes_come_back_from_their_line() {
+        let mut brushes = Brushes { tool: Tool::Blur, filled: true, ..Brushes::default() };
+        brushes.kinds[1] = Brush { color: 0x0a0b0c, ratio: 0.25 };
+        brushes.words = Text { look: Look::Opaque, face: Face::Monospace, align: Align::Right, size: 0.1, ..brushes.words };
+        let line = brushes.line();
+        assert_eq!(Brushes::read(&line).unwrap().line(), line);
+        assert_eq!(Brushes::read(&line).unwrap().kinds[1].color, 0x0a0b0c);
+        // A file that somebody has changed
+        for bad in ["", "9", "pen", &line[..line.len() - 2], &line.replace("0a0b0c", "zz"), &line.replace("0.25", "NaN")] {
+            assert!(Brushes::read(bad).is_none(), "{bad}");
+        }
+    }
 
     #[test]
     fn the_track_tells_the_size() {

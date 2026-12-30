@@ -988,8 +988,12 @@ impl Rustgram {
                 ("Отложенные сообщения", self.later_box(*chat, cx), "", "lightButtonFg")
             }
             Dialog::Poll(making) => {
-                let head = "Новый опрос";
-                (head, self.poll_box(making, scale, cx), "Создать", "lightButtonFg")
+                use crate::kit::lang::t;
+                let (head, action) = match making.list {
+                    Some(_) => (t("lng_todo_create_title"), t("lng_todo_create_button")),
+                    None => ("Новый опрос", "Создать"),
+                };
+                (head, self.poll_box(making, scale, cx), action, "lightButtonFg")
             }
             Dialog::Manage(manage) => {
                 let (title, action) = self.manage_words(manage);
@@ -1314,6 +1318,7 @@ impl Rustgram {
         let cancel = if action.is_empty() { "Закрыть" } else { "Отмена" };
         // boxWideWidth, and nothing around what it shows
         let wallpaper = matches!(dialog, Dialog::Wallpaper(_));
+        let passing = matches!(dialog, Dialog::Forward { .. });
         let frame = div()
             // boxWidth
             .w(px(match dialog {
@@ -1367,7 +1372,14 @@ impl Rustgram {
                     .when(!action.is_empty(), |el| {
                         el.child(
                             button("box-ok", action, color)
-                                .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
+                                .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx)))
+                                .when(passing, |el| {
+                                    el.on_mouse_down(MouseButton::Right, cx.listener(
+                                        |this, event: &gpui::MouseDownEvent, _, cx| {
+                                            this.passing_ask(event.position, cx)
+                                        },
+                                    ))
+                                }),
                         )
                     }),
             );
