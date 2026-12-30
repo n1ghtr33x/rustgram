@@ -297,3 +297,6 @@ introCoverPlaneInner: #e8ddd2;
 introCoverPlaneOuter: #cdbfb0;
 // The round handles of a thing in the photo editor
 photoEditorItemBaseHandleFg: #d97757;
+// The bar under a chart
+statisticsChartInactive: #3a3a37c8;
+statisticsChartActive: #73726cd8;

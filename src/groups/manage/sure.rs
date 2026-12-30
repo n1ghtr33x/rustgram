@@ -2,41 +2,33 @@
 
 use super::*;
 use crate::{
-    kit::boxes::{Dialog, checkbox, label},
-    kit::lang::t,
-    telegram::model::{ALL, ARCHIVE, ChatKind},
-    telegram::td::CHANNELS,
-    ui::Rustgram,
-};
-use gpui::{Context, Div, Window};
-use tdlib_rs::{
-    enums::ChatMemberStatus as Status,
-    functions,
+    kit::boxes::{checkbox, label},
+    telegram::model::{ALL, ARCHIVE},
 };
 
 impl Rustgram {
     /// The title, the question, its choice and the main button
     pub fn sure_words(&self, sure: &Sure) -> (&'static str, String, &'static str) {
         match sure {
-            Sure::Ban { chat, user, .. } => {
-                let name = self.chat_name(*user);
-                let place = self.chat_name(*chat);
-                let text = format!("Удалить {name} из «{place}»? Вернуться по ссылке не получится, пока вы это не разрешите.");
-                ("Удаление участника", text, "Удалить")
-            }
             Sure::Erase { chat, user } => {
                 let (name, place) = (self.chat_name(*user), self.chat_name(*chat));
                 let text = format!("{name}: удалить все сообщения из «{place}» у всех? Вернуть их не получится.");
                 ("Удаление сообщений", text, "Удалить")
             }
             Sure::Dismiss { user, .. } => {
-                let name = self.chat_name(*user);
-                ("Права админа", format!("{name}: забрать все права админа?"), "Забрать")
+                let text = tf("lng_profile_sure_remove_admin", &[("user", &self.name_seen(*user))]);
+                ("", text, t("lng_box_remove"))
+            }
+            Sure::Unban { user, .. } => {
+                let text = tf("lng_context_unban_sure", &[("user", &self.name_seen(*user))]);
+                ("", text, t("lng_context_unban_user"))
             }
             Sure::DropChat { chat } => {
-                let name = self.chat_name(*chat);
-                let text = format!("Удалить «{name}» у всех участников вместе с перепиской? Вернуть её не получится.");
-                ("Удаление", text, "Удалить у всех")
+                let (name, text) = match self.is_channel(*chat) {
+                    true => ("lng_profile_delete_channel", "lng_sure_delete_channel"),
+                    false => ("lng_profile_delete_group", "lng_sure_delete_group"),
+                };
+                (t(name), t(text).to_string(), t("lng_box_delete"))
             }
             Sure::DropTopic { chat, id } => {
                 let name = self.forums.topic(*chat, *id).map(|topic| topic.name.clone());
@@ -47,9 +39,9 @@ impl Rustgram {
             Sure::Everybody { chat, approve } => {
                 let count = self.chat(*chat).map_or(0, |chat| chat.requests);
                 if *approve {
-                    ("Заявки", format!("Принять все заявки ({count})?"), "Принять все")
+                    ("", tf("own_manage_sure_let_all", &[("count", &count.to_string())]), t("own_manage_let_all"))
                 } else {
-                    ("Заявки", format!("Отклонить все заявки ({count})?"), "Отклонить все")
+                    ("", tf("own_manage_sure_dismiss_all", &[("count", &count.to_string())]), t("own_manage_dismiss_all"))
                 }
             }
             Sure::UnpinAll { .. } => {
@@ -106,11 +98,6 @@ impl Rustgram {
                 let text = format!("Удалить все сообщения {when}? Вернуть их не получится.");
                 ("Удаление сообщений", text, "Удалить")
             }
-            Sure::Revoke { primary, .. } => {
-                let more = if *primary { " Вместо неё появится новая." } else { "" };
-                let text = format!("Отозвать ссылку? По ней больше никто не вступит.{more}");
-                ("Отзыв ссылки", text, "Отозвать")
-            }
         }
     }
 
@@ -118,18 +105,6 @@ impl Rustgram {
         let text = self.sure_words(sure).1;
         let body = label(&text);
         match sure {
-            // Small groups have no such choice.
-            Sure::Ban { chat, erase, .. } if self.td.is_none() || *chat < CHANNELS => {
-                let label = "Удалить все сообщения участника".to_string();
-                body.child(checkbox("erase", label, *erase, scale).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        if let Some(Dialog::Sure(Sure::Ban { erase, .. })) = &mut this.dialog {
-                            *erase = !*erase;
-                        }
-                        cx.notify();
-                    },
-                )))
-            }
             Sure::DropCalls { revoke } => {
                 let label = "Удалить и у собеседников".to_string();
                 body.child(checkbox("revoke-calls", label, *revoke, scale).on_click(cx.listener(
@@ -213,20 +188,25 @@ impl Rustgram {
             },
             Sure::Dismiss { chat, user } => {
                 let status = Status::Member(Default::default());
-                self.set_member(chat, user, status, Page::Main, window, cx);
+                self.set_member(chat, user, status, None, window, cx);
             }
-            Sure::Ban { chat, user: id, erase } => {
-                let Some(client) = client else {
-                    let status = Status::Banned(Default::default());
-                    self.set_member(chat, id, status, Page::Main, window, cx);
-                    if erase && let Some(chat) = self.chat_mut(chat) {
-                        chat.messages.retain(|message| message.sender_id != id);
-                        self.rebuild();
-                    }
-                    return;
+            Sure::Unban { chat, user: id } => {
+                let known = self.known.get_mut(&chat).and_then(|known| known.statuses.get_mut(&id));
+                // Who was removed does not come back by that.
+                let left = match known.as_deref() {
+                    Some(Status::Banned(_)) => true,
+                    Some(Status::Restricted(limit)) => !limit.is_member,
+                    _ => false,
                 };
-                self.act("Участник удалён", None, window, cx, async move {
-                    functions::ban_chat_member(chat, user(id), 0, erase, client).await?;
+                let status = if left { Status::Left } else { Status::Member(Default::default()) };
+                let Some(client) = client else {
+                    if let Some(known) = known {
+                        *known = status;
+                    }
+                    return self.notify_user(t("lng_context_unban_done").into(), cx);
+                };
+                self.act(t("lng_context_unban_done"), None, window, cx, async move {
+                    functions::set_chat_member_status(chat, user(id), status, client).await?;
                     Ok(chat)
                 });
             }
@@ -261,26 +241,8 @@ impl Rustgram {
                 }
             }
             Sure::Everybody { chat, approve } => {
-                self.ask_manage(chat, Page::Requests, window, cx);
-                self.answer_asks(chat, None, approve, window, cx);
-            }
-            Sure::Revoke { chat, link, primary } => {
-                self.ask_manage(chat, Page::Links, window, cx);
-                let Some(client) = client else {
-                    if let Some(known) = self.known.get_mut(&chat) {
-                        known.links.retain(|other| other.url != link);
-                        known.revoked.push(link);
-                    }
-                    return;
-                };
-                self.act("Ссылка отозвана", Some(Page::Links), window, cx, async move {
-                    if primary {
-                        functions::replace_primary_chat_invite_link(chat, client).await?;
-                    } else {
-                        functions::revoke_chat_invite_link(chat, link, client).await?;
-                    }
-                    Ok(chat)
-                });
+                self.ask_manage(chat, Page::Crew(Role::Asking), window, cx);
+                self.answer_asks(chat, None, approve, cx);
             }
         }
     }

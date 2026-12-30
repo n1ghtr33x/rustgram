@@ -1,8 +1,10 @@
-//! Groups and channels: making them, and running them.
+//! Groups and channels: running them.
 
 use crate::{
     kit::boxes::Dialog,
     kit::input::{InputEvent, TextInput},
+    kit::lang::{t, tf},
+    people::names::Names,
     telegram::model::{self, ChatKind},
     telegram::td::CHANNELS,
     kit::theme::c,
@@ -11,22 +13,37 @@ use crate::{
 use gpui::{
     Context, Div, Entity, Window, div, prelude::*, px,
 };
-use std::collections::HashMap;
+use std::{collections::HashMap, rc::Rc};
 use tdlib_rs::{
     enums::{
-        self, BasicGroupFullInfo, ChatInviteLinks, ChatMemberStatus as Status, ChatMembers, MessageSender, SupergroupFullInfo, SupergroupMembersFilter,
+        self, BasicGroupFullInfo, ChatMemberStatus as Status, ChatMembers, MessageSender, SupergroupFullInfo,
     },
     functions,
     types::{self, ChatAdministratorRights as Rights, ChatPermissions},
 };
 
+mod crew;
+mod discussion;
+mod extra;
 mod joining;
+mod kind;
+mod links;
 mod members;
+mod moderate;
 mod pages;
+mod reactions;
+mod rights;
 mod sure;
 
-pub use joining::*;
+pub use crew::*;
+pub use extra::*;
+pub use kind::*;
+pub use links::*;
 pub use members::*;
+pub use moderate::*;
+pub use pages::high;
+pub use reactions::*;
+pub use rights::*;
 
 /// The sign of a chosen row, at its end
 pub fn mark() -> Div {
@@ -94,86 +111,11 @@ impl Power {
     }
 }
 
-/// Yes or no, with a name for the user
-type Flag<T> = (&'static str, fn(&mut T) -> &mut bool);
-
-const PERMISSIONS: [Flag<ChatPermissions>; 14] = [
-    ("Писать сообщения", |p| &mut p.can_send_basic_messages),
-    ("Отправлять фото", |p| &mut p.can_send_photos),
-    ("Отправлять видео", |p| &mut p.can_send_videos),
-    ("Отправлять файлы", |p| &mut p.can_send_documents),
-    ("Отправлять музыку", |p| &mut p.can_send_audios),
-    ("Отправлять голосовые", |p| &mut p.can_send_voice_notes),
-    ("Отправлять кружки", |p| &mut p.can_send_video_notes),
-    ("Отправлять стикеры и GIF", |p| &mut p.can_send_other_messages),
-    ("Показывать превью ссылок", |p| &mut p.can_add_link_previews),
-    ("Создавать опросы", |p| &mut p.can_send_polls),
-    ("Добавлять участников", |p| &mut p.can_invite_users),
-    ("Закреплять сообщения", |p| &mut p.can_pin_messages),
-    ("Менять название и фото", |p| &mut p.can_change_info),
-    ("Создавать темы", |p| &mut p.can_create_topics),
-];
-
-const GROUP_RIGHTS: [Flag<Rights>; 9] = [
-    ("Менять название и фото", |r| &mut r.can_change_info),
-    ("Удалять сообщения", |r| &mut r.can_delete_messages),
-    ("Блокировать участников", |r| &mut r.can_restrict_members),
-    ("Приглашать по ссылке", |r| &mut r.can_invite_users),
-    ("Закреплять сообщения", |r| &mut r.can_pin_messages),
-    ("Управлять темами", |r| &mut r.can_manage_topics),
-    ("Управлять видеочатами", |r| &mut r.can_manage_video_chats),
-    ("Скрывать, что он админ", |r| &mut r.is_anonymous),
-    ("Назначать админов", |r| &mut r.can_promote_members),
-];
-
-const CHANNEL_RIGHTS: [Flag<Rights>; 7] = [
-    ("Менять название и фото", |r| &mut r.can_change_info),
-    ("Публиковать записи", |r| &mut r.can_post_messages),
-    ("Править чужие записи", |r| &mut r.can_edit_messages),
-    ("Удалять чужие записи", |r| &mut r.can_delete_messages),
-    ("Добавлять подписчиков", |r| &mut r.can_invite_users),
-    ("Управлять трансляциями", |r| &mut r.can_manage_video_chats),
-    ("Назначать админов", |r| &mut r.can_promote_members),
-];
-
+/// boxWideWidth
+pub const WIDTH: f32 = 364.;
 /// The delays that Telegram has
-const SLOW: [(i32, &str); 8] = [
-    (0, "Выключен"),
-    (5, "5 секунд"),
-    (10, "10 секунд"),
-    (30, "30 секунд"),
-    (60, "1 минута"),
-    (300, "5 минут"),
-    (900, "15 минут"),
-    (3600, "1 час"),
-];
-
+const SLOW: [i32; 8] = [0, 5, 10, 30, 60, 300, 900, 3600];
 const DAY: i32 = 86400;
-const SPANS: [(i32, &str); 5] =
-    [(0, "Навсегда"), (3600, "1 час"), (DAY, "1 день"), (7 * DAY, "Неделя"), (30 * DAY, "Месяц")];
-const USES: [(i32, &str); 4] =
-    [(0, "Без ограничений"), (1, "1 человек"), (10, "10 человек"), (100, "100 человек")];
-
-/// Colours of new topics
-const COLORS: [i32; 6] = [0x6FB9F0, 0xFFD67E, 0xCB86DB, 0x8EEE98, 0xFF93B2, 0xFB6F5F];
-
-pub struct Link {
-    url: String,
-    primary: bool,
-    /// Unix time, or zero
-    until: i64,
-    limit: i32,
-    used: i32,
-    /// Who follows it has to be let in.
-    asks: bool,
-}
-
-/// Somebody who wants to join
-struct Asking {
-    user: i64,
-    date: i64,
-    bio: String,
-}
 
 /// What is known about a group or channel beyond its messages
 #[derive(Default)]
@@ -182,37 +124,82 @@ pub struct Known {
     about: String,
     pub slow: i32,
     signs: bool,
+    /// Whether the names under the posts lead to those who wrote them
+    authors: bool,
     pub permissions: ChatPermissions,
-    links: Vec<Link>,
+    /// The links that let people in, by those who have made them
+    links: HashMap<i64, Links>,
+    /// The other admins who have made links, with how many
+    makers: Vec<(i64, i32)>,
     /// Links that no longer work
     pub revoked: Vec<String>,
-    removed: Vec<i64>,
-    asking: Vec<Asking>,
-    /// Whether everybody has to be let into the public group
+    /// The last of those who have asked to be let in
+    asking: Vec<i64>,
+    /// How many admins, restricted and removed people Telegram has counted
+    counts: [i32; 3],
+    /// Whether everybody has to be let into the group
     approval: bool,
+    names: Names,
+    /// The name that the user has chosen, and not bought
+    own_name: String,
+    /// How many boosts lift the restrictions from who gave them, or zero
+    boosts: i32,
     pub statuses: HashMap<i64, Status>,
-    pub extra: crate::groups::journal::Extra,
+    /// How many custom reactions its level allows a channel
+    customs: i32,
+    pub extra: Extra,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Page {
     Main,
-    Public,
-    Slow,
+    /// Who can find the chat, come in and write
+    Kind,
+    /// The chats whose public links could be given up
+    TooMany,
     Reactions,
-    /// The group where a channel is discussed
+    /// The group where a channel is discussed, and making one
     Discussion,
+    NewGroup,
     /// The sticker set of a group
     Stickers,
     Permissions,
     Admin(i64),
     Limit(i64),
-    Removed,
+    /// A list of people, and choosing somebody for it
+    Crew(Role),
+    Choose(Role),
+    /// The links of the user, those of another admin, and one of them
     Links,
-    /// People who want to join
-    Requests,
-    /// A new topic, or another name for one
+    Others(i64),
+    Link,
+    EditLink,
+    /// What to do about those who wrote something bad
+    Moderate,
+    /// The name of a topic
     Topic(Option<i32>),
+}
+
+/// A question about what was chosen on a page
+#[derive(Clone)]
+struct Quest {
+    title: &'static str,
+    words: String,
+    action: &'static str,
+    /// Another way to go on
+    other: Option<&'static str>,
+    /// Gets whether the main button was pressed
+    then: Rc<dyn Fn(&mut Rustgram, bool, &mut Window, &mut Context<Rustgram>)>,
+}
+
+/// What was typed or chosen on a page and not saved yet, while a page that it
+/// leads to is open
+#[derive(Clone, Default)]
+struct Kept {
+    /// The name and the description
+    words: Option<(String, String)>,
+    /// What members may do, with the boosts and the delay
+    rights: Option<(ChatPermissions, i32, i32)>,
 }
 
 /// A box about a group or channel. It stays open until Telegram has agreed.
@@ -220,20 +207,36 @@ pub enum Page {
 pub struct Manage {
     pub chat: i64,
     pub page: Page,
+    /// The page that somebody or a link was chosen on
+    from: Option<Page>,
     pub first: Entity<TextInput>,
     second: Entity<TextInput>,
     permissions: ChatPermissions,
     rights: Rights,
-    span: i32,
-    uses: i32,
-    /// Whether who follows a new link has to be let in
-    ask: bool,
-    /// The link that is being changed
-    editing: Option<String>,
-    color: i32,
-    pub reactions: crate::groups::journal::Allowed,
+    /// How long a restriction lasts, or a Unix time when it ends, or zero
+    until: i64,
+    /// Who has made somebody what they are, and when
+    by: Option<(i64, i64)>,
+    /// The flags that are shown one by one
+    unfolded: Vec<&'static str>,
+    boosts: i32,
+    slow: i32,
+    kept: Kept,
+    kind: Kind,
+    crew: Crew,
+    draft: Draft,
+    /// The link that the page is about
+    chosen: String,
+    /// Chats with public links, and how many there may be
+    public: Option<(Vec<i64>, i32)>,
+    moderate: Moderate,
+    reactions: Allowed,
+    grid: gpui::ListState,
+    quest: Option<Quest>,
     error: Option<String>,
     busy: bool,
+    /// How high the page may be in this window
+    high: f32,
     /// Tells an answer for this box from one for an earlier box
     number: u64,
 }
@@ -243,13 +246,13 @@ pub struct Manage {
 pub enum Sure {
     /// Hiding when the user was seen, which hides it of others too
     HideSeen(crate::settings::window::Access),
-    Ban { chat: i64, user: i64, erase: bool },
     /// Deleting everything a member has written
     Erase { chat: i64, user: i64 },
     Dismiss { chat: i64, user: i64 },
+    /// Letting somebody who was removed or restricted come and write again
+    Unban { chat: i64, user: i64 },
     DropChat { chat: i64 },
     DropTopic { chat: i64, id: i32 },
-    Revoke { chat: i64, link: String, primary: bool },
     /// Letting in, or turning away, everybody who wants to join
     Everybody { chat: i64, approve: bool },
     /// Unpinning all messages of a chat
@@ -272,51 +275,33 @@ pub enum Sure {
     Days { chat: i64, from: i64, to: i64, revoke: bool },
 }
 
-fn everything() -> ChatPermissions {
-    let mut all = ChatPermissions::default();
-    PERMISSIONS.iter().for_each(|(_, flag)| *flag(&mut all) = true);
-    all
-}
-
 fn user(id: i64) -> MessageSender {
     MessageSender::User(types::MessageSenderUser { user_id: id })
 }
 
-/// The part of a public link that the user typed, without the address
-fn public_name(text: &str) -> Result<String, &'static str> {
-    let text = text.trim().trim_start_matches("https://").trim_start_matches("t.me/");
-    let name = text.trim_start_matches('@');
-    let fine = name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-        && name.chars().next().is_none_or(|ch| ch.is_ascii_alphabetic())
-        && !name.ends_with('_');
-    match name.len() {
-        _ if !fine => Err("Подойдут латинские буквы, цифры и _, первой должна быть буква"),
-        0 => Ok(String::new()),
-        5..=32 => Ok(name.into()),
-        _ => Err("Нужно от 5 до 32 символов"),
-    }
-}
-
 fn explain(message: &str) -> String {
     let known = [
-        ("USERNAME_OCCUPIED", "Эта ссылка уже занята"),
-        ("USERNAME_INVALID", "Такая ссылка не подойдёт"),
-        ("USERNAME_PURCHASE", "Эта ссылка продаётся на аукционе"),
-        ("ADMIN_PUBLIC_TOO_MUCH", "У вас слишком много публичных групп и каналов"),
-        ("PRIVACY_RESTRICTED", "Этот человек запретил себя добавлять. Отправьте ему ссылку"),
-        ("NOT_MUTUAL_CONTACT", "Добавить можно только того, у кого вы есть в контактах"),
-        ("USER_BLOCKED", "Этот человек заблокировал вас или удалён из группы"),
-        ("USERS_TOO_MUCH", "Участников уже слишком много"),
-        ("CHANNELS_TOO_MUCH", "Слишком много групп и каналов"),
-        ("USER_RESTRICTED", "Telegram временно запретил вам создавать группы"),
-        ("RIGHT_FORBIDDEN", "У вас нет такого права"),
-        ("ADMIN_REQUIRED", "Для этого нужны права админа"),
-        ("not enough rights", "Не хватает прав"),
-        ("Not enough rights", "Не хватает прав"),
-        ("Too Many Requests", "Слишком много попыток, подождите немного"),
+        ("USERNAME_OCCUPIED", "lng_create_channel_link_occupied"),
+        ("USERNAME_INVALID", "lng_create_channel_link_invalid"),
+        ("USERNAME_PURCHASE", "own_manage_name_on_sale"),
+        ("ADMIN_PUBLIC_TOO_MUCH", "lng_channels_too_much_public_about"),
+        ("PRIVACY_RESTRICTED", "lng_cant_invite_privacy"),
+        ("NOT_MUTUAL_CONTACT", "lng_failed_add_not_mutual"),
+        ("USER_BLOCKED", "lng_cant_invite_banned"),
+        ("USER_KICKED", "lng_cant_invite_banned"),
+        ("USER_ADMIN_INVALID", "lng_error_user_admin_invalid"),
+        ("ADMINS_TOO_MUCH", "lng_error_admin_limit"),
+        ("USERS_TOO_MUCH", "lng_group_full"),
+        ("CHANNELS_TOO_MUCH", "own_manage_many_groups"),
+        ("USER_RESTRICTED", "lng_cant_do_this"),
+        ("RIGHT_FORBIDDEN", "own_manage_no_right"),
+        ("ADMIN_REQUIRED", "own_manage_no_right"),
+        ("not enough rights", "own_manage_no_right"),
+        ("Not enough rights", "own_manage_no_right"),
+        ("Too Many Requests", "own_manage_wait"),
     ];
-    let found = known.iter().find(|(key, _)| message.contains(key));
-    found.map_or_else(|| format!("Не получилось: {message}"), |(_, text)| text.to_string())
+    let found = known.iter().find(|(part, _)| message.contains(part));
+    found.map_or_else(|| tf("own_did_not_work", &[("reason", message)]), |(_, key)| t(key).into())
 }
 
 /// Most settings need a supergroup, so Telegram turns a small group into one.
@@ -329,17 +314,75 @@ pub async fn lift(chat: i64, client: i32) -> Result<i64, types::Error> {
     Ok(raised.id)
 }
 
-fn error_line(text: &str) -> Div {
-    div().mt(px(12.)).text_color(c("attentionButtonFg")).child(text.to_string())
+fn line(input: &Entity<TextInput>) -> Div {
+    div().pb(px(6.)).border_b_2().border_color(c("activeLineFg")).child(input.clone())
 }
 
-fn line(input: &Entity<TextInput>) -> Div {
-    div()
-        .mt(px(10.))
-        .pb(px(6.))
-        .border_b_2()
-        .border_color(c("activeLineFg"))
-        .child(input.clone())
+/// Asks Telegram for everything about a group or channel, and for its public
+/// name.
+async fn read_known(chat: i64, me: i64, owner: bool, client: i32) -> (Known, Option<String>) {
+    let mut known = Known { ready: true, ..Known::default() };
+    if let Ok(enums::Chat::Chat(raw)) = functions::get_chat(chat, client).await {
+        known.extra.read(&raw);
+        known.permissions = raw.permissions;
+        known.asking = raw.pending_join_requests.map(|asks| asks.user_ids).unwrap_or_default();
+    }
+    let (mut primary, mut found, mut public) = (None, Vec::new(), None);
+    if chat < CHANNELS {
+        let id = CHANNELS - chat;
+        if let Ok(enums::Supergroup::Supergroup(group)) = functions::get_supergroup(id, client).await {
+            (known.signs, known.authors) = (group.sign_messages, group.show_message_sender);
+            known.approval = group.join_by_request;
+            known.extra.members = group.join_to_send_messages;
+            if group.is_channel
+                && let Ok(enums::ChatBoostLevelFeatures::ChatBoostLevelFeatures(level)) =
+                    functions::get_chat_boost_level_features(true, group.boost_level, client).await
+            {
+                known.customs = level.custom_emoji_reaction_count;
+            }
+            let names = group.usernames.as_ref();
+            known.names = names.map(Names::read).unwrap_or_default();
+            known.own_name = names.map(|names| names.editable_username.clone()).unwrap_or_default();
+            public = Some(known.names.active.first().cloned().unwrap_or_default());
+        }
+        if let Ok(SupergroupFullInfo::SupergroupFullInfo(info)) = functions::get_supergroup_full_info(id, client).await {
+            known.extra.read_full(&info);
+            known.counts = [info.administrator_count, info.restricted_count, info.banned_count];
+            known.boosts = info.unrestrict_boost_count;
+            (known.about, known.slow, primary) = (info.description, info.slow_mode_delay, info.invite_link);
+            if info.can_get_members
+                && let Ok(ChatMembers::ChatMembers(list)) =
+                    functions::get_supergroup_members(id, None, 0, 200, client).await
+            {
+                found = list.members;
+            }
+        }
+    } else if let Ok(BasicGroupFullInfo::BasicGroupFullInfo(info)) =
+        functions::get_basic_group_full_info(-chat, client).await
+    {
+        (known.about, primary, found) = (info.description, info.invite_link, info.members);
+    }
+    known.statuses = users(&found).collect();
+    if let Ok(enums::ChatMember::ChatMember(own)) = functions::get_chat_member(chat, user(me), client).await {
+        known.statuses.insert(me, own.status);
+    }
+    let mut own = Links { list: primary.into_iter().collect(), ..Links::default() };
+    if let Ok((more, count)) = links_part(chat, me, false, None, client).await {
+        own.end = more.len() as i32 >= count;
+        for link in more.into_iter().filter(|link| !link.is_revoked) {
+            if own.list.iter().all(|other| other.invite_link != link.invite_link) {
+                own.list.push(link);
+            }
+        }
+    } else {
+        own.end = true;
+    }
+    own.gone = links_part(chat, me, true, None, client).await.map(|(gone, _)| gone).unwrap_or_default();
+    known.links.insert(me, own);
+    if owner {
+        known.makers = link_makers(chat, me, client).await;
+    }
+    (known, public)
 }
 
 impl Rustgram {
@@ -350,7 +393,7 @@ impl Rustgram {
         })
     }
 
-    fn is_channel(&self, chat: i64) -> bool {
+    pub fn is_channel(&self, chat: i64) -> bool {
         self.chat(chat).is_some_and(|chat| chat.kind == ChatKind::Channel)
     }
 
@@ -361,36 +404,51 @@ impl Rustgram {
         })
     }
 
-    pub fn ask_manage(
+    pub fn ask_manage(&mut self, chat: i64, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.manage_open(chat, page, String::new(), None, window, cx);
+    }
+
+    /// Opens a page about the link `chosen`, which `from` led to.
+    fn manage_open(
         &mut self,
         chat: i64,
         page: Page,
+        chosen: String,
+        from: Option<Page>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if page == Page::Stickers {
-            self.show_own_sets(cx);
+        match page {
+            Page::Stickers => self.show_own_sets(cx),
+            Page::Discussion => self.load_discussions(cx),
+            Page::Reactions => self.panel_load(cx),
+            _ => {}
         }
-        if page == Page::Discussion {
-            self.load_discussions(cx);
+        let mut kept = Kept::default();
+        if let Some(old) = self.manage().filter(|old| old.chat == chat) {
+            kept = old.kept.clone();
+            match old.page {
+                Page::Main => kept.words = Some((old.first.read(cx).text().into(), old.second.read(cx).text().into())),
+                Page::Permissions if page != Page::Main => {
+                    kept.rights = Some((old.permissions.clone(), old.boosts, old.slow));
+                }
+                _ => {}
+            }
         }
         let known = self.known.get(&chat);
         let title = self.chat(chat).map(|chat| chat.title.clone()).unwrap_or_default();
         let status = |id| known.and_then(|known| known.statuses.get(&id)).cloned();
         let mut permissions = known.map(|known| known.permissions.clone()).unwrap_or_default();
-        let mut rights = Rights {
-            can_change_info: true,
-            can_delete_messages: true,
-            can_invite_users: true,
-            can_restrict_members: true,
-            can_pin_messages: true,
-            can_manage_video_chats: true,
-            can_post_messages: true,
-            can_edit_messages: true,
-            ..Default::default()
-        };
-        let mut custom = String::new();
+        let channel = self.is_channel(chat);
+        let mut rights = first_rights(channel);
+        let (mut until, mut custom) = (0, String::new());
+        let (mut boosts, mut slow) = known.map_or((0, 0), |known| (known.boosts, known.slow));
         match page {
+            Page::Permissions => {
+                if let Some(rights) = kept.rights.take() {
+                    (permissions, boosts, slow) = rights;
+                }
+            }
             Page::Admin(id) => {
                 if let Some(Status::Administrator(admin)) = status(id) {
                     (rights, custom) = (admin.rights, admin.custom_title);
@@ -398,36 +456,42 @@ impl Rustgram {
             }
             Page::Limit(id) => {
                 if let Some(Status::Restricted(limit)) = status(id) {
-                    permissions = limit.permissions;
+                    (permissions, until) = (limit.permissions, limit.restricted_until_date as i64);
                 }
             }
             _ => {}
         }
-        let public = self.public_link(chat);
+        let own_name = known.map(|known| known.own_name.clone()).unwrap_or_default();
         let about = known.map(|known| known.about.clone()).unwrap_or_default();
+        let none = || ("", String::new());
         let (first, second) = match page {
-            Page::Main => (("Название", title.as_str()), ("Описание", about.as_str())),
-            Page::Public => (("Например, my_blog", public.as_str()), ("", "")),
-            Page::Admin(_) => (("Должность, например «модератор»", custom.as_str()), ("", "")),
-            Page::Topic(id) => {
-                let name = id.and_then(|id| self.forums.topic(chat, id));
-                (("Название темы", name.map_or("", |topic| topic.name.as_str())), ("", ""))
+            Page::Main => {
+                let (title, about) = kept.words.take().unwrap_or((title, about));
+                let hint = if channel { "lng_dlg_new_channel_name" } else { "lng_dlg_new_group_name" };
+                ((t(hint), title), (t("lng_create_group_description"), about))
             }
-            _ => (("", ""), ("", "")),
+            Page::NewGroup => ((t("lng_dlg_new_group_name"), format!("{title} Chat")), none()),
+            Page::Kind => (("", own_name), none()),
+            Page::Admin(id) => {
+                let owner = matches!(status(id), Some(Status::Creator(_)));
+                ((t(if owner { "lng_owner_badge" } else { "lng_admin_badge" }), custom), none())
+            }
+            Page::Crew(_) | Page::Choose(_) => ((t("lng_dlg_filter"), String::new()), none()),
+            Page::EditLink => {
+                ((t("lng_group_invite_label_header"), String::new()), (t("lng_group_invite_custom_limit"), String::new()))
+            }
+            Page::Topic(id) => {
+                let name = id.and_then(|id| self.forums.topic(chat, id)).map(|topic| topic.name.clone());
+                ((t("lng_forum_topic_title"), name.unwrap_or_default()), none())
+            }
+            _ => (none(), none()),
         };
-        let own = |text: (&'static str, &str)| (text.0, text.1.to_string());
-        let (first, second) = (own(first), own(second));
         let field = |(hint, text): (&'static str, String), window: &mut Window, cx: &mut Context<Self>| {
             let field = cx.new(|cx| TextInput::new(hint, cx));
             field.update(cx, |field, cx| field.set(&text, cx));
             cx.subscribe_in(&field, window, |this, _, event, window, cx| match event {
                 InputEvent::Submitted => this.submit_manage(window, cx),
-                InputEvent::Changed => {
-                    if let Some(manage) = this.manage() {
-                        manage.error = None;
-                    }
-                    cx.notify();
-                }
+                InputEvent::Changed => this.manage_typed(cx),
                 _ => {}
             })
             .detach();
@@ -439,23 +503,73 @@ impl Rustgram {
         let manage = Manage {
             chat,
             page,
+            from,
             first,
             second,
             permissions,
             rights,
-            span: 0,
-            uses: 0,
-            ask: false,
-            editing: None,
-            color: COLORS[0],
-            reactions: self.known.get(&chat).map(|known| known.extra.allowed()).unwrap_or_default(),
+            until,
+            by: None,
+            unfolded: Vec::new(),
+            boosts,
+            slow,
+            kept,
+            kind: self.kind_of(chat),
+            crew: Crew::default(),
+            draft: Draft::default(),
+            chosen,
+            public: None,
+            moderate: Moderate::default(),
+            reactions: self.known.get(&chat).map(|known| known.extra.reactions.clone()).unwrap_or_default(),
+            grid: gpui::ListState::new(0, gpui::ListAlignment::Top, px(200.)),
+            quest: None,
             error: None,
             busy: false,
+            high: pages::high(window),
             number: self.manage_number,
         };
         self.ask(Dialog::Manage(manage), window, cx);
+        if matches!(page, Page::Crew(_) | Page::Choose(_)) {
+            self.load_crew(cx);
+        }
         if chat != 0 && !self.known.get(&chat).is_some_and(|known| known.ready) {
             self.load_known(chat, cx);
+        }
+    }
+
+    /// Asks something in the box, which stays as it is under the question.
+    /// `then` gets whether the main button was pressed or the other one.
+    fn manage_quest(
+        &mut self,
+        title: &'static str,
+        words: String,
+        action: &'static str,
+        cx: &mut Context<Self>,
+        then: impl Fn(&mut Self, bool, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        if let Some(manage) = self.manage().filter(|manage| !manage.busy) {
+            manage.error = None;
+            manage.quest = Some(Quest { title, words, action, other: None, then: Rc::new(then) });
+        }
+        cx.notify();
+    }
+
+    /// Closing the box answers only the question in it.
+    pub fn manage_answered(&mut self) -> bool {
+        match &mut self.dialog {
+            Some(Dialog::Manage(manage)) => manage.quest.take().is_some(),
+            _ => false,
+        }
+    }
+
+    fn manage_typed(&mut self, cx: &mut Context<Self>) {
+        let Some(manage) = self.manage() else { return };
+        manage.error = None;
+        let (page, text) = (manage.page, manage.first.read(cx).text().trim().to_string());
+        match page {
+            Page::Kind => self.kind_typed(text, cx),
+            Page::Crew(_) | Page::Choose(_) => self.crew_typed(text, cx),
+            _ => cx.notify(),
         }
     }
 
@@ -469,132 +583,77 @@ impl Rustgram {
     /// Everything about a group or channel that the boxes and its members show
     pub fn load_known(&mut self, chat: i64, cx: &mut Context<Self>) {
         let me = self.me;
-        let Some(client) = self.td.as_ref().map(|td| td.client) else {
+        let Some(client) = self.client() else {
             self.make_up_known(chat);
-            self.show_members(chat);
-            cx.notify();
-            return;
+            return self.put_known(chat, None, cx);
         };
+        let owner = self.chat(chat).is_some_and(|chat| chat.power.owner);
         cx.spawn(async move |this, cx| {
-            let mut known = Known { ready: true, ..Known::default() };
-            if let Ok(enums::Chat::Chat(raw)) = functions::get_chat(chat, client).await {
-                known.extra.read(&raw);
-                known.permissions = raw.permissions;
-            }
-            let mut primary = None;
-            let mut found = Vec::new();
-            if chat < CHANNELS {
-                let id = CHANNELS - chat;
-                if let Ok(enums::Supergroup::Supergroup(group)) =
-                    functions::get_supergroup(id, client).await
-                {
-                    known.signs = group.sign_messages;
-                    known.approval = group.join_by_request;
-                    known.extra.members = group.join_to_send_messages;
-                }
-                if let Ok(SupergroupFullInfo::SupergroupFullInfo(info)) =
-                    functions::get_supergroup_full_info(id, client).await
-                {
-                    known.extra.read_full(&info);
-                    (known.about, known.slow) = (info.description, info.slow_mode_delay);
-                    primary = info.invite_link;
-                    if info.can_get_members
-                        && let Ok(ChatMembers::ChatMembers(list)) =
-                            functions::get_supergroup_members(id, None, 0, 200, client).await
-                    {
-                        found = list.members;
-                    }
-                }
-                let removed = SupergroupMembersFilter::Banned(Default::default());
-                if let Ok(ChatMembers::ChatMembers(list)) =
-                    functions::get_supergroup_members(id, Some(removed), 0, 200, client).await
-                {
-                    known.removed = users(&list.members).map(|(id, _)| id).collect();
-                }
-            } else if let Ok(BasicGroupFullInfo::BasicGroupFullInfo(info)) =
-                functions::get_basic_group_full_info(-chat, client).await
-            {
-                (known.about, primary, found) = (info.description, info.invite_link, info.members);
-            }
-            known.statuses = users(&found).collect();
-            if let Ok(enums::ChatMember::ChatMember(own)) =
-                functions::get_chat_member(chat, user(me), client).await
-            {
-                known.statuses.insert(me, own.status);
-            }
-            let mut links: Vec<types::ChatInviteLink> = primary.into_iter().collect();
-            if let Ok(ChatInviteLinks::ChatInviteLinks(more)) =
-                functions::get_chat_invite_links(chat, me, false, 0, String::new(), 50, client).await
-            {
-                links.extend(more.invite_links);
-            }
-            if let Ok(ChatInviteLinks::ChatInviteLinks(old)) =
-                functions::get_chat_invite_links(chat, me, true, 0, String::new(), 50, client).await
-            {
-                known.revoked = old.invite_links.into_iter().map(|link| link.invite_link).collect();
-            }
-            for link in links {
-                if !link.is_revoked && known.links.iter().all(|other| other.url != link.invite_link) {
-                    known.links.push(Link {
-                        url: link.invite_link,
-                        primary: link.is_primary,
-                        until: link.expiration_date as i64,
-                        limit: link.member_limit,
-                        used: link.member_count,
-                        asks: link.creates_join_request,
-                    });
-                }
-            }
-            if let Ok(enums::ChatJoinRequests::ChatJoinRequests(found)) =
-                functions::get_chat_join_requests(
-                    chat, String::new(), String::new(), None, 100, client,
-                )
-                .await
-            {
-                known.asking = found
-                    .requests
-                    .into_iter()
-                    .map(|ask| Asking { user: ask.user_id, date: ask.date as i64, bio: ask.bio })
-                    .collect();
-            }
-            let _ = this.update(cx, |this, cx| {
-                let people = known.asking.iter().filter_map(|ask| this.people.get(&ask.user));
-                let faces: Vec<i32> = people.map(|person| person.photo).filter(|id| *id != 0).collect();
-                this.want_files(&faces, cx);
-                // What has been typed or chosen in an open box stays.
-                let about = known.about.clone();
-                let permissions = known.permissions.clone();
-                this.known.insert(chat, known);
-                this.show_members(chat);
-                if let Some(manage) = this.manage().filter(|manage| manage.chat == chat) {
-                    match manage.page {
-                        Page::Main if manage.second.read(cx).text().is_empty() => {
-                            let field = manage.second.clone();
-                            field.update(cx, |field, cx| field.set(&about, cx));
-                        }
-                        Page::Permissions => manage.permissions = permissions,
-                        _ => {}
-                    }
-                }
-                cx.notify();
-            });
+            let known = read_known(chat, me, owner, client).await;
+            let _ = this.update(cx, |this, cx| this.put_known(chat, Some(known), cx));
         })
         .detach();
     }
 
-    fn make_up_known(&mut self, chat: i64) {
+    /// Keeps what Telegram has told, and shows it where a box waits for it.
+    fn put_known(&mut self, chat: i64, found: Option<(Known, Option<String>)>, cx: &mut Context<Self>) {
+        let mut first = true;
+        if let Some((mut known, public)) = found {
+            first = !self.known.get(&chat).is_some_and(|known| known.ready);
+            if let Some(manage) = self.manage().filter(|manage| manage.chat == chat) {
+                known.statuses.extend(manage.crew.statuses());
+            }
+            if let (Some(td), Some(name)) = (&mut self.td, public) {
+                match name.is_empty() {
+                    true => drop(td.usernames.remove(&chat)),
+                    false => drop(td.usernames.insert(chat, name)),
+                }
+            }
+            self.known.insert(chat, known);
+        }
+        self.asks_faces(chat, cx);
+        self.show_members(chat);
+        // What has been typed or chosen in an open box stays.
+        let kind = self.kind_of(chat);
+        if let Some(known) = self.known.get(&chat).filter(|_| first) {
+            let (about, name) = (known.about.clone(), known.own_name.clone());
+            let (permissions, boosts, slow) = (known.permissions.clone(), known.boosts, known.slow);
+            let reactions = known.extra.reactions.clone();
+            if let Some(manage) = self.manage().filter(|manage| manage.chat == chat) {
+                (manage.kind, manage.reactions) = (kind, reactions);
+                if matches!(manage.page, Page::Permissions | Page::Moderate) {
+                    (manage.permissions, manage.boosts, manage.slow) = (permissions, boosts, slow);
+                }
+                let filled = match manage.page {
+                    Page::Main => Some((manage.second.clone(), about)),
+                    Page::Kind => Some((manage.first.clone(), name)),
+                    _ => None,
+                };
+                if let Some((field, text)) = filled {
+                    field.update(cx, |field, cx| field.set(&text, cx));
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn make_up_known(&mut self, chat: i64) {
         if self.known.get(&chat).is_some_and(|known| known.ready) {
             return;
         }
-        let owner = self.chat(chat).is_some_and(|chat| chat.power.owner);
-        let mut people: Vec<i64> = match self.chat(chat) {
+        let found = self.chat(chat);
+        let owner = found.is_some_and(|chat| chat.power.owner);
+        let channel = self.is_channel(chat);
+        let mut people: Vec<i64> = match found {
             Some(found) if found.kind == ChatKind::Group => {
                 found.messages.iter().map(|m| m.sender_id).filter(|id| *id > 0).collect()
             }
+            Some(_) if owner => vec![21, 33, 47],
             _ => Vec::new(),
         };
         people.sort_unstable();
         people.dedup();
+        let asks = found.is_some_and(|chat| chat.requests > 0);
         let mut statuses: HashMap<i64, Status> =
             people.iter().map(|id| (*id, Status::Member(Default::default()))).collect();
         if owner {
@@ -608,29 +667,78 @@ impl Rustgram {
                 statuses.insert(*first, Status::Administrator(admin));
             }
         }
-        let url = "https://t.me/+primer".to_string();
-        let links = vec![Link { url, primary: true, until: 0, limit: 0, used: 4, asks: false }];
-        let permissions = everything();
-        let mut asking = Vec::new();
-        if self.chat(chat).is_some_and(|chat| chat.requests > 0) {
-            for (user, name, bio) in
-                [(301, "Лена Котова", "Люблю стратегии и чай"), (302, "Тимур", ""), (303, "Ника", "")]
-            {
-                let person = crate::people::profile::Person { name: name.into(), ..Default::default() };
-                self.people.entry(user).or_insert(person);
-                let date = model::now() - (user - 300) * 5400;
-                asking.push(Asking { user, date, bio: bio.into() });
+        let mut name = |id: i64, name: &str| {
+            let person = crate::people::profile::Person { name: name.into(), ..Default::default() };
+            self.people.entry(id).or_insert(person);
+            id
+        };
+        if owner {
+            let limited = types::ChatMemberStatusRestricted {
+                is_member: true,
+                restricted_until_date: (model::now() + 3 * DAY as i64) as i32,
+                permissions: ChatPermissions { can_send_photos: false, can_send_polls: false, ..everything() },
+            };
+            if !channel {
+                statuses.insert(name(304, "Виктор Шумный"), Status::Restricted(limited));
             }
+            statuses.insert(name(305, "Дешёвые окна"), Status::Banned(Default::default()));
         }
-        self.known.insert(
-            chat,
-            Known { ready: true, permissions, links, statuses, asking, ..Known::default() },
-        );
+        let asking = match asks {
+            true => vec![name(301, "Лена Котова"), name(302, "Тимур"), name(303, "Ника")],
+            false => Vec::new(),
+        };
+        let now = model::now() as i32;
+        let link = |url: &str, creator_user_id: i64| types::ChatInviteLink {
+            invite_link: format!("https://t.me/+{url}"),
+            creator_user_id,
+            date: now - 9 * DAY,
+            ..Default::default()
+        };
+        let other = *people.iter().find(|id| **id != self.me).unwrap_or(&21);
+        let own = vec![
+            types::ChatInviteLink { is_primary: true, member_count: 4, ..link("primer", self.me) },
+            types::ChatInviteLink {
+                name: "Для друзей".into(),
+                member_limit: 10,
+                member_count: 3,
+                expiration_date: now + 5 * DAY,
+                ..link("druzya", self.me)
+            },
+            types::ChatInviteLink {
+                creates_join_request: true,
+                pending_join_request_count: 3,
+                ..link("zayavki", self.me)
+            },
+        ];
+        let others = vec![
+            types::ChatInviteLink { is_primary: true, member_count: 1, ..link("primer21", other) },
+            types::ChatInviteLink { name: "Стенд".into(), expiration_date: now - DAY, ..link("stend", other) },
+        ];
+        let all = |list| Links { list, end: true, ..Links::default() };
+        let mut links = HashMap::from([(self.me, all(own))]);
+        let mut makers = Vec::new();
+        if owner {
+            links.insert(other, all(others));
+            makers.push((other, 2));
+        }
+        let own_name = self.demo_links.get(&chat).cloned().unwrap_or_default();
+        let names = Names { active: vec![own_name.clone(), format!("{own_name}_chat")], idle: vec!["rust_old".into()] };
+        let names = if own_name.is_empty() { Names::default() } else { names };
+        let permissions = everything();
+        let made = Known {
+            ready: true,
+            permissions,
+            links,
+            makers,
+            statuses,
+            asking,
+            names,
+            own_name,
+            customs: 2,
+            ..Known::default()
+        };
+        self.known.insert(chat, made);
     }
-
-    // Members
-
-    // The boxes
 
     // What the boxes do
 
@@ -652,6 +760,7 @@ impl Rustgram {
         cx: &mut Context<Self>,
         work: impl Future<Output = Result<i64, types::Error>> + 'static,
     ) {
+        let (me, client) = (self.me, self.client());
         let (chat, number) = match self.manage() {
             Some(manage) if manage.busy => return,
             Some(manage) => {
@@ -660,19 +769,23 @@ impl Rustgram {
             }
             None => (0, 0),
         };
+        let owner = self.chat(chat).is_some_and(|chat| chat.power.owner);
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let result = work.await;
+            // The next page shows what there is now, and this one too if only a
+            // part of the work was done.
+            let known = match (result.as_ref().ok().or(Some(&chat).filter(|chat| **chat != 0)), client) {
+                (Some(id), Some(client)) => Some(read_known(*id, me, owner, client).await),
+                _ => None,
+            };
             let _ = this.update_in(cx, |this, window, cx| {
                 let open = number != 0 && this.manage().is_some_and(|m| m.number == number);
                 match result {
                     Ok(id) => {
-                        this.load_known(id, cx);
+                        this.put_known(id, known, cx);
                         if open {
-                            match next {
-                                Some(page) => this.ask_manage(id, page, window, cx),
-                                None => this.close_box(|dialog| matches!(dialog, Dialog::Manage(_)), window, cx),
-                            }
+                            this.manage_next(id, next, window, cx);
                         }
                         if chat != 0 && id != chat && this.selected == Some(chat) {
                             this.open(id, window, cx);
@@ -683,6 +796,7 @@ impl Rustgram {
                     }
                     Err(error) => {
                         eprintln!("TDLib: {} {}", error.code, error.message);
+                        this.put_known(chat, known, cx);
                         let text = explain(&error.message);
                         if open { this.manage_failed(text, cx) } else { this.notify_user(text, cx) }
                     }
@@ -692,233 +806,130 @@ impl Rustgram {
         .detach();
     }
 
+    /// Goes to the page that follows a change. If it is open already, what was
+    /// typed there stays.
+    fn manage_next(&mut self, chat: i64, next: Option<Page>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(manage) = self.manage() else { return };
+        manage.busy = false;
+        match next {
+            Some(page) if manage.page == page && manage.chat == chat => self.crew_again(cx),
+            Some(page) => {
+                let (chosen, from) = (manage.chosen.clone(), manage.from);
+                self.manage_open(chat, page, chosen, from, window, cx)
+            }
+            None => self.close_box(|dialog| matches!(dialog, Dialog::Manage(_)), window, cx),
+        }
+        cx.notify();
+    }
+
     /// The main button of the box, or Enter in a field
     pub fn submit_manage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(manage) = self.manage().filter(|manage| !manage.busy).cloned() else { return };
+        let Some(manage) = self.manage().filter(|manage| !manage.busy) else { return };
+        if let Some(quest) = manage.quest.take() {
+            cx.notify();
+            return (quest.then)(self, true, window, cx);
+        }
+        let manage = manage.clone();
         let chat = manage.chat;
         let first = manage.first.read(cx).text().trim().to_string();
         let second = manage.second.read(cx).text().trim().to_string();
-        let client = self.td.as_ref().map(|td| td.client);
-        let named = matches!(manage.page, Page::Main | Page::Topic(_));
+        let named = matches!(manage.page, Page::Main | Page::NewGroup | Page::Topic(_));
         if named && first.is_empty() {
-            return self.manage_failed("Введите название".into(), cx);
+            return self.manage_failed(t("own_manage_name_empty").into(), cx);
         }
         if named && first.chars().count() > 128 {
-            return self.manage_failed("Слишком длинное название".into(), cx);
+            return self.manage_failed(t("own_manage_name_long").into(), cx);
         }
         match manage.page {
-            Page::Slow | Page::Discussion | Page::Stickers | Page::Removed | Page::Links | Page::Requests => {}
-            Page::Main => {
-                if !self.chat(chat).is_some_and(|chat| chat.power.info) {
-                    return;
-                }
-                let old = self.known.get(&chat).filter(|known| known.ready);
-                // Without the old description it is not known what would be lost.
-                let about = old.is_some_and(|known| known.about != second);
-                let name = self.chat(chat).is_some_and(|chat| chat.title != first);
-                let Some(client) = client else {
-                    if let Some(chat) = self.chat_mut(chat) {
-                        chat.title = first;
-                    }
-                    if let Some(known) = self.known.get_mut(&chat) {
-                        known.about = second;
-                    }
-                    self.close_dialog(window, cx);
-                    return self.notify_user("Сохранено".into(), cx);
-                };
-                self.act("Сохранено", None, window, cx, async move {
-                    if name {
-                        functions::set_chat_title(chat, first, client).await?;
-                    }
-                    if about {
-                        functions::set_chat_description(chat, second, client).await?;
-                    }
-                    Ok(chat)
-                });
-            }
-            Page::Public => {
-                let name = match public_name(&first) {
-                    Ok(name) => name,
-                    Err(problem) => return self.manage_failed(problem.into(), cx),
-                };
-                let Some(client) = client else {
-                    self.demo_links.insert(chat, name);
-                    return self.ask_manage(chat, Page::Main, window, cx);
-                };
-                self.act("Ссылка сохранена", Some(Page::Main), window, cx, async move {
-                    let chat = lift(chat, client).await?;
-                    functions::set_supergroup_username(CHANNELS - chat, name, client).await?;
-                    Ok(chat)
-                });
-            }
+            Page::Main => self.save_main(chat, first, second, window, cx),
+            Page::Kind => self.save_kind(manage, window, cx),
             Page::Reactions => self.save_reactions(chat, manage.reactions, window, cx),
-            Page::Permissions => {
-                let permissions = manage.permissions;
-                let Some(client) = client else {
-                    if let Some(known) = self.known.get_mut(&chat) {
-                        known.permissions = permissions;
-                    }
-                    return self.ask_manage(chat, Page::Main, window, cx);
-                };
-                self.act("Разрешения сохранены", Some(Page::Main), window, cx, async move {
-                    functions::set_chat_permissions(chat, permissions, client).await?;
-                    Ok(chat)
-                });
-            }
-            Page::Admin(id) => {
-                if first.chars().count() > 16 {
-                    return self.manage_failed("В должности не больше 16 символов".into(), cx);
-                }
-                let mut rights = manage.rights;
-                // Only what is shown for this kind of chat is given.
-                let channel = self.is_channel(chat);
-                let mut given = Rights { can_manage_chat: true, ..Default::default() };
-                let table: &[Flag<Rights>] = if channel { &CHANNEL_RIGHTS } else { &GROUP_RIGHTS };
-                table.iter().for_each(|(_, flag)| *flag(&mut given) = *flag(&mut rights));
-                let status = Status::Administrator(types::ChatMemberStatusAdministrator {
-                    custom_title: first,
-                    can_be_edited: true,
-                    rights: given,
-                });
-                self.set_member(chat, id, status, Page::Main, window, cx);
-            }
-            Page::Limit(id) => {
-                let mut permissions = manage.permissions;
-                let free = PERMISSIONS.iter().all(|(_, flag)| *flag(&mut permissions));
-                let status = if free {
-                    Status::Member(Default::default())
-                } else {
-                    Status::Restricted(types::ChatMemberStatusRestricted {
-                        is_member: true,
-                        restricted_until_date: until(manage.span),
-                        permissions,
-                    })
-                };
-                self.set_member(chat, id, status, Page::Main, window, cx);
-            }
-            Page::Topic(id) => self.save_topic(chat, id, first, manage.color, window, cx),
+            Page::Permissions => self.save_permissions(manage, window, cx),
+            Page::Admin(id) => self.save_admin(manage, id, window, cx),
+            Page::Limit(id) => self.save_limit(manage, id, window, cx),
+            Page::NewGroup => self.make_discussion(chat, first, window, cx),
+            Page::EditLink => self.save_link(manage, window, cx),
+            Page::Moderate => self.do_moderate(manage, window, cx),
+            Page::Topic(Some(id)) => self.save_topic(chat, id, first, window, cx),
+            _ => {}
         }
     }
 
-    fn set_slow(&mut self, chat: i64, delay: i32, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(client) = self.td.as_ref().map(|td| td.client) else {
-            if let Some(known) = self.known.get_mut(&chat) {
-                known.slow = delay;
+    fn save_main(&mut self, chat: i64, title: String, about: String, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.chat(chat).is_some_and(|chat| chat.power.info) {
+            return;
+        }
+        let old = self.known.get(&chat).filter(|known| known.ready);
+        // Without the old description it is not known what would be lost.
+        let told = old.is_some_and(|known| known.about != about);
+        let named = self.chat(chat).is_some_and(|chat| chat.title != title);
+        let Some(client) = self.client() else {
+            if let Some(chat) = self.chat_mut(chat) {
+                chat.title = title;
             }
-            return self.ask_manage(chat, Page::Main, window, cx);
+            if let Some(known) = self.known.get_mut(&chat) {
+                known.about = about;
+            }
+            self.close_dialog(window, cx);
+            return self.notify_user(t("own_manage_saved").into(), cx);
         };
-        self.act("Сохранено", Some(Page::Main), window, cx, async move {
-            let chat = lift(chat, client).await?;
-            functions::set_chat_slow_mode_delay(chat, delay, client).await?;
+        self.act(t("own_manage_saved"), None, window, cx, async move {
+            if named {
+                functions::set_chat_title(chat, title, client).await?;
+            }
+            if told {
+                functions::set_chat_description(chat, about, client).await?;
+            }
             Ok(chat)
         });
     }
 
-    fn set_signs(&mut self, chat: i64, on: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(client) = self.td.as_ref().map(|td| td.client) else {
+    /// Names under the posts, and whether they lead to those who wrote them
+    fn set_signs(&mut self, chat: i64, on: bool, authors: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(client) = self.client() else {
             if let Some(known) = self.known.get_mut(&chat) {
-                known.signs = on;
+                (known.signs, known.authors) = (on, authors);
             }
             return cx.notify();
         };
-        self.act("Сохранено", Some(Page::Main), window, cx, async move {
-            let id = CHANNELS - chat;
-            functions::toggle_supergroup_sign_messages(id, on, false, client).await?;
+        self.act("", Some(Page::Main), window, cx, async move {
+            functions::toggle_supergroup_sign_messages(CHANNELS - chat, on, authors, client).await?;
             Ok(chat)
         });
     }
 
     fn set_forum(&mut self, chat: i64, on: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(client) = self.td.as_ref().map(|td| td.client) else {
+        let Some(client) = self.client() else {
             if let Some(chat) = self.chat_mut(chat) {
                 chat.forum = on;
             }
             return cx.notify();
         };
-        self.act("Сохранено", Some(Page::Main), window, cx, async move {
+        self.act(t("own_manage_saved"), Some(Page::Main), window, cx, async move {
             let chat = lift(chat, client).await?;
             functions::toggle_supergroup_is_forum(CHANNELS - chat, on, false, client).await?;
             Ok(chat)
         });
     }
 
-    // Requests to join
-
-    fn save_topic(
-        &mut self,
-        chat: i64,
-        id: Option<i32>,
-        name: String,
-        color: i32,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(client) = self.td.as_ref().map(|td| td.client) else {
-            self.forums.make_up(chat, id, name, color);
+    fn save_topic(&mut self, chat: i64, id: i32, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(client) = self.client() else {
+            self.forums.make_up(chat, Some(id), name, 0);
             return self.close_dialog(window, cx);
         };
-        let done = if id.is_some() { "Тема переименована" } else { "Тема создана" };
         let view = cx.weak_entity();
         let mut app = cx.to_async();
-        self.act(done, None, window, cx, async move {
-            let id = match id {
-                Some(id) => {
-                    functions::edit_forum_topic(chat, id, name, false, 0, client).await?;
-                    id
-                }
-                None => {
-                    let icon = types::ForumTopicIcon { color, custom_emoji_id: 0 };
-                    let enums::ForumTopicInfo::ForumTopicInfo(made) =
-                        functions::create_forum_topic(chat, name, false, icon, client).await?;
-                    made.forum_topic_id
-                }
-            };
+        self.act(t("own_manage_saved"), None, window, cx, async move {
+            functions::edit_forum_topic(chat, id, name, false, 0, client).await?;
             let _ = view.update(&mut app, |this, cx| this.refresh_topic(chat, id, cx));
             Ok(chat)
         });
     }
-
-    // Questions
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_changed_link_keeps_about_its_time() {
-        let now = 1_000_000;
-        assert_eq!(span_of(0, now), 0);
-        assert_eq!(span_of(now + 600, now), 3600);
-        assert_eq!(span_of(now + 2 * DAY as i64, now), 7 * DAY);
-        assert_eq!(span_of(now + 90 * DAY as i64, now), 30 * DAY);
-    }
-
-    #[test]
-    fn public_links_are_checked() {
-        assert_eq!(public_name("https://t.me/my_blog").as_deref(), Ok("my_blog"));
-        assert_eq!(public_name(" @Rustgram ").as_deref(), Ok("Rustgram"));
-        assert_eq!(public_name("").as_deref(), Ok(""));
-        for bad in ["blog", "1blog", "мой_блог", "my blog", "blog__"] {
-            assert!(public_name(bad).is_err(), "{bad}");
-        }
-    }
-
-    #[test]
-    fn every_switch_changes_its_own_right() {
-        fn distinct<T: Default + Clone + PartialEq>(table: &[Flag<T>]) {
-            for (i, (_, flag)) in table.iter().enumerate() {
-                let mut one = T::default();
-                *flag(&mut one) = true;
-                for (j, (label, other)) in table.iter().enumerate() {
-                    assert_eq!(*other(&mut one), i == j, "{label}");
-                }
-            }
-        }
-        distinct(&PERMISSIONS);
-        distinct(&GROUP_RIGHTS);
-        distinct(&CHANNEL_RIGHTS);
-    }
 
     #[test]
     fn members_have_roles() {
@@ -937,7 +948,7 @@ mod tests {
 
     #[test]
     fn refusals_are_explained() {
-        assert_eq!(explain("USERNAME_OCCUPIED"), "Эта ссылка уже занята");
+        assert_eq!(explain("USERNAME_OCCUPIED"), t("lng_create_channel_link_occupied"));
         assert!(explain("SOMETHING").contains("SOMETHING"));
     }
 }
