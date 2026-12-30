@@ -9,7 +9,11 @@ use crate::{
     kit::input::{InputEvent, TextInput},
     telegram::model::{self, ChatKind},
     media::record::FilmWriter,
-    settings::window::{Private, Settings, danger, gap, head, note, row},
+    kit::lang::{t, tf, tn},
+    settings::window::{
+        Access, Exceptions, PERIODS, Page, Private, Settings, Wheel, Who, after, danger, gap, head, note, period, row,
+        row_link, wheels,
+    },
     kit::theme::c,
     ui::{Rustgram, avatar},
     media::video,
@@ -29,7 +33,7 @@ use std::{
 use tdlib_rs::{
     enums::{
         self, AuthenticationCodeType, InputChatPhoto, InputFile, PhoneNumberCodeType,
-        UserFullInfo, UserPrivacySettingRule as Rule,
+        UserFullInfo,
     },
     functions, types,
 };
@@ -49,6 +53,8 @@ pub enum Step {
         chat: i64,
         /// Only suggested to the contact
         suggest: bool,
+        /// For those from whom the user hides the others
+        public: bool,
         path: PathBuf,
         /// The film, when `path` is only its first picture
         film: Option<PathBuf>,
@@ -60,6 +66,7 @@ pub enum Step {
         grabbed: Option<((f32, f32), (f32, f32))>,
     },
     DropPicture,
+    DropPublic,
     Phone,
     PhoneCode { phone: String, how: String },
     /// A new password. The old one is asked for if there is one.
@@ -86,6 +93,27 @@ pub enum Step {
     Give { chat: i64, user: i64 },
     /// The name of a video chat
     Room { room: i32 },
+    /// Whether the messages of new chats delete themselves from now on
+    Timer { seconds: i32 },
+    /// After how long they do
+    Period { wheel: Wheel },
+    /// The day, the month and the year of one's birth
+    Birthday { wheels: [Wheel; 3] },
+    /// A kind of chats is turned on or off, though some do not follow it.
+    Scope { kind: ChatKind, count: i64 },
+    /// All chats of a kind notify as usual again.
+    ClearAlerts { kind: ChatKind },
+    /// The card of a device. This one can only be looked at.
+    Session { id: i64, own: bool },
+    /// The name of this device
+    Device,
+    /// The card of a site
+    Site { id: i64 },
+    /// The bot of the site can be blocked at the same time.
+    LeaveSite { id: i64, domain: String, bot: i64, block: bool },
+    /// What bots were told for a purchase is deleted. `sure` once it was
+    /// asked about for the second time.
+    Forget { shipping: bool, payment: bool, sure: bool },
 }
 
 /// A box that stays open until Telegram has agreed.
@@ -109,69 +137,29 @@ enum Outcome {
     Bot(types::CallbackQueryAnswer),
 }
 
-/// People and groups that a privacy setting always or never lets in.
+/// What people and groups are chosen for
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Purpose {
+    /// A privacy setting always lets them in, or never.
+    Rule(Private, bool),
+    /// They see the stories for close friends.
+    Friends,
+    /// Their messages delete themselves as in new chats.
+    Timer,
+    /// They do not notify as others of their kind do.
+    Alerts(ChatKind),
+    /// They become blocked.
+    Block,
+}
+
+/// The box where people and groups are chosen
 #[derive(Clone)]
 pub struct Except {
-    /// Nothing for the list of close friends
-    private: Option<Private>,
-    allow: bool,
-    people: Vec<i64>,
-    groups: Vec<i64>,
+    purpose: Purpose,
+    chosen: Exceptions,
     /// Those that were chosen when the box opened stay at the top.
-    first: Vec<i64>,
+    first: Exceptions,
     pub find: Entity<TextInput>,
-}
-
-/// The chosen people and groups of one kind.
-fn chosen(rules: &[Rule], allow: bool) -> (Vec<i64>, Vec<i64>) {
-    let (mut people, mut groups) = (Vec::new(), Vec::new());
-    for rule in rules {
-        match rule {
-            Rule::AllowUsers(rule) if allow => people.extend(&rule.user_ids),
-            Rule::RestrictUsers(rule) if !allow => people.extend(&rule.user_ids),
-            Rule::AllowChatMembers(rule) if allow => groups.extend(&rule.chat_ids),
-            Rule::RestrictChatMembers(rule) if !allow => groups.extend(&rule.chat_ids),
-            _ => {}
-        }
-    }
-    (people, groups)
-}
-
-/// The same rules with other exceptions of one kind. Nobody stays in both.
-fn with_exceptions(rules: &[Rule], allow: bool, people: &[i64], groups: &[i64]) -> Vec<Rule> {
-    let (mut other_people, mut other_groups) = chosen(rules, !allow);
-    other_people.retain(|id| !people.contains(id));
-    other_groups.retain(|id| !groups.contains(id));
-    let mine = (people.to_vec(), groups.to_vec());
-    let other = (other_people, other_groups);
-    let (yes, no) = if allow { (mine, other) } else { (other, mine) };
-    let mut new = Vec::new();
-    // The first match counts, and a person is more exact than a group.
-    if !yes.0.is_empty() {
-        new.push(Rule::AllowUsers(types::UserPrivacySettingRuleAllowUsers { user_ids: yes.0 }));
-    }
-    if !no.0.is_empty() {
-        new.push(Rule::RestrictUsers(types::UserPrivacySettingRuleRestrictUsers { user_ids: no.0 }));
-    }
-    if !yes.1.is_empty() {
-        let rule = types::UserPrivacySettingRuleAllowChatMembers { chat_ids: yes.1 };
-        new.push(Rule::AllowChatMembers(rule));
-    }
-    if !no.1.is_empty() {
-        let rule = types::UserPrivacySettingRuleRestrictChatMembers { chat_ids: no.1 };
-        new.push(Rule::RestrictChatMembers(rule));
-    }
-    let named = |rule: &Rule| {
-        matches!(
-            rule,
-            Rule::AllowUsers(_)
-                | Rule::RestrictUsers(_)
-                | Rule::AllowChatMembers(_)
-                | Rule::RestrictChatMembers(_)
-        )
-    };
-    new.extend(rules.iter().filter(|rule| !named(rule)).cloned());
-    new
 }
 
 /// How far a picture can be enlarged.
@@ -392,6 +380,7 @@ fn problem(step: &Step, texts: &[String]) -> Option<&'static str> {
                 None
             }
         }
+        Step::Forget { shipping: false, payment: false, .. } => Some(t("own_forget_nothing")),
         Step::Email if texts[0].is_empty() => Some("Введите текущий пароль"),
         Step::Email if !text(1).contains('@') => Some("Проверьте адрес почты"),
         _ => None,
@@ -406,7 +395,7 @@ async fn send(step: Step, texts: Vec<String>, me: i64, client: i32) -> Result<Ou
     };
     Ok(match step {
         // The picture has been cut out before.
-        Step::Picture { path, film, chat, suggest, .. } => {
+        Step::Picture { path, film, chat, suggest, public, .. } => {
             let moving = film.is_some();
             let photo = InputFile::Local(types::InputFileLocal {
                 path: film.unwrap_or(path).to_string_lossy().into_owned(),
@@ -431,8 +420,27 @@ async fn send(step: Step, texts: Vec<String>, me: i64, client: i32) -> Result<Ou
                 functions::set_chat_photo(chat, Some(photo), client).await?;
                 return Ok(Outcome::Done("Фото изменено"));
             }
-            functions::set_profile_photo(photo, false, client).await?;
-            Outcome::Done("Фото профиля изменено")
+            functions::set_profile_photo(photo, public, client).await?;
+            Outcome::Done(if public { t("own_public_photo_set") } else { "Фото профиля изменено" })
+        }
+        Step::DropPublic => {
+            let UserFullInfo::UserFullInfo(info) = functions::get_user_full_info(me, client).await?;
+            if let Some(photo) = info.public_photo {
+                functions::delete_profile_photo(photo.id, client).await?;
+            }
+            Outcome::Done(t("own_public_photo_gone"))
+        }
+        Step::Forget { shipping, payment, sure: false } => {
+            Outcome::Next(Step::Forget { shipping, payment, sure: true })
+        }
+        Step::Forget { shipping, payment, .. } => {
+            if shipping {
+                functions::delete_saved_order_info(client).await?;
+            }
+            if payment {
+                functions::delete_saved_credentials(client).await?;
+            }
+            Outcome::Done(t("own_forget_done"))
         }
         Step::DropPicture => {
             let UserFullInfo::UserFullInfo(info) = functions::get_user_full_info(me, client).await?;
@@ -518,6 +526,14 @@ async fn send(step: Step, texts: Vec<String>, me: i64, client: i32) -> Result<Ou
         }
         // It is sent by the window itself.
         Step::Place { .. } | Step::Code { .. } | Step::DropCode => Outcome::Done(""),
+        Step::Timer { .. }
+        | Step::Period { .. }
+        | Step::Birthday { .. }
+        | Step::Scope { .. }
+        | Step::ClearAlerts { .. } => {
+            Outcome::Done("")
+        }
+        Step::Session { .. } | Step::Device | Step::Site { .. } | Step::LeaveSite { .. } => Outcome::Done(""),
     })
 }
 
@@ -533,7 +549,13 @@ fn pretend(
         Some(types::EmailAddressAuthenticationCodeInfo { email_address_pattern: pattern, length: 5 })
     };
     Ok(match step {
+        Step::Picture { public: true, .. } => Outcome::Done(t("own_public_photo_set")),
         Step::Picture { .. } => Outcome::Done("Фото профиля изменено"),
+        Step::DropPublic => Outcome::Done(t("own_public_photo_gone")),
+        Step::Forget { shipping, payment, sure: false } => {
+            Outcome::Next(Step::Forget { shipping, payment, sure: true })
+        }
+        Step::Forget { .. } => Outcome::Done(t("own_forget_done")),
         Step::DropPicture => Outcome::Done("Фото профиля удалено"),
         Step::Phone => Outcome::Next(Step::PhoneCode {
             phone: phone_number(&texts[0]).unwrap_or_default(),
@@ -556,6 +578,15 @@ fn pretend(
         Step::Renew { login: true, .. }
         | Step::Place { .. }
         | Step::Code { .. }
+        | Step::Timer { .. }
+        | Step::Period { .. }
+        | Step::Birthday { .. }
+        | Step::Scope { .. }
+        | Step::ClearAlerts { .. }
+        | Step::Session { .. }
+        | Step::Device
+        | Step::Site { .. }
+        | Step::LeaveSite { .. }
         | Step::DropCode => {
             Outcome::Done("Новый пароль сохранён")
         }
@@ -610,6 +641,25 @@ pub fn form_words(form: &Form) -> (&'static str, &'static str, &'static str) {
         Step::Room { .. } => ("Название звонка", "Сохранить", "lightButtonFg"),
         Step::Note { .. } => ("Заметка", "Сохранить", "lightButtonFg"),
         Step::DropCode => ("Выключить код-пароль", "Выключить", "attentionButtonFg"),
+        Step::DropPublic => (t("lng_edit_privacy_profile_photo_public_remove"), "Удалить", "attentionButtonFg"),
+        Step::Timer { .. } => (t("lng_settings_ttl_title"), t("lng_sure_enable"), "lightButtonFg"),
+        Step::Period { .. } => (t("lng_manage_messages_ttl_title"), t("lng_settings_save"), "lightButtonFg"),
+        Step::Birthday { .. } => (t("lng_settings_birthday_title"), t("lng_settings_save"), "lightButtonFg"),
+        Step::Scope { .. } => (t("lng_notification_exceptions_title"), t("lng_box_ok"), "lightButtonFg"),
+        Step::ClearAlerts { .. } => {
+            let button = t("lng_notification_exceptions_clear_button");
+            (t("lng_notification_exceptions_clear"), button, "attentionButtonFg")
+        }
+        Step::Session { own: true, .. } => (t("lng_sessions_info"), "", "lightButtonFg"),
+        Step::Session { .. } => (t("lng_sessions_info"), t("lng_sessions_terminate"), "attentionButtonFg"),
+        Step::Device => (t("lng_settings_rename_device_title"), t("lng_settings_save"), "lightButtonFg"),
+        Step::Site { .. } => (t("lng_sessions_info"), t("lng_settings_disconnect"), "attentionButtonFg"),
+        Step::LeaveSite { .. } => {
+            (t("lng_settings_disconnect_title"), t("lng_settings_disconnect"), "attentionButtonFg")
+        }
+        Step::Forget { .. } => {
+            (t("lng_clear_payment_info_title"), t("lng_clear_payment_info_clear"), "attentionButtonFg")
+        }
     };
     (title, if form.busy { "Подождите..." } else { action }, color)
 }
@@ -696,7 +746,11 @@ impl Rustgram {
             fields.push(field);
         };
         match &step {
-            Step::Picture { .. } | Step::DropPicture => {}
+            Step::Picture { .. } | Step::DropPicture | Step::DropPublic => {}
+            Step::Timer { .. } | Step::Period { .. } | Step::Birthday { .. } | Step::Forget { .. } => {}
+            Step::Scope { .. } | Step::ClearAlerts { .. } => {}
+            Step::Session { .. } | Step::Site { .. } | Step::LeaveSite { .. } => {}
+            Step::Device => field(t("lng_settings_device_name"), false),
             Step::Phone => field("Новый номер, например +7...", false),
             Step::PhoneCode { .. } | Step::EmailCode { .. } | Step::Recover { .. } => {
                 field("Код", false)
@@ -737,6 +791,9 @@ impl Rustgram {
         if let Step::Note { user } = &step {
             let old = self.notes.get(user).cloned().unwrap_or_default();
             fields[0].update(cx, |field, cx| field.set(&old, cx));
+        }
+        if let (Step::Device, Some(name)) = (&step, self.layout.device.clone()) {
+            fields[0].update(cx, |field, cx| field.set(&name, cx));
         }
         if let Step::Room { room } = &step {
             let old = self.rooms.get(room).map(|info| info.title.clone()).unwrap_or_default();
@@ -787,6 +844,11 @@ impl Rustgram {
         self.notes.insert(user, note);
     }
 
+    /// What the open form is about, for the parts of it that change
+    pub fn form_step(&mut self) -> Option<&mut Step> {
+        self.form().filter(|form| !form.busy).map(|form| &mut form.step)
+    }
+
     fn form(&mut self) -> Option<&mut Form> {
         match &mut self.dialog {
             Some(Dialog::Form(form)) => Some(form),
@@ -812,6 +874,53 @@ impl Rustgram {
                 Err(error) => self.form_failed(form.number, error, cx),
             }
             return;
+        }
+        // These say what they have to say by themselves.
+        match &form.step {
+            Step::Timer { seconds } => {
+                self.close_dialog(window, cx);
+                return self.start_timer(*seconds, cx);
+            }
+            Step::Period { wheel } => {
+                self.close_dialog(window, cx);
+                return self.ask_timer(PERIODS[wheel.index()], window, cx);
+            }
+            Step::Birthday { wheels } => {
+                self.close_dialog(window, cx);
+                return self.set_birthday(Some(Self::birthday_chosen(wheels)), cx);
+            }
+            Step::Scope { kind, .. } => {
+                self.close_dialog(window, cx);
+                return self.toggle_scope(*kind, cx);
+            }
+            Step::ClearAlerts { kind } => {
+                self.close_dialog(window, cx);
+                return self.clear_alerts(*kind, cx);
+            }
+            Step::Session { id, own } => {
+                self.close_dialog(window, cx);
+                if !own {
+                    self.ask(Dialog::EndSession { id: Some(*id) }, window, cx);
+                }
+                return;
+            }
+            Step::Device => {
+                self.close_dialog(window, cx);
+                return self.rename_device(&texts[0], cx);
+            }
+            Step::Site { id } => {
+                self.close_dialog(window, cx);
+                return self.ask_leave_site(*id, window, cx);
+            }
+            Step::LeaveSite { id, bot, block, .. } => {
+                self.close_dialog(window, cx);
+                self.leave_site(*id, cx);
+                if *block {
+                    self.block_sender(*bot, true, cx);
+                }
+                return;
+            }
+            _ => {}
         }
         // Other steps may have no fields at all.
         if let Step::Place { chat } = &form.step
@@ -862,6 +971,7 @@ impl Rustgram {
                             }
                         }
                         (Step::Tag { kind }, Some(label)) => this.tag_named(kind, label),
+                        (Step::Picture { public: true, .. } | Step::DropPublic, _) => this.load_guests(cx),
                         _ => {}
                     }
                     if client.is_none() {
@@ -881,6 +991,16 @@ impl Rustgram {
     fn pretend_changed(&mut self, step: &Step) {
         const PICTURE: i32 = -77;
         let me = self.me;
+        if let Step::Picture { public: true, path, .. } = step {
+            std::rc::Rc::make_mut(&mut self.files).insert(PICTURE - 1, path.clone());
+        }
+        if matches!(step, Step::Picture { public: true, .. } | Step::DropPublic) {
+            let there = !matches!(step, Step::DropPublic);
+            if let Some(settings) = &mut self.settings {
+                settings.public_photo = Some(there.then_some((1, PICTURE - 1)));
+            }
+            return;
+        }
         if let Step::Picture { path, chat, .. } = step
             && let Some(chat) = self.chat_mut(*chat)
         {
@@ -1039,7 +1159,22 @@ impl Rustgram {
             Step::Code { .. } => "Можно цифры и буквы. Если забыть код, придётся выйти из \
                                   аккаунтов и войти заново."
                 .into(),
-            Step::DropCode => String::new(),
+            Step::DropCode | Step::Period { .. } | Step::Birthday { .. } => String::new(),
+            Step::Session { .. } | Step::Device | Step::Site { .. } => String::new(),
+            Step::LeaveSite { domain, .. } => tf("lng_settings_disconnect_sure", &[("domain", domain)]),
+            Step::DropPublic => t("lng_edit_privacy_profile_photo_public_about").into(),
+            Step::Timer { seconds } => tf("lng_settings_ttl_after_sure", &[("after_duration", &after(*seconds))]),
+            Step::Scope { kind, count } => {
+                let key = match kind {
+                    ChatKind::Private => "lng_notification_about_private_chats",
+                    ChatKind::Group => "lng_notification_about_groups",
+                    ChatKind::Channel => "lng_notification_about_channels",
+                };
+                tn(key, *count, &[]).replace("**", "")
+            }
+            Step::ClearAlerts { .. } => t("lng_notification_exceptions_clear_sure").into(),
+            Step::Forget { sure: false, .. } => t("lng_clear_payment_info_sure").into(),
+            Step::Forget { .. } => t("lng_clear_payment_info_confirm").into(),
             Step::Press { chat, .. } => format!(
                 "«{}» просит подтвердить это действие. Пароль проверит Telegram, бот его не увидит.",
                 self.chat_name(*chat)
@@ -1061,6 +1196,63 @@ impl Rustgram {
             }
             _ => None,
         };
+        let period = match &form.step {
+            Step::Period { wheel } => {
+                Some(wheels(vec![self.wheel(0, 1., wheel, |i| period(PERIODS[i]), cx)]))
+            }
+            Step::Birthday { wheels } => Some(self.birthday_box(wheels, cx)),
+            _ => None,
+        };
+        let view = match form.step {
+            Step::Scope { kind, .. } => {
+                let open = cx.listener(move |this, _, window, cx| {
+                    this.close_dialog(window, cx);
+                    this.turn_to(Page::Kind(kind as u8), window, cx)
+                });
+                Some(row_link(t("lng_notification_exceptions_view"), open).mt(px(16.)))
+            }
+            _ => None,
+        };
+        let card = match form.step {
+            Step::Session { id, .. } => self.session_card(id, cx),
+            Step::Site { id } => self.site_card(id),
+            _ => None,
+        };
+        type Flip = fn(&mut Step) -> Option<&mut bool>;
+        let marks: Vec<(&'static str, String, bool, Flip)> = match &form.step {
+            Step::Forget { shipping, payment, sure: false } => vec![
+                ("forget-shipping", t("lng_clear_payment_info_shipping").into(), *shipping, |step| match step {
+                    Step::Forget { shipping, .. } => Some(shipping),
+                    _ => None,
+                }),
+                ("forget-payment", t("lng_clear_payment_info_payment").into(), *payment, |step| match step {
+                    Step::Forget { payment, .. } => Some(payment),
+                    _ => None,
+                }),
+            ],
+            Step::LeaveSite { bot, block, .. } if *bot != 0 => {
+                let label = tf("lng_settings_disconnect_block", &[("name", &self.chat_name(*bot))]);
+                vec![("leave-block", label, *block, |step| match step {
+                    Step::LeaveSite { block, .. } => Some(block),
+                    _ => None,
+                })]
+            }
+            _ => Vec::new(),
+        };
+        let marks = marks.into_iter().map(|(id, label, on, part)| {
+            let row = div().id(id).mt(px(16.)).flex().items_center().gap(px(12.)).cursor_pointer();
+            crate::ui::key_stop(row, "windowBgOver").child(Mark(on)).child(label).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    if let Some(mark) = this.form_step().and_then(part) {
+                        *mark = !on;
+                    }
+                    if let Some(form) = this.form() {
+                        form.error = None;
+                    }
+                    cx.notify();
+                },
+            ))
+        });
         let map = matches!(form.step, Step::Place { .. })
             .then(|| crate::messages::places::read(form.fields[0].read(cx).text()))
             .flatten()
@@ -1072,6 +1264,10 @@ impl Rustgram {
         div()
             .children(picture)
             .when(!words.is_empty(), |el| el.child(quiet(words)))
+            .children(period)
+            .children(view)
+            .children(marks)
+            .children(card)
             .children(form.fields.iter().map(|field| {
                 div()
                     .mt(px(10.))
@@ -1278,7 +1474,9 @@ impl Rustgram {
             let _ = this.update_in(cx, |this, window, cx| match ready {
                 Ok((path, size)) => {
                     let suggest = std::mem::take(&mut this.suggesting) && chat > 0;
-                    this.ask_form(Step::Picture { chat, suggest, path, film, size, at: (0.5, 0.5), zoom: 1., grabbed: None }, window, cx)
+                    let next = this.settings.as_mut().filter(|_| chat == 0);
+                    let public = next.is_some_and(|settings| std::mem::take(&mut settings.public_next));
+                    this.ask_form(Step::Picture { chat, suggest, public, path, film, size, at: (0.5, 0.5), zoom: 1., grabbed: None }, window, cx)
                 }
                 Err(error) => {
                     eprintln!("profile picture: {error:#}");
@@ -1392,7 +1590,18 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) {
         let rules = self.settings.as_ref().and_then(|settings| settings.rules.get(&private));
-        let Some((people, groups)) = rules.map(|rules| chosen(rules, allow)) else { return };
+        let Some(chosen) = rules.map(|access| access.exceptions(allow).clone()) else { return };
+        self.choose_people(Purpose::Rule(private, allow), chosen, window, cx);
+    }
+
+    /// Opens the box where people and groups are chosen.
+    pub fn choose_people(
+        &mut self,
+        purpose: Purpose,
+        chosen: Exceptions,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let find = cx.new(|cx| TextInput::new("Поиск", cx));
         cx.subscribe(&find, |_, _, event, cx| {
             if matches!(event, InputEvent::Changed) {
@@ -1400,8 +1609,7 @@ impl Rustgram {
             }
         })
         .detach();
-        let first = people.iter().chain(&groups).copied().collect();
-        self.ask(Dialog::Except(Except { private: Some(private), allow, people, groups, first, find }), window, cx);
+        self.ask(Dialog::Except(Except { purpose, first: chosen.clone(), chosen, find }), window, cx);
     }
 
     /// Who sees the stories for close friends
@@ -1423,16 +1631,7 @@ impl Rustgram {
     }
 
     fn show_friends(&mut self, people: Vec<i64>, window: &mut Window, cx: &mut Context<Self>) {
-        let find = cx.new(|cx| TextInput::new("Поиск", cx));
-        cx.subscribe(&find, |_, _, event, cx| {
-            if matches!(event, InputEvent::Changed) {
-                cx.notify();
-            }
-        })
-        .detach();
-        let first = people.clone();
-        let except = Except { private: None, allow: true, people, groups: Vec::new(), first, find };
-        self.ask(Dialog::Except(except), window, cx);
+        self.choose_people(Purpose::Friends, Exceptions { people, ..Default::default() }, window, cx);
     }
 
     fn save_friends(&mut self, people: Vec<i64>, cx: &mut Context<Self>) {
@@ -1446,34 +1645,39 @@ impl Rustgram {
     }
 
     pub fn save_except(&mut self, except: Except, cx: &mut Context<Self>) {
-        let Except { private, allow, people, groups, first, .. } = except;
-        let Some(private) = private else {
-            if people != first {
-                self.save_friends(people, cx);
-            }
+        let Except { purpose, chosen, first, .. } = except;
+        if chosen == first {
             return;
-        };
-        let rules = self.settings.as_ref().and_then(|settings| settings.rules.get(&private));
-        let Some(rules) = rules else { return };
-        if chosen(rules, allow) != (people.clone(), groups.clone()) {
-            let new = with_exceptions(rules, allow, &people, &groups);
-            self.store_rules(private, new, cx);
+        }
+        match purpose {
+            Purpose::Friends => self.save_friends(chosen.people, cx),
+            Purpose::Block => chosen.people.into_iter().for_each(|id| self.block_sender(id, true, cx)),
+            Purpose::Timer => self.time_chats([chosen.people, chosen.groups].concat(), cx),
+            Purpose::Alerts(kind) => self.add_alerts(kind, [chosen.people, chosen.groups].concat(), cx),
+            Purpose::Rule(private, allow) => {
+                let rules = self.settings.as_ref().and_then(|settings| settings.rules.get(&private));
+                if let Some(access) = rules {
+                    let new = access.with_exceptions(allow, chosen);
+                    self.store_rules(private, new, cx);
+                }
+            }
         }
     }
 
     pub fn except_box(&self, except: &Except, scale: f32, cx: &mut Context<Self>) -> Div {
         let query = except.find.read(cx).text().trim().to_lowercase();
         // The chosen ones first, then chats from the newest, then other contacts
-        let mut ids: Vec<(i64, bool)> = except.first.iter().map(|id| (*id, *id < 0)).collect();
+        let (first, now) = (&except.first, &except.chosen);
+        let mut ids: Vec<(i64, bool)> = first.people.iter().chain(&first.groups).map(|id| (*id, *id < 0)).collect();
         let mut chats: Vec<&model::Chat> = self
             .chats
             .iter()
-            .filter(|chat| match chat.kind {
-                ChatKind::Private => {
-                    chat.peer != self.me && self.people.get(&chat.peer).is_none_or(|p| !p.bot)
-                }
-                ChatKind::Group => true,
-                ChatKind::Channel => false,
+            .filter(|chat| match (except.purpose, chat.kind) {
+                (Purpose::Alerts(kind), other) => kind == other,
+                (Purpose::Block, other) => other == ChatKind::Private,
+                (_, ChatKind::Private) => self.people.get(&chat.peer).is_none_or(|p| !p.bot),
+                (_, ChatKind::Group) => true,
+                (_, ChatKind::Channel) => false,
             })
             .collect();
         let place = |chat: &model::Chat| {
@@ -1482,20 +1686,26 @@ impl Rustgram {
         chats.retain(|chat| place(chat).is_some());
         chats.sort_by_key(|chat| std::cmp::Reverse(place(chat)));
         ids.extend(chats.iter().map(|chat| match chat.kind {
-            ChatKind::Group => (chat.id, true),
-            _ => (chat.peer, false),
+            ChatKind::Private => (chat.peer, false),
+            _ => (chat.id, true),
         }));
         let mut contacts: Vec<_> = self.people.iter().filter(|(_, person)| person.contact).collect();
         contacts.sort_by(|a, b| a.1.name.cmp(&b.1.name));
-        ids.extend(contacts.iter().map(|(id, _)| (**id, false)));
+        // The others are about chats that are there.
+        if matches!(except.purpose, Purpose::Rule(..) | Purpose::Friends | Purpose::Block) {
+            ids.extend(contacts.iter().map(|(id, _)| (**id, false)));
+        }
         let mut seen = std::collections::HashSet::new();
         ids.retain(|(id, _)| seen.insert(*id) && *id != self.me);
-        if except.private.is_none() {
+        if except.purpose == Purpose::Friends {
             // Only contacts can be close friends.
             ids.retain(|(id, group)| {
                 let contact = self.people.get(id).is_some_and(|person| person.contact);
-                !group && (contact || except.first.contains(id))
+                !group && (contact || first.people.contains(id))
             });
+        }
+        if let (Purpose::Block, Some(settings)) = (except.purpose, &self.settings) {
+            ids.retain(|(id, _)| !settings.blocked.ids.contains(id));
         }
         let rows: Vec<_> = ids
             .into_iter()
@@ -1507,9 +1717,21 @@ impl Rustgram {
                     (true, true) => "Группа".into(),
                     (true, false) => "Пользователь".into(),
                 };
-                let photo = self.people.get(&id).and_then(|person| self.files.get(&person.photo));
-                let photo = photo.or(self.chat(id).and_then(|chat| chat.photo.as_ref()));
-                let on = except.people.contains(&id) || except.groups.contains(&id);
+                let photo = self.face_of(id);
+                let on = now.people.contains(&id) || now.groups.contains(&id);
+                let about = match except.purpose {
+                    Purpose::Timer => match self.chat(id).map_or(0, |chat| chat.timer) {
+                        0 => Some(t("lng_settings_ttl_select_chats_status_disabled").to_string()),
+                        time => {
+                            Some(tf("lng_settings_ttl_select_chats_status", &[("after_duration", &after(time))]))
+                        }
+                    },
+                    Purpose::Alerts(_) => {
+                        let muted = self.chat(id).is_some_and(|chat| chat.muted);
+                        Some(t(if muted { "lng_notification_exceptions_muted" } else { "lng_notification_exceptions_unmuted" }).into())
+                    }
+                    _ => group.then(|| "все участники".into()),
+                };
                 div()
                     .id(("except", id as u64))
                     .flex()
@@ -1526,19 +1748,15 @@ impl Rustgram {
                             .flex_1()
                             .min_w_0()
                             .child(div().truncate().child(emoji::text(&name)))
-                            .when(group, |el| {
-                                el.child(
-                                    div()
-                                        .text_color(c("windowSubTextFg"))
-                                        .text_size(px(12.))
-                                        .child("все участники"),
-                                )
-                            }),
+                            .children(about.map(|about| {
+                                div().text_color(c("windowSubTextFg")).text_size(px(12.)).child(about)
+                            })),
                     )
                     .when(on, |el| el.child(icon("history_sent", c("windowActiveTextFg"), scale)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(Dialog::Except(except)) = &mut this.dialog {
-                            let list = if group { &mut except.groups } else { &mut except.people };
+                            let chosen = &mut except.chosen;
+                            let list = if group { &mut chosen.groups } else { &mut chosen.people };
                             match list.iter().position(|other| *other == id) {
                                 Some(at) => drop(list.remove(at)),
                                 None => list.push(id),
@@ -1548,6 +1766,57 @@ impl Rustgram {
                     }))
             })
             .collect();
+        // Kinds of users stand above the list: PrivacyExceptionsBoxController
+        let mut kinds = Vec::new();
+        if let Purpose::Rule(private, allow) = except.purpose
+            && query.is_empty()
+        {
+            let mut kind = |id: &'static str, sign, label, about, on: bool, change: fn(&mut Exceptions)| {
+                kinds.push(
+                    div()
+                        .id(id)
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .px(px(24.))
+                        .py(px(6.))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(c("windowBgOver")))
+                        .child(
+                            div()
+                                .flex_none()
+                                .size(px(32.))
+                                .rounded_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .bg(c("windowBgActive"))
+                                .child(icon(sign, c("windowFgActive"), scale)),
+                        )
+                        .child(div().flex_1().min_w_0().child(t(label)).child(
+                            div().truncate().text_color(c("windowSubTextFg")).text_size(px(12.)).child(t(about)),
+                        ))
+                        .when(on, |el| el.child(icon("history_sent", c("windowActiveTextFg"), scale)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(Dialog::Except(except)) = &mut this.dialog {
+                                change(&mut except.chosen);
+                            }
+                            cx.notify();
+                        })),
+                )
+            };
+            if private.by_premium(allow) {
+                let (label, about) = ("lng_edit_privacy_premium", "lng_edit_privacy_premium_status");
+                kind("except-premium", "menu_star", label, about, now.premium, |chosen| chosen.premium = !chosen.premium);
+            }
+            if private.by_bots() {
+                let (label, about) = ("lng_edit_privacy_miniapps", "lng_edit_privacy_miniapps_status");
+                kind("except-bots", "folders_folders_bots", label, about, now.bots, |chosen| chosen.bots = !chosen.bots);
+            }
+        }
+        let title = |key| {
+            div().px(px(24.)).pt(px(8.)).pb(px(4.)).text_color(c("windowSubTextFg")).text_size(px(12.)).child(t(key))
+        };
         div()
             .child(
                 div()
@@ -1563,28 +1832,29 @@ impl Rustgram {
                     .mx(px(-24.))
                     .h(px(300.))
                     .overflow_y_scroll()
+                    .when(!kinds.is_empty(), |el| {
+                        el.child(title("lng_edit_privacy_user_types"))
+                            .children(kinds)
+                            .child(title("lng_edit_privacy_users_and_groups"))
+                    })
                     .children(rows),
             )
     }
 
-    /// The two rows below the choice of a privacy setting.
-    pub fn except_rows(
-        &self,
-        rules: &[Rule],
-        private: Private,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        [(true, "Всегда разрешать"), (false, "Всегда запрещать")]
+    /// The rows below the choice of a privacy setting: only those that change
+    /// something for it.
+    pub fn except_rows(&self, access: &Access, private: Private, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        [(true, "always_empty"), (false, "never_empty")]
             .into_iter()
+            .filter(|(allow, _)| access.offers(*allow))
             .map(|(allow, label)| {
-                let (people, groups) = chosen(rules, allow);
-                let count = match people.len() + groups.len() {
-                    0 => "Добавить".to_string(),
-                    count => count.to_string(),
-                };
-                row(if allow { "except-allow" } else { "except-refuse" }, label, count)
+                let id = if allow { "except-allow" } else { "except-refuse" };
+                row(id, private.words(label), access.exceptions(allow).words())
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.ask_except(private, allow, window, cx)
+                        let who = if allow { Who::Nobody } else { Who::All };
+                        if !this.rule_locked(private, who, cx) {
+                            this.ask_except(private, allow, window, cx)
+                        }
                     }))
                     .into_any_element()
             })
@@ -1631,6 +1901,7 @@ impl Rustgram {
                             button("picture-new", "settings_photo", "Выбрать фото")
                                 .right(px(-8.))
                                 .on_click(cx.listener(|this, _, window, cx| {
+                                    this.change_settings(|settings| settings.public_next = false, cx);
                                     this.pick_picture(0, window, cx)
                                 })),
                         )
@@ -1676,12 +1947,27 @@ impl RenderOnce for Sign {
     }
 }
 
+/// A box that is marked or not, for the same reason
+#[derive(IntoElement)]
+struct Mark(bool);
+
+impl RenderOnce for Mark {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        crate::kit::toggles::check(self.0, window.scale_factor())
+    }
+}
+
 impl Except {
     pub fn title(&self) -> &'static str {
-        if self.private.is_none() {
-            return "Близкие друзья";
+        match self.purpose {
+            Purpose::Friends => "Близкие друзья",
+            Purpose::Timer => t("lng_settings_ttl_title"),
+            Purpose::Block => t("lng_blocked_list_add"),
+            Purpose::Alerts(_) => t("lng_notification_exceptions_add"),
+            Purpose::Rule(Private::Unpaid, _) => Private::Unpaid.label(),
+            Purpose::Rule(_, true) => t("lng_edit_privacy_calls_always_title"),
+            Purpose::Rule(_, false) => t("lng_edit_privacy_calls_never_title"),
         }
-        if self.allow { "Всегда разрешать" } else { "Всегда запрещать" }
     }
 }
 
@@ -1715,21 +2001,6 @@ mod tests {
         assert_eq!(problem(&step, &texts("a", "b", "")), Some("Пароли не совпадают"));
         assert!(problem(&step, &texts("a", "a", "a")).is_some());
         assert!(problem(&step, &texts("a", "a", "")).is_none());
-    }
-
-    #[test]
-    fn nobody_is_both_let_in_and_refused() {
-        let rules = [Rule::AllowBots, Rule::AllowContacts, Rule::RestrictAll];
-        let refused = with_exceptions(&rules, false, &[1, 2], &[-5]);
-        assert_eq!(chosen(&refused, false), (vec![1, 2], vec![-5]));
-        let both = with_exceptions(&refused, true, &[2, 3], &[]);
-        assert_eq!(chosen(&both, true), (vec![2, 3], vec![]));
-        assert_eq!(chosen(&both, false), (vec![1], vec![-5]));
-        // The other rules stay as they were, after the exceptions.
-        assert_eq!(both[both.len() - 3..], rules);
-        // Without exceptions only they are left.
-        let none = with_exceptions(&with_exceptions(&both, true, &[], &[]), false, &[], &[]);
-        assert_eq!(none, rules);
     }
 
     #[test]

@@ -134,7 +134,6 @@ pub enum Dialog {
     /// Links of a folder, and somebody else's folder
     FolderLinks(crate::chats::folder_links::Links),
     FolderInvite(crate::chats::folder_links::Invite),
-    Birthday { date: Entity<TextInput> },
     /// The caption of a published story, and whether it had no formatting
     Caption { id: i32, field: Entity<TextInput>, old: String, plain: bool },
     /// In whose name to write
@@ -337,7 +336,7 @@ impl Rustgram {
                 let empty = text.read(cx).text().is_empty();
                 window.focus(&if empty { text } else { url }.focus_handle(cx), cx)
             }
-            Dialog::Birthday { date } | Dialog::OfferBirthday { date, .. } => window.focus(&date.focus_handle(cx), cx),
+            Dialog::OfferBirthday { date, .. } => window.focus(&date.focus_handle(cx), cx),
             Dialog::Caption { field, .. }
             | Dialog::Task { field, .. }
             | Dialog::Album { field, .. }
@@ -596,10 +595,6 @@ impl Rustgram {
                 self.offer_birthday(window, cx);
                 return;
             }
-            Some(Dialog::Birthday { .. }) => {
-                self.save_birthday(window, cx);
-                return;
-            }
             Some(Dialog::Journal(_)) => {
                 self.load_journal(cx);
                 return;
@@ -708,7 +703,7 @@ impl Rustgram {
             Dialog::Saved | Dialog::Tune(_) => {}
             Dialog::Journal(_) | Dialog::Speaker { .. } => {}
             Dialog::Stats(stats) => self.leave_stats(&stats, window, cx),
-            Dialog::FolderLinks(_) | Dialog::Birthday { .. } => {}
+            Dialog::FolderLinks(_) => {}
             Dialog::FolderInvite(invite) => self.accept_folder(invite, cx),
             Dialog::LeaveSite { id, .. } => self.leave_site(id, cx),
             Dialog::Terms { id, .. } => self.accept_terms(id, cx),
@@ -1147,13 +1142,6 @@ impl Rustgram {
                 let field = div().pb(px(6.)).border_b_1().border_color(c("shadowFg")).child(date.clone());
                 let body = div().child(field).child(text(note.into()).mt(px(12.)));
                 ("Предложить день рождения", body, "Предложить", "lightButtonFg")
-            }
-            Dialog::Birthday { date } => {
-                let note = "Например, 05.03 или 05.03.1990. Пустое поле убирает дату. \
-                            Кто её видит, можно выбрать в разделе «Конфиденциальность».";
-                let field = div().pb(px(6.)).border_b_1().border_color(c("shadowFg")).child(date.clone());
-                let body = div().child(field).child(text(note.into()).mt(px(12.)));
-                ("День рождения", body, "Сохранить", "lightButtonFg")
             }
             Dialog::Journal(journal) => {
                 let (body, action) = self.journal_box(journal, cx);

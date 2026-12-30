@@ -11,19 +11,19 @@
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
 | Окно настроек: список разделов, «назад», закрытие | settings/sections/settings_main.cpp:362 | settings/window/main_page.rs:18; settings/window/mod.rs:307 | есть | – | – | повседневное |
-| Шапка: фото, имя, телефон, имя пользователя | settings/sections/settings_main.cpp:174 | settings/window/main_page.rs:147 | частично | Нет копирования имени и телефона по правой кнопке (эталон :174–185), ссылки «добавить имя пользователя» (:278), клика по фото | S | вид |
-| QR-код своего профиля из шапки настроек | settings/sections/settings_main.cpp:228 | people/profile.rs:550 | частично | В шапке настроек кнопки нет, QR открывается только из своего профиля | S | редкое |
-| Меню «⋮» в шапке: добавить аккаунт, изменить данные, выйти | settings/sections/settings_main.cpp:694 | settings/window/account_page.rs:284; app/accounts.rs:602 | частично | Самого меню нет: выход лежит внизу «Моего аккаунта», добавление аккаунта в главном меню слева | S | повседневное |
-| Поиск по настройкам | settings/settings_search.cpp:144 | — | нет | Поле поиска, индекс всех пунктов с ключевыми словами, недавние запросы, подсказки из FAQ (эталон :559) | L | повседневное |
+| Шапка: фото, имя, телефон, имя пользователя | settings/sections/settings_main.cpp:174 | settings/window/main_page.rs:319 | есть | – | – | вид |
+| QR-код своего профиля из шапки настроек | settings/sections/settings_main.cpp:228 | settings/window/main_page.rs:386 | есть | – | – | редкое |
+| Меню «⋮» в шапке: добавить аккаунт, изменить данные, выйти | settings/sections/settings_main.cpp:694 | settings/window/main_page.rs:231 | есть | – | – | повседневное |
+| Поиск по настройкам | settings/settings_search.cpp:144 | settings/window/search.rs:300; settings/window/search.rs:469 | есть | – | – | повседневное |
 | Масштаб интерфейса | settings/sections/settings_main.cpp:1054; settings/settings_scale_preview.cpp | — | нет | Ползунок, «по умолчанию», превью, перезапуск (эталон :1144). В Rustgram меняется только размер текста сообщений 12–20 (settings/window/main_page.rs), остальное следует DPI Windows. Одного общего места для масштаба нет: см. 08-look-anim.md, «Масштаб интерфейса» | L | вид |
-| Клавиши в настройках | settings/settings_key_navigation.cpp:107 | ui/frame.rs:281 | частично | Работает только Esc (назад); нет стрелок, PageUp/PageDown, Enter и пробела по пунктам | M | вид |
+| Клавиши в настройках | settings/settings_key_navigation.cpp:107 | settings/window/rows.rs:170 | частично | PageUp и PageDown у края списка переходят на другой его конец, эталон останавливается (ui/frame.rs:583) | S | вид |
 | Подсказка «ваш номер ещё актуален?» | settings/sections/settings_main.cpp:862 | — | нет | Плашка по suggestedActionCheckPhoneNumber с ответами «да/нет» | S | редкое |
 | Подсказка «помните облачный пароль?» | settings/sections/settings_main.cpp:979 | — | нет | Плашка по suggestedActionCheckPassword и шаг проверки пароля | S | редкое |
 | Раздел Telegram Premium | settings/sections/settings_main.cpp:511; settings/sections/settings_premium.cpp | — | нет | Весь раздел; подробности у агента 6 | L | платное |
 | «Мои звёзды» и баланс TON | settings/sections/settings_main.cpp:522; settings/sections/settings_main.cpp:540 | — | нет | Оба раздела с балансом и историей; подробности у агента 6 | L | платное |
 | Telegram Business | settings/sections/settings_main.cpp:557; settings/sections/settings_business.cpp; settings/business/* | — | нет | Приветствие, «нет на месте», быстрые ответы, часы работы, адрес, ссылки на чат, вступление, чат-боты (они же «Автоматизация чатов», settings/sections/settings_information.cpp:501). В Rustgram есть только показ чужих данных компании (groups/boosts.rs:89). Подробности у агента 6 | L | платное |
 | «Отправить подарок» | settings/sections/settings_main.cpp:566 | — | нет | Выбор получателя и подарка; подробности у агента 6 | L | платное |
-| Ссылки tg://settings/… на конкретные разделы | core/deep_links/deep_links_settings.cpp:166 | telegram/deep.rs:94 | частично | Любая такая ссылка открывает только главную страницу настроек, без перехода в раздел и подсветки пункта | M | редкое |
+| Ссылки tg://settings/… на конкретные разделы | core/deep_links/deep_links_settings.cpp:166 | settings/window/links.rs:147; telegram/deep.rs:165 | есть | – | – | редкое |
 | Версия программы | settings/sections/settings_advanced.cpp:1159 | settings/window/main_page.rs:213 | есть | – | – | редкое |
 
 ## 2. Мой аккаунт
@@ -31,11 +31,11 @@
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
 | Имя и фамилия | settings/sections/settings_information.cpp:598; boxes/add_contact_box.cpp:1599 | settings/window/account_page.rs:223; settings/window/account_page.rs:137 | есть | – | – | повседневное |
-| «О себе» | settings/sections/settings_information.cpp:683 | settings/window/account_page.rs:225; settings/window/account_page.rs:140 | частично | Нет счётчика оставшихся символов и лимита (70, с Premium 140), ошибка приходит только от сервера | S | повседневное |
-| Имя пользователя | settings/sections/settings_information.cpp:637; boxes/username_box.cpp:247 | settings/window/account_page.rs:226; settings/window/account_page.rs:146 | частично | Нет проверки «свободно/занято/короткое» во время набора (эталон boxes/username_box.cpp:180–219), ссылки t.me/… для копирования, подсказки про покупку на Fragment (:430) | S | повседневное |
+| «О себе» | settings/sections/settings_information.cpp:683 | settings/window/account_page.rs:250; settings/window/account_page.rs:479 | есть | – | – | повседневное |
+| Имя пользователя | settings/sections/settings_information.cpp:637; boxes/username_box.cpp:247 | settings/window/account_page.rs:192; settings/window/account_page.rs:464 | есть | – | – | повседневное |
 | Несколько имён пользователя: включить, выключить, порядок | boxes/peers/edit_peer_usernames_list.cpp:262 | people/names.rs:50; people/names.rs:76 | есть | – | – | редкое |
 | Номер телефона: показ и смена | settings/sections/settings_information.cpp:609 | settings/account.rs:444; settings/account.rs:1630 | есть | В эталоне смены нет (только сообщение «меняйте в мобильном приложении»), Rustgram меняет номер сам | – | редкое |
-| День рождения | settings/sections/settings_information.cpp:441; ui/boxes/edit_birthday_box.cpp:32 | settings/window/account_page.rs:166; settings/window/account_page.rs:19 | частично | Дата вводится строкой ДД.ММ.ГГГГ, нет выбора колёсами, кнопки «сбросить» (эталон :215), ссылки на правило приватности | S | редкое |
+| День рождения | settings/sections/settings_information.cpp:441; ui/boxes/edit_birthday_box.cpp:32 | settings/window/account_page.rs:354; settings/window/account_page.rs:474 | есть | – | – | редкое |
 | Личный канал в профиле | settings/sections/settings_information.cpp:537 | people/looks.rs:55 | есть | – | – | редкое |
 | Цвет имени | settings/sections/settings_information.cpp:1232; boxes/peers/edit_peer_color_box.cpp:2459 | people/looks.rs:33 | частично | Только 7 базовых цветов; нет превью сообщения, расширенных цветов, выбора эмодзи-узора для ответов, коллекционных оформлений | M | платное |
 | Цвет профиля | boxes/peers/edit_peer_color_box.cpp:2458 | people/tints.rs:67 | частично | Нет превью профиля, выбора эмодзи-узора (уже стоящий узор сохраняется: people/tints.rs:107), оформления из подарка | M | платное |
@@ -79,26 +79,26 @@
 | Уведомления на рабочем столе: общий выключатель | settings/sections/settings_notifications.cpp:949 | settings/window/notifications.rs:107; app/notify.rs:649 | есть | – | – | повседневное |
 | Быстрый выключатель в трее и главном меню | tray.cpp:103 | app/tray.rs:148; people/profile.rs:1228 | есть | – | – | повседневное |
 | Показывать текст сообщения | settings/sections/settings_notifications.cpp:863 | settings/window/notifications.rs:115; app/notify.rs:535 | есть | – | – | повседневное |
-| Показывать имя отправителя | settings/sections/settings_notifications.cpp:860 | — | нет | Отдельного выключателя нет, имя чата показано всегда | S | повседневное |
-| Образец уведомления прямо в настройках | settings/sections/settings_notifications.cpp:764 | — | нет | Картинка-превью, которая меняется вместе с переключателями | S | вид |
+| Показывать имя отправителя | settings/sections/settings_notifications.cpp:860 | settings/window/notifications.rs:410; app/notify.rs:205 | есть | – | – | повседневное |
+| Образец уведомления прямо в настройках | settings/sections/settings_notifications.cpp:764 | settings/window/notifications.rs:410 | есть | – | – | вид |
 | Звук уведомлений: выключатель | settings/sections/settings_notifications.cpp:982 | settings/window/notifications.rs:110 | есть | – | – | повседневное |
-| Громкость уведомлений (общая и по типам чатов) | settings/sections/settings_notifications.cpp:995; settings/sections/settings_notifications_type.cpp:404 | — | нет | Ползунки громкости; звук играет через MCI без уровня (app/notify.rs:215) | S | редкое |
-| Мигание значка на панели задач | settings/sections/settings_notifications.cpp:962 | — | нет | FlashWindowEx при новом сообщении и выключатель | S | повседневное |
-| Уведомления от всех аккаунтов или только от активного | settings/sections/settings_notification_accounts.cpp:44 | app/notify.rs:110 | частично | Всегда от всех аккаунтов, выбора нет | S | редкое |
+| Громкость уведомлений (общая и по типам чатов) | settings/sections/settings_notifications.cpp:995; settings/sections/settings_notifications_type.cpp:404 | settings/window/notifications.rs:382; app/notify.rs:433 | есть | – | – | редкое |
+| Мигание значка на панели задач | settings/sections/settings_notifications.cpp:962 | app/notify.rs:823; settings/window/notifications.rs:135 | есть | – | – | повседневное |
+| Уведомления от всех аккаунтов или только от активного | settings/sections/settings_notification_accounts.cpp:44 | settings/window/notifications.rs:122; app/notify.rs:864 | есть | – | – | редкое |
 | Личные чаты, группы, каналы: включить и выключить | settings/sections/settings_notifications.cpp:1197; settings/sections/settings_notifications_type.cpp:685 | settings/window/notifications.rs:123 | есть | – | – | повседневное |
 | Звук для каждого типа чатов | settings/sections/settings_notifications_type.cpp:693 | settings/window/notifications.rs:141; settings/tunes.rs:92 | есть | – | – | повседневное |
 | Свои звуки: выбор, загрузка, прослушивание | boxes/ringtones_box.cpp:117 | settings/tunes.rs:92; settings/tunes.rs:175; settings/tunes.rs:152 | частично | Нет удаления загруженного звука (эталон :199, в TDLib removeSavedNotificationSound) | S | редкое |
-| Исключения: список чатов со своими настройками | settings/sections/settings_notifications_type.cpp:731 | media/downloads.rs:423 | частично | Один общий список без деления по типам; нельзя добавить исключение из настроек (эталон :731), не показано, что именно изменено (эталон :351–360) | M | повседневное |
+| Исключения: список чатов со своими настройками | settings/sections/settings_notifications_type.cpp:731 | settings/window/notifications.rs:514; settings/window/notifications.rs:596 | есть | – | – | повседневное |
 | Удалить все исключения | settings/sections/settings_notifications_type.cpp:739 | media/downloads.rs:405; media/downloads.rs:474 | есть | – | – | редкое |
 | Реакции: от кого уведомлять | settings/sections/settings_notifications_reactions.cpp:181 | settings/window/notifications.rs:158; chats/greet.rs:217 | есть | – | – | редкое |
-| Реакции: показывать отправителя и текст | settings/sections/settings_notifications_reactions.cpp:218 | — | нет | Выключатель show_preview в ReactionNotificationSettings | S | редкое |
+| Реакции: показывать отправителя и текст | settings/sections/settings_notifications_reactions.cpp:218 | settings/window/notifications.rs:474 | есть | – | – | редкое |
 | Голоса в опросах: от кого уведомлять | settings/sections/settings_notifications_reactions.cpp:166 | — | невозможно | нет в TDLib 1.8.61: в TDLib нет такого поля: в reactionNotificationSettings только реакции на сообщения и истории (api.tl:3054); эталон: poll_votes_notify_from (api/api_reactions_notify_settings.cpp:133) | – | редкое |
-| События: «контакт теперь в Telegram» и закреплённые сообщения | settings/sections/settings_notifications.cpp:1247; settings/sections/settings_notifications.cpp:1264 | — | нет | Два выключателя (setOption disable_contact_registered_notifications и поле disable_pinned_message_notifications) | S | редкое |
+| События: «контакт теперь в Telegram» и закреплённые сообщения | settings/sections/settings_notifications.cpp:1247; settings/sections/settings_notifications.cpp:1264 | settings/window/notifications.rs:207; settings/window/notifications.rs:214 | есть | – | – | редкое |
 | Принимать звонки на этом устройстве | settings/sections/settings_notifications.cpp:1298 | settings/window/privacy.rs:646; people/looks.rs:133 | есть | Лежит в списке устройств, а не в уведомлениях | – | редкое |
-| Счётчик непрочитанного: учитывать чаты без звука, папки, считать сообщения | settings/sections/settings_notifications.cpp:1329; settings/sections/settings_notifications.cpp:1346 | — | нет | Три выключателя; сейчас всегда считаются чаты со звуком из основного списка (app/tray.rs:402) | S | повседневное |
+| Счётчик непрочитанного: учитывать чаты без звука, папки, считать сообщения | settings/sections/settings_notifications.cpp:1329; settings/sections/settings_notifications.cpp:1346 | settings/window/notifications.rs:225; app/tray.rs:403 | частично | Переключатель «Учитывать чаты без звука в папках» есть и сохраняется, но счётчики папок его ещё не читают (ui/chat_list.rs:152) | S | повседневное |
 | Системные уведомления Windows вместо своих окон | settings/sections/settings_notifications.cpp:1416 | — | нет | Тосты Windows (WinRT) с ответом и выключатель; сейчас только свои окна (app/notify.rs:282) | M | редкое |
-| Учитывать режим «Не беспокоить» Windows | settings/sections/settings_notifications.cpp:1453 | app/notify.rs:193 | частично | Учитывается всегда, выключателя нет | S | редкое |
-| Экран, угол и число уведомлений | settings/sections/settings_notifications.cpp:1477; settings/sections/settings_notifications.cpp:1548; settings/sections/settings_notifications.cpp:1555 | — | нет | Сейчас жёстко: основной экран, правый нижний угол, три окна (app/notify.rs:151; app/notify.rs:62) | M | повседневное |
+| Учитывать режим «Не беспокоить» Windows | settings/sections/settings_notifications.cpp:1453 | settings/window/notifications.rs:246; app/notify.rs:388 | есть | – | – | редкое |
+| Экран, угол и число уведомлений | settings/sections/settings_notifications.cpp:1477; settings/sections/settings_notifications.cpp:1548; settings/sections/settings_notifications.cpp:1555 | settings/window/notifications.rs:257; settings/window/notifications.rs:313; app/notify.rs:155 | есть | – | – | повседневное |
 | Скрывать содержимое уведомлений под код-паролем | window/notifications_manager.cpp:1283 | app/notify.rs:556 | есть | – | – | редкое |
 
 ## 5. Конфиденциальность
@@ -106,30 +106,30 @@
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
 | Номер телефона: кто видит | settings/sections/settings_privacy_security.cpp:815; settings/settings_privacy_controllers.cpp:485 | settings/window/mod.rs:112; settings/window/privacy.rs:535 | есть | – | – | повседневное |
-| Кто может найти меня по номеру | settings/settings_privacy_controllers.cpp:577 | — | нет | Правило AllowFindingByPhoneNumber и подсказка со ссылкой на профиль (эталон :506–524) | S | повседневное |
+| Кто может найти меня по номеру | settings/settings_privacy_controllers.cpp:577 | settings/window/privacy.rs:713 | есть | – | – | повседневное |
 | Время захода | settings/sections/settings_privacy_security.cpp:825; settings/settings_privacy_controllers.cpp:631 | settings/window/mod.rs:111 | есть | – | – | повседневное |
 | Скрыть время прочтения | settings/settings_privacy_controllers.cpp:691 | settings/window/privacy.rs:270; settings/window/privacy.rs:514 | есть | – | – | редкое |
 | Фотографии профиля: кто видит | settings/sections/settings_privacy_security.cpp:835; settings/settings_privacy_controllers.cpp:1145 | settings/window/mod.rs:113 | есть | – | – | повседневное |
-| Публичное фото для тех, кому основное скрыто | settings/settings_privacy_controllers.cpp:1282 | — | нет | Установка и удаление (setProfilePhoto с is_public); сейчас всегда false (settings/account.rs:434) | M | редкое |
-| Пересылка сообщений | settings/sections/settings_privacy_security.cpp:845; settings/settings_privacy_controllers.cpp:967 | settings/window/mod.rs:116 | частично | Нет образца «так выглядит пересланное сообщение» (эталон :1021) | S | вид |
+| Публичное фото для тех, кому основное скрыто | settings/settings_privacy_controllers.cpp:1282 | settings/window/guests.rs:306; settings/account.rs:423 | есть | – | – | редкое |
+| Пересылка сообщений | settings/sections/settings_privacy_security.cpp:845; settings/settings_privacy_controllers.cpp:967 | settings/window/privacy.rs:742 | есть | – | – | вид |
 | Звонки: кто может звонить | settings/sections/settings_privacy_security.cpp:855; settings/settings_privacy_controllers.cpp:830 | settings/window/mod.rs:117 | есть | – | – | повседневное |
-| Звонки peer-to-peer: с кем разрешены | settings/settings_privacy_controllers.cpp:873 | — | нет | Правило AllowPeerToPeerCalls со своими исключениями | S | редкое |
-| Голосовые сообщения: кто может присылать | settings/sections/settings_privacy_security.cpp:865; settings/settings_privacy_controllers.cpp:1398 | — | нет | Правило AllowPrivateVoiceAndVideoNoteMessages (только с Premium) | S | платное |
-| Сообщения: кто может писать, платные сообщения | settings/sections/settings_privacy_security.cpp:889; boxes/edit_privacy_box.cpp:973 | — | нет | setNewChatPrivacySettings: «контакты и Premium», цена в звёздах, исключения без оплаты (эталон :1033–1106) | M | платное |
+| Звонки peer-to-peer: с кем разрешены | settings/settings_privacy_controllers.cpp:873 | settings/window/rules.rs:105 | есть | – | – | редкое |
+| Голосовые сообщения: кто может присылать | settings/sections/settings_privacy_security.cpp:865; settings/settings_privacy_controllers.cpp:1398 | settings/window/rules.rs:99; settings/window/guests.rs:140 | есть | – | – | платное |
+| Сообщения: кто может писать, платные сообщения | settings/sections/settings_privacy_security.cpp:889; boxes/edit_privacy_box.cpp:973 | settings/window/guests.rs:146 | есть | – | – | платное |
 | День рождения: кто видит | settings/sections/settings_privacy_security.cpp:907; settings/settings_privacy_controllers.cpp:1543 | settings/window/mod.rs:115 | есть | – | – | редкое |
-| Подарки: кто дарит, какие типы, значок в чатах | settings/sections/settings_privacy_security.cpp:917; settings/settings_privacy_controllers.cpp:1619 | — | нет | Правило AutosaveGifts и setGiftSettings (эталон :1709–1766) | M | платное |
+| Подарки: кто дарит, какие типы, значок в чатах | settings/sections/settings_privacy_security.cpp:917; settings/settings_privacy_controllers.cpp:1619 | settings/window/guests.rs:249; settings/window/guests.rs:266 | есть | – | – | платное |
 | «О себе»: кто видит | settings/sections/settings_privacy_security.cpp:927; settings/settings_privacy_controllers.cpp:1506 | settings/window/mod.rs:114 | есть | – | – | редкое |
-| Сохранённая музыка: кто видит | settings/sections/settings_privacy_security.cpp:937; settings/settings_privacy_controllers.cpp:1819 | — | нет | Правило ShowProfileAudio | S | редкое |
+| Сохранённая музыка: кто видит | settings/sections/settings_privacy_security.cpp:937; settings/settings_privacy_controllers.cpp:1819 | settings/window/rules.rs:103 | есть | – | – | редкое |
 | Группы и каналы: кто может приглашать | settings/sections/settings_privacy_security.cpp:947; settings/settings_privacy_controllers.cpp:784 | settings/window/mod.rs:118 | есть | – | – | повседневное |
 | Исключения «всегда» и «никогда»: люди и группы, счётчик в строке | boxes/edit_privacy_box.cpp:805 | settings/account.rs:1387; settings/account.rs:1464; settings/window/mod.rs:180 | есть | – | – | повседневное |
-| Исключения по типам: пользователи Premium, боты и мини-приложения | boxes/edit_privacy_box.cpp:242; boxes/edit_privacy_box.cpp:359 | — | нет | Правила AllowPremiumUsers, AllowBots, RestrictBots в окне исключений | S | редкое |
+| Исключения по типам: пользователи Premium, боты и мини-приложения | boxes/edit_privacy_box.cpp:242; boxes/edit_privacy_box.cpp:359 | settings/window/rules.rs:112; settings/window/rules.rs:224 | есть | – | – | редкое |
 | Вариант «Близкие друзья» в правилах | boxes/edit_privacy_box.cpp:620 | — | невозможно | нет в TDLib 1.8.61: в TDLib нет такого правила: 11 видов UserPrivacySettingRule (api.tl:8104-8134), близких друзей нет; эталон: inputPrivacyValueAllowCloseFriends (api/api_user_privacy.cpp:98) | – | редкое |
 | Новые чаты от незнакомых сразу в архив | settings/sections/settings_privacy_security.cpp:988 | settings/window/privacy.rs:286; settings/window/privacy.rs:525 | есть | – | – | редкое |
-| Настройки архива: держать в архиве чаты со звуком и чаты из папок | settings/sections/settings_chat.cpp:969; settings/sections/settings_advanced.cpp:1955 | — | нет | Два выключателя; поля уже читаются (settings/window/privacy.rs:50), но меняется только одно | S | редкое |
-| Боты: очистить платёжные данные и адрес доставки | settings/sections/settings_privacy_security.cpp:1024 | — | нет | deleteSavedOrderInfo и deleteSavedCredentials с окном выбора (эталон :150–199) | S | редкое |
-| Предлагать частые контакты | settings/sections/settings_privacy_security.cpp:1048 | chats/tidy.rs:200 | частично | Можно убрать одного человека из частых; общего выключателя (опция disable_top_chats) нет | S | редкое |
-| Деликатный контент 18+ | settings/sections/settings_privacy_security.cpp:272; settings/sections/settings_chat.cpp:944 | — | нет | Выключатель по опции ignore_sensitive_content_restrictions | S | редкое |
-| Открытие файлов: белый список расширений, предупреждение о раскрытии IP | settings/sections/settings_privacy_security.cpp:1130; settings/sections/settings_privacy_security.cpp:383 | — | нет | Список расширений без вопроса и предупреждение перед открытием файлов, которые ходят в сеть | M | редкое |
+| Настройки архива: держать в архиве чаты со звуком и чаты из папок | settings/sections/settings_chat.cpp:969; settings/sections/settings_advanced.cpp:1955 | settings/window/privacy.rs:608 | есть | – | – | редкое |
+| Боты: очистить платёжные данные и адрес доставки | settings/sections/settings_privacy_security.cpp:1024 | settings/window/privacy.rs:567; settings/account.rs:383 | есть | – | – | редкое |
+| Предлагать частые контакты | settings/sections/settings_privacy_security.cpp:1048 | settings/window/privacy.rs:576 | есть | – | – | редкое |
+| Деликатный контент 18+ | settings/sections/settings_privacy_security.cpp:272; settings/sections/settings_chat.cpp:944 | settings/window/privacy.rs:584 | есть | – | – | редкое |
+| Открытие файлов: белый список расширений, предупреждение о раскрытии IP | settings/sections/settings_privacy_security.cpp:1130; settings/sections/settings_privacy_security.cpp:383 | — | нет | Список расширений без вопроса и предупреждение перед открытием файлов, которые ходят в сеть. Пока спрашивать не о чем: Rustgram показывает файл в папке (media/playback.rs:67) и сам открывает только фильмы (ui/message_menu.rs:280) | M | редкое |
 | Удалить аккаунт при неактивности: срок | settings/sections/settings_privacy_security.cpp:1097; boxes/self_destruction_box.cpp:96 | settings/window/privacy.rs:503; settings/window/mod.rs:261 | есть | – | – | редкое |
 | Удалить аккаунт сейчас | boxes/self_destruction_box.cpp:55 | — | нет | Пункт меню, пароль и deleteAccount | S | редкое |
 
@@ -137,17 +137,17 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Чёрный список: просмотр и разблокировка | settings/sections/settings_blocked_peers.cpp:121; settings/settings_privacy_controllers.cpp:457 | settings/window/privacy.rs:560 | частично | Загружаются только первые 100 (settings/window/privacy.rs:62), заблокированные каналы-отправители отбрасываются (:70–73), нет подгрузки | S | повседневное |
-| Добавить в чёрный список из настроек | settings/sections/settings_blocked_peers.cpp:42; settings/settings_privacy_controllers.cpp:106 | — | нет | Кнопка «Заблокировать пользователя» и выбор из чатов | S | редкое |
+| Чёрный список: просмотр и разблокировка | settings/sections/settings_blocked_peers.cpp:121; settings/settings_privacy_controllers.cpp:457 | settings/window/privacy.rs:800; settings/window/privacy.rs:865 | есть | – | – | повседневное |
+| Добавить в чёрный список из настроек | settings/sections/settings_blocked_peers.cpp:42; settings/settings_privacy_controllers.cpp:106 | settings/window/privacy.rs:839 | есть | – | – | редкое |
 | Устройства: это устройство и активные сеансы | settings/sections/settings_active_sessions.cpp:1172 | settings/window/privacy.rs:601 | есть | – | – | повседневное |
-| Карточка сеанса: приложение, система, IP, место | settings/sections/settings_active_sessions.cpp:449 | settings/window/privacy.rs:614 | частично | Нет IP-адреса, значка типа устройства (эталон :295) и отдельной карточки | S | редкое |
+| Карточка сеанса: приложение, система, IP, место | settings/sections/settings_active_sessions.cpp:449 | settings/window/devices.rs:249 | есть | – | – | редкое |
 | Завершить сеанс и все другие сеансы | settings/sections/settings_active_sessions.cpp:479; settings/sections/settings_active_sessions.cpp:957 | settings/window/privacy.rs:401; settings/window/privacy.rs:694 | есть | – | – | повседневное |
-| Незавершённые попытки входа отдельным блоком | settings/sections/settings_active_sessions.cpp:969 | settings/window/privacy.rs:606 | частично | Такие сеансы стоят в общем списке без пометки (поле is_password_pending не читается) | S | редкое |
+| Незавершённые попытки входа отдельным блоком | settings/sections/settings_active_sessions.cpp:969 | settings/window/devices.rs:200 | есть | – | – | редкое |
 | Завершать неактивные сеансы через срок | settings/sections/settings_active_sessions.cpp:995 | settings/window/privacy.rs:685; settings/window/mod.rs:260 | есть | – | – | редкое |
-| Переименовать это устройство | settings/sections/settings_active_sessions.cpp:122 | — | нет | Имя устройства зашито: «Desktop» (telegram/td/signing.rs:52) | S | редкое |
+| Переименовать это устройство | settings/sections/settings_active_sessions.cpp:122 | settings/window/devices.rs:167 | частично | Имя меняется и сохраняется, но при запуске TDLib по-прежнему получает «Desktop» (telegram/td/signing.rs:52) | S | редкое |
 | Подтверждение нового входа «Это вы?» | boxes/unconfirmed_auth_denied_box.cpp:63 | people/strangers.rs:224 | есть | – | – | редкое |
 | Сайты: список, выйти с одного и со всех | settings/sections/settings_websites.cpp:747; settings/sections/settings_websites.cpp:504 | settings/window/privacy.rs:217; settings/window/privacy.rs:143 | есть | – | – | редкое |
-| Карточка сайта и «заблокировать бота» при выходе | settings/sections/settings_websites.cpp:149; settings/sections/settings_websites.cpp:543 | settings/window/privacy.rs:233 | частично | Показаны домен, браузер и дата; нет IP, места, имени бота и галочки блокировки бота | S | редкое |
+| Карточка сайта и «заблокировать бота» при выходе | settings/sections/settings_websites.cpp:149; settings/sections/settings_websites.cpp:543 | settings/window/devices.rs:337; settings/window/devices.rs:327 | есть | – | – | редкое |
 | Облачный пароль: включить (пароль, подсказка, почта) | settings/cloud_password/settings_cloud_password_start.cpp:33; settings/cloud_password/settings_cloud_password_hint.cpp:60 | settings/account.rs:456; settings/account.rs:1336 | есть | Одна форма вместо четырёх шагов мастера | – | повседневное |
 | Подтверждение почты кодом, повтор и отмена | settings/cloud_password/settings_cloud_password_email_confirm.cpp:142 | settings/account.rs:472; settings/account.rs:955; settings/account.rs:1358 | есть | – | – | редкое |
 | Сменить пароль | settings/cloud_password/settings_cloud_password_manage.cpp:145 | settings/account.rs:1324 | есть | – | – | редкое |
@@ -165,8 +165,8 @@
 | Шифрование локальных данных код-паролем | storage/storage_domain.cpp:492 | — | нет | Rustgram прямо не шифрует (app/lock.rs:1); нужен setDatabaseEncryptionKey для каждой базы TDLib | M | редкое |
 | Забыли код: выход из аккаунтов | window/window_lock_widgets.cpp:126 | app/lock.rs:205 | есть | – | – | редкое |
 | Автоудаление в новых чатах: выкл, день, неделя, месяц | settings/sections/settings_global_ttl.cpp:307 | settings/window/privacy.rs:494; settings/window/mod.rs:262 | есть | – | – | редкое |
-| Автоудаление: свой срок | settings/sections/settings_global_ttl.cpp:393 | — | нет | Выбор произвольного срока | S | редкое |
-| Автоудаление: применить к существующим чатам | settings/sections/settings_global_ttl.cpp:421 | — | нет | Выбор чатов и setChatMessageAutoDeleteTime для каждого | M | редкое |
+| Автоудаление: свой срок | settings/sections/settings_global_ttl.cpp:393 | settings/window/timer.rs:78 | есть | – | – | редкое |
+| Автоудаление: применить к существующим чатам | settings/sections/settings_global_ttl.cpp:421 | settings/window/timer.rs:114 | есть | – | – | редкое |
 
 ## 7. Настройки чатов: темы и обои
 
@@ -199,7 +199,7 @@
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
 | Отправка: Enter или Ctrl+Enter | settings/sections/settings_chat.cpp:891; settings/sections/settings_chat.cpp:1256 | settings/window/main_page.rs:302 | есть | – | – | повседневное |
-| Отправлять без звука по умолчанию (колокольчик) | settings/sections/settings_silent_send.cpp:54 | — | нет | Выключатель; сейчас «без звука» только для одного сообщения (messages/later.rs) | S | редкое |
+| Отправлять без звука по умолчанию (колокольчик) | settings/sections/settings_silent_send.cpp:54 | settings/window/main_page.rs:524 | частично | Колокольчик есть и сохраняется, но отправка его ещё не читает (messages/hush.rs:37) | S | редкое |
 | Двойной клик: ответить или поставить реакцию | settings/sections/settings_chat.cpp:1298 | settings/window/main_page.rs:306 | есть | – | – | повседневное |
 | Выбор быстрой реакции | boxes/reactions_settings_box.cpp:632 | settings/window/main_page.rs:309; messages/quick.rs:53 | частично | Выбор из 16 зашитых эмодзи (messages/quick.rs:20); нет полного списка реакций, кастомных эмодзи и превью на сообщении | S | повседневное |
 | Кнопки ответа и реакции в углу сообщения | settings/sections/settings_chat.cpp:907; settings/sections/settings_chat.cpp:918 | реакция: settings/window/main_page.rs:428, messages/corner.rs:324, `corner_reaction_off` в layout.txt | частично | нет выключателя кнопки ответа: самой кнопки ответа в углу сообщения нет | S | вид |

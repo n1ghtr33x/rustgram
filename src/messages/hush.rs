@@ -35,7 +35,7 @@ pub fn fact_view(text: &SharedString, accent: Hsla) -> Div {
 impl Rustgram {
     /// How the next message goes to a chat.
     pub fn how_for(&self, chat: i64) -> How {
-        How { quiet: self.how.quiet || self.hushed.contains(&chat), ..self.how }
+        How { quiet: self.how.quiet || self.layout.silent || self.hushed.contains(&chat), ..self.how }
     }
 
     pub fn note_hushed(&mut self, chat: i64, on: bool) {

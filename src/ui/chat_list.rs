@@ -150,8 +150,11 @@ impl Rustgram {
 
     /// Unread chats of a folder, and whether all of them are muted.
     pub fn unread_in(&self, folder: i32) -> (usize, bool) {
+        // includeMutedCounterFolders, which the archive does not ask about
+        let loud = self.layout.folders_no_muted && folder != ARCHIVE;
         let unread = || {
-            self.chats.iter().filter(move |c| c.is_unread() && c.lists.contains_key(&folder))
+            let counts = move |c: &&Chat| c.is_unread() && !(loud && c.muted) && c.lists.contains_key(&folder);
+            self.chats.iter().filter(counts)
         };
         (unread().count(), unread().all(|chat| chat.muted))
     }

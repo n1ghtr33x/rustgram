@@ -49,7 +49,7 @@ impl Rustgram {
                         config.api_id,
                         config.api_hash,
                         "ru".into(),
-                        "Desktop".into(),
+                        self.layout.device.clone().unwrap_or_else(|| "Desktop".into()),
                         String::new(),
                         env!("CARGO_PKG_VERSION").into(),
                         client,
