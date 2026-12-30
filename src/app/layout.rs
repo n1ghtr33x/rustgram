@@ -22,7 +22,7 @@ const LEAST: f32 = 260.;
 const MOST: f32 = 540.;
 const MAIN: f32 = 380.;
 /// windowMinWidth, windowMinHeight
-const SMALLEST: (f32, f32) = (380., 480.);
+pub const SMALLEST: (f32, f32) = (380., 480.);
 /// Another file for checks, which is used by the made-up chats too
 const FILE: &str = "RUSTGRAM_LAYOUT";
 
@@ -277,6 +277,7 @@ impl Layout {
         if std::env::var_os(FILE).is_some() {
             return Self::load();
         }
+        crate::kit::scale::start(None);
         let mut layout = Self::parse("");
         layout.themes.follow_system();
         layout.apply();
@@ -993,6 +994,22 @@ mod tests {
         assert_eq!(Layout::parse("nothing"), Layout::default());
         assert_eq!(Layout::parse("chats_width = 9999\nchats_collapsed = no").width, Some(MOST));
         assert_eq!(Layout::parse("chats_width = NaN\nnonsense"), Layout::default());
+    }
+
+    #[test]
+    fn a_file_is_written_whole_or_not_at_all() {
+        let folder = std::env::temp_dir().join(format!("rustgram-whole-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("accounts.txt");
+        write_whole(&path, "a longer text").unwrap();
+        write_whole(&path, "short").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "short");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        // Where nothing can be written the old one stays.
+        fs::create_dir(folder.join("accounts.new")).unwrap();
+        assert!(write_whole(&path, "lost").is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "short");
+        fs::remove_dir_all(folder).unwrap();
     }
 
     /// A theme that is tried is seen, and nothing of it is written down.

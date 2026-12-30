@@ -349,9 +349,9 @@ pub fn slider(
             let middle = area.center().y;
             let line = |to: Pixels| Bounds::new(point(left, middle - px(LINE / 2.)), size(to, px(LINE)));
             let mark = Bounds::new(point(left + shown - px(MARK / 2.), middle - px(MARK / 2.)), size(px(MARK), px(MARK)));
-            window.paint_quad(fill(line(px(room)), c("windowSubTextFg").opacity(0.3)).corner_radii(px(LINE / 2.)));
-            window.paint_quad(fill(line(shown), c("windowBgActive")).corner_radii(px(LINE / 2.)));
-            window.paint_quad(fill(mark, c("windowBgActive")).corner_radii(px(MARK / 2.)));
+            window.paint_quad(fill(line(px(room)), c("mediaPlayerInactiveFg")).corner_radii(px(LINE / 2.)));
+            window.paint_quad(fill(line(shown), c("mediaPlayerActiveFg")).corner_radii(px(LINE / 2.)));
+            window.paint_quad(fill(mark, c("mediaPlayerActiveFg")).corner_radii(px(MARK / 2.)));
             window.set_cursor_style(gpui::CursorStyle::PointingHand, &hitbox);
             window.on_mouse_event({
                 let (held, change) = (held.clone(), change.clone());

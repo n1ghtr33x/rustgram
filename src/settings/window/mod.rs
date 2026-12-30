@@ -271,6 +271,8 @@ pub struct Settings {
     spelling: Vec<String>,
     /// The percent under the pointer while the line of the scale is held
     scale_tried: Option<u32>,
+    /// Dots for one at a hundred percents: scale::ratio
+    dense: u32,
     faq: Option<Vec<search::Finding>>,
     menu: Option<(Point<Pixels>, Menu)>,
 }
@@ -359,7 +361,8 @@ impl Rustgram {
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.drawer = false;
         let scrolls = [(Page::Main, ScrollHandle::new())].into();
-        self.settings = Some(Settings { scrolls, ..Settings::default() });
+        let dense = crate::kit::scale::ratio(window);
+        self.settings = Some(Settings { scrolls, dense, ..Settings::default() });
         if self.td.is_none() {
             self.reaction_alerts.get_or_insert_with(crate::chats::greet::demo_alerts);
         }
