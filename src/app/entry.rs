@@ -3,12 +3,13 @@
 use crate::{
     settings::account::{describe, explain, phone_number},
     kit::input::{InputEvent, TextInput},
-    kit::lang::t,
+    kit::lang::{t, tf},
     app::login::Login,
+    app::phone::Phone,
     ui::Rustgram,
 };
 use gpui::{AppContext, Context, Entity, FocusHandle, Focusable, Window};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tdlib_rs::{
     enums::{AuthenticationCodeType, AuthorizationState, EmailAddressAuthentication},
     functions, types,
@@ -33,6 +34,52 @@ pub struct Entry {
     pub words: String,
     pub error: Option<String>,
     pub busy: bool,
+    /// The country of a number
+    pub phone: Option<Phone>,
+    pub robot: Robot,
+}
+
+/// CodeWidget::CallStatus: the robot that tells the code
+#[derive(Clone, Copy, PartialEq)]
+pub enum Robot {
+    /// None is going to, and whether the code can be sent once more
+    Silent(bool),
+    /// It calls then.
+    Waits(Instant),
+    Calling,
+    Called,
+}
+
+impl Robot {
+    fn of(info: &types::AuthenticationCodeInfo) -> Self {
+        use AuthenticationCodeType as Kind;
+        match (&info.r#type, &info.next_type) {
+            (Kind::Call(_), _) => Robot::Called,
+            // A code that came into Telegram waits for a click: codeByTelegram.
+            (from, Some(Kind::Call(_))) if !matches!(from, Kind::TelegramMessage(_)) => {
+                Robot::Waits(Instant::now() + Duration::from_secs(info.timeout.max(0) as u64))
+            }
+            (_, next) => Robot::Silent(next.is_some()),
+        }
+    }
+
+    /// CodeWidget::updateCallText
+    pub fn words(self, now: Instant) -> Option<String> {
+        match self {
+            Robot::Silent(_) => None,
+            Robot::Waits(at) => {
+                let left = at.saturating_duration_since(now).as_secs_f32().ceil() as u64;
+                let minutes = match left / 3600 {
+                    0 => (left / 60).to_string(),
+                    hours => format!("{hours}:{:02}", left / 60 % 60),
+                };
+                let seconds = format!("{:02}", left % 60);
+                Some(tf("lng_code_call", &[("minutes", &minutes), ("seconds", &seconds)]))
+            }
+            Robot::Calling => Some(t("lng_code_calling").into()),
+            Robot::Called => Some(t("lng_code_called").into()),
+        }
+    }
 }
 
 /// CodeInput of intro_code_input.cpp: a code that is typed digit by digit,
@@ -163,7 +210,7 @@ impl Want {
 
     fn hint(self) -> &'static str {
         match self {
-            Want::Phone => "Номер вместе с кодом страны, например +7...",
+            Want::Phone => "",
             Want::Code | Want::EmailCode => "Код",
             Want::Email => "Адрес почты",
         }
@@ -182,13 +229,53 @@ impl Rustgram {
                 if let Some(Login::Entry(entry)) = &mut this.login {
                     entry.error = None;
                 }
+                this.phone_typed(cx);
                 cx.notify();
             }
             _ => {}
         })
         .detach();
-        self.login = Some(Login::Entry(Entry { want, field, code, words, error: None, busy: false }));
+        let phone = (want == Want::Phone).then(|| self.phone_fields(cx));
+        let robot = Robot::Silent(true);
+        self.login = Some(Login::Entry(Entry { want, field, code, words, error: None, busy: false, phone, robot }));
+        self.phone_typed(cx);
         cx.notify();
+    }
+
+    /// What the robot does, and its call when the time comes: sendCall.
+    fn entry_robot(&mut self, robot: Robot, cx: &mut Context<Self>) {
+        let Some(Login::Entry(entry)) = &mut self.login else { return };
+        entry.robot = robot;
+        let Robot::Waits(at) = robot else { return };
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(500)).await;
+                let go_on = this.update(cx, |this, cx| {
+                    let Some(Login::Entry(entry)) = &mut this.login else { return false };
+                    // Another code was sent meanwhile.
+                    if entry.robot != robot {
+                        return false;
+                    }
+                    cx.notify();
+                    if Instant::now() < at {
+                        return true;
+                    }
+                    entry.robot = Robot::Calling;
+                    match this.client() {
+                        // The next state tells that it has called.
+                        Some(client) => this.request(cx, async move {
+                            functions::resend_authentication_code(None, client).await
+                        }),
+                        None => this.entry_robot(Robot::Called, cx),
+                    }
+                    false
+                });
+                if !go_on.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     /// A key that went down while the cells of the code have the focus.
@@ -243,6 +330,7 @@ impl Rustgram {
                 let info = &state.code_info;
                 let words = format!("+{}. {}", info.phone_number, describe(&info.r#type));
                 self.show_entry(Want::Code, words, code_length(&info.r#type), cx);
+                self.entry_robot(Robot::of(info), cx);
             }
             AuthorizationState::WaitEmailAddress(_) => self.show_entry(
                 Want::Email,
@@ -294,6 +382,11 @@ impl Rustgram {
             None => entry.field.read(cx).text().trim().to_string(),
         };
         let want = entry.want;
+        // PhoneWidget::fullNumber
+        let text = match &entry.phone {
+            Some(phone) => format!("{}{text}", phone.code.read(cx).text()),
+            None => text,
+        };
         let phone = phone_number(&text);
         let problem = match want {
             Want::Phone if phone.is_none() => t("lng_bad_phone"),
@@ -309,12 +402,11 @@ impl Rustgram {
         cx.notify();
         let Some(client) = self.td.as_ref().map(|td| td.client) else {
             match want {
-                Want::Phone => self.show_entry(
-                    Want::Code,
-                    format!("{}. В примере код всегда 12345.", phone.unwrap_or_default()),
-                    5,
-                    cx,
-                ),
+                Want::Phone => {
+                    let words = format!("{}. В примере код всегда 12345.", phone.unwrap_or_default());
+                    self.show_entry(Want::Code, words, 5, cx);
+                    self.entry_robot(Robot::Waits(Instant::now() + Duration::from_secs(65)), cx);
+                }
                 _ if text == "12345" => self.login = None,
                 _ => self.entry_failed(t("lng_bad_code").into(), cx),
             }
@@ -398,6 +490,23 @@ mod tests {
 
     fn typed(code: &mut Code, keys: &[&str]) -> Option<String> {
         keys.iter().fold(None, |_, key| code.key(key).1)
+    }
+
+    #[test]
+    fn the_robot_says_when_it_calls() {
+        let now = Instant::now();
+        let words = |left| Robot::Waits(now + Duration::from_secs(left)).words(now).unwrap_or_default();
+        assert!(words(65).contains(" 1:05") && words(0).contains(" 0:00") && words(3665).contains(" 1:01:05"));
+        assert_eq!(Robot::Silent(true).words(now), None);
+        let call = || AuthenticationCodeType::Call(types::AuthenticationCodeTypeCall { length: 5 });
+        let sms = || AuthenticationCodeType::Sms(types::AuthenticationCodeTypeSms { length: 5 });
+        let own = || AuthenticationCodeType::TelegramMessage(types::AuthenticationCodeTypeTelegramMessage { length: 5 });
+        let of = |r#type, next_type| {
+            Robot::of(&types::AuthenticationCodeInfo { phone_number: "1".into(), r#type, next_type, timeout: 60 })
+        };
+        assert!(matches!(of(sms(), Some(call())), Robot::Waits(_)));
+        assert!(of(own(), Some(call())) == Robot::Silent(true) && of(call(), None) == Robot::Called);
+        assert!(of(sms(), None) == Robot::Silent(false));
     }
 
     #[test]

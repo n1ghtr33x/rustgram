@@ -274,6 +274,13 @@ impl TextInput {
         text
     }
 
+    /// Writes what was typed in another way, as numbers of phones are. No
+    /// step leads back to how it was.
+    pub fn rewritten(&mut self, text: &str, cursor: usize, cx: &mut Context<Self>) {
+        self.put(&text.to_string().into(), cx);
+        self.move_to(cursor, cx);
+    }
+
     /// The placeholder does not move for a text that was put from outside:
     /// `setTextWithTags` of Telegram Desktop ends its animations.
     fn put_done(&mut self, cx: &mut Context<Self>) {

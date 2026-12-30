@@ -11,6 +11,7 @@ pub mod lock;
 pub mod login;
 pub mod notify;
 pub mod outside;
+pub mod phone;
 pub mod protocol;
 pub mod rooms;
 pub mod switcher;

@@ -193,6 +193,8 @@ pub enum Dialog {
     Form(crate::settings::account::Form),
     /// Exceptions of a privacy setting
     Except(crate::settings::account::Except),
+    /// The countries, with the field that looks for one
+    Country(Entity<TextInput>),
     /// Whether to open a mini app
     App(crate::bots::webapp::Launch),
     Pay(Box<crate::bots::pay::Bill>),
@@ -386,6 +388,7 @@ impl Rustgram {
             Dialog::Poll(making) => window.focus(&making.question.focus_handle(cx), cx),
             Dialog::Folder(editing) => window.focus(&editing.name.focus_handle(cx), cx),
             Dialog::Except(except) => window.focus(&except.find.focus_handle(cx), cx),
+            Dialog::Country(find) => window.focus(&find.focus_handle(cx), cx),
             Dialog::Form(form) => match form.fields.first() {
                 Some(field) => window.focus(&field.focus_handle(cx), cx),
                 None => window.focus(&self.dialog_focus, cx),
@@ -493,6 +496,7 @@ impl Rustgram {
             Some(Dialog::LinkCall(Step::Invite { find, .. })) => find.clone(),
             Some(Dialog::Hand(hand)) => hand.find.clone(),
             Some(Dialog::Except(except)) => except.find.clone(),
+            Some(Dialog::Country(find)) => find.clone(),
             Some(Dialog::Font(fonts)) => fonts.find().clone(),
             Some(Dialog::Contacts(contacts)) => match contacts.find() {
                 Some(find) => find.clone(),
@@ -776,7 +780,7 @@ impl Rustgram {
             Dialog::ClearStorage => self.clear_storage(cx),
             Dialog::ResetNotifications => self.reset_notifications(cx),
             Dialog::Except(except) => self.save_except(except, window, cx),
-            Dialog::Form(_) => {}
+            Dialog::Form(_) | Dialog::Country(_) => {}
             Dialog::ResetKeys => self.reset_shortcuts(cx),
             Dialog::CancelEdit => self.cancel_edit(cx),
             Dialog::Discard(asked) => self.discard_recording(asked, window, cx),
@@ -1177,6 +1181,9 @@ impl Rustgram {
             }
             Dialog::Except(except) => {
                 (except.title(), self.except_box(except, scale, cx), "Сохранить", "lightButtonFg")
+            }
+            Dialog::Country(find) => {
+                (crate::kit::lang::t("lng_country_select"), self.country_box(find, cx), "", "lightButtonFg")
             }
             Dialog::Crowd(crowd) => {
                 let (title, body) = self.crowd_box(crowd, cx);
