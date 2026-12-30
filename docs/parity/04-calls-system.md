@@ -26,8 +26,8 @@
 | Звук компьютера при показе экрана | calls/calls_call.cpp:1607 | calls/call_view.rs:215; calls/computer_sound.rs:1 | есть | – | – | повседневное |
 | Видео собеседника на всю панель, своё в углу | calls/calls_video_incoming.cpp:1164; calls/calls_video_bubble.cpp:18 | calls/call_view.rs:475; calls/call_view.rs:494 | есть | – | – | вид |
 | Перетаскивание окошка своего видео по углам | calls/calls_video_bubble.cpp:95 | – | нет | Окошко стоит на месте | S | вид |
-| Пометка «у собеседника выключен микрофон» | calls/calls_panel.cpp:898 | – | нет | Нужно получать состояние собеседника от библиотеки звонков | M | повседневное |
-| Пометка «у собеседника садится батарея» | calls/calls_panel.cpp:935 | – | нет | То же | S | редкое |
+| Пометка «у собеседника выключен микрофон» | calls/calls_panel.cpp:898 | calls/call_helper.rs:313; calls/call.rs:1162; calls/call_view.rs:389 | есть | – | – | повседневное |
+| Пометка «у собеседника садится батарея» | calls/calls_panel.cpp:935 | – | нет | Невозможно с ntgcalls 4.0.0-rc02: библиотека сообщает состояние только микрофона, динамика, камеры и экрана (src/enums.rs:251), батареи в ней нет | S | редкое |
 | Полоски качества связи | calls/calls_signal_bars.cpp:17; calls/calls_call.cpp:1387 | – | нет | Нет индикатора | S | вид |
 | Отдельное окно звонка (720×540, двигается и меняет размер само по себе) | calls/calls_window.cpp:88; calls/calls_panel.cpp:275; calls/calls.style:42 | calls/call_view.rs:383 | частично | Звонок рисуется слоем внутри главного окна; отдельного окна нет | L | вид |
 | Запоминание места и размера окна звонка | calls/calls_panel.cpp:239 | – | нет | Зависит от отдельного окна | S | вид |
@@ -37,14 +37,14 @@
 | Выбор устройств прямо из звонка | calls/calls_panel.cpp:1099; calls/ui/calls_device_menu.cpp:218 | calls/call_view.rs:366; calls/call.rs:460 | есть | – (окошко вместо выпадающего меню) | – | повседневное |
 | Свернуть звонок в полоску над чатами (микрофон, имя, время, завершить) | calls/calls_top_bar.cpp:228 | calls/call.rs:1065; calls/call_view.rs:371 | есть | – | – | повседневное |
 | Живой фон полоски звонка (волны, градиент по состоянию) | calls/calls_top_bar.cpp:443; calls/calls_top_bar_waves.cpp:1 | calls/call.rs:1090; у группового звонка градиент по состоянию и волны: calls/loudness.rs:438, 463, calls/group_view.rs:148, 207 | частично | Полоска личного звонка залита одним цветом | S | вид |
-| Повторный вызов после «занято» или сбоя | calls/calls_call.cpp:786; calls/calls_panel.cpp:1874 | calls/call.rs:765 | нет | Панель сама закрывается через 1,8 с, кнопки «Перезвонить» нет | S | повседневное |
+| Повторный вызов после «занято» или сбоя | calls/calls_call.cpp:786; calls/calls_panel.cpp:1874 | calls/call.rs:300; calls/call.rs:892; calls/call_view.rs:329 | есть | – | – | повседневное |
 | Оценка звонка звёздами | calls/calls_panel.cpp:1158; calls/calls_rate_call.cpp:124 | messages/taps.rs:91; messages/taps.rs:83 | есть | – | – | редкое |
 | Текстовый комментарий к низкой оценке | ui/boxes/rate_call_box.cpp:85 | messages/taps.rs:86 | частично | Вместо комментария список проблем; текст не отправляется | S | редкое |
 | «Добавить людей»: перевести личный звонок в групповой | calls/calls_panel.cpp:486; calls/calls_call.cpp:469 | – | нет | Нет перехода из личного звонка в звонок по ссылке | L | редкое |
 | Сообщения об ошибках: запрет в приватности, старая программа, камера, звук | calls/calls_call.cpp:1755; calls/calls_call.cpp:1780; calls/calls_panel.cpp:863 | calls/call.rs:654; calls/call.rs:937; calls/call_view.rs:60 | есть | – | – | повседневное |
 | Проверка разрешения Windows на микрофон с переходом в параметры | calls/calls_instance.cpp:1205; platform/win/specific_win.cpp:625; settings/sections/settings_calls.cpp:755 | – | нет | Нет проверки и ссылки в параметры | S | редкое |
-| Не давать компьютеру засыпать во время звонка | calls/calls_window.cpp:277 | – | нет | Нет запроса к системе | S | повседневное |
-| Музыка и голосовые ставятся на паузу на время звонка и продолжаются после | media/player/media_player_instance.cpp:223 | calls/call.rs:778; media/playback.rs:356 | частично | Воспроизведение останавливается и после звонка не продолжается | S | повседневное |
+| Не давать компьютеру засыпать во время звонка | calls/calls_window.cpp:277 | calls/call.rs:159-176 | есть | – | – | повседневное |
+| Музыка и голосовые ставятся на паузу на время звонка и продолжаются после | media/player/media_player_instance.cpp:223 | calls/call.rs:902; calls/call.rs:918 | есть | – | – | повседневное |
 | Вопрос «завершить текущий звонок и начать другой?» | calls/calls_instance.cpp:404 | calls/call.rs:608; calls/group_call.rs:461 | частично | Только отказ с подсказкой, без предложения завершить текущий | S | редкое |
 | Завершение звонка при выходе из программы | calls/calls_instance.cpp:894 | calls/call.rs:822; ui/mod.rs:519 | есть | – | – | редкое |
 | Карточка звонка в чате, клик перезванивает | history/view/media/history_view_call.cpp:41 | calls/call.rs:262; calls/call.rs:306 | есть | – | – | повседневное |
@@ -63,7 +63,7 @@
 |---|---|---|---|---|---|---|
 | Полоска видеочата под шапкой чата с кнопкой «Присоединиться» | history/view/history_view_group_call_bar.cpp:104; ui/chat/group_call_bar.cpp:193 | calls/group_view.rs:62; ui/conversation.rs:322 | частично | Нет аватаров участников в полоске | S | вид |
 | Начать видеочат или трансляцию из меню чата | window/window_peer_menu.cpp:4416 | chats/chat_menu.rs:156; calls/group_call.rs:813 | есть | – | – | повседневное |
-| Кнопка видеочата в шапке группы | history/view/history_view_top_bar_widget.cpp:322 | – | нет | Вход только через полоску и меню | S | повседневное |
+| Кнопка видеочата в шапке группы | history/view/history_view_top_bar_widget.cpp:322 | assets/icons/top_bar_group_call.png | частично | Кнопка написана и проверена, но лежит правкой чужого файла (wave6-windows-2-room-button.patch); значок уже в проекте | S | повседневное |
 | Войти от имени канала или от себя | calls/group/calls_choose_join_as.cpp:185; calls/group/calls_group_menu.cpp:109 | calls/group_call.rs:608 | нет | Всегда входит от себя (participant_id не задаётся) | M | редкое |
 | Запланировать видеочат на время | calls/group/calls_choose_join_as.cpp:118; window/window_peer_menu.cpp:4424 | calls/group_call.rs:823 | нет | Дата начала всегда 0 | M | редкое |
 | Запланированный видеочат: «Начать сейчас» и напоминание | calls/group/calls_group_panel.cpp:541; calls/group/calls_group_panel.cpp:911 | calls/group_call.rs:862; calls/group_view.rs:68 | есть | – | – | редкое |
@@ -76,40 +76,40 @@
 | Анимация громкости голоса вокруг аватара | calls/group/calls_group_members_row.cpp:26 | calls/loudness.rs:120; calls/call_helper.rs:247; calls/group_view.rs:250 | есть | – | – | вид |
 | Большая кнопка микрофона: включить, «вы в эфире», «выключен админом» | calls/group/calls_group_panel.cpp:883 | calls/group_view.rs:308; calls/group_call.rs:883 | есть | – | – | повседневное |
 | Поднять и опустить руку | calls/group/calls_group_panel.cpp:920; calls/group/calls_group_call.cpp:2222 | calls/group_call.rs:889 | есть | – | – | повседневное |
-| Пробел: говорить, пока нажат | calls/group/calls_group_panel.cpp:393 | – | нет | Нет клавиши | S | повседневное |
+| Пробел: говорить, пока нажат | calls/group/calls_group_panel.cpp:393 | calls/group_call.rs:1088; app/keys.rs:1210 | есть | – | – | повседневное |
 | Общесистемная клавиша «говорить» с задержкой отпускания | calls/group/calls_group_settings.cpp:386; calls/group/calls_group_call.cpp:3919 | – | нет | Нет глобальных клавиш (в эталоне они в подмодуле lib_base, не скачан) | M | редкое |
 | Админ: выключить микрофон участнику, разрешить говорить | calls/group/calls_group_members.cpp:1557 | calls/group_view.rs:609; calls/group_call.rs:945 | есть | – | – | повседневное |
 | Админ: отклонить чужую поднятую руку | calls/group/calls_group_members.cpp:1485 | calls/group_view.rs:608 | нет | Есть только «Разрешить говорить» | S | редкое |
 | Не слышать участника (только для себя) | calls/group/calls_group_members.cpp:1566 | calls/group_view.rs:616 | есть | – | – | повседневное |
-| Громкость участника ползунком 0–200% | calls/group/calls_volume_item.cpp:43 | calls/group_view.rs:625; calls/group_call.rs:961 | частично | Три готовых значения (50, 100, 200%) вместо ползунка | S | повседневное |
+| Громкость участника ползунком 0–200% | calls/group/calls_volume_item.cpp:43 | calls/group_view.rs:915; calls/group_call.rs:1148 | есть | – | – | повседневное |
 | Удалить участника из видеочата группы | calls/group/calls_group_panel.cpp:1851 | calls/group_view.rs:645 | частично | Работает только в звонке по ссылке | S | редкое |
 | Меню участника: профиль, написать сообщение | calls/group/calls_group_members.cpp:1515; calls/group/calls_group_members.cpp:1522 | calls/group_view.rs:639 | частично | Нет «Написать сообщение» | S | редкое |
 | Включить камеру в видеочате | calls/group/calls_group_call.cpp:785 | calls/group_call.rs:1042 | есть | – | – | повседневное |
 | Показ экрана в видеочате отдельным потоком со звуком | calls/group/calls_group_call.cpp:794; calls/group/calls_group_panel.cpp:1667 | calls/group_call.rs:1064 | есть | – | – | повседневное |
-| Сетка из нескольких видео сразу | calls/group/calls_group_viewport.cpp:525; calls/group/calls_group_viewport.cpp:737 | calls/group_call.rs:396 | частично | Видно одно чужое видео за раз | L | повседневное |
-| Закрепить видео или экран участника | calls/group/calls_group_members.cpp:1438; calls/group/calls_group_call.cpp:3705 | calls/group_call.rs:428 | частично | Клик выбирает, чьё видео смотреть; закрепления в сетке нет | S | повседневное |
+| Сетка из нескольких видео сразу | calls/group/calls_group_viewport.cpp:525; calls/group/calls_group_viewport.cpp:737 | calls/group_view.rs:50; calls/group_view.rs:408; calls/group_call.rs:184; calls/group_call.rs:529 | частично | Не больше четырёх видео сразу; чья картинка чья, проверено только на примере без сети | S | повседневное |
+| Закрепить видео или экран участника | calls/group/calls_group_members.cpp:1438; calls/group/calls_group_call.cpp:3705 | calls/group_call.rs:547; calls/group_view.rs:408 | есть | – | – | повседневное |
 | Надпись «видео на паузе» | calls/group/calls_group_viewport_raster.cpp:278 | calls/group_call.rs:94 | частично | Приостановленное видео просто пропадает | S | вид |
 | Широкий и узкий вид панели | calls/group/calls_group_panel.cpp:1995 | calls/group_view.rs:355 | есть | – | – | вид |
-| Скрыть и показать колонку участников в широком виде | calls/group/calls_group_panel.cpp:1577 | – | нет | Колонка всегда на месте | S | вид |
+| Скрыть и показать колонку участников в широком виде | calls/group/calls_group_panel.cpp:1577 | calls/group_view.rs:674 | есть | – | – | вид |
 | Видеочат на весь экран | calls/group/calls_group_panel.cpp:680 | – | нет | Нет полноэкранного режима | M | вид |
 | Закрепить окно видеочата поверх всех окон | calls/group/calls_group_panel.cpp:1471 | – | нет | Зависит от отдельного окна | S | вид |
 | Подсказки у кнопок (камера выключена, вы без звука) | calls/group/calls_group_panel.cpp:2349 | – | нет | Нет подсказок | S | вид |
 | Название видеочата | calls/group/calls_group_menu.cpp:494; calls/group/ui/calls_group_recording_box.cpp:262 | calls/group_view.rs:667; settings/account.rs:510 | есть | – | – | редкое |
 | Запись видеочата (звук или видео, ориентация, название записи) | calls/group/calls_group_menu.cpp:515; calls/group/calls_group_call.cpp:2911; calls/group/ui/calls_group_recording_box.cpp:290 | – | нет | Нет начала и остановки записи | M | редкое |
-| Пометка «идёт запись» и сообщения о начале и конце записи | calls/group/calls_group_panel.cpp:1359; calls/group/calls_group_panel.cpp:1407 | – | нет | Участник не видит, что его записывают | S | повседневное |
+| Пометка «идёт запись» и сообщения о начале и конце записи | calls/group/calls_group_panel.cpp:1359; calls/group/calls_group_panel.cpp:1407 | calls/group_view.rs:474; calls/group_call.rs:198; calls/group_call.rs:418-425 | есть | – | – | повседневное |
 | «Новые участники без звука» | calls/group/calls_group_settings.cpp:303 | calls/group_view.rs:697; calls/group_call.rs:977 | есть | – | – | редкое |
 | Разрешить или запретить сообщения в звонке | calls/group/calls_group_settings.cpp:309 | calls/group_view.rs:708; calls/room_chat.rs:104 | есть | – | – | редкое |
 | Сообщения в звонке | calls/group/calls_group_messages_ui.cpp:376; calls/group/calls_group_message_field.cpp:325 | calls/room_chat.rs:44; calls/room_chat.rs:122 | частично | Только текст: нет эмодзи-панели, реакций, удаления сообщений | M | повседневное |
 | Платные сообщения и реакции звёздами в трансляции | calls/group/calls_group_stars_box.cpp:40 | calls/room_chat.rs:60 | нет | Число звёзд всегда 0 | M | платное |
 | Шумоподавление | calls/group/calls_group_settings.cpp:375; calls/group/calls_group_call.cpp:2210 | calls/call.rs:543; calls/call_clean.rs:35 | есть | – | – | повседневное |
 | Динамик и микрофон из настроек видеочата | calls/group/calls_group_settings.cpp:322; calls/group/calls_group_settings.cpp:342 | calls/group_view.rs:689; calls/call.rs:460 | есть | – | – | повседневное |
-| Проверка уровня микрофона | calls/group/calls_group_settings.cpp:1000; settings/sections/settings_calls.cpp:122 | – | нет | Нет индикатора уровня | S | повседневное |
-| Ссылка-приглашение: скопировать, поделиться | calls/group/calls_group_settings.cpp:691; calls/group/calls_group_settings.cpp:149 | calls/group_call.rs:994 | частично | Только копирование, нет «Поделиться» в чат | S | повседневное |
+| Проверка уровня микрофона | calls/group/calls_group_settings.cpp:1000; settings/sections/settings_calls.cpp:122 | calls/call.rs:485-491; calls/call.rs:615 | есть | – | – | повседневное |
+| Ссылка-приглашение: скопировать, поделиться | calls/group/calls_group_settings.cpp:691; calls/group/calls_group_settings.cpp:149 | calls/group_call.rs:1200; calls/group_view.rs:832; calls/group_view.rs:837 | есть | – | – | повседневное |
 | Отдельные ссылки «для говорящих» и «для слушателей» | calls/group/calls_group_settings.cpp:238 | calls/group_call.rs:1013 | нет | Всегда ссылка слушателя | S | редкое |
-| Пригласить участников | calls/group/calls_group_invite_controller.cpp:716; calls/group/calls_group_call.cpp:3840 | calls/link_call.rs:185; calls/link_call.rs:209 | частично | Список из контактов, а не из участников группы; нет предложения добавить в группу | S | повседневное |
+| Пригласить участников | calls/group/calls_group_invite_controller.cpp:716; calls/group/calls_group_call.cpp:3840 | calls/link_call.rs:184; calls/link_call.rs:324; calls/link_call.rs:222 | частично | Предлагаются первые 200 участников группы; нет предложения добавить в группу того, кого в ней нет | S | повседневное |
 | Выйти или завершить для всех | calls/group/calls_group_menu.cpp:388 | calls/group_view.rs:341; calls/group_view.rs:715; calls/group_call.rs:850 | есть | – | – | повседневное |
-| Всплывающие сообщения: «можете говорить», название изменено, видео закреплено | calls/group/calls_group_toasts.cpp:34 | calls/group_call.rs:388 | частично | Есть только «админ выключил микрофон» и «завершено» | S | вид |
-| Звуки видеочата: вход, выход, разрешили говорить, запись | calls/calls_instance.cpp:219 | – | нет | Нет звуков (в assets/sounds только звуки личных звонков) | S | повседневное |
+| Всплывающие сообщения: «можете говорить», название изменено, видео закреплено | calls/group/calls_group_toasts.cpp:34 | calls/group_call.rs:477-481; calls/group_call.rs:425 | частично | Есть «можете говорить», «админ выключил микрофон», начало и конец записи, «завершено»; нет «название изменено» и «видео закреплено» | S | вид |
+| Звуки видеочата: вход, выход, разрешили говорить, запись | calls/calls_instance.cpp:219 | calls/group_call.rs:652; calls/group_call.rs:898; calls/group_call.rs:941; calls/group_call.rs:480; calls/group_call.rs:421 | есть | – | – | повседневное |
 | Полоска активного видеочата над чатами | calls/calls_top_bar.cpp:242; calls/calls_top_bar.cpp:587 | calls/group_view.rs:127 | частично | Нет аватаров участников и живого фона | S | вид |
 | Переподключение при обрыве | calls/group/calls_group_call.cpp:1455 | calls/group_call.rs:679 | есть | – | – | повседневное |
 | Ссылка t.me/…?videochat открывает чат со звонком | core/local_url_handlers.cpp:823 | telegram/requests.rs:649 | частично | Открывает чат, но код приглашения «для говорящих» не используется | S | редкое |
@@ -119,7 +119,7 @@
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
 | Создать звонок по ссылке | calls/group/calls_group_common.cpp:487; calls/group/calls_group_common.cpp:282 | calls/link_call.rs:117 | есть | – | – | повседневное |
-| Окно ссылки: скопировать, поделиться, войти | calls/group/calls_group_common.cpp:403; calls/group/calls_group_common.cpp:407 | calls/link_call.rs:311 | частично | Нет «Поделиться» в чаты | S | повседневное |
+| Окно ссылки: скопировать, поделиться, войти | calls/group/calls_group_common.cpp:403; calls/group/calls_group_common.cpp:407 | calls/link_call.rs:347; calls/link_call.rs:222 | есть | – | – | повседневное |
 | Отозвать ссылку | calls/group/calls_group_common.cpp:345 | calls/link_call.rs:251; calls/group_view.rs:681 | есть | – | – | редкое |
 | Вход по ссылке t.me/call/… с показом, кто уже в звонке | core/local_url_handlers.cpp:1774; calls/group/calls_group_common.cpp:135 | telegram/requests.rs:654; calls/link_call.rs:148 | есть | – | – | повседневное |
 | Позвать людей (у них звонит) | calls/group/calls_group_invite_controller.cpp:494 | calls/link_call.rs:232 | частично | Нет выбора «звонок или видео», статусов «приглашён/вызывается» и отмены вызова | M | повседневное |
@@ -144,48 +144,48 @@
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
 | Свои окна-уведомления в углу экрана | window/notifications_manager_default.cpp:74; window/notifications_manager_default.cpp:666 | app/notify.rs:282 | есть | – | – | повседневное |
-| Системные уведомления Windows (тосты и центр уведомлений) | platform/win/notifications_manager_win.cpp:484; platform/win/notifications_manager_win.cpp:768; settings/sections/settings_notifications.cpp:1398 | – | нет | Нет второго способа показа; нужен AppUserModelID и активатор | L | повседневное |
-| Выбор угла экрана | settings/sections/settings_notifications.cpp:1548; window/notifications_manager_default.cpp:61 | app/notify.rs:296 | нет | Всегда правый нижний | S | вид |
-| Сколько уведомлений показывать сразу (1–5) | settings/sections/settings_notifications.cpp:1555; settings/settings_notifications_common.h:37 | app/notify.rs:62 | нет | Всегда 3 | S | вид |
-| Выбор монитора для уведомлений | settings/sections/settings_notifications.cpp:1477 | app/notify.rs:155 | нет | Всегда основной монитор | S | редкое |
+| Системные уведомления Windows (тосты и центр уведомлений) | platform/win/notifications_manager_win.cpp:484; platform/win/notifications_manager_win.cpp:768; settings/sections/settings_notifications.cpp:1398 | app/system_notes.rs:52; app/system_notes.rs:138; app/system_notes.rs:230; app/notify.rs:581 | частично | Включаются переключателем, по умолчанию свои окна. Нет активатора: нажатие на уведомление слышно, только пока программа запущена | M | повседневное |
+| Выбор угла экрана | settings/sections/settings_notifications.cpp:1548; window/notifications_manager_default.cpp:61 | app/notify.rs:80; settings/window/notifications.rs:313 | есть | – | – | вид |
+| Сколько уведомлений показывать сразу (1–5) | settings/sections/settings_notifications.cpp:1555; settings/settings_notifications_common.h:37 | app/notify.rs:107; settings/window/notifications.rs:300 | есть | – | – | вид |
+| Выбор монитора для уведомлений | settings/sections/settings_notifications.cpp:1477 | app/notify.rs:173; app/notify.rs:186; settings/window/notifications.rs:260 | есть | – | – | редкое |
 | Очередь и кнопка «Скрыть все» | window/notifications_manager_default.cpp:221; window/notifications_manager_default.cpp:1325 | app/notify.rs:305-329 | есть | – | – | повседневное |
 | Ждёт, пока пользователь тронет компьютер, потом медленно гаснет; под курсором не гаснет | window/notifications_manager_default.cpp:785; window/notifications_manager_default.cpp:571; window/notifications_manager_default.cpp:1271 | app/notify.rs:250, 483-522 | есть | – | – | вид |
 | Плавное появление и сдвиг окошек | window/notifications_manager_default.cpp:539; window/notifications_manager_default.cpp:556 | app/notify.rs:175, 419, 483 | есть | – | – | вид |
 | Клик открывает чат на сообщении | window/notifications_manager.cpp:1496; window/notifications_manager.cpp:1561 | app/notify.rs:727; app/accounts.rs:241 | есть | – | – | повседневное |
 | Ответ прямо из уведомления | window/notifications_manager_default.cpp:1139; window/notifications_manager_default.cpp:1210 | app/notify.rs:684; app/notify.rs:615 | есть | – | – | повседневное |
-| «Отметить прочитанным» из уведомления | platform/win/notifications_manager_win.cpp:81; platform/win/notifications_manager_win.cpp:738 | – | нет | Кнопки нет (в эталоне она только у системных уведомлений) | S | повседневное |
+| «Отметить прочитанным» из уведомления | platform/win/notifications_manager_win.cpp:81; platform/win/notifications_manager_win.cpp:738 | app/notify.rs:1291; app/system_notes.rs:138 | есть | – | – | повседневное |
 | Закрыть крестиком | window/notifications_manager_default.cpp:694 | app/notify.rs:806 | есть | – | – | вид |
 | В окошке: аватар, чат, автор в группе, текст, эмодзи | window/notifications_manager_default.cpp:913 | app/notify.rs:719 | есть | – | – | вид |
 | Какому аккаунту пришло, если аккаунтов несколько | window/notifications_manager.cpp:1464 | app/notify.rs:578; app/notify.rs:774 | есть | – | – | повседневное |
-| Альбом и пачка пересланных одним уведомлением | window/notifications_manager.cpp:860; window/notifications_manager_default.cpp:1008 | app/notify.rs:516 | нет | Каждое сообщение отдельным окошком | S | повседневное |
-| Уведомления о реакциях на мои сообщения и голосах в опросах | window/notifications_manager.cpp:1334; window/notifications_manager.cpp:1416 | app/notify.rs:517 | нет | Показываются только новые сообщения. Невозможная часть (нет в TDLib 1.8.61): голоса в опросах: updatePollAnswer только для ботов (api.tl:10210), в NotificationType голосов нет (api.tl:7979-7993); эталон: window/notifications_manager.cpp:1416 | M | повседневное |
-| Под код-паролем не видно ни чата, ни текста | window/notifications_manager.cpp:1289 | app/notify.rs:556 | есть | – | – | повседневное |
-| Код входа в уведомлении скрыт | window/notifications_manager.cpp:1305 | app/notify.rs:546 | нет | Текст показывается как есть | S | редкое |
+| Альбом и пачка пересланных одним уведомлением | window/notifications_manager.cpp:860; window/notifications_manager_default.cpp:1008 | app/notify.rs:241; app/notify.rs:627 | есть | – | – | повседневное |
+| Уведомления о реакциях на мои сообщения и голосах в опросах | window/notifications_manager.cpp:1334; window/notifications_manager.cpp:1416 | app/notify.rs:1129; app/notify.rs:1172 | частично | Реакции написаны, но ждут строки в telegram/td/updates.rs:268 (wave6-windows-1-reactions.patch). Невозможная часть (нет в TDLib 1.8.61): голоса в опросах: updatePollAnswer только для ботов (api.tl:10210), в NotificationType голосов нет (api.tl:7979-7993); эталон: window/notifications_manager.cpp:1416 | S | повседневное |
+| Под код-паролем не видно ни чата, ни текста | window/notifications_manager.cpp:1289 | app/notify.rs:226; app/notify.rs:1267 | есть | – | – | повседневное |
+| Код входа в уведомлении скрыт | window/notifications_manager.cpp:1305 | app/notify.rs:268; app/notify.rs:1085 | есть | – | – | редкое |
 | Звук уведомления | window/notifications_manager.cpp:1273; window/notifications_manager.cpp:945 | app/notify.rs:572; app/notify.rs:215 | есть | – | – | повседневное |
 | Молчит при полноэкранной игре и презентации | platform/win/notifications_manager_win.cpp:444 | app/notify.rs:193 | есть | – | – | повседневное |
-| Учитывает «Фокусировку внимания» Windows | platform/win/notifications_manager_win.cpp:278; settings/sections/settings_notifications.cpp:1453 | – | нет | Режим Windows не проверяется | M | редкое |
+| Учитывает «Фокусировку внимания» Windows | platform/win/notifications_manager_win.cpp:278; settings/sections/settings_notifications.cpp:1453 | app/notify.rs:479; settings/window/notifications.rs:246 | есть | – | – | редкое |
 | Без звука, пока экран Windows заблокирован | platform/win/notifications_manager_win.cpp:429; platform/win/integration_win.cpp:228 | – | нет | Блокировка сеанса не отслеживается | S | редкое |
-| Мигание кнопки на панели задач | window/notifications_manager.cpp:938; settings/sections/settings_notifications.cpp:964 | – | нет | Нет мигания и его настройки | S | повседневное |
+| Мигание кнопки на панели задач | window/notifications_manager.cpp:938; settings/sections/settings_notifications.cpp:964 | app/notify.rs:1004; settings/window/notifications.rs:135 | есть | – | – | повседневное |
 | Нет уведомления о чате, который открыт и на виду | window/notifications_manager.cpp:364 | app/notify.rs:526 | есть | – | – | повседневное |
 | Уведомление пропадает, когда сообщение прочитано или удалено, в том числе на другом устройстве | window/notifications_manager.cpp:745 | app/notify.rs:511; app/notify.rs:468 | есть | – | – | повседневное |
-| Уведомлять от всех аккаунтов или только от открытого | settings/sections/settings_notification_accounts.cpp:44; window/notifications_manager.cpp:648 | app/notify.rs:611 | частично | Всегда от всех, выбора нет | S | редкое |
+| Уведомлять от всех аккаунтов или только от открытого | settings/sections/settings_notification_accounts.cpp:44; window/notifications_manager.cpp:648 | app/notify.rs:1076; settings/window/notifications.rs:122 | есть | – | – | редкое |
 
 ## Настройки уведомлений
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
 | Общий выключатель уведомлений («не беспокоить») | settings/sections/settings_notifications.cpp:950 | settings/window/notifications.rs:107; app/notify.rs:649 | есть | – | – | повседневное |
-| Показывать имя отправителя, показывать текст | settings/sections/settings_notifications.cpp:860; settings/sections/settings_notifications.cpp:863 | settings/window/notifications.rs:115; app/notify.rs:535 | частично | Скрыть можно только текст, имя чата остаётся | S | повседневное |
-| Живой пример уведомления в настройках | settings/sections/settings_notifications.cpp:519; settings/sections/settings_notifications.cpp:764 | – | нет | Нет образца | M | вид |
+| Показывать имя отправителя, показывать текст | settings/sections/settings_notifications.cpp:860; settings/sections/settings_notifications.cpp:863 | settings/window/notifications.rs:436-448; app/notify.rs:1267 | есть | – | – | повседневное |
+| Живой пример уведомления в настройках | settings/sections/settings_notifications.cpp:519; settings/sections/settings_notifications.cpp:764 | settings/window/notifications.rs:410; app/notify.rs:1208 | есть | – | – | вид |
 | Звук включён или выключен | settings/sections/settings_notifications.cpp:983 | settings/window/notifications.rs:110 | есть | – | – | повседневное |
-| Громкость звука уведомлений | settings/sections/settings_notifications.cpp:995; settings/sections/settings_notifications_type.cpp:404 | – | нет | Нет ползунка | S | редкое |
+| Громкость звука уведомлений | settings/sections/settings_notifications.cpp:995; settings/sections/settings_notifications_type.cpp:404 | settings/window/notifications.rs:382; app/layout.rs:200 | есть | – | – | редкое |
 | Личные чаты, группы, каналы: включить или выключить | settings/sections/settings_notifications_type.cpp:433 | settings/window/notifications.rs:123; settings/window/notifications.rs:67 | есть | – | – | повседневное |
 | Звук для каждого вида чатов, свой загруженный звук | settings/sections/settings_notifications_type.cpp:521; boxes/ringtones_box.cpp:117; boxes/ringtones_box.cpp:286 | settings/window/notifications.rs:141; settings/tunes.rs:92; settings/tunes.rs:175 | есть | – | – | повседневное |
 | Удалить загруженный звук | boxes/ringtones_box.cpp:199 | – | нет | Нельзя убрать звук из сохранённых | S | редкое |
-| Исключения: список, убрать одно, сбросить все | settings/sections/settings_notifications_type.cpp:351; settings/sections/settings_notifications_type.cpp:631 | media/downloads.rs:366; media/downloads.rs:348 | частично | Один общий список вместо трёх по видам чатов; нет «Добавить исключение» | S | повседневное |
-| Реакции: от кого уведомлять | settings/sections/settings_notifications_reactions.cpp:141 | settings/window/notifications.rs:158 | частично | Нет «голоса в опросах» и «показывать имя». Невозможная часть (нет в TDLib 1.8.61): пункт «голоса в опросах»: такого поля нет в reactionNotificationSettings (api.tl:3054) | S | редкое |
-| События: «контакт появился в Telegram», «закреплённые сообщения» | settings/sections/settings_notifications.cpp:1248; settings/sections/settings_notifications.cpp:1265 | – | нет | Нет переключателей | S | редкое |
-| Счётчик: считать и заглушённые чаты; считать сообщения, а не чаты | settings/sections/settings_notifications.cpp:1330; settings/sections/settings_notifications.cpp:1347 | app/tray.rs:402 | нет | Всегда число незаглушённых чатов | S | редкое |
+| Исключения: список, убрать одно, сбросить все | settings/sections/settings_notifications_type.cpp:351; settings/sections/settings_notifications_type.cpp:631 | settings/window/notifications.rs:497; settings/window/notifications.rs:553-585 | есть | – | – | повседневное |
+| Реакции: от кого уведомлять | settings/sections/settings_notifications_reactions.cpp:141 | settings/window/notifications.rs:187-199 | частично | Осталась только невозможная часть (нет в TDLib 1.8.61): пункт «голоса в опросах»: такого поля нет в reactionNotificationSettings (api.tl:3054) | – | редкое |
+| События: «контакт появился в Telegram», «закреплённые сообщения» | settings/sections/settings_notifications.cpp:1248; settings/sections/settings_notifications.cpp:1265 | settings/window/notifications.rs:204-214 | есть | – | – | редкое |
+| Счётчик: считать и заглушённые чаты; считать сообщения, а не чаты | settings/sections/settings_notifications.cpp:1330; settings/sections/settings_notifications.cpp:1347 | app/tray.rs:632; settings/window/notifications.rs:225-239 | есть | – | – | редкое |
 | Заглушить чат на время или навсегда | menu/menu_mute.cpp:355; menu/menu_mute.cpp:102 | messages/later.rs:412; chats/chat_menu.rs:118 | есть | – | – | повседневное |
 | Заглушить до произвольного времени | menu/menu_mute.cpp:198 | – | нет | Только готовые сроки | S | редкое |
 | Свой звук для одного чата, «без звука» | menu/menu_mute.cpp:324; menu/menu_mute.cpp:339 | messages/later.rs:420; settings/tunes.rs:92 | есть | – | – | редкое |
@@ -194,19 +194,19 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Значок возле часов | platform/win/tray_win.cpp:163 | app/tray.rs:194 | есть | – | – | повседневное |
-| Число непрочитанного на значке | platform/win/tray_win.cpp:104 | app/tray.rs:127; app/tray.rs:100 | частично | Значок просто меняется на «есть непрочитанное», число только в подсказке | M | повседневное |
-| Серый счётчик, когда непрочитанное только в заглушённых | platform/win/tray_win.cpp:319 | – | нет | Нет различия | S | вид |
+| Значок возле часов | platform/win/tray_win.cpp:163 | app/tray.rs:338 | есть | – | – | повседневное |
+| Число непрочитанного на значке | platform/win/tray_win.cpp:104 | app/counter.rs:180; app/counter.rs:231; app/tray.rs:309 | есть | – | – | повседневное |
+| Серый счётчик, когда непрочитанное только в заглушённых | platform/win/tray_win.cpp:319 | app/tray.rs:597; app/counter.rs:27 | есть | – | – | вид |
 | Одноцветный значок | settings/sections/settings_advanced.cpp:541; platform/win/tray_win.cpp:66 | – | нет | Нет настройки | S | вид |
-| Меню: открыть или свернуть, уведомления, выход | tray.cpp:80 | app/tray.rs:143 | частично | Первый пункт всегда «Открыть», «Свернуть в трей» нет | S | повседневное |
-| Аккаунты в меню значка | tray_accounts_menu.cpp:43 | – | нет | Нет списка аккаунтов | S | редкое |
-| Клик по значку показывает окно, второй клик прячет | tray.cpp:66 | app/tray.rs:177 | частично | Клик только показывает | S | повседневное |
-| Крестик прячет окно в трей | window/main_window.cpp:504; mainwindow.cpp:746 | app/tray.rs:414 | есть | – | – | повседневное |
-| Что делает крестик: в трей, на панель задач или выход | settings/sections/settings_advanced.cpp:450 | app/tray.rs:477 | частично | Нет «свернуть на панель задач» | S | редкое |
+| Меню: открыть или свернуть, уведомления, выход | tray.cpp:80 | app/tray.rs:213; app/tray.rs:239 | есть | – | – | повседневное |
+| Аккаунты в меню значка | tray_accounts_menu.cpp:43 | app/tray.rs:227-236 | есть | – | – | редкое |
+| Клик по значку показывает окно, второй клик прячет | tray.cpp:66 | app/tray.rs:268 | есть | – | – | повседневное |
+| Крестик прячет окно в трей | window/main_window.cpp:504; mainwindow.cpp:746 | app/tray.rs:651 | есть | – | – | повседневное |
+| Что делает крестик: в трей, на панель задач или выход | settings/sections/settings_advanced.cpp:450 | app/tray.rs:685 | частично | Нет «свернуть на панель задач» | S | редкое |
 | Только значок в трее без кнопки на панели задач, и наоборот | settings/sections/settings_advanced.cpp:519; settings/sections/settings_advanced.cpp:532; platform/win/main_window_win.cpp:514 | – | нет | Нет выбора | S | редкое |
 | Подсказка «программа ещё работает» при сворачивании | platform/win/tray_win.cpp:271 | – | нет | Нет всплывающей подсказки | S | редкое |
-| Пункт «уведомления» пропадает из меню под код-паролем | tray.cpp:98 | app/tray.rs:147 | частично | Пункт остаётся и под блокировкой | S | редкое |
-| Счётчик поверх значка на панели задач | platform/win/main_window_win.cpp:592; platform/win/main_window_win.cpp:652 | – | нет | Нет наложенного значка | M | повседневное |
+| Пункт «уведомления» пропадает из меню под код-паролем | tray.cpp:98 | app/tray.rs:219 | есть | – | – | редкое |
+| Счётчик поверх значка на панели задач | platform/win/main_window_win.cpp:592; platform/win/main_window_win.cpp:652 | app/counter.rs:241; app/tray.rs:327 | есть | – | – | повседневное |
 | Jump list с задачей «Выйти» | platform/win/integration_win.cpp:116 | – | нет | Нет списка переходов | S | редкое |
 | Кнопки плеера на миниатюре в панели задач | platform/win/windows_taskbar_buttons.cpp:115 | – | нет | Нет кнопок | M | редкое |
 | Миниатюра окна скрыта под код-паролем | platform/win/main_window_win.cpp:395; platform/win/main_window_win.cpp:214 | – | нет | Миниатюра не подменяется (под блокировкой видна только страница кода) | S | редкое |
@@ -217,7 +217,7 @@
 |---|---|---|---|---|---|---|
 | Своя строка заголовка с кнопками «свернуть», «развернуть», «закрыть» | window/main_window.cpp:724 (сами кнопки в подмодуле lib_ui, не скачан) | ui/frame.rs:374 | есть | – | – | вид |
 | Системная рамка окна по желанию | settings/sections/settings_advanced.cpp:414 | – | нет | Нет переключателя | S | редкое |
-| Заголовок окна: имя чата, аккаунт, число непрочитанного, и настройки этого | window/main_window.cpp:971; settings/sections/settings_advanced.cpp:353 | main.rs:98 | нет | Заголовок всегда «Rustgram», на панели задач счётчика не видно | S | повседневное |
+| Заголовок окна: имя чата, аккаунт, число непрочитанного, и настройки этого | window/main_window.cpp:971; settings/sections/settings_advanced.cpp:353 | app/tray.rs:433; app/tray.rs:605; app/tray.rs:685 | есть | – | – | повседневное |
 | Наименьший размер окна 380×480 | window/window.style:13; window/main_window.cpp:698 | main.rs:96 | есть | – | – | вид |
 | Запоминание места, размера, развёрнутости и монитора | window/main_window.cpp:1031; window/main_window.cpp:1202; window/main_window.cpp:1346 | app/layout.rs:244; app/layout.rs:291; app/layout.rs:333 | есть | – | – | повседневное |
 | Одна колонка в узком окне | window/window_adaptive.h:14; window/window_session_controller.cpp:2918 | app/layout.rs:78; ui/frame.rs:100 | есть | – | – | вид |
@@ -232,7 +232,7 @@
 | Просмотр медиа отдельным окном | media/view/media_view_overlay_widget.cpp:662 | media/viewer.rs:146 | частично | Слой в главном окне, которое уходит в полный экран (подробности у агента 3) | L | вид |
 | Видео поверх всех окон (картинка в картинке) | media/view/media_view_pip.cpp:910 | – | нет | Нет (подробности у агента 3) | L | повседневное |
 | Индикатор «Соединение…» с отсчётом, «Повторить сейчас» и входом в прокси | window/window_connecting_widget.cpp:462; window/window_connecting_widget.cpp:483 | ui/chat_list.rs:534; ui/chat_list.rs:555 | частично | Только слова о состоянии; нет отсчёта, повтора и перехода в прокси | S | повседневное |
-| Вопрос перед выходом, если идёт отправка, загрузка или экспорт | core/application.cpp:1237 | app/tray.rs:407 | нет | Выход сразу | S | редкое |
+| Вопрос перед выходом, если идёт отправка, загрузка или экспорт | core/application.cpp:1237 | app/tray.rs:640 | нет | Выход сразу | S | редкое |
 | Сообщения читаются, только когда окно на виду и активно | mainwindow.cpp:609 | app/notify.rs:633 | есть | – | – | повседневное |
 | Защита окна от снимков экрана | platform/win/specific_win.cpp:514; core/core_screenshot_protection.cpp:19 | – | нет | Нет запрета захвата | S | редкое |
 
@@ -240,14 +240,14 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Запуск вместе с Windows | platform/win/specific_win.cpp:433; settings/sections/settings_advanced.cpp:714 | app/tray.rs:317; app/tray.rs:461 | есть | – | – | повседневное |
-| Видит, что автозапуск выключили в Диспетчере задач | platform/win/specific_win.cpp:423; platform/win/windows_autostart_task.cpp:84 | app/tray.rs:303 | есть | – | – | редкое |
+| Запуск вместе с Windows | platform/win/specific_win.cpp:433; settings/sections/settings_advanced.cpp:714 | app/tray.rs:488; app/tray.rs:673 | есть | – | – | повседневное |
+| Видит, что автозапуск выключили в Диспетчере задач | platform/win/specific_win.cpp:423; platform/win/windows_autostart_task.cpp:84 | app/tray.rs:474 | есть | – | – | редкое |
 | Запуск свёрнутым в трей | settings/sections/settings_advanced.cpp:721; core/launcher.cpp:608 | app/tray.rs:466; main.rs:112 | есть | – | – | повседневное |
-| Протокол tg:// зарегистрирован в Windows | core/application.cpp:2266; core/application.cpp:508 | – | нет | Ссылки из браузера программу не открывают | S | повседневное |
-| Ссылка в аргументах запуска передаётся работающей копии | core/sandbox.cpp:400; core/application.cpp:1278 | app/tray.rs:66 | нет | Вторая копия передаёт только «показать окно» | M | повседневное |
-| Разбор ссылок tg:// и t.me внутри программы | core/local_url_handlers.cpp:1871 | telegram/requests.rs:633; telegram/deep.rs:45 | частично | Нет тем (addtheme), фонов (bg), языка, passport, confirmphone, premium_offer, stars, ton, nft, oauth | M | повседневное |
-| Один экземпляр программы | core/sandbox.cpp:127; core/sandbox.cpp:386 | app/tray.rs:66; app/tray.rs:91 | есть | – | – | повседневное |
-| Ключ запуска «выйти» для работающей копии | core/launcher.cpp:609; core/sandbox.cpp:223 | main.rs:56; app/tray.rs:96 | есть | – | – | редкое |
+| Протокол tg:// зарегистрирован в Windows | core/application.cpp:2266; core/application.cpp:508 | app/protocol.rs:75; app/protocol.rs:105; app/protocol.rs:184 | есть | – | – | повседневное |
+| Ссылка в аргументах запуска передаётся работающей копии | core/sandbox.cpp:400; core/application.cpp:1278 | app/outside.rs:37; app/outside.rs:63; app/tray.rs:113; app/tray.rs:167; main.rs:71 | есть | – | – | повседневное |
+| Разбор ссылок tg:// и t.me внутри программы | core/local_url_handlers.cpp:1871 | telegram/requests.rs:647; telegram/deep.rs:50; telegram/deep.rs:161 | частично | Фоны (bg) и язык готовы правкой чужих файлов (wave6-windows-3-links.patch). Нет passport, confirmphone, premium_offer, stars, ton, nft, oauth. Невозможная часть (нет в TDLib 1.8.61): темы addtheme (api.tl:8757 «TDLib has no theme support yet»), о них говорит окошко | S | повседневное |
+| Один экземпляр программы | core/sandbox.cpp:127; core/sandbox.cpp:386 | app/tray.rs:104; app/tray.rs:167 | есть | – | – | повседневное |
+| Ключ запуска «выйти» для работающей копии | core/launcher.cpp:609; core/sandbox.cpp:223 | main.rs:57; app/tray.rs:172 | есть | – | – | редкое |
 | Ключи -workdir (несколько установок) и -scale | core/launcher.cpp:610; core/launcher.cpp:612 | main.rs:55 | нет | Папка данных и масштаб не задаются ключами | S | редкое |
 | Отправка файлов через «Отправить» в Проводнике | platform/win/specific_win.cpp:834; settings/sections/settings_advanced.cpp:808 | – | нет | Нет ярлыка в SendTo и его настройки | S | редкое |
 | Файлы в аргументах запуска открывают окно отправки | mainwindow.cpp:801; core/application.cpp:1319 | main.rs:78 | нет | `--photo=` действует только в примере без сети | S | редкое |
@@ -261,10 +261,10 @@
 | Свой масштаб интерфейса | settings/sections/settings_main.cpp:1068 | settings/window/main_page.rs:241 | нет | Меняется только размер текста сообщений | M | вид |
 | Ввод через IME | platform/win/main_window_win.cpp:570 | kit/input.rs:533 | есть | – | – | повседневное |
 | Сон компьютера и смена времени: переподключение | platform/win/integration_win.cpp:224; platform/win/integration_win.cpp:238 | – | нет | После пробуждения вызвать setNetworkType (tdlib-rs tl/api.tl:14450), он заново открывает соединения, как requestConnectionCheck в эталоне (platform/win/integration_win.cpp:252, 263); по смене времени пересчитать автоблокировку (:224-226) | S | редкое |
-| AppUserModelID и проверка закреплённого ярлыка | platform/win/windows_app_user_model_id.cpp:469; platform/win/windows_app_user_model_id.cpp:354 | – | нет | Не задаётся; понадобится для системных уведомлений | S | редкое |
+| AppUserModelID и проверка закреплённого ярлыка | platform/win/windows_app_user_model_id.cpp:469; platform/win/windows_app_user_model_id.cpp:354 | app/system_notes.rs:30; app/system_notes.rs:108 | частично | Имя есть только у системных уведомлений; ярлык не проверяется, у процесса имя не задано | S | редкое |
 | Меню «Открыть с помощью» для файла | platform/win/file_utilities_win.cpp:171 | ui/message_menu.rs:230 | частично | Открывает только программой по умолчанию | S | редкое |
 | Пометка «файл из интернета» у скачанного | platform/win/file_utilities_win.cpp:306 | – | нет | Пометка не ставится | S | редкое |
-| Окно сбоя и отправка отчёта | core/crash_report_window.cpp:292 | app/tray.rs:333 | нет | Ошибки только пишутся в rustgram.log | M | редкое |
+| Окно сбоя и отправка отчёта | core/crash_report_window.cpp:292 | app/tray.rs:504 | нет | Ошибки только пишутся в rustgram.log | M | редкое |
 
 ## Прокси и соединение
 
@@ -307,11 +307,11 @@
 - **Просмотр трансляции (RTMP)**: код получения кусков потока есть (calls/group_call.rs:630–662), но без запуска нельзя сказать, показывает ли он картинку. Статус «частично» поставлен только за подписи.
 - **Кнопка звонка**: в Rustgram перед вызовом открывается панель с выбором «Позвонить/Видео», в эталоне вызов идёт сразу. Посчитано как «есть».
 - **«Принимать звонки на этом устройстве»**: в эталоне это переключатель для текущего компьютера, в Rustgram переключатель у каждого сеанса в списке устройств (settings/window/privacy.rs:646). Есть ли он у текущего сеанса, не проверено.
-- **Пометки «микрофон выключен» и «батарея»**: объём зависит от того, отдаёт ли ntgcalls состояние собеседника; в коде помощника этого не искал глубоко.
-- **Уведомления о реакциях**: TDLib не присылает их в `updateNotificationGroup`, поэтому придётся собирать самим из обновлений о непрочитанных реакциях. «Нет», а не «не применимо», потому что данные получить можно.
-- **«Отметить прочитанным»**: в эталоне кнопка есть только у системных уведомлений Windows; в своих окнах эталона её тоже нет. Строка оставлена как «нет».
-- **Спойлеры в уведомлении**: Rustgram берёт `message.preview()` простым текстом (app/notify.rs:546), так что скрытый текст, похоже, виден. Проверена только строка про код входа.
-- **Счётчик в трее**: Rustgram считает незаглушённые чаты из основного списка (app/tray.rs:402), эталон по умолчанию считает иначе (зависит от настроек «Badge counter»). Сравнение чисел не делалось.
+- **Пометки «микрофон выключен» и «батарея»**: ntgcalls 4.0.0-rc02 отдаёт состояние микрофона собеседника (StreamDevice::Microphone), батареи не отдаёт. На настоящем звонке пометка не проверена.
+- **Уведомления о реакциях**: TDLib не присылает их в `updateNotificationGroup`, они собираются из updateMessageUnreadReactions (app/notify.rs:1129), не чаще одного окошка в час на сообщение.
+- **«Отметить прочитанным»**: в эталоне кнопка есть только у системных уведомлений Windows; в Rustgram она есть и у них, и у своих окон.
+- **Спойлеры в уведомлении**: скрытый текст в уведомлении закрыт (`message.covered()`, app/notify.rs:1095), как и код входа (app/notify.rs:268).
+- **Счётчик в трее**: считаются чаты основного списка (app/tray.rs:632) с учётом настроек счётчика; сравнение чисел с эталоном не делалось.
 - **Запуск свёрнутым**: README обещает, что `--tray` запускает свёрнутой, но в main.rs:68 этот ключ лишь включает значок в примере; свёрнутый запуск зависит от `--autostart` и настройки (main.rs:112).
 - **Третья колонка**: в эталоне её включает пользователь, в Rustgram профиль встаёт рядом сам, если хватает места. Оценено как «частично» из-за ширины.
 - **Тёмный заголовок** и **сон компьютера** помечены «не применимо»; если считать строго по видимому результату, первое можно назвать «есть», второе «нет».
