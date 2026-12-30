@@ -552,6 +552,14 @@ impl Rustgram {
         layer.absolute().inset_0()
     }
 
+    pub fn has_corner_menu(&self) -> bool {
+        self.bar.shown.corner.borrow().menu.is_some()
+    }
+
+    pub fn close_corner_menu(&self) -> bool {
+        self.bar.shown.corner.borrow_mut().menu.take().is_some()
+    }
+
     /// The menu of a reaction in the button.
     pub fn corner_menu(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (at, kind) = self.bar.shown.corner.borrow().menu.clone()?;
