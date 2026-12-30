@@ -2,10 +2,14 @@
 
 use super::*;
 use crate::{
+    kit::backdrop::{self, Lines},
     kit::boxes::Dialog,
     kit::emoji,
+    kit::icons::icon,
+    kit::lang::tf,
     telegram::model::{self},
     kit::theme::c,
+    settings::account::Step,
     ui::{Rustgram, avatar},
 };
 use gpui::{
@@ -13,14 +17,27 @@ use gpui::{
 };
 use std::collections::HashMap;
 use tdlib_rs::{
-    enums::{
-        self, MessageSender, UserPrivacySettingRule as Rule,
-    },
+    enums::{self, MessageSender},
     functions, types,
 };
 
+/// Options that the rows of the page depend on
+const OPTIONS: [&str; 7] = [
+    "disable_top_chats",
+    "can_ignore_sensitive_content_restrictions",
+    "ignore_sensitive_content_restrictions",
+    "can_enable_paid_messages",
+    "paid_message_star_count_max",
+    "paid_message_earnings_per_mille",
+    "thousand_star_to_usd_rate",
+];
+
+const STRANGERS: &str = "can_archive_and_mute_new_chats_from_unknown_users";
+
 impl Rustgram {
     pub fn load_privacy(&mut self, cx: &mut Context<Self>) {
+        self.load_guests(cx);
+        self.load_options(&OPTIONS, cx);
         let Some(client) = self.td.as_ref().map(|td| td.client) else {
             self.demo_privacy(cx);
             return;
@@ -41,21 +58,7 @@ impl Rustgram {
             }
         })
         .detach();
-        cx.spawn(async move |this, cx| {
-            let name = "can_archive_and_mute_new_chats_from_unknown_users".to_string();
-            let may = functions::get_option(name, client).await;
-            if !matches!(may, Ok(enums::OptionValue::Boolean(may)) if may.value) {
-                return;
-            }
-            if let Ok(enums::ArchiveChatListSettings::ArchiveChatListSettings(found)) =
-                functions::get_archive_chat_list_settings(client).await
-            {
-                let _ = this.update(cx, |this, cx| {
-                    this.change_settings(|settings| settings.archive = Some(found), cx)
-                });
-            }
-        })
-        .detach();
+        self.load_archive_rules(cx);
         cx.spawn(async move |this, cx| {
             let password = functions::get_password_state(client).await;
             let blocked =
@@ -82,12 +85,80 @@ impl Rustgram {
         .detach();
     }
 
+    /// What goes to the archive and stays there. The first row is for those
+    /// whom Telegram lets have it.
+    pub fn load_archive_rules(&mut self, cx: &mut Context<Self>) {
+        self.load_options(&[STRANGERS], cx);
+        let Some(client) = self.client() else {
+            return self.change_settings(|settings| _ = settings.archive.get_or_insert_default(), cx);
+        };
+        cx.spawn(async move |this, cx| {
+            if let Ok(enums::ArchiveChatListSettings::ArchiveChatListSettings(found)) =
+                functions::get_archive_chat_list_settings(client).await
+            {
+                let _ = this.update(cx, |this, cx| {
+                    this.change_settings(|settings| settings.archive = Some(found), cx)
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Asks Telegram for options that rows here show.
+    pub fn load_options(&mut self, names: &'static [&'static str], cx: &mut Context<Self>) {
+        let Some(client) = self.client() else {
+            return self.change_settings(
+                |settings| {
+                    for name in names {
+                        // The numbers of the reference stand in for those of Telegram.
+                        let on = types::OptionValueBoolean { value: name.starts_with("can_") };
+                        settings.options.entry(name).or_insert(match *name {
+                            "paid_message_star_count_max"
+                            | "paid_message_earnings_per_mille"
+                            | "thousand_star_to_usd_rate" => OptionValue::Empty,
+                            _ => OptionValue::Boolean(on),
+                        });
+                    }
+                },
+                cx,
+            );
+        };
+        cx.spawn(async move |this, cx| {
+            for name in names {
+                if let Ok(value) = functions::get_option(name.to_string(), client).await {
+                    let _ = this.update(cx, |this, cx| {
+                        this.change_settings(|settings| drop(settings.options.insert(name, value)), cx)
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Turns an option of Telegram on or off, and back if it refuses.
+    pub fn set_option(&mut self, name: &'static str, on: bool, cx: &mut Context<Self>) {
+        let value = OptionValue::Boolean(types::OptionValueBoolean { value: on });
+        let mut old = None;
+        self.change_settings(|settings| old = settings.options.insert(name, value.clone()), cx);
+        let Some(client) = self.client() else { return };
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = functions::set_option(name.to_string(), Some(value), client).await {
+                let _ = this.update(cx, |this, cx| {
+                    let old = old.unwrap_or(OptionValue::Empty);
+                    this.change_settings(|settings| drop(settings.options.insert(name, old)), cx);
+                    this.settings_failed(error, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
     pub fn load_rules(&mut self, private: Private, client: i32, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let found = functions::get_user_privacy_setting_rules(private.setting(), client).await;
             if let Ok(enums::UserPrivacySettingRules::UserPrivacySettingRules(found)) = found {
                 let _ = this.update(cx, |this, cx| {
-                    this.change_settings(|s| drop(s.rules.insert(private, found.rules)), cx)
+                    this.change_settings(|s| drop(s.rules.insert(private, Access::read(&found.rules))), cx)
                 });
             }
         })
@@ -282,11 +353,16 @@ impl Rustgram {
         .detach();
     }
 
-    /// New chats with unknown people go to the archive, or come as usual.
-    pub fn hide_unknown(&mut self, on: bool, cx: &mut Context<Self>) {
+    /// Which chats go to the archive by themselves, and which leave it
+    pub fn change_archive(
+        &mut self,
+        change: impl FnOnce(&mut types::ArchiveChatListSettings),
+        cx: &mut Context<Self>,
+    ) {
         let found = self.settings.as_mut().and_then(|settings| settings.archive.as_mut());
         let Some(archive) = found else { return };
-        archive.archive_and_mute_new_chats_from_unknown_users = on;
+        let old = archive.clone();
+        change(archive);
         let wanted = archive.clone();
         cx.notify();
         let Some(client) = self.td.as_ref().map(|td| td.client) else { return };
@@ -294,10 +370,7 @@ impl Rustgram {
             let done = functions::set_archive_chat_list_settings(wanted, client).await;
             if let Err(error) = done {
                 let _ = this.update(cx, |this, cx| {
-                    let back = this.settings.as_mut().and_then(|settings| settings.archive.as_mut());
-                    if let Some(archive) = back {
-                        archive.archive_and_mute_new_chats_from_unknown_users = !on;
-                    }
+                    this.change_settings(|settings| settings.archive = Some(old), cx);
                     this.notify_user(format!("Не удалось изменить: {}", error.message), cx);
                 });
             }
@@ -306,13 +379,8 @@ impl Rustgram {
     }
 
     pub fn demo_privacy(&mut self, cx: &mut Context<Self>) {
-        self.change_settings(
-            |s| {
-                s.archive.get_or_insert_default();
-                s.read_date.get_or_insert(true);
-            },
-            cx,
-        );
+        self.load_archive_rules(cx);
+        self.change_settings(|settings| _ = settings.read_date.get_or_insert(true), cx);
         let session = |id, app: &str, device: &str, place: &str, ago: i32| types::Session {
             id,
             is_current: id == 1,
@@ -339,13 +407,16 @@ impl Rustgram {
                 if settings.sessions.is_some() {
                     return;
                 }
+                let access = |who| Access::default().with(who);
                 for private in PRIVATE {
-                    settings.rules.insert(private, vec![Rule::AllowAll]);
+                    settings.rules.insert(private, access(Who::All));
                 }
-                let never = types::UserPrivacySettingRuleRestrictUsers { user_ids: vec![47, 48] };
-                let calls = vec![Rule::RestrictUsers(never), Rule::AllowContacts, Rule::RestrictAll];
-                settings.rules.insert(Private::Calls, calls);
-                settings.rules.insert(Private::Phone, vec![Rule::RestrictAll]);
+                let never = Exceptions { people: vec![47, 48], ..Default::default() };
+                settings.rules.insert(Private::Calls, access(Who::Contacts).with_exceptions(false, never));
+                settings.rules.insert(Private::Phone, access(Who::Nobody));
+                let always = Exceptions { premium: true, ..Default::default() };
+                settings.rules.insert(Private::Invites, access(Who::Contacts).with_exceptions(true, always));
+                settings.rules.insert(Private::Unpaid, access(Who::Nobody));
                 settings.password = Some(types::PasswordState {
                     has_password: true,
                     ..Default::default()
@@ -370,20 +441,23 @@ impl Rustgram {
     }
 
     pub fn set_rule(&mut self, private: Private, wanted: Who, cx: &mut Context<Self>) {
-        let old = self.settings.as_ref().and_then(|settings| settings.rules.get(&private).cloned());
+        if self.rule_locked(private, wanted, cx) {
+            return;
+        }
+        let old = self.settings.as_ref().and_then(|settings| settings.rules.get(&private));
         // Without the old rules the exceptions would be lost.
-        let Some(old) = old.filter(|old| who(old) != wanted) else { return };
-        self.store_rules(private, changed(&old, wanted), cx);
+        let Some(old) = old.filter(|old| old.who != wanted) else { return };
+        self.store_rules(private, old.with(wanted), cx);
     }
 
     /// Shows the new rules at once, and the old ones again if Telegram refuses.
-    pub fn store_rules(&mut self, private: Private, new: Vec<Rule>, cx: &mut Context<Self>) {
+    pub fn store_rules(&mut self, private: Private, new: Access, cx: &mut Context<Self>) {
         let old = self.settings.as_ref().and_then(|settings| settings.rules.get(&private).cloned());
         let Some(old) = old else { return };
         self.change_settings(|settings| drop(settings.rules.insert(private, new.clone())), cx);
         let Some(client) = self.td.as_ref().map(|td| td.client) else { return };
         cx.spawn(async move |this, cx| {
-            let rules = types::UserPrivacySettingRules { rules: new };
+            let rules = types::UserPrivacySettingRules { rules: new.rules() };
             let result =
                 functions::set_user_privacy_setting_rules(private.setting(), rules, client).await;
             let _ = this.update(cx, |this, cx| match result {
@@ -475,8 +549,8 @@ impl Rustgram {
         );
         body.push(gap().into_any_element());
         body.push(head("Конфиденциальность").into_any_element());
-        for private in PRIVATE {
-            let value = settings.rules.get(&private).map_or("...".into(), |rules| describe(rules));
+        for private in PRIVATE[..ROWS].iter().copied() {
+            let value = settings.rules.get(&private).map_or("...".into(), |access| access.describe(private));
             body.push(
                 row(format!("privacy-{private:?}"), private.label(), value)
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -484,6 +558,20 @@ impl Rustgram {
                     }))
                     .into_any_element(),
             );
+            if private == Private::Voices {
+                let value = settings.newcomers.as_ref().map_or("...", |now| {
+                    match (now.incoming_paid_message_star_count, now.allow_new_chats_from_unknown_users) {
+                        (1.., _) => t("lng_edit_privacy_paid"),
+                        (_, true) => t("lng_edit_privacy_everyone"),
+                        (_, false) => t("lng_edit_privacy_contacts_and_premium"),
+                    }
+                });
+                body.push(
+                    row("privacy-messages", Page::Messages.title(), value.into())
+                        .on_click(cx.listener(|this, _, window, cx| this.turn_to(Page::Messages, window, cx)))
+                        .into_any_element(),
+                );
+            }
         }
         body.push(gap().into_any_element());
         body.push(
@@ -491,13 +579,13 @@ impl Rustgram {
                 .on_click(cx.listener(|this, _, window, cx| this.ask_friends(window, cx)))
                 .into_any_element(),
         );
-        let timer =
-            settings.idle.get(&Idle::Messages).map_or("...".into(), |time| Idle::Messages.name(*time));
+        let timer = settings.idle.get(&Idle::Messages).map_or("...".into(), |time| match time {
+            0 => t("lng_settings_ttl_after_off").into(),
+            time => super::timer::period(*time),
+        });
         body.push(
-            row("default-timer", "Автоудаление в новых чатах", timer)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.ask(Dialog::Idle(Idle::Messages), window, cx)
-                }))
+            row("default-timer", Page::Timer.title(), timer)
+                .on_click(cx.listener(|this, _, window, cx| this.turn_to(Page::Timer, window, cx)))
                 .into_any_element(),
         );
         let ttl = settings.idle.get(&Idle::Account).map_or("...".into(), |days| idle_name(*days));
@@ -518,16 +606,86 @@ impl Rustgram {
             let words = "Если выключить, вы тоже не увидите, когда прочитали ваши сообщения. С Premium увидите.";
             body.push(note(words).into_any_element());
         }
-        if let Some(archive) = &settings.archive {
+        if let Some(archive) = settings.archive.as_ref().filter(|_| settings.on(STRANGERS) == Some(true)) {
             let on = archive.archive_and_mute_new_chats_from_unknown_users;
             body.push(gap().into_any_element());
             body.push(
                 toggle("hide-unknown", "Незнакомых сразу в архив", on)
-                    .on_click(cx.listener(move |this, _, _, cx| this.hide_unknown(!on, cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.change_archive(|archive| archive.archive_and_mute_new_chats_from_unknown_users = !on, cx)
+                    }))
                     .into_any_element(),
             );
             let words = "Новые чаты от людей не из контактов попадут в архив без уведомлений.";
             body.push(note(words).into_any_element());
+        }
+        body.push(gap().into_any_element());
+        body.push(head(t("lng_settings_security_bots")).into_any_element());
+        body.push(
+            row("forget-payments", t("lng_settings_clear_payment_info"), String::new())
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.ask_form(Step::Forget { shipping: true, payment: true, sure: false }, window, cx)
+                }))
+                .into_any_element(),
+        );
+        // The option turns the list off, and the row turns it on.
+        for (id, option, title, label, about, flip) in [
+            (
+                "top-people",
+                "disable_top_chats",
+                "lng_settings_top_peers_title",
+                "lng_settings_top_peers_suggest",
+                "lng_settings_top_peers_about",
+                true,
+            ),
+            (
+                "sensitive",
+                "ignore_sensitive_content_restrictions",
+                "lng_settings_sensitive_title",
+                "lng_settings_sensitive_disable_filtering",
+                "lng_settings_sensitive_about",
+                false,
+            ),
+        ] {
+            let may = flip || settings.on("can_ignore_sensitive_content_restrictions") == Some(true);
+            let Some(set) = settings.on(option).filter(|_| may) else { continue };
+            body.push(gap().into_any_element());
+            body.push(head(t(title)).into_any_element());
+            body.push(
+                toggle(id, t(label), set != flip)
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_option(option, !set, cx)))
+                    .into_any_element(),
+            );
+            body.push(note(t(about)).into_any_element());
+        }
+        body
+    }
+
+    /// Which chats come out of the archive when something new comes:
+    /// ArchiveSettingsBox of settings_chat.cpp
+    pub fn archive_rows(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(archive) = &settings.archive else { return Vec::new() };
+        let (unmuted, folders) = (archive.keep_unmuted_chats_archived, archive.keep_chats_from_folders_archived);
+        let mut body = vec![
+            gap().into_any_element(),
+            head(t("lng_settings_archive_title")).into_any_element(),
+            toggle("archive-unmuted", t("lng_settings_unmuted_chats"), unmuted)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.change_archive(|archive| archive.keep_unmuted_chats_archived = !unmuted, cx)
+                }))
+                .into_any_element(),
+            note(t("lng_settings_unmuted_chats_about")).into_any_element(),
+        ];
+        // The first one covers these chats as well.
+        if !unmuted {
+            body.extend([
+                toggle("archive-folders", t("lng_settings_chats_from_folders"), folders)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.change_archive(|archive| archive.keep_chats_from_folders_archived = !folders, cx)
+                    }))
+                    .into_any_element(),
+                note(t("lng_settings_chats_from_folders_about")).into_any_element(),
+            ]);
         }
         body
     }
@@ -536,25 +694,160 @@ impl Rustgram {
         &self,
         settings: &Settings,
         private: Private,
+        scale: f32,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let mut body = vec![head(private.question()).into_any_element()];
-        let Some(rules) = settings.rules.get(&private) else {
-            body.push(note("Загружаем...").into_any_element());
-            return body;
+        let mut body = Vec::new();
+        let Some(access) = settings.rules.get(&private) else {
+            return vec![note("Загружаем...").pt(px(14.)).into_any_element()];
         };
-        for wanted in [Who::All, Who::Contacts, Who::Nobody] {
-            body.push(
-                choice(format!("who-{wanted:?}"), wanted.label(), who(rules) == wanted)
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_rule(private, wanted, cx)))
-                    .into_any_element(),
-            );
+        match private {
+            Private::Forwards => body.push(self.forward_sample(access.who, scale).into_any_element()),
+            Private::Gifts => body.extend(self.gifts_above(settings, cx)),
+            _ => {}
+        }
+        body.push(head_named(private.words("header")).into_any_element());
+        body.extend(self.who_rows(access, private, &[Who::All, Who::Contacts, Who::Nobody], scale, cx));
+        match private {
+            Private::Phone => body.extend(self.phone_rows(settings, access.who, scale, cx)),
+            Private::Status | Private::Forwards => body.push(note(private.words("warning")).into_any_element()),
+            Private::Peer => body.push(note(t("lng_settings_peer_to_peer_about")).into_any_element()),
+            _ => {}
         }
         body.push(gap().into_any_element());
-        body.push(head("Исключения").into_any_element());
-        body.extend(self.except_rows(rules, private, cx));
-        body.push(note("Для этих людей и групп выбор выше не действует.").into_any_element());
+        body.push(head(t("lng_edit_privacy_exceptions")).into_any_element());
+        body.extend(self.except_rows(access, private, cx));
+        let about = match (private, access.who) {
+            (Private::Photo, Who::All) => t("lng_edit_privacy_forwards_exceptions_everyone").into(),
+            (Private::Photo, Who::Nobody) => t("lng_edit_privacy_forwards_exceptions_nobody").into(),
+            _ => private.words("exceptions"),
+        };
+        body.push(note(about).into_any_element());
+        match private {
+            Private::Photo if access.who != Who::All || !access.never.is_empty() => {
+                body.extend(self.public_photo_rows(settings, cx))
+            }
+            Private::Calls => {
+                let value = settings.rules.get(&Private::Peer);
+                let value = value.map_or("...".into(), |access| access.describe(Private::Peer));
+                body.extend([
+                    gap().into_any_element(),
+                    head(t("lng_settings_calls_peer_to_peer_title")).into_any_element(),
+                    row("privacy-peer", t("lng_settings_calls_peer_to_peer_button"), value)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.turn_to(Page::Rule(Private::Peer), window, cx)
+                        }))
+                        .into_any_element(),
+                ]);
+            }
+            Private::Gifts => body.extend(self.gifts_below(settings, cx)),
+            _ => {}
+        }
         body
+    }
+
+    fn who_rows(
+        &self,
+        access: &Access,
+        private: Private,
+        all: &[Who],
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let premium = private != Private::Voices || self.may_have_status();
+        let rows = all.iter().copied().map(|who| {
+            let (id, label) = (format!("who-{private:?}-{who:?}"), who.label(private));
+            let row = match premium || who == Who::All {
+                true => choice(id, label, access.who == who),
+                false => locked_choice(id, label, scale),
+            };
+            row.on_click(cx.listener(move |this, _, _, cx| this.set_rule(private, who, cx))).into_any_element()
+        });
+        rows.collect()
+    }
+
+    /// Who finds the user by the phone number, and the link that shows the
+    /// user to those who know it: PhoneNumberPrivacyController
+    fn phone_rows(&self, settings: &Settings, who: Who, scale: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut body = Vec::new();
+        let finding = settings.rules.get(&Private::Finding).filter(|_| who == Who::Nobody);
+        if let Some(access) = finding {
+            body.push(gap().into_any_element());
+            body.push(head(Private::Finding.label()).into_any_element());
+            body.extend(self.who_rows(access, Private::Finding, &[Who::All, Who::Contacts], scale, cx));
+        }
+        if finding.is_some_and(|access| access.who != Who::All) {
+            body.push(note(t("lng_edit_privacy_phone_number_contacts")).into_any_element());
+            return body;
+        }
+        body.push(note(t("lng_edit_privacy_phone_number_warning")).into_any_element());
+        let phone = self.people.get(&self.me).map(|me| me.phone.clone()).filter(|phone| !phone.is_empty());
+        if let Some(phone) = phone {
+            let link = format!("https://t.me/+{phone}");
+            let text = format!("{}\n{link}", t("lng_username_link"));
+            let copied = link.clone();
+            let press = cx.listener(move |this, _, _, cx| {
+                crate::app::hidden::copy(cx, gpui::ClipboardItem::new_string(copied.clone()));
+                this.notify_user(t("lng_username_copied").into(), cx)
+            });
+            body.push(note_link("phone-link", text, &link, press).into_any_element());
+        }
+        body
+    }
+
+    /// What a message looks like when others pass it on, and what a click on
+    /// the name does: ForwardsPrivacyController::setupAboveWidget
+    fn forward_sample(&self, who: Who, scale: f32) -> Div {
+        let paper = backdrop::common(&self.layout);
+        let hint = t(match who {
+            Who::All => "lng_edit_privacy_forwards_sample_everyone",
+            Who::Contacts => "lng_edit_privacy_forwards_sample_contacts",
+            Who::Nobody => "lng_edit_privacy_forwards_sample_nobody",
+        });
+        let from = tf("lng_forwarded", &[("user", &self.brief_name())]);
+        let bubble = div()
+            .relative()
+            .flex_none()
+            .max_w(px(300.))
+            .px(px(11.))
+            .py(px(8.))
+            .rounded(px(16.))
+            .rounded_bl(px(0.))
+            .bg(c("msgInBg"))
+            .text_color(c("historyTextInFg"))
+            .text_size(px(13.))
+            .line_height(px(18.))
+            .child(div().truncate().text_color(c("msgInServiceFg")).child(emoji::text(&from)))
+            .child(t("lng_edit_privacy_forwards_sample_message"))
+            .child(icon("bubble_tail", c("msgInBg"), scale).absolute().bottom_0().left(px(-6.)));
+        let tip = div()
+            .flex_none()
+            .px(px(12.))
+            .py(px(7.))
+            .rounded(px(6.))
+            .bg(c("importantTooltipBg"))
+            .text_color(c("importantTooltipFg"))
+            .text_size(px(12.))
+            .child(hint);
+        div()
+            .relative()
+            .flex_none()
+            .h(px(130.))
+            .overflow_hidden()
+            .child(backdrop::layer("forward-sample", 0, paper.as_ref(), 0, false, Lines::Tall(480)))
+            .child(
+                div()
+                    .relative()
+                    .size_full()
+                    .pl(px(24.))
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .justify_center()
+                    .gap(px(8.))
+                    .child(tip)
+                    .child(bubble),
+            )
     }
 
     pub fn blocked_page(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {

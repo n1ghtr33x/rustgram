@@ -40,19 +40,35 @@ const LINKS: &[(&str, Page, &str)] = &[
     ("privacy/2sv/change", Page::Password, "password-change"),
     ("privacy/2sv/disable", Page::Password, "password-drop"),
     ("privacy/2sv/change-email", Page::Password, "password-email"),
-    ("privacy/auto-delete", Page::Privacy, "default-timer"),
+    ("privacy/auto-delete", Page::Timer, ""),
+    ("privacy/auto-delete/set-custom", Page::Timer, "timer-custom"),
     ("privacy/phone-number", Page::Rule(Private::Phone), ""),
     ("privacy/last-seen", Page::Rule(Private::Status), ""),
     ("privacy/last-seen/hide-read-time", Page::Privacy, "read-date"),
     ("privacy/profile-photos", Page::Rule(Private::Photo), ""),
+    ("privacy/profile-photos/set-public", Page::Rule(Private::Photo), "public-photo"),
+    ("privacy/profile-photos/update-public", Page::Rule(Private::Photo), "public-photo"),
+    ("privacy/profile-photos/remove-public", Page::Rule(Private::Photo), "public-photo-drop"),
     ("privacy/bio", Page::Rule(Private::Bio), ""),
     ("privacy/birthday", Page::Rule(Private::Birthday), ""),
     ("privacy/birthday/add", Page::Account, "account-birthday"),
     ("privacy/forwards", Page::Rule(Private::Forwards), ""),
     ("privacy/calls", Page::Rule(Private::Calls), ""),
+    ("privacy/calls/p2p", Page::Rule(Private::Peer), ""),
+    ("privacy/voice", Page::Rule(Private::Voices), ""),
+    ("privacy/messages", Page::Messages, ""),
+    ("privacy/messages/set-price", Page::Messages, "writers-paying"),
+    ("privacy/messages/remove-fee", Page::Messages, "writers-free"),
+    ("privacy/gifts", Page::Rule(Private::Gifts), ""),
+    ("privacy/gifts/show-icon", Page::Rule(Private::Gifts), "gifts-icon"),
+    ("privacy/gifts/accepted-types", Page::Rule(Private::Gifts), "gifts-limited"),
+    ("privacy/saved-music", Page::Rule(Private::Music), ""),
     ("privacy/invites", Page::Rule(Private::Invites), ""),
     ("privacy/self-destruct", Page::Privacy, "account-ttl"),
     ("privacy/archive-and-mute", Page::Privacy, "hide-unknown"),
+    ("privacy/data-settings/suggest-contacts", Page::Privacy, "top-people"),
+    ("privacy/data-settings/clear-payment-info", Page::Privacy, "forget-payments"),
+    ("data/show-18-content", Page::Privacy, "sensitive"),
     ("devices", Page::Sessions, ""),
     ("devices/terminate-sessions", Page::Sessions, "end-sessions"),
     ("devices/auto-terminate", Page::Sessions, "session-ttl"),
@@ -92,7 +108,13 @@ fn written(section: &SettingsSection) -> String {
 fn meant(path: &str) -> (Page, &'static str) {
     let begins = |link: &str| path.strip_prefix(link).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
     let found = LINKS.iter().filter(|(link, ..)| begins(link)).max_by_key(|(link, ..)| link.len());
-    found.map_or((Page::Main, ""), |(_, page, row)| (*page, *row))
+    let (page, row) = found.map_or((Page::Main, ""), |(_, page, row)| (*page, *row));
+    // Every privacy setting has its exceptions.
+    match (page, path.rsplit('/').next()) {
+        (Page::Rule(_), Some("always")) => (page, "except-allow"),
+        (Page::Rule(_), Some("never")) => (page, "except-refuse"),
+        _ => (page, row),
+    }
 }
 
 /// The link to a row, or to a page
@@ -134,7 +156,8 @@ mod tests {
     #[test]
     fn a_link_leads_to_the_nearest_row() {
         assert_eq!(meant("privacy/2sv/change-email"), (Page::Password, "password-email"));
-        assert_eq!(meant("privacy/calls/never"), (Page::Rule(Private::Calls), ""));
+        assert_eq!(meant("privacy/calls/never"), (Page::Rule(Private::Calls), "except-refuse"));
+        assert_eq!(meant("privacy/calls/p2p/always"), (Page::Rule(Private::Peer), "except-allow"));
         assert_eq!(meant("notifications/groups/preview"), (Page::Notifications, "scope-groups"));
         // Not the beginning of a word
         assert_eq!(meant("privacy/biography"), (Page::Privacy, ""));

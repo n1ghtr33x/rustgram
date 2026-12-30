@@ -7,8 +7,9 @@ use crate::{
     kit::theme::c,
 };
 use gpui::{
-    Bounds, Canvas, Div, FocusHandle, FontWeight, Pixels, SharedString, Stateful, canvas, div, fill, point, px,
-    transparent_black,
+    App, Bounds, Canvas, ClickEvent, Div, FocusHandle, FontWeight, HighlightStyle, HitboxBehavior, InteractiveText,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, SharedString, Stateful, StyledText, canvas,
+    div, fill, point, px, size, transparent_black,
 };
 use std::{cell::RefCell, time::Instant};
 
@@ -215,8 +216,107 @@ pub fn choice(id: impl Into<SharedString>, label: impl Into<SharedString>, on: b
     plain_row(id).justify_start().child(radio("radio", on)).child(div().min_w_0().child(label))
 }
 
+/// A choice that is only for those with Premium, with a lock in place of the
+/// circle: CreateRadiobuttonLock
+pub fn locked_choice(id: impl Into<SharedString>, label: impl Into<SharedString>, scale: f32) -> Stateful<Div> {
+    let (id, label) = (id.into(), label.into());
+    tell(&id, &label);
+    let lock = icon("dialogs_dialogs_lock_on", c("windowSubTextFg"), scale);
+    let lock = div().flex_none().size(px(20.)).flex().items_center().justify_center().child(lock);
+    plain_row(id).justify_start().child(lock).child(div().min_w_0().child(label))
+}
+
+/// A line that is pressed or pulled to a part of its length. `change` hears
+/// every new part, and whether the mouse has let go: Ui::MediaSlider, as in
+/// media/player_bar.rs
+pub fn slider(
+    id: &'static str,
+    value: f32,
+    change: impl Fn(&(f32, bool), &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    const LINE: f32 = 3.;
+    const MARK: f32 = 15.;
+    let change = Rc::new(change);
+    canvas(
+        |area, window, _| window.insert_hitbox(area, HitboxBehavior::Normal),
+        move |area: Bounds<Pixels>, hitbox, window, _| {
+            // Where it is held, if it is
+            let held: Rc<Cell<Option<f32>>> = window.with_global_id(id.into(), |id, window| {
+                window.with_element_state(id, |held: Option<Rc<Cell<Option<f32>>>>, _| {
+                    let held = held.unwrap_or_default();
+                    (held.clone(), held)
+                })
+            });
+            let (left, room) = (area.left() + px(MARK / 2.), area.size.width.as_f32() - MARK);
+            let part = move |at: Point<Pixels>| ((at.x - left).as_f32() / room).clamp(0., 1.);
+            let shown = px(held.get().unwrap_or(value).clamp(0., 1.) * room);
+            let middle = area.center().y;
+            let line = |to: Pixels| Bounds::new(point(left, middle - px(LINE / 2.)), size(to, px(LINE)));
+            let mark = Bounds::new(point(left + shown - px(MARK / 2.), middle - px(MARK / 2.)), size(px(MARK), px(MARK)));
+            window.paint_quad(fill(line(px(room)), c("windowSubTextFg").opacity(0.3)).corner_radii(px(LINE / 2.)));
+            window.paint_quad(fill(line(shown), c("windowBgActive")).corner_radii(px(LINE / 2.)));
+            window.paint_quad(fill(mark, c("windowBgActive")).corner_radii(px(MARK / 2.)));
+            window.set_cursor_style(gpui::CursorStyle::PointingHand, &hitbox);
+            window.on_mouse_event({
+                let (held, change) = (held.clone(), change.clone());
+                move |event: &MouseDownEvent, phase, window, cx| {
+                    if phase.bubble() && event.button == MouseButton::Left && hitbox.is_hovered(window) {
+                        cx.stop_propagation();
+                        held.set(Some(part(event.position)));
+                        change(&(part(event.position), false), window, cx);
+                        window.refresh();
+                    }
+                }
+            });
+            window.on_mouse_event({
+                let (held, change) = (held.clone(), change.clone());
+                move |event: &MouseMoveEvent, phase, window, cx| {
+                    if phase.capture() && let Some(was) = held.get() {
+                        // The button may have been released outside the window.
+                        let still = event.pressed_button == Some(MouseButton::Left);
+                        let value = if still { part(event.position) } else { was };
+                        held.set(still.then_some(value));
+                        change(&(value, !still), window, cx);
+                        window.refresh();
+                    }
+                }
+            });
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                if phase.capture() && event.button == MouseButton::Left && held.take().is_some() {
+                    change(&(part(event.position), true), window, cx);
+                    window.refresh();
+                }
+            });
+        },
+    )
+    .flex_1()
+    .h(px(24.))
+}
+
+/// A note with words inside of it that can be pressed
+pub fn note_link(
+    id: &'static str,
+    text: String,
+    link: &str,
+    press: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    let from = text.find(link).unwrap_or(0);
+    let range = from..from + link.len();
+    let look = HighlightStyle { color: Some(c("windowActiveTextFg")), ..Default::default() };
+    let styled = StyledText::new(text).with_highlights([(range.clone(), look)]);
+    note(
+        InteractiveText::new(id, styled)
+            .on_click(vec![range], move |_, window, cx| press(&ClickEvent::default(), window, cx)),
+    )
+}
+
 pub fn head(label: &'static str) -> Div {
     HEAD.set(label);
+    head_named(label)
+}
+
+/// A head that is put together, for pages that the search does not read
+pub fn head_named(label: impl Into<SharedString>) -> Div {
     div()
         .flex_none()
         .px(px(22.))
@@ -224,17 +324,17 @@ pub fn head(label: &'static str) -> Div {
         .pb(px(6.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(c("windowActiveTextFg"))
-        .child(label)
+        .child(label.into())
 }
 
-pub fn note(text: impl Into<SharedString>) -> Div {
+pub fn note(text: impl IntoElement) -> Div {
     div()
         .flex_none()
         .px(px(22.))
         .pt(px(4.))
         .pb(px(12.))
         .text_color(c("windowSubTextFg"))
-        .child(text.into())
+        .child(text)
 }
 
 pub fn gap() -> Div {

@@ -10,27 +10,31 @@ use gpui::{
     Context, Entity, Pixels, Point, ScrollHandle, SharedString, Window, prelude::*,
 };
 use std::{cell::Cell, collections::HashMap, rc::Rc};
-use tdlib_rs::{
-    enums::{
-        UserPrivacySetting, UserPrivacySettingRule as Rule,
-    }, types,
-};
+use tdlib_rs::{enums::OptionValue, types};
 
 mod account_page;
+mod guests;
 mod links;
 mod main_page;
 mod notifications;
 mod privacy;
 mod rows;
+mod rules;
 mod search;
 mod shortcuts;
 mod storage;
 mod themes;
+mod timer;
 mod wallpapers;
+mod wheel;
 
 pub use account_page::*;
 pub use rows::*;
+pub use rules::*;
+pub use timer::after;
 pub use wallpapers::Wallpapers;
+pub use wheel::{Wheel, wheels};
+pub(crate) use timer::{PERIODS, period};
 
 const WIDTH: f32 = 392.;
 /// Muted for good, as Telegram writes it
@@ -48,6 +52,10 @@ pub enum Page {
     Apart,
     Privacy,
     Rule(Private),
+    /// Who may write to the user, and for how much
+    Messages,
+    /// After how long messages delete themselves
+    Timer,
     Blocked,
     Sessions,
     Sites,
@@ -76,6 +84,8 @@ impl Page {
             Self::Downloads => "Загрузки",
             Self::Privacy => "Конфиденциальность",
             Self::Rule(private) => private.label(),
+            Self::Messages => t("lng_settings_messages_privacy"),
+            Self::Timer => t("lng_settings_ttl_title"),
             Self::Blocked => "Чёрный список",
             Self::Sessions => "Устройства",
             Self::Sites => "Сайты",
@@ -93,12 +103,14 @@ impl Page {
 
     /// The page that a row with this name leads to
     fn titled(label: &str) -> Option<Self> {
-        const NAMED: [Page; 16] = [
+        const NAMED: [Page; 18] = [
             Page::Account,
             Page::Notifications,
             Page::Apart,
             Page::Downloads,
             Page::Privacy,
+            Page::Messages,
+            Page::Timer,
             Page::Blocked,
             Page::Sessions,
             Page::Sites,
@@ -111,7 +123,7 @@ impl Page {
             Page::System,
             Page::Shortcuts,
         ];
-        let rules = PRIVATE.into_iter().map(Self::Rule);
+        let rules = PRIVATE[..ROWS].iter().copied().chain([Private::Peer]).map(Self::Rule);
         NAMED.into_iter().chain(rules).find(|page| page.title() == label)
     }
 
@@ -119,143 +131,14 @@ impl Page {
     pub fn up(self) -> Option<Self> {
         match self {
             Self::Main => None,
-            Self::Rule(_) | Self::Blocked | Self::Sessions | Self::Sites | Self::Password | Self::Code => Some(Self::Privacy),
+            Self::Rule(Private::Peer) => Some(Self::Rule(Private::Calls)),
+            Self::Rule(_) | Self::Messages | Self::Timer | Self::Blocked | Self::Sessions | Self::Sites | Self::Password | Self::Code => {
+                Some(Self::Privacy)
+            }
             Self::Apart => Some(Self::Notifications),
             Self::Downloads => Some(Self::Data),
             _ => Some(Self::Main),
         }
-    }
-}
-
-/// What others may see or do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Private {
-    Status,
-    Phone,
-    Photo,
-    Bio,
-    Birthday,
-    Forwards,
-    Calls,
-    Invites,
-}
-
-const PRIVATE: [Private; 8] = [
-    Private::Phone,
-    Private::Status,
-    Private::Photo,
-    Private::Bio,
-    Private::Birthday,
-    Private::Forwards,
-    Private::Calls,
-    Private::Invites,
-];
-
-impl Private {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Status => "Время захода",
-            Self::Phone => "Номер телефона",
-            Self::Photo => "Фотографии профиля",
-            Self::Bio => "О себе",
-            Self::Birthday => "День рождения",
-            Self::Forwards => "Пересылка сообщений",
-            Self::Calls => "Звонки",
-            Self::Invites => "Группы и каналы",
-        }
-    }
-
-    fn question(self) -> &'static str {
-        match self {
-            Self::Status => "Кто видит, когда я в сети",
-            Self::Phone => "Кто видит мой номер телефона",
-            Self::Photo => "Кто видит мои фотографии",
-            Self::Bio => "Кто видит раздел «О себе»",
-            Self::Birthday => "Кто видит мой день рождения",
-            Self::Forwards => "Кто может ссылаться на мой аккаунт при пересылке",
-            Self::Calls => "Кто может мне звонить",
-            Self::Invites => "Кто может добавлять меня в группы и каналы",
-        }
-    }
-
-    fn setting(self) -> UserPrivacySetting {
-        match self {
-            Self::Status => UserPrivacySetting::ShowStatus,
-            Self::Phone => UserPrivacySetting::ShowPhoneNumber,
-            Self::Photo => UserPrivacySetting::ShowProfilePhoto,
-            Self::Bio => UserPrivacySetting::ShowBio,
-            Self::Birthday => UserPrivacySetting::ShowBirthdate,
-            Self::Forwards => UserPrivacySetting::ShowLinkInForwardedMessages,
-            Self::Calls => UserPrivacySetting::AllowCalls,
-            Self::Invites => UserPrivacySetting::AllowChatInvites,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Who {
-    All,
-    Contacts,
-    Nobody,
-}
-
-impl Who {
-    fn label(self) -> &'static str {
-        match self {
-            Self::All => "Все",
-            Self::Contacts => "Мои контакты",
-            Self::Nobody => "Никто",
-        }
-    }
-}
-
-/// Whom the rules let in when no exception applies. The first match counts.
-fn who(rules: &[Rule]) -> Who {
-    let found = rules.iter().find_map(|rule| match rule {
-        Rule::AllowAll => Some(Who::All),
-        Rule::AllowContacts => Some(Who::Contacts),
-        Rule::RestrictAll => Some(Who::Nobody),
-        _ => None,
-    });
-    found.unwrap_or(Who::Nobody)
-}
-
-/// The same rules for other people; the exceptions stay.
-fn changed(rules: &[Rule], who: Who) -> Vec<Rule> {
-    let general = |rule: &Rule| {
-        matches!(
-            rule,
-            Rule::AllowAll | Rule::AllowContacts | Rule::RestrictAll | Rule::RestrictContacts
-        )
-    };
-    let mut new: Vec<Rule> = rules.iter().filter(|rule| !general(rule)).cloned().collect();
-    match who {
-        Who::All => new.push(Rule::AllowAll),
-        Who::Contacts => new.extend([Rule::AllowContacts, Rule::RestrictAll]),
-        Who::Nobody => new.push(Rule::RestrictAll),
-    }
-    new
-}
-
-/// How many are always and never let in.
-fn exceptions(rules: &[Rule]) -> (usize, usize) {
-    let count = |rule: &Rule| match rule {
-        Rule::AllowUsers(rule) => (rule.user_ids.len(), 0),
-        Rule::AllowChatMembers(rule) => (rule.chat_ids.len(), 0),
-        Rule::RestrictUsers(rule) => (0, rule.user_ids.len()),
-        Rule::RestrictChatMembers(rule) => (0, rule.chat_ids.len()),
-        _ => (0, 0),
-    };
-    rules.iter().map(count).fold((0, 0), |sum, more| (sum.0 + more.0, sum.1 + more.1))
-}
-
-fn describe(rules: &[Rule]) -> String {
-    let base = who(rules).label();
-    match exceptions(rules) {
-        (0, 0) => base.into(),
-        (allowed, 0) => format!("{base} (+{allowed})"),
-        (0, refused) => format!("{base} (−{refused})"),
-        (allowed, refused) => format!("{base} (+{allowed}, −{refused})"),
     }
 }
 
@@ -294,7 +177,15 @@ pub struct Settings {
     pub apart: Option<Vec<i64>>,
     /// By kind of chat
     scopes: [Option<types::ScopeNotificationSettings>; 3],
-    pub rules: HashMap<Private, Vec<Rule>>,
+    pub rules: HashMap<Private, Access>,
+    /// Options of Telegram that rows here show
+    options: HashMap<&'static str, OptionValue>,
+    newcomers: Option<types::NewChatPrivacySettings>,
+    gifts: Option<types::GiftSettings>,
+    /// The picture for those from whom the others are hidden: its id and
+    /// file, if there is one. The next one that is chosen is for them too.
+    pub public_photo: Option<Option<(i64, i32)>>,
+    pub public_next: bool,
     blocked: Option<Vec<i64>>,
     pub sessions: Option<Vec<types::Session>>,
     pub password: Option<types::PasswordState>,
@@ -345,6 +236,22 @@ pub enum Idle {
 impl Settings {
     pub fn page(&self) -> Page {
         self.page
+    }
+
+    /// Whether an option of Telegram is on, once that is known
+    fn on(&self, option: &str) -> Option<bool> {
+        match self.options.get(option)? {
+            OptionValue::Boolean(value) => Some(value.value),
+            // What was never set
+            _ => Some(false),
+        }
+    }
+
+    fn number(&self, option: &str, usual: i64) -> i64 {
+        match self.options.get(option) {
+            Some(OptionValue::Integer(value)) => value.value,
+            _ => usual,
+        }
     }
 }
 
@@ -443,6 +350,7 @@ impl Rustgram {
             Page::Apart => self.load_apart(cx),
             Page::Downloads => self.load_downloads(cx),
             Page::Privacy => self.load_privacy(cx),
+            Page::Chats => self.load_archive_rules(cx),
             Page::Data => self.load_storage(cx),
             Page::Stickers => self.load_sets(cx),
             Page::Folders => self.load_offers(cx),
@@ -512,30 +420,6 @@ pub struct AccountChanges {
 mod tests {
     use super::{storage::heavy, *};
     use tdlib_rs::enums::FileType;
-
-    #[test]
-    fn exceptions_survive_a_change() {
-        let users = |ids: &[i64]| types::UserPrivacySettingRuleAllowUsers { user_ids: ids.to_vec() };
-        let never = types::UserPrivacySettingRuleRestrictUsers { user_ids: vec![3] };
-        let rules = vec![
-            Rule::AllowUsers(users(&[1, 2])),
-            Rule::RestrictUsers(never),
-            Rule::AllowContacts,
-            Rule::RestrictAll,
-        ];
-        assert_eq!(who(&rules), Who::Contacts);
-        assert_eq!(describe(&rules), "Мои контакты (+2, −1)");
-        for wanted in [Who::All, Who::Contacts, Who::Nobody] {
-            let new = changed(&rules, wanted);
-            assert_eq!(who(&new), wanted);
-            assert_eq!(exceptions(&new), (2, 1));
-            // The exceptions come first, because the first match counts.
-            assert_eq!(new[..2], rules[..2]);
-        }
-        assert_eq!(changed(&changed(&rules, Who::All), Who::Contacts), rules);
-        // Nobody is let in without a rule.
-        assert_eq!(who(&[]), Who::Nobody);
-    }
 
     #[test]
     fn faces_and_stickers_are_not_cleared() {

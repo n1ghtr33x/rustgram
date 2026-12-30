@@ -45,11 +45,13 @@ enum To {
 
 /// The pages that have rows of their own to be found. The others are lists of
 /// people, chats and files.
-const PAGES: [Page; 13] = [
+const PAGES: [Page; 15] = [
     Page::Main,
     Page::Account,
     Page::Notifications,
     Page::Privacy,
+    Page::Messages,
+    Page::Timer,
     Page::Sessions,
     Page::Sites,
     Page::Password,
@@ -106,7 +108,19 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("privacy-Birthday", "birthday date birth"),
     ("privacy-Forwards", "forwarded messages forwards"),
     ("privacy-Calls", "calls call"),
-    ("privacy-Invites", "приглашения groups channels invites"),
+    ("privacy-Invites", "группы каналы добавлять groups channels invites"),
+    ("privacy-Voices", "видеосообщения кружки voice video messages"),
+    ("privacy-messages", "незнакомцы платные звёзды messages strangers paid stars new chats"),
+    ("privacy-Gifts", "подарок gifts"),
+    ("privacy-Music", "песни профиль saved music audio profile"),
+    ("writers-known", "contacts premium messages"),
+    ("writers-paying", "платные paid messages stars price"),
+    ("forget-payments", "карта доставка бот clear payment shipping info card bots"),
+    ("top-people", "часто поиск frequent contacts top peers suggest"),
+    ("sensitive", "взрослых цензура sensitive content 18 nsfw adult"),
+    ("archive-unmuted", "архив archive settings unmuted keep"),
+    ("archive-folders", "архив archive settings folders keep"),
+    ("timer-custom", "таймер свой auto delete timer ttl custom period"),
     ("close-friends", "close friends stories"),
     ("default-timer", "исчезающие таймер auto delete messages timer ttl"),
     ("account-ttl", "самоуничтожение delete account self destruct away"),
@@ -265,7 +279,9 @@ impl Rustgram {
         let mut all = Vec::new();
         for page in PAGES {
             let rows = told(|| drop(self.settings_body(page, settings, scale, cx)));
-            all.extend(rows.into_iter().map(|row| match Page::titled(&row.label) {
+            // Only the row above a page leads to it, not every one of that name.
+            let below = |label: &str| Page::titled(label).filter(|to| to.up() == Some(page));
+            all.extend(rows.into_iter().map(|row| match below(&row.label) {
                 Some(to) => Finding {
                     id: row.id,
                     label: row.label,

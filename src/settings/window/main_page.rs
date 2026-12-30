@@ -206,13 +206,15 @@ impl Rustgram {
             Page::Apart => self.apart_page(settings, cx),
             Page::Downloads => self.downloads_page(settings, scale, cx),
             Page::Privacy => self.privacy_page(settings, cx),
-            Page::Rule(private) => self.rule_page(settings, private, cx),
+            Page::Rule(private) => self.rule_page(settings, private, scale, cx),
+            Page::Messages => self.messages_page(settings, scale, cx),
+            Page::Timer => self.timer_page(settings, cx),
             Page::Blocked => self.blocked_page(settings, cx),
             Page::Sessions => self.sessions_page(settings, cx),
             Page::Sites => self.sites_page(settings, cx),
             Page::Password => self.password_page(settings, cx),
             Page::Code => self.code_page(cx),
-            Page::Chats => self.chats_page(scale, cx),
+            Page::Chats => self.chats_page(settings, scale, cx),
             Page::Stickers => self.stickers_page(cx),
             Page::Data => self.data_page(settings, cx),
             Page::Folders => self.folders_page(scale, cx),
@@ -435,7 +437,7 @@ impl Rustgram {
         body
     }
 
-    pub fn chats_page(&self, scale: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub fn chats_page(&self, settings: &Settings, scale: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let backdrop = self.backdrop_rows(cx);
         let (tiles, accents, auto_night) = (self.theme_tiles(cx), self.theme_accents(cx), self.theme_auto_row(scale, cx));
         let (system_accent, font) = (self.theme_system_accent_row(scale, cx), self.font_row(scale, cx));
@@ -549,6 +551,7 @@ impl Rustgram {
                 .into_any_element(),
         ]);
         body.extend(quick_action);
+        body.extend(self.archive_rows(settings, cx));
         body.extend([
             gap().into_any_element(),
             toggle("moving", "Анимации интерфейса", !layout.still)

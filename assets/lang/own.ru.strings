@@ -27,3 +27,7 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_intro_email_code_title" = "Код из письма";
 "own_intro_code_again" = "Отправить код ещё раз";
 "own_intro_wait" = "Подождите...";
+"own_forget_nothing" = "Отметьте, что удалить";
+"own_forget_done" = "Данные удалены";
+"own_public_photo_gone" = "Публичное фото удалено";
+"own_public_photo_set" = "Эту фотографию увидят те, от кого вы скрыли фото профиля";
