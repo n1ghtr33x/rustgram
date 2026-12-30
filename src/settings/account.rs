@@ -101,6 +101,14 @@ pub enum Step {
     Scope { kind: ChatKind, count: i64 },
     /// All chats of a kind notify as usual again.
     ClearAlerts { kind: ChatKind },
+    /// The card of a device. This one can only be looked at.
+    Session { id: i64, own: bool },
+    /// The name of this device
+    Device,
+    /// The card of a site
+    Site { id: i64 },
+    /// The bot of the site can be blocked at the same time.
+    LeaveSite { id: i64, domain: String, bot: i64, block: bool },
     /// What bots were told for a purchase is deleted. `sure` once it was
     /// asked about for the second time.
     Forget { shipping: bool, payment: bool, sure: bool },
@@ -138,6 +146,8 @@ pub enum Purpose {
     Timer,
     /// They do not notify as others of their kind do.
     Alerts(ChatKind),
+    /// They become blocked.
+    Block,
 }
 
 /// The box where people and groups are chosen
@@ -517,6 +527,7 @@ async fn send(step: Step, texts: Vec<String>, me: i64, client: i32) -> Result<Ou
         Step::Timer { .. } | Step::Period { .. } | Step::Scope { .. } | Step::ClearAlerts { .. } => {
             Outcome::Done("")
         }
+        Step::Session { .. } | Step::Device | Step::Site { .. } | Step::LeaveSite { .. } => Outcome::Done(""),
     })
 }
 
@@ -565,6 +576,10 @@ fn pretend(
         | Step::Period { .. }
         | Step::Scope { .. }
         | Step::ClearAlerts { .. }
+        | Step::Session { .. }
+        | Step::Device
+        | Step::Site { .. }
+        | Step::LeaveSite { .. }
         | Step::DropCode => {
             Outcome::Done("Новый пароль сохранён")
         }
@@ -626,6 +641,13 @@ pub fn form_words(form: &Form) -> (&'static str, &'static str, &'static str) {
         Step::ClearAlerts { .. } => {
             let button = t("lng_notification_exceptions_clear_button");
             (t("lng_notification_exceptions_clear"), button, "attentionButtonFg")
+        }
+        Step::Session { own: true, .. } => (t("lng_sessions_info"), "", "lightButtonFg"),
+        Step::Session { .. } => (t("lng_sessions_info"), t("lng_sessions_terminate"), "attentionButtonFg"),
+        Step::Device => (t("lng_settings_rename_device_title"), t("lng_settings_save"), "lightButtonFg"),
+        Step::Site { .. } => (t("lng_sessions_info"), t("lng_settings_disconnect"), "attentionButtonFg"),
+        Step::LeaveSite { .. } => {
+            (t("lng_settings_disconnect_title"), t("lng_settings_disconnect"), "attentionButtonFg")
         }
         Step::Forget { .. } => {
             (t("lng_clear_payment_info_title"), t("lng_clear_payment_info_clear"), "attentionButtonFg")
@@ -719,6 +741,8 @@ impl Rustgram {
             Step::Picture { .. } | Step::DropPicture | Step::DropPublic => {}
             Step::Timer { .. } | Step::Period { .. } | Step::Forget { .. } => {}
             Step::Scope { .. } | Step::ClearAlerts { .. } => {}
+            Step::Session { .. } | Step::Site { .. } | Step::LeaveSite { .. } => {}
+            Step::Device => field(t("lng_settings_device_name"), false),
             Step::Phone => field("Новый номер, например +7...", false),
             Step::PhoneCode { .. } | Step::EmailCode { .. } | Step::Recover { .. } => {
                 field("Код", false)
@@ -759,6 +783,9 @@ impl Rustgram {
         if let Step::Note { user } = &step {
             let old = self.notes.get(user).cloned().unwrap_or_default();
             fields[0].update(cx, |field, cx| field.set(&old, cx));
+        }
+        if let (Step::Device, Some(name)) = (&step, self.layout.device.clone()) {
+            fields[0].update(cx, |field, cx| field.set(&name, cx));
         }
         if let Step::Room { room } = &step {
             let old = self.rooms.get(room).map(|info| info.title.clone()).unwrap_or_default();
@@ -857,6 +884,29 @@ impl Rustgram {
             Step::ClearAlerts { kind } => {
                 self.close_dialog(window, cx);
                 return self.clear_alerts(*kind, cx);
+            }
+            Step::Session { id, own } => {
+                self.close_dialog(window, cx);
+                if !own {
+                    self.ask(Dialog::EndSession { id: Some(*id) }, window, cx);
+                }
+                return;
+            }
+            Step::Device => {
+                self.close_dialog(window, cx);
+                return self.rename_device(&texts[0], cx);
+            }
+            Step::Site { id } => {
+                self.close_dialog(window, cx);
+                return self.ask_leave_site(*id, window, cx);
+            }
+            Step::LeaveSite { id, bot, block, .. } => {
+                self.close_dialog(window, cx);
+                self.leave_site(*id, cx);
+                if *block {
+                    self.block_sender(*bot, true, cx);
+                }
+                return;
             }
             _ => {}
         }
@@ -1098,6 +1148,8 @@ impl Rustgram {
                                   аккаунтов и войти заново."
                 .into(),
             Step::DropCode | Step::Period { .. } => String::new(),
+            Step::Session { .. } | Step::Device | Step::Site { .. } => String::new(),
+            Step::LeaveSite { domain, .. } => tf("lng_settings_disconnect_sure", &[("domain", domain)]),
             Step::DropPublic => t("lng_edit_privacy_profile_photo_public_about").into(),
             Step::Timer { seconds } => tf("lng_settings_ttl_after_sure", &[("after_duration", &after(*seconds))]),
             Step::Scope { kind, count } => {
@@ -1148,19 +1200,38 @@ impl Rustgram {
             }
             _ => None,
         };
-        let forget = match form.step {
+        let card = match form.step {
+            Step::Session { id, .. } => self.session_card(id, cx),
+            Step::Site { id } => self.site_card(id),
+            _ => None,
+        };
+        type Flip = fn(&mut Step) -> Option<&mut bool>;
+        let marks: Vec<(&'static str, String, bool, Flip)> = match &form.step {
             Step::Forget { shipping, payment, sure: false } => vec![
-                ("forget-shipping", "lng_clear_payment_info_shipping", shipping, true),
-                ("forget-payment", "lng_clear_payment_info_payment", payment, false),
+                ("forget-shipping", t("lng_clear_payment_info_shipping").into(), *shipping, |step| match step {
+                    Step::Forget { shipping, .. } => Some(shipping),
+                    _ => None,
+                }),
+                ("forget-payment", t("lng_clear_payment_info_payment").into(), *payment, |step| match step {
+                    Step::Forget { payment, .. } => Some(payment),
+                    _ => None,
+                }),
             ],
+            Step::LeaveSite { bot, block, .. } if *bot != 0 => {
+                let label = tf("lng_settings_disconnect_block", &[("name", &self.chat_name(*bot))]);
+                vec![("leave-block", label, *block, |step| match step {
+                    Step::LeaveSite { block, .. } => Some(block),
+                    _ => None,
+                })]
+            }
             _ => Vec::new(),
         };
-        let forget = forget.into_iter().map(|(id, label, on, first)| {
+        let marks = marks.into_iter().map(|(id, label, on, part)| {
             let row = div().id(id).mt(px(16.)).flex().items_center().gap(px(12.)).cursor_pointer();
-            crate::ui::key_stop(row, "windowBgOver").child(Mark(on)).child(t(label)).on_click(cx.listener(
+            crate::ui::key_stop(row, "windowBgOver").child(Mark(on)).child(label).on_click(cx.listener(
                 move |this, _, _, cx| {
-                    if let Some(Step::Forget { shipping, payment, .. }) = this.form_step() {
-                        *(if first { shipping } else { payment }) = !on;
+                    if let Some(mark) = this.form_step().and_then(part) {
+                        *mark = !on;
                     }
                     if let Some(form) = this.form() {
                         form.error = None;
@@ -1182,7 +1253,8 @@ impl Rustgram {
             .when(!words.is_empty(), |el| el.child(quiet(words)))
             .children(period)
             .children(view)
-            .children(forget)
+            .children(marks)
+            .children(card)
             .children(form.fields.iter().map(|field| {
                 div()
                     .mt(px(10.))
@@ -1566,6 +1638,7 @@ impl Rustgram {
         }
         match purpose {
             Purpose::Friends => self.save_friends(chosen.people, cx),
+            Purpose::Block => chosen.people.into_iter().for_each(|id| self.block_sender(id, true, cx)),
             Purpose::Timer => self.time_chats([chosen.people, chosen.groups].concat(), cx),
             Purpose::Alerts(kind) => self.add_alerts(kind, [chosen.people, chosen.groups].concat(), cx),
             Purpose::Rule(private, allow) => {
@@ -1588,6 +1661,7 @@ impl Rustgram {
             .iter()
             .filter(|chat| match (except.purpose, chat.kind) {
                 (Purpose::Alerts(kind), other) => kind == other,
+                (Purpose::Block, other) => other == ChatKind::Private,
                 (_, ChatKind::Private) => self.people.get(&chat.peer).is_none_or(|p| !p.bot),
                 (_, ChatKind::Group) => true,
                 (_, ChatKind::Channel) => false,
@@ -1605,7 +1679,7 @@ impl Rustgram {
         let mut contacts: Vec<_> = self.people.iter().filter(|(_, person)| person.contact).collect();
         contacts.sort_by(|a, b| a.1.name.cmp(&b.1.name));
         // The others are about chats that are there.
-        if matches!(except.purpose, Purpose::Rule(..) | Purpose::Friends) {
+        if matches!(except.purpose, Purpose::Rule(..) | Purpose::Friends | Purpose::Block) {
             ids.extend(contacts.iter().map(|(id, _)| (**id, false)));
         }
         let mut seen = std::collections::HashSet::new();
@@ -1617,6 +1691,9 @@ impl Rustgram {
                 !group && (contact || first.people.contains(id))
             });
         }
+        if let (Purpose::Block, Some(settings)) = (except.purpose, &self.settings) {
+            ids.retain(|(id, _)| !settings.blocked.ids.contains(id));
+        }
         let rows: Vec<_> = ids
             .into_iter()
             .map(|(id, group)| (id, group, self.chat_name(id)))
@@ -1627,8 +1704,7 @@ impl Rustgram {
                     (true, true) => "Группа".into(),
                     (true, false) => "Пользователь".into(),
                 };
-                let photo = self.people.get(&id).and_then(|person| self.files.get(&person.photo));
-                let photo = photo.or(self.chat(id).and_then(|chat| chat.photo.as_ref()));
+                let photo = self.face_of(id);
                 let on = now.people.contains(&id) || now.groups.contains(&id);
                 let about = match except.purpose {
                     Purpose::Timer => match self.chat(id).map_or(0, |chat| chat.timer) {
@@ -1873,6 +1949,7 @@ impl Except {
         match self.purpose {
             Purpose::Friends => "Близкие друзья",
             Purpose::Timer => t("lng_settings_ttl_title"),
+            Purpose::Block => t("lng_blocked_list_add"),
             Purpose::Alerts(_) => t("lng_notification_exceptions_add"),
             Purpose::Rule(Private::Unpaid, _) => Private::Unpaid.label(),
             Purpose::Rule(_, true) => t("lng_edit_privacy_calls_always_title"),

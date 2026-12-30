@@ -1,4 +1,4 @@
-//! Who sees what, blocked people, sessions and sites.
+//! Who sees what, and who is blocked.
 
 use super::*;
 use crate::{
@@ -6,18 +6,18 @@ use crate::{
     kit::boxes::Dialog,
     kit::emoji,
     kit::icons::icon,
-    kit::lang::tf,
-    telegram::model::{self},
+    kit::lang::{t, tf, tn},
+    telegram::model::{self, ChatKind},
     kit::theme::c,
-    settings::account::Step,
+    settings::account::{Purpose, Step},
     ui::{Rustgram, avatar},
 };
 use gpui::{
-    AnyElement, Context, Div, FontWeight, div, px,
+    AnyElement, App, Bounds, Context, Div, FontWeight, Pixels, Window, canvas, div, px,
 };
 use std::collections::HashMap;
 use tdlib_rs::{
-    enums::{self, MessageSender},
+    enums::{self, MessageSender, SessionType},
     functions, types,
 };
 
@@ -59,23 +59,14 @@ impl Rustgram {
         })
         .detach();
         self.load_archive_rules(cx);
+        self.load_blocked(false, cx);
         cx.spawn(async move |this, cx| {
             let password = functions::get_password_state(client).await;
-            let blocked =
-                functions::get_blocked_message_senders(enums::BlockList::Main, 0, 100, client).await;
             let _ = this.update(cx, |this, cx| {
                 this.change_settings(
                     |settings| {
                         if let Ok(enums::PasswordState::PasswordState(state)) = password {
                             settings.password = Some(state);
-                        }
-                        if let Ok(enums::MessageSenders::MessageSenders(found)) = blocked {
-                            let user = |sender: MessageSender| match sender {
-                                MessageSender::User(user) => Some(user.user_id),
-                                MessageSender::Chat(_) => None,
-                            };
-                            settings.blocked =
-                                Some(found.senders.into_iter().filter_map(user).collect());
                         }
                     },
                     cx,
@@ -285,59 +276,6 @@ impl Rustgram {
         div().child(div().text_color(c("windowSubTextFg")).child(text)).child(list)
     }
 
-    pub fn sites_page(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let empty = |text| vec![note(text).pt(px(14.)).into_any_element()];
-        let Some(sites) = &settings.sites else { return empty("Загружаем...") };
-        if sites.is_empty() {
-            return empty("Здесь появятся сайты, на которых вы вошли через Telegram.");
-        }
-        let mut body = vec![
-            danger("leave-sites", "Выйти на всех сайтах")
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.ask(Dialog::LeaveSite { id: 0, name: String::new() }, window, cx)
-                }))
-                .into_any_element(),
-        ];
-        for (i, site) in sites.iter().enumerate() {
-            let (id, name) = (site.id, site.domain_name.clone());
-            let when = model::list_date(site.last_active_date as i64);
-            let about = format!("{} · {when}", site.browser);
-            body.push(
-                div()
-                    .flex_none()
-                    .px(px(22.))
-                    .py(px(8.))
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div().truncate().font_weight(FontWeight::SEMIBOLD).child(name.clone()),
-                            )
-                            .child(
-                                div().truncate().text_color(c("windowSubTextFg")).child(about),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id(("leave-site", i))
-                            .flex_none()
-                            .cursor_pointer()
-                            .text_color(c("attentionButtonFg"))
-                            .child("Выйти")
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.ask(Dialog::LeaveSite { id, name: name.clone() }, window, cx)
-                            })),
-                    )
-                    .into_any_element(),
-            );
-        }
-        body
-    }
-
     pub fn show_read_date(&mut self, show: bool, cx: &mut Context<Self>) {
         self.change_settings(|settings| settings.read_date = Some(show), cx);
         let Some(client) = self.td.as_ref().map(|td| td.client) else { return };
@@ -380,28 +318,28 @@ impl Rustgram {
 
     pub fn demo_privacy(&mut self, cx: &mut Context<Self>) {
         self.load_archive_rules(cx);
+        self.load_blocked(false, cx);
         self.change_settings(|settings| _ = settings.read_date.get_or_insert(true), cx);
-        let session = |id, app: &str, device: &str, place: &str, ago: i32| types::Session {
+        let session = |id, app: &str, device: &str, system: &str, kind, ago: i32| types::Session {
             id,
             is_current: id == 1,
-            is_password_pending: false,
+            is_password_pending: id == 4,
             is_unconfirmed: false,
             can_accept_secret_chats: false,
             can_accept_calls: true,
-            r#type: enums::SessionType::Unknown,
+            r#type: kind,
             api_id: 0,
             application_name: app.into(),
             application_version: "1.0".into(),
             is_official_application: id != 1,
             device_model: device.into(),
-            platform: String::new(),
+            platform: system.into(),
             system_version: String::new(),
             log_in_date: 0,
             last_active_date: model::now() as i32 - ago,
-            ip_address: String::new(),
-            location: place.into(),
+            ip_address: format!("203.0.113.{id}"),
+            location: if id == 3 { String::new() } else { "Город, страна".into() },
         };
-        let blocked = vec![47];
         self.change_settings(
             |settings| {
                 if settings.sessions.is_some() {
@@ -421,19 +359,23 @@ impl Rustgram {
                     has_password: true,
                     ..Default::default()
                 });
-                settings.blocked = Some(blocked);
                 settings.idle = HashMap::from([(Idle::Session, 180), (Idle::Account, 365), (Idle::Messages, 0)]);
                 settings.sites = Some(vec![types::ConnectedWebsite {
                     id: 1,
                     domain_name: "example.org".into(),
+                    bot_user_id: 120,
                     browser: "Браузер".into(),
+                    platform: "Windows 11".into(),
+                    ip_address: "203.0.113.7".into(),
+                    location: "Город, страна".into(),
                     last_active_date: model::now() as i32 - 90_000,
                     ..Default::default()
                 }]);
                 settings.sessions = Some(vec![
-                    session(1, "Rustgram", "Desktop", "Это устройство", 0),
-                    session(2, "Telegram Android", "Телефон", "Город, страна", 3600),
-                    session(3, "Telegram Web", "Браузер", "Город, страна", 300_000),
+                    session(1, "Rustgram", "Desktop", "Windows 11", SessionType::Windows, 0),
+                    session(2, "Telegram Android", "Телефон", "Android 16", SessionType::Android, 3600),
+                    session(3, "Telegram Web", "Браузер", "Windows 11", SessionType::Firefox, 300_000),
+                    session(4, "Telegram iOS", "Планшет", "iPadOS 26", SessionType::Ipad, 7200),
                 ]);
             },
             cx,
@@ -507,7 +449,7 @@ impl Rustgram {
             (
                 "privacy-blocked",
                 "Чёрный список",
-                count(settings.blocked.as_ref().map(Vec::len)),
+                count(settings.blocked.total),
                 Page::Blocked,
             ),
             (
@@ -854,147 +796,168 @@ impl Rustgram {
             .child(backdrop::layer(id, 0, paper.as_ref(), 0, false, Lines::Tall(480)))
     }
 
-    pub fn blocked_page(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(blocked) = &settings.blocked else {
-            return vec![note("Загружаем...").pt(px(14.)).into_any_element()];
+    /// The blocked ones that Telegram names first, or those after them
+    pub fn load_blocked(&mut self, more: bool, cx: &mut Context<Self>) {
+        /// The most that TDLib gives at once
+        const PAGE: i32 = 100;
+        let Some(client) = self.client() else {
+            return self.change_settings(
+                |settings| {
+                    if settings.blocked.total.is_none() {
+                        settings.blocked = Blocked { ids: vec![47, 101], total: Some(2), busy: false };
+                    }
+                },
+                cx,
+            );
         };
-        if blocked.is_empty() {
-            return vec![note("Никто не заблокирован").pt(px(14.)).into_any_element()];
+        let Some(blocked) = self.settings.as_mut().map(|settings| &mut settings.blocked) else { return };
+        if std::mem::replace(&mut blocked.busy, true) {
+            return;
         }
-        let person = |&id: &i64| {
-            let person = self.people.get(&id).cloned().unwrap_or_default();
-            let unblock = div()
-                .id(("unblock", id as u64))
-                .flex_none()
-                .cursor_pointer()
-                .text_color(c("windowActiveTextFg"))
-                .child("Разблокировать")
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.set_blocked(id, false, cx);
-                    this.change_settings(
-                        |settings| {
-                            if let Some(blocked) = &mut settings.blocked {
-                                blocked.retain(|other| *other != id);
-                            }
-                        },
-                        cx,
-                    );
-                }));
-            div()
-                .flex_none()
-                .h(px(56.))
-                .px(px(22.))
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .child(avatar(id, &person.name, self.files.get(&person.photo), 40.))
-                .child(div().flex_1().min_w_0().truncate().child(emoji::text(&person.name)))
-                .child(unblock)
-                .into_any_element()
-        };
-        blocked.iter().map(person).collect()
+        let from = if more { blocked.ids.len() as i32 } else { 0 };
+        cx.spawn(async move |this, cx| {
+            let found = functions::get_blocked_message_senders(enums::BlockList::Main, from, PAGE, client).await;
+            let _ = this.update(cx, |this, cx| {
+                this.change_settings(
+                    |settings| {
+                        settings.blocked.busy = false;
+                        if let Ok(enums::MessageSenders::MessageSenders(found)) = found {
+                            let ids = found.senders.into_iter().map(|sender| match sender {
+                                MessageSender::User(user) => user.user_id,
+                                MessageSender::Chat(chat) => chat.chat_id,
+                            });
+                            settings.blocked.take(more, ids, found.total_count);
+                        }
+                    },
+                    cx,
+                )
+            });
+        })
+        .detach();
     }
 
-    pub fn sessions_page(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(sessions) = &settings.sessions else {
-            return vec![note("Загружаем...").pt(px(14.)).into_any_element()];
-        };
-        let mut body = Vec::new();
-        for (i, session) in sessions.iter().enumerate() {
-            if session.is_current {
-                body.push(head("Это устройство").into_any_element());
-            } else if i == 1 || (i == 0 && !session.is_current) {
-                body.push(gap().into_any_element());
-                body.push(head("Активные сеансы").into_any_element());
-            }
-            let id = session.id;
-            let device = format!(
-                "{} {} {}",
-                session.device_model, session.platform, session.system_version
-            );
-            let when = if session.is_current {
-                "в сети".to_string()
-            } else {
-                model::list_date(session.last_active_date as i64)
-            };
-            let place = [session.location.as_str(), when.as_str()];
-            let place: Vec<&str> = place.into_iter().filter(|part| !part.is_empty()).collect();
-            let sub = |text: String| div().truncate().text_color(c("windowSubTextFg")).child(text);
-            body.push(
-                div()
-                    .flex_none()
-                    .px(px(22.))
-                    .py(px(8.))
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(format!(
-                                "{} {}",
-                                session.application_name, session.application_version
-                            )))
-                            .child(div().truncate().child(device.trim().to_string()))
-                            .child(sub(place.join(" · ")))
-                            .child(div().flex().gap(px(14.)).children(
-                                [
-                                    ("Звонки", true, session.can_accept_calls),
-                                    ("Секретные чаты", false, session.can_accept_secret_chats),
-                                ]
-                                .map(|(label, calls, on)| {
-                                    let mark = if on { "вкл." } else { "выкл." };
-                                    div()
-                                        .id((label, i))
-                                        .cursor_pointer()
-                                        .text_color(c(if on {
-                                            "windowActiveTextFg"
-                                        } else {
-                                            "windowSubTextFg"
-                                        }))
-                                        .child(format!("{label}: {mark}"))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.allow_session(id, calls, !on, cx)
-                                        }))
-                                }),
-                            )),
-                    )
-                    .when(!session.is_current, |el| {
-                        el.child(
-                            div()
-                                .id(("end-session", i))
-                                .flex_none()
-                                .cursor_pointer()
-                                .text_color(c("attentionButtonFg"))
-                                .child("Завершить")
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.ask(Dialog::EndSession { id: Some(id) }, window, cx)
-                                })),
-                        )
-                    })
-                    .into_any_element(),
-            );
+    pub fn block_sender(&mut self, id: i64, block: bool, cx: &mut Context<Self>) {
+        self.change_settings(
+            |settings| {
+                let Blocked { ids, total, .. } = &mut settings.blocked;
+                let before = ids.len();
+                ids.retain(|other| *other != id);
+                if block {
+                    ids.insert(0, id);
+                }
+                let known = total.unwrap_or_default() + ids.len();
+                *total = total.map(|_| known.saturating_sub(before));
+            },
+            cx,
+        );
+        // Users have numbers above zero, groups and channels below.
+        if id > 0 {
+            return self.set_blocked(id, block, cx);
         }
-        body.push(gap().into_any_element());
-        let ttl = settings.idle.get(&Idle::Session).map_or("...".into(), |days| idle_name(*days));
-        body.push(
-            row("session-ttl", "Завершать неактивные через", ttl)
+        let Some(client) = self.client() else { return };
+        let sender = MessageSender::Chat(types::MessageSenderChat { chat_id: id });
+        let list = block.then_some(enums::BlockList::Main);
+        self.attempt("Не получилось", cx, async move {
+            functions::set_message_sender_block_list(sender, list, client).await
+        });
+    }
+
+    pub fn blocked_page(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Blocked { ids, total: Some(total), .. } = &settings.blocked else {
+            return vec![note(t("lng_contacts_loading")).pt(px(14.)).into_any_element()];
+        };
+        let mut body = vec![
+            row("block-user", t("lng_blocked_list_add"), String::new())
+                .text_color(c("windowActiveTextFg"))
                 .on_click(cx.listener(|this, _, window, cx| {
-                    this.ask(Dialog::Idle(Idle::Session), window, cx)
+                    this.choose_people(Purpose::Block, Exceptions::default(), window, cx)
                 }))
                 .into_any_element(),
-        );
-        if sessions.iter().any(|session| !session.is_current) {
-            body.push(gap().into_any_element());
-            body.push(
-                danger("end-sessions", "Завершить все другие сеансы")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.ask(Dialog::EndSession { id: None }, window, cx)
-                    }))
-                    .into_any_element(),
-            );
+            note(t("lng_blocked_list_about")).into_any_element(),
+            gap().into_any_element(),
+        ];
+        if ids.is_empty() {
+            let line = || div().flex_none().px(px(22.)).text_center();
+            body.extend([
+                line().pt(px(40.)).font_weight(FontWeight::SEMIBOLD).child(t("lng_blocked_list_empty_title")),
+                line().pt(px(6.)).pb(px(40.)).text_color(c("windowSubTextFg")).child(t("lng_blocked_list_empty_description")),
+            ].map(Div::into_any_element));
+            return body;
+        }
+        body.push(head_named(tn("lng_blocked_list_subtitle", *total as i64, &[])).into_any_element());
+        body.extend(ids.iter().map(|&id| {
+            let name = self.chat_name(id);
+            let about = match (self.people.get(&id), self.chat(id).map(|chat| chat.kind)) {
+                (_, Some(ChatKind::Channel)) => t("lng_channel_status").into(),
+                (_, Some(ChatKind::Group)) | (None, None) => t("lng_group_status").into(),
+                (Some(person), _) if !person.phone.is_empty() => format!("+{}", person.phone),
+                (Some(person), _) if !person.username.is_empty() => format!("@{}", person.username),
+                (Some(person), _) if person.bot => t("lng_status_bot").into(),
+                _ => t("lng_blocked_list_unknown_phone").into(),
+            };
+            let free = cx.listener(move |this, _, _, cx| this.block_sender(id, false, cx));
+            person_row(format!("blocked-{id}"), avatar(id, &name, self.face_of(id), 42.), &name, about)
+                .child(row_link(t("lng_blocked_list_unblock"), free))
+                .into_any_element()
+        }));
+        if ids.len() < *total {
+            // Seen near the lower edge, it asks for more.
+            let this = cx.entity().downgrade();
+            let near = move |area: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+                if area.top() < window.viewport_size().height {
+                    let this = this.clone();
+                    cx.defer(move |cx| _ = this.update(cx, |this, cx| this.load_blocked(true, cx)));
+                }
+            };
+            body.push(canvas(near, |_, _, _, _| {}).flex_none().h(px(40.)).into_any_element());
         }
         body
+    }
+}
+
+/// Who is blocked, as far as it was asked for
+#[derive(Clone, Default)]
+pub struct Blocked {
+    /// Users, groups and channels
+    pub ids: Vec<i64>,
+    /// How many there are in all, once Telegram has answered
+    total: Option<usize>,
+    busy: bool,
+}
+
+impl Blocked {
+    /// An answer of Telegram: the first ones, or `more` of them
+    fn take(&mut self, more: bool, found: impl Iterator<Item = i64>, total: i32) {
+        if !more {
+            self.ids.clear();
+        }
+        let before = self.ids.len();
+        for id in found {
+            if !self.ids.contains(&id) {
+                self.ids.push(id);
+            }
+        }
+        // Where nobody new is found the list ends, whatever was promised.
+        let all = if self.ids.len() > before { total.max(0) as usize } else { 0 };
+        self.total = Some(all.max(self.ids.len()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_list_of_the_blocked_grows_and_ends() {
+        let mut blocked = Blocked::default();
+        blocked.take(false, 1..=100, 103);
+        assert_eq!((blocked.ids.len(), blocked.total), (100, Some(103)));
+        // One has come twice, and Telegram has promised one too many.
+        blocked.take(true, 100..=102, 103);
+        assert_eq!((blocked.ids.len(), blocked.total), (102, Some(103)));
+        blocked.take(true, std::iter::empty(), 103);
+        assert_eq!(blocked.total, Some(102));
+        blocked.take(false, std::iter::once(-5), 1);
+        assert_eq!((blocked.ids, blocked.total), (vec![-5], Some(1)));
     }
 }

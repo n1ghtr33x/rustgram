@@ -45,7 +45,7 @@ enum To {
 
 /// The pages that have rows of their own to be found. The others are lists of
 /// people, chats and files.
-const PAGES: [Page; 18] = [
+const PAGES: [Page; 19] = [
     Page::Main,
     Page::Account,
     Page::Notifications,
@@ -55,6 +55,7 @@ const PAGES: [Page; 18] = [
     Page::Privacy,
     Page::Messages,
     Page::Timer,
+    Page::Blocked,
     Page::Sessions,
     Page::Sites,
     Page::Password,
@@ -141,6 +142,7 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("read-date", "прочитано read time"),
     ("hide-unknown", "архивировать спам незнакомцы archive mute spam unknown"),
     ("leave-sites", "отключить disconnect websites all"),
+    ("block-user", "заблокировать block ban add"),
     ("session-ttl", "terminate old sessions inactive"),
     ("end-sessions", "выйти terminate all other sessions log out"),
     ("password-new", "two step verification cloud password 2fa 2sv set"),

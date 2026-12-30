@@ -13,6 +13,7 @@ use std::{cell::Cell, collections::HashMap, rc::Rc};
 use tdlib_rs::{enums::OptionValue, types};
 
 mod account_page;
+mod devices;
 mod guests;
 mod links;
 mod main_page;
@@ -172,6 +173,8 @@ struct Layer {
     shown: Cell<f32>,
     /// With the page before this one
     before: Cell<f32>,
+    /// The whole window
+    window: Cell<f32>,
 }
 
 #[derive(Clone, Default)]
@@ -197,16 +200,16 @@ pub struct Settings {
     /// file, if there is one. The next one that is chosen is for them too.
     pub public_photo: Option<Option<(i64, i32)>>,
     pub public_next: bool,
-    blocked: Option<Vec<i64>>,
+    pub blocked: privacy::Blocked,
     pub sessions: Option<Vec<types::Session>>,
     pub password: Option<types::PasswordState>,
-    /// Size of the downloaded files
     /// What goes to the archive by itself, if Telegram lets one choose
     archive: Option<types::ArchiveChatListSettings>,
     /// The channel in the user's profile, or zero
     pub channel: Option<i64>,
     /// Whether others see when the user has read their messages
     read_date: Option<bool>,
+    /// Size of the downloaded files
     storage: Option<i64>,
     clearing: bool,
     /// Days until an unused session or the whole account is gone
@@ -359,6 +362,7 @@ impl Rustgram {
                 self.load_apart(cx);
             }
             Page::Apart => self.load_apart(cx),
+            Page::Blocked => self.load_blocked(false, cx),
             Page::Downloads => self.load_downloads(cx),
             Page::Privacy => self.load_privacy(cx),
             Page::Chats => self.load_archive_rules(cx),

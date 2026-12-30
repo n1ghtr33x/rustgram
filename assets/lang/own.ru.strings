@@ -33,3 +33,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_public_photo_set" = "Эту фотографию увидят те, от кого вы скрыли фото профиля";
 "own_screen" = "Экран {number} ({size})";
 "own_with_sound" = "звук: {name}";
+"own_session_calls" = "Принимать звонки";
+"own_session_secrets" = "Принимать секретные чаты";
+"own_device_renamed" = "Другие устройства увидят новое название после перезапуска Rustgram";

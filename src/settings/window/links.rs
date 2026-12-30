@@ -48,6 +48,7 @@ const LINKS: &[(&str, Page, &str)] = &[
     ("notifications/reset", Page::Apart, "reset-notifications"),
     ("privacy", Page::Privacy, ""),
     ("privacy/blocked", Page::Blocked, ""),
+    ("privacy/blocked/block-user", Page::Blocked, "block-user"),
     ("privacy/active-websites", Page::Sites, ""),
     ("privacy/active-websites/disconnect-all", Page::Sites, "leave-sites"),
     ("privacy/passcode", Page::Code, ""),

@@ -83,6 +83,8 @@ pub struct Layout {
     pub microphone: Option<String>,
     pub speaker: Option<String>,
     pub camera: Option<String>,
+    /// What the list of the devices calls this one, if the user has named it
+    pub device: Option<String>,
     /// Takes the echo of loudspeakers out of calls. It costs some of the own voice.
     pub echo_goes: bool,
     /// Leaves the noise of the room in calls
@@ -267,6 +269,7 @@ impl Layout {
                 ("language", value) => layout.english = value == "en",
                 ("microphone", id) if !id.is_empty() => layout.microphone = Some(id.into()),
                 ("speaker", id) if !id.is_empty() => layout.speaker = Some(id.into()),
+                ("device_name", name) if !name.is_empty() => layout.device = Some(name.into()),
                 ("camera", id) if !id.is_empty() => layout.camera = Some(id.into()),
                 ("font", family) if !family.is_empty() => layout.font = Some(family.into()),
                 ("passcode", value) if !value.is_empty() => layout.lock = Some(value.into()),
@@ -353,7 +356,8 @@ impl Layout {
         };
         let devices = device("microphone", &self.microphone)
             + &device("speaker", &self.speaker)
-            + &device("camera", &self.camera);
+            + &device("camera", &self.camera)
+            + &device("device_name", &self.device);
         let size = self.text.map(|size| format!("text_size = {size}\n")).unwrap_or_default();
         let Themes { day, night, .. } = self.themes;
         let (day, night, theme) = (day.name(), night.name(), self.themes.theme().name());
@@ -657,7 +661,8 @@ mod tests {
         let layout = Layout { window, maximized: true, quiet: true, ..Layout::default() };
         assert_eq!(Layout::parse(&layout.text()), layout);
         let microphone = Some("{0.0.1.00000000}.{e2ab-9}".to_string());
-        let layout = Layout { speaker: microphone.clone(), microphone, ..Layout::default() };
+        let device = Some("Ноутбук = мой".into());
+        let layout = Layout { speaker: microphone.clone(), microphone, device, ..Layout::default() };
         assert_eq!(Layout::parse(&layout.text()), layout);
         let layout = Layout { text: Some(16), no_films: true, ..Layout::default() };
         assert_eq!(Layout::parse(&layout.text()), layout);

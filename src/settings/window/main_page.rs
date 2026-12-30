@@ -58,6 +58,7 @@ impl Rustgram {
         let high = area.height.as_f32() - TITLE;
         let top = (high / 24.).clamp(20., 40.);
         let room = high - 2. * top;
+        settings.layer.window.set(high);
         // infoLayerTopBarHeight, the page, and boxRadius under it
         let full = BAR + field_height + settings.layer.content.get() + 8.;
         let passed = -scroll.offset().y.as_f32();
