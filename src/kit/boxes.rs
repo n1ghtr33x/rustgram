@@ -514,6 +514,10 @@ impl Rustgram {
             Some(Dialog::Hand(hand)) => hand.find.clone(),
             Some(Dialog::Except(except)) => except.find.clone(),
             Some(Dialog::Font(fonts)) => fonts.find().clone(),
+            Some(Dialog::Manage(manage)) => match manage.find() {
+                Some(find) => find.clone(),
+                None => return false,
+            },
             Some(Dialog::Contacts(contacts)) => match contacts.find() {
                 Some(find) => find.clone(),
                 None => return false,

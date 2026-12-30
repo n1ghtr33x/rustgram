@@ -407,7 +407,7 @@ impl Rustgram {
         } else if self.dialog.is_some() {
             // PeerListBox::keyPressEvent: Esc first empties the field that
             // filters the list.
-            if !self.clear_dialog_query(cx) {
+            if !self.clear_dialog_query(cx) && !self.manage_escape(window, cx) {
                 self.close_dialog(window, cx);
             }
         } else if self.settings.is_some() {

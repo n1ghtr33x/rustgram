@@ -392,7 +392,9 @@ impl Rustgram {
             Some(Dialog::Login(login)) if login.sure && login.since.elapsed() >= GRACE => Some(login.clone()),
             _ => None,
         };
-        self.close_dialog(window, cx);
+        if !self.manage_escape(window, cx) {
+            self.close_dialog(window, cx);
+        }
         if let Some(login) = login {
             self.sign_in(login, false, cx);
         }

@@ -553,7 +553,10 @@ impl Rustgram {
             },
         )));
         let promote = row("promote", t("lng_rights_promote_member"), String::new()).on_click(cx.listener(
-            move |this, _, window, cx| this.ask_manage(chat, Page::Admin(id), window, cx),
+            move |this, _, window, cx| {
+                let from = this.manage().and_then(|manage| manage.from);
+                this.manage_open(chat, Page::Admin(id), String::new(), from, window, cx)
+            },
         ));
         let known = self.known.get(&chat).and_then(|known| known.statuses.get(&id));
         let admin = matches!(known, Some(Status::Administrator(_)));

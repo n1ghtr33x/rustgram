@@ -136,8 +136,9 @@ pub struct Known {
     makers: Vec<(i64, i32)>,
     /// The last of those who have asked to be let in
     asking: Vec<i64>,
-    /// How many admins, restricted and removed people Telegram has counted
-    counts: [i32; 3],
+    /// How many admins, restricted people, removed ones and members Telegram
+    /// has counted
+    counts: [i32; 4],
     /// Whether everybody has to be let into the group
     approval: bool,
     names: Names,
@@ -222,6 +223,8 @@ struct Kept {
 pub struct Manage {
     pub chat: i64,
     pub page: Page,
+    /// The page that the box was opened with: nothing is behind it
+    root: Page,
     /// The page that somebody or a link was chosen on
     from: Option<Page>,
     pub first: Entity<TextInput>,
@@ -240,6 +243,8 @@ pub struct Manage {
     draft: Draft,
     /// The link that the page is about
     chosen: String,
+    /// The link whose menu is open, and where
+    menu: Option<(String, Point<Pixels>)>,
     /// Chats with public links, and how many there may be
     public: Option<(Vec<i64>, i32)>,
     moderate: Box<Moderate>,
@@ -357,7 +362,7 @@ async fn read_known(chat: i64, me: i64, owner: bool, client: i32) -> (Known, Opt
         }
         if let Ok(SupergroupFullInfo::SupergroupFullInfo(info)) = functions::get_supergroup_full_info(id, client).await {
             known.extra.read_full(&info);
-            known.counts = [info.administrator_count, info.restricted_count, info.banned_count];
+            known.counts = [info.administrator_count, info.restricted_count, info.banned_count, info.member_count];
             known.boosts = info.unrestrict_boost_count;
             (known.about, known.slow, primary) = (info.description, info.slow_mode_delay, info.invite_link);
             if info.can_get_members
@@ -448,6 +453,7 @@ impl Rustgram {
             Page::Reactions => self.panel_load(cx),
             _ => {}
         }
+        let root = self.manage().map_or(page, |old| old.root);
         let mut kept = Box::<Kept>::default();
         if let Some(old) = self.manage().filter(|old| old.chat == chat) {
             kept = old.kept.clone();
@@ -508,6 +514,7 @@ impl Rustgram {
         let manage = Manage {
             chat,
             page,
+            root,
             from,
             first,
             second,
@@ -522,6 +529,7 @@ impl Rustgram {
             crew: Crew::default(),
             draft: Draft::default(),
             chosen,
+            menu: None,
             public: None,
             moderate: Default::default(),
             reactions: self.known.get(&chat).map(|known| known.extra.reactions.clone()).unwrap_or_default(),

@@ -351,7 +351,7 @@ impl Rustgram {
             let own = known.and_then(|known| known.links.get(&self.me)).and_then(Links::primary);
             div()
                 .child(head(t("lng_create_permanent_link_title")))
-                .children(own.map(|link| self.link_block(chat, link, cx)))
+                .children(own.map(|link| self.link_block(link, cx)))
                 .child(note(t(invite)))
         };
         let set = |id, on: bool, change: fn(&mut Kind, bool)| {

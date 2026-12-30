@@ -97,6 +97,17 @@ impl Rustgram {
         role(self.known.get(&chat).and_then(|known| known.statuses.get(&member)))
     }
 
+    /// canRestrictParticipant
+    pub fn may_limit(&self, chat: i64, id: i64) -> bool {
+        let status = self.known.get(&chat).and_then(|known| known.statuses.get(&id));
+        let free = match status {
+            Some(Status::Creator(_)) => false,
+            Some(Status::Administrator(admin)) => admin.can_be_edited,
+            _ => true,
+        };
+        free && id != self.me && self.chat(chat).is_some_and(|chat| chat.power.ban)
+    }
+
     pub fn render_member_menu(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (chat, member, at) = self.member_menu?;
         let power = self.chat(chat)?.power;
@@ -121,12 +132,7 @@ impl Rustgram {
                 this.open_profile(member, cx)
             }),
         );
-        // canRestrictParticipant
-        let free = match status {
-            Some(Status::Creator(_)) => false,
-            Some(Status::Administrator(admin)) => admin.can_be_edited,
-            _ => true,
-        } && member != self.me && power.ban;
+        let free = self.may_limit(chat, member);
         let admin = matches!(status, Some(Status::Administrator(_)));
         let removed = matches!(status, Some(Status::Banned(_)));
         if removed && free && !channel && large {
