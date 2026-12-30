@@ -10,7 +10,7 @@ use crate::{
     ui::Rustgram,
 };
 use futures::{StreamExt, channel::mpsc};
-use gpui::Context;
+use gpui::{Context, EntityId, WeakEntity};
 use std::{
     cell::RefCell,
     os::windows::ffi::OsStrExt,
@@ -53,6 +53,14 @@ struct Panel {
     asked: bool,
     shown: Option<Shown>,
     looked: Option<Instant>,
+    /// The account that plays, or was the last one to play
+    owner: Option<WeakEntity<Rustgram>>,
+}
+
+/// Whether an account may change what the controls show: whoever plays may,
+/// and only who has played last may say that nothing does any more.
+fn may_tell(owner: Option<EntityId>, account: EntityId, plays: bool) -> bool {
+    plays || owner == Some(account)
 }
 
 thread_local! {
@@ -156,6 +164,10 @@ impl Rustgram {
         let shown = if crate::app::lock::on() { None } else { self.system_media_shown() };
         PANEL.with_borrow_mut(|panel| {
             panel.looked = Some(now);
+            if !may_tell(panel.owner.as_ref().map(|owner| owner.entity_id()), cx.entity_id(), shown.is_some()) {
+                return;
+            }
+            panel.owner = Some(cx.weak_entity());
             if panel.shown == shown {
                 return;
             }
@@ -163,10 +175,11 @@ impl Rustgram {
                 let (sender, mut presses) = mpsc::unbounded();
                 let controls = open(move |command| drop(sender.unbounded_send(command)));
                 panel.controls = controls.map_err(|error| eprintln!("system media: {error}")).ok();
-                cx.spawn(async move |this, cx| {
+                cx.spawn(async move |_, cx| {
                     while let Some(command) = presses.next().await {
-                        if this.update(cx, |this, cx| this.run_player(command, cx)).is_err() {
-                            break;
+                        // The controls outlive the account that has asked for them.
+                        if let Some(owner) = PANEL.with_borrow(|panel| panel.owner.clone()) {
+                            let _ = owner.update(cx, |this, cx| this.run_player(command, cx));
                         }
                     }
                 })
@@ -229,6 +242,15 @@ impl Rustgram {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_buttons_belong_to_the_account_that_plays() {
+        let [one, other] = [1, 2].map(EntityId::from);
+        assert!(may_tell(None, one, true) && !may_tell(None, one, false));
+        assert!(may_tell(Some(one), other, true) && may_tell(Some(one), one, false));
+        // The account that has been left does not switch off what the other one plays.
+        assert!(!may_tell(Some(other), one, false));
+    }
 
     #[test]
     fn windows_takes_what_plays_and_its_picture() {
