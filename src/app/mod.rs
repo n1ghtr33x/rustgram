@@ -18,3 +18,4 @@ pub mod rooms;
 pub mod switcher;
 mod system_notes;
 pub mod tray;
+pub mod vault;
