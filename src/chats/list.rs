@@ -4,7 +4,7 @@
 
 use crate::{
     app::keys::Keys,
-    chats::{moving::{Drawn, Moving}, quick::Press, swipe::Swipe},
+    chats::{choose::Choice, moving::{Drawn, Moving}, quick::Press, swipe::Swipe},
     groups::manage::Sure,
     kit::anim,
     kit::boxes::Dialog,
@@ -60,6 +60,15 @@ impl Slide {
     }
 }
 
+/// The menus that belong to the list and not to one of its chats
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Menu {
+    Archive,
+    Chosen,
+    /// The folders for the chosen chats
+    ChosenFolders,
+}
+
 #[derive(Default)]
 pub struct ListState {
     /// Where the chats are scrolled to, and the folder that they are of
@@ -70,8 +79,11 @@ pub struct ListState {
     pub drawn: std::cell::Cell<bool>,
     /// Whether the search field has the focus
     pub focused: bool,
-    /// Where the menu of the archive is open
-    pub archive_menu: Option<Point<Pixels>>,
+    /// The menu of the list that is open, and where: that of the archive or
+    /// of the chosen chats
+    pub archive_menu: Option<(Menu, Point<Pixels>)>,
+    /// The chats that are chosen to do something with all of them
+    pub choice: Choice,
     /// The stories are shown large, above the chats, or are on their way there
     pub stories_open: bool,
     pub unfold: Unfold,
@@ -178,6 +190,8 @@ impl Rustgram {
         (list.slide, list.press, list.pressed, list.by_swipe) = (None, None, None, false);
         (list.moving, list.swipe, list.unfold) = Default::default();
         list.stories_open = false;
+        list.archive_menu = None;
+        list.choice = Choice::default();
         list.rows.take();
     }
 
@@ -232,7 +246,7 @@ impl Rustgram {
                 self.list_reveal(id);
             }
         }
-        moves |= self.list_step(drawn && !moved);
+        moves |= self.choice_follow(moved, cx) | self.list_step(drawn && !moved);
         let (top, most) = self.chats_scrolled();
         // The large stories leave with the first chat: dialogsRowHeight. On
         // the way up to them the list is not there yet.
@@ -432,7 +446,7 @@ impl Rustgram {
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
-                this.chat_list.archive_menu = Some(event.position);
+                this.chat_list.archive_menu = Some((Menu::Archive, event.position));
                 cx.notify();
             }),
         )
@@ -440,7 +454,10 @@ impl Rustgram {
 
     /// The menu of the archive: one line or a whole row, and reading it all.
     pub fn archive_menu(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let at = self.chat_list.archive_menu?;
+        let (menu, at) = self.chat_list.archive_menu?;
+        if menu != Menu::Archive {
+            return self.choice_menu(menu == Menu::ChosenFolders, at, self.chat_list.narrow, scale, cx);
+        }
         let folded = self.layout.archive_folded;
         let (name, words) = match folded {
             true => ("menu_expand", t("lng_context_archive_expand")),

@@ -623,6 +623,7 @@ impl Rustgram {
                             if list {
                                 let held = event.pressed_button == Some(MouseButton::Left);
                                 this.pins_move(event.position.y, held, cx);
+                                this.choice_drag(event.position.y, held, cx);
                             }
                         });
                     }
@@ -635,6 +636,7 @@ impl Rustgram {
                                 this.swipe_interrupt(window, cx);
                                 if list {
                                     this.pins_forget();
+                                    this.choice_forget();
                                     this.chat_list.pressed = None;
                                 }
                             });
@@ -644,7 +646,10 @@ impl Rustgram {
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                     if list && phase.capture() {
                         let _ = view.update(cx, |this, cx| match event.button {
-                            MouseButton::Left => this.pins_release(cx),
+                            MouseButton::Left => {
+                                this.pins_release(cx);
+                                this.choice_release(cx);
+                            }
                             MouseButton::Middle => this.quick_fade(cx),
                             _ => {}
                         });

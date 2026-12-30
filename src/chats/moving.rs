@@ -189,7 +189,7 @@ fn give_way(order: &mut [(i64, f32)], id: i64, by: &mut f32) -> Vec<(i64, f32)> 
 
 /// How far the list rolls in `ms` while a row is held `over` its edge:
 /// DraggingScrollManager, which does a step every 15 ms.
-fn roll(over: f32, ms: f32) -> f32 {
+pub fn roll(over: f32, ms: f32) -> f32 {
     let step = match over {
         over if over > 0. => (over * 3. / 20. + 1.).min(37.),
         over if over < 0. => (over * 3. / 20. - 1.).max(-37.),
@@ -249,7 +249,7 @@ impl Rustgram {
 
     /// The place in the list, from the top of its first row, that lies at `y`
     /// of the window
-    fn rows_at(&self, y: f32) -> f32 {
+    pub fn rows_at(&self, y: f32) -> f32 {
         let scroll = &self.chat_list.scroll;
         y - scroll.bounds().top().as_f32() - scroll.offset().y.as_f32() - self.rows_begin()
     }

@@ -4,6 +4,7 @@ use crate::{
     kit::boxes::Dialog,
     telegram::model::{ALL, ARCHIVE, Chat, ChatKind},
     chats::secret::{Ask, State},
+    kit::lang::t,
     ui::{Rustgram, menu_item, popup},
 };
 use gpui::{AnyElement, Context, Pixels, Point, prelude::*};
@@ -284,6 +285,16 @@ impl Rustgram {
                 erase("chat-delete", "menu_delete", "Удалить чат", true);
             }
         }
+        // «Select» of the chats begins with this one.
+        if self.may_choose_here(id, cx) {
+            let words = t("lng_dialogs_select");
+            items.push(menu_item("chat-choose", "menu_select", words, scale).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    this.chat_menu = None;
+                    this.choose_chat(id, false, window, cx);
+                },
+            )));
+        }
         if !private && chat.joined && listed {
             let label =
                 if chat.kind == ChatKind::Channel { "Покинуть канал" } else { "Покинуть группу" };
@@ -305,12 +316,18 @@ impl Rustgram {
     /// the lists for good. Nothing if it cannot be deleted from here.
     pub fn deletion(&self, id: i64) -> Option<Dialog> {
         let chat = self.chat(id)?;
-        let private = chat.kind == ChatKind::Private;
-        if !private && chat.joined {
+        if chat.kind != ChatKind::Private && chat.joined {
             return Some(Dialog::Leave { chat: id });
         }
-        let (revoke, choice) = erasure(private, id == self.me, chat.erase)?;
-        Some(Dialog::Erase { chat: id, remove: true, revoke, choice })
+        self.erasing(id, true)
+    }
+
+    /// The question before the messages of a chat are deleted, and with
+    /// `remove` the chat itself
+    pub fn erasing(&self, id: i64, remove: bool) -> Option<Dialog> {
+        let chat = self.chat(id)?;
+        let (revoke, choice) = erasure(chat.kind == ChatKind::Private, id == self.me, chat.erase)?;
+        Some(Dialog::Erase { chat: id, remove, revoke, choice })
     }
 
     pub fn archive_chat(&mut self, id: i64, archive: bool, cx: &mut Context<Self>) {

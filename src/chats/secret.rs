@@ -55,6 +55,9 @@ pub enum Ask {
     End { chat: i64 },
     Timer { chat: i64 },
     Key { chat: i64 },
+    /// It is about several chats, which are not secret ones. This is only
+    /// their way to a box: `chats/choose.rs`.
+    Several(crate::chats::choose::Several),
 }
 
 /// The timers that Telegram offers, in seconds
@@ -163,6 +166,7 @@ impl Rustgram {
                 ("Таймер удаления", body, "", "lightButtonFg")
             }
             Ask::Key { chat } => ("Ключ шифрования", self.key_box(chat), "", "lightButtonFg"),
+            Ask::Several(several) => self.choice_box(several),
         }
     }
 
@@ -198,6 +202,7 @@ impl Rustgram {
             Ask::Start { user } => self.start_secret(user, window, cx),
             Ask::End { chat } => self.end_secret(chat, cx),
             Ask::Timer { .. } | Ask::Key { .. } => {}
+            Ask::Several(several) => self.choice_agreed(several, cx),
         }
     }
 

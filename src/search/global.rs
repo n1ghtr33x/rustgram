@@ -372,6 +372,10 @@ impl Rustgram {
 
     /// Whether there was anything to clear.
     pub fn clear_search(&mut self, cx: &mut Context<Self>) -> bool {
+        // cancelSelection: Esc gives up the chosen chats before anything else.
+        if self.choice_clear(cx) {
+            return true;
+        }
         let some = !self.search.read(cx).text().is_empty();
         if some {
             self.search.update(cx, |input, cx| input.set("", cx));

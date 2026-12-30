@@ -5,7 +5,8 @@ use crate::{
     app::keys::Keys,
     app::layout::{folders_aside, is_single},
     bots::webapp::{From, Launch},
-    chats::list::Slide,
+    chats::choose::chooses,
+    chats::list::{Menu, Slide},
     chats::moving::{Drawn, stack, within},
     chats::rows::{self, Special, Words},
     kit::anim,
@@ -47,7 +48,7 @@ impl Rustgram {
 
     /// The chats of a folder in their order, or all that have `query` in
     /// their names.
-    fn chats_in(&self, folder: i32, query: &str) -> Vec<&Chat> {
+    pub fn chats_in(&self, folder: i32, query: &str) -> Vec<&Chat> {
         let order = |chat: &Chat| {
             if query.is_empty() {
                 chat.lists.get(&folder).map(|(order, _)| *order)
@@ -731,6 +732,7 @@ impl Rustgram {
                     .child(self.connection_plate(narrow, scale, cx))
             })
             .children(between)
+            .child(self.choice_bar(narrow, if aside || !narrow { TOP_BAR } else { TOP_BAR + 35. }, scale, cx))
             .child(self.download_bar(narrow, scale, cx))
             .children(self.archive_menu(scale, cx))
     }
@@ -834,6 +836,7 @@ impl Rustgram {
             };
             if own {
                 stand = stand.children(self.quick_ripple(id, (width, place.height), scale, cx));
+                stand = stand.child(self.choice_check(id, scale));
             }
             match raised == Some(id) {
                 // The row below it does not feel the mouse.
@@ -868,8 +871,11 @@ impl Rustgram {
         let row = row
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                 // The press has moved the row to another place.
-                if this.chat_list.moving.was_dragged() {
+                if this.chat_list.moving.was_dragged() || this.choice_swept() {
                     return;
+                }
+                if plain && (this.choosing() || chooses(event.modifiers())) {
+                    return this.choose_chat(id, event.modifiers().shift, window, cx);
                 }
                 // isUserpicPressOnWide: left of nameLeft
                 let photo = event.position().x - this.chat_list.scroll.bounds().left() < px(68.);
@@ -884,6 +890,10 @@ impl Rustgram {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                    if plain && this.choosing() {
+                        this.chat_list.archive_menu = Some((Menu::Chosen, event.position));
+                        return cx.notify();
+                    }
                     this.open_chat_menu(id, event.position, cx)
                 }),
             );
@@ -895,14 +905,16 @@ impl Rustgram {
                 MouseButton::Middle,
                 cx.listener(move |this, _, window, cx| this.quick_release(id, window, cx)),
             )
-            .when(pinned, |el| {
-                el.on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, event: &gpui::MouseDownEvent, _, _| {
-                        this.pins_press(id, event.position.y)
-                    }),
-                )
-            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, _, _| {
+                    if this.choosing() {
+                        this.choice_press(id);
+                    } else if pinned && !chooses(event.modifiers) {
+                        this.pins_press(id, event.position.y);
+                    }
+                }),
+            )
     }
 
     /// The archive at the top of all chats, as a row or as one line.

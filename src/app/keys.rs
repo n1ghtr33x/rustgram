@@ -1196,6 +1196,11 @@ impl Rustgram {
         if crate::ui::menu_shown(window, cx) {
             return self.menu_key(key, window, cx);
         }
+        // The space bar chooses chats, and with Shift it begins to.
+        let list = !self.keys_covered(cx) && self.root_focus.is_focused(window);
+        if key == "space" && list && self.choice_key(shift, window, cx) {
+            return true;
+        }
         // With Shift it is another key: `Key_Up && !commonModifiers` of
         // history_widget.cpp. Tab goes back with it, and a page is a page.
         if shift && !matches!(key, "tab" | "pageup" | "pagedown") {
@@ -1230,6 +1235,8 @@ impl Rustgram {
             _ if search || (root && self.selected.is_none()) => {
                 return self.list_key(key, search, window, cx);
             }
+            // While chats are chosen the arrows go through their list.
+            _ if root && self.choosing() => return self.list_key(key, search, window, cx),
             // The fields of the chat have no use for a page up or down.
             _ if root || (page && (composer || finder)) => return self.chat_key(key, cx),
             _ => return false,
