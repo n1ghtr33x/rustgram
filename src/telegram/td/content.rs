@@ -365,7 +365,7 @@ pub fn section_filter(section: Section) -> SearchMessagesFilter {
 }
 
 pub fn all_chats() -> Folder {
-    Folder { id: ALL, name: "Все чаты".into(), icon: folder_icon("All"), color: -1 }
+    Folder { id: ALL, name: "Все чаты".into(), icon: folder_icon("All"), color: -1, links: false }
 }
 
 pub fn still_file(thumbnail: &types::Thumbnail) -> Option<&types::File> {

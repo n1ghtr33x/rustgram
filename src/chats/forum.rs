@@ -545,6 +545,11 @@ impl Rustgram {
                         for topic in page.topics {
                             this.put_topic(topic, cx);
                         }
+                        // The box looks only among those that are here, so it gets all.
+                        let boxed = matches!(this.dialog, Some(crate::kit::boxes::Dialog::Topic { chat: of, .. }) if of == chat);
+                        if boxed && this.forums.next.contains_key(&chat) {
+                            this.load_topics(chat, cx);
+                        }
                     }
                     Err(error) => this.notify_user(format!("Не удалось загрузить темы: {}", error.message), cx),
                 }

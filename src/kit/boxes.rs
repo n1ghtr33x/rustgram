@@ -108,7 +108,8 @@ pub enum Dialog {
     /// Whether to send the user's phone number
     Phone { bot: i64 },
     Folder(crate::chats::folders::Editing),
-    DeleteFolder { id: i32 },
+    /// A folder, and the chats that can be left with it
+    DeleteFolder { id: i32, left: crate::chats::shared::Picked },
     /// A story that is about to be published
     Story(crate::stories::post::Post),
     DeleteStory { id: i32 },
@@ -663,7 +664,7 @@ impl Rustgram {
             Dialog::Hand(hand) => self.hand_over(hand, cx),
             Dialog::Pin { chat, message, more } => self.pin(chat, message, more, cx),
             Dialog::Unpin { chat, message } => self.unpin(chat, message, cx),
-            Dialog::DeleteFolder { id } => self.delete_folder(id, cx),
+            Dialog::DeleteFolder { id, left } => self.folder_drop_agreed(id, left, window, cx),
             Dialog::Story(post) => self.publish_story(post, cx),
             Dialog::DeleteStory { id } => self.delete_story(id, cx),
             Dialog::Caption { id, field, old, .. } => {
@@ -1087,10 +1088,15 @@ impl Rustgram {
                 };
                 (head, body, action, "lightButtonFg")
             }
-            Dialog::DeleteFolder { id } => {
-                let name = self.folders.iter().find(|folder| folder.id == *id);
-                let name = name.map(|folder| folder.name.clone()).unwrap_or_default();
-                let note = format!("Удалить папку «{name}»? Чаты из неё останутся.");
+            Dialog::DeleteFolder { id, .. } => {
+                let folder = self.folders.iter().find(|folder| folder.id == *id);
+                let note = match folder.is_some_and(|folder| folder.links) {
+                    true => crate::kit::lang::t("lng_filters_delete_sure").to_string(),
+                    false => {
+                        let name = folder.map(|folder| folder.name.as_str()).unwrap_or_default();
+                        format!("Удалить папку «{name}»? Чаты из неё останутся.")
+                    }
+                };
                 ("", text(note), "Удалить", "attentionButtonFg")
             }
             Dialog::Story(post) => {

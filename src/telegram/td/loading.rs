@@ -437,6 +437,7 @@ impl Rustgram {
                 name: info.name.text.text,
                 icon: folder_icon(&info.icon.name),
                 color: info.color_id,
+                links: info.has_my_invite_links,
             })
             .collect();
         let at = (update.main_chat_list_position.max(0) as usize).min(folders.len());

@@ -368,6 +368,7 @@ impl Rustgram {
                 name: folder.name.text.text.clone(),
                 icon: folder_icon(icon),
                 color: folder.color_id,
+                links: self.folders.iter().any(|old| old.id == id && old.links),
             };
             match self.folders.iter_mut().find(|folder| folder.id == id) {
                 Some(old) => *old = shown,
@@ -406,10 +407,6 @@ impl Rustgram {
             self.attempt("Не удалось переместить папку", cx, request);
         }
         cx.notify();
-    }
-
-    pub fn delete_folder(&mut self, id: i32, cx: &mut Context<Self>) {
-        self.drop_folder(id, Vec::new(), cx);
     }
 
     /// Deletes a folder, and leaves these chats of it.
@@ -789,7 +786,7 @@ mod tests {
 
     #[test]
     fn folders_move_around_all_chats() {
-        let folder = |id| Folder { id, name: String::new(), icon: "", color: -1 };
+        let folder = |id| Folder { id, name: String::new(), icon: "", color: -1, links: false };
         let folders = [folder(ALL), folder(1), folder(2), folder(3)];
         assert_eq!(moved(&folders, 2, true), Some(vec![2, 1, 3]));
         assert_eq!(moved(&folders, 2, false), Some(vec![1, 3, 2]));

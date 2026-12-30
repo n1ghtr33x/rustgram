@@ -180,10 +180,8 @@ impl Rustgram {
     /// The search goes on in one chat only: searchInChat.
     pub fn search_in_chat(&mut self, chat: i64, window: &mut Window, cx: &mut Context<Self>) {
         self.recent = self.recent.closed();
-        let kind = self.global.filters.kind;
         (self.global.channels, self.global.posts, self.global.inside) = (false, false, Some(chat));
         self.global.filters = Default::default();
-        self.global.filters.kind = kind;
         self.chat_list.scroll.set_offset(Default::default());
         self.search_everywhere(cx);
         window.focus(&gpui::Focusable::focus_handle(&self.search, cx), cx);

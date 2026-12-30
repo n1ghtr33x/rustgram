@@ -25,6 +25,9 @@ use tdlib_rs::{
     functions, types,
 };
 
+/// The chats of a box and whether they are chosen, or why they can not be
+pub type Picked = Vec<(i64, Result<bool, &'static str>)>;
+
 /// Which chats are chosen, and of which folder
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Pick {
@@ -42,7 +45,7 @@ pub struct Shared {
     new: HashMap<i32, (Instant, Vec<i64>)>,
     /// The chats of the open box, and whether they are taken. Those that can
     /// not be have the reason instead.
-    picked: Vec<(i64, Result<bool, &'static str>)>,
+    picked: Picked,
     /// The folder that is asked about before it goes away
     leaving: i32,
 }
@@ -158,7 +161,7 @@ impl Rustgram {
     fn shared_ask(
         &mut self,
         pick: Pick,
-        chats: Vec<(i64, Result<bool, &'static str>)>,
+        chats: Picked,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -173,10 +176,7 @@ impl Rustgram {
             let shared = self.folders.last().is_some_and(|last| last.id == id);
             let left = self.chats.iter().filter(|chat| shared && chat.lists.contains_key(&id));
             let left: Vec<_> = left.map(|chat| (chat.id, Ok(true))).collect();
-            return match left.is_empty() {
-                true => self.ask(Dialog::DeleteFolder { id }, window, cx),
-                false => self.shared_ask(Pick::Leave(id), left, window, cx),
-            };
+            return self.folder_drop_asked(id, left, window, cx);
         };
         self.chat_list.shared.leaving = id;
         cx.spawn_in(window, async move |this, cx| {
@@ -199,13 +199,28 @@ impl Rustgram {
                 let public = |id: &i64| this.chat(*id).is_some_and(|chat| chat.kind != ChatKind::Private);
                 let mut left: Vec<_> = inside.into_iter().filter(public).map(|id| (id, Ok(came.contains(&id)))).collect();
                 left.sort_by_key(|(_, came)| *came != Ok(true));
-                match left.is_empty() {
-                    true => this.ask(Dialog::DeleteFolder { id }, window, cx),
-                    false => this.shared_ask(Pick::Leave(id), left, window, cx),
-                }
+                this.folder_drop_asked(id, left, window, cx)
             });
         })
         .detach();
+    }
+
+    /// RemoveComplexChatFilter: links to the folder stop working with it, and
+    /// that is asked about before the chats.
+    fn folder_drop_asked(&mut self, id: i32, left: Picked, window: &mut Window, cx: &mut Context<Self>) {
+        let links = self.folders.iter().any(|folder| folder.id == id && folder.links);
+        match links || left.is_empty() {
+            true => self.ask(Dialog::DeleteFolder { id, left }, window, cx),
+            false => self.shared_ask(Pick::Leave(id), left, window, cx),
+        }
+    }
+
+    /// The question about the folder itself is answered.
+    pub fn folder_drop_agreed(&mut self, id: i32, left: Picked, window: &mut Window, cx: &mut Context<Self>) {
+        match left.is_empty() {
+            true => self.drop_folder(id, Vec::new(), cx),
+            false => self.shared_ask(Pick::Leave(id), left, window, cx),
+        }
     }
 
     /// The chats of a folder for a new link, with why some can not be in it

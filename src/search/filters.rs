@@ -315,7 +315,9 @@ impl Rustgram {
                 .children(whole)
                 .children(self.filter_reset(false, cx))
         });
-        div().flex_none().child(self.search_tabs(cx)).children(self.search_in_plate(scale, cx)).children(chips)
+        // The tabs are about all chats: updateSuggestions with inChat
+        let tabs = inside.is_none().then(|| self.search_tabs(cx));
+        div().flex_none().children(tabs).children(self.search_in_plate(scale, cx)).children(chips)
     }
 
     /// Below the field of the search inside a chat.
