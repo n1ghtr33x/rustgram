@@ -180,6 +180,8 @@ pub struct Layout {
     pub lock: Option<String>,
     /// Minutes without a touch before it is asked for
     pub lock_after: Option<u32>,
+    /// Whether Windows Hello may open what the passcode has locked
+    pub hello: bool,
     /// The button that lets a recording be played only once was used before
     pub once_known: bool,
     /// Changes with every move of the window
@@ -344,7 +346,7 @@ impl Layout {
     }
 
     /// The settings that are only written down when they are on
-    fn flags(&mut self) -> [(&'static str, &mut bool); 48] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 49] {
         let [day, night] = &mut self.themes.files;
         [
             ("use_system_proxy", &mut self.proxy_system),
@@ -395,6 +397,7 @@ impl Layout {
             ("windows_restore", &mut self.rooms_come),
             ("windows_restore_asked", &mut self.rooms_asked),
             ("viewer_apart", &mut self.viewer_apart),
+            ("passcode_hello", &mut self.hello),
         ]
     }
 
@@ -620,13 +623,10 @@ impl Layout {
         format!("{width}chats_collapsed = {collapsed}\n{window}{quiet}{language}{devices}{size}{theme}{back}{recent}{mutes}{action}{look}{lock}{after}{player}{flags}")
     }
 
-    pub fn save(&self) {
-        if self.kept
-            && !self.second
-            && let Err(error) = write_whole(&Self::path(), self.text())
-        {
-            eprintln!("layout.txt: {error}");
-        }
+    /// Whether the disk has what there is to keep
+    pub fn save(&self) -> bool {
+        let done = if self.kept && !self.second { write_whole(&Self::path(), self.text()) } else { Ok(()) };
+        done.inspect_err(|error| eprintln!("layout.txt: {error}")).is_ok()
     }
 
     /// Puts a new window where the last one was.

@@ -973,7 +973,7 @@ impl Rustgram {
         let kept = check.card.is_none();
         let Some(client) = self.client() else {
             if kept && check.need_password {
-                return self.ask_password(serial, window, cx);
+                return self.ask_pay_password(serial, window, cx);
             }
             return self.payment_done(serial, &check, window, cx);
         };
@@ -988,11 +988,11 @@ impl Rustgram {
             {
                 this.send_credentials(serial, check, window, cx)
             }
-            _ => this.ask_password(serial, window, cx),
+            _ => this.ask_pay_password(serial, window, cx),
         });
     }
 
-    fn ask_password(&mut self, serial: u64, window: &mut Window, cx: &mut Context<Self>) {
+    fn ask_pay_password(&mut self, serial: u64, window: &mut Window, cx: &mut Context<Self>) {
         let field = cx.new(|cx| TextInput::new(t("lng_signin_password"), cx).masked());
         self.checkout_step(serial, Step::Password(field), window, cx);
     }

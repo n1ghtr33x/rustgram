@@ -46,7 +46,7 @@ enum To {
 
 /// The pages that have rows of their own to be found. The others are lists of
 /// people, chats and files.
-const PAGES: [Page; 21] = [
+const PAGES: [Page; 22] = [
     Page::Main,
     Page::Account,
     Page::Notifications,
@@ -60,6 +60,7 @@ const PAGES: [Page; 21] = [
     Page::Sessions,
     Page::Sites,
     Page::Password,
+    Page::Passkeys,
     Page::Code,
     Page::Chats,
     Page::Stickers,
@@ -124,6 +125,12 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("privacy-sessions", "сеансы активные sessions devices active"),
     ("privacy-sites", "подключённые сайты websites connected login"),
     ("privacy-password", "двухэтапная аутентификация two step verification cloud password 2fa 2sv"),
+    ("privacy-email", "почта login email code sign in"),
+    ("privacy-passkeys", "ключ доступа вход passkey webauthn windows hello face finger"),
+    ("password-reset", "забыл сброс forgot reset password"),
+    ("account-delete", "удалить самоуничтожение delete account now destroy"),
+    ("code-encrypt", "шифрование диск база encrypt disk files key"),
+    ("code-hello", "лицо отпечаток пин windows hello face finger pin biometric"),
     ("privacy-code", "блокировка пин локальный passcode lock pin local"),
     ("privacy-Phone", "phone number"),
     ("privacy-Status", "был в сети онлайн last seen online"),
