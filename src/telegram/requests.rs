@@ -550,14 +550,17 @@ impl Rustgram {
 
     pub fn load_keyboard(&mut self, id: i64, cx: &mut Context<Self>) {
         let Some(client) = self.client() else { return self.answer_bot(None, cx) };
-        let Some(chat) = self.chat_mut(id) else { return };
+        let Some(chat) = self.chat(id) else { return };
         let message = chat.keyboard_message;
         if message == 0 {
-            chat.keyboard = None;
-            return;
+            return self.change_keyboard(id, None, None, cx);
         }
-        if chat.keyboard.as_ref().is_some_and(|keyboard| keyboard.message == message) {
-            return self.answer_bot(None, cx);
+        let known = chat.keyboard.as_ref().is_some_and(|keyboard| keyboard.message == message);
+        if known && chat.messages.iter().any(|there| there.id == message) {
+            if self.selected == Some(id) && self.composer.read(cx).text().trim().is_empty() {
+                self.answer_bot(None, cx);
+            }
+            return;
         }
         cx.spawn(async move |this, cx| {
             let Ok(enums::Message::Message(found)) =
@@ -566,14 +569,11 @@ impl Rustgram {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
-                if let Some(chat) = this.chat_mut(id).filter(|c| c.keyboard_message == message) {
-                    chat.keyboard = keyboard(message, &found.reply_markup);
-                    if this.selected == Some(id) {
-                        let found = crate::telegram::td::convert(&found, &this.chats, &this.people);
-                        this.answer_bot(Some(found), cx);
-                    }
+                if this.chat(id).is_some_and(|chat| chat.keyboard_message == message) {
+                    let new = keyboard(message, &found.reply_markup);
+                    let found = crate::telegram::td::convert(&found, &this.chats, &this.people);
+                    this.change_keyboard(id, new, Some(found), cx);
                 }
-                cx.notify();
             });
         })
         .detach();
@@ -668,8 +668,8 @@ impl Rustgram {
     /// Follows a link to something inside Telegram. A hidden one has other
     /// words over it, so it opens no app of a bot without a question.
     pub fn open_telegram_link(&mut self, url: String, hidden: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if crate::messages::quick::is_oauth(&url) {
-            return self.press_oauth(url, window, cx);
+        if crate::messages::quick::is_outer(&url) {
+            return;
         }
         let Some(client) = self.client() else { return self.open_demo_link(url, hidden, window, cx) };
         cx.spawn_in(window, async move |this, cx| {

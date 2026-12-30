@@ -857,6 +857,7 @@ impl Rustgram {
             .flex()
             .flex_col()
             .child(list)
+            .child(crate::kit::scroll::bar(&self.forums.scroll).long())
             .child(self.list_gestures(cx));
         let base = div().flex_none().flex().flex_col().w(px(width)).h_full();
         Some(base.bg(c("dialogsBg")).child(top).child(list))

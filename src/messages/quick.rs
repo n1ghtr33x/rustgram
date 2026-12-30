@@ -63,6 +63,22 @@ pub fn is_oauth(url: &str) -> bool {
     path.is_some_and(|path| path.split(['?', '/', '#']).next() == Some("oauth"))
 }
 
+/// InternalPassportOrOAuthLink: such a link lets somebody else in, so it is
+/// followed only when Windows hands it over, never from a message or a page.
+pub fn is_outer(url: &str) -> bool {
+    if !crate::messages::interact::is_telegram(url) {
+        return false;
+    }
+    let lower = url.trim().to_ascii_lowercase();
+    let (path, query) = crate::app::outside::parts(&lower);
+    // name.t.me is t.me/name.
+    let site = lower.split_once("://").map_or(lower.as_str(), |(_, rest)| rest);
+    let path = site.split_once(".t.me").map(|(name, _)| name).filter(|name| !name.contains('/')).unwrap_or(path);
+    let name = path.split(['/', '#']).next().unwrap_or_default();
+    let domain = query.split('&').find_map(|pair| pair.strip_prefix("domain=")).filter(|_| name == "resolve");
+    ["oauth", "passport", "telegrampassport"].contains(&domain.unwrap_or(name))
+}
+
 impl Rustgram {
     pub fn quick_reaction(&self) -> ReactionKind {
         self.quick.clone().unwrap_or_else(|| ReactionKind::Emoji(plain(CHOICES[0])))
@@ -265,9 +281,15 @@ impl Rustgram {
             .collect();
         let seen = !rows.is_empty();
         let small = |words: &'static str| div().mt(px(12.)).text_color(c("windowSubTextFg")).child(words);
+        // Nothing opens here then: it is that device which gets in.
+        let elsewhere = login.link.is_some();
+        let words = match elsewhere {
+            true => tf("own_login_elsewhere", &[("domain", &login.domain), ("user", &me)]),
+            false => format!("Открыть {} в браузере?", login.domain),
+        };
         let body = div()
-            .child(format!("Открыть {} в браузере?", login.domain))
-            .child(enter)
+            .child(words)
+            .when(!elsewhere, |el| el.child(enter))
             .children(write)
             .children(rows)
             .when(seen, |el| el.child(small(t("lng_url_auth_login_attempt"))))
@@ -278,12 +300,14 @@ impl Rustgram {
                 let words = t("lng_url_auth_site_access").replace("**", "");
                 el.child(div().mt(px(12.)).text_color(c("windowSubTextFg")).child(words))
             });
-        ("Вход на сайт", body, "Открыть")
+        ("Вход на сайт", body, if elsewhere { t("lng_url_auth_login_button") } else { "Открыть" })
     }
 
     /// The main button of the box
     pub fn do_login(&mut self, mut login: Login, window: &mut Window, cx: &mut Context<Self>) {
         if login.since.elapsed() < GRACE {
+            // Somebody who clicks on and on has not read it either.
+            login.since = Instant::now();
             return self.ask(Dialog::Login(login), window, cx);
         }
         if login.enter && login.phone && !login.sure {
@@ -384,6 +408,15 @@ mod tests {
         }
         for link in ["tg://oauthx?token=a", "https://oauth", "tg://resolve?domain=oauth", "oauth", ""] {
             assert!(!is_oauth(link), "{link}");
+        }
+        for link in [
+            "tg://oauth?token=a", "TG:OAuth/?token=a", "tg://passport?bot_id=1", "tg://resolve?domain=oauth&startapp=a",
+            "tg://resolve?start=a&domain=TelegramPassport", "https://t.me/oauth?startapp=a", "t.me/oauth/a", "https://oauth.t.me/a",
+        ] {
+            assert!(is_outer(link), "{link}");
+        }
+        for link in ["tg://resolve?domain=oauthor", "https://example.com/oauth", "t.me/durov?start=oauth", "tg://join?invite=oauth"] {
+            assert!(!is_outer(link), "{link}");
         }
     }
 

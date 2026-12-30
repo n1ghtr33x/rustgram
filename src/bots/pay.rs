@@ -290,10 +290,11 @@ impl Rustgram {
     }
 
     /// The main button of the box: first for the card, then for paying.
-    pub fn pay(&mut self, bill: Bill, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn pay(&mut self, mut bill: Bill, window: &mut Window, cx: &mut Context<Self>) {
         // A page decides when the box comes. It could make the user click where
         // the button is going to be, so the first moment does not count.
         if bill.since.elapsed() < super::panel::GRACE {
+            bill.since = Instant::now();
             return self.show_bill(bill, window, cx);
         }
         let credentials = match (&bill.card, bill.stars) {

@@ -347,12 +347,14 @@ impl Panel {
     }
 
     fn answer(&mut self, choice: Option<usize>, cx: &mut Context<Self>) {
-        let Some((number, _, since)) = &self.question else { return };
+        let Some((number, _, since)) = &mut self.question else { return };
         // Only a no is taken at once.
         if choice.is_some() && !since.is_some_and(|since| since.elapsed() >= GRACE) {
+            *since = since.map(|_| Instant::now());
             return;
         }
-        self.say(Event::Answer(*number, choice));
+        let number = *number;
+        self.say(Event::Answer(number, choice));
         cx.notify();
     }
 
@@ -567,20 +569,24 @@ impl Panel {
                 )
             })
             .child(
-                div()
-                    .id("web-question")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px(px(24.))
-                    .pb(px(8.))
-                    .when(!titled, |el| el.pt(px(22.)))
-                    .text_size(px(14.))
-                    .line_height(px(22.))
-                    .children(question.face.clone().map(|face| {
-                        div().flex().justify_center().pb(px(10.)).child(img(face).size(px(64.)))
-                    }))
-                    .child(emoji::text(&question.text)),
+                crate::kit::scroll::scrolled(
+                    "web-question-scroll",
+                    div()
+                        .id("web-question")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .px(px(24.))
+                        .pb(px(8.))
+                        .when(!titled, |el| el.pt(px(22.)))
+                        .text_size(px(14.))
+                        .line_height(px(22.))
+                        .children(question.face.clone().map(|face| {
+                            div().flex().justify_center().pb(px(10.)).child(img(face).size(px(64.)))
+                        }))
+                        .child(emoji::text(&question.text)),
+                    |bar| bar.solid().edges(),
+                ),
             )
             .child(buttons().flex_wrap().children(answers));
         let frame = anim::show_as("web-box", anim::BOX_DURATION, anim::linear, frame, |el, t| el.opacity(t));

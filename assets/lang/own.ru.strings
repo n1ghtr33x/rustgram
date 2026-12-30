@@ -103,3 +103,5 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_bot_texts_wrong" = "Не сохранено: название пустое или один из текстов слишком длинный";
 "own_bot_without_name" = "У бота нет имени пользователя";
 "own_name_first" = "Сделать первой";
+"own_login_elsewhere" = "На {domain} под именем {user} войдёт устройство, указанное ниже.";
+"own_prepared_told_by_bot" = "Показано то, что рассказал бот. Само сообщение может быть другим: увидеть его заранее нельзя.";

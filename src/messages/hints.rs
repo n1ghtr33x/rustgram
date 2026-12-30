@@ -251,19 +251,20 @@ impl Rustgram {
                 let _ = this.update(cx, |this, _| this.hints.bots.remove(&chat));
                 return;
             };
-            let known = found.into_iter().flat_map(|types::BotCommands { bot_user_id, commands }| {
-                commands.into_iter().map(move |known| (bot_user_id, known.command, known.description))
-            });
-            let known = known.collect();
-            let _ = this.update(cx, |this, cx| {
-                this.hints.bots.insert(chat, known);
-                if this.selected == Some(chat) {
-                    this.update_hints(cx);
-                    cx.notify();
-                }
-            });
+            let _ = this.update(cx, |this, cx| this.put_group_commands(chat, found, cx));
         })
         .detach();
+    }
+
+    pub fn put_group_commands(&mut self, chat: i64, found: Vec<types::BotCommands>, cx: &mut Context<Self>) {
+        let known = found.into_iter().flat_map(|types::BotCommands { bot_user_id, commands }| {
+            commands.into_iter().map(move |known| (bot_user_id, known.command, known.description))
+        });
+        self.hints.bots.insert(chat, known.collect());
+        if self.selected == Some(chat) {
+            self.update_hints(cx);
+            cx.notify();
+        }
     }
 
     /// Stickers for an emoji that is all there is in the field:

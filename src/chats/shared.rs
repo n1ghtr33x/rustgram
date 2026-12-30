@@ -371,13 +371,17 @@ impl Rustgram {
             this.shared_agreed(pick, window, cx);
         }));
         let body = div().child(label(&about)).child(head).child(
-            div()
-                .id("shared-chats")
-                .mt(px(8.))
-                .mx(px(-24.))
-                .max_h(px(320.))
-                .overflow_y_scroll()
-                .children(rows),
+            crate::kit::scroll::scrolled(
+                "shared-chats-scroll",
+                div()
+                    .id("shared-chats")
+                    .mt(px(8.))
+                    .mx(px(-24.))
+                    .max_h(px(320.))
+                    .overflow_y_scroll()
+                    .children(rows),
+                |bar| bar.solid().edges(),
+            ),
         );
         let foot = div().mt(px(8.)).text_color(c("windowSubTextFg")).child(foot);
         (title, body.child(foot).when(!button.is_empty(), |el| el.child(go)))

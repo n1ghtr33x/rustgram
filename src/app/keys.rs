@@ -740,6 +740,8 @@ pub struct Picker {
 /// How soon a key that is held comes again at the latest. Windows waits up
 /// to a second before the first time.
 const REPEAT: Duration = Duration::from_millis(1100);
+/// kEnterGuardQuiet
+const QUIET: Duration = Duration::from_millis(1500);
 
 /// What the keys remember. It belongs to the window and not to an account.
 #[derive(Default)]
@@ -752,6 +754,8 @@ pub struct Keys {
     /// The key that is held has moved the focus elsewhere: when it comes
     /// again, it is not a key of the new place.
     spent: bool,
+    /// Till when Enter does nothing: `_enterGuardTill`
+    quiet: Option<Instant>,
     /// The file of the user is there and could not be read, so nothing is
     /// written over it.
     frozen: bool,
@@ -833,6 +837,12 @@ impl Keys {
         cx.global::<Self>().repeated
     }
 
+    /// Application::guardEnter: a page or another program has brought the
+    /// window forward, and an Enter that was meant for them is no yes here.
+    pub fn guard_enter(cx: &mut App) {
+        cx.global_mut::<Self>().quiet = Some(Instant::now() + QUIET);
+    }
+
     /// The key has moved the focus elsewhere. Until it is let go, it does
     /// nothing more: in the new place it would be another key.
     pub fn spend(cx: &mut App) {
@@ -906,6 +916,14 @@ fn first(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     keys.spent &= keys.repeated;
     if keys.spent {
         return cx.stop_propagation();
+    }
+    // skipGuardedEnter: every early one puts the end off.
+    if event.keystroke.key == "enter" && let Some(till) = keys.quiet {
+        let early = now < till || keys.repeated;
+        keys.quiet = early.then_some(now + QUIET);
+        if early {
+            return cx.stop_propagation();
+        }
     }
     let view = match (shell, room) {
         (Some(shell), _) if shell.read(cx).lock.is_none() => shell.read(cx).view(),

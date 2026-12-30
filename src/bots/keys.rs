@@ -33,6 +33,36 @@ impl Rustgram {
         (keyboard.force || !keyboard.hidden).then(|| keyboard.hint.replace(['\n', '\r'], " ").into())
     }
 
+    /// updateBotKeyboard: a chat has got another keyboard, or none any more.
+    /// `found` is the message that brought it.
+    pub fn change_keyboard(
+        &mut self,
+        id: i64,
+        new: Option<Keyboard>,
+        found: Option<Message>,
+        cx: &mut Context<Self>,
+    ) {
+        let here = self.selected == Some(id);
+        let seen = here && self.bot_keyboard().is_some_and(|keyboard| !keyboard.hidden);
+        let writing = here && !self.composer.read(cx).text().trim().is_empty();
+        let Some(chat) = self.chat_mut(id) else { return };
+        let same = chat.keyboard.as_ref().map(|old| old.message) == new.as_ref().map(|new| new.message);
+        if !same {
+            let old = std::mem::replace(&mut chat.keyboard, new);
+            let bots = chat.kind != ChatKind::Private || old.as_ref().is_some_and(|old| old.force);
+            if let Some(old) = old.filter(|_| here && bots) {
+                self.reply_to.take_if(|answered| answered.id == old.message);
+            }
+        }
+        if here && (seen || !writing) {
+            self.answer_bot(found, cx);
+        } else if !same && writing && let Some(new) = self.chat_mut(id).and_then(|chat| chat.keyboard.as_mut()) {
+            // What is written already is no answer to the bot.
+            new.hidden = true;
+        }
+        cx.notify();
+    }
+
     /// toggleKeyboard
     pub fn toggle_bot_keyboard(&mut self, cx: &mut Context<Self>) {
         let Some(chat) = self.selected else { return };

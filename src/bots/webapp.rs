@@ -543,6 +543,12 @@ impl Rustgram {
     pub fn forget_web(&mut self, cx: &mut Context<Self>) {
         self.close_all_web(cx);
         self.trusted_bots.clear();
+        self.drop_web_data();
+    }
+
+    /// Once more when nobody is signed in: the program could have been closed
+    /// before the files were gone.
+    pub fn drop_web_data(&self) {
         if self.td.is_none() {
             return;
         }
@@ -618,6 +624,7 @@ impl Rustgram {
     /// because a box has opened there.
     pub(super) fn come_forward(&self, window: &mut Window, cx: &mut Context<Self>) {
         cx.emit(Ask::Show(self.number));
+        crate::app::keys::Keys::guard_enter(cx);
         if !hidden::on() {
             window.activate_window();
         }

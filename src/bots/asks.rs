@@ -494,10 +494,14 @@ impl Rustgram {
                     .rounded(px(8.))
                     .bg(c("msgOutBg"))
                     .text_color(c("historyTextOutFg"))
-                    .max_h(px(90.))
-                    .overflow_hidden()
+                    .id("prepared")
+                    .max_h(px(120.))
+                    .overflow_y_scroll()
                     .child(crate::kit::emoji::text(&message.words));
-                let body = div().child(small(about)).child(shown).child(self.hand_list(hand, cx));
+                let shown = crate::kit::scroll::scrolled("prepared-scroll", shown, |bar| bar.solid());
+                // TDLib does not give the message itself.
+                let warned = small(t("own_prepared_told_by_bot").into());
+                let body = div().child(small(about)).child(shown).child(warned).child(self.hand_list(hand, cx));
                 (t("lng_bot_share_prepared_title"), body, send("lng_send_button"))
             }
             Goal::Score { .. } => (t("lng_forward_choose"), self.hand_list(hand, cx), send("lng_send_button")),
@@ -596,13 +600,14 @@ impl Rustgram {
     }
 
     /// The box was answered with a yes.
-    fn hand_done(&mut self, hand: Hand, window: &mut Window, cx: &mut Context<Self>) {
+    fn hand_done(&mut self, mut hand: Hand, window: &mut Window, cx: &mut Context<Self>) {
         if lock::on() {
             return;
         }
         // A page can make a box come where the user is about to click, so the
         // first moment does not count. A list needs a choice first.
         if !hand.goal.has_list() && hand.since.elapsed() < super::panel::GRACE {
+            hand.since = Instant::now();
             return self.ask(Dialog::Hand(hand), window, cx);
         }
         let Hand { goal, to, find, .. } = hand;

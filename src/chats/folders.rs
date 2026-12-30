@@ -501,13 +501,17 @@ impl Rustgram {
                 this.new_folder(Some(chat), window, cx)
             }));
         div().child(
-            div()
-                .id("folder-picker")
-                .mx(px(-24.))
-                .max_h(px(360.))
-                .overflow_y_scroll()
-                .children(rows)
-                .child(new),
+            crate::kit::scroll::scrolled(
+                "folder-picker-scroll",
+                div()
+                    .id("folder-picker")
+                    .mx(px(-24.))
+                    .max_h(px(360.))
+                    .overflow_y_scroll()
+                    .children(rows)
+                    .child(new),
+                |bar| bar.solid().edges(),
+            ),
         )
     }
 
@@ -651,22 +655,26 @@ impl Rustgram {
         div()
             .child(line(&editing.name))
             .child(
-                div()
-                    .id("folder-page")
-                    .max_h(px(430.))
-                    .overflow_y_scroll()
-                    .child(head("В папке"))
-                    .child(inside)
-                    .child(add)
-                    .child(kept)
-                    .child(head("Кроме"))
-                    .child(outside)
-                    .child(drop)
-                    .child(barred)
-                    .child(head("Цвет метки"))
-                    .child(div().mt(px(8.)).flex().gap(px(5.)).children(colors))
-                    .child(head("Значок"))
-                    .child(div().mt(px(8.)).mx(px(-6.)).flex().flex_wrap().children(icons)),
+                crate::kit::scroll::scrolled(
+                    "folder-page-scroll",
+                    div()
+                        .id("folder-page")
+                        .max_h(px(430.))
+                        .overflow_y_scroll()
+                        .child(head("В папке"))
+                        .child(inside)
+                        .child(add)
+                        .child(kept)
+                        .child(head("Кроме"))
+                        .child(outside)
+                        .child(drop)
+                        .child(barred)
+                        .child(head("Цвет метки"))
+                        .child(div().mt(px(8.)).flex().gap(px(5.)).children(colors))
+                        .child(head("Значок"))
+                        .child(div().mt(px(8.)).mx(px(-6.)).flex().flex_wrap().children(icons)),
+                    |bar| bar.solid().edges().outside(24.),
+                ),
             )
     }
 
@@ -714,13 +722,17 @@ impl Rustgram {
         });
         let rows: Vec<_> = rows.collect();
         div().child(line(&editing.find)).child(
-            div()
-                .id("folder-chats")
-                .mt(px(8.))
-                .mx(px(-24.))
-                .h(px(360.))
-                .overflow_y_scroll()
-                .children(rows),
+            crate::kit::scroll::scrolled(
+                "folder-chats-scroll",
+                div()
+                    .id("folder-chats")
+                    .mt(px(8.))
+                    .mx(px(-24.))
+                    .h(px(360.))
+                    .overflow_y_scroll()
+                    .children(rows),
+                |bar| bar.solid().edges(),
+            ),
         )
     }
 }

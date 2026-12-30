@@ -11,7 +11,7 @@ use crate::{
     ui::{Row, Rustgram},
 };
 use gpui::{
-    AnyElement, Context, Div, Focusable, FontWeight, MouseButton, Stateful, Window, div,
+    AnyElement, Context, Div, Focusable, FontWeight, MouseButton, Window, div,
     prelude::*, px,
 };
 use std::{ops::Range, time::Duration};
@@ -365,7 +365,7 @@ impl Rustgram {
     }
 
     /// What was found, over the messages.
-    pub fn found_list(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    pub fn found_list(&self, cx: &mut Context<Self>) -> Option<Div> {
         let finder = &self.finder;
         if !finder.open || !finder.listed || finder.found.is_empty() {
             return None;
@@ -414,42 +414,42 @@ impl Rustgram {
         let rows: Vec<AnyElement> = rows.collect();
         let more = !finder.next.is_empty();
         Some(
-            div()
-                .id("found-list")
-                .occlude()
-                .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .max_h(px(364.))
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .bg(c("windowBg"))
-                .border_b_1()
-                .border_color(c("shadowFg"))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .children(rows)
-                .when(more, |el| {
-                    el.child(
-                        div()
-                            .id("found-more")
-                            .flex_none()
-                            .h(px(40.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .text_color(c("windowActiveTextFg"))
-                            .child(if finder.loading { "Загрузка..." } else { "Показать ещё" })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if !this.finder.loading {
-                                    this.find_page(None, cx);
-                                    cx.notify();
-                                }
-                            })),
-                    )
-                }),
+            div().absolute().top_0().left_0().right_0().child(crate::kit::scroll::scrolled(
+                "found-list-scroll",
+                div()
+                    .id("found-list")
+                    .occlude()
+                    .max_h(px(364.))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .bg(c("windowBg"))
+                    .border_b_1()
+                    .border_color(c("shadowFg"))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .children(rows)
+                    .when(more, |el| {
+                        el.child(
+                            div()
+                                .id("found-more")
+                                .flex_none()
+                                .h(px(40.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .text_color(c("windowActiveTextFg"))
+                                .child(if finder.loading { "Загрузка..." } else { "Показать ещё" })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if !this.finder.loading {
+                                        this.find_page(None, cx);
+                                        cx.notify();
+                                    }
+                                })),
+                        )
+                    }),
+                |bar| bar.solid(),
+            )),
         )
     }
 }

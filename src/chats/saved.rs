@@ -289,15 +289,19 @@ impl Rustgram {
             rows.push(if part.pinned { self.movable_topic(row, (self.me, id), name, 320., cx) } else { row });
         }
         div().child(
-            div()
-                .id("saved-parts")
-                .mx(px(-24.))
-                .max_h(px(380.))
-                .overflow_y_scroll()
-                .on_drop(cx.listener(|this, drag: &crate::chats::tidy::DragTopic, _, cx| {
-                    this.drop_topic_here(drag, cx)
-                }))
-                .children(rows),
+            crate::kit::scroll::scrolled(
+                "saved-parts-scroll",
+                div()
+                    .id("saved-parts")
+                    .mx(px(-24.))
+                    .max_h(px(380.))
+                    .overflow_y_scroll()
+                    .on_drop(cx.listener(|this, drag: &crate::chats::tidy::DragTopic, _, cx| {
+                        this.drop_topic_here(drag, cx)
+                    }))
+                    .children(rows),
+                |bar| bar.solid().edges(),
+            ),
         )
     }
 

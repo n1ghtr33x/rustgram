@@ -155,8 +155,9 @@ fn sound(title: &str, card: Card) -> Message {
 /// a bot has made ready
 pub(super) fn brief(answer: &Answer) -> (String, String) {
     let found = read(answer);
-    let about = if found.about.is_empty() { String::new() } else { format!("\n{}", found.about) };
-    (found.id, found.title + &about)
+    let url = if let Answer::Article(article) = answer { article.url.as_str() } else { "" };
+    let lines = [found.title.as_str(), found.about.as_str(), url].into_iter().filter(|line| !line.is_empty());
+    (found.id.clone(), lines.collect::<Vec<_>>().join("\n"))
 }
 
 /// The bot behind a name, if it answers questions

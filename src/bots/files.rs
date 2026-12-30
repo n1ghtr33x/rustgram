@@ -80,8 +80,7 @@ pub(super) fn clean(name: &str) -> String {
     let bad = |ch: char| {
         ch.is_control()
             || r#"<>:"/\|?*"#.contains(ch)
-            // Those turn the text around: "gpj.exe" would look like "exe.jpg".
-            || matches!(ch, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}' | '\u{61c}')
+            || crate::messages::interact::is_unseen(ch)
     };
     // The end stays when it is too long: it says what the file is.
     let last = name.rsplit(['/', '\\']).next().unwrap_or_default();

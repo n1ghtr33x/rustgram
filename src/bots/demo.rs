@@ -67,13 +67,12 @@ impl Rustgram {
 
         let mut keys = made(KEYS, ChatKind::Private, "Бот доставки", 1);
         self.people.insert(KEYS, person("Бот доставки", "delivery_bot"));
-        let text = "Что привезти?\n\nОткрыть приложение можно так или скрыто.\nВойти на сайт.";
+        let text = "Что привезти?\n\nОткрыть приложение можно так или скрыто.";
         let app = |start: &str| format!("tg://resolve?domain=cooking_bot&startapp={start}");
         let mut hello = said(1, KEYS, "Бот доставки", text);
         hello.entities = vec![
             link(text, "так", Link::Url(app("open"))),
             link(text, "скрыто", Link::Hidden(app("hidden"))),
-            link(text, "Войти на сайт", Link::Hidden("tg://oauth?token=demo".into())),
         ];
         let every = TargetChatTypes { allow_user_chats: true, allow_group_chats: true, ..Default::default() };
         hello.buttons = vec![

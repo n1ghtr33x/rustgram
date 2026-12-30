@@ -57,6 +57,7 @@ impl Rustgram {
                 );
             }
             AuthorizationState::WaitPhoneNumber => {
+                self.drop_web_data();
                 let others = self.other_users(cx);
                 self.request(cx, functions::request_qr_code_authentication(others, client));
             }

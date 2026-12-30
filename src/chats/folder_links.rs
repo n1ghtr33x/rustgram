@@ -196,13 +196,17 @@ impl Rustgram {
                     .on_click(cx.listener(move |this, _, _, cx| this.copy_text(copied.clone(), cx)))
             })
             .collect();
-        let list = div()
-            .id("folder-links")
-            .mt(px(10.))
-            .mx(px(-24.))
-            .max_h(px(280.))
-            .overflow_y_scroll()
-            .children(rows);
+        let list = crate::kit::scroll::scrolled(
+            "folder-links-scroll",
+            div()
+                .id("folder-links")
+                .mt(px(10.))
+                .mx(px(-24.))
+                .max_h(px(280.))
+                .overflow_y_scroll()
+                .children(rows),
+            |bar| bar.solid().edges(),
+        );
         let new = div()
             .id("folder-link-new")
             .mt(px(10.))
@@ -285,13 +289,17 @@ impl Rustgram {
                 ))
             })
             .collect();
-        let list = div()
-            .id("folder-chats")
-            .mt(px(10.))
-            .mx(px(-24.))
-            .max_h(px(320.))
-            .overflow_y_scroll()
-            .children(rows);
+        let list = crate::kit::scroll::scrolled(
+            "folder-chats-scroll",
+            div()
+                .id("folder-chats")
+                .mt(px(10.))
+                .mx(px(-24.))
+                .max_h(px(320.))
+                .overflow_y_scroll()
+                .children(rows),
+            |bar| bar.solid().edges(),
+        );
         (div().child(emoji::text(&text)).child(list), action)
     }
 }

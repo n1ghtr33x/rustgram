@@ -431,6 +431,10 @@ impl Rustgram {
                 self.known.entry(CHANNELS - u.supergroup_id).or_default().slow = slow;
                 let left = u.supergroup_full_info.slow_mode_delay_expires_in;
                 self.put_slow(CHANNELS - u.supergroup_id, left, cx);
+                self.put_group_commands(CHANNELS - u.supergroup_id, u.supergroup_full_info.bot_commands, cx);
+            }
+            Update::BasicGroupFullInfo(u) => {
+                self.put_group_commands(-u.basic_group_id, u.basic_group_full_info.bot_commands, cx)
             }
             Update::MessageSendFailed(u) => {
                 self.not_sent(&u.error, cx);

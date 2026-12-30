@@ -31,10 +31,20 @@ const SMALL: f32 = 6.;
 /// historyCommentsButtonHeight
 pub const COMMENTS: f32 = 40.;
 
+/// Signs that are not seen or turn the text around: "gpj.exe" would look like
+/// "exe.jpg", and one site like another.
+pub fn is_unseen(ch: char) -> bool {
+    matches!(ch, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}' | '\u{61c}')
+}
+
 /// An address that may be handed to the browser. Other programs are never
 /// started from messages.
 pub fn web_address(raw: &str) -> Option<String> {
-    let raw = raw.trim();
+    let coded = |ch: char| match is_unseen(ch) {
+        true => ch.encode_utf8(&mut [0; 4]).bytes().map(|byte| format!("%{byte:02X}")).collect(),
+        false => ch.to_string(),
+    };
+    let raw = &raw.trim().chars().map(coded).collect::<String>();
     let lower = raw.to_ascii_lowercase();
     if raw.is_empty() || raw.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
         return None;
@@ -397,14 +407,18 @@ impl Rustgram {
                 menu_stop(entry)
             })
             .collect();
-        let list = div()
-            .id("command-list")
-            .h(px(height))
-            .overflow_y_scroll()
-            .children(items);
+        let list = crate::kit::scroll::scrolled(
+            "command-list-scroll",
+            div()
+                .id("command-list")
+                .h(px(height))
+                .overflow_y_scroll()
+                .children(items),
+            |bar| bar.solid(),
+        );
         Some(popup_of(
             at,
-            vec![list],
+            vec![div().id("commands").child(list)],
             cx.listener(|this, _, _, cx| {
                 this.commands_open = None;
                 cx.notify();
@@ -790,6 +804,7 @@ mod tests {
     #[test]
     fn only_web_addresses_reach_the_browser() {
         assert_eq!(web_address("https://a.b/c").as_deref(), Some("https://a.b/c"));
+        assert_eq!(web_address("https://a.b/\u{202e}c").as_deref(), Some("https://a.b/%E2%80%AEc"));
         assert_eq!(web_address("example.com/x?y=1").as_deref(), Some("http://example.com/x?y=1"));
         assert_eq!(web_address("example.com:8080/x").as_deref(), Some("http://example.com:8080/x"));
         for bad in [
