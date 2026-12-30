@@ -1390,3 +1390,7 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_proxy_system_unknown" = "The proxy settings of Windows are not understood: the connection stays as it was";
 "own_restart_failed" = "Could not start the program again: {error}. The language changes at the next start";
 "own_finish_the_call_first" = "Finish the call first";
+"own_send_to_menu" = "Place Rustgram in the \"Send to\" menu";
+"own_time" = "Time";
+"own_kind" = "Type";
+"own_notifications" = "Notifications";

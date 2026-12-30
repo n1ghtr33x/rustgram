@@ -137,7 +137,7 @@ impl Shell {
                 }
             });
         }
-        let field = cx.new(|cx| TextInput::new(t("lng_wallet_protection_title"), cx).masked());
+        let field = cx.new(|cx| TextInput::new(t("lng_passcode_ph"), cx).masked());
         cx.subscribe_in(&field, window, |shell, _, event, window, cx| match event {
             InputEvent::Submitted => shell.try_code(window, cx),
             InputEvent::Changed => {

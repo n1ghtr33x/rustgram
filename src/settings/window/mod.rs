@@ -120,7 +120,7 @@ impl Page {
             Self::Sessions => t("own_devices"),
             Self::Sites => t("own_sites"),
             Self::Password => t("lng_settings_cloud_password_start_title"),
-            Self::Code => t("lng_wallet_protection_title"),
+            Self::Code => t("lng_settings_passcode_title"),
             Self::Chats => t("lng_settings_section_chat_settings"),
             Self::Stickers => t("own_sticker_sets"),
             Self::Data => t("lng_settings_data_storage"),

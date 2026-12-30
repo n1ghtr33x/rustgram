@@ -240,7 +240,7 @@ impl Rustgram {
     ) {
         let (day, time) = texts(at);
         let day = self.box_field(t("lng_date_input_day"), &day, window, cx);
-        let time = self.box_field(t("lng_sr_chat_column_time"), &time, window, cx);
+        let time = self.box_field(t("own_time"), &time, window, cx);
         self.ask(Dialog::When(When { chat, message, day, time, month: None, then: None }), window, cx);
     }
 
@@ -498,7 +498,7 @@ impl Rustgram {
                             .child(act("later-now", t("lng_about_random_send"), "windowActiveTextFg").on_click(
                                 cx.listener(move |this, _, _, cx| this.send_waiting(chat, id, cx)),
                             ))
-                            .child(act("later-time", t("lng_sr_chat_column_time"), "windowActiveTextFg").on_click(
+                            .child(act("later-time", t("own_time"), "windowActiveTextFg").on_click(
                                 cx.listener(move |this, _, window, cx| {
                                     let at = date.max(model::now() + 300);
                                     this.ask_when(chat, Some(id), at, window, cx)

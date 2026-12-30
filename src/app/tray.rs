@@ -874,12 +874,6 @@ impl Rustgram {
                 }))
                 .into_any_element(),
         ]);
-        let send_to = self.settings.as_ref().is_some_and(|settings| settings.send_to);
-        page.push(
-            toggle("send-to", t("lng_settings_add_sendto"), send_to)
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_send_to(cx)))
-                .into_any_element(),
-        );
         if !layout.no_tray_icon {
             let row = toggle("plain-icon", t("lng_settings_monochrome_icon"), layout.plain_icon);
             page.push(
@@ -889,6 +883,13 @@ impl Rustgram {
                 .into_any_element(),
             );
         }
+        let send_to = self.settings.as_ref().is_some_and(|settings| settings.send_to);
+        page.push(
+            toggle("send-to", t("own_send_to_menu"), send_to)
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_send_to(cx)))
+                .into_any_element(),
+        );
+        page.extend(self.system_notes_rows(cx));
         page.extend([
             gap().into_any_element(),
             head(t("lng_settings_window_system")).into_any_element(),
@@ -914,10 +915,7 @@ impl Rustgram {
                 }))
                 .into_any_element(),
             gap().into_any_element(),
-            head(t("lng_settings_native_title")).into_any_element(),
         ]);
-        page.extend(self.system_notes_rows(cx));
-        page.push(gap().into_any_element());
         page.extend(self.links_rows(cx));
         page
     }

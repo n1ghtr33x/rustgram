@@ -1220,7 +1220,7 @@ impl Rustgram {
             }
             Dialog::ResetNotifications => {
                 let note = t("own_turn_on_notifications_for");
-                (t("lng_chart_title_mute"), text(note.into()), t("lng_background_reset_default"), "attentionButtonFg")
+                (t("own_notifications"), text(note.into()), t("lng_background_reset_default"), "attentionButtonFg")
             }
             Dialog::ClearStorage => {
                 let note = crate::media::cache::question();
