@@ -560,6 +560,7 @@ impl Rustgram {
         match self.selected {
             // The narrow list has no field.
             None => (!self.layout.collapsed || is_single(window)).then(|| self.search.clone()),
+            Some(_) if self.log_shown().is_some() => None,
             // A profile over the chat hides the field too.
             Some(_) => (self.can_write() && !self.may_start() && !self.sections.hides).then(|| self.composer.clone()),
         }

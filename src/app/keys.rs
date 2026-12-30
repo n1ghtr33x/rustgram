@@ -1095,13 +1095,15 @@ impl Rustgram {
         if self.keys_covered(cx) {
             return false;
         }
-        let chat = self.selected;
+        // AdminLog::Widget::setupShortcuts: the log hides its chat, and has
+        // only the key of the search.
+        let chat = self.selected.filter(|_| self.log_shown().is_none());
         // The open chat has the keys unless the user is in the field above
         // the list of chats.
         let in_chat = chat.is_some() && !self.search.focus_handle(cx).is_focused(window);
         let cursor = cx.global::<Keys>().cursor.filter(|id| self.chat(*id).is_some());
         match command {
-            Search => match chat {
+            Search => match self.selected {
                 Some(_) => self.open_finder(window, cx),
                 // Without a chat the field above the list searches: the
                 // narrow list has no such field.
@@ -1321,7 +1323,7 @@ impl Rustgram {
     /// The arrow up in an empty field edits the last message: keyPressEvent
     /// of history_widget.cpp.
     fn key_edit_last(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let busy = self.editing.is_some() || self.reply_to.is_some();
+        let busy = self.editing.is_some() || self.reply_to.is_some() || self.log_shown().is_some();
         if busy || !self.can_write() || !self.composer.read(cx).text().is_empty() {
             return false;
         }
@@ -1331,6 +1333,10 @@ impl Rustgram {
 
     /// Keys of the open chat while no text field has them.
     fn chat_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        // The log over it has its own keys.
+        if self.log_shown().is_some() {
+            return false;
+        }
         // ElasticScroll::keyPressEvent: a page, or twenty pixels for an arrow
         let page = self.list.viewport_bounds().size.height;
         match key {
