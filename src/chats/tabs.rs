@@ -380,7 +380,8 @@ impl Rustgram {
         if self.forums.tabs.menu != Some((at, false)) || self.tabs_look(chat).0 == Place::Left {
             return None;
         }
-        let item = menu_item("tabs-look", "menu_customize", t("lng_filters_tabs_subtitle"), scale);
+        let words = t("lng_filters_tabs_subtitle");
+        let item = menu_item("tabs-look", "menu_customize", words, scale);
         Some(item.on_click(cx.listener(move |this, _, _, cx| {
             this.forums.tabs.menu = Some((at, true));
             cx.notify();

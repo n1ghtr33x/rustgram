@@ -1187,7 +1187,8 @@ impl Rustgram {
         };
         if id == DRAFT {
             // Only the name and the icon are there to change.
-            let item = menu_item("topic-name", "menu_edit", t("lng_forum_topic_edit"), scale);
+            let words = t("lng_forum_topic_edit");
+            let item = menu_item("topic-name", "menu_edit", words, scale);
             let item = item.on_click(cx.listener(move |this, _, window, cx| this.topic_ask(forum, Some(id), window, cx)));
             return Some(popup(at, vec![item], cx.listener(move |this, _, _, cx| close(this, cx))));
         }

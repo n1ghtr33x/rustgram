@@ -113,7 +113,7 @@ impl Rustgram {
                 .child(tf("lng_bot_apps_which", &[("link", t("lng_bot_apps_which_link"))]))
                 .on_click(cx.listener(|this, _, window, cx| {
                     // ShowPopularAppsAbout
-                    let bot = ("bot", t("lng_popular_apps_info_bot"));
+                    let bot = ("bot", "@botfather");
                     let words = tf("lng_popular_apps_info_text", &[bot, ("link", t("lng_popular_apps_info_here"))]);
                     this.ask(Dialog::Notice(words.replace("**", "")), window, cx);
                 }));

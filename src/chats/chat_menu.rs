@@ -66,7 +66,8 @@ impl Rustgram {
         let above = at.y <= px(TITLE + TOP_BAR);
         if above && chat.forum && chat.joined && !private {
             let line = div().absolute().left_0().right_0().bottom(px(-6.)).h(px(1.)).bg(c("menuSeparatorFg"));
-            let item = menu_item("chat-new-topic", "menu_discussion", t("lng_forum_create_topic"), scale);
+            let words = t("lng_forum_create_topic");
+            let item = menu_item("chat-new-topic", "menu_discussion", words, scale);
             items.push(item.mb(px(11.)).child(line).on_click(cx.listener(move |this, _, window, cx| {
                 this.chat_menu = None;
                 this.topic_ask(id, None, window, cx)

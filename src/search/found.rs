@@ -203,7 +203,8 @@ mod tests {
     fn a_grid_has_a_part_for_every_month() {
         let day = 86400;
         // The first two are of one January, the last one of the year before.
-        let dates = [31 * day - 1, 0, -day].map(|date| date + 365 * day * 10 + 2 * day);
+        // At noon it is the same day everywhere.
+        let dates = [30 * day, 0, -day].map(|date| date + 3652 * day + day / 2);
         let parts: Vec<_> = dates.chunk_by(|a, b| month(*a) == month(*b)).map(<[_]>::len).collect();
         assert_eq!(parts, [2, 1]);
     }
