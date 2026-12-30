@@ -379,9 +379,15 @@ impl Rustgram {
         }
         if let Some(card) = message.card.as_ref().filter(|card| !matches!(card.kind, CardKind::Voice { .. })) {
             let file = card.file;
-            let (icon, words, action) = match self.files.contains_key(&file) {
-                true => ("menu_show_in_folder", t("lng_context_show_in_folder"), Action::Reveal),
-                false => ("menu_download", t("lng_media_download"), Action::Load),
+            let (icon, words, action) = match () {
+                _ if self.files.contains_key(&file) => {
+                    ("menu_show_in_folder", t("lng_context_show_in_folder"), Action::Reveal)
+                }
+                // A press while it comes stops it.
+                _ if self.progress.contains_key(&file) => {
+                    ("menu_cancel", t("lng_context_cancel_download"), Action::Load)
+                }
+                _ => ("menu_download", t("lng_media_download"), Action::Load),
             };
             let press: Press = Box::new(move |this, _, cx| this.press(peer, id, file, action, cx));
             add("shared-file", icon, words, press);

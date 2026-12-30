@@ -406,13 +406,7 @@ impl Rustgram {
 
     /// Opens the search among the members, or closes it.
     pub fn crowd_find(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
-        let Some(profile) = &mut self.profile else { return };
-        if profile.crowd.find.take().is_some() {
-            let asked = !profile.crowd.query.is_empty();
-            (profile.crowd.query, profile.crowd.found) = (String::new(), Vec::new());
-            if asked && self.client().is_some() {
-                self.crowd_again(cx);
-            }
+        if self.crowd_shut() {
             return cx.notify();
         }
         let find = self.people_field(crate::kit::lang::t("lng_participant_filter"), cx);
@@ -428,6 +422,21 @@ impl Rustgram {
             profile.crowd.find = Some(find);
         }
         cx.notify();
+    }
+
+    /// Puts the search among the members away. Returns whether there was one.
+    pub fn crowd_shut(&mut self) -> bool {
+        let online = self.client().is_some();
+        let Some(profile) = self.profile.as_mut().filter(|profile| profile.crowd.find.is_some()) else {
+            return false;
+        };
+        let crowd = &mut profile.crowd;
+        crowd.find = None;
+        if !std::mem::take(&mut crowd.query).is_empty() {
+            crowd.found.clear();
+            (crowd.asked, crowd.loading, crowd.more) = (0, false, online && profile.peer < CHANNELS);
+        }
+        true
     }
 
     fn crowd_again(&mut self, cx: &mut Context<Self>) {
@@ -546,7 +555,7 @@ impl Rustgram {
         if !person {
             let link = "https://t.me/rust_every_day".to_string();
             if user == 101 {
-                about("Новости языка. Чат: @rust_talks, архив: https://example.com/rust #rust", "Описание");
+                about("Новости языка. Чат: https://t.me/+rust_talks, архив: https://example.com/rust #rust", "Описание");
                 profile.names = vec!["rust_every_day".into(), "rust_news".into()];
                 profile.lines.insert(0, (link, "Ссылка"));
             }

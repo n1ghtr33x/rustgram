@@ -71,7 +71,7 @@ impl Rustgram {
             title: "Походы выходного дня".into(),
             description: "Собираемся по субботам: Кавказ, Карелия, Подмосковье. Новичкам рады.".into(),
             member_count: 214,
-            member_user_ids: vec![3, 4, 5, 6],
+            member_user_ids: vec![3, 13, 33, 47],
             creates_join_request: link.ends_with("request"),
             chat_id: 0,
             accessible_for: 0,

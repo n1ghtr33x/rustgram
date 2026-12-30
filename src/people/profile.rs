@@ -354,7 +354,7 @@ impl Rustgram {
 
     /// One step back in the profile, or out of it. Returns whether there was one.
     pub fn profile_back(&mut self) -> bool {
-        if self.profile.as_mut().is_some_and(|profile| profile.media.back()) {
+        if self.crowd_shut() || self.profile.as_mut().is_some_and(|profile| profile.media.back()) {
             return true;
         }
         match &mut self.profile {
