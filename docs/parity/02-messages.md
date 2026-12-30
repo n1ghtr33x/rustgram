@@ -72,12 +72,12 @@
 | Фото и видео под спойлером, открытие кликом | history/view/media/history_view_photo.cpp:205 (частицы в lib_ui, не скачан) | ui/pictures.rs:114, 173, kit/particles.rs:170 | есть | – | – | вид |
 | Исчезающие фото и видео (один просмотр или таймер): просмотр | history/view/media/history_view_photo.cpp:493, chat_helpers/ttl_media_layer_widget.cpp:221 | telegram/td/content.rs:155, ui/pictures.rs:191 | частично | одноразовые голосовые и кружки не отличаются от обычных; отправить исчезающее нельзя (`self_destruct_type: None`, content.rs:137) | M | редкое |
 | Строка «фото/видео исчезло» | history/history_item.cpp:3142 | telegram/td/content.rs:460 | есть | – | – | редкое |
-| Платные медиа за звёзды: цена, покупка, показ купленного | history/view/media/history_view_media_grouped.cpp:855, :142 | telegram/td/content.rs:253, telegram/events.rs:285 | частично | видна только первая картинка (или размытая заглушка) и текст о цене; купить нельзя, остальные медиа набора не показываются | M | платное |
+| Платные медиа за звёзды: цена, покупка, показ купленного | history/view/media/history_view_media_grouped.cpp:855, :142 | stars/post.rs:66, stars/post.rs:135, stars/post.rs:182 | есть | – | – | платное |
 | Геопозиция и место с картой, клик открывает карту | history/view/media/history_view_location.cpp:96 | messages/places.rs:193, messages/places.rs:341 | есть | – | – | повседневное |
 | Трансляция геопозиции: статус «обновляется до…», остановка своей | history/view/media/history_view_location.cpp:36 | messages/places.rs:98, messages/about.rs:136 | есть | – | – | редкое |
 | Контакт карточкой с кнопками | history/view/media/history_view_contact.cpp:258 | messages/places.rs:253, 294, 348 | есть | – | – | повседневное |
 | Игра бота: картинка, описание, запуск | history/view/media/history_view_game.cpp:31 | telegram/td/content.rs:249, telegram/events.rs:278, messages/interact.rs:173 | есть | – | – | редкое |
-| Счёт (invoice): карточка и оплата | history/view/media/history_view_invoice.cpp:48 | telegram/td/content.rs:480, telegram/td/content.rs:669, bots/pay.rs:176 | частично | нет картинки товара и оформленной карточки, только текст и кнопка «Заплатить» | S | платное |
+| Счёт (invoice): карточка и оплата | history/view/media/history_view_invoice.cpp:48 | telegram/td/content.rs:282, stars/post.rs:154, bots/pay.rs:437 | есть | – | – | платное |
 | Розыгрыш и его итоги карточкой | history/view/media/history_view_giveaway.cpp:77, :223 | telegram/events.rs:298, telegram/td/content.rs:683 | частично | текст без оформления: нет стикера, списка каналов-ссылок, списка победителей | M | платное |
 | Подарки (звёзды, Premium, код, обычный и уникальный подарок) карточкой с кнопкой | history/view/media/history_view_premium_gift.cpp:70, history/view/media/history_view_unique_gift.cpp:98 | telegram/events.rs:180, telegram/td/content.rs:244, ui/bubble.rs:139 | частично | служебная строка и стикер; нет карточки с фоном, цены и кнопки «Посмотреть» (подробности у агента по подаркам) | M | платное |
 | Пересланная история и упоминание в истории | history/view/media/history_view_story_mention.cpp:42 | telegram/td/content.rs:545, stories/story.rs:144 | частично | упоминание в истории показано как обычная пересылка, без круглой карточки «вас упомянули» | S | редкое |
@@ -125,7 +125,7 @@
 | Автоудаление, снимок экрана, тема и обои, голос за группу, «теперь в Telegram», сближение | history/history_item.cpp:6779, :6546, :6852, :7261, :6645, :6656 | telegram/events.rs:129 | есть | – | – | редкое |
 | Видеочат: запланирован, начат, завершён, приглашение | history/history_item.cpp:6714, :6761, :6848 | telegram/td/content.rs:472, telegram/events.rs:250 | есть | – | – | редкое |
 | Игры, оплата, возврат, данные мини-приложения, доступ бота, выбранные для бота люди | history/history_item.cpp:6493, :6501, :7286, :6953, :6569, :7092 | telegram/events.rs:168, telegram/events.rs:212, telegram/td/content.rs:490 | есть | – | – | редкое |
-| Платные сообщения (цена, возврат), предложенные посты, предложение купить подарок, подарок TON, приз-звёзды | history/history_item.cpp:7685, :7715, :7761, :7815, :7318, :7331 | — | нет | восемь видов (messagePaidMessagePriceChanged, messagePaidMessagesRefunded, messageDirectMessagePriceChanged, messageSuggestedPost*, messageUpgradedGiftPurchaseOffer*, messageGiftedTon, messageGiveawayPrizeStars, messageRefundedUpgradedGift) падают в «не поддерживается» (content.rs:497) | S | платное |
+| Платные сообщения (цена, возврат), предложенные посты, предложение купить подарок, подарок TON, приз-звёзды | history/history_item.cpp:7685, :7715, :7761, :7815, :7318, :7331 | stars/messages.rs:421 | частично | строки есть у всех восьми видов; у предложения купить подарок (messageUpgradedGiftPurchaseOffer) нет кнопок «принять» и «отклонить», у принятия и возврата предложенного поста нет ссылки на сам пост | S | платное |
 | Telegram Passport: «данные отправлены» | history/history_item.cpp:6605 | — | нет | messagePassportDataSent не разбирается | S | редкое |
 
 ## Контекстное меню сообщения
@@ -280,7 +280,7 @@
 | Спойлер на медиа при отправке | boxes/send_files_box.cpp:600 | media/attach.rs:429 | частично | один флажок на все файлы, а не на каждый | S | редкое |
 | Редактор фото перед отправкой (обрезка, рисование) | boxes/send_files_box.cpp:1754, :1987 | editor/mod.rs:211, media/attach.rs:542 (подробно в 03-media.md) | есть | – | – | повседневное |
 | Подпись над медиа | menu/menu_send.cpp:756 | — | нет | `show_caption_above_media` всегда false (content.rs:136) | S | редкое |
-| Высокое качество фото, обложка видео, цена за медиа | menu/menu_send.cpp:852, :767, :865 | — | нет | – | M | платное |
+| Высокое качество фото, обложка видео, цена за медиа | menu/menu_send.cpp:852, :767, :865 | stars/media.rs:105 | частично | цена есть; нет высокого качества фото и обложки видео | M | платное |
 | Кнопка эмодзи в поле подписи | boxes/send_files_box.cpp:1639 | — | нет | – | S | редкое |
 | Подсказки после @: участники группы и инлайн-боты | chat_helpers/field_autocomplete.cpp:109 | messages/hints.rs:73, messages/hints.rs:124 | есть | – | – | повседневное |
 | Подсказки после /: команды бота | chat_helpers/field_autocomplete.cpp:111 | messages/hints.rs:201, 477 | есть | – | – | повседневное |
@@ -297,7 +297,7 @@
 | Пояснение, что в чате нельзя слать текст или отдельные виды медиа | chat_helpers/message_field.cpp:1346 | ui/composer.rs:73 | частично | проверяется только право писать вообще; запреты на медиа, стикеры, опросы узнаются по ошибке сервера | M | редкое |
 | Эффект сообщения: выбор в меню кнопки отправки | menu/menu_send.cpp:43 | messages/effects.rs:119, messages/later.rs:143 | частично | только бесплатные эмодзи-эффекты; нет Premium-эффектов и поиска | S | платное |
 | Эффект сообщения: значок у времени и проигрывание при отправке и получении | history/view/history_view_bottom_info.cpp:89, history/view/history_view_emoji_interactions.cpp:157 | messages/effects.rs:179, messages/effects.rs:94 | есть | – | – | вид |
-| Платные сообщения: цена за сообщение и подтверждение | history/history_widget.cpp:6037, :6572 | — | нет | `paid_message_star_count` не задаётся, цена чата не читается | M | платное |
+| Платные сообщения: цена за сообщение и подтверждение | history/history_widget.cpp:6037, :6572 | stars/messages.rs:102, stars/messages.rs:278, messages/later.rs:47 | есть | – | – | платное |
 | Предложить пост каналу (цена, время) | history/view/controls/history_view_suggest_options.cpp:308 | — | нет | – | L | платное |
 
 ## Реакции
@@ -311,7 +311,7 @@
 | Анимация поставленной реакции (эффект вокруг чипа) | ui/effects/reaction_fly_animation.cpp:66 | messages/interact.rs:404, telegram/requests.rs:462 | есть | – | – | вид |
 | Показ кастомных эмодзи-реакций | history/view/reactions/history_view_reactions.cpp:41 | messages/interact.rs:630 | есть | – | – | платное |
 | Список отреагировавших с вкладками по реакциям | history/view/reactions/history_view_reactions_list.cpp:670, history/view/reactions/history_view_reactions_tabs.cpp:130 | messages/reacted.rs:76, 154, 250 | есть | – | – | повседневное |
-| Платные реакции звёздами: отправка, сумма, топ отправителей, анонимность | payments/ui/payments_reaction_box.cpp:454, history/view/history_view_paid_reaction_toast.cpp:138 | messages/interact.rs:203, messages/interact.rs:628 | частично | счётчик звёзд показан, но нажатие отвечает «пока не поддерживаются»; `addPendingPaidMessageReaction` не вызывается | M | платное |
+| Платные реакции звёздами: отправка, сумма, топ отправителей, анонимность | payments/ui/payments_reaction_box.cpp:454, history/view/history_view_paid_reaction_toast.cpp:138 | stars/react.rs:138, stars/react.rs:376, stars/react.rs:315 | есть | – | – | платное |
 | Теги в «Избранном»: реакция-тег, ряд тегов над чатом, имя тега | history/view/history_view_context_menu.cpp:2777, :1446 | chats/tags.rs:57, chats/tags.rs:98, chats/tags.rs:185 | частично | чип не в форме ярлыка; нет меню тега на самом сообщении («фильтровать по тегу», «удалить тег») | S | платное |
 | Кнопка перехода к непрочитанным реакциям, правый клик читает все | history/view/history_view_corner_buttons.cpp:223, :348 | messages/unread.rs:196, messages/unread.rs:235 | есть | – | – | повседневное |
 | Админ: удалить чужую реакцию, пожаловаться на неё | history/view/reactions/history_view_reactions_list.cpp:521 | — | нет | `reportMessageReactions` не вызывается. Невозможная часть (нет в TDLib 1.8.61): удаление чужой реакции: removeMessageReaction снимает только свою (api.tl:11614); эталон: messages.deleteParticipantReaction (apiwrap.cpp:1710). Жалоба возможна: reportMessageReactions (api.tl:14351) | S | редкое |

@@ -20,7 +20,7 @@
 | Подсказка «ваш номер ещё актуален?» | settings/sections/settings_main.cpp:862 | — | нет | Плашка по suggestedActionCheckPhoneNumber с ответами «да/нет» | S | редкое |
 | Подсказка «помните облачный пароль?» | settings/sections/settings_main.cpp:979 | — | нет | Плашка по suggestedActionCheckPassword и шаг проверки пароля | S | редкое |
 | Раздел Telegram Premium | settings/sections/settings_main.cpp:511; settings/sections/settings_premium.cpp | — | нет | Весь раздел; подробности у агента 6 | L | платное |
-| «Мои звёзды» и баланс TON | settings/sections/settings_main.cpp:522; settings/sections/settings_main.cpp:540 | — | нет | Оба раздела с балансом и историей; подробности у агента 6 | L | платное |
+| «Мои звёзды» и баланс TON | settings/sections/settings_main.cpp:522; settings/sections/settings_main.cpp:540 | settings/window/main_page.rs:489, stars/ledger.rs:700 | есть | – | – | платное |
 | Telegram Business | settings/sections/settings_main.cpp:557; settings/sections/settings_business.cpp; settings/business/* | — | нет | Приветствие, «нет на месте», быстрые ответы, часы работы, адрес, ссылки на чат, вступление, чат-боты (они же «Автоматизация чатов», settings/sections/settings_information.cpp:501). В Rustgram есть только показ чужих данных компании (groups/boosts.rs:101). Подробности у агента 6 | L | платное |
 | «Отправить подарок» | settings/sections/settings_main.cpp:566 | — | нет | Выбор получателя и подарка; подробности у агента 6 | L | платное |
 | Ссылки tg://settings/… на конкретные разделы | core/deep_links/deep_links_settings.cpp:166 | settings/window/links.rs:147; telegram/deep.rs:165 | есть | – | – | редкое |
