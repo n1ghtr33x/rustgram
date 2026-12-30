@@ -123,7 +123,7 @@ pub fn picker(skins: &Skins, seen: Option<f32>, wide: f32, scale: f32, view: &We
         .occlude()
         .rounded(px(8.))
         .bg(c("emojiPanBg"))
-        .shadow_lg()
+        .shadow(crate::kit::shadow::menu())
         .on_mouse_down_out(move |_, _, cx| {
             let _ = out.update(cx, |this, cx| this.skin_close(cx));
         })

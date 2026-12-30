@@ -1059,7 +1059,7 @@ impl Rustgram {
             .px(px(7.))
             .rounded(px(17.))
             .bg(c("windowBg"))
-            .shadow(crate::kit::shadow::menu())
+            .shadow(crate::kit::shadow::plate())
             .cursor_pointer()
             // The chat below it is not clicked.
             .occlude()
@@ -1411,7 +1411,7 @@ impl Rustgram {
                     .min_w_0()
                     .truncate()
                     .text_color(preview_fg)
-                    .child(rows::covered_text(&said.text, own, said.hidden, preview_fg)),
+                    .child(rows::covered_text(&said.text, own, said.hidden, Some(preview_fg))),
             )
             .when(jump.is_some(), |el| {
                 // forumDialogJumpArrow in forumDialogJumpArrowSkip and the padding

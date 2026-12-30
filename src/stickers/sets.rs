@@ -864,7 +864,7 @@ impl Rustgram {
                 .absolute()
                 .left_0()
                 .right_0()
-                .when(pulled, |el| el.bg(c("windowBg")).shadow_md())
+                .when(pulled, |el| el.bg(c("windowBg")).shadow(crate::kit::shadow::layer()))
                 .when(movable, |el| {
                     el.on_drag(Pulled, move |_, held, _, cx| {
                         let _ = view.update(cx, |this, _| this.sets.pull = Some(Pull { at, held: held.y, top: None }));

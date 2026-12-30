@@ -136,7 +136,8 @@ pub(super) fn menu_box(
         .bg(c("groupCallMenuBg"))
         .text_color(c("groupCallMembersFg"))
         .whitespace_nowrap()
-        .shadow_lg()
+        // mediaviewMenuShadow: what hangs at its button has none.
+        .when(!shown.hangs, |el| el.shadow(crate::kit::shadow::menu()))
         .opacity(seen)
         .child(content);
     div()
