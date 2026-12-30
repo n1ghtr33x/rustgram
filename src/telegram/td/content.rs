@@ -502,11 +502,19 @@ pub fn content_text(content: &MessageContent) -> String {
 /// `content_text` with what is in it: the caption stands at its end.
 fn content_line(content: &MessageContent) -> (String, Vec<Entity>) {
     let line = content_text(content);
-    let Some(own) = editable(content).filter(|own| line.ends_with(&own.text)) else { return (line, Vec::new()) };
+    let Some(own) = formatted(content).filter(|own| line.ends_with(&own.text)) else { return (line, Vec::new()) };
     let skip = line.len() - own.text.len();
     let moved = |entity: Entity| Entity { range: entity.range.start + skip..entity.range.end + skip, ..entity };
     let inside = requests::entities(&own).into_iter().map(moved).collect();
     (line, inside)
+}
+
+/// The text or caption of a message with its formatting.
+fn formatted(content: &MessageContent) -> Option<types::FormattedText> {
+    match content {
+        MessageContent::MessagePaidMedia(m) => Some(m.caption.clone()),
+        _ => editable(content),
+    }
 }
 
 /// The text or caption of a message that has one to be edited.
@@ -533,10 +541,11 @@ pub fn fill(message: &mut Message, content: &MessageContent) {
     message.lively = lively(content).map(|(media, _)| media);
     message.card = content_card(content).map(|(card, _)| card);
     message.text = bubble_text(content, message.media.is_some() || message.card.is_some());
-    message.entities = editable(content)
+    message.entities = formatted(content)
         .filter(|text| text.text == message.text)
         .map(|text| requests::entities(&text))
-        .unwrap_or_default();
+        // What has no picture to show is told of by a word before the caption.
+        .unwrap_or_else(|| content_line(content).1);
     if let MessageContent::MessageCall(m) = content {
         let kind = crate::calls::call::note(m, message.out);
         message.card = Some(Card { file: 0, size: 0, kind });
@@ -767,5 +776,19 @@ mod tests {
         assert_eq!(line, "Фотография, в лес");
         assert_eq!(crate::telegram::model::covered(&line, &inside).0, "Фотография, в ▚▚▚");
         assert_eq!(content_line(&MessageContent::MessageExpiredPhoto).1, []);
+        // So does the caption of what is paid for.
+        let MessageContent::MessagePhoto(photo) = photo else { unreachable!() };
+        let preview = types::PaidMediaPreview {
+            minithumbnail: Some(types::Minithumbnail { width: 8, height: 8, data: String::new() }),
+            ..Default::default()
+        };
+        let paid = MessageContent::MessagePaidMedia(types::MessagePaidMedia {
+            caption: photo.caption,
+            media: vec![PaidMedia::Preview(preview)],
+            ..Default::default()
+        });
+        let mut message = Message::default();
+        fill(&mut message, &paid);
+        assert!(!message.covered().contains("лес"), "{}", message.covered());
     }
 }

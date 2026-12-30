@@ -56,7 +56,10 @@ impl Rustgram {
             link_preview_options: None,
             clear_draft: false,
         });
+        // The quote that is chosen in the open chat is not a part of this answer.
+        let quoted = self.quoted.take();
         self.post_to(chat, topic, vec![content], reply_to, true, cx);
+        self.quoted = quoted;
     }
 
     pub fn post_sticker(

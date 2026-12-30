@@ -303,7 +303,8 @@ impl Rustgram {
             };
             let kinds = crate::messages::reactions::allowed(chat, id, client).await;
             let _ = this.update(cx, |this, cx| {
-                if this.selected != Some(chat) {
+                // The menu and its strip belong to the account in front.
+                if !this.shown || this.selected != Some(chat) {
                     return;
                 }
                 let offered = this.reactions_known(id, kinds, cx);
