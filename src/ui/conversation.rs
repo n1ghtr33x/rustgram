@@ -33,7 +33,7 @@ fn history_row(
     let message = match row {
         // The dates are drawn over the rows: `messages/floating.rs`.
         Row::Day(_) => return div().w_full().h(px(crate::messages::floating::ROW)).into_any_element(),
-        Row::Unread => return crate::messages::unread::line().into_any_element(),
+        Row::Unread => return crate::messages::unread::line(row_cx.wide).into_any_element(),
         Row::Message { message, .. } => message,
     };
     let shown = message_row(row, row_cx, more, window);
@@ -160,6 +160,8 @@ impl Rustgram {
         // SelectionModeResult::progress: the marks of the messages come and
         // go in universalDuration.
         let shown = &self.bar.shown;
+        let wide = width >= bubble::ADAPTIVE_WIDE && !self.layout.no_wide;
+        shown.wide.set(wide);
         let mut run = shown.choosing.get().unwrap_or(anim::Run::at(0.));
         let (choosing, moving) =
             run.step(f32::from(chosen.is_some()), anim::UNIVERSAL_DURATION, std::time::Instant::now());
@@ -186,6 +188,7 @@ impl Rustgram {
             covered: self.viewer.is_some() || self.story.is_some(),
             kind,
             width,
+            wide,
             scale,
             files: self.files.clone(),
             progress: self.progress.clone(),

@@ -73,6 +73,8 @@ pub struct Shown {
     pub ranks: crate::messages::ranks::Ranks,
     /// The polls whose votes were seen
     pub counts: crate::messages::polls::Counts,
+    /// The chat is wide: all its messages stand at the left
+    pub wide: Cell<bool>,
     /// How far the choosing of messages has come in
     pub choosing: Cell<Option<anim::Run>>,
     /// How many messages the bar of the chosen ones has counted last

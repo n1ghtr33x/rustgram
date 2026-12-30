@@ -59,9 +59,12 @@ impl Rustgram {
     /// the profile.
     pub fn faces_layer(&self, cx: &mut Context<Self>) -> Option<Canvas<Vec<AnyElement>>> {
         let chat = self.selected.and_then(|id| self.chat(id))?;
-        if chat.kind != ChatKind::Group {
+        // hasFromPhoto and canHaveFromUserpics
+        let wide = self.bar.shown.wide.get();
+        if chat.kind != ChatKind::Group && (!wide || chat.kind == ChatKind::Channel) {
             return None;
         }
+        let me = self.people.get(&self.me).map(|person| person.name.clone());
         let (rows, spots): (_, Spots) = (self.rows.clone(), self.bar.shown.spots.clone());
         let view = cx.weak_entity();
         let layer = canvas(
@@ -72,7 +75,7 @@ impl Rustgram {
                     .map(|(ix, spot)| {
                         let (above, joined, face) = match rows.get(*ix) {
                             Some(Row::Message { message, first, last, .. }) => {
-                                (if *first { 6. } else { 0. }, !last, !message.out && message.service.is_none())
+                                (if *first { 6. } else { 0. }, !last, (wide || !message.out) && message.service.is_none())
                             }
                             _ => (0., false, false),
                         };
@@ -82,7 +85,8 @@ impl Rustgram {
                 let mut photos = Vec::new();
                 for (ix, top) in placed(&seen, bounds.bottom().as_f32()) {
                     let Some(Row::Message { message, face, .. }) = rows.get(ix) else { continue };
-                    let photo = avatar(message.sender_id, &message.sender, face.as_ref(), SIDE)
+                    let name = me.as_ref().filter(|_| message.out).unwrap_or(&message.sender);
+                    let photo = avatar(message.sender_id, name, face.as_ref(), SIDE)
                         .id(("face", message.id as u64))
                         .cursor_pointer()
                         .on_click(show_sender(message.sender_id, &view));

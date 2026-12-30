@@ -123,6 +123,8 @@ pub struct RowContext {
     covered: bool,
     kind: ChatKind,
     width: f32,
+    /// All messages stand at the left: ElementChatMode::Wide
+    pub wide: bool,
     pub scale: f32,
     pub files: Files,
     pub progress: Progress,

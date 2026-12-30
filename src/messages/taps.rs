@@ -255,7 +255,7 @@ fn draw(tap: &Tap, message: &Message, context: &RowContext) -> Option<AnyElement
     let place = div()
         .absolute()
         .top(px(-90.))
-        .map(|el| if message.out { el.right(px(-20.)) } else { el.left(px(-20.)) })
+        .map(|el| if message.out && !context.wide { el.right(px(-20.)) } else { el.left(px(-20.)) })
         .size(px(SIDE))
         .child(img(frame).size_full());
     Some(deferred(place).into_any_element())

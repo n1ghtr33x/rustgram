@@ -61,7 +61,7 @@ fn read_in_demo(chat: &Chat) -> i64 {
     chat.messages.iter().rev().find(|m| m.id < first).map_or(0, |m| m.id)
 }
 
-pub fn line() -> gpui::Div {
+pub fn line(wide: bool) -> gpui::Div {
     div().w_full().py(px(8.)).child(
         // historyUnreadBarHeight
         div()
@@ -69,11 +69,16 @@ pub fn line() -> gpui::Div {
             .h(px(32.))
             .flex()
             .items_center()
-            .justify_center()
             .bg(c("historyUnreadBarBg"))
             .text_color(c("historyUnreadBarFg"))
             .font_weight(FontWeight::SEMIBOLD)
-            .child("Непрочитанные сообщения"),
+            .child(
+                div()
+                    .w_full()
+                    .when(wide, |el| el.max_w(px(crate::ui::WIDE_LINE)))
+                    .text_center()
+                    .child("Непрочитанные сообщения"),
+            )
     )
 }
 
