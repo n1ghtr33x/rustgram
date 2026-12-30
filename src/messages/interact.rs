@@ -265,6 +265,7 @@ impl Rustgram {
 
     /// No options take the vote back.
     pub fn vote(&mut self, chat: i64, message: i64, options: Vec<usize>, cx: &mut Context<Self>) {
+        self.bar.shown.counts.borrow_mut().entry(message).or_default().mine = !options.is_empty();
         if self.td.is_some() {
             self.send_vote(chat, message, options, cx);
             return;

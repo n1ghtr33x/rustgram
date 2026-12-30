@@ -513,6 +513,7 @@ impl Rustgram {
                 .child(settle)
                 .child(self.bar.shown.sending.presses())
                 .child(self.dust_layer(cx))
+                .child(self.fireworks_layer(cx))
                 .child(self.chosen_sweeper(covered, cx))
                 .children(self.faces_layer(cx))
                 .child(self.corner_layer(cx))

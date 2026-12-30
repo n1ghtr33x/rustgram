@@ -10,6 +10,7 @@ pub mod dropping;
 pub mod dust;
 pub mod effects;
 pub mod faces;
+pub mod fireworks;
 pub mod floating;
 pub mod format;
 pub mod forward;

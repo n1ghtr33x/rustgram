@@ -143,16 +143,22 @@ impl Rustgram {
         let Some(tasks) = self.message_mut(chat, message).and_then(|m| m.tasks.as_mut()) else {
             return;
         };
+        let mut turned = tasks.clone();
+        let Some(done) = turned.turn(task) else { return };
+        // maybeStartFireworks
+        let all = done && turned.list.iter().all(|task| task.done);
         if let Some(client) = client {
             // The new state comes back as an update.
-            let Some(done) = tasks.clone().turn(task) else { return };
             let (done, undone) = if done { (vec![task], vec![]) } else { (vec![], vec![task]) };
             let request =
                 functions::mark_checklist_tasks_as_done(chat, message, done, undone, client);
             self.attempt("Отметка не поставлена", cx, request);
         } else {
-            tasks.turn(task);
+            *tasks = turned;
             self.refresh();
+        }
+        if all {
+            self.bar.shown.counts.borrow_mut().entry(message).or_default().celebrate();
         }
         cx.notify();
     }
