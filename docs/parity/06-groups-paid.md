@@ -158,7 +158,7 @@
 |---|---|---|---|---|---|---|
 | Кнопки под сообщением всех видов | api/api_bot.cpp:331 | telegram/requests.rs:106, messages/interact.rs:136 | есть | – | – | повседневное |
 | Ответ бота на нажатие: всплывающий текст, окно, ссылка | api/api_bot.cpp:126 | telegram/requests.rs:327, telegram/requests.rs:337 | есть | – | – | повседневное |
-| Клавиатура бота под полем ввода | chat_helpers/bot_keyboard.cpp:360, api/api_bot.cpp:380 | bots/keys.rs:24, messages/interact.rs:283 | есть | – | – | повседневное |
+| Клавиатура бота под полем ввода | chat_helpers/bot_keyboard.cpp:360, api/api_bot.cpp:380 | bots/keys.rs:38, bots/keys.rs:82, messages/interact.rs:283 | есть | – | – | повседневное |
 | Выбор людей или чата для бота | boxes/peers/choose_peer_box.cpp:628 | bots/asks.rs:428, bots/asks.rs:662 | есть | – | – | редкое |
 | Отправка своего номера боту | api/api_bot.cpp:386 | messages/interact.rs:162 | есть | – | – | повседневное |
 | Геопозиция по кнопке бота | api/api_bot.cpp:380 | messages/interact.rs:187 | есть | – | – | редкое |
@@ -170,9 +170,9 @@
 | Inline-режим: запрос, выдача, дозагрузка, отправка | inline_bots/inline_results_inner.cpp:231, inline_bots/inline_bot_result.cpp:1 | bots/inline.rs:496, bots/inline.rs:400 | есть | – | – | повседневное |
 | Inline: кнопка «перейти к боту» | inline_bots/inline_results_inner.cpp:137 | bots/inline.rs:624 | есть | – | – | редкое |
 | Inline: недавние боты в подсказках | data/components/recent_inline_bots.cpp:1 | bots/inline.rs:380 | есть | – | – | редкое |
-| Кнопка «выбрать чат и спросить бота» | api/api_bot.cpp:466 | bots/asks.rs:313, bots/inline.rs:467 | есть | – | – | редкое |
-| Мини-приложения: запуск из кнопки, меню, ссылки | inline_bots/bot_attach_web_view.cpp:1107 | bots/webapp.rs:285, bots/menus.rs:39, people/fields.rs:143 | есть | – | – | повседневное |
-| Мини-приложения: подтверждение первого запуска | inline_bots/bot_attach_web_view.cpp:379 | bots/webapp.rs:350, bots/webapp.rs:387 | есть | – | – | повседневное |
+| Кнопка «выбрать чат и спросить бота» | api/api_bot.cpp:466 | bots/asks.rs:313, bots/inline.rs:472, bots/inline.rs:495 | есть | – | – | редкое |
+| Мини-приложения: запуск из кнопки, меню, ссылки | inline_bots/bot_attach_web_view.cpp:1107 | bots/webapp.rs:284, bots/webapp.rs:451, bots/menus.rs:39, people/fields.rs:143 | есть | – | – | повседневное |
+| Мини-приложения: подтверждение первого запуска | inline_bots/bot_attach_web_view.cpp:379 | bots/webapp.rs:372, bots/webapp.rs:399, bots/asks.rs:612 | есть | – | – | повседневное |
 | Web App API: кнопки, тема, закрытие, ссылки, счёт, телефон, данные | ui/chat/attach/attach_bot_webview.cpp:2422 | bots/events.rs:172, bots/events.rs:470, bots/storage.rs:24 | частично | невозможно: выбор чата по просьбе страницы (2520), в TDLib 1.8.61 нет аналога bots.getRequestedWebViewButton (в api.tl нет RequestedWebView), страница слышит отказ | – | повседневное |
 | Web App: датчики, биометрия, геопозиция, домашний экран, QR | ui/chat/attach/attach_bot_webview.cpp:2462, 3095 | bots/events.rs:272 | есть | – | – | редкое |
 | Web App: запрос права писать пользователю | ui/chat/attach/attach_bot_webview.cpp:3130 | bots/events.rs:522 | есть | – | – | редкое |
@@ -183,8 +183,8 @@
 | Меню окна мини-приложения | ui/chat/attach/attach_bot_webview.cpp:690 | bots/events.rs:822, bots/panel.rs:499 | есть | – | – | вид |
 | Боты в меню вложений и боковом меню | inline_bots/bot_attach_web_view.cpp:3017, 3137 | bots/menus.rs:124, bots/menus.rs:158 | есть | – | – | редкое |
 | Игры: карточка, запуск, счёт | history/view/media/history_view_game.cpp:144, history/history_item.cpp:8780 | bots/webapp.rs:215, bots/asks.rs:628, telegram/events.rs:168 | есть | – | – | редкое |
-| Вход на сайт через кнопку бота | boxes/url_auth_box.cpp:440, boxes/url_auth_box_content.cpp:391 | messages/quick.rs:163, messages/quick.rs:225, messages/quick.rs:285 | есть | – | – | редкое |
-| Добавить бота в чат с правами админа | boxes/peers/add_bot_to_chat_box.cpp:106, boxes/peers/edit_participant_box.cpp:461 | bots/joining.rs:158, bots/joining.rs:257 | есть | – | – | повседневное |
+| Вход на сайт через кнопку бота | boxes/url_auth_box.cpp:440, boxes/url_auth_box_content.cpp:391 | messages/quick.rs:243, messages/quick.rs:285 | есть | – | – | редкое |
+| Добавить бота в чат с правами админа | boxes/peers/add_bot_to_chat_box.cpp:106, boxes/peers/edit_participant_box.cpp:461 | bots/joining.rs:239, bots/joining.rs:273, bots/joining.rs:325 | есть | – | – | повседневное |
 | Настройка своих ботов: имя, описание, команды, ссылки | boxes/peers/edit_peer_info_box.cpp:2199, boxes/peers/edit_bot_info_box_content.cpp:42 | bots/own.rs:51, bots/own.rs:200 | есть | – | – | редкое |
 | Переводы описания бота: языки, импорт, экспорт | boxes/peers/bot_info_transfer.cpp:32, boxes/peers/translate_bot_info_box.cpp:90 | — | нет | – | L | редкое |
 | Верификация чатов ботом | boxes/peers/verify_peers_box.cpp:297 | — | нет | – | M | редкое |

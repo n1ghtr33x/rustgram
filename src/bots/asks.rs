@@ -305,6 +305,7 @@ impl Rustgram {
         let find = match &goal {
             Goal::Make(..) => self.box_field(t("lng_dlg_new_group_name"), "", window, cx),
             Goal::Own(own) => own.name.clone(),
+            Goal::Rights(giving) => self.box_field(t("lng_admin_badge"), &giving.title, window, cx),
             _ => finding(cx),
         };
         // A box without a list has nothing to wait for.
@@ -528,7 +529,7 @@ impl Rustgram {
                 let title = if adding.channel.is_some() { "lng_bot_choose_chat" } else { "lng_bot_choose_group" };
                 (t(title), self.hand_list(hand, cx), "")
             }
-            Goal::Rights(giving) => self.giving_box(giving, hand.scale, cx),
+            Goal::Rights(giving) => self.giving_box(hand, giving, cx),
             Goal::Certain(giving) => {
                 let words = if giving.channel { "lng_bot_sure_add_text_channel" } else { "lng_bot_sure_add_text_group" };
                 ("", label_rich(&tf(words, &[("group", &format!("**{}**", self.chat_name(giving.chat)))])), t("lng_box_ok"))
@@ -664,7 +665,9 @@ impl Rustgram {
         if let Goal::Rights(giving) = &hand.goal
             && giving.asks()
         {
-            let giving = giving.clone();
+            let title = hand.find.read(cx).text().trim().to_string();
+            let mut giving = giving.clone();
+            giving.title = title;
             self.ask(Dialog::Hand(hand), window, cx);
             return self.ask_goal(Goal::Certain(giving), window, cx);
         }
@@ -709,7 +712,11 @@ impl Rustgram {
             }
             Goal::Drop { bot, .. } => self.drop_menu_bot(bot, cx),
             Goal::Add(adding) => self.add_bot_to(adding, first, window, cx),
-            Goal::Rights(giving) | Goal::Certain(giving) => self.give_rights(giving, window, cx),
+            Goal::Rights(giving) => self.give_rights(giving, find.read(cx).text().trim().into(), window, cx),
+            Goal::Certain(giving) => {
+                let title = giving.title.clone();
+                self.give_rights(giving, title, window, cx)
+            }
             Goal::Invite { bot, chat, start } => self.bring_bot(bot, chat, start, window, cx),
             Goal::Own(own) => self.save_own(own, cx),
         }

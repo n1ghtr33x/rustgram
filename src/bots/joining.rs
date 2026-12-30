@@ -2,13 +2,13 @@
 //! add_bot_to_chat_box.cpp and what EditAdminBox does for a bot.
 
 use crate::{
-    bots::asks::Goal,
-    groups::manage::Power,
+    bots::asks::{Goal, Hand},
+    groups::manage::{Power, flags, high, rights_of},
     kit::{
-        boxes::checkbox,
         lang::{t, tf},
         scroll,
     },
+    settings::window::{gap, head, note, toggle},
     telegram::model::{Chat, ChatKind},
     ui::Rustgram,
 };
@@ -53,6 +53,10 @@ pub struct Giving {
     /// What the user may give there
     power: Power,
     rights: Rights,
+    unfolded: Vec<&'static str>,
+    /// What the bot is called there
+    pub title: String,
+    high: f32,
 }
 
 impl Giving {
@@ -62,11 +66,9 @@ impl Giving {
     }
 }
 
-/// One right: its words in a group, in a channel, and as a part of a sentence
-/// about each of them. Empty where it does not exist.
+/// One right as a part of a sentence about a group and about a channel. Empty
+/// where it does not exist.
 struct Right {
-    group: &'static str,
-    channel: &'static str,
     in_group: &'static str,
     in_channel: &'static str,
     of: fn(&mut Rights) -> &mut bool,
@@ -75,40 +77,40 @@ struct Right {
 }
 
 macro_rules! right {
-    ($of:ident, $had:expr, $group:literal, $channel:literal, $in_group:literal, $in_channel:literal) => {
-        Right {
-            group: $group,
-            channel: $channel,
-            in_group: $in_group,
-            in_channel: $in_channel,
-            of: |rights| &mut rights.$of,
-            had: $had,
-        }
+    ($of:ident, $had:expr, $in_group:literal, $in_channel:literal) => {
+        Right { in_group: $in_group, in_channel: $in_channel, of: |rights| &mut rights.$of, had: $had }
     };
 }
 
-/// In the order of NestedAdminRightLabels and of AdministratorRightsText
+/// In the order of AdministratorRightsText
 const RIGHTS: [Right; 14] = [
-    right!(can_change_info, |p| p.info, "lng_rights_group_info", "lng_rights_channel_info", "lng_request_group_change_info", "lng_request_channel_change_info"),
-    right!(can_post_messages, |p| p.post, "", "lng_rights_channel_post", "", "lng_request_channel_post_messages"),
-    right!(can_edit_messages, |_| true, "", "lng_rights_channel_edit", "", "lng_request_channel_edit_messages"),
-    right!(can_delete_messages, |p| p.erase, "lng_rights_group_delete", "lng_rights_channel_delete", "lng_request_group_delete_messages", "lng_request_channel_delete_messages"),
-    right!(can_restrict_members, |p| p.ban, "lng_rights_group_ban", "", "lng_request_group_ban_users", ""),
-    right!(can_invite_users, |p| p.invite, "lng_rights_group_invite_link", "lng_rights_group_invite", "lng_request_group_invite", "lng_request_channel_add_subscribers"),
-    right!(can_pin_messages, |_| true, "lng_rights_group_pin", "", "lng_request_group_pin_messages", ""),
-    right!(can_manage_topics, |p| p.topics, "lng_rights_group_topics", "", "lng_request_group_manage_topics", ""),
-    right!(can_manage_video_chats, |p| p.calls, "lng_rights_group_manage_calls", "lng_rights_channel_manage_calls", "lng_request_group_manage_video_chats", "lng_request_channel_manage_livestreams"),
-    right!(can_post_stories, |_| true, "lng_rights_channel_post_stories", "lng_rights_channel_post_stories", "lng_request_group_post_stories", "lng_request_channel_post_stories"),
-    right!(can_edit_stories, |_| true, "lng_rights_channel_edit_stories", "lng_rights_channel_edit_stories", "lng_request_group_edit_stories", "lng_request_channel_edit_stories"),
-    right!(can_delete_stories, |_| true, "lng_rights_channel_delete_stories", "lng_rights_channel_delete_stories", "lng_request_group_delete_stories", "lng_request_channel_delete_stories"),
-    right!(can_manage_direct_messages, |_| true, "", "lng_rights_channel_manage_direct", "", "lng_request_channel_manage_direct"),
-    right!(can_promote_members, |p| p.promote, "lng_rights_add_admins", "lng_rights_add_admins", "lng_request_group_add_admins", "lng_request_channel_add_admins"),
+    right!(can_change_info, |p| p.info, "lng_request_group_change_info", "lng_request_channel_change_info"),
+    right!(can_post_messages, |p| p.post, "", "lng_request_channel_post_messages"),
+    right!(can_edit_messages, |_| true, "", "lng_request_channel_edit_messages"),
+    right!(can_delete_messages, |p| p.erase, "lng_request_group_delete_messages", "lng_request_channel_delete_messages"),
+    right!(can_restrict_members, |p| p.ban, "lng_request_group_ban_users", ""),
+    right!(can_invite_users, |p| p.invite, "lng_request_group_invite", "lng_request_channel_add_subscribers"),
+    right!(can_pin_messages, |_| true, "lng_request_group_pin_messages", ""),
+    right!(can_manage_topics, |p| p.topics, "lng_request_group_manage_topics", ""),
+    right!(can_manage_video_chats, |p| p.calls, "lng_request_group_manage_video_chats", "lng_request_channel_manage_livestreams"),
+    right!(can_post_stories, |_| true, "lng_request_group_post_stories", "lng_request_channel_post_stories"),
+    right!(can_edit_stories, |_| true, "lng_request_group_edit_stories", "lng_request_channel_edit_stories"),
+    right!(can_delete_stories, |_| true, "lng_request_group_delete_stories", "lng_request_channel_delete_stories"),
+    right!(can_manage_direct_messages, |_| true, "", "lng_request_channel_manage_direct"),
+    right!(can_promote_members, |p| p.promote, "lng_request_group_add_admins", "lng_request_channel_add_admins"),
 ];
 
 /// Whether the user has all the rights that a bot asks about
 pub fn has(power: &Power, rights: &Rights) -> bool {
     let mut rights = rights.clone();
     power.owner || RIGHTS.iter().all(|right| !*(right.of)(&mut rights) || (right.had)(power))
+}
+
+/// Whether the user can give a right to somebody
+fn may(power: &Power, flag: fn(&mut Rights) -> &mut bool) -> bool {
+    let mut one = Rights::default();
+    *flag(&mut one) = true;
+    has(power, &one)
 }
 
 /// The rights as a part of a sentence: "one, two and three"
@@ -246,7 +248,7 @@ impl Rustgram {
             }
             return self.ask_goal(Goal::Invite { bot, chat, start }, window, cx);
         };
-        let mut giving = Giving { bot, chat, start, channel, fresh: true, admin: true, power, rights };
+        let mut giving = Giving { bot, chat, start, channel, fresh: true, admin: true, power, rights, unfolded: Vec::new(), title: String::new(), high: high(window) };
         let Some(client) = self.client() else { return self.ask_goal(Goal::Rights(giving), window, cx) };
         cx.spawn_in(window, async move |this, cx| {
             // What the bot can do there already stays.
@@ -260,54 +262,77 @@ impl Rustgram {
                 }
                 giving.rights.is_anonymous |= had.is_anonymous;
                 giving.fresh = false;
+                giving.title = admin.custom_title;
             }
             let _ = this.update_in(cx, |this, window, cx| this.ask_goal(Goal::Rights(giving), window, cx));
         })
         .detach();
     }
 
-    pub(super) fn giving_box(
-        &self,
-        giving: &Giving,
-        scale: f32,
-        cx: &mut Context<Self>,
-    ) -> (&'static str, Div, &'static str) {
-        let mut rights = giving.rights.clone();
-        let rows = RIGHTS.iter().enumerate().filter_map(|(at, right)| {
-            let key = if giving.channel { right.channel } else { right.group };
-            let may = giving.power.owner || (right.had)(&giving.power);
-            if key.is_empty() || !may {
-                return None;
+    /// EditAdminBox for a bot that is added
+    pub(super) fn giving_box(&self, hand: &Hand, giving: &Giving, cx: &mut Context<Self>) -> (&'static str, Div, &'static str) {
+        let (chat, power) = (giving.chat, giving.power);
+        let known = self.right_lock(chat, giving.bot);
+        let lock = move |key| {
+            let theirs = known(key).map(|(why, _)| why);
+            let flag = flags(rights_of(giving.channel)).find(|(name, _)| *name == key);
+            theirs.or_else(|| flag.filter(|(_, flag)| !may(&power, *flag)).map(|_| t("lng_rights_permission_cant_edit")))
+        };
+        let shown = (giving.rights.clone(), &giving.unfolded[..]);
+        fn of(this: &mut Rustgram) -> Option<(&mut Rights, &mut Vec<&'static str>)> {
+            match this.goal() {
+                Some(Goal::Rights(giving)) => Some((&mut giving.rights, &mut giving.unfolded)),
+                _ => None,
             }
-            let row = checkbox("right", t(key).into(), *(right.of)(&mut rights), scale);
-            Some(div().id(("bot-right", at)).child(row.mt(px(12.)).on_click(cx.listener(move |this, _, _, cx| {
+        }
+        // Not in a channel, where nobody else can write
+        let turn = (giving.fresh && !giving.channel).then(|| {
+            let turn = toggle("bot-admin", t("lng_bot_as_admin_check"), giving.admin);
+            div().child(gap()).child(turn.on_click(cx.listener(|this, _, _, cx| {
                 if let Some(Goal::Rights(giving)) = this.goal() {
-                    let on = (RIGHTS[at].of)(&mut giving.rights);
-                    *on = !*on;
+                    giving.admin = !giving.admin;
                 }
                 cx.notify();
-            }))))
+            })))
         });
-        let (bot, chat) = (self.chat_name(giving.bot), self.chat_name(giving.chat));
-        let list = div().id("bot-rights").max_h(px(330.)).overflow_y_scroll().px(px(8.)).children(rows);
-        let body = div()
-            .child(crate::kit::boxes::label(&tf("own_bot_rights", &[("bot", &bot), ("chat", &chat)])))
-            .child(div().mx(px(-8.)).child(scroll::scrolled("bot-rights-scroll", list, |bar| bar.solid().edges())));
-        (t("lng_rights_edit_admin"), body, t("lng_bot_add_as_admin"))
+        let about = if giving.rights.can_promote_members { "lng_rights_about_add_admins_yes" } else { "lng_rights_about_add_admins_no" };
+        let list = div()
+            .id("bot-rights")
+            .max_h(px(giving.high))
+            .overflow_y_scroll()
+            .child(self.person_head(giving.bot))
+            .children(turn)
+            .when(giving.admin, |el| {
+                el.child(gap())
+                    .child(head(t("lng_rights_edit_admin_header")))
+                    .children(self.right_rows(chat, shown, lock, of, cx))
+                    .child(note(t(about)).pt(px(10.)))
+                    .when(!giving.channel, |el| {
+                        let title = head(t("lng_rights_edit_admin_rank_name"));
+                        el.child(gap()).child(title).child(div().px(px(22.)).pb(px(12.)).child(hand.find.clone()))
+                    })
+            });
+        let body = div().mx(px(-24.)).child(scroll::scrolled("bot-rights-scroll", list, |bar| bar.solid().edges()));
+        let title = if giving.fresh { "lng_bot_add_title" } else { "lng_rights_edit_admin" };
+        let action = match (giving.fresh, giving.admin) {
+            (false, _) => "lng_settings_save",
+            (_, true) => "lng_bot_add_as_admin",
+            _ => "lng_bot_add_as_member",
+        };
+        (t(title), body, t(action))
     }
 
-    pub(super) fn give_rights(&mut self, giving: Giving, window: &mut Window, cx: &mut Context<Self>) {
-        let Giving { bot, chat, start, channel, admin, power, mut rights, .. } = giving;
+    pub(super) fn give_rights(&mut self, giving: Giving, title: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Giving { bot, chat, start, channel, admin, power, rights: mut asked, .. } = giving;
         if !admin {
             return self.bring_bot(bot, chat, start, window, cx);
         }
         // What the user could not see is not given behind their back.
-        for right in &RIGHTS {
-            let shown = !(if channel { right.channel } else { right.group }).is_empty();
-            *(right.of)(&mut rights) &= shown && (power.owner || (right.had)(&power));
+        let mut rights = Rights::default();
+        for (_, flag) in flags(rights_of(channel)) {
+            *flag(&mut rights) = *flag(&mut asked) && may(&power, *flag);
         }
         rights.can_manage_chat = true;
-        rights.is_anonymous = false;
         let done = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             this.notify_user(tf("own_bot_added", &[("chat", &this.chat_name(chat))]), cx);
             this.section_forward();
@@ -316,7 +341,7 @@ impl Rustgram {
         let Some(client) = self.client() else { return done(self, window, cx) };
         cx.spawn_in(window, async move |this, cx| {
             let member = MessageSender::User(types::MessageSenderUser { user_id: bot });
-            let status = types::ChatMemberStatusAdministrator { custom_title: String::new(), can_be_edited: true, rights };
+            let status = types::ChatMemberStatusAdministrator { custom_title: title, can_be_edited: true, rights };
             let given = functions::set_chat_member_status(chat, member, Status::Administrator(status), client).await;
             if given.is_ok() && !start.is_empty() && !channel {
                 let _ = functions::send_bot_start_message(bot, chat, start, client).await;
@@ -396,7 +421,7 @@ mod tests {
         assert_eq!(rights_words(&rights, true), t("lng_request_channel_change_info"));
         // Every right has its words, or the program would stop at a missing key.
         for right in &RIGHTS {
-            for key in [right.group, right.channel, right.in_group, right.in_channel] {
+            for key in [right.in_group, right.in_channel] {
                 assert!(key.is_empty() || !t(key).is_empty());
             }
         }

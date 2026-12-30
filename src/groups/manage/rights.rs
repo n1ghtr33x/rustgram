@@ -93,6 +93,11 @@ const CHANNEL_RIGHTS: [Entry<Rights>; 8] = [
     One(("lng_rights_group_ban", |r| &mut r.can_restrict_members)),
 ];
 
+/// All the rights that an admin can have there
+pub fn rights_of(channel: bool) -> &'static [Entry<Rights>] {
+    if channel { &CHANNEL_RIGHTS } else { &GROUP_RIGHTS }
+}
+
 /// What a new admin may do: EditAdminBox::defaultRights
 pub fn first_rights(channel: bool) -> Rights {
     Rights {
@@ -404,7 +409,7 @@ impl Rustgram {
     }
 
     /// The face and the name above the rights of one person
-    fn person_head(&self, id: i64) -> Div {
+    pub fn person_head(&self, id: i64) -> Div {
         div()
             .px(px(22.))
             .pb(px(12.))
@@ -506,7 +511,7 @@ impl Rustgram {
     }
 
     /// Why a right cannot be changed, and whether it is there all the same
-    fn right_lock(&self, chat: i64, id: i64) -> impl Fn(&'static str) -> Option<(&'static str, bool)> + use<> {
+    pub fn right_lock(&self, chat: i64, id: i64) -> impl Fn(&'static str) -> Option<(&'static str, bool)> + use<> {
         let channel = self.is_channel(chat);
         let known = self.known.get(&chat);
         let usual = known.filter(|_| !channel).map(|known| known.permissions.clone()).unwrap_or_default();
@@ -536,8 +541,20 @@ impl Rustgram {
         }
     }
 
-    fn rights_of(channel: bool) -> &'static [Entry<Rights>] {
-        if channel { &CHANNEL_RIGHTS } else { &GROUP_RIGHTS }
+    /// The rights of an admin as rows with switches
+    pub fn right_rows(
+        &self,
+        chat: i64,
+        shown: (Rights, &[&'static str]),
+        lock: impl Fn(&'static str) -> Option<&'static str>,
+        of: Shown<Rights>,
+        cx: &mut Context<Self>,
+    ) -> Vec<Stateful<Div>> {
+        let channel = self.is_channel(chat);
+        let rows = self.flag_rows(rights_of(channel), shown, lock, of, |_, _| {}, cx);
+        // Only groups with topics have a use for this one.
+        let forum = channel || self.chat(chat).is_some_and(|chat| chat.forum);
+        rows.into_iter().enumerate().filter(|(at, _)| forum || *at != 4).map(|(_, row)| row).collect()
     }
 
     /// EditAdminBox
@@ -546,7 +563,7 @@ impl Rustgram {
         let channel = self.is_channel(chat);
         let power = self.chat(chat).map(|chat| chat.power).unwrap_or_default();
         let may = self.may_edit_admin(chat, id);
-        let list = Self::rights_of(channel);
+        let list = rights_of(channel);
         let lock = self.right_lock(chat, id);
         let mut now = manage.rights.clone();
         flags(list)
@@ -555,9 +572,7 @@ impl Rustgram {
         let all = flags(list).all(|(key, flag)| *key == "lng_rights_group_anonymous" || *flag(&mut now.clone()));
         let adds = now.can_promote_members;
         let why = move |key| lock(key).map(|(why, _)| why);
-        let rows = self.flag_rows(list, (now, &manage.unfolded), why, |this| this.manage().map(|m| (&mut m.rights, &mut m.unfolded)), |_, _| {}, cx);
-        let forum = channel || self.chat(chat).is_some_and(|chat| chat.forum);
-        let rows: Vec<_> = rows.into_iter().enumerate().filter(|(at, _)| forum || *at != 4).map(|(_, row)| row).collect();
+        let rows = self.right_rows(chat, (now, &manage.unfolded), why, |this| this.manage().map(|m| (&mut m.rights, &mut m.unfolded)), cx);
         let about = match (may, adds) {
             (false, _) => "lng_rights_about_admin_cant_edit",
             (_, true) => "lng_rights_about_add_admins_yes",
@@ -687,7 +702,7 @@ impl Rustgram {
         // What the user has not cannot be given.
         let refused = |key| lock(key).is_some_and(|(_, on)| !on);
         let mut given = Rights { can_manage_chat: true, ..Default::default() };
-        for (key, flag) in flags(Self::rights_of(channel)) {
+        for (key, flag) in flags(rights_of(channel)) {
             *flag(&mut given) = !refused(key) && (lock(key).is_some() || *flag(&mut rights));
         }
         if !channel && !self.chat(chat).is_some_and(|chat| chat.forum) {

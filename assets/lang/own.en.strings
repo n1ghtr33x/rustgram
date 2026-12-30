@@ -129,7 +129,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_bot_learns" = "{bot} will learn whom you have chosen.";
 "own_app_learns" = "This is a web page of the bot. It will learn your name and ID.";
 "own_demo_choice" = "Nothing is sent anywhere in the example";
-"own_bot_rights" = "What {bot} will be able to do in “{chat}”:";
 "own_bot_added" = "The bot was added to “{chat}”";
 "own_bot_texts_wrong" = "Not saved: the name is empty or one of the texts is too long";
 "own_bot_without_name" = "The bot has no username";
