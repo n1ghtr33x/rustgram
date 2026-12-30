@@ -365,6 +365,9 @@ fn source(path: &Path) -> Result<(IMFByteStream, BSTR)> {
     Ok((stream, BSTR::from(format!("media.{extension}"))))
 }
 
+/// What is cut off a frame on every side
+const EDGE: u32 = 1;
+
 /// Films may also begin in black, so an empty picture is shown after this long.
 const EMPTY: Duration = Duration::from_secs(1);
 
@@ -438,9 +441,11 @@ fn play(from: Source, silent: bool, inbox: &Receiver<Command>, shared: &Mutex<Sh
                     engine.SetPlaybackRate(rate)?;
                 }
                 Ok(Command::Size(w, h)) => {
+                    // The engine keeps the shape of the film and leaves black
+                    // where a rounded size has another one: that is cut off.
                     let bitmap = imaging.CreateBitmap(
-                        w,
-                        h,
+                        w + 2 * EDGE,
+                        h + 2 * EDGE,
                         &GUID_WICPixelFormat32bppPBGRA,
                         WICBitmapCacheOnDemand,
                     )?;
@@ -469,11 +474,13 @@ fn play(from: Source, silent: bool, inbox: &Receiver<Command>, shared: &Mutex<Sh
                 && let Ok(time) = engine.OnVideoStreamTick()
                 && last != Some(time)
             {
-                let pixels = drawn(engine, bitmap, *w, *h)?;
+                let (wide, high) = (w + 2 * EDGE, h + 2 * EDGE);
+                let pixels = drawn(engine, bitmap, wide, high)?;
                 // A busy engine can hand over an empty picture first.
                 let empty = pixels.chunks_exact(4).all(|pixel| pixel[..3] == [0; 3]);
                 if !empty || awaited.is_none_or(|since| since.elapsed() > EMPTY) {
-                    frame = RgbaImage::from_raw(*w, *h, pixels)
+                    frame = RgbaImage::from_raw(wide, high, pixels)
+                        .map(|picture| image::imageops::crop_imm(&picture, EDGE, EDGE, *w, *h).to_image())
                         .map(|picture| motion::opaque_bgra(turned(picture, turns)));
                     last = Some(time);
                     awaited = None;

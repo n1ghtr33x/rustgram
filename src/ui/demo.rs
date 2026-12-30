@@ -243,7 +243,7 @@ impl Rustgram {
             said(2, 33, "Лена Соколова", "А я тут за порядком слежу", vec![reaction("❤", 2, false)]),
             said(3, 47, "Марат", "Просто читаю", vec![reaction("😁", 1, false)]),
             said(4, 1, "Вы", "И я тоже", vec![reaction("👏", 2, false)]),
-            said(5, 9211, "Вера", "У меня звезда у имени", Vec::new()),
+            said(5, 9213, "Вера", "У меня звезда у имени", Vec::new()),
             said(6, 9212, "Тимур", "А у меня эмодзи", Vec::new()),
         ];
         // Of a few reactions it is known whose they are.
@@ -252,7 +252,7 @@ impl Rustgram {
         }
         let star = crate::kit::badges::Badge { premium: true, ..Default::default() };
         let emoji = crate::kit::badges::Badge { emoji: Some(model::DEMO_EMOJI), ..star };
-        self.badges.extend([(9211, star), (9212, emoji)]);
+        self.badges.extend([(9213, star), (9212, emoji)]);
         group.last = group.messages.last().cloned();
         self.chats.push(group);
 
