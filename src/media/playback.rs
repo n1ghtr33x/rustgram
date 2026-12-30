@@ -176,12 +176,14 @@ impl Rustgram {
 
     /// Draws what the player has made since the last time. False when it is over.
     fn follow_player(&mut self, cx: &mut Context<Self>) -> bool {
-        let (changed, old, state) = {
+        let (changed, over, old, state) = {
             let mut playing = self.playing.borrow_mut();
             let Some(player) = playing.as_mut() else { return false };
             let picture = |player: &Player| player.shown.as_ref().map(Arc::as_ptr);
             let (before, frame) = (player.state.clone(), picture(player));
             let old = player.poll();
+            // What has come to its end stands, for the buttons too.
+            player.state.paused |= player.state.ended && !player.track.film;
             let state = player.state.clone();
             let moved = player.let_go()
                 || frame != picture(player)
@@ -189,7 +191,7 @@ impl Rustgram {
                 || before.ended != state.ended
                 || before.duration != state.duration
                 || (before.position * 30.) as i64 != (state.position * 30.) as i64;
-            (moved, old, state)
+            (moved, state.ended && !before.ended, old, state)
         };
         if let Some(old) = old {
             cx.drop_image(old, None);
@@ -204,13 +206,20 @@ impl Rustgram {
         });
         if state.failed || (state.ended && !kept) {
             let track = self.playing.borrow().as_ref().map(|player| player.track.clone());
-            // RepeatMode::One: the same song once more
-            let again = track.as_ref().is_some_and(|track| track.song) && player_bar::repeat() == Repeat::One;
-            if state.ended && again {
-                if let Some(player) = self.playing.borrow().as_ref() {
+            if let Some(song) = track.as_ref().filter(|track| track.song && !state.failed) {
+                // RepeatMode::One: the same song once more
+                let again = over && player_bar::repeat() == Repeat::One;
+                if let Some(player) = self.playing.borrow().as_ref().filter(|_| again) {
                     player.again();
                 }
-                return true;
+                // The strip stays with the last song, to be played again: only
+                // voice messages close it (tracksFinished in mainwidget.cpp).
+                if again || !over || self.player_step(song, 1, false).is_none() {
+                    if changed {
+                        cx.notify();
+                    }
+                    return true;
+                }
             }
             self.stop_playing(cx);
             // Voice messages play one after another, and so does music.
