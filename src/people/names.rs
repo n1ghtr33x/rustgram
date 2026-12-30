@@ -1,5 +1,6 @@
 //! Several usernames of the user, and suggesting a birthday to a contact.
 
+use crate::kit::lang::{say, t};
 use crate::{
     kit::boxes::Dialog,
     messages::later::small,
@@ -55,7 +56,7 @@ impl Rustgram {
             .map(|(at, name)| {
                 let (turned, raised) = (name.clone(), name.clone());
                 let raise = at.is_some_and(|at| at > 0).then(|| {
-                    small(format!("raise-{name}"), "Сделать первым", "windowActiveTextFg").on_click(
+                    small(format!("raise-{name}"), t("own_make_it_the_first"), "windowActiveTextFg").on_click(
                         cx.listener(move |this, _, _, cx| this.raise_name(&raised, cx)),
                     )
                 });
@@ -67,7 +68,7 @@ impl Rustgram {
                     .children(raise.map(|raise| div().px(px(22.)).pb(px(6.)).flex().child(raise)))
             })
             .collect();
-        let note = "Первое имя видно в профиле. По любому включённому имени вас можно найти.";
+        let note = t("own_the_first_name_is");
         div()
             .child(div().mx(px(-24.)).children(rows))
             .child(div().mt(px(8.)).text_color(c("windowSubTextFg")).child(note))
@@ -102,8 +103,8 @@ impl Rustgram {
             let _ = this.update(cx, |this, cx| {
                 this.names = old;
                 let text = match error.message.as_str() {
-                    "USERNAMES_ACTIVE_TOO_MUCH" => "Включено слишком много имён".to_string(),
-                    message => format!("Не получилось: {message}"),
+                    "USERNAMES_ACTIVE_TOO_MUCH" => t("own_too_many_names_are").to_string(),
+                    message => say("own_it_did_not_work", &[("message", &message)]),
                 };
                 this.notify_user(text, cx);
             });
@@ -112,7 +113,7 @@ impl Rustgram {
     }
 
     pub fn ask_offer_birthday(&mut self, user: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let date = self.box_field("ДД.ММ.ГГГГ", "", window, cx);
+        let date = self.box_field(t("own_dd_mm_yyyy"), "", window, cx);
         self.ask(Dialog::OfferBirthday { user, date }, window, cx);
     }
 
@@ -120,7 +121,7 @@ impl Rustgram {
         let Some(Dialog::OfferBirthday { user, date }) = &self.dialog else { return };
         let (user, text) = (*user, date.read(cx).text().trim().to_string());
         let Some(date) = read_birthday(&text) else {
-            return self.notify_user("Такой даты нет. Впишите день и месяц, например 05.03".into(), cx);
+            return self.notify_user(t("own_there_is_no_such_date").into(), cx);
         };
         self.close_dialog(window, cx);
         let client = self.client();
@@ -130,10 +131,10 @@ impl Rustgram {
                 None => Ok(()),
             };
             let text = match done {
-                Ok(()) => "Дата предложена".to_string(),
+                Ok(()) => t("own_the_date_is_suggested").to_string(),
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    format!("Не получилось: {}", error.message)
+                    say("own_it_did_not_work", &[("message", &error.message)])
                 }
             };
             let _ = this.update(cx, |this, cx| this.notify_user(text, cx));

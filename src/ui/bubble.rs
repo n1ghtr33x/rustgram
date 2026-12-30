@@ -1,5 +1,6 @@
 //! One message: the bubble with its quote, text and time.
 
+use crate::kit::lang::t;
 use super::*;
 use crate::{
     kit::emoji,
@@ -325,7 +326,7 @@ pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut
             };
             // A click shows the set it is from.
             let (view, chat, id) = (context.view.clone(), context.chat, message.id);
-            let whole = media.label.contains("тикер") && context.chosen.is_none();
+            let whole = media.label.contains(t("own_ticker")) && context.chosen.is_none();
             let body = div().relative().child(body.id(("sticker-body", id as u64)).when(whole, |el| {
                 el.cursor_pointer().on_click(move |event, window, cx| {
                     if event.click_count() == 1 {
@@ -585,7 +586,7 @@ pub fn bubble(
         text_width = text_width.max((width_of(name, FontWeight::SEMIBOLD) + sign + rank).min(max));
     }
     let origin = message.origin.as_ref().map(|origin| {
-        let text = if message.story.is_some() { "История от " } else { "Переслано от " };
+        let text = if message.story.is_some() { t("own_story_by") } else { t("own_forwarded_from") };
         let width = width_of(text, FontWeight::NORMAL)
             + 4.
             + width_of(&origin.name, FontWeight::SEMIBOLD);
@@ -594,7 +595,7 @@ pub fn bubble(
     });
     let via = (!message.via.is_empty() && origin.is_none()).then(|| format!("@{}", message.via));
     if let Some(via) = &via {
-        let width = width_of("через ", FontWeight::NORMAL) + 4. + width_of(via, FontWeight::SEMIBOLD);
+        let width = width_of(t("own_via"), FontWeight::NORMAL) + 4. + width_of(via, FontWeight::SEMIBOLD);
         text_width = text_width.max(width.min(max));
     }
     if let Some(reply) = &message.reply {
@@ -707,7 +708,7 @@ pub fn bubble(
                 .gap(px(4.))
                 .text_color(accent)
                 .cursor_pointer()
-                .child(div().flex_none().child("через"))
+                .child(div().flex_none().child(t("own_via_2")))
                 .child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(via))
                 .on_click(move |_, window, cx| {
                     let _ = view.update(cx, |this, cx| {

@@ -1,11 +1,12 @@
 //! Turns what TDLib sends into the types of `model`.
 
+use crate::kit::lang::{say, t};
 use crate::{
     media::attach::Attachment,
     messages::{about::who, rich::Entity},
     telegram::model::{
         ALL, ARCHIVE, Card, CardKind, Chat, Clip, Folder, Media, MediaKind, Message,
-        ReactionKind, Reply, StickerItem, clock, day, folder_icon, list_date, now, plural,
+        ReactionKind, Reply, StickerItem, clock, day, folder_icon, list_date, now,
     },
     people::profile::{Person, Section},
     telegram::requests,
@@ -22,20 +23,20 @@ use tdlib_rs::{
 
 pub fn user_status(status: &UserStatus) -> (bool, String) {
     match status {
-        UserStatus::Online(_) => (true, "в сети".into()),
+        UserStatus::Online(_) => (true, t("lng_status_online").into()),
         UserStatus::Offline(s) => {
             let at = s.was_online as i64;
             let when = if day(at) == day(now()) {
-                format!("в {}", clock(at))
+                say("own_at_2", &[("value", &clock(at))])
             } else {
                 list_date(at)
             };
-            (false, format!("был(а) {when}"))
+            (false, say("own_last_seen", &[("when", &when)]))
         }
-        UserStatus::Recently(_) => (false, "был(а) недавно".into()),
-        UserStatus::LastWeek(_) => (false, "был(а) на этой неделе".into()),
-        UserStatus::LastMonth(_) => (false, "был(а) в этом месяце".into()),
-        UserStatus::Empty => (false, "был(а) давно".into()),
+        UserStatus::Recently(_) => (false, t("lng_status_recently").into()),
+        UserStatus::LastWeek(_) => (false, t("lng_status_last_week").into()),
+        UserStatus::LastMonth(_) => (false, t("lng_status_last_month").into()),
+        UserStatus::Empty => (false, t("lng_status_offline").into()),
     }
 }
 
@@ -202,7 +203,7 @@ pub fn content_media(content: &MessageContent) -> Option<(Media, Vec<&types::Fil
         if media.clip.is_some() {
             media.full = 0;
         }
-        media.label = format!("{} с таймером", media.label);
+        media.label = say("own_with_a_timer", &[("label", &media.label)]);
         return Some((media, Vec::new()));
     }
     Some((media, files))
@@ -226,7 +227,7 @@ pub fn video_media(video: &types::Video) -> (Media, Vec<&types::File>) {
     };
     let media = Media {
         kind: MediaKind::Video,
-        label: "Видео".into(),
+        label: t("lng_group_call_video").into(),
         file: still.map_or(0, |file| file.id),
         full: still.map_or(0, |file| file.id),
         thumb: still.map_or(0, |file| file.id),
@@ -286,7 +287,7 @@ pub fn any_media(content: &MessageContent) -> Option<(Media, Vec<&types::File>)>
                     let preview = blurred(&first.minithumbnail)?;
                     let media = Media {
                         kind: MediaKind::Photo,
-                        label: "Платная публикация".into(),
+                        label: t("own_paid_post").into(),
                         file: 0,
                         full: 0,
                         thumb: 0,
@@ -309,7 +310,7 @@ pub fn any_media(content: &MessageContent) -> Option<(Media, Vec<&types::File>)>
             let still = note.thumbnail.as_ref().and_then(still_file);
             let media = Media {
                 kind: MediaKind::Circle,
-                label: "Видеосообщение".into(),
+                label: t("lng_in_dlg_video_message").into(),
                 file: still.map_or(0, |file| file.id),
                 full: still.map_or(0, |file| file.id),
                 thumb: still.map_or(0, |file| file.id),
@@ -340,7 +341,7 @@ pub fn photo_media<'a>(
     let size = at_least(800);
     let media = Media {
         kind: MediaKind::Photo,
-        label: "Фотография".into(),
+        label: t("lng_attach_photo").into(),
         file: size.photo.id,
         full: largest.photo.id,
         thumb: at_least(200).photo.id,
@@ -356,10 +357,10 @@ pub fn photo_media<'a>(
 
 pub fn birthday(date: &types::Birthdate) -> String {
     const MONTHS: [&str; 12] = [
-        "января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября",
-        "октября", "ноября", "декабря",
+        "lng_month_day1", "lng_month_day2", "lng_month_day3", "lng_month_day4", "lng_month5_small", "lng_month_day6", "lng_month_day7", "lng_month_day8", "lng_month_day9",
+        "lng_month_day10", "lng_month_day11", "lng_month_day12",
     ];
-    let month = MONTHS.get((date.month - 1).max(0) as usize).copied().unwrap_or("");
+    let month = MONTHS.get((date.month - 1).max(0) as usize).map_or("", |month| t(month));
     match date.year {
         0 => format!("{} {month}", date.day),
         year => format!("{} {month} {year}", date.day),
@@ -382,7 +383,7 @@ pub fn section_filter(section: Section) -> SearchMessagesFilter {
 }
 
 pub fn all_chats() -> Folder {
-    Folder { id: ALL, name: "Все чаты".into(), icon: folder_icon("All"), color: -1, links: false }
+    Folder { id: ALL, name: t("lng_filters_all").into(), icon: folder_icon("All"), color: -1, links: false }
 }
 
 pub fn still_file(thumbnail: &types::Thumbnail) -> Option<&types::File> {
@@ -405,7 +406,7 @@ pub fn is_light(file: &types::File) -> bool {
 /// A voice message or file, and what to download at once.
 pub fn content_card(content: &MessageContent) -> Option<(Card, Option<&types::File>)> {
     let document = |name: String, file: &types::File| {
-        let name = if name.is_empty() { "Файл".into() } else { name };
+        let name = if name.is_empty() { t("lng_attach_file").into() } else { name };
         Card { file: file.id, size: total_size(file), kind: CardKind::Document { name } }
     };
     match content {
@@ -441,7 +442,7 @@ pub fn song(audio: &types::Audio) -> (Card, Option<&types::File>) {
         ("", title) => title.into(),
         (performer, title) => format!("{performer} – {title}"),
     };
-    let name = if name.is_empty() { "Аудиозапись".into() } else { name };
+    let name = if name.is_empty() { t("own_audio_file").into() } else { name };
     let cover = audio.album_cover_thumbnail.as_ref().and_then(still_file);
     let kind = CardKind::Song { name, seconds: audio.duration, cover: cover.map(|file| file.id) };
     (Card { file: audio.audio.id, size: total_size(&audio.audio), kind }, cover)
@@ -471,42 +472,42 @@ pub fn content_text(content: &MessageContent) -> String {
     match content {
         MessageContent::MessageText(m) => m.text.text.clone(),
         MessageContent::MessageAnimatedEmoji(m) => m.emoji.clone(),
-        MessageContent::MessageSticker(m) => format!("{} Стикер", m.sticker.emoji),
-        MessageContent::MessagePhoto(m) => captioned("Фотография", &m.caption),
-        MessageContent::MessageVideo(m) => captioned("Видео", &m.caption),
+        MessageContent::MessageSticker(m) => say("own_sticker", &[("emoji", &m.sticker.emoji)]),
+        MessageContent::MessagePhoto(m) => captioned(t("lng_attach_photo"), &m.caption),
+        MessageContent::MessageVideo(m) => captioned(t("lng_group_call_video"), &m.caption),
         MessageContent::MessageAnimation(m) => captioned("GIF", &m.caption),
-        MessageContent::MessageVoiceNote(m) => captioned("Голосовое сообщение", &m.caption),
+        MessageContent::MessageVoiceNote(m) => captioned(t("lng_in_dlg_audio"), &m.caption),
         MessageContent::MessageDocument(m) => captioned(&m.document.file_name, &m.caption),
-        MessageContent::MessageAudio(m) => captioned("Аудиозапись", &m.caption),
-        MessageContent::MessageVideoNote(_) => "Видеосообщение".into(),
+        MessageContent::MessageAudio(m) => captioned(t("own_audio_file"), &m.caption),
+        MessageContent::MessageVideoNote(_) => t("lng_in_dlg_video_message").into(),
         MessageContent::MessagePoll(m) => format!("📊 {}", m.poll.question.text),
-        MessageContent::MessageLocation(m) if m.live_period > 0 => "Трансляция геопозиции".into(),
-        MessageContent::MessageLocation(_) => "Геопозиция".into(),
+        MessageContent::MessageLocation(m) if m.live_period > 0 => t("lng_live_location").into(),
+        MessageContent::MessageLocation(_) => t("lng_info_location_label").into(),
         MessageContent::MessageVenue(m) => m.venue.title.clone(),
-        MessageContent::MessageContact(_) => "Контакт".into(),
-        MessageContent::MessageExpiredPhoto => "Фотография исчезла".into(),
-        MessageContent::MessageExpiredVideo => "Видео исчезло".into(),
-        MessageContent::MessageExpiredVideoNote => "Видеосообщение исчезло".into(),
-        MessageContent::MessageExpiredVoiceNote => "Голосовое сообщение исчезло".into(),
+        MessageContent::MessageContact(_) => t("lng_in_dlg_contact").into(),
+        MessageContent::MessageExpiredPhoto => t("own_the_photo_has_expired").into(),
+        MessageContent::MessageExpiredVideo => t("own_the_video_has_expired").into(),
+        MessageContent::MessageExpiredVideoNote => t("own_the_video_message_has").into(),
+        MessageContent::MessageExpiredVoiceNote => t("own_the_voice_message_has").into(),
         MessageContent::MessageChatSetMessageAutoDeleteTime(m) => match m.message_auto_delete_time {
-            0 => "Таймер удаления сообщений выключен".into(),
-            time => format!("Таймер удаления сообщений: {}", crate::chats::secret::timer_name(time)),
+            0 => t("own_the_self_destruct_timer").into(),
+            time => say("own_the_self_destruct_timer_2", &[("value", &crate::chats::secret::timer_name(time))]),
         },
-        MessageContent::MessageGroupCall(_) => "Групповой звонок".into(),
+        MessageContent::MessageGroupCall(_) => t("lng_confcall_join_title").into(),
         MessageContent::MessageCall(m) => {
-            if m.is_video { "Видеозвонок".into() } else { "Звонок".into() }
+            if m.is_video { t("own_video_call_2").into() } else { t("lng_profile_action_short_call").into() }
         }
         MessageContent::MessageVideoChatScheduled(m) => {
-            format!("Видеочат запланирован. {}", crate::calls::group_call::begins(m.start_date as i64))
+            say("own_a_video_chat_is", &[("value", &(crate::calls::group_call::begins(m.start_date as i64)))])
         }
-        MessageContent::MessageVideoChatStarted(_) => "Начался видеочат".into(),
+        MessageContent::MessageVideoChatStarted(_) => t("own_a_video_chat_has").into(),
         MessageContent::MessageVideoChatEnded(m) => {
-            format!("Видеочат завершён, {}", crate::telegram::model::duration(m.duration))
+            say("own_the_video_chat_is", &[("value", &crate::telegram::model::duration(m.duration))])
         }
-        MessageContent::MessageInviteVideoChatParticipants(_) => "Приглашение в видеочат".into(),
+        MessageContent::MessageInviteVideoChatParticipants(_) => t("own_an_invitation_to_a").into(),
         MessageContent::MessageInvoice(m) => {
             let about = &m.product_info.description.text;
-            let paid = if m.receipt_message_id != 0 { "Оплачено: " } else { "" };
+            let paid = if m.receipt_message_id != 0 { t("own_paid_2") } else { "" };
             let price = crate::bots::pay::price(m.total_amount, &m.currency);
             [m.product_info.title.as_str(), about, &format!("{paid}{price}")]
                 .into_iter()
@@ -515,13 +516,13 @@ pub fn content_text(content: &MessageContent) -> String {
                 .join("\n")
         }
         MessageContent::MessagePaymentSuccessful(m) => {
-            format!("Оплата прошла: {}", crate::bots::pay::price(m.total_amount, &m.currency))
+            say("own_the_payment_went_through", &[("value", &crate::bots::pay::price(m.total_amount, &m.currency))])
         }
         MessageContent::MessageWebAppDataSent(m) => {
-            format!("Данные из «{}» переданы боту", m.button_text)
+            say("own_the_data_from_was", &[("button_text", &m.button_text)])
         }
         _ => crate::telegram::events::words(content)
-            .unwrap_or_else(|| "Это сообщение пока не поддерживается".into()),
+            .unwrap_or_else(|| t("own_this_message_is_not_supported").into()),
     }
 }
 
@@ -633,8 +634,8 @@ pub fn convert(m: &types::Message, chats: &[Chat], people: &HashMap<i64, Person>
                     || Reply {
                         message_id: r.message_id,
                         author_id: r.chat_id,
-                        author: "Ответ".into(),
-                        text: "Загрузка...".into(),
+                        author: t("lng_reply_header_short").into(),
+                        text: t("lng_community_chat_loading").into(),
                         custom: Vec::new(),
                         quote: None,
                         // Messages of other chats come with their content instead.
@@ -729,7 +730,7 @@ pub fn convert(m: &types::Message, chats: &[Chat], people: &HashMap<i64, Person>
             if invoice.receipt_message_id == 0 && message.buttons.is_empty() {
                 let price = crate::bots::pay::price(invoice.total_amount, &invoice.currency);
                 message.buttons.push(vec![crate::telegram::model::Button {
-                    text: format!("Заплатить {price}"),
+                    text: say("own_pay_2", &[("price", &price)]),
                     look: crate::telegram::model::ButtonLook::Usual,
                     press: crate::telegram::model::Press::Buy,
                 }]);
@@ -741,7 +742,7 @@ pub fn convert(m: &types::Message, chats: &[Chat], people: &HashMap<i64, Person>
         );
         if giveaway && message.buttons.is_empty() {
             message.buttons.push(vec![crate::telegram::model::Button {
-                text: "Участвую ли я?".into(),
+                text: t("own_am_i_participating").into(),
                 look: crate::telegram::model::ButtonLook::Usual,
                 press: crate::telegram::model::Press::Giveaway,
             }]);
@@ -797,13 +798,13 @@ pub fn apply_position(chat: &mut Chat, position: &types::ChatPosition) {
 
 pub fn members(count: i32, channel: bool) -> String {
     let forms = if channel {
-        ["подписчик", "подписчика", "подписчиков"]
+        "own_word_subscribers"
     } else {
-        ["участник", "участника", "участников"]
+        "own_word_members"
     };
     match count {
-        0 => if channel { "канал" } else { "группа" }.into(),
-        n => format!("{n} {}", plural(n, forms)),
+        0 => if channel { t("lng_channel_badge") } else { t("lng_group_status") }.into(),
+        n => format!("{n} {}", crate::kit::lang::word(n, forms)),
     }
 }
 

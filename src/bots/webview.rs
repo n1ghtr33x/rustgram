@@ -5,6 +5,7 @@
 //! at once that another one opens or closes. So `open` belongs into a task, and
 //! the rest only posts messages to the window.
 
+use crate::kit::lang::t;
 use crate::app::hidden;
 use anyhow::{Context as _, Result, ensure};
 use futures::channel::mpsc::UnboundedSender;
@@ -372,7 +373,7 @@ impl Inner {
             }
             view.add_ProcessFailed(
                 &ProcessFailedEventHandler::create(Box::new(move |_, _| {
-                    tell(Event::Failed("страница перестала работать".into()));
+                    tell(Event::Failed(t("own_the_page_has_stopped").into()));
                     Ok(())
                 })),
                 &mut token,
@@ -465,9 +466,9 @@ impl Inner {
                     DrawTextW(dc, &mut text, &mut place, flags);
                 }
             };
-            draw(back, self.bg, self.fg, "‹  Назад", DT_LEFT);
+            draw(back, self.bg, self.fg, t("own_back"), DT_LEFT);
             if self.controller.borrow().is_none() {
-                draw(page, self.bg, self.fg, "Загрузка...", DT_CENTER);
+                draw(page, self.bg, self.fg, t("lng_community_chat_loading"), DT_CENTER);
             }
             for (strip, place) in [(&self.main, main), (&self.second, second)] {
                 let strip = strip.borrow();

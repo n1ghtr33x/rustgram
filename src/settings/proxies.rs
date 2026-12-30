@@ -1,6 +1,7 @@
 //! Connecting through a proxy: SOCKS5, HTTP or Telegram's own MTProto.
 //! TDLib keeps the list, for each account its own.
 
+use crate::kit::lang::{say, t};
 use crate::{
     kit::boxes::Dialog,
     kit::input::TextInput,
@@ -71,17 +72,17 @@ fn made(
 ) -> Result<types::Proxy, &'static str> {
     let server = server.trim();
     if server.is_empty() || server.contains(char::is_whitespace) || server.contains('/') {
-        return Err("Впишите адрес сервера без http://");
+        return Err(t("own_enter_the_address_of"));
     }
     let port = port.trim().parse::<u16>().ok().filter(|port| *port > 0);
-    let port = port.ok_or("Порт – это число от 1 до 65535")? as i32;
+    let port = port.ok_or(t("own_the_port_is_a"))? as i32;
     let (username, password) = (user.trim().to_string(), password.to_string());
     let r#type = match kind {
         Kind::Socks => ProxyType::Socks5(types::ProxyTypeSocks5 { username, password }),
         Kind::Http => {
             ProxyType::Http(types::ProxyTypeHttp { username, password, http_only: false })
         }
-        Kind::Telegram if secret.trim().is_empty() => return Err("Впишите ключ прокси"),
+        Kind::Telegram if secret.trim().is_empty() => return Err(t("own_enter_the_key_of")),
         Kind::Telegram => {
             ProxyType::Mtproto(types::ProxyTypeMtproto { secret: secret.trim().into() })
         }
@@ -166,7 +167,7 @@ impl Rustgram {
                 if let Err(error) = done {
                     // The message never contains the password.
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.notify_user(format!("Не получилось: {}", error.message), cx);
+                    this.notify_user(say("own_it_did_not_work", &[("message", &error.message)]), cx);
                 }
                 this.load_proxies(cx);
             });
@@ -222,13 +223,13 @@ impl Rustgram {
     pub fn submit_proxy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let edit = self.proxies().and_then(|proxies| proxies.edit.clone());
         let Some(edit) = edit else {
-            let server = self.box_field("Сервер", "", window, cx);
+            let server = self.box_field(t("lng_proxy_box_server"), "", window, cx);
             let edit = Edit {
                 kind: Kind::Socks,
-                port: self.box_field("Порт", "", window, cx),
-                user: self.box_field("Имя, если нужно", "", window, cx),
-                password: self.box_field("Пароль, если нужен", "", window, cx),
-                secret: self.box_field("Ключ", "", window, cx),
+                port: self.box_field(t("lng_connection_port_ph"), "", window, cx),
+                user: self.box_field(t("own_name_if_needed"), "", window, cx),
+                password: self.box_field(t("own_password_if_needed"), "", window, cx),
+                secret: self.box_field(t("lng_connection_proxy_secret_ph"), "", window, cx),
                 server: server.clone(),
             };
             if let Some(proxies) = self.proxies() {
@@ -286,18 +287,18 @@ impl Rustgram {
                 _ => fields.extend([&edit.user, &edit.password]),
             }
             let body = div().child(div().flex().gap(px(20.)).children(kinds));
-            return (body.children(fields.into_iter().map(field)), "Сохранить");
+            return (body.children(fields.into_iter().map(field)), t("lng_ai_compose_tone_save"));
         }
         let Some(list) = &proxies.list else {
-            return (div().text_color(dim).child("Загрузка..."), "Добавить прокси");
+            return (div().text_color(dim).child(t("lng_community_chat_loading")), t("lng_proxy_add"));
         };
         let none = !list.iter().any(|added| added.is_enabled);
         let rows = list.iter().map(|added| {
             let id = added.id;
             let state = match proxies.pings.get(&id) {
-                None => "проверяю...".to_string(),
-                Some(None) => "недоступен".into(),
-                Some(Some(time)) => format!("отвечает за {} мс", (time * 1000.).round()),
+                None => t("own_checking").to_string(),
+                Some(None) => t("lng_proxy_unavailable").into(),
+                Some(Some(time)) => say("own_answers_in_ms", &[("round", &(time * 1000.).round())]),
             };
             let about = format!("{}, {state}", Kind::of(&added.proxy.r#type).label());
             line(("proxy", id as u64))
@@ -319,7 +320,7 @@ impl Rustgram {
                         .id(("proxy-drop", id as u64))
                         .flex_none()
                         .text_color(c("attentionButtonFg"))
-                        .child("Удалить")
+                        .child(t("lng_box_delete"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.drop_proxy(id, cx);
@@ -336,13 +337,13 @@ impl Rustgram {
             .child(
                 line("proxy-none")
                     .child(crate::kit::toggles::radio("radio", none))
-                    .child("Без прокси")
+                    .child(t("own_without_a_proxy"))
                     .on_click(cx.listener(|this, _, _, cx| this.choose_proxy(None, cx))),
             )
             .children(rows);
-        let note = "Прокси действует для этого аккаунта. Звонки через него не идут.";
+        let note = t("own_the_proxy_works_for");
         let body = div().child(list).child(div().mt(px(8.)).text_color(dim).child(note));
-        (body, "Добавить прокси")
+        (body, t("lng_proxy_add"))
     }
 }
 

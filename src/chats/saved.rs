@@ -87,7 +87,7 @@ impl Rustgram {
     pub fn open_part(&self) -> Option<String> {
         let thread = self.thread.as_ref().filter(|thread| thread.saved)?;
         let part = self.saved.iter().find(|part| part.id == thread.root);
-        Some(part.map_or_else(|| "Избранное".into(), |part| self.part_name(part.source)))
+        Some(part.map_or_else(|| t("lng_saved_messages").into(), |part| self.part_name(part.source)))
     }
 
     /// Whether the open part only holds what was forwarded there.
@@ -157,7 +157,7 @@ impl Rustgram {
         let pin = !part.pinned;
         if let Some(client) = client {
             let request = functions::toggle_saved_messages_topic_is_pinned(id, pin, client);
-            self.attempt("Не удалось изменить закрепление", cx, request);
+            self.attempt(t("own_could_not_change_what"), cx, request);
         } else {
             part.pinned = pin;
             part.order += if pin { 1 << 40 } else { -(1 << 40) };
@@ -207,7 +207,7 @@ impl Rustgram {
         let dim = c("windowSubTextFg");
         if self.saved.is_empty() {
             let none = self.saved_loaded || self.td.is_none();
-            let note = if none { "В «Избранном» пока ничего нет" } else { "Загрузка..." };
+            let note = if none { t("own_nothing_in_saved_messages") } else { t("lng_community_chat_loading") };
             return div().text_color(dim).child(note);
         }
         let mut rows = Vec::new();
@@ -323,7 +323,7 @@ impl Rustgram {
                 id: at as i64 + 1,
                 out: true,
                 sender_id: self.me,
-                sender: "Вы".into(),
+                sender: t("lng_from_you").into(),
                 text: text.into(),
                 date: model::now() - 7200 + at as i64 * 600,
                 origin: from,

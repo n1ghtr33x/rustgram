@@ -1,9 +1,10 @@
 //! The settings: the account, notifications, privacy, chats and storage.
 
+use crate::kit::lang::{say, word};
 use crate::{
     kit::input::TextInput,
     kit::lang::t,
-    telegram::model::{ChatKind, plural},
+    telegram::model::ChatKind,
     ui::Rustgram,
 };
 use gpui::{
@@ -94,30 +95,30 @@ pub enum Page {
 impl Page {
     fn title(self) -> &'static str {
         match self {
-            Self::Main => "Настройки",
-            Self::Account => "Мой аккаунт",
-            Self::Notifications => "Уведомления и звуки",
+            Self::Main => t("lng_bot_settings"),
+            Self::Account => t("lng_settings_my_account"),
+            Self::Notifications => t("lng_settings_section_notify"),
             Self::Apart => t("lng_notification_exceptions_title"),
             Self::Kind(kind) => t(match KINDS[kind as usize] {
                 ChatKind::Private => "lng_notification_private_chats",
                 ChatKind::Group => "lng_notification_groups",
                 ChatKind::Channel => "lng_notification_channels",
             }),
-            Self::Downloads => "Загрузки",
-            Self::Privacy => "Конфиденциальность",
+            Self::Downloads => t("lng_all_downloads"),
+            Self::Privacy => t("lng_settings_section_privacy"),
             Self::Rule(private) => private.label(),
             Self::Messages => t("lng_settings_messages_privacy"),
             Self::Timer => t("lng_settings_ttl_title"),
-            Self::Blocked => "Чёрный список",
-            Self::Sessions => "Устройства",
-            Self::Sites => "Сайты",
-            Self::Password => "Облачный пароль",
-            Self::Code => "Код-пароль",
-            Self::Chats => "Настройки чатов",
-            Self::Stickers => "Наборы стикеров",
-            Self::Data => "Данные и память",
-            Self::Folders => "Папки с чатами",
-            Self::System => "Система",
+            Self::Blocked => t("own_blocked_users"),
+            Self::Sessions => t("own_devices"),
+            Self::Sites => t("own_sites"),
+            Self::Password => t("lng_settings_cloud_password_start_title"),
+            Self::Code => t("lng_wallet_protection_title"),
+            Self::Chats => t("lng_settings_section_chat_settings"),
+            Self::Stickers => t("own_sticker_sets"),
+            Self::Data => t("lng_settings_data_storage"),
+            Self::Folders => t("lng_filters_title"),
+            Self::System => t("own_system"),
             Self::Quick => t("lng_settings_chat_reactions_title"),
             Self::Language => t("lng_settings_language"),
             Self::Interface => t("own_interface_language"),
@@ -305,9 +306,9 @@ impl Settings {
 impl Idle {
     pub fn title(self) -> &'static str {
         match self {
-            Self::Session => "Завершать сеансы",
-            Self::Account => "Удалить аккаунт",
-            Self::Messages => "Автоудаление",
+            Self::Session => t("own_end_sessions"),
+            Self::Account => t("own_delete_the_account"),
+            Self::Messages => t("lng_manage_messages_ttl_menu"),
         }
     }
 
@@ -329,15 +330,15 @@ impl Idle {
 
 fn idle_name(days: i32) -> String {
     match days {
-        7 => "1 неделя".into(),
-        365 | 366 => "1 год".into(),
-        548 => "1,5 года".into(),
-        730 => "2 года".into(),
+        7 => t("own_1_week").into(),
+        365 | 366 => t("own_1_year").into(),
+        548 => t("own_1_5_years").into(),
+        730 => t("own_2_years").into(),
         days if days >= 30 => {
             let months = (days as f32 / 30.4).round() as i32;
-            format!("{months} {}", plural(months, ["месяц", "месяца", "месяцев"]))
+            format!("{months} {}", word(months, "own_word_months"))
         }
-        days => format!("{days} {}", plural(days, ["день", "дня", "дней"])),
+        days => format!("{days} {}", word(days, "own_word_days")),
     }
 }
 
@@ -440,9 +441,9 @@ impl Rustgram {
     fn settings_failed(&mut self, error: types::Error, cx: &mut Context<Self>) {
         eprintln!("TDLib: {} {}", error.code, error.message);
         let text = match error.message.as_str() {
-            "USERNAME_OCCUPIED" => "Это имя пользователя уже занято".to_string(),
-            "USERNAME_INVALID" => "Такое имя пользователя не подходит".to_string(),
-            message => format!("Не получилось: {message}"),
+            "USERNAME_OCCUPIED" => t("own_this_username_is_already").to_string(),
+            "USERNAME_INVALID" => t("own_this_username_will_not").to_string(),
+            message => say("own_it_did_not_work", &[("message", &message)]),
         };
         self.notify_user(text, cx);
     }

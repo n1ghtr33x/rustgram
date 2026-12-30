@@ -1,5 +1,6 @@
 //! Making sticker sets out of pictures.
 
+use crate::kit::lang::{say, t};
 use crate::{media::attach, kit::boxes::Dialog, kit::emoji, kit::input::TextInput, groups::manage::Sure, kit::theme::c, ui::Rustgram};
 use anyhow::{Result, bail};
 use gpui::{Context, Div, Entity, ObjectFit, PathPromptOptions, Window, div, img, prelude::*, px};
@@ -111,7 +112,7 @@ impl Rustgram {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("Выбрать картинки".into()),
+            prompt: Some(t("own_choose_pictures").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else { return };
@@ -129,7 +130,7 @@ impl Rustgram {
     ) {
         if paths.len() > MOST {
             paths.truncate(MOST);
-            self.notify_user(format!("За один раз можно взять {MOST} картинок"), cx);
+            self.notify_user(say("own_you_can_take_pictures", &[("MOST", &MOST)]), cx);
         }
         let count = paths.len();
         let work = cx.background_executor().spawn(async move {
@@ -142,13 +143,13 @@ impl Rustgram {
             let pictures = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if pictures.len() < count || pictures.is_empty() {
-                    this.notify_user("Некоторые картинки не удалось открыть".into(), cx);
+                    this.notify_user(t("own_some_of_the_pictures").into(), cx);
                 }
                 if pictures.is_empty() {
                     return;
                 }
-                let title = this.box_field("Название набора", "", window, cx);
-                let emoji = this.box_field("Эмодзи", "🙂", window, cx);
+                let title = this.box_field(t("lng_sticker_pack_name"), "", window, cx);
+                let emoji = this.box_field(t("lng_article_insert_emoji"), "🙂", window, cx);
                 this.ask(Dialog::NewStickers(Maker { set, title, emoji, pictures }), window, cx);
             });
         })
@@ -159,14 +160,14 @@ impl Rustgram {
         let Some(Dialog::NewStickers(maker)) = self.dialog.clone() else { return };
         let title = maker.title.read(cx).text().trim().to_string();
         if maker.set.is_none() && title.is_empty() {
-            return self.notify_user("Назовите набор".into(), cx);
+            return self.notify_user(t("own_name_the_set").into(), cx);
         }
         if title.chars().count() > TITLE {
-            return self.notify_user("Слишком длинное название".into(), cx);
+            return self.notify_user(t("own_the_name_is_too").into(), cx);
         }
         let emoji = emoji::all(maker.emoji.read(cx).text());
         if emoji.is_empty() {
-            return self.notify_user("Выберите хотя бы один эмодзи".into(), cx);
+            return self.notify_user(t("own_choose_at_least_one").into(), cx);
         }
         self.close_dialog(window, cx);
         let emoji = share_out(&emoji, maker.pictures.len());
@@ -180,12 +181,12 @@ impl Rustgram {
             keywords: Vec::new(),
         });
         let stickers: Vec<_> = stickers.collect();
-        let done = if maker.set.is_some() { "Стикеры добавлены" } else { "Набор создан" };
+        let done = if maker.set.is_some() { t("own_the_stickers_are_added") } else { t("own_the_set_is_created") };
         let Some(client) = self.client() else {
             self.sets.add_demo(maker.set, title, stickers.len() as i32);
             return self.notify_user(done.into(), cx);
         };
-        self.notify_user("Загружаю стикеры...".into(), cx);
+        self.notify_user(t("own_uploading_the_stickers").into(), cx);
         cx.spawn(async move |this, cx| {
             let result = match maker.set {
                 None => {
@@ -215,7 +216,7 @@ impl Rustgram {
                     Ok(()) => this.notify_user(done.into(), cx),
                     Err(error) => {
                         eprintln!("TDLib: {} {}", error.code, error.message);
-                        this.notify_user(format!("Не получилось: {}", error.message), cx);
+                        this.notify_user(say("own_it_did_not_work", &[("message", &error.message)]), cx);
                     }
                 }
                 this.reload_stickers(cx);
@@ -239,10 +240,10 @@ impl Rustgram {
             let done = functions::delete_sticker_set(name, client).await;
             let _ = this.update(cx, |this, cx| {
                 match done {
-                    Ok(()) => this.notify_user("Набор удалён".into(), cx),
+                    Ok(()) => this.notify_user(t("own_sets_removed").into(), cx),
                     Err(error) => {
                         eprintln!("TDLib: {} {}", error.code, error.message);
-                        this.notify_user(format!("Не получилось: {}", error.message), cx);
+                        this.notify_user(say("own_it_did_not_work", &[("message", &error.message)]), cx);
                     }
                 }
                 this.reload_stickers(cx);
@@ -277,14 +278,14 @@ impl Rustgram {
             .child(crate::kit::scroll::scrolled("new-stickers-scroll", list.children(cells), |bar| bar.solid().edges()))
             .map(|el| match &maker.set {
                 Some((_, title)) => {
-                    el.child(div().mt(px(10.)).child(emoji::text(&format!("В набор «{title}»"))))
+                    el.child(div().mt(px(10.)).child(emoji::text(&say("own_to_the_set", &[("title", &title)]))))
                 }
                 None => el.child(line(&maker.title)),
             })
             .child(line(&maker.emoji))
-            .child(hint("Первый эмодзи – первому стикеру, второй – второму. Последний достанется остальным."))
+            .child(hint(t("own_the_first_emoji_goes")))
             .when(maker.set.is_none(), |el| {
-                el.child(hint("Набор увидит каждый, у кого есть ссылка на него или стикер из него."))
+                el.child(hint(t("own_everyone_who_has_a")))
             })
     }
 }

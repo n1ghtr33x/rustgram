@@ -1,5 +1,6 @@
 //! What people write to each other in the call of a group.
 
+use crate::kit::lang::{say, t};
 use crate::{
     kit::emoji,
     kit::icons::icon,
@@ -31,7 +32,7 @@ fn add(words: &mut Vec<Word>, word: Word) {
 
 impl Rustgram {
     pub fn room_field(&mut self, cx: &mut Context<Self>) -> Entity<TextInput> {
-        let field = cx.new(|cx| TextInput::new("Сообщение", cx));
+        let field = cx.new(|cx| TextInput::new(t("lng_credits_box_history_entry_message"), cx));
         cx.subscribe(&field, |this, _, event, cx| match event {
             InputEvent::Submitted => this.say_in_room(cx),
             InputEvent::Changed => cx.notify(),
@@ -67,7 +68,7 @@ impl Rustgram {
                 }),
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.notify_user(format!("Не отправлено: {}", error.message), cx);
+                    this.notify_user(say("own_not_sent", &[("message", &error.message)]), cx);
                 }
             });
         })
@@ -98,7 +99,7 @@ impl Rustgram {
     pub fn room_word_failed(&mut self, room: i32, id: i32, error: &types::Error, cx: &mut Context<Self>) {
         eprintln!("TDLib: {} {}", error.code, error.message);
         self.drop_room_words(room, &[id], cx);
-        self.notify_user(format!("Не отправлено: {}", error.message), cx);
+        self.notify_user(say("own_not_sent", &[("message", &error.message)]), cx);
     }
 
     pub fn toggle_room_words(&mut self, cx: &mut Context<Self>) {
@@ -111,7 +112,7 @@ impl Rustgram {
         match client {
             Some(client) => {
                 let request = functions::toggle_group_call_are_messages_allowed(room, on, client);
-                self.attempt("Не удалось изменить настройку", cx, request);
+                self.attempt(t("own_could_not_change_the_setting"), cx, request);
             }
             None => (info.words, info.may_write) = (on, on),
         }
@@ -128,7 +129,7 @@ impl Rustgram {
             .words
             .iter()
             .map(|word| {
-                let name = if word.who == self.me { "Вы".into() } else { self.member_name(word.who) };
+                let name = if word.who == self.me { t("lng_from_you").into() } else { self.member_name(word.who) };
                 div()
                     .px(px(18.))
                     .py(px(3.))

@@ -1,6 +1,7 @@
 //! What others see about the user: the colour of the name and the channel in
 //! the profile. Also small things that Telegram Desktop keeps nearby.
 
+use crate::kit::lang::{say, t};
 use crate::{
     kit::boxes::Dialog,
     kit::theme::{self, c},
@@ -27,7 +28,7 @@ impl Rustgram {
         };
         // The new colour comes back with an update.
         let request = functions::set_accent_color(color as i32, self.own_pattern, client);
-        self.attempt("Не удалось изменить цвет", cx, request);
+        self.attempt(t("own_could_not_change_the_color"), cx, request);
     }
 
     pub fn color_box(&self, cx: &mut Context<Self>) -> Div {
@@ -45,7 +46,7 @@ impl Rustgram {
                 .on_click(cx.listener(move |this, _, window, cx| this.put_color(color, window, cx)))
         });
         div()
-            .child("Им написано ваше имя в группах, а ещё он виден на аватарке без фото.")
+            .child(t("own_your_name_in_groups"))
             .child(div().mt(px(16.)).flex().justify_between().children(circles))
             .children(self.tints_part(cx))
     }
@@ -72,7 +73,7 @@ impl Rustgram {
                     }
                     Err(error) => {
                         eprintln!("TDLib: {} {}", error.code, error.message);
-                        this.notify_user("Не удалось загрузить каналы".into(), cx);
+                        this.notify_user(t("own_could_not_load_the_channels").into(), cx);
                     }
                 }
                 cx.notify();
@@ -90,7 +91,7 @@ impl Rustgram {
             if let Err(error) = functions::set_personal_chat(id, client).await {
                 let _ = this.update(cx, |this, cx| {
                     this.change_settings(|settings| settings.channel = old, cx);
-                    this.notify_user(format!("Не удалось изменить: {}", error.message), cx);
+                    this.notify_user(say("own_could_not_change_it", &[("message", &error.message)]), cx);
                 });
             }
         })
@@ -99,7 +100,7 @@ impl Rustgram {
 
     pub fn own_channel_box(&self, ids: Option<&[i64]>, cx: &mut Context<Self>) -> Div {
         let dim = c("windowSubTextFg");
-        let Some(ids) = ids else { return div().text_color(dim).child("Загружаем...") };
+        let Some(ids) = ids else { return div().text_color(dim).child(t("own_loading")) };
         let now = self.settings.as_ref().and_then(|settings| settings.channel).unwrap_or(0);
         let line = |id: i64, name: String, cx: &mut Context<Self>| {
             div()
@@ -116,12 +117,12 @@ impl Rustgram {
                     this.put_own_channel(id, window, cx)
                 }))
         };
-        let mut rows = vec![line(0, "Не показывать".into(), cx)];
+        let mut rows = vec![line(0, t("own_dont_show").into(), cx)];
         rows.extend(ids.iter().map(|id| line(*id, self.chat_name(*id), cx)));
         div()
             .when(ids.is_empty(), |el| {
                 el.child(div().mb(px(10.)).text_color(dim).child(
-                    "У вас нет открытых каналов. Подойдёт только свой канал с именем пользователя.",
+                    t("own_you_have_no_public"),
                 ))
             })
             .child(crate::kit::scroll::scrolled("own-channels-scroll", div().id("own-channels").max_h(px(320.)).overflow_y_scroll().children(rows), |bar| bar.solid().edges()))
@@ -155,7 +156,7 @@ impl Rustgram {
             if let Err(error) = done {
                 let _ = this.update(cx, |this, cx| {
                     change(this, !on, cx);
-                    this.notify_user(format!("Не удалось изменить: {}", error.message), cx);
+                    this.notify_user(say("own_could_not_change_it", &[("message", &error.message)]), cx);
                 });
             }
         })
@@ -166,7 +167,7 @@ impl Rustgram {
 
     pub fn copy_topic_link(&mut self, chat: i64, id: i32, cx: &mut Context<Self>) {
         let Some(client) = self.client() else {
-            return self.notify_user("В примере у тем нет ссылок".into(), cx);
+            return self.notify_user(t("own_in_the_example_topics").into(), cx);
         };
         cx.spawn(async move |this, cx| {
             let found = functions::get_forum_topic_link(chat, id, client).await;
@@ -174,13 +175,13 @@ impl Rustgram {
                 Ok(MessageLink::MessageLink(found)) => {
                     this.copy_text(found.link, cx);
                     if !found.is_public {
-                        let text = "Ссылка скопирована. Она откроется только у участников группы";
+                        let text = t("own_the_link_is_copied_it");
                         this.notify_user(text.into(), cx);
                     }
                 }
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.notify_user("Не удалось получить ссылку".into(), cx);
+                    this.notify_user(t("own_could_not_get_the_link").into(), cx);
                 }
             });
         })

@@ -373,7 +373,7 @@ impl Rustgram {
                 let (unread, muted) = self.unread_in(id);
                 let fg = if active { "lightButtonFg" } else { "windowSubTextFg" };
                 let bg = if muted { "dialogsUnreadBgMuted" } else { "dialogsUnreadBg" };
-                let name = if id == ALL { "Все" } else { &folder.name };
+                let name = if id == ALL { t("lng_filters_all_short") } else { &folder.name };
                 let tab = strip_tab("folder-tabs", id as u64, active, 6.)
                     .gap(px(5.))
                     .when(icons, |el| {

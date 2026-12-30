@@ -1,6 +1,7 @@
 //! Several accounts in one window. Each has its own `Rustgram` with everything
 //! that belongs to it, and stays connected while another one is shown.
 
+use crate::kit::lang::{say, t};
 use crate::{
     kit::{boxes::Dialog, icons::icon},
     app::login::Login,
@@ -309,7 +310,7 @@ impl Shell {
             let refused = self.view().update(cx, |this, cx| {
                 let records = this.recordings.current.is_some();
                 if records {
-                    let text = format!("Сначала закончите запись, потом откройте «{name}»");
+                    let text = say("own_finish_the_recording_first", &[("name", &name)]);
                     this.notify_user(text, cx);
                 }
                 records
@@ -397,7 +398,7 @@ impl Shell {
         if !self.demo
             && let Err(error) = fs::create_dir_all(td::folder(number))
         {
-            let text = format!("Не удалось создать папку для аккаунта: {error}");
+            let text = say("own_could_not_create_the", &[("error", &error)]);
             self.view().update(cx, |this, cx| this.notify_user(text, cx));
             return;
         }
@@ -436,7 +437,7 @@ impl Shell {
         self.show(same, window, cx);
         self.remove(number, cx);
         self.view().update(cx, |this, cx| {
-            this.notify_user("Этот аккаунт уже добавлен".into(), cx);
+            this.notify_user(t("own_this_account_is_already").into(), cx);
         });
     }
 
@@ -533,7 +534,7 @@ impl Render for Shell {
 impl Rustgram {
     pub fn brief_name(&self) -> String {
         let name = self.people.get(&self.me).map(|person| person.name.clone());
-        name.filter(|name| !name.is_empty()).unwrap_or_else(|| "Новый аккаунт".into())
+        name.filter(|name| !name.is_empty()).unwrap_or_else(|| t("own_new_account").into())
     }
 
     pub fn brief(&self) -> Brief {
@@ -642,7 +643,7 @@ impl Rustgram {
                                         .line_height(px(14.))
                                         .font_weight(FontWeight::NORMAL)
                                         .text_color(c("windowActiveTextFg"))
-                                        .child("Идёт звонок"),
+                                        .child(t("own_a_call_is_in")),
                                 )
                             }),
                     )
@@ -668,7 +669,7 @@ impl Rustgram {
                     .pl(px(20.))
                     .gap(px(17.))
                     .child(icon("menu_add", c("menuIconFg"), scale))
-                    .child("Добавить аккаунт")
+                    .child(t("lng_menu_add_account"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.drawer = false;
                         cx.emit(Ask::Add);

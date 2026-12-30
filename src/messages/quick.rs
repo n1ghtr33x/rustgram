@@ -1,6 +1,7 @@
 //! The reaction of a double click, signing in to sites with a bot's button and
 //! one's own picture for a contact.
 
+use crate::kit::lang::{say, t};
 use crate::{
     kit::boxes::{Dialog, checkbox},
 
@@ -58,7 +59,7 @@ impl Rustgram {
         if let Some(client) = self.client() {
             let kind = crate::telegram::requests::reaction_type(kind);
             let request = functions::set_default_reaction_type(kind, client);
-            self.attempt("Не удалось сменить реакцию", cx, request);
+            self.attempt(t("own_could_not_change_the_reaction"), cx, request);
         }
     }
 
@@ -120,20 +121,20 @@ impl Rustgram {
         };
         let enter = turn(
             "login-enter",
-            format!("Войти на {} как {me}", login.domain),
+            say("own_sign_in_to_as", &[("domain", &login.domain), ("me", &me)]),
             login.enter,
             |login| &mut login.enter,
         );
         let write = (login.asks && login.enter).then(|| {
-            let label = format!("Разрешить «{bot}» писать мне");
+            let label = say("own_allow_to_write_to", &[("bot", &bot)]);
             turn("login-write", label, login.write, |login| &mut login.write)
         });
         div()
-            .child(format!("Открыть {} в браузере?", login.domain))
+            .child(say("own_open_in_the_browser", &[("domain", &login.domain)]))
             .child(enter)
             .children(write)
             .when(login.enter, |el| {
-                let note = "Сайт узнает ваше имя, имя пользователя и фото, но не номер телефона.";
+                let note = t("own_the_site_will_learn");
                 el.child(div().mt(px(12.)).text_color(c("windowSubTextFg")).child(note))
             })
     }
@@ -154,7 +155,7 @@ impl Rustgram {
             let _ = this.update(cx, |this, cx| match answer {
                 Ok(HttpUrl::HttpUrl(found)) => this.open_address(&found.url, cx),
                 Err(error) => {
-                    this.notify_user(format!("Не удалось войти: {}", error.message), cx)
+                    this.notify_user(say("own_could_not_sign_in_2", &[("message", &error.message)]), cx)
                 }
             });
         })
@@ -171,19 +172,18 @@ impl Rustgram {
                 this.pick_picture(user, window, cx);
             }))
         };
-        let note = "Ваше фото для контакта видите только вы. Предложенное фото человек \
-                    получит сообщением и сам решит, ставить ли его.";
+        let note = t("own_only_you_see_your");
         div()
             .mx(px(-22.))
-            .child(pick("face-own", "Поставить своё фото", false))
-            .child(pick("face-offer", "Предложить фото", true))
-            .child(line("face-reset", "Вернуть фото контакта").on_click(cx.listener(
+            .child(pick("face-own", t("own_set_your_own_photo"), false))
+            .child(pick("face-offer", t("own_suggest_a_photo"), true))
+            .child(line("face-reset", t("own_bring_back_the_photo")).on_click(cx.listener(
                 move |this, _, window, cx| {
                     this.close_dialog(window, cx);
                     if let Some(client) = this.client() {
                         let request =
                             functions::set_user_personal_profile_photo(user, None, client);
-                        this.attempt("Не удалось вернуть фото", cx, request);
+                        this.attempt(t("own_could_not_bring_the"), cx, request);
                     }
                 },
             )))

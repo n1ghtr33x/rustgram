@@ -91,8 +91,8 @@ impl Rustgram {
     pub fn data_page(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let layout = &self.layout;
         let size = match (settings.clearing, settings.storage) {
-            (true, _) => "Удаляем...".to_string(),
-            (_, None) => "Считаем...".to_string(),
+            (true, _) => t("own_deleting_2").to_string(),
+            (_, None) => t("own_counting").to_string(),
             (_, Some(size)) => model::file_size(size),
         };
         let place = match save::place() {
@@ -105,7 +105,7 @@ impl Rustgram {
             self.auto_row(0, "lng_media_auto_in_private", cx),
             self.auto_row(1, "lng_media_auto_in_groups", cx),
             self.auto_row(2, "lng_media_auto_in_channels", cx),
-            toggle("load-voices", "Голосовые сообщения", !layout.no_voices)
+            toggle("load-voices", t("lng_export_option_voice_messages"), !layout.no_voices)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.change_layout(|layout| layout.no_voices = !layout.no_voices, cx)
                 }))

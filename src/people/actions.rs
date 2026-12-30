@@ -153,7 +153,7 @@ impl Rustgram {
             Act::Join => self.profile_join(peer, cx),
             Act::Unmute => {
                 self.set_muted(peer, false, cx);
-                self.notify_user("Уведомления включены".into(), cx);
+                self.notify_user(t("own_notifications_are_on").into(), cx);
             }
             Act::Mute => {
                 let at = event.position();
@@ -218,7 +218,7 @@ impl Rustgram {
             profile.blocked = false;
         }
         cx.notify();
-        self.attempt("Не удалось начать", cx, async move {
+        self.attempt(t("own_could_not_start_2"), cx, async move {
             let sender = enums::MessageSender::User(types::MessageSenderUser { user_id: bot });
             functions::set_message_sender_block_list(sender, None, client).await?;
             functions::send_bot_start_message(bot, bot, String::new(), client).await.map(|_| ())
@@ -269,7 +269,7 @@ impl Rustgram {
         if let Some(client) = self.client() {
             let sender = enums::MessageSender::User(types::MessageSenderUser { user_id: user });
             let spam = chat.filter(|_| spam == Some(true));
-            self.attempt("Не получилось", cx, async move {
+            self.attempt(t("own_it_did_not_work_2"), cx, async move {
                 if let Some(chat) = spam {
                     // Before the rest: the chat can be reported this way while
                     // the bar above it offers that.
@@ -338,7 +338,7 @@ impl Rustgram {
             if !secret && self.may_be_secret(user) {
                 let start = crate::chats::secret::Ask::Start { user };
                 let press: Press = Box::new(move |this, window, cx| this.ask_secret(start, window, cx));
-                add("menu-secret", "menu_lock", "Начать секретный чат", press);
+                add("menu-secret", "menu_lock", t("own_start_a_secret_chat"), press);
             }
         }
         if chat.is_some_and(|chat| chat.power.invite) {
@@ -359,7 +359,7 @@ impl Rustgram {
             add("menu-linked", icon, words, Box::new(move |this, window, cx| this.open_linked(peer, window, cx)));
         }
         if self.letters.to(peer).is_some() {
-            let words = if chat.is_some_and(|chat| chat.manages) { "Сообщения каналу" } else { "Написать каналу" };
+            let words = if chat.is_some_and(|chat| chat.manages) { t("lng_manage_monoforum") } else { t("own_message_the_channel") };
             let press: Press = Box::new(move |this, window, cx| this.write_channel(peer, window, cx));
             add("menu-letters", "menu_chat_bubble", words, press);
         }
@@ -377,7 +377,7 @@ impl Rustgram {
         if let Some(link) = link {
             add("menu-link", "menu_link", t("lng_context_copy_link"), copy(link, t("lng_username_copied")));
         }
-        add("menu-id", "menu_copy", "Копировать ID", copy(user.to_string(), "Скопировано"));
+        add("menu-id", "menu_copy", t("own_copy_the_id"), copy(user.to_string(), t("own_copied")));
         if let Some(chat) = chat.filter(|chat| chat.kind != ChatKind::Private) {
             if !chat.power.owner {
                 let press: Press = Box::new(move |this, window, cx| {

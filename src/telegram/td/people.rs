@@ -1,5 +1,6 @@
 //! Profiles, contacts, blocking and muting.
 
+use crate::kit::lang::{say, t};
 use crate::{people::profile::Profile, ui::Rustgram};
 use gpui::Context;
 use tdlib_rs::{
@@ -28,7 +29,7 @@ impl Rustgram {
                         {
                             profile.blocked = blocked;
                         }
-                        if blocked { "Пользователь заблокирован" } else { "Пользователь разблокирован" }
+                        if blocked { t("own_the_user_is_blocked") } else { t("lng_context_unban_done") }
                             .to_string()
                     }
                     Err(error) => {
@@ -36,7 +37,7 @@ impl Rustgram {
                         if this.settings.is_some() {
                             this.load_blocked(false, cx);
                         }
-                        format!("Не получилось: {}", error.message)
+                        say("own_it_did_not_work", &[("message", &error.message)])
                     }
                 };
                 this.notify_user(text, cx);
@@ -62,7 +63,7 @@ impl Rustgram {
                 note: types::FormattedText::default(),
             };
             let request = functions::add_contact(user, contact, share, td.client);
-            self.attempt("Не удалось добавить контакт", cx, request);
+            self.attempt(t("own_could_not_add_the"), cx, request);
         } else if let Some(person) = self.people.get_mut(&user) {
             person.contact = true;
         }
@@ -72,7 +73,7 @@ impl Rustgram {
     pub fn remove_contact(&mut self, user: i64, cx: &mut Context<Self>) {
         if let Some(td) = &self.td {
             let request = functions::remove_contacts(vec![user], td.client);
-            self.attempt("Не удалось удалить контакт", cx, request);
+            self.attempt(t("own_could_not_delete_the_contact"), cx, request);
         } else if let Some(person) = self.people.get_mut(&user) {
             person.contact = false;
         }

@@ -1,5 +1,6 @@
 //! What a bot may ask for with the buttons below the composer: people or a chat.
 
+use crate::kit::lang::{say, t};
 use crate::{
     kit::boxes::Dialog,
     kit::input::{InputEvent, TextInput},
@@ -73,11 +74,11 @@ impl Want {
 
     fn title(self) -> &'static str {
         match self {
-            Self::People { bots: Some(true), .. } => "Выберите бота",
-            Self::People { most: 1, .. } => "Выберите человека",
-            Self::People { .. } => "Выберите людей",
-            Self::Chat { channel: true, .. } => "Выберите канал",
-            Self::Chat { .. } => "Выберите группу",
+            Self::People { bots: Some(true), .. } => t("own_choose_a_bot"),
+            Self::People { most: 1, .. } => t("own_choose_a_person"),
+            Self::People { .. } => t("own_choose_people"),
+            Self::Chat { channel: true, .. } => t("own_choose_a_channel"),
+            Self::Chat { .. } => t("own_choose_a_group"),
         }
     }
 }
@@ -105,7 +106,7 @@ impl Rustgram {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let find = cx.new(|cx| TextInput::new("Поиск", cx));
+        let find = cx.new(|cx| TextInput::new(t("lng_country_ph"), cx));
         cx.subscribe(&find, |_, _, event, cx| {
             if matches!(event, InputEvent::Changed) {
                 cx.notify();
@@ -164,11 +165,11 @@ impl Rustgram {
                 _ => true,
             };
             if !added {
-                this.notify_user(format!("Можно выбрать не больше {most}"), cx);
+                this.notify_user(say("own_you_can_choose_no", &[("most", &most)]), cx);
             }
             cx.notify();
         });
-        let note = format!("«{}» узнает, кого вы выбрали.", self.chat_name(hand.chat));
+        let note = say("own_will_know_whom_you", &[("value", &self.chat_name(hand.chat))]);
         let body = div()
             .child(
                 div()
@@ -179,16 +180,16 @@ impl Rustgram {
             )
             .child(list.mt(px(8.)))
             .child(div().mt(px(10.)).text_color(c("windowSubTextFg")).child(note));
-        (hand.want.title(), body, if hand.to.is_empty() { "" } else { "Отправить" })
+        (hand.want.title(), body, if hand.to.is_empty() { "" } else { t("lng_about_random_send") })
     }
 
     pub fn hand_over(&mut self, hand: Hand, cx: &mut Context<Self>) {
         let Hand { chat, message, button, want, to, .. } = hand;
         let Some(client) = self.client() else {
-            self.notify_user("В примере выбор никуда не отправляется".into(), cx);
+            self.notify_user(t("own_in_the_example_the_choice").into(), cx);
             return;
         };
-        let failure = "Telegram не принял этот выбор";
+        let failure = t("own_telegram_did_not_accept");
         match (want, to.first().copied()) {
             (Want::People { .. }, Some(_)) => {
                 let request =

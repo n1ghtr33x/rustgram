@@ -102,9 +102,9 @@ fn is_camera(source: &str) -> bool {
 /// What to say when a picture is gone without being asked to
 pub fn loss(source: &str) -> &'static str {
     if is_camera(source) {
-        "Камера не включилась. Возможно, её занимает другая программа"
+        t("own_the_camera_did_not")
     } else {
-        "Показ экрана прервался"
+        t("own_screen_sharing_was_interrupted")
     }
 }
 
@@ -199,7 +199,7 @@ impl Rustgram {
             let name = |id: &str, name: &str| (id.to_string(), name.to_string());
             [
                 vec![name("screen:1", "Экран 1, 2560×1440"), name("screen:2", "Экран 2, 1920×1080")],
-                vec![name("window:1", "Отчёт за год"), name("window:2", "Фотографии")],
+                vec![name("window:1", "Отчёт за год"), name("window:2", t("lng_export_option_photos"))],
             ]
         };
         self.ask(Dialog::ShowScreen, window, cx);
@@ -252,11 +252,11 @@ impl Rustgram {
             .line_height(px(16.))
             .text_color(c("windowSubTextFg"))
             .child(if self.in_room() {
-                "Все участники увидят всё, что будет на выбранном экране или в окне."
+                t("own_all_participants_will_see")
             } else {
-                "Собеседник увидит всё, что будет на выбранном экране или в окне."
+                t("own_the_other_side_will")
             });
-        let label = "Передавать звук компьютера";
+        let label = t("own_share_the_sound_of");
         let sound = crate::settings::window::toggle("share-sound", label, self.layout.share_sound)
             .mx(px(-22.))
             .on_click(cx.listener(|this, _, _, cx| {
@@ -265,7 +265,7 @@ impl Rustgram {
                 cx.notify();
             }));
         let about = crate::settings::window::note(
-            "С экраном слышны все программы, кроме самого звонка, с окном только его программа.",
+            t("own_with_a_screen_all"),
         );
         let list = div()
             .id("shareable")
@@ -273,8 +273,8 @@ impl Rustgram {
             .px(px(24.))
             .max_h(px(340.))
             .overflow_y_scroll()
-            .child(part("Экран", screens))
-            .when(!windows.is_empty(), |el| el.child(part("Окно", windows)));
+            .child(part(t("lng_group_call_screen"), screens))
+            .when(!windows.is_empty(), |el| el.child(part(t("lng_mac_menu_window"), windows)));
         div()
             .child(note)
             .child(sound)
@@ -331,28 +331,28 @@ impl Rustgram {
             Stage::Ended(_) => buttons,
             Stage::Ready => buttons
                 .child(
-                    round("call-close", "calls_call_cancel", "windowBgOver", "Закрыть")
+                    round("call-close", "calls_call_cancel", "windowBgOver", t("lng_close"))
                         .on_click(cx.listener(|this, _, _, cx| this.hang_up(cx))),
                 )
                 .child(
-                    round("call-video", "calls_call_camera_active", "callAnswerBg", "Видео")
+                    round("call-video", "calls_call_camera_active", "callAnswerBg", t("lng_group_call_video"))
                         .on_click(cx.listener(|this, _, _, cx| this.dial(true, cx))),
                 )
                 .child(
-                    round("call-start", "calls_call_answer", "callAnswerBg", "Позвонить")
+                    round("call-start", "calls_call_answer", "callAnswerBg", t("lng_group_call_confcall_add"))
                         .on_click(cx.listener(|this, _, _, cx| this.dial(false, cx))),
                 ),
             Stage::Incoming => buttons
-                .child(end("Отклонить", cx))
+                .child(end(t("lng_call_decline"), cx))
                 // The camera is never turned on without being asked for.
                 .when(call.video, |el| {
                     el.child(
-                        round("call-film", "calls_call_camera_active", "callAnswerBg", "С камерой")
+                        round("call-film", "calls_call_camera_active", "callAnswerBg", t("own_with_camera"))
                             .on_click(cx.listener(|this, _, _, cx| this.answer_call(true, cx))),
                     )
                 })
                 .child(
-                    round("call-answer", "calls_call_answer", "callAnswerBg", "Ответить")
+                    round("call-answer", "calls_call_answer", "callAnswerBg", t("own_answer"))
                         .on_click(cx.listener(|this, _, _, cx| this.answer_call(false, cx))),
                 ),
             _ => {
@@ -362,15 +362,15 @@ impl Rustgram {
                 let (camera_icon, microphone, label) = (
                     if camera { "calls_call_camera_active" } else { "calls_call_camera_muted" },
                     if call.muted { "calls_call_record_muted" } else { "calls_call_record_active" },
-                    if call.muted { "Включить" } else { "Микрофон" },
+                    if call.muted { t("own_turn_on") } else { t("lng_group_call_microphone") },
                 );
                 buttons
                     .child(
-                        round("call-camera", camera_icon, color(camera), "Камера")
+                        round("call-camera", camera_icon, color(camera), t("lng_attach_camera"))
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_camera(cx))),
                     )
                     .child(
-                        round("call-screen", "calls_group_calls_share", color(screen), "Экран")
+                        round("call-screen", "calls_group_calls_share", color(screen), t("lng_group_call_screen"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.toggle_screen(window, cx)
                             })),
@@ -379,7 +379,7 @@ impl Rustgram {
                         round("call-mute", microphone, color(call.muted), label)
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_microphone(cx))),
                     )
-                    .child(end("Завершить", cx))
+                    .child(end(t("own_end"), cx))
             }
         }
     }
@@ -427,7 +427,7 @@ impl Rustgram {
                 .text_color(c(color))
                 .child(label)
         };
-        link("call-devices", "Устройства")
+        link("call-devices", t("own_devices"))
             .left(px(10.))
             .on_click(cx.listener(|this, _, window, cx| this.ask_devices(window, cx)))
     }
@@ -468,7 +468,7 @@ impl Rustgram {
                             .mt(px(4.))
                             .text_size(px(11.))
                             .text_color(c("windowSubTextFg"))
-                            .child("Если у собеседника те же эмодзи, звонок защищён"),
+                            .child(t("own_if_the_other_side")),
                     )
                 })
         });

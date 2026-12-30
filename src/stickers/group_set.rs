@@ -1,5 +1,6 @@
 //! The sticker set of a group: choosing it, and showing it in the panel.
 
+use crate::kit::lang::t;
 use crate::{
     groups::manage::Page,
     telegram::model::ChatKind,
@@ -11,7 +12,7 @@ use crate::{
 use gpui::{Context, Div, Window, div, prelude::*, px};
 use tdlib_rs::{enums::StickerSet, functions};
 
-const TITLE: &str = "Стикеры группы";
+const TITLE: &str = "lng_group_stickers";
 
 impl Rustgram {
     fn group_set(&self, chat: i64) -> i64 {
@@ -21,16 +22,15 @@ impl Rustgram {
     /// What the row about it says
     pub fn group_set_word(&self, chat: i64) -> String {
         match self.group_set(chat) {
-            0 => "Нет".into(),
-            set => self.sets.title_of(set).unwrap_or_else(|| "Есть".into()),
+            0 => t("lng_box_no").into(),
+            set => self.sets.title_of(set).unwrap_or_else(|| t("own_yes").into()),
         }
     }
 
     pub fn group_sets_page(&self, chat: i64, cx: &mut Context<Self>) -> Div {
         let now = self.group_set(chat);
-        let note = "Участники увидят эти стикеры в своей панели, пока открыта группа. \
-                    Выбрать можно из ваших наборов.";
-        let none = (0, "Без набора".to_string());
+        let note = t("own_members_will_see_these");
+        let none = (0, t("own_without_a_set").to_string());
         let rows = std::iter::once(none).chain(self.sets.titles()).map(|(set, title)| {
             choice(format!("group-set-{set}"), title, set == now).on_click(cx.listener(
                 move |this, _, window, cx| this.choose_group_set(chat, set, window, cx),
@@ -49,7 +49,7 @@ impl Rustgram {
             }
             return self.ask_manage(chat, Page::Main, window, cx);
         };
-        self.act("Сохранено", Some(Page::Main), window, cx, async move {
+        self.act(t("own_saved"), Some(Page::Main), window, cx, async move {
             functions::set_supergroup_sticker_set(CHANNELS - chat, set, client).await?;
             Ok(chat)
         });
@@ -57,7 +57,7 @@ impl Rustgram {
 
     /// Puts the set of the open group at the top of the panel.
     pub fn show_group_set(&mut self, cx: &mut Context<Self>) {
-        self.panel.set_group(TITLE, &[]);
+        self.panel.set_group(t(TITLE), &[]);
         let group = |chat: &&crate::telegram::model::Chat| chat.kind == ChatKind::Group && chat.id < CHANNELS;
         let Some(chat) = self.selected.and_then(|id| self.chat(id)).filter(group) else { return };
         let (chat, Some(client)) = (chat.id, self.client()) else { return };
@@ -75,7 +75,7 @@ impl Rustgram {
                 Ok(StickerSet::StickerSet(set)) => {
                     let _ = this.update(cx, |this, cx| {
                         if this.selected == Some(chat) {
-                            this.panel.set_group(TITLE, &sticker_items(&set.stickers));
+                            this.panel.set_group(t(TITLE), &sticker_items(&set.stickers));
                             cx.notify();
                         }
                     });

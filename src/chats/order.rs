@@ -1,5 +1,6 @@
 //! The order of the pinned chats, and how a dragged thing changes it.
 
+use crate::kit::lang::t;
 use crate::{telegram::model::ChatKind, ui::Rustgram};
 use gpui::Context;
 use tdlib_rs::functions;
@@ -67,7 +68,7 @@ impl Rustgram {
                         chat.place(folder, order, true);
                     }
                 }
-                this.notify_user("Не удалось изменить порядок чатов".into(), cx);
+                this.notify_user(t("own_could_not_change_the_order").into(), cx);
             });
         })
         .detach();

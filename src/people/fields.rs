@@ -22,12 +22,12 @@ use gpui::{
 };
 
 /// The lines that hold what the person, bot, group or channel says there
-const SAID: [&str; 2] = ["О себе", "Описание"];
+const SAID: [&str; 2] = ["lng_bio_placeholder", "own_description"];
 
 impl Rustgram {
     fn copy_field(&mut self, text: String, cx: &mut Context<Self>) {
         crate::app::hidden::copy(cx, ClipboardItem::new_string(text));
-        self.notify_user("Скопировано".into(), cx);
+        self.notify_user(t("own_copied").into(), cx);
     }
 
     pub fn profile_fields(&self, profile: &Profile, scale: f32, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
@@ -46,7 +46,7 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let link = shared_link(&value, what);
-        let said = SAID.contains(&what);
+        let said = SAID.iter().any(|said| t(said) == what);
         let words = match said {
             true => self.profile_said(profile, &value, scale, cx),
             false => div().child(emoji::text(&value)),
@@ -179,8 +179,8 @@ impl Rustgram {
         let words = last.map(post_line).unwrap_or_else(|| chat.status.clone());
         // channelLabelFactory: with the number of subscribers when it is known
         let head = match chat.status.starts_with(|ch: char| ch.is_ascii_digit()) {
-            true => format!("{PERSONAL} • {}", chat.status),
-            false => PERSONAL.to_string(),
+            true => format!("{} • {}", t(PERSONAL), chat.status),
+            false => t(PERSONAL).to_string(),
         };
         Some(
             div()

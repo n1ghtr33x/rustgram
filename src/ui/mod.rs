@@ -1,6 +1,7 @@
 //! The main window. Numbers are Telegram Desktop's own, named in comments
 //! after the `.style` entries they come from.
 
+use crate::kit::lang::t;
 use crate::{
     kit::anim,
     media::attach::Attachment,
@@ -473,7 +474,7 @@ pub struct Rustgram {
 impl Rustgram {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let composer = cx.new(|cx| {
-            TextInput::new("Написать сообщение...", cx)
+            TextInput::new(t("own_write_a_message"), cx)
                 .multiline()
                 .rich()
         });
@@ -481,7 +482,7 @@ impl Rustgram {
             TextInput::new(crate::kit::lang::t("lng_dlg_filter"), cx)
         });
         let caption = cx.new(|cx| {
-            TextInput::new("Добавить подпись...", cx)
+            TextInput::new(t("lng_story_caption_ph"), cx)
                 .multiline()
                 .rich()
         });
@@ -497,11 +498,11 @@ impl Rustgram {
             }
         });
         let find_input = cx.new(|cx| {
-            TextInput::new("Поиск в чате", cx)
+            TextInput::new(t("own_search_in_the_chat"), cx)
         });
         cx.subscribe(&find_input, |this, _, _, cx| this.find(cx)).detach();
         let story_reply = cx.new(|cx| {
-            TextInput::new("Ответить...", cx).multiline()
+            TextInput::new(t("own_reply"), cx).multiline()
         });
         cx.subscribe_in(&story_reply, window, |this, _, event, window, cx| match event {
             InputEvent::Submitted => this.answer_story(window, cx),

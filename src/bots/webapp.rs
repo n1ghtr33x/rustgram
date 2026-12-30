@@ -1,5 +1,6 @@
 //! Mini apps of bots: opening them, and answering what they ask for.
 
+use crate::kit::lang::{say, t};
 use crate::{
     kit::boxes::Dialog,
     app::hidden,
@@ -184,7 +185,7 @@ async fn game(chat: i64, message: i64, client: i32) -> Result<String, types::Err
     let refuse = |text: &str| Err(types::Error { code: 400, message: text.into() });
     let enums::Message::Message(found) = functions::get_message(chat, message, client).await?;
     let enums::MessageContent::MessageGame(content) = found.content else {
-        return refuse("в сообщении нет игры");
+        return refuse(t("own_the_message_has_no"));
     };
     let name = types::CallbackQueryPayloadGame { game_short_name: content.game.short_name };
     let payload = enums::CallbackQueryPayload::Game(name);
@@ -192,7 +193,7 @@ async fn game(chat: i64, message: i64, client: i32) -> Result<String, types::Err
         functions::get_callback_query_answer(chat, message, payload, client).await?;
     match crate::messages::interact::web_address(&answer.url) {
         Some(url) => Ok(url),
-        None => refuse("бот не прислал адрес игры"),
+        None => refuse(t("own_the_bot_did_not_send")),
     }
 }
 
@@ -285,7 +286,7 @@ impl Rustgram {
                     this.show_page(Kind::App, title, page, Some(launch), id, window, cx);
                 }
                 Err(error) => this
-                    .notify_user(format!("Мини-приложение не открылось: {}", error.message), cx),
+                    .notify_user(say("own_the_mini_app_did", &[("message", &error.message)]), cx),
             });
         })
         .detach();
@@ -325,7 +326,7 @@ impl Rustgram {
                 Err(error) => {
                     eprintln!("web: {error:#}");
                     let _ = this.update(cx, |this, cx| {
-                        this.notify_user("Страница не открылась. Нужен WebView2".into(), cx)
+                        this.notify_user(t("own_the_page_did_not").into(), cx)
                     });
                     return;
                 }
@@ -490,7 +491,7 @@ impl Rustgram {
             return;
         }
         if let Some(client) = self.client_id() {
-            self.attempt("Бот не получил данные", cx, async move {
+            self.attempt(t("own_the_bot_did_not_get"), cx, async move {
                 functions::send_web_app_data(bot, text, data, client).await?;
                 Ok(())
             });
@@ -558,7 +559,7 @@ impl Rustgram {
                     ..
                 })) => person.user_id,
                 _ => {
-                    let text = "Не удалось найти этого бота".to_string();
+                    let text = t("own_could_not_find_this").to_string();
                     let _ = this.update(cx, |this, cx| this.notify_user(text, cx));
                     return;
                 }
@@ -603,7 +604,7 @@ fn handle(
             },
             Event::Failed(error) => {
                 this.close_web(kind, cx);
-                this.notify_user(format!("Страница не открылась: {error}"), cx);
+                this.notify_user(say("own_the_page_did_not_open", &[("error", &error)]), cx);
             }
         }
         this.slot(kind).is_some()

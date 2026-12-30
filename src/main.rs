@@ -17,6 +17,7 @@ mod stories;
 mod telegram;
 mod ui;
 
+use crate::kit::lang::t;
 use crate::{
     app::{accounts, hidden, layout, login, outside, tray},
     calls::call_helper,
@@ -150,7 +151,7 @@ fn main() {
                     // `--password` shows the page where the password is asked for.
                     if std::env::args().any(|arg| arg == "--password") {
                         app.login = Some(login::Login::Password {
-                            input: cx.new(|cx| input::TextInput::new("Пароль", cx).masked()),
+                            input: cx.new(|cx| input::TextInput::new(t("lng_connection_password_ph"), cx).masked()),
                             hint: "кличка кота".into(),
                             error: None,
                             email: Some("a***@example.com".into()),

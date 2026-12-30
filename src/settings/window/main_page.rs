@@ -1,5 +1,6 @@
 //! The first page, chats, folders, and the frame around every page.
 
+use crate::kit::lang::word;
 use super::*;
 use crate::{
     chats::{archive, swipe::Goal},
@@ -9,7 +10,7 @@ use crate::{
     kit::icons::icon,
     kit::lang::t,
     media::viewer::Shot,
-    telegram::model::{self, plural},
+    telegram::model,
     kit::theme::c,
     ui::{Rustgram, TITLE, avatar, menu_item, popup},
 };
@@ -412,32 +413,33 @@ impl Rustgram {
                 .on_click(cx.listener(move |this, _, window, cx| this.turn_to(page, window, cx)))
                 .into_any_element()
         };
-        let quiet = if self.layout.quiet { "Выкл." } else { "" };
+        let quiet = if self.layout.quiet { t("lng_manage_monoforum_off") } else { "" };
         let folders = self.folders.iter().filter(|folder| folder.id != model::ALL).count();
         let folders = if folders > 0 { folders.to_string() } else { String::new() };
         let mut body = vec![face.into_any_element(), gap().into_any_element()];
         body.extend([
-            link("settings-account", "menu_profile", "Мой аккаунт", String::new(), Page::Account),
+            link("settings-account", "menu_profile", t("lng_settings_my_account"), String::new(), Page::Account),
             link(
                 "settings-notifications",
                 "menu_info_notifications",
-                "Уведомления и звуки",
+                t("lng_settings_section_notify"),
                 quiet.into(),
                 Page::Notifications,
             ),
-            link("settings-privacy", "menu_lock", "Конфиденциальность", String::new(), Page::Privacy),
-            link("settings-chats", "menu_chats", "Настройки чатов", String::new(), Page::Chats),
-            link("settings-folders", "menu_add_to_folder", "Папки с чатами", folders, Page::Folders),
-            link("settings-stickers", "menu_stickers", "Наборы стикеров", String::new(), Page::Stickers),
-            link("settings-data", "menu_storage", "Данные и память", String::new(), Page::Data),
-            link("settings-system", "menu_settings", "Система", String::new(), Page::System),
+            link("settings-privacy", "menu_lock", t("lng_settings_section_privacy"), String::new(), Page::Privacy),
+            link("settings-chats", "menu_chats", t("lng_settings_section_chat_settings"), String::new(), Page::Chats),
+            link("settings-folders", "menu_add_to_folder", t("lng_filters_title"), folders, Page::Folders),
+            link("settings-stickers", "menu_stickers", t("own_sticker_sets"), String::new(), Page::Stickers),
+            link("settings-data", "menu_storage", t("lng_settings_data_storage"), String::new(), Page::Data),
+            link("settings-system", "menu_settings", t("own_system"), String::new(), Page::System),
             link("settings-shortcuts", "menu_shortcut", t("lng_settings_shortcuts"), String::new(), Page::Shortcuts),
         ]);
+        let words = t("lng_settings_section_devices");
         body.push(
             page_row(
                 "settings-devices",
                 "menu_sound_enable",
-                "Звук и камера",
+                words,
                 String::new(),
                 scale,
             )
@@ -510,7 +512,7 @@ impl Rustgram {
                     .text_color(c("historyTextInFg"))
                     .text_size(px(size as f32))
                     .line_height(px(crate::messages::rich::line_height()))
-                    .child("Так будут выглядеть сообщения"),
+                    .child(t("own_this_is_how_messages")),
             );
         let double = |id: &'static str, label, quick: bool| {
             choice(id, label, layout.quick == quick)
@@ -569,17 +571,17 @@ impl Rustgram {
         body.extend(backdrop);
         body.extend([
             gap().into_any_element(),
-            head("Размер текста сообщений").into_any_element(),
+            head(t("own_text_size_of_messages")).into_any_element(),
             sizes.into_any_element(),
             sample.into_any_element(),
             gap().into_any_element(),
-            head("Отправка сообщений").into_any_element(),
-            send("send-enter", "Enter, новая строка – Shift+Enter", false).into_any_element(),
-            send("send-ctrl", "Ctrl+Enter, новая строка – Enter", true).child(bell).into_any_element(),
+            head(t("lng_admin_log_banned_send_messages")).into_any_element(),
+            send("send-enter", t("own_enter_new_line_shift"), false).into_any_element(),
+            send("send-ctrl", t("own_ctrl_enter_new_line"), true).child(bell).into_any_element(),
             gap().into_any_element(),
-            head("Двойной клик по сообщению").into_any_element(),
-            double("double-reply", "Ответить", false),
-            double("double-react", "Поставить реакцию", true),
+            head(t("own_double_click_on_a")).into_any_element(),
+            double("double-reply", t("lng_context_reply_msg"), false),
+            double("double-react", t("own_set_a_reaction"), true),
             row("quick-reaction", t("lng_settings_chat_reactions_title"), String::new())
                 .child(quick)
                 .on_click(cx.listener(|this, _, window, cx| this.turn_to(Page::Quick, window, cx)))
@@ -616,11 +618,11 @@ impl Rustgram {
     }
 
     pub fn folders_page(&self, scale: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut body = vec![head("Мои папки").into_any_element()];
+        let mut body = vec![head(t("lng_filters_subtitle")).into_any_element()];
         for folder in self.folders.iter().filter(|folder| folder.id != model::ALL) {
             let id = folder.id;
             let count = self.chats.iter().filter(|chat| chat.lists.contains_key(&id)).count();
-            let count = format!("{count} {}", plural(count as i32, ["чат", "чата", "чатов"]));
+            let count = format!("{count} {}", word(count as i32, "own_word_chats"));
             body.push(
                 plain_row(format!("settings-folder-{id}"))
                     .child(
@@ -646,26 +648,26 @@ impl Rustgram {
         body.push(
             plain_row("settings-new-folder")
                 .text_color(c("windowActiveTextFg"))
-                .child("Создать папку")
+                .child(t("own_create_a_folder"))
                 .on_click(cx.listener(|this, _, window, cx| this.new_folder(None, window, cx)))
                 .into_any_element(),
         );
         body.push(
-            note("Правая кнопка мыши на папке – порядок и удаление.").into_any_element(),
+            note(t("own_right_click_a_folder")).into_any_element(),
         );
         body.push(gap().into_any_element());
         body.extend(self.folder_look_rows(cx));
         body.push(gap().into_any_element());
         body.push(
-            toggle("folder-tags", "Метки папок в списке чатов", self.folder_tags)
+            toggle("folder-tags", t("own_folder_tags_in_the"), self.folder_tags)
                 .on_click(cx.listener(|this, _, _, cx| this.turn_folder_tags(cx)))
                 .into_any_element(),
         );
-        body.push(note("Работают только с Telegram Premium. Цвет выбирается в самой папке.").into_any_element());
+        body.push(note(t("own_they_work_only_with")).into_any_element());
         let offers = self.settings.as_ref().map_or(&[][..], |settings| &settings.offers);
         if !offers.is_empty() {
             body.push(gap().into_any_element());
-            body.push(head("Рекомендованные").into_any_element());
+            body.push(head(t("own_recommended")).into_any_element());
         }
         for (at, offer) in offers.iter().enumerate() {
             let folder = offer.folder.clone();
@@ -686,7 +688,7 @@ impl Rustgram {
                             .flex_none()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(c("windowActiveTextFg"))
-                            .child("Добавить"),
+                            .child(t("lng_chatbots_add")),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.store_folder(None, folder.clone(), cx);

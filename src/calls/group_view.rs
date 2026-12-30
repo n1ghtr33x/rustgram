@@ -1,5 +1,6 @@
 //! What the user sees of the calls of groups; they themselves are in `group_call`.
 
+use crate::kit::lang::say;
 use crate::{
     kit::anim,
     kit::boxes::Dialog,
@@ -78,11 +79,11 @@ fn people(count: i32) -> String {
 /// What is written under a name, and in which colour
 fn state(member: &Member) -> (String, &'static str) {
     let (text, color) = match member {
-        m if m.silenced => ("звук выключен для вас", "windowSubTextFg"),
-        m if m.hand => ("хочет говорить", "windowActiveTextFg"),
-        m if m.speaks() => ("говорит", "windowActiveTextFg"),
+        m if m.silenced => (t("own_muted_for_you"), "windowSubTextFg"),
+        m if m.hand => (t("own_wants_to_speak"), "windowActiveTextFg"),
+        m if m.speaks() => (t("lng_group_call_active"), "windowActiveTextFg"),
         m if !m.about.is_empty() => (m.about.as_str(), "windowSubTextFg"),
-        _ => ("слушает", "windowSubTextFg"),
+        _ => (t("lng_group_call_blockchain_only_status"), "windowSubTextFg"),
     };
     match member.volume {
         0 | 10_000 => (text.into(), color),
@@ -114,10 +115,10 @@ impl Rustgram {
         }
         let word = self.room_word(chat);
         let (about, action) = match (info.start, info.manages) {
-            (0, _) => (people(info.count), "Присоединиться"),
-            (date, true) => (begins(date), "Начать"),
-            (date, false) if info.remind => (begins(date), "Не напоминать"),
-            (date, false) => (begins(date), "Напомнить"),
+            (0, _) => (people(info.count), t("lng_iv_join_channel")),
+            (date, true) => (begins(date), t("lng_group_call_recording_start_button")),
+            (date, false) if info.remind => (begins(date), t("own_dont_remind_me")),
+            (date, false) => (begins(date), t("lng_group_call_set_reminder")),
         };
         let waits = info.start != 0;
         Some(
@@ -263,7 +264,7 @@ impl Rustgram {
 
     fn room_status(&self, group: &Group) -> String {
         if !group.connected {
-            return "Соединение...".into();
+            return t("lng_connecting").into();
         }
         // Telegram counts a little later than people come.
         let known = self.rooms.get(&group.room).map_or(0, |info| info.count);
@@ -274,7 +275,7 @@ impl Rustgram {
         let id = member.id;
         let mut name = self.member_name(id);
         if name.is_empty() {
-            name = "Неизвестный участник".into();
+            name = t("own_unknown_participant").into();
         }
         let photo = match self.people.get(&id) {
             Some(person) => self.files.get(&person.photo),
@@ -282,7 +283,7 @@ impl Rustgram {
         };
         let (heard, speaking) = (group.heard.get(&id), member.speaks());
         let (about, color) = state(member);
-        let label = if member.me { format!("{name} (вы)") } else { name.clone() };
+        let label = if member.me { say("own_you", &[("name", &name)]) } else { name.clone() };
         let films = [("room-screen", &member.screen), ("room-camera", &member.camera)];
         let films: Vec<_> = films
             .into_iter()
@@ -359,10 +360,10 @@ impl Rustgram {
         let color = |on| if on { "windowBgActive" } else { "windowBgOver" };
         let raised = group.me().is_some_and(|me| me.hand);
         let (microphone, tone, label) = match (group.forbidden(), group.silent()) {
-            (true, _) if raised => ("calls_group_calls_raised_hand", Tone::Forced, "Опустить руку"),
-            (true, _) => ("calls_group_calls_raised_hand", Tone::Forced, "Поднять руку"),
-            (_, true) => ("calls_call_record_muted", Tone::Muted, "Включить"),
-            _ => ("calls_call_record_active", Tone::Live, "Микрофон"),
+            (true, _) if raised => ("calls_group_calls_raised_hand", Tone::Forced, t("lng_group_call_context_remove_hand")),
+            (true, _) => ("calls_group_calls_raised_hand", Tone::Forced, t("own_raise_your_hand")),
+            (_, true) => ("calls_call_record_muted", Tone::Muted, t("own_turn_on")),
+            _ => ("calls_call_record_active", Tone::Live, t("lng_group_call_microphone")),
         };
         let camera_icon = if camera { "calls_call_camera_active" } else { "calls_call_camera_muted" };
         div()
@@ -371,13 +372,13 @@ impl Rustgram {
             .flex()
             .justify_center()
             .when(info.films, |el| {
-                el.child(round("room-film", camera_icon, color(camera), "Камера").on_click(cx.listener(
+                el.child(round("room-film", camera_icon, color(camera), t("lng_attach_camera")).on_click(cx.listener(
                     move |this, _, _, cx| {
                         let source = (!camera).then(|| this.camera());
                         this.show_in_room(source, cx)
                     },
                 )))
-                .child(round("room-share", "calls_group_calls_share", color(screen), "Экран").on_click(
+                .child(round("room-share", "calls_group_calls_share", color(screen), t("lng_group_call_screen")).on_click(
                     cx.listener(move |this, _, window, cx| {
                         if screen { this.share_in_room(None, cx) } else { this.offer_screens(window, cx) }
                     }),
@@ -395,7 +396,7 @@ impl Rustgram {
                 })
             })
             .child(
-                round("room-leave", "calls_call_discard", "callHangupBg", "Выйти")
+                round("room-leave", "calls_call_discard", "callHangupBg", t("lng_box_leave"))
                     .on_click(cx.listener(|this, _, _, cx| this.leave_room(None, cx))),
             )
     }
@@ -448,7 +449,7 @@ impl Rustgram {
                         .items_center()
                         .justify_center()
                         .text_color(c("windowFgActive"))
-                        .child("Ждём картинку...")
+                        .child(t("own_waiting_for_the_picture"))
                 })
                 .children(shown)
                 .children(caption)
@@ -564,7 +565,7 @@ impl Rustgram {
             .map(|id| {
                 let member = Member {
                     id: *id,
-                    about: "есть доступ к звонку".into(),
+                    about: t("own_has_access_to_the").into(),
                     muted: true,
                     me: *id == self.me,
                     volume: 10_000,
@@ -587,12 +588,12 @@ impl Rustgram {
                         .mt(px(2.))
                         .text_size(px(11.))
                         .text_color(c("windowSubTextFg"))
-                        .child("Если у всех те же эмодзи, звонок защищён"),
+                        .child(t("own_if_everyone_has_the")),
                 )
         });
         let empty = rows.is_empty().then(|| {
             div().p(px(18.)).text_center().text_color(c("windowSubTextFg")).child(
-                if group.connected { "Список участников пока пуст" } else { "Подключаемся..." },
+                if group.connected { t("own_the_list_of_participants") } else { t("own_connecting") },
             )
         });
         let list = div()
@@ -731,19 +732,19 @@ impl Rustgram {
             let [mute, allow, hush, hear] = member.may;
             if !member.me {
                 if member.muted && allow && !member.free {
-                    add("room-allow", "menu_unmute", "Разрешить говорить", Box::new(move |this, cx| {
+                    add("room-allow", "menu_unmute", t("lng_group_call_context_unmute"), Box::new(move |this, cx| {
                         this.mute_member(id, false, cx)
                     }));
                 } else if !member.muted && mute {
-                    add("room-hush", "menu_mute", "Выключить микрофон", Box::new(move |this, cx| {
+                    add("room-hush", "menu_mute", t("own_turn_the_microphone_off"), Box::new(move |this, cx| {
                         this.mute_member(id, true, cx)
                     }));
                 } else if hush && !member.silenced {
-                    add("room-deaf", "menu_mute", "Не слышать", Box::new(move |this, cx| {
+                    add("room-deaf", "menu_mute", t("own_mute_for_me"), Box::new(move |this, cx| {
                         this.mute_member(id, true, cx)
                     }));
                 } else if hear && member.silenced {
-                    add("room-hear", "menu_unmute", "Снова слышать", Box::new(move |this, cx| {
+                    add("room-hear", "menu_unmute", t("own_unmute_for_me"), Box::new(move |this, cx| {
                         this.mute_member(id, false, cx)
                     }));
                 }
@@ -760,13 +761,14 @@ impl Rustgram {
             }
             let owned = self.rooms.get(&group.room).is_some_and(|info| info.owned);
             let (me, room) = (member.me, group.room);
-            add("room-profile", "menu_profile", "Показать профиль", Box::new(move |this, cx| {
+            add("room-profile", "menu_profile", t("lng_context_view_profile"), Box::new(move |this, cx| {
                 this.close_room_menus();
                 this.call_forward(cx);
                 this.open_profile(id, cx)
             }));
             if owned && !me {
-                items.push(menu_item("room-kick", "menu_remove", "Удалить из звонка", scale).on_click(
+                let words = t("own_remove_from_the_call");
+                items.push(menu_item("room-kick", "menu_remove", words, scale).on_click(
                     cx.listener(move |this, _, window, cx| {
                         this.close_room_menus();
                         this.ask(Dialog::LinkCall(Step::Remove { room, user: id }), window, cx)
@@ -777,8 +779,9 @@ impl Rustgram {
         } else {
             let at = group.more?;
             let info = self.rooms.get(&group.room)?;
+            let words = t("own_copy_the_link");
             items.push(
-                menu_item("room-link", "menu_link", "Скопировать ссылку", scale)
+                menu_item("room-link", "menu_link", words, scale)
                     .on_click(cx.listener(|this, _, window, cx| this.take_room_link(false, window, cx))),
             );
             let share = t("lng_group_invite_share");
@@ -788,11 +791,13 @@ impl Rustgram {
             );
             if group.way.is_none() {
                 let room = group.room;
-                items.push(menu_item("room-call-in", "menu_invite", "Позвать участников", scale).on_click(
+                let words = t("own_invite_participants");
+                items.push(menu_item("room-call-in", "menu_invite", words, scale).on_click(
                     cx.listener(|this, _, window, cx| this.ask_people_in(window, cx)),
                 ));
                 if info.manages {
-                    items.push(menu_item("room-name", "menu_edit", "Название звонка", scale).on_click(
+                    let words = t("own_call_title");
+                    items.push(menu_item("room-name", "menu_edit", words, scale).on_click(
                         cx.listener(move |this, _, window, cx| {
                             this.close_room_menus();
                             this.ask_form(crate::settings::account::Step::Room { room }, window, cx)
@@ -802,11 +807,13 @@ impl Rustgram {
             }
             if group.way.is_some() {
                 let room = group.room;
-                items.push(menu_item("room-invite", "menu_invite", "Позвать людей", scale).on_click(
+                let words = t("own_invite_people");
+                items.push(menu_item("room-invite", "menu_invite", words, scale).on_click(
                     cx.listener(|this, _, window, cx| this.ask_people_in(window, cx)),
                 ));
                 if info.owned {
-                    items.push(menu_item("room-new-link", "menu_link", "Сменить ссылку", scale).on_click(
+                    let words = t("own_change_the_link");
+                    items.push(menu_item("room-new-link", "menu_link", words, scale).on_click(
                         cx.listener(move |this, _, window, cx| {
                             this.close_room_menus();
                             this.ask(Dialog::LinkCall(Step::NewLink { room }), window, cx)
@@ -814,7 +821,8 @@ impl Rustgram {
                     ));
                 }
             }
-            items.push(menu_item("room-devices", "menu_settings", "Звук и камера", scale).on_click(
+            let words = t("lng_settings_section_devices");
+            items.push(menu_item("room-devices", "menu_settings", words, scale).on_click(
                 cx.listener(|this, _, window, cx| {
                     if let Some(group) = &mut this.group {
                         group.more = None;
@@ -824,9 +832,9 @@ impl Rustgram {
             ));
             if info.may_quiet {
                 let (icon, label) = if info.quiet {
-                    ("menu_unmute", "Новым можно говорить")
+                    ("menu_unmute", t("own_new_ones_can_speak"))
                 } else {
-                    ("menu_mute", "Новые только слушают")
+                    ("menu_mute", t("own_new_ones_only_listen"))
                 };
                 items.push(
                     menu_item("room-quiet", icon, label, scale)
@@ -834,7 +842,7 @@ impl Rustgram {
                 );
             }
             if info.may_words {
-                let label = if info.words { "Запретить сообщения" } else { "Разрешить сообщения" };
+                let label = if info.words { t("own_forbid_messages") } else { t("own_allow_messages") };
                 items.push(
                     menu_item("room-words-may", "menu_reply", label, scale)
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_room_words(cx))),
@@ -842,7 +850,8 @@ impl Rustgram {
             }
             if info.manages || info.owned {
                 let (chat, room) = (group.chat, group.room);
-                items.push(menu_item("room-end", "menu_block", "Завершить для всех", scale).on_click(
+                let words = t("own_end_for_everyone");
+                items.push(menu_item("room-end", "menu_block", words, scale).on_click(
                     cx.listener(move |this, _, window, cx| {
                         if let Some(group) = &mut this.group {
                             group.more = None;

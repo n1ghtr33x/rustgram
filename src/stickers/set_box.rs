@@ -77,10 +77,10 @@ impl Rustgram {
             let answer = answer.await;
             let _ = this.update_in(cx, |this, window, cx| match answer {
                 Ok(Some(set)) => this.present_set(set, window, cx),
-                Ok(None) => this.notify_user("Этот стикер не входит в набор".into(), cx),
+                Ok(None) => this.notify_user(t("own_this_sticker_is_not").into(), cx),
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.notify_user("Не удалось открыть набор".into(), cx);
+                    this.notify_user(t("own_could_not_open_the_set").into(), cx);
                 }
             });
         })
@@ -276,7 +276,7 @@ impl Rustgram {
         let note = match (order, set.owned, write) {
             (Some(_), ..) => t("own_set_order_about"),
             (_, true, _) => t("own_set_own_about"),
-            (_, _, true) => "Нажмите на стикер, чтобы отправить его.",
+            (_, _, true) => t("own_press_a_sticker_to"),
             _ => "",
         };
         let more = div()

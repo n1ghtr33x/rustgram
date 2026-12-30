@@ -1,5 +1,6 @@
 //! Formatting what is being written: the boxes for links and blocks of code.
 
+use crate::kit::lang::t;
 use crate::{
     kit::boxes::Dialog,
     kit::input::TextInput,
@@ -19,15 +20,15 @@ impl Rustgram {
     /// The box in which a link is made or changed.
     pub fn ask_link(&mut self, field: Entity<TextInput>, window: &mut Window, cx: &mut Context<Self>) {
         let (part, text, url) = field.read(cx).link_here();
-        let text = self.box_field("Текст", &text, window, cx);
-        let url = self.box_field("Ссылка", &url, window, cx);
+        let text = self.box_field(t("lng_article_insert_text"), &text, window, cx);
+        let url = self.box_field(t("lng_create_group_link"), &url, window, cx);
         self.ask(Dialog::Link { field, part, text, url }, window, cx);
     }
 
     /// The box that asks for the language of a block of code.
     pub fn ask_code(&mut self, field: Entity<TextInput>, window: &mut Window, cx: &mut Context<Self>) {
         let Some((part, language)) = field.read(cx).code_here() else { return };
-        let language = self.box_field("Язык, например python", &language, window, cx);
+        let language = self.box_field(t("own_a_language_for_example"), &language, window, cx);
         self.ask(Dialog::Code { field, part, language }, window, cx);
     }
 
@@ -47,7 +48,7 @@ impl Rustgram {
         let (field, part) = (field.clone(), part.clone());
         let (text, url) = (text.read(cx).text().to_string(), url.read(cx).text().to_string());
         let Some(url) = address(&url) else {
-            self.notify_user("Проверьте адрес ссылки".into(), cx);
+            self.notify_user(t("own_check_the_address_of").into(), cx);
             return;
         };
         let text = if text.trim().is_empty() { url.clone() } else { text };

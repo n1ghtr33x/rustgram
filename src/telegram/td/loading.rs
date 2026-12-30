@@ -1,5 +1,6 @@
 //! Loading chats, messages and what is around them.
 
+use crate::kit::lang::t;
 use super::*;
 use crate::{
     media::options::Kind,
@@ -157,7 +158,7 @@ impl Rustgram {
                 match found {
                     Some(found) => *reply = found,
                     None => {
-                        reply.text = "Удалённое сообщение".into();
+                        reply.text = t("lng_deleted_message").into();
                         reply.custom.clear();
                     }
                 }

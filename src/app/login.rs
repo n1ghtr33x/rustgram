@@ -236,7 +236,7 @@ pub fn qr(link: &str, scale: f32) -> Div {
 // one while that fades in; it is the same picture but for its token.
 fn qr_code(link: &str, scale: f32, fade: bool) -> Div {
     let Ok(code) = QrCode::with_error_correction_level(link, EcLevel::Q) else {
-        return error("Не удалось нарисовать QR-код".into());
+        return error(t("own_could_not_draw_the").into());
     };
     let modules = code.width();
     let dark: Vec<bool> = code.to_colors().into_iter().map(|m| m == Color::Dark).collect();
@@ -768,17 +768,16 @@ impl Rustgram {
         let page = match self.login.as_ref() {
             Some(Login::Connecting) => page.child(note(t("lng_connecting"))),
             Some(Login::Failed(message)) => {
-                page.child(title("Не удалось войти")).child(error(message.clone()))
+                page.child(title(t("lng_url_auth_phone_toast_bad_title"))).child(error(message.clone()))
             }
             Some(Login::NeedConfig(problem)) => page
-                .child(title("Нужен ключ приложения"))
+                .child(title(t("own_an_application_key_is")))
                 .child(note(
-                    "Получите api_id и api_hash на my.telegram.org, скопируйте файл \
-                     config.example.toml под именем config.toml и впишите их туда.",
+                    t("own_get_api_id_and"),
                 ))
                 .children(problem.clone().map(error))
                 .child(
-                    active_button("retry", "Готово, подключиться")
+                    active_button("retry", t("own_done_connect"))
                         .on_click(cx.listener(|this, _, _, cx| this.connect(cx))),
                 )
                 .child(
@@ -786,7 +785,7 @@ impl Rustgram {
                         .id("demo")
                         .cursor_pointer()
                         .text_color(c("windowActiveTextFg"))
-                        .child("Посмотреть на примере")
+                        .child(t("own_look_at_an_example"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.show_demo(None, window, cx)
                         })),
@@ -801,7 +800,7 @@ impl Rustgram {
                     .id("login-proxy")
                     .cursor_pointer()
                     .text_color(c("windowActiveTextFg"))
-                    .child("Прокси")
+                    .child(t("own_proxy"))
                     .on_click(cx.listener(|this, _, window, cx| this.ask_proxies(window, cx))),
             )
         });
@@ -811,7 +810,7 @@ impl Rustgram {
                     .id("leave")
                     .cursor_pointer()
                     .text_color(c("windowActiveTextFg"))
-                    .child("Назад к другому аккаунту")
+                    .child(t("own_back_to_the_other"))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(Ask::Leave))),
             )
         })

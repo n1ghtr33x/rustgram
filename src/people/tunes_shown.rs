@@ -1,5 +1,6 @@
 //! Music that people show in their profiles.
 
+use crate::kit::lang::{say, t};
 use crate::{
     telegram::model::{Card, CardKind, Message},
     people::profile::Section,
@@ -76,7 +77,7 @@ impl Rustgram {
 
     /// Puts a song into the user's profile or takes it out.
     pub fn show_tune(&mut self, file: i32, show: bool, cx: &mut Context<Self>) {
-        let text = if show { "Музыка добавлена в профиль" } else { "Музыка убрана из профиля" };
+        let text = if show { t("own_the_music_is_added") } else { t("own_the_music_is_removed") };
         let Some(client) = self.client() else {
             if !show {
                 self.tune_gone(file);
@@ -97,7 +98,7 @@ impl Rustgram {
                 }
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.notify_user(format!("Не получилось: {}", error.message), cx);
+                    this.notify_user(say("own_it_did_not_work", &[("message", &error.message)]), cx);
                 }
             });
         })

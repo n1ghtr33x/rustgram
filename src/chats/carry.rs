@@ -1,6 +1,7 @@
 //! What the mouse carries over the list: chats to a folder, a folder to its
 //! place among the others, and files to a chat.
 
+use crate::kit::lang::t;
 use crate::{
     chats::{
         moving::{Shift, give_way},
@@ -282,7 +283,7 @@ impl Rustgram {
         let main = order.iter().position(|id| *id == ALL).unwrap_or(0);
         let order = order.into_iter().filter(|id| *id != ALL).collect();
         let request = functions::reorder_chat_folders(order, main as i32, client);
-        self.attempt("Не удалось переместить папку", cx, request);
+        self.attempt(t("own_could_not_move_the"), cx, request);
     }
 
     /// Goes on with the folders that make way. Called with every frame.

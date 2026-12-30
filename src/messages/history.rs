@@ -1,6 +1,7 @@
 //! Loads older and newer messages while the chat is scrolled, and opens old
 //! messages in the middle of the history.
 
+use crate::kit::lang::{say, t};
 use crate::{
     kit::anim,
     kit::icons::icon,
@@ -497,7 +498,7 @@ impl Rustgram {
                         this.jump_to(jump, cx);
                     }
                     if let Some(error) = failed {
-                        let text = format!("Не удалось загрузить сообщения: {}", error.message);
+                        let text = say("own_could_not_load_the_messages", &[("message", &error.message)]);
                         this.notify_user(text, cx);
                     }
                 }
@@ -671,7 +672,7 @@ impl Rustgram {
         }
         let Some(chat) = self.selected.filter(|_| id != 0) else { return };
         let Some(client) = self.td.as_ref().map(|td| td.client) else {
-            self.notify_user("В примере этого сообщения нет".into(), cx);
+            self.notify_user(t("own_this_message_is_not").into(), cx);
             return;
         };
         if self.thread.is_some() {
@@ -703,7 +704,7 @@ impl Rustgram {
                     if this.chat(chat).is_some_and(|chat| chat.start == i64::MAX) {
                         this.load_history(chat, cx);
                     }
-                    this.notify_user("Сообщение удалено или недоступно".into(), cx);
+                    this.notify_user(t("own_the_message_was_deleted").into(), cx);
                     return;
                 }
                 if let Some(chat) = this.chat_mut(chat) {
@@ -728,7 +729,7 @@ impl Rustgram {
         let Some(thread) = &mut self.thread else { return };
         // It would be here already.
         if (thread.start..=thread.end).contains(&id) {
-            self.notify_user("Этого сообщения здесь нет".into(), cx);
+            self.notify_user(t("own_this_message_is_not_here").into(), cx);
             return;
         }
         let place = Place::of(thread);
@@ -747,7 +748,7 @@ impl Rustgram {
                     }
                 };
                 if !found.iter().any(|m: &types::Message| m.id == id) {
-                    this.notify_user("Сообщение удалено или недоступно".into(), cx);
+                    this.notify_user(t("own_the_message_was_deleted").into(), cx);
                     return;
                 }
                 for message in found.iter().rev() {

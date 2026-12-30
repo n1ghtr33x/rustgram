@@ -3,6 +3,7 @@
 //! boxes/edit_privacy_box.cpp and the controllers of
 //! settings/settings_privacy_controllers.cpp.
 
+use crate::kit::lang::t;
 use super::*;
 use crate::{
     kit::emoji,
@@ -145,7 +146,7 @@ impl Rustgram {
 
     pub fn messages_page(&self, settings: &Settings, scale: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(now) = settings.newcomers.as_ref().map(Writers::read) else {
-            return vec![note("Загружаем...").pt(px(14.)).into_any_element()];
+            return vec![note(t("own_loading")).pt(px(14.)).into_any_element()];
         };
         let paying = matches!(now, Writers::Paying(_));
         // Without this option Telegram takes no stars from anybody here.

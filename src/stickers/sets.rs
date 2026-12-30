@@ -537,7 +537,7 @@ impl Rustgram {
                 Ok(StickerSet::StickerSet(set)) => this.present_set(set, window, cx),
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.notify_user("Не удалось открыть набор".into(), cx);
+                    this.notify_user(t("own_could_not_open_the_set").into(), cx);
                 }
             });
         })

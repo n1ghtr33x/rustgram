@@ -1,5 +1,6 @@
 //! Signing in by phone number, step by step as Telegram asks.
 
+use crate::kit::lang::say;
 use crate::{
     settings::account::{describe, explain, phone_number},
     kit::input::{InputEvent, TextInput},
@@ -211,8 +212,8 @@ impl Want {
     fn hint(self) -> &'static str {
         match self {
             Want::Phone => "",
-            Want::Code | Want::EmailCode => "Код",
-            Want::Email => "Адрес почты",
+            Want::Code | Want::EmailCode => t("lng_code_ph"),
+            Want::Email => t("own_email_address"),
         }
     }
 }
@@ -317,8 +318,7 @@ impl Rustgram {
     }
 
     fn ask_number(&mut self, cx: &mut Context<Self>) {
-        let words = "Сторонним программам Telegram не всегда присылает SMS: код может прийти в \
-                     сам Telegram на другом устройстве.";
+        let words = t("own_telegram_does_not_always");
         self.show_entry(Want::Phone, words.into(), 0, cx);
     }
 
@@ -334,18 +334,18 @@ impl Rustgram {
             }
             AuthorizationState::WaitEmailAddress(_) => self.show_entry(
                 Want::Email,
-                "Telegram просит привязать почту. На неё придёт код для входа.".into(),
+                t("own_telegram_asks_you_to").into(),
                 0,
                 cx,
             ),
             AuthorizationState::WaitEmailCode(state) => {
                 let (to, digits) = (&state.code_info.email_address_pattern, state.code_info.length.max(0) as usize);
-                self.show_entry(Want::EmailCode, format!("Мы отправили код на {to}."), digits, cx);
+                self.show_entry(Want::EmailCode, say("own_we_have_sent_the", &[("to", &to)]), digits, cx);
             }
             AuthorizationState::WaitRegistration(_) => {
                 self.ask_number(cx);
                 self.entry_failed(
-                    "На этом номере ещё нет аккаунта. Создайте его в Telegram на телефоне.".into(),
+                    t("own_there_is_no_account").into(),
                     cx,
                 );
             }
@@ -390,8 +390,8 @@ impl Rustgram {
         let phone = phone_number(&text);
         let problem = match want {
             Want::Phone if phone.is_none() => t("lng_bad_phone"),
-            Want::Email if !text.contains('@') => "Введите адрес почты",
-            _ if text.is_empty() => "Введите код",
+            Want::Email if !text.contains('@') => t("own_enter_an_email_address"),
+            _ if text.is_empty() => t("lng_change_phone_code_title"),
             _ => "",
         };
         if !problem.is_empty() {
@@ -403,7 +403,7 @@ impl Rustgram {
         let Some(client) = self.td.as_ref().map(|td| td.client) else {
             match want {
                 Want::Phone => {
-                    let words = format!("{}. В примере код всегда 12345.", phone.unwrap_or_default());
+                    let words = say("own_in_the_example_the", &[("unwrap_or_default", &phone.unwrap_or_default())]);
                     self.show_entry(Want::Code, words, 5, cx);
                     self.entry_robot(Robot::Waits(Instant::now() + Duration::from_secs(65)), cx);
                 }
@@ -444,7 +444,7 @@ impl Rustgram {
             let _ = this.update(cx, |this, cx| match result {
                 Ok(()) => {}
                 Err(error) if error.message.contains("can't be resent") => this.entry_failed(
-                    "Пока нельзя отправить код ещё раз, подождите немного".into(),
+                    t("own_the_code_cant_be").into(),
                     cx,
                 ),
                 Err(error) => this.entry_failed(explain(&error.message), cx),
@@ -459,7 +459,7 @@ impl Rustgram {
         match self.td.as_ref().map(|td| td.client) {
             Some(client) => {
                 self.login = Some(Login::Connecting);
-                self.attempt("Не получилось начать вход заново", cx, functions::close(client));
+                self.attempt(t("own_could_not_start_signing"), cx, functions::close(client));
             }
             None => {
                 self.ask_number(cx);

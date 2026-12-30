@@ -234,7 +234,7 @@ impl Note {
             title: "Rustgram".into(),
             account: None,
             author: None,
-            text: "Новое сообщение".into(),
+            text: t("lng_notification_preview").into(),
             custom: Vec::new(),
             photo: None,
             hides: true,
@@ -1394,7 +1394,7 @@ impl Popup {
 
     fn start_reply(view: &Entity<Self>, window: &mut Window, cx: &mut App) {
         let input = cx.new(|cx| {
-            TextInput::new("Написать ответ...", cx)
+            TextInput::new(t("own_write_a_reply"), cx)
         });
         // The window has the field, so the field may not have the window.
         let sender = view.downgrade();
@@ -1580,7 +1580,7 @@ impl Render for Popup {
                     .cursor_pointer()
                     .text_color(c("lightButtonFg"))
                     .hover(|s| s.bg(c("lightButtonBgOver")))
-                    .child("Скрыть все")
+                    .child(t("lng_admin_log_hide_all"))
                     .on_click(move |_, _, cx| close(cx))
                     .into_any_element()
             }

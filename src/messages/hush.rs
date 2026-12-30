@@ -1,5 +1,6 @@
 //! Posting to a channel without a sound, and facts checked by others.
 
+use crate::kit::lang::t;
 use crate::{
     kit::icons::icon,
     messages::later::How,
@@ -27,7 +28,7 @@ pub fn fact_view(text: &SharedString, accent: Hsla) -> Div {
         .rounded(px(4.))
         .bg(accent.opacity(0.1))
         .child(
-            div().font_weight(FontWeight::SEMIBOLD).text_color(accent).child("Проверка фактов"),
+            div().font_weight(FontWeight::SEMIBOLD).text_color(accent).child(t("lng_factcheck_title")),
         )
         .child(div().child(text.clone()))
 }
@@ -73,15 +74,15 @@ impl Rustgram {
                     let on = !this.hushed.contains(&chat);
                     this.note_hushed(chat, on);
                     let text = if on {
-                        "Подписчики получат посты без звука"
+                        t("own_subscribers_will_get_the")
                     } else {
-                        "Подписчики услышат звук новых постов"
+                        t("own_subscribers_will_hear_the")
                     };
                     this.notify_user(text.into(), cx);
                     if let Some(client) = this.client() {
                         let request =
                             functions::toggle_chat_default_disable_notification(chat, on, client);
-                        this.attempt("Не удалось изменить звук постов", cx, request);
+                        this.attempt(t("own_could_not_change_the_sound_of"), cx, request);
                     }
                 })),
         )

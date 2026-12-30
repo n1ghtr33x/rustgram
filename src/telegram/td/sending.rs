@@ -1,5 +1,6 @@
 //! Sending, editing and deleting messages.
 
+use crate::kit::lang::{say, t};
 use super::*;
 use crate::{
     media::attach::Attachment,
@@ -216,7 +217,7 @@ impl Rustgram {
 
     pub fn not_sent(&mut self, error: &types::Error, cx: &mut Context<Self>) {
         eprintln!("TDLib: {} {}", error.code, error.message);
-        self.notify_user(format!("Не удалось отправить: {}", error.message), cx);
+        self.notify_user(say("own_could_not_send", &[("message", &error.message)]), cx);
     }
 
     pub fn save_edit(&mut self, chat: i64, message: Message, text: Written, cx: &mut Context<Self>) {
@@ -273,7 +274,7 @@ impl Rustgram {
             if let Err(error) = result {
                 eprintln!("TDLib: {} {}", error.code, error.message);
                 let _ = this.update(cx, |this, cx| {
-                    this.notify_user(format!("Не удалось изменить: {}", error.message), cx);
+                    this.notify_user(say("own_could_not_change_it", &[("message", &error.message)]), cx);
                     // Nothing that was written is lost.
                     if this.selected == Some(chat)
                         && this.editing.is_none()
@@ -299,7 +300,7 @@ impl Rustgram {
         cx.notify();
         if let Some(td) = &self.td {
             let request = functions::delete_messages(chat, ids, revoke, td.client);
-            self.attempt("Не удалось удалить", cx, request);
+            self.attempt(t("own_could_not_delete"), cx, request);
             return;
         }
         if self.playing.borrow().as_ref().is_some_and(|player| ids.iter().any(|id| player.plays(chat, *id))) {

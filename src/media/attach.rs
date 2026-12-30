@@ -1,5 +1,6 @@
 //! Sending photos, videos and files: picking, preparing and the box with a caption.
 
+use crate::kit::lang::say;
 use crate::{
     editor::{Edits, Scene, can_edit},
     kit::icons::icon,
@@ -302,7 +303,7 @@ impl Rustgram {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("Выбрать файлы".into()),
+            prompt: Some(t("own_choose_files").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = picked.await {
@@ -381,7 +382,7 @@ impl Rustgram {
         let free = ALBUM.saturating_sub(self.photos.len());
         if sources.len() > free {
             sources.truncate(free);
-            self.notify_user(format!("За раз можно отправить не больше {ALBUM} файлов"), cx);
+            self.notify_user(say("own_you_can_send_no", &[("ALBUM", &ALBUM)]), cx);
         }
         let work = cx.background_executor().spawn(async move {
             sources.iter().map(|source| prepare(source, &outgoing())).collect::<Vec<_>>()
@@ -398,7 +399,7 @@ impl Rustgram {
                         Ok(_) => {}
                         Err(error) => {
                             eprintln!("attachment: {error:#}");
-                            let text = "Это не удалось прикрепить: пустой файл, папка или нет доступа";
+                            let text = t("own_this_could_not_be");
                             this.notify_user(text.into(), cx);
                         }
                     }
@@ -493,14 +494,14 @@ impl Rustgram {
             self.photos.iter().partition(|photo| self.as_files || photo.plain);
         let films = media.iter().filter(|photo| photo.film.is_some()).count();
         let title = match (count, films) {
-            _ if swap => "Заменить файл".to_string(),
-            (1, _) if !files.is_empty() => "Отправить файл".to_string(),
-            (n, _) if !files.is_empty() => format!("Отправить файлы: {n}"),
-            (1, 0) => "Отправить изображение".to_string(),
-            (1, _) => "Отправить видео".to_string(),
-            (n, 0) => format!("Отправить фото: {n}"),
-            (n, films) if n == films => format!("Отправить видео: {n}"),
-            (n, _) => format!("Отправить фото и видео: {n}"),
+            _ if swap => t("own_replace_the_file").to_string(),
+            (1, _) if !files.is_empty() => t("own_send_the_file").to_string(),
+            (n, _) if !files.is_empty() => say("own_send_files_2", &[("n", &n)]),
+            (1, 0) => t("lng_send_image").to_string(),
+            (1, _) => t("lng_send_video").to_string(),
+            (n, 0) => say("own_send_photos_2", &[("n", &n)]),
+            (n, films) if n == films => say("own_send_videos_2", &[("n", &n)]),
+            (n, _) => say("own_send_photos_and_videos", &[("n", &n)]),
         };
         // sendBoxAlbumGroupDeleteButtonIconFile
         let bin = |index: usize, color| {
@@ -667,13 +668,13 @@ impl Rustgram {
                 .child(label)
         };
         let choice = self.photos.iter().any(|photo| !photo.plain).then(|| {
-            let files = tick("as-files", "Отправить как файл, без сжатия", self.as_files);
+            let files = tick("as-files", t("own_send_as_a_file"), self.as_files);
             let files = files.on_click(cx.listener(|this, _, _, cx| {
                 this.as_files = !this.as_files;
                 cx.notify();
             }));
             div().child(files).when(!self.as_files, |el| {
-                el.child(tick("veil", "Скрыть под спойлером", self.veil).on_click(cx.listener(
+                el.child(tick("veil", t("own_hide_with_a_spoiler"), self.veil).on_click(cx.listener(
                     |this, _, _, cx| {
                         this.veil = !this.veil;
                         cx.notify();
@@ -749,10 +750,10 @@ impl Rustgram {
                                 ))
                                 .child(div().flex_1())
                             })
-                            .child(button("cancel-photos", "Отмена").on_click(
+                            .child(button("cancel-photos", t("lng_cancel")).on_click(
                                 cx.listener(|this, _, window, cx| this.cancel_photos(window, cx)),
                             ))
-                            .child(button("send-photos", if swap { "Заменить" } else { "Отправить" }).on_click(
+                            .child(button("send-photos", if swap { t("own_replace") } else { t("lng_about_random_send") }).on_click(
                                 cx.listener(|this, _, window, cx| this.send_photos(window, cx)),
                             ).on_mouse_down(MouseButton::Right, cx.listener(|this, event: &MouseDownEvent, _, cx| {
                                 this.open_send_menu(event.position, cx)

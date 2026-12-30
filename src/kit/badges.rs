@@ -1,5 +1,6 @@
 //! The signs after a name: verified, a scam, Premium, or a custom emoji.
 
+use crate::kit::lang::t;
 use crate::{
     kit::icons::icon,
     telegram::model::{Reaction, ReactionKind},
@@ -24,8 +25,8 @@ impl Badge {
     pub fn update(&mut self, status: Option<&types::VerificationStatus>, premium: bool) {
         self.verified = status.is_some_and(|status| status.is_verified);
         self.warning = match status {
-            Some(status) if status.is_scam => Some("МОШЕННИКИ"),
-            Some(status) if status.is_fake => Some("ФЕЙК"),
+            Some(status) if status.is_scam => Some(t("own_scam")),
+            Some(status) if status.is_fake => Some(t("own_fake")),
             _ => None,
         };
         self.premium = premium;

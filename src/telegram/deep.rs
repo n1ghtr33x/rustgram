@@ -1,6 +1,7 @@
 //! Links to other things inside Telegram than chats and messages: sticker sets,
 //! stories, contacts, texts to share, votes for channels and pages of the program.
 
+use crate::kit::lang::say;
 use crate::{
     kit::boxes::Dialog,
     kit::lang::t,
@@ -120,10 +121,10 @@ async fn place(kind: Kind, client: i32) -> Result<Place, types::Error> {
 /// What to say instead of an error
 fn trouble(message: &str) -> String {
     match message {
-        "STICKERSET_INVALID" => "Такого набора стикеров нет".into(),
-        "USERNAME_NOT_OCCUPIED" | "USERNAME_INVALID" => "Никого с таким именем нет".into(),
-        "Not Found" | "PHONE_NOT_OCCUPIED" => "Ничего не найдено".into(),
-        other => format!("Не удалось открыть ссылку: {other}"),
+        "STICKERSET_INVALID" => t("own_there_is_no_such_sticker").into(),
+        "USERNAME_NOT_OCCUPIED" | "USERNAME_INVALID" => t("own_there_is_nobody_with").into(),
+        "Not Found" | "PHONE_NOT_OCCUPIED" => t("own_nothing_found").into(),
+        other => say("own_could_not_open_the_link", &[("other", &other)]),
     }
 }
 
@@ -152,7 +153,7 @@ pub async fn follow(
     if let Some(chat) = chat
         && !wait_for_chat(this, chat, cx).await
     {
-        let text = "Этот чат недоступен".to_string();
+        let text = t("own_this_chat_is_not").to_string();
         let _ = this.update(cx, |this, cx| this.notify_user(text, cx));
         return;
     }
@@ -193,7 +194,7 @@ impl Rustgram {
             Place::Unknown => match crate::messages::interact::web_address(&url) {
                 // Pages of Telegram's site and what is not supported here
                 Some(url) => self.ask(Dialog::Open(url), window, cx),
-                None => self.notify_user("Такие ссылки пока не поддерживаются".into(), cx),
+                None => self.notify_user(t("own_such_links_are_not_supported").into(), cx),
             },
         }
     }
@@ -269,7 +270,7 @@ impl Rustgram {
             return;
         }
         if !free {
-            return self.notify_user("В поле ввода уже есть текст, он не изменён".into(), cx);
+            return self.notify_user(t("own_the_field_already_has").into(), cx);
         }
         self.composer.update(cx, |field, cx| field.put(text, cx));
     }

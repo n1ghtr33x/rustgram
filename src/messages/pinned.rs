@@ -374,7 +374,7 @@ impl Rustgram {
             let own = private && !more && chat != self.me;
             let silent = private || !more;
             let request = functions::pin_chat_message(chat, message, silent, own, client);
-            self.attempt("Не удалось закрепить", cx, request);
+            self.attempt(t("own_could_not_pin"), cx, request);
             return;
         }
         self.mark_pinned(chat, message, true, cx);
@@ -383,7 +383,7 @@ impl Rustgram {
     pub fn unpin(&mut self, chat: i64, message: i64, cx: &mut Context<Self>) {
         if let Some(client) = self.td.as_ref().map(|td| td.client) {
             let request = functions::unpin_chat_message(chat, message, client);
-            self.attempt("Не удалось открепить", cx, request);
+            self.attempt(t("own_could_not_unpin"), cx, request);
             return;
         }
         self.mark_pinned(chat, message, false, cx);

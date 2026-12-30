@@ -1,11 +1,12 @@
 //! Several messages chosen at once, to forward, delete or copy them together.
 
+use crate::kit::lang::{say, word};
 use crate::{
     kit::anim,
     kit::boxes::Dialog,
     messages::forward::Parcel,
     kit::icons::icon,
-    telegram::model::{self, Message, plural},
+    telegram::model::{self, Message},
     kit::{lang::t, theme::c},
     ui::{Row, Rustgram, RowContext, menu_item},
 };
@@ -335,7 +336,7 @@ impl Rustgram {
             });
         }
         if chosen.ids.len() > MOST {
-            self.notify_user(format!("За раз можно выбрать до {MOST} сообщений"), cx);
+            self.notify_user(say("own_you_can_choose_up", &[("MOST", &MOST)]), cx);
             return;
         }
         self.selecting.borrow_mut().clear();
@@ -491,7 +492,7 @@ impl Rustgram {
         self.chosen.swept = None;
         match taken {
             Some(ids) if ids.len() > MOST => {
-                self.notify_user(format!("За раз можно выбрать до {MOST} сообщений"), cx);
+                self.notify_user(say("own_you_can_choose_up", &[("MOST", &MOST)]), cx);
             }
             ids => self.chosen.ids = ids.map(|ids| (*ids).clone()).unwrap_or_default(),
         }
@@ -644,7 +645,7 @@ impl Rustgram {
     fn forward_chosen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.with_rights(window, cx, |this, from, messages, rights, window, cx| {
             if rights.iter().any(|right| !right.forward) {
-                this.notify_user("Среди выбранных есть то, что нельзя переслать".into(), cx);
+                this.notify_user(t("own_some_of_the_chosen").into(), cx);
                 return;
             }
             let may_hide = rights.iter().all(|right| right.copy);
@@ -656,7 +657,7 @@ impl Rustgram {
     pub fn delete_chosen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.with_rights(window, cx, |this, chat, messages, rights, window, cx| {
             let Some((revoke, choice)) = erasure(&rights) else {
-                this.notify_user("Среди выбранных есть то, что нельзя удалить".into(), cx);
+                this.notify_user(t("own_some_of_the_chosen_messages").into(), cx);
                 return;
             };
             let messages: Vec<i64> = messages.iter().map(|message| message.id).collect();
@@ -732,10 +733,10 @@ impl Rustgram {
                 .gap(px(8.))
                 .px(px(10.))
                 .children(share.then(|| {
-                    button("forward-chosen", "ПЕРЕСЛАТЬ")
+                    button("forward-chosen", t("own_forward_2"))
                         .on_click(cx.listener(|this, _, window, cx| this.forward_chosen(window, cx)))
                 }))
-                .child(button("delete-chosen", "УДАЛИТЬ").on_click(
+                .child(button("delete-chosen", t("own_delete_2")).on_click(
                     cx.listener(|this, _, window, cx| this.delete_chosen(window, cx)),
                 ))
                 .children(share.then(|| {
@@ -856,8 +857,8 @@ pub fn check(id: i64, on: bool, choosing: f32, free: f32, scale: f32) -> AnyElem
 /// How a question names so many messages.
 pub fn messages(count: usize) -> String {
     match count {
-        1 => "это сообщение".into(),
-        n => format!("{n} {}", plural(n as i32, ["сообщение", "сообщения", "сообщений"])),
+        1 => t("own_this_message").into(),
+        n => format!("{n} {}", word(n as i32, "own_word_messages")),
     }
 }
 

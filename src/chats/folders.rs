@@ -1,5 +1,6 @@
 //! Making and changing folders of chats.
 
+use crate::kit::lang::say;
 use crate::{
     chats::{rows::photo_of, secret::Ask},
     kit::boxes::{Dialog, checkbox},
@@ -47,16 +48,16 @@ pub struct Editing {
 type Rule = (&'static str, &'static str, fn(&mut types::ChatFolder) -> &mut bool);
 
 const INSIDE: [Rule; 5] = [
-    ("rule-contacts", "Контакты", |f| &mut f.include_contacts),
-    ("rule-others", "Не контакты", |f| &mut f.include_non_contacts),
-    ("rule-groups", "Группы", |f| &mut f.include_groups),
-    ("rule-channels", "Каналы", |f| &mut f.include_channels),
-    ("rule-bots", "Боты", |f| &mut f.include_bots),
+    ("rule-contacts", "lng_contacts_header", |f| &mut f.include_contacts),
+    ("rule-others", "lng_filters_type_non_contacts", |f| &mut f.include_non_contacts),
+    ("rule-groups", "lng_bot_groups", |f| &mut f.include_groups),
+    ("rule-channels", "lng_filters_include_channels", |f| &mut f.include_channels),
+    ("rule-bots", "lng_filters_include_bots", |f| &mut f.include_bots),
 ];
 const OUTSIDE: [Rule; 3] = [
-    ("rule-muted", "Без уведомлений", |f| &mut f.exclude_muted),
-    ("rule-read", "Прочитанные", |f| &mut f.exclude_read),
-    ("rule-archived", "Из архива", |f| &mut f.exclude_archived),
+    ("rule-muted", "lng_notification_exceptions_muted", |f| &mut f.exclude_muted),
+    ("rule-read", "lng_filters_type_no_read", |f| &mut f.exclude_read),
+    ("rule-archived", "lng_search_filter_from_archive", |f| &mut f.exclude_archived),
 ];
 
 /// Whether a folder would have anything in it.
@@ -171,21 +172,23 @@ impl Rustgram {
         let (id, at) = self.folder_menu?;
         let mut items: Vec<Stateful<Div>> = Vec::new();
         if id != ALL {
-            items.push(menu_item("folder-edit", "menu_edit", "Изменить папку", scale).on_click(
+            let words = t("own_edit_folder");
+            items.push(menu_item("folder-edit", "menu_edit", words, scale).on_click(
                 cx.listener(move |this, _, window, cx| {
                     this.folder_menu = None;
                     this.edit_folder(id, window, cx);
                 }),
             ));
-            items.push(menu_item("folder-share", "menu_link", "Поделиться папкой", scale).on_click(
+            let words = t("lng_filters_link");
+            items.push(menu_item("folder-share", "menu_link", words, scale).on_click(
                 cx.listener(move |this, _, window, cx| {
                     this.folder_menu = None;
                     this.ask_folder_links(id, window, cx);
                 }),
             ));
             for (up, key, name, label) in [
-                (true, "folder-up", "menu_move_up", "Переместить выше"),
-                (false, "folder-down", "menu_move_down", "Переместить ниже"),
+                (true, "folder-up", "menu_move_up", t("own_move_up")),
+                (false, "folder-down", "menu_move_down", t("own_move_down")),
             ] {
                 if moved(&self.folders, id, up).is_some() {
                     items.push(menu_item(key, name, label, scale).on_click(cx.listener(
@@ -215,14 +218,16 @@ impl Rustgram {
         items.push(menu_item("folder-look", "menu_customize", words, scale).on_click(cx.listener(
             |this, _, window, cx| this.ask(Dialog::Secret(Ask::FolderLook), window, cx),
         )));
-        items.push(menu_item("folder-new", "menu_add", "Новая папка", scale).on_click(cx.listener(
+        let words = t("lng_filters_new");
+        items.push(menu_item("folder-new", "menu_add", words, scale).on_click(cx.listener(
             |this, _, window, cx| {
                 this.folder_menu = None;
                 this.new_folder(None, window, cx);
             },
         )));
         if id != ALL {
-            items.push(menu_item("folder-delete", "menu_delete", "Удалить папку", scale).on_click(
+            let words = t("lng_filters_by_link_remove");
+            items.push(menu_item("folder-delete", "menu_delete", words, scale).on_click(
                 cx.listener(move |this, _, window, cx| {
                     this.folder_menu = None;
                     this.folder_drop_ask(id, window, cx);
@@ -249,8 +254,8 @@ impl Rustgram {
                 types::RecommendedChatFolder { folder, description: about.into() }
             };
             let offers = vec![
-                offer("Боты", "Все чаты с ботами", |f| &mut f.include_bots),
-                offer("Группы", "Все ваши группы", |f| &mut f.include_groups),
+                offer(t("lng_filters_include_bots"), t("own_all_chats_with_bots"), |f| &mut f.include_bots),
+                offer(t("lng_bot_groups"), t("own_all_your_groups"), |f| &mut f.include_groups),
             ];
             return self.change_settings(|settings| settings.offers = offers, cx);
         };
@@ -285,9 +290,9 @@ impl Rustgram {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = self.box_field("Название папки", &folder.name.text.text, window, cx);
+        let name = self.box_field(t("lng_filters_new_name"), &folder.name.text.text, window, cx);
         let find =
-            cx.new(|cx| TextInput::new("Поиск", cx));
+            cx.new(|cx| TextInput::new(t("lng_country_ph"), cx));
         cx.subscribe(&find, |_, _, event, cx| {
             if matches!(event, InputEvent::Changed) {
                 cx.notify();
@@ -319,7 +324,7 @@ impl Rustgram {
                     this.open_editing(Some(id), folder, window, cx)
                 }
                 Err(error) => {
-                    this.notify_user(format!("Не удалось открыть папку: {}", error.message), cx)
+                    this.notify_user(say("own_could_not_open_the", &[("message", &error.message)]), cx)
                 }
             });
         })
@@ -337,11 +342,11 @@ impl Rustgram {
         let Editing { id, name, mut folder, .. } = editing.clone();
         let name = name.read(cx).text().trim().to_string();
         let problem = if name.is_empty() {
-            Some("Введите название папки".to_string())
+            Some(t("own_enter_the_name_of").to_string())
         } else if name.chars().count() > LONGEST {
-            Some(format!("Название должно быть не длиннее {LONGEST} символов"))
+            Some(say("own_the_name_must_be", &[("LONGEST", &LONGEST)]))
         } else if is_empty(&folder) {
-            Some("Добавьте в папку чаты или их типы".into())
+            Some(t("own_add_chats_or_their").into())
         } else {
             None
         };
@@ -391,7 +396,7 @@ impl Rustgram {
             };
             Ok(())
         };
-        self.attempt("Не удалось сохранить папку", cx, request);
+        self.attempt(t("own_could_not_save_the_folder"), cx, request);
     }
 
     fn move_folder(&mut self, id: i32, up: bool, cx: &mut Context<Self>) {
@@ -404,7 +409,7 @@ impl Rustgram {
         self.folders.insert(main, all);
         if let Some(client) = self.td.as_ref().map(|td| td.client) {
             let request = functions::reorder_chat_folders(ids, main as i32, client);
-            self.attempt("Не удалось переместить папку", cx, request);
+            self.attempt(t("own_could_not_move_the"), cx, request);
         }
         cx.notify();
     }
@@ -413,7 +418,7 @@ impl Rustgram {
     pub fn drop_folder(&mut self, id: i32, leave: Vec<i64>, cx: &mut Context<Self>) {
         if let Some(client) = self.td.as_ref().map(|td| td.client) {
             let request = functions::delete_chat_folder(id, leave, client);
-            self.attempt("Не удалось удалить папку", cx, request);
+            self.attempt(t("own_could_not_delete_the_folder"), cx, request);
             return;
         }
         self.folders.retain(|folder| folder.id != id);
@@ -496,7 +501,7 @@ impl Rustgram {
         let new = row(("to-folder", 0))
             .text_color(c("lightButtonFg"))
             .child(icon("menu_add", c("lightButtonFg"), scale))
-            .child("Новая папка")
+            .child(t("lng_filters_new"))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.new_folder(Some(chat), window, cx)
             }));
@@ -532,7 +537,7 @@ impl Rustgram {
                 .iter()
                 .map(|(id, label, rule)| {
                     let on = *rule(&mut folder.clone());
-                    checkbox(id, label.to_string(), on, scale).mt(px(10.)).on_click(cx.listener(
+                    checkbox(id, t(label).to_string(), on, scale).mt(px(10.)).on_click(cx.listener(
                         move |this, _, _, cx| {
                             if let Some(editing) = this.editing() {
                                 let rule = rule(&mut editing.folder);
@@ -655,17 +660,17 @@ impl Rustgram {
                     .id("folder-page")
                     .max_h(px(430.))
                     .overflow_y_scroll()
-                    .child(head("В папке"))
+                    .child(head(t("own_included")))
                     .child(inside)
                     .child(add)
                     .child(kept)
-                    .child(head("Кроме"))
+                    .child(head(t("own_excluded")))
                     .child(outside)
                     .child(drop)
                     .child(barred)
-                    .child(head("Цвет метки"))
+                    .child(head(t("own_tag_color")))
                     .child(div().mt(px(8.)).flex().gap(px(5.)).children(colors))
-                    .child(head("Значок"))
+                    .child(head(t("own_icon")))
                     .child(div().mt(px(8.)).mx(px(-6.)).flex().flex_wrap().children(icons)),
             )
     }

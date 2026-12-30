@@ -1,6 +1,7 @@
 //! Putting things in order: pinned topics and parts of «Избранное», revoked links, people written to
 //! most and recent stickers.
 
+use crate::kit::lang::say;
 use crate::{
     chats::{recent::Forget, secret::Ask},
     kit::boxes::Dialog,
@@ -103,7 +104,7 @@ impl Rustgram {
             eprintln!("TDLib: {} {}", error.code, error.message);
             let _ = this.update(cx, |this, cx| {
                 this.forums.put_in_order(chat, &old);
-                this.notify_user("Не удалось изменить порядок тем".into(), cx);
+                this.notify_user(t("own_could_not_change_the_order_of").into(), cx);
             });
         })
         .detach();
@@ -138,7 +139,7 @@ impl Rustgram {
                             .child(url.clone()),
                     )
                     .child(drop(
-                        small(("revoked-drop", i), "Удалить", "attentionButtonFg"),
+                        small(("revoked-drop", i), t("lng_box_delete"), "attentionButtonFg"),
                         Some(url),
                         cx,
                     ))
@@ -147,8 +148,8 @@ impl Rustgram {
         let head = div()
             .flex()
             .justify_between()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child("Отозванные ссылки"))
-            .child(drop(small("revoked-all", "Удалить все", "attentionButtonFg"), None, cx));
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(t("own_revoked_links")))
+            .child(drop(small("revoked-all", t("lng_group_invite_context_delete_all"), "attentionButtonFg"), None, cx));
         Some(
             div()
                 .mt(px(16.))
@@ -187,7 +188,7 @@ impl Rustgram {
                 }
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.notify_user(format!("Не получилось: {}", error.message), cx);
+                    this.notify_user(say("own_it_did_not_work", &[("message", &error.message)]), cx);
                 }
             });
         })
@@ -197,21 +198,22 @@ impl Rustgram {
     pub fn unpin_topic(&mut self, chat: i64, id: i32, cx: &mut Context<Self>) {
         if let Some(client) = self.client() {
             let request = functions::unpin_all_forum_topic_messages(chat, id, client);
-            self.attempt("Не удалось открепить", cx, request);
+            self.attempt(t("own_could_not_unpin"), cx, request);
         }
     }
 
     /// The menu of a face among the people written to most
     pub fn render_frequent_menu(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (chat, at) = self.recent.menu?;
-        let item = menu_item("frequent-drop", "menu_remove", "Убрать из частых", scale).on_click(
+        let words = t("own_remove_from_frequent");
+        let item = menu_item("frequent-drop", "menu_remove", words, scale).on_click(
             cx.listener(move |this, _, _, cx| {
                 this.recent.menu = None;
                 this.recent.top.retain(|id| *id != chat);
                 if let Some(client) = this.client() {
                     let kind = enums::TopChatCategory::Users;
                     let request = functions::remove_top_chat(kind, chat, client);
-                    this.attempt("Не удалось убрать контакт", cx, request);
+                    this.attempt(t("own_could_not_remove_the_contact"), cx, request);
                 }
                 cx.notify();
             }),
@@ -236,7 +238,7 @@ impl Rustgram {
         self.thing_menu = None;
         cx.notify();
         let Some(client) = self.client() else {
-            return self.notify_user("Недавние стикеры очищены".into(), cx);
+            return self.notify_user(t("own_the_recent_stickers_are").into(), cx);
         };
         cx.spawn(async move |this, cx| {
             let done = functions::clear_recent_stickers(false, client).await;
@@ -244,7 +246,7 @@ impl Rustgram {
                 Ok(()) => this.reload_stickers(cx),
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.notify_user(format!("Не получилось: {}", error.message), cx);
+                    this.notify_user(say("own_it_did_not_work", &[("message", &error.message)]), cx);
                 }
             });
         })

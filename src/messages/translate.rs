@@ -1,6 +1,7 @@
 //! Translating a message, or the selected part of it. Telegram does it; the
 //! answer is shown in a box as in Telegram Desktop.
 
+use crate::kit::lang::say;
 use crate::{
     kit::{
         boxes::Dialog,
@@ -123,7 +124,7 @@ impl Rustgram {
         let view = cx.weak_entity();
         let way = Way { chat, message, part, from, to, choosing: false, view };
         let kept = self.is_kept(message);
-        let translation = Translation { title: "Перевод", original: text, result: None, kept, way: Some(way) };
+        let translation = Translation { title: t("lng_passport_translation"), original: text, result: None, kept, way: Some(way) };
         self.ask(Dialog::Translation(translation), window, cx);
         self.translate_go(cx);
     }
@@ -134,7 +135,7 @@ impl Rustgram {
         let Some(Dialog::Translation(open)) = &mut self.dialog else { return };
         let Some(Way { chat, message, part, to, .. }) = open.way.clone() else { return };
         let Some(client) = client else {
-            open.result = Some(Ok(format!("Здесь будет перевод от Telegram: {}.", tongue::name(&to))));
+            open.result = Some(Ok(say("own_the_translation_by_telegram", &[("value", &tongue::name(&to))])));
             return cx.notify();
         };
         open.result = None;
@@ -151,10 +152,10 @@ impl Rustgram {
                 Ok(FormattedText::FormattedText(found)) => Ok(found.text),
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    Err(format!("Не удалось перевести: {}", error.message))
+                    Err(say("own_could_not_translate", &[("message", &error.message)]))
                 }
             };
-            let _ = this.update(cx, |this, cx| this.translated("Перевод", &text, Some((chat, message, &to)), result, cx));
+            let _ = this.update(cx, |this, cx| this.translated(t("lng_passport_translation"), &text, Some((chat, message, &to)), result, cx));
         })
         .detach();
     }
@@ -195,11 +196,11 @@ impl Rustgram {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        const TITLE: &str = "Кратко";
+        const TITLE: &str = "own_summary";
         let Some(chat) = self.selected else { return };
         let client = self.client();
-        let result = client.is_none().then(|| Ok("Здесь будет пересказ от Telegram.".to_string()));
-        let shown = Translation { title: TITLE, original: text.clone(), result, kept: self.is_kept(message), way: None };
+        let result = client.is_none().then(|| Ok(t("own_the_summary_by_telegram").to_string()));
+        let shown = Translation { title: t(TITLE), original: text.clone(), result, kept: self.is_kept(message), way: None };
         self.ask(Dialog::Translation(shown), window, cx);
         let Some(client) = client else { return };
         // The summary is in the language of the message otherwise.
@@ -210,17 +211,17 @@ impl Rustgram {
                 Ok(FormattedText::FormattedText(found)) => Ok(found.text),
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    Err(format!("Не удалось пересказать: {}", error.message))
+                    Err(say("own_could_not_summarize", &[("message", &error.message)]))
                 }
             };
-            let _ = this.update(cx, |this, cx| this.translated(TITLE, &text, None, result, cx));
+            let _ = this.update(cx, |this, cx| this.translated(t(TITLE), &text, None, result, cx));
         })
         .detach();
     }
 
     pub fn translation_box(&self, translation: &Translation) -> Div {
         let (text, color) = match &translation.result {
-            None => ("Подождите...", "windowSubTextFg"),
+            None => (t("own_intro_wait"), "windowSubTextFg"),
             Some(Ok(text)) => (text.as_str(), "boxTextFg"),
             Some(Err(error)) => (error.as_str(), "attentionButtonFg"),
         };

@@ -1,6 +1,7 @@
 //! Calls of groups: video chats in groups and broadcasts in channels. What the
 //! user sees of them is in `group_view`, the sound itself in `call_helper`.
 
+use crate::kit::lang::say;
 use crate::{
     calls::call_video::{OWN, Picture, THEIRS},
     calls::call_view::{Films, Images},
@@ -347,16 +348,16 @@ fn share_message(source: &Option<String>, sound: bool) -> Value {
 
 fn failure(message: &str) -> String {
     match message {
-        "GROUPCALL_FORBIDDEN" | "GROUPCALL_INVALID" => "Он уже завершён".into(),
-        "GROUPCALL_ANONYMOUS_FORBIDDEN" => "Войти анонимно нельзя".into(),
-        "GROUPCALL_PARTICIPANTS_TOO_MUCH" => "Слишком много участников".into(),
+        "GROUPCALL_FORBIDDEN" | "GROUPCALL_INVALID" => t("own_it_has_already_ended").into(),
+        "GROUPCALL_ANONYMOUS_FORBIDDEN" => t("own_you_cant_join_anonymously").into(),
+        "GROUPCALL_PARTICIPANTS_TOO_MUCH" => t("own_too_many_participants").into(),
         message => message.into(),
     }
 }
 
 /// When a call begins that is not going on yet
 pub fn begins(date: i64) -> String {
-    format!("Начнётся: {}, {}", model::day_label(date).to_lowercase(), model::clock(date))
+    say("own_starts", &[("to_lowercase", &model::day_label(date).to_lowercase()), ("value", &model::clock(date))])
 }
 
 impl Rustgram {
@@ -367,9 +368,9 @@ impl Rustgram {
     /// What such a call is named in this chat
     pub fn room_word(&self, chat: i64) -> &'static str {
         match self.chat(chat).map(|chat| chat.kind) {
-            None if chat == 0 => "Групповой звонок",
-            Some(ChatKind::Channel) => "Трансляция",
-            _ => "Видеочат",
+            None if chat == 0 => t("lng_confcall_join_title"),
+            Some(ChatKind::Channel) => t("lng_admin_log_filter_voice_chats_channel"),
+            _ => t("lng_menu_start_group_call_options"),
         }
     }
 
@@ -425,11 +426,11 @@ impl Rustgram {
             self.notify_user(t(recording(info.recorded, info.filmed, channel)).into(), cx);
         }
         if !info.active {
-            self.close_room(Some(format!("{word}: завершено")), cx);
+            self.close_room(Some(say("own_ended", &[("word", &word)])), cx);
         } else if info.lost && !before.as_ref().is_some_and(|before| before.lost) {
             self.enter_room(cx);
         } else if connected && before.is_some_and(|b| b.joined) && !info.joined && !info.lost {
-            self.close_room(Some(format!("{word}: вы больше не участвуете")), cx);
+            self.close_room(Some(say("own_you_are_no_longer", &[("word", &word)])), cx);
         }
     }
 
@@ -474,7 +475,7 @@ impl Rustgram {
             group.voices = voices;
         }
         if hushed {
-            self.notify_user("Администратор выключил вам микрофон".into(), cx);
+            self.notify_user(t("own_an_admin_has_muted").into(), cx);
         }
         if allowed {
             let _ = tune!("group_call_allowed", None);
@@ -608,7 +609,7 @@ impl Rustgram {
 
     fn begin_room(&mut self, room: i32, chat: i64, way: Option<InputGroupCall>, cx: &mut Context<Self>) {
         if self.in_call() || self.others_call(cx) {
-            self.notify_user("Сначала завершите другой звонок".into(), cx);
+            self.notify_user(t("own_end_the_other_call").into(), cx);
             return;
         }
         self.pause_for_call(cx);
@@ -685,7 +686,7 @@ impl Rustgram {
             Ok(helper) => helper,
             Err(error) => {
                 eprintln!("call: {error:#}");
-                self.close_room(Some("Не удалось включить звук".into()), cx);
+                self.close_room(Some(t("own_could_not_turn_the").into()), cx);
                 return;
             }
         };
@@ -731,9 +732,9 @@ impl Rustgram {
                     eprintln!("call: {error}");
                     if answer["screen"] == true {
                         this.share_in_room(None, cx);
-                        this.notify_user(format!("Не удалось показать экран: {error}"), cx);
+                        this.notify_user(say("own_could_not_share_the", &[("error", &error)]), cx);
                     } else {
-                        let text = format!("Не удалось войти: {}", failure(error));
+                        let text = say("own_could_not_sign_in", &[("value", &failure(error))]);
                         this.close_room(Some(text), cx);
                     }
                 } else {
@@ -832,7 +833,7 @@ impl Rustgram {
                 if screen { self.share_in_room(None, cx) } else { self.show_in_room(None, cx) }
                 self.notify_user(crate::calls::call_view::loss(&source).into(), cx);
             }
-        } else if let Some(text) = event["trouble"].as_str() {
+        } else if let Some(text) = event["trouble"].as_str().and_then(crate::kit::lang::maybe) {
             self.notify_user(text.into(), cx);
         } else if let Some(state) = event["state"].as_str() {
             eprintln!("call: group {state}");
@@ -854,7 +855,7 @@ impl Rustgram {
                     })
                     .detach();
                 }
-                _ => self.leave_room(Some("Связь прервалась".into()), cx),
+                _ => self.leave_room(Some(t("own_the_connection_was_lost").into()), cx),
             }
         }
     }
@@ -890,7 +891,7 @@ impl Rustgram {
                     }
                     Err(error) => {
                         eprintln!("call: {}", error.message);
-                        this.close_room(Some(format!("Не удалось войти: {}", failure(&error.message))), cx);
+                        this.close_room(Some(say("own_could_not_sign_in", &[("value", &failure(&error.message))])), cx);
                     }
                 }
                 true
@@ -994,7 +995,7 @@ impl Rustgram {
         cx.spawn(async move |this, cx| {
             let mut made = functions::create_video_chat(chat, String::new(), 0, false, client).await;
             if made.as_ref().is_err_and(|error| error.message.contains("GROUPCALL_ALREADY_STARTED")) {
-                made = Err(types::Error { code: 400, message: "он уже идёт".into() });
+                made = Err(types::Error { code: 400, message: t("own_it_is_already_on").into() });
             }
             let info = match made {
                 Ok(enums::GroupCallId::GroupCallId(made)) => functions::get_group_call(made.id, client).await,
@@ -1011,7 +1012,7 @@ impl Rustgram {
                 }
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.notify_user(format!("{word}: не удалось начать, {}", error.message), cx);
+                    this.notify_user(say("own_could_not_start", &[("word", &word), ("message", &error.message)]), cx);
                 }
             });
         })
@@ -1021,7 +1022,7 @@ impl Rustgram {
     /// Ends the call for everybody.
     pub fn end_room(&mut self, room: i32, cx: &mut Context<Self>) {
         match self.room_client() {
-            Some(client) => self.attempt("Не удалось завершить", cx, functions::end_group_call(room, client)),
+            Some(client) => self.attempt(t("own_could_not_end_it"), cx, functions::end_group_call(room, client)),
             None => {
                 self.rooms.remove(&room);
                 self.chats.iter_mut().filter(|chat| chat.room == room).for_each(|chat| chat.room = 0);
@@ -1037,11 +1038,11 @@ impl Rustgram {
         match self.td.as_ref().map(|td| td.client) {
             Some(client) if manages => {
                 let request = functions::start_scheduled_video_chat(room, client);
-                self.attempt("Не удалось начать", cx, request);
+                self.attempt(t("own_could_not_start_2"), cx, request);
             }
             Some(client) => {
                 let request = functions::toggle_video_chat_enabled_start_notification(room, remind, client);
-                self.attempt("Не удалось изменить напоминание", cx, request);
+                self.attempt(t("own_could_not_change_the_reminder"), cx, request);
             }
             None if manages => (info.active, info.start) = (true, 0),
             None => info.remind = remind,
@@ -1064,7 +1065,7 @@ impl Rustgram {
                 let request = functions::toggle_group_call_participant_is_hand_raised(
                     room, sender_of(id), raised, client,
                 );
-                self.attempt("Не удалось поднять руку", cx, request);
+                self.attempt(t("own_could_not_raise_your"), cx, request);
             } else if let Some(member) = group.members.iter_mut().find(|m| m.me) {
                 member.hand = raised;
             }
@@ -1100,7 +1101,7 @@ impl Rustgram {
                     // What is shown is always what is sent.
                     group.muted = true;
                     group.tell(json!({ "mute": true }));
-                    this.notify_user(format!("Не удалось переключить микрофон: {}", error.message), cx);
+                    this.notify_user(say("own_could_not_switch_the", &[("message", &error.message)]), cx);
                 }
                 cx.notify();
             });
@@ -1168,7 +1169,7 @@ impl Rustgram {
         if let Some(client) = client {
             let request =
                 functions::toggle_group_call_participant_is_muted(group.room, sender_of(id), muted, client);
-            self.attempt("Не удалось изменить звук участника", cx, request);
+            self.attempt(t("own_could_not_change_the_sound"), cx, request);
         } else if let Some(member) = group.members.iter_mut().find(|m| m.id == id) {
             (member.muted, member.free, member.hand) = (muted, !muted, false);
             member.speaking &= !muted;
@@ -1206,7 +1207,7 @@ impl Rustgram {
         }
         if let Some(client) = client.filter(|_| done && percent > 0) {
             let request = functions::set_group_call_participant_volume_level(room, sender_of(id), level, client);
-            self.attempt("Не удалось изменить громкость", cx, request);
+            self.attempt(t("own_could_not_change_the_volume"), cx, request);
         }
         cx.notify();
     }
@@ -1222,7 +1223,7 @@ impl Rustgram {
         match client {
             Some(client) => {
                 let request = functions::toggle_video_chat_mute_new_participants(room, quiet, client);
-                self.attempt("Не удалось изменить настройку", cx, request);
+                self.attempt(t("own_could_not_change_the_setting"), cx, request);
             }
             None => info.quiet = quiet,
         }
@@ -1242,18 +1243,18 @@ impl Rustgram {
         };
         cx.spawn_in(window, async move |this, cx| {
             let found = match (known, client) {
-                (Some(link), _) if link.is_empty() => Err("Ссылка пока неизвестна".to_string()),
+                (Some(link), _) if link.is_empty() => Err(t("own_the_link_is_not").to_string()),
                 (Some(link), _) => Ok(link),
                 (None, client) => functions::get_video_chat_invite_link(room, false, client.unwrap_or(0))
                     .await
                     .map(|enums::HttpUrl::HttpUrl(link)| link.url)
-                    .map_err(|error| format!("Не удалось получить ссылку: {}", error.message)),
+                    .map_err(|error| say("own_could_not_get_the", &[("message", &error.message)])),
             };
             let _ = this.update_in(cx, |this, window, cx| match found {
                 Ok(link) if share => this.ask_whom(room, link, window, cx),
                 Ok(link) => {
                     crate::app::hidden::copy(cx, gpui::ClipboardItem::new_string(link));
-                    this.notify_user("Ссылка скопирована".into(), cx);
+                    this.notify_user(t("lng_username_copied").into(), cx);
                 }
                 Err(text) => this.notify_user(text, cx),
             });
@@ -1269,7 +1270,7 @@ impl Rustgram {
         let Some(group) = &self.group else { return false };
         let may = !group.pieces && self.rooms.get(&group.room).is_some_and(|info| info.films);
         if !may {
-            self.notify_user("Здесь вам нельзя показывать видео".into(), cx);
+            self.notify_user(t("own_you_cant_show_video").into(), cx);
         }
         may
     }

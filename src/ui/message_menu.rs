@@ -121,14 +121,16 @@ pub fn message_menu(
     let film = file.clone().filter(|path| crate::media::video::is_video(path));
     let mut items = Vec::new();
     if let Some(picked) = menu.picked.clone().filter(|_| !menu.kept) {
-        let item = menu_item("copy-picked", "menu_copy", "Копировать выделенное", scale);
+        let words = t("lng_context_copy_selected");
+        let item = menu_item("copy-picked", "menu_copy", words, scale);
         items.push(item.on_click(cx.listener(move |this, _, _, cx| {
             this.menu = None;
             this.copy_text(picked.clone(), cx);
         })));
     }
     if let Some(link) = menu.link.as_ref().and_then(Link::address) {
-        let item = menu_item("copy-link", "menu_copy", "Копировать ссылку", scale);
+        let words = t("lng_auction_menu_copy_link");
+        let item = menu_item("copy-link", "menu_copy", words, scale);
         items.push(item.on_click(cx.listener(move |this, _, _, cx| {
             this.menu = None;
             this.copy_text(link.clone(), cx);
@@ -136,7 +138,8 @@ pub fn message_menu(
     }
     if let Some(quoted) = menu.quoted.clone().filter(|_| can_reply) {
         let message = message.clone();
-        items.push(menu_item("quote", "menu_quote", "Цитировать", scale).on_click(cx.listener(
+        let words = t("own_quote");
+        items.push(menu_item("quote", "menu_quote", words, scale).on_click(cx.listener(
             move |this, _, window, cx| {
                 this.menu = None;
                 this.start_quote(message.clone(), quoted.clone(), window, cx);
@@ -145,7 +148,8 @@ pub fn message_menu(
     }
     if message.way == model::Way::Failed {
         let id = message.id;
-        items.push(menu_item("again", "menu_restore", "Отправить ещё раз", scale).on_click(
+        let words = t("own_send_again");
+        items.push(menu_item("again", "menu_restore", words, scale).on_click(
             cx.listener(move |this, _, _, cx| {
                 this.menu = None;
                 if let Some(chat) = this.selected {
@@ -158,7 +162,8 @@ pub fn message_menu(
         || message.media.as_ref().is_some_and(|media| media.kind == MediaKind::Circle);
     if spoken && !message.vanishes && message.way == model::Way::Sent {
         let id = message.id;
-        items.push(menu_item("speech", "menu_edit", "Расшифровать", scale).on_click(cx.listener(
+        let words = t("own_transcribe");
+        items.push(menu_item("speech", "menu_edit", words, scale).on_click(cx.listener(
             move |this, _, window, cx| {
                 this.menu = None;
                 this.recognize(id, window, cx);
@@ -167,7 +172,8 @@ pub fn message_menu(
     }
     if can_reply {
         let message = message.clone();
-        items.push(menu_item("reply", "menu_reply", "Ответить", scale).on_click(cx.listener(
+        let words = t("lng_context_reply_msg");
+        items.push(menu_item("reply", "menu_reply", words, scale).on_click(cx.listener(
             move |this, _, window, cx| {
                 this.menu = None;
                 this.start_reply(message.clone(), window, cx);
@@ -176,7 +182,8 @@ pub fn message_menu(
     }
     if let Some(text) = menu.edit.clone() {
         let message = message.clone();
-        items.push(menu_item("edit", "menu_edit", "Изменить", scale).on_click(cx.listener(
+        let words = t("lng_article_button_edit");
+        items.push(menu_item("edit", "menu_edit", words, scale).on_click(cx.listener(
             move |this, _, window, cx| {
                 this.menu = None;
                 this.start_edit(message.clone(), &text, window, cx);
@@ -186,7 +193,8 @@ pub fn message_menu(
     // HistoryInner: what only tells of an event is not copied.
     if !message.text.is_empty() && message.service.is_none() && !menu.kept {
         let text = message.text.clone();
-        items.push(menu_item("copy", "menu_copy", "Копировать текст", scale).on_click(cx.listener(
+        let words = t("lng_context_copy_text");
+        items.push(menu_item("copy", "menu_copy", words, scale).on_click(cx.listener(
             move |this, _, _, cx| {
                 this.menu = None;
                 crate::app::hidden::copy(cx, ClipboardItem::new_string(text.clone()));
@@ -196,7 +204,8 @@ pub fn message_menu(
     }
     if let Some(text) = menu.foreign.clone() {
         let (id, part) = (message.id, menu.picked.is_some());
-        items.push(menu_item("translate", "menu_translate", "Перевести", scale).on_click(cx.listener(
+        let words = t("lng_bot_languages_translate_button");
+        items.push(menu_item("translate", "menu_translate", words, scale).on_click(cx.listener(
             move |this, _, window, cx| {
                 this.menu = None;
                 this.translate(id, text.clone(), part, window, cx);
@@ -206,7 +215,8 @@ pub fn message_menu(
     let sticker = message.media.as_ref().is_some_and(|media| media.kind == MediaKind::Sticker);
     let saved = file.clone().filter(|_| !sticker).or(picture.clone()).filter(|_| menu.may_save);
     if let Some(path) = picture.filter(|_| menu.may_save) {
-        let item = menu_item("copy-picture", "menu_copy", "Копировать изображение", scale);
+        let words = t("lng_context_copy_image");
+        let item = menu_item("copy-picture", "menu_copy", words, scale);
         items.push(item.on_click(cx.listener(move |this, _, _, cx| {
             this.menu = None;
             this.copy_picture(path.clone(), cx);
@@ -214,7 +224,8 @@ pub fn message_menu(
         })));
     }
     if let Some(path) = saved {
-        let item = menu_item("save-as", "menu_download", "Сохранить как...", scale);
+        let words = t("lng_context_save_audio");
+        let item = menu_item("save-as", "menu_download", words, scale);
         items.push(item.on_click(cx.listener(move |this, _, _, cx| {
             this.menu = None;
             this.save_as(path.clone(), cx);
@@ -226,7 +237,7 @@ pub fn message_menu(
         let pin = if message.pinned { message } else { menu.speaker() };
         let (id, pinned) = (pin.id, pin.pinned);
         let (name, label) =
-            if pinned { ("menu_unpin", "Открепить") } else { ("menu_pin", "Закрепить") };
+            if pinned { ("menu_unpin", t("lng_context_unpin_from_top")) } else { ("menu_pin", t("lng_context_pin_msg")) };
         items.push(menu_item("pin", name, label, scale).on_click(cx.listener(
             move |this, _, window, cx| {
                 let Some(chat) = this.selected else { return };
@@ -241,7 +252,8 @@ pub fn message_menu(
     }
     if menu.may_forward {
         let (message, may_hide, part) = (message.clone(), menu.may_copy, menu.whole.is_some());
-        items.push(menu_item("forward", "menu_forward", "Переслать", scale).on_click(cx.listener(
+        let words = t("lng_context_forward_msg");
+        items.push(menu_item("forward", "menu_forward", words, scale).on_click(cx.listener(
             move |this, _, window, cx| {
                 let Some(from) = this.selected else { return };
                 let whole = this.chat(from).map(|chat| crate::media::album::members(&chat.messages, message.id));
@@ -255,7 +267,8 @@ pub fn message_menu(
         let id = message.id;
         // The answer to a quiz is final.
         if poll.shows_results() && poll.quiz.is_none() {
-            items.push(menu_item("unvote", "menu_retract_vote", "Отменить голос", scale).on_click(
+            let words = t("lng_polls_retract");
+            items.push(menu_item("unvote", "menu_retract_vote", words, scale).on_click(
                 cx.listener(move |this, _, _, cx| {
                     this.menu = None;
                     let Some(chat) = this.selected else { return };
@@ -264,7 +277,8 @@ pub fn message_menu(
             ));
         }
         if message.out {
-            items.push(menu_item("end-poll", "menu_cancel", "Остановить опрос", scale).on_click(
+            let words = t("lng_polls_stop");
+            items.push(menu_item("end-poll", "menu_cancel", words, scale).on_click(
                 cx.listener(move |this, _, window, cx| {
                     let Some(chat) = this.selected else { return };
                     this.ask(Dialog::StopPoll { chat, message: id }, window, cx);
@@ -273,7 +287,8 @@ pub fn message_menu(
         }
     }
     if let Some(gif) = message.media.clone().filter(|media| media.kind == MediaKind::Gif && !veiled) {
-        items.push(menu_item("save-gif", "menu_gif", "Сохранить GIF", scale).on_click(cx.listener(
+        let words = t("own_save_the_gif");
+        items.push(menu_item("save-gif", "menu_gif", words, scale).on_click(cx.listener(
             move |this, _, _, cx| {
                 this.menu = None;
                 this.save_gif(&gif, cx);
@@ -281,7 +296,8 @@ pub fn message_menu(
         )));
     }
     if let Some(path) = film {
-        items.push(menu_item("open", "menu_expand", "Открыть в плеере", scale).on_click(cx.listener(
+        let words = t("own_open_in_the_player");
+        items.push(menu_item("open", "menu_expand", words, scale).on_click(cx.listener(
             move |this, _, _, cx| {
                 this.menu = None;
                 this.stop_playing(cx);
@@ -291,8 +307,9 @@ pub fn message_menu(
         )));
     }
     if let Some(path) = file {
+        let words = t("own_show_in_folder");
         items.push(
-            menu_item("reveal", "menu_show_in_folder", "Показать в папке", scale).on_click(
+            menu_item("reveal", "menu_show_in_folder", words, scale).on_click(
                 cx.listener(move |this, _, _, cx| {
                     this.menu = None;
                     cx.reveal_path(&path);
@@ -304,8 +321,9 @@ pub fn message_menu(
     if menu.for_self || menu.for_all {
         let (id, for_self, for_all) = (message.id, menu.for_self, menu.for_all);
         let part = menu.whole.is_some();
+        let words = t("lng_box_delete");
         items.push(
-            menu_item("delete", "menu_delete", "Удалить", scale)
+            menu_item("delete", "menu_delete", words, scale)
                 .text_color(c("attentionButtonFg"))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     let Some(chat) = this.selected else { return };

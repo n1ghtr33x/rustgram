@@ -1,6 +1,7 @@
 //! The search of the settings: settings/settings_search.cpp. What it finds is
 //! told by the rows of the pages themselves, see `told` in rows.rs.
 
+use crate::kit::lang::say;
 use super::*;
 use crate::{
     kit::icons::icon,
@@ -376,7 +377,7 @@ impl Rustgram {
                 id: format!("{}#{name}", faq()).into(),
                 label: label.into(),
                 icon: None,
-                place: format!("{} > Общие вопросы", t("lng_settings_faq_subtitle")),
+                place: say("own_general_questions", &[("value", &t("lng_settings_faq_subtitle"))]),
                 depth: 9,
                 to: To::Answer,
             };

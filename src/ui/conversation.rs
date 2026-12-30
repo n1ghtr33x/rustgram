@@ -1,5 +1,6 @@
 //! The open chat: its top bar, the messages and the composer.
 
+use crate::kit::lang::t;
 use super::*;
 use crate::{
     kit::anim,
@@ -84,7 +85,7 @@ impl Rustgram {
         let Some(chat) = self.selected.and_then(|id| self.chat(id)) else {
             // The wallpaper of all chats is behind it, as in a chat.
             return base.items_center().justify_center().children(self.wall_layer(0, &self.layout)).child(
-                service("Выберите, кому хотели бы написать").bg(crate::kit::backdrop::service_at(&self.room_wall())),
+                service(t("lng_willbe_history")).bg(crate::kit::backdrop::service_at(&self.room_wall())),
             );
         };
         let (id, kind, muted) = (chat.id, chat.kind, chat.muted);
@@ -109,7 +110,7 @@ impl Rustgram {
             ),
             Some(thread) => (
                 match thread.count {
-                    0 => "Комментарии".to_string(),
+                    0 => t("lng_comments_header_none").to_string(),
                     n => interact::comments_label(n),
                 },
                 self.chat(thread.channel).map(|chat| chat.title.clone()).unwrap_or_default(),
@@ -139,25 +140,25 @@ impl Rustgram {
         let foot: Option<(&str, fn(&mut Self, i64, &mut Context<Self>))> = if let Some(label) = &clear_pins {
             Some((label, |_, _, _| {}))
         } else if self.may_join() {
-            let label = if kind == ChatKind::Channel { "ПОДПИСАТЬСЯ" } else { "ВСТУПИТЬ В ГРУППУ" };
+            let label = if kind == ChatKind::Channel { t("own_join_2") } else { t("own_join_group") };
             Some((label, |this, id, cx| this.join(id, cx)))
         } else if self.topic_closed() {
-            Some(("ТЕМА ЗАКРЫТА", |_, _, _| {}))
+            Some((t("own_topic_closed"), |_, _, _| {}))
         } else if self.talk_missing() {
-            Some(("ВЫБРАТЬ, КОМУ ОТВЕТИТЬ", |_, _, _| {}))
+            Some((t("own_choose_whom_to_reply"), |_, _, _| {}))
         } else if self.part_closed() {
             let source = self.part_source().is_some();
-            Some((if source { "ОТКРЫТЬ ЧАТ" } else { "АВТОР СКРЫТ" }, |_, _, _| {}))
+            Some((if source { t("own_open_chat") } else { t("own_the_author_is_hidden") }, |_, _, _| {}))
         } else if let Some(secret) = secret.as_ref().filter(|secret| secret.status().is_some()) {
             let label = match secret.state {
-                crate::chats::secret::State::Closed => "СЕКРЕТНЫЙ ЧАТ ЗАВЕРШЁН",
-                _ => "ЖДЁМ СОБЕСЕДНИКА",
+                crate::chats::secret::State::Closed => t("own_the_secret_chat_is_over"),
+                _ => t("own_waiting_for_the_other_side"),
             };
             Some((label, |_, _, _| {}))
         } else if self.may_start() {
-            Some(("НАЧАТЬ", |this, _, cx| this.start_bot(cx)))
+            Some((t("own_start_2"), |this, _, cx| this.start_bot(cx)))
         } else if kind == ChatKind::Channel && !chat.power.post {
-            let label = if muted { "ВКЛЮЧИТЬ УВЕДОМЛЕНИЯ" } else { "ОТКЛЮЧИТЬ УВЕДОМЛЕНИЯ" };
+            let label = if muted { t("own_unmute") } else { t("own_mute") };
             Some((label, |this, id, cx| {
                 let muted = this.chat(id).is_some_and(|chat| chat.muted);
                 this.set_muted(id, !muted, cx)
@@ -645,7 +646,7 @@ impl Rustgram {
                                 }))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(c("windowActiveTextFg"))
-                                .child("ОБСУДИТЬ"),
+                                .child(t("own_discuss")),
                         )
                     })
                 })

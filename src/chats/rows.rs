@@ -37,10 +37,10 @@ const BUSY: [i64; 2] = [210, 211];
 pub fn doing_kind(words: &str) -> Doing {
     let has = |part: &str| words.contains(part);
     match () {
-        _ if has("кружок") => Doing::Round,
-        _ if has("стикер") => Doing::ChooseSticker,
-        _ if has("записывает") => Doing::Record,
-        _ if has("отправляет") => Doing::Upload,
+        _ if has(t("own_video_message")) => Doing::Round,
+        _ if has(t("lng_action_pinned_media_sticker")) => Doing::ChooseSticker,
+        _ if has(t("own_is_recording")) => Doing::Record,
+        _ if has(t("own_is_sending")) => Doing::Upload,
         _ => Doing::Typing,
     }
 }

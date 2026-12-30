@@ -185,8 +185,8 @@ impl Rustgram {
             let sender = now.show_preview;
             body.extend([gap().into_any_element(), head(t("lng_notification_reactions_title")).into_any_element()]);
             for (id, label, source, story) in [
-                ("react-messages", "Реакции на сообщения", &now.message_reaction_source, false),
-                ("react-stories", "Реакции на истории", &now.story_reaction_source, true),
+                ("react-messages", t("own_reactions_to_messages"), &now.message_reaction_source, false),
+                ("react-stories", t("lng_stats_overview_mean_story_reactions_count"), &now.story_reaction_source, true),
             ] {
                 body.push(
                     row(id, label, crate::chats::greet::source_name(source).into())
@@ -522,7 +522,7 @@ impl Rustgram {
 
     pub fn kind_page(&self, settings: &Settings, kind: ChatKind, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(now) = settings.scopes[kind as usize].as_ref() else {
-            return vec![note("Загружаем...").pt(px(14.)).into_any_element()];
+            return vec![note(t("own_loading")).pt(px(14.)).into_any_element()];
         };
         let (title, volume) = match kind {
             ChatKind::Private => ("lng_notification_title_private_chats", "lng_notification_volume_private_chats"),
@@ -625,7 +625,7 @@ impl Rustgram {
                 own.use_default_sound = true;
                 own.use_default_show_preview = true;
                 let request = functions::set_chat_notification_settings(*id, own, td.client);
-                self.attempt("Не удалось изменить уведомления", cx, request);
+                self.attempt(t("own_could_not_change_the_notifications"), cx, request);
             } else if let Some(chat) = self.chat_mut(*id) {
                 chat.muted = false;
             }

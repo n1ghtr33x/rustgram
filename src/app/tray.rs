@@ -1,6 +1,7 @@
 //! An ordinary Windows program: the icon near the clock, which stays when the
 //! window is closed, the start together with Windows, and a single copy.
 
+use crate::kit::lang::say;
 use crate::{
     app::accounts::{Ask, Shell},
     app::counter::{self, Badge},
@@ -699,7 +700,7 @@ impl Rustgram {
         if self.td.is_some()
             && let Err(error) = start_with_windows(on)
         {
-            self.notify_user(format!("Не удалось изменить автозапуск: {}", error.message()), cx);
+            self.notify_user(say("own_could_not_change_the", &[("message", &error.message())]), cx);
             return;
         }
         self.change_settings(|settings| settings.autostart = on, cx);
@@ -709,13 +710,13 @@ impl Rustgram {
         use crate::settings::window::{gap, head, note, toggle};
         let layout = &self.layout;
         let mut page = vec![
-            head("Запуск").into_any_element(),
-            toggle("autostart", "Запускать вместе с Windows", autostart)
+            head(t("own_start")).into_any_element(),
+            toggle("autostart", t("own_launch_with_windows"), autostart)
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_autostart(cx)))
                 .into_any_element(),
         ];
         if autostart {
-            let row = toggle("start-in-tray", "Запускать свёрнутым в трей", !layout.start_open);
+            let row = toggle("start-in-tray", t("own_launch_minimized_to_the"), !layout.start_open);
             page.push(
                 row.on_click(cx.listener(|this, _, _, cx| {
                     this.change_layout(|layout| layout.start_open = !layout.start_open, cx)
@@ -732,15 +733,14 @@ impl Rustgram {
         );
         page.extend([
             gap().into_any_element(),
-            head("Закрытие").into_any_element(),
-            toggle("close-to-tray", "Сворачивать в трей при закрытии", !layout.no_tray)
+            head(t("own_closing")).into_any_element(),
+            toggle("close-to-tray", t("own_close_to_the_tray"), !layout.no_tray)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.change_layout(|layout| layout.no_tray = !layout.no_tray, cx)
                 }))
                 .into_any_element(),
             note(
-                "Свёрнутая программа остаётся возле часов и показывает уведомления. Чтобы выйти \
-                 совсем, нажмите на её значок правой кнопкой и выберите «Выйти».",
+                t("own_the_minimized_program_stays"),
             )
             .into_any_element(),
             gap().into_any_element(),

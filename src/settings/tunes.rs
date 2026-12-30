@@ -1,6 +1,7 @@
 //! The sounds of notifications: the usual one, none, or those that the user
 //! has saved in Telegram.
 
+use crate::kit::lang::{say, t};
 use crate::{
     kit::boxes::Dialog,
     telegram::model::{self, ChatKind},
@@ -39,7 +40,7 @@ pub struct Tunes {
 impl Tunes {
     fn read(&mut self, sounds: Vec<types::NotificationSound>) {
         let title = |sound: &types::NotificationSound| match sound.title.trim() {
-            "" => format!("Звук {}", model::duration(sound.duration)),
+            "" => say("own_sound", &[("value", &model::duration(sound.duration))]),
             title => title.to_string(),
         };
         let tune = |sound: &types::NotificationSound| Tune { id: sound.id, title: title(sound) };
@@ -48,11 +49,11 @@ impl Tunes {
 
     pub fn name(&self, id: i64) -> String {
         match id {
-            USUAL => "Обычный".into(),
-            0 => "Без звука".into(),
+            USUAL => t("lng_photo_editor_font_default").into(),
+            0 => t("lng_ringtones_box_no_sound").into(),
             id => {
                 let saved = self.saved.iter().flatten().find(|tune| tune.id == id);
-                saved.map_or_else(|| "Свой".into(), |tune| tune.title.clone())
+                saved.map_or_else(|| t("own_own").into(), |tune| tune.title.clone())
             }
         }
     }
@@ -62,7 +63,7 @@ impl Rustgram {
     pub fn load_tunes(&mut self, cx: &mut Context<Self>) {
         let Some(client) = self.client() else {
             let tune = |(id, title): (i64, &str)| Tune { id, title: title.into() };
-            self.tunes.saved = Some([(7, "Капля"), (8, "Колокольчик")].map(tune).to_vec());
+            self.tunes.saved = Some([(7, t("own_drop")), (8, t("own_bell"))].map(tune).to_vec());
             return;
         };
         cx.spawn(async move |this, cx| {
@@ -99,7 +100,7 @@ impl Rustgram {
         };
         let mut offered: Vec<(Option<i64>, String)> = Vec::new();
         if !matches!(whose, Whose::Kind(_)) {
-            offered.push((None, "Как у остальных чатов".into()));
+            offered.push((None, t("own_as_in_the_other").into()));
         }
         let saved = self.tunes.saved.iter().flatten().map(|tune| tune.id);
         let known = [USUAL, 0].into_iter().chain(saved);
@@ -113,9 +114,9 @@ impl Rustgram {
             })
             .collect();
         let hint = if self.tunes.saved.is_none() {
-            "Загрузка..."
+            t("lng_community_chat_loading")
         } else {
-            "Подойдёт короткий MP3: до 5 секунд и до 300 КБ. Звук сохранится в вашем аккаунте."
+            t("own_a_short_mp3_will")
         };
         div()
             .mx(px(-24.))
@@ -123,7 +124,7 @@ impl Rustgram {
                 crate::kit::scroll::scrolled("tunes-scroll", div().id("tunes").max_h(px(300.)).overflow_y_scroll().flex().flex_col().children(rows), |bar| bar.solid().edges()),
             )
             .child(
-                row("tune-add", "Загрузить свой звук...", String::new())
+                row("tune-add", t("own_upload_your_own_sound"), String::new())
                     .on_click(cx.listener(|this, _, _, cx| this.pick_tune(cx))),
             )
             .child(note(hint))
@@ -142,7 +143,7 @@ impl Rustgram {
                 settings.sound_id = id.unwrap_or(USUAL);
                 let (settings, client) = (settings.clone(), td.client);
                 let request = functions::set_chat_notification_settings(chat, settings, client);
-                self.attempt("Не удалось изменить звук", cx, request);
+                self.attempt(t("own_could_not_change_the_sound_2"), cx, request);
             }
             Whose::Topic(chat, topic) => self.mute_topic_tune(chat, topic, id, cx),
         }
@@ -186,7 +187,7 @@ impl Rustgram {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Выбрать звук".into()),
+            prompt: Some(t("lng_ringtones_box_upload_choose").into()),
         });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else { return };
@@ -199,7 +200,7 @@ impl Rustgram {
                 Ok(_) => this.load_tunes(cx),
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.notify_user(format!("Звук не подошёл: {}", error.message), cx);
+                    this.notify_user(say("own_the_sound_will_not", &[("message", &error.message)]), cx);
                 }
             });
         })

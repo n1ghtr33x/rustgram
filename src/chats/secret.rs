@@ -1,6 +1,7 @@
 //! Secret chats: starting and ending them, their key and the timer of their
 //! messages. TDLib does the encryption itself.
 
+use crate::kit::lang::say;
 use crate::{
     kit::boxes::Dialog,
     kit::lang::{t, tf},
@@ -43,9 +44,9 @@ impl Secret {
     /// What stands under the name instead of when the person was online
     pub fn status(&self) -> Option<&'static str> {
         match self.state {
-            State::Waiting => Some("ждём, пока собеседник появится в сети"),
+            State::Waiting => Some(t("own_waiting_for_the_other")),
             State::Ready => None,
-            State::Closed => Some("секретный чат завершён"),
+            State::Closed => Some(t("own_the_secret_chat_is")),
         }
     }
 }
@@ -77,23 +78,23 @@ pub enum Ask {
 
 /// The timers that Telegram offers, in seconds
 const TIMERS: [(i32, &str); 9] = [
-    (0, "Выключен"),
-    (5, "5 секунд"),
-    (15, "15 секунд"),
-    (30, "30 секунд"),
-    (60, "1 минута"),
-    (3600, "1 час"),
-    (86400, "1 день"),
-    (7 * 86400, "1 неделя"),
-    (31 * 86400, "1 месяц"),
+    (0, "own_off_2"),
+    (5, "own_5_seconds"),
+    (15, "own_15_seconds"),
+    (30, "own_30_seconds"),
+    (60, "own_1_minute_2"),
+    (3600, "own_1_hour"),
+    (86400, "lng_manage_messages_ttl_after1"),
+    (7 * 86400, "own_1_week"),
+    (31 * 86400, "lng_manage_messages_ttl_after3"),
 ];
 
 pub fn timer_name(seconds: i32) -> String {
     match TIMERS.iter().find(|(time, _)| *time == seconds) {
-        Some((_, name)) => (*name).into(),
-        None if seconds % 86400 == 0 => format!("{} дн.", seconds / 86400),
-        None if seconds % 3600 == 0 => format!("{} ч", seconds / 3600),
-        None => format!("{seconds} сек."),
+        Some((_, name)) => t(name).into(),
+        None if seconds % 86400 == 0 => say("own_d", &[("value", &(seconds / 86400))]),
+        None if seconds % 3600 == 0 => say("own_h", &[("value", &(seconds / 3600))]),
+        None => say("own_s", &[("seconds", &seconds)]),
     }
 }
 
@@ -142,33 +143,25 @@ impl Rustgram {
         let note = |text: String| crate::kit::boxes::label(&text);
         match ask {
             Ask::Start { user } => {
-                let text = format!(
-                    "Начать секретный чат: {}? Прочитать его можно только на двух устройствах: \
-                     этом и том, где собеседник его примет. Пересылать сообщения нельзя.",
-                    self.chat_name(user)
-                );
-                ("Секретный чат", note(text), "Начать", "lightButtonFg")
+                let text = say("own_start_a_secret_chat_with", &[("value", &self.chat_name(user))]);
+                (t("own_secret_chat"), note(text), t("lng_group_call_recording_start_button"), "lightButtonFg")
             }
             Ask::End { chat } => {
-                let text = format!(
-                    "Завершить секретный чат: {}? Писать в нём больше никто не сможет, \
-                     для нового разговора понадобится новый чат.",
-                    self.chat_name(chat)
-                );
-                ("Завершение чата", note(text), "Завершить", "attentionButtonFg")
+                let text = say("own_end_the_secret_chat_with", &[("value", &self.chat_name(chat))]);
+                (t("own_ending_the_chat"), note(text), t("own_end"), "attentionButtonFg")
             }
             Ask::Timer { chat } => {
                 let now = self.chat(chat).map_or(0, |chat| chat.timer);
                 let rows = TIMERS.map(|(seconds, label)| {
                     let mark = if seconds == now { "✓" } else { "" };
-                    row(label, label, mark.into()).on_click(cx.listener(
+                    row(label, t(label), mark.into()).on_click(cx.listener(
                         move |this, _, window, cx| {
                             this.close_dialog(window, cx);
                             this.set_timer(chat, seconds, cx);
                         },
                     ))
                 });
-                let text = "Новые сообщения исчезнут у обоих через это время после прочтения.";
+                let text = t("own_new_messages_will_disappear");
                 let body = note(text.into()).child(
                     div()
                         .id("timers")
@@ -178,9 +171,9 @@ impl Rustgram {
                         .overflow_y_scroll()
                         .children(rows),
                 );
-                ("Таймер удаления", body, "", "lightButtonFg")
+                (t("own_self_destruct_timer"), body, "", "lightButtonFg")
             }
-            Ask::Key { chat } => ("Ключ шифрования", self.key_box(chat), "", "lightButtonFg"),
+            Ask::Key { chat } => (t("own_encryption_key"), self.key_box(chat), "", "lightButtonFg"),
             Ask::Several(several) => self.choice_box(several),
             Ask::Mute(page) => {
                 let (body, button) = self.mute_page(page, cx);
@@ -214,13 +207,9 @@ impl Rustgram {
         let key = self.chat(id).and_then(|chat| chat.secret.as_ref()).map(|secret| &secret.key);
         let hash = key.and_then(|key| BASE64.decode(key).ok()).unwrap_or_default();
         let Some(squares) = squares(&hash) else {
-            return div().child("Ключ появится, когда собеседник примет чат.");
+            return div().child(t("own_the_key_will_appear"));
         };
-        let text = format!(
-            "Сравните с картинкой в этом чате на устройстве собеседника: {}. Если они \
-             одинаковые, переписку не может прочитать никто другой.",
-            self.chat_name(id)
-        );
+        let text = say("own_compare_it_with_the", &[("value", &self.chat_name(id))]);
         div()
             .flex()
             .flex_col()
@@ -270,7 +259,7 @@ impl Rustgram {
                 Ok(enums::Chat::Chat(chat)) => this.open(chat.id, window, cx),
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    let text = format!("Не удалось начать секретный чат: {}", error.message);
+                    let text = say("own_could_not_start_a", &[("message", &error.message)]);
                     this.notify_user(text, cx);
                 }
             });
@@ -284,7 +273,7 @@ impl Rustgram {
         match client {
             Some(client) => {
                 let request = functions::close_secret_chat(secret.id, client);
-                self.attempt("Не удалось завершить секретный чат", cx, request);
+                self.attempt(t("own_could_not_end_the"), cx, request);
             }
             None => secret.state = State::Closed,
         }
@@ -294,7 +283,7 @@ impl Rustgram {
     fn set_timer(&mut self, id: i64, seconds: i32, cx: &mut Context<Self>) {
         if let Some(client) = self.td.as_ref().map(|td| td.client) {
             let request = functions::set_chat_message_auto_delete_time(id, seconds, client);
-            self.attempt("Не удалось изменить таймер", cx, request);
+            self.attempt(t("own_could_not_change_the_timer"), cx, request);
         } else if let Some(chat) = self.chat_mut(id) {
             chat.timer = seconds;
         }

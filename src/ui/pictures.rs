@@ -1,5 +1,6 @@
 //! Photos, videos, stickers and large emoji in messages.
 
+use crate::kit::lang::t;
 use super::*;
 use crate::{
     kit::emoji,
@@ -232,7 +233,7 @@ pub fn cell(
                                 .rounded(px(13.))
                                 .bg(c("msgDateImgBg"))
                                 .text_color(c("msgDateImgFg"))
-                                .child("Нажмите, чтобы посмотреть"),
+                                .child(t("own_press_to_view")),
                         )
                     })
                     .on_click(playback::viewing(context, message)),

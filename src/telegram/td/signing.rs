@@ -1,5 +1,6 @@
 //! Signing in, step by step as Telegram asks.
 
+use crate::kit::lang::t;
 use super::*;
 use crate::{
     app::accounts::Ask,
@@ -65,7 +66,7 @@ impl Rustgram {
             }
             AuthorizationState::WaitPassword(s) => {
                 let input = cx.new(|cx| {
-                    TextInput::new("Пароль", cx).masked()
+                    TextInput::new(t("lng_connection_password_ph"), cx).masked()
                 });
                 cx.subscribe(&input, |this, _, event, cx| match event {
                     InputEvent::Submitted => this.submit_password(cx),
@@ -97,11 +98,11 @@ impl Rustgram {
             AuthorizationState::Closing if self.leaving_session => {}
             AuthorizationState::Closing | AuthorizationState::Closed => {
                 self.settings = None;
-                self.login = Some(Login::Failed("Сеанс завершён. Перезапустите приложение.".into()));
+                self.login = Some(Login::Failed(t("own_the_session_is_over_restart").into()));
             }
             _ => {
                 self.login = Some(Login::Failed(
-                    "Telegram просит шаг входа, который пока не поддерживается.".into(),
+                    t("own_telegram_asks_for_a").into(),
                 ));
             }
         }

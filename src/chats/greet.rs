@@ -1,5 +1,6 @@
 //! A sticker to say hello with in an empty chat, and what Telegram itself has to say.
 
+use crate::kit::lang::{say, t};
 use crate::{
     kit::boxes::Dialog,
     kit::emoji,
@@ -43,9 +44,9 @@ fn is_empty(chat: &Chat) -> bool {
 
 pub fn source_name(source: &Source) -> &'static str {
     match source {
-        Source::None => "Выключены",
-        Source::Contacts => "От контактов",
-        Source::All => "От всех",
+        Source::None => t("own_off"),
+        Source::Contacts => t("own_from_contacts"),
+        Source::All => t("lng_notification_reactions_from_all"),
     }
 }
 
@@ -58,12 +59,12 @@ fn next(source: &Source) -> Source {
 }
 
 fn frozen_words(until: i32, link: &str) -> String {
-    let mut text = String::from("Telegram заморозил этот аккаунт: писать сообщения сейчас нельзя.");
+    let mut text = String::from(t("own_telegram_has_frozen_this"));
     if until > 0 {
-        text += &format!(" Если не обжаловать, он будет удалён {}.", list_date(until as i64));
+        text += &say("own_if_you_do_not", &[("value", &(list_date(until as i64)))]);
     }
     if !link.is_empty() {
-        text += &format!("\n\nОбжаловать: {link}");
+        text += &say("own_appeal", &[("link", &link)]);
     }
     text
 }
@@ -143,8 +144,8 @@ impl Rustgram {
         let sent = sticker.cloned();
         let (title, words) = self.greeting.pages.get(&id).cloned().unwrap_or_default();
         let or = |text: String, usual: &str| if text.is_empty() { usual.to_string() } else { text };
-        let title = or(title, "Здесь пока ничего нет");
-        let words = or(words, "Напишите сообщение или нажмите на стикер, чтобы поздороваться.");
+        let title = or(title, t("own_nothing_here_yet"));
+        let words = or(words, t("own_write_a_message_or"));
         Some(
             div().absolute().inset_0().flex().items_center().justify_center().child(
                 div()
@@ -210,7 +211,7 @@ impl Rustgram {
 
     pub fn accept_terms(&mut self, id: String, cx: &mut Context<Self>) {
         let Some(client) = self.client() else { return };
-        self.attempt("Не удалось принять условия", cx, functions::accept_terms_of_service(id, client));
+        self.attempt(t("own_could_not_accept_the"), cx, functions::accept_terms_of_service(id, client));
     }
 
     /// Whose reactions one hears about; `story` for those to stories.
@@ -228,7 +229,7 @@ impl Rustgram {
             if let Err(error) = result {
                 let _ = this.update(cx, |this, cx| {
                     this.reaction_alerts = Some(old);
-                    this.notify_user(format!("Не получилось: {}", error.message), cx);
+                    this.notify_user(say("own_it_did_not_work", &[("message", &error.message)]), cx);
                 });
             }
         })

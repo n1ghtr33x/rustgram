@@ -1,6 +1,7 @@
 //! After how long the messages of new chats delete themselves:
 //! settings/sections/settings_global_ttl.cpp.
 
+use crate::kit::lang::t;
 use super::{wheel::Wheel, *};
 use crate::{
     kit::lang::{tf, tn},
@@ -60,7 +61,7 @@ pub fn after(seconds: i32) -> String {
 impl Rustgram {
     pub fn timer_page(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(now) = settings.idle.get(&Idle::Messages).copied() else {
-            return vec![note("Загружаем...").pt(px(14.)).into_any_element()];
+            return vec![note(t("own_loading")).pt(px(14.)).into_any_element()];
         };
         let mut times = vec![0, DAY, WEEK, MONTH];
         if !times.contains(&now) {

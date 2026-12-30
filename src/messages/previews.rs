@@ -1,5 +1,6 @@
 //! What a page behind a link is about, below or above the text of the message.
 
+use crate::kit::lang::t;
 use crate::{
     kit::emoji,
     kit::icons::icon,
@@ -212,7 +213,7 @@ pub fn view(
                     .cursor_pointer()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(accent)
-                    .child("БЫСТРЫЙ ПРОСМОТР")
+                    .child(t("own_instant_view"))
                     .on_click(move |_, window, cx| {
                         cx.stop_propagation();
                         let _ = view

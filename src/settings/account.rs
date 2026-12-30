@@ -1,6 +1,7 @@
 //! Changing the account itself: its picture, phone number and password, and the
 //! people for whom a privacy setting makes an exception.
 
+use crate::kit::lang::say;
 use crate::{
     chats::folders::row as person_row,
     media::attach,
@@ -129,7 +130,7 @@ pub struct Form {
 }
 
 /// The line of a profile with the note
-pub const NOTE: &str = "Заметка, видна только вам";
+pub const NOTE: &str = "own_a_note_only_you";
 
 enum Outcome {
     Done(&'static str),
@@ -274,17 +275,14 @@ fn prepare(path: &Path) -> Result<(PathBuf, (u32, u32))> {
 pub fn describe(kind: &AuthenticationCodeType) -> String {
     use AuthenticationCodeType as Kind;
     match kind {
-        Kind::TelegramMessage(_) => "Код пришёл в Telegram на другом вашем устройстве.".into(),
-        Kind::Sms(_) => "Код придёт по SMS.".into(),
-        Kind::SmsWord(_) => "По SMS придёт слово, введите его.".into(),
-        Kind::SmsPhrase(_) => "По SMS придёт фраза, введите её.".into(),
-        Kind::Call(_) => "Вам позвонят и продиктуют код.".into(),
-        Kind::MissedCall(call) => format!(
-            "Вам позвонят с номера {}..., отвечать не нужно. Введите последние цифры номера: {}.",
-            call.phone_number_prefix, call.length
-        ),
-        Kind::Fragment(at) => format!("Код можно получить на Fragment: {}", at.url),
-        _ => "Введите код, который отправил Telegram.".into(),
+        Kind::TelegramMessage(_) => t("own_the_code_has_come").into(),
+        Kind::Sms(_) => t("own_the_code_will_come").into(),
+        Kind::SmsWord(_) => t("own_a_word_will_come").into(),
+        Kind::SmsPhrase(_) => t("own_a_phrase_will_come").into(),
+        Kind::Call(_) => t("own_you_will_get_a").into(),
+        Kind::MissedCall(call) => say("own_you_will_get_a_call", &[("phone_number_prefix", &call.phone_number_prefix), ("length", &call.length)]),
+        Kind::Fragment(at) => say("own_you_can_get_the", &[("url", &at.url)]),
+        _ => t("own_enter_the_code_sent").into(),
     }
 }
 
@@ -293,37 +291,37 @@ pub fn explain(message: &str) -> String {
     let waiting = |seconds: &str| {
         let seconds: i64 = seconds.trim().parse().unwrap_or(0);
         match seconds {
-            0..60 => "Попробуйте через минуту".to_string(),
-            60..3600 => format!("Попробуйте через {} мин.", (seconds + 59) / 60),
-            _ => format!("Попробуйте через {} ч.", (seconds + 3599) / 3600),
+            0..60 => t("own_try_again_in_a").to_string(),
+            60..3600 => say("own_try_again_in_min", &[("value", &((seconds + 59) / 60))]),
+            _ => say("own_try_again_in_h", &[("value", &((seconds + 3599) / 3600))]),
         }
     };
     if let Some(seconds) = message.strip_prefix("Too Many Requests: retry after ") {
-        return format!("Слишком много попыток. {}", waiting(seconds));
+        return say("own_too_many_attempts", &[("value", &waiting(seconds))]);
     }
     for fresh in ["PASSWORD_TOO_FRESH_", "SESSION_TOO_FRESH_"] {
         if let Some(seconds) = message.strip_prefix(fresh) {
-            return format!("Telegram пока не разрешает это. {}", waiting(seconds));
+            return say("own_telegram_does_not_allow", &[("value", &waiting(seconds))]);
         }
     }
     match message {
-        "PHONE_NUMBER_INVALID" => "Такого номера нет, проверьте цифры",
-        "PHONE_NUMBER_OCCUPIED" => "На этом номере уже есть аккаунт Telegram",
-        "PHONE_NUMBER_BANNED" => "Этот номер заблокирован в Telegram",
-        "PHONE_CODE_INVALID" | "PHONE_CODE_EMPTY" | "CODE_INVALID" => "Неверный код",
-        "PHONE_CODE_EXPIRED" | "EMAIL_HASH_EXPIRED" => "Код устарел, запросите новый",
+        "PHONE_NUMBER_INVALID" => t("own_there_is_no_such_number"),
+        "PHONE_NUMBER_OCCUPIED" => t("own_this_number_already_has"),
+        "PHONE_NUMBER_BANNED" => t("own_this_number_is_banned"),
+        "PHONE_CODE_INVALID" | "PHONE_CODE_EMPTY" | "CODE_INVALID" => t("lng_bad_code"),
+        "PHONE_CODE_EXPIRED" | "EMAIL_HASH_EXPIRED" => t("own_the_code_is_outdated"),
         "FRESH_CHANGE_PHONE_FORBIDDEN" => {
-            "Вы вошли здесь недавно. Telegram разрешит сменить номер примерно через сутки"
+            t("own_you_signed_in_here")
         }
-        "PASSWORD_HASH_INVALID" => "Неверный текущий пароль",
+        "PASSWORD_HASH_INVALID" => t("own_the_current_password_is"),
         "PASSWORD_MISSING" => {
-            "Сначала включите облачный пароль: Настройки, раздел «Конфиденциальность»"
+            t("own_turn_the_cloud_password")
         }
-        "EMAIL_INVALID" | "EMAIL_NOT_ALLOWED" => "Эта почта не подходит",
-        "PASSWORD_RECOVERY_EXPIRED" => "Код устарел, запросите новый",
-        "PASSWORD_RECOVERY_NA" => "К паролю не привязана почта, так его не восстановить",
-        "PHOTO_CROP_SIZE_SMALL" => "Фото слишком маленькое",
-        message => return format!("Не получилось: {message}"),
+        "EMAIL_INVALID" | "EMAIL_NOT_ALLOWED" => t("own_this_email_will_not"),
+        "PASSWORD_RECOVERY_EXPIRED" => t("own_the_code_is_outdated"),
+        "PASSWORD_RECOVERY_NA" => t("own_no_email_is_linked"),
+        "PHOTO_CROP_SIZE_SMALL" => t("own_the_photo_is_too"),
+        message => return say("own_it_did_not_work", &[("message", &message)]),
     }
     .into()
 }
@@ -340,52 +338,52 @@ fn problem(step: &Step, texts: &[String]) -> Option<&'static str> {
     let text = |i: usize| texts.get(i).map_or("", |text| text.trim());
     match step {
         Step::Phone if phone_number(text(0)).is_none() => {
-            Some("Введите номер целиком, вместе с кодом страны")
+            Some(t("own_enter_the_whole_number_with"))
         }
         Step::PhoneCode { .. } | Step::EmailCode { .. } | Step::Recover { .. }
             if text(0).is_empty() =>
         {
-            Some("Введите код")
+            Some(t("lng_change_phone_code_title"))
         }
         Step::Code { old: true } | Step::DropCode if texts[0].is_empty() => {
-            Some("Введите текущий код")
+            Some(t("own_enter_the_current_code"))
         }
-        Step::Code { old } if texts[*old as usize].is_empty() => Some("Введите новый код"),
+        Step::Code { old } if texts[*old as usize].is_empty() => Some(t("own_enter_a_new_code")),
         Step::Code { old } if texts[*old as usize] != texts[*old as usize + 1] => {
-            Some("Коды не совпадают")
+            Some(t("own_the_codes_do_not"))
         }
-        Step::Renew { .. } if texts[0].is_empty() => Some("Введите новый пароль"),
-        Step::Renew { .. } if texts[0] != texts[1] => Some("Пароли не совпадают"),
-        Step::Renew { .. } if text(2) == texts[0] => Some("Подсказка не должна совпадать с паролем"),
+        Step::Renew { .. } if texts[0].is_empty() => Some(t("lng_cloud_password_enter_new")),
+        Step::Renew { .. } if texts[0] != texts[1] => Some(t("lng_cloud_password_differ")),
+        Step::Renew { .. } if text(2) == texts[0] => Some(t("own_the_hint_must_not")),
         Step::Place { .. } if crate::messages::places::read(text(0)).is_none() => {
-            Some("Не вижу координат. Подойдёт, например: 55.7539, 37.6208")
+            Some(t("own_no_coordinates_are_found"))
         }
         Step::DropPassword | Step::Press { .. } | Step::Give { .. } if texts[0].is_empty() => {
-            Some("Введите текущий пароль")
+            Some(t("lng_cloud_password_enter_old"))
         }
-        Step::Note { .. } if text(0).chars().count() > 128 => Some("Не больше 128 букв"),
+        Step::Note { .. } if text(0).chars().count() > 128 => Some(t("own_no_more_than_128")),
         Step::Tag { .. } if text(0).chars().count() > crate::chats::tags::LONGEST => {
-            Some("Не больше 12 букв")
+            Some(t("own_no_more_than_12"))
         }
         Step::Password { old } => {
             let new = *old as usize;
             if *old && texts[0].is_empty() {
-                Some("Введите текущий пароль")
+                Some(t("lng_cloud_password_enter_old"))
             } else if texts[new].is_empty() {
-                Some("Введите новый пароль")
+                Some(t("lng_cloud_password_enter_new"))
             } else if texts[new] != texts[new + 1] {
-                Some("Пароли не совпадают")
+                Some(t("lng_cloud_password_differ"))
             } else if text(new + 2) == texts[new] {
-                Some("Подсказка не должна совпадать с паролем")
+                Some(t("own_the_hint_must_not"))
             } else if !text(new + 3).is_empty() && !text(new + 3).contains('@') {
-                Some("Проверьте адрес почты")
+                Some(t("own_check_the_email_address"))
             } else {
                 None
             }
         }
         Step::Forget { shipping: false, payment: false, .. } => Some(t("own_forget_nothing")),
-        Step::Email if texts[0].is_empty() => Some("Введите текущий пароль"),
-        Step::Email if !text(1).contains('@') => Some("Проверьте адрес почты"),
+        Step::Email if texts[0].is_empty() => Some(t("lng_cloud_password_enter_old")),
+        Step::Email if !text(1).contains('@') => Some(t("own_check_the_email_address")),
         _ => None,
     }
 }
@@ -414,17 +412,17 @@ async fn send(step: Step, texts: Vec<String>, me: i64, client: i32) -> Result<Ou
             if chat > 0 {
                 if suggest {
                     functions::suggest_user_profile_photo(chat, photo, client).await?;
-                    return Ok(Outcome::Done("Фото предложено"));
+                    return Ok(Outcome::Done(t("own_the_photo_is_suggested")));
                 }
                 functions::set_user_personal_profile_photo(chat, Some(photo), client).await?;
-                return Ok(Outcome::Done("Теперь вы видите у контакта это фото"));
+                return Ok(Outcome::Done(t("own_you_see_this_photo")));
             }
             if chat != 0 {
                 functions::set_chat_photo(chat, Some(photo), client).await?;
-                return Ok(Outcome::Done("Фото изменено"));
+                return Ok(Outcome::Done(t("own_the_photo_is_changed")));
             }
             functions::set_profile_photo(photo, public, client).await?;
-            Outcome::Done(if public { t("own_public_photo_set") } else { "Фото профиля изменено" })
+            Outcome::Done(if public { t("own_public_photo_set") } else { t("own_the_profile_photo_is") })
         }
         Step::DropPublic => {
             let UserFullInfo::UserFullInfo(info) = functions::get_user_full_info(me, client).await?;
@@ -450,7 +448,7 @@ async fn send(step: Step, texts: Vec<String>, me: i64, client: i32) -> Result<Ou
             if let Some(photo) = info.photo {
                 functions::delete_profile_photo(photo.id, client).await?;
             }
-            Outcome::Done("Фото профиля удалено")
+            Outcome::Done(t("own_the_profile_photo_is_deleted"))
         }
         Step::Phone => {
             let phone = phone_number(&texts[0]).unwrap_or_default();
@@ -462,7 +460,7 @@ async fn send(step: Step, texts: Vec<String>, me: i64, client: i32) -> Result<Ou
         }
         Step::PhoneCode { .. } => {
             functions::check_phone_number_code(text(0), client).await?;
-            Outcome::Done("Номер телефона изменён")
+            Outcome::Done(t("own_the_phone_number_is"))
         }
         Step::Password { old } => {
             let new = old as usize;
@@ -497,7 +495,7 @@ async fn send(step: Step, texts: Vec<String>, me: i64, client: i32) -> Result<Ou
             if login {
                 // Telegram lets the user in at once.
                 functions::recover_authentication_password(code, secret, hint, client).await?;
-                return Ok(Outcome::Done("Новый пароль сохранён"));
+                return Ok(Outcome::Done(t("own_the_new_password_is")));
             }
             password(functions::recover_password(code, secret, hint, client).await?)
         }
@@ -512,20 +510,20 @@ async fn send(step: Step, texts: Vec<String>, me: i64, client: i32) -> Result<Ou
         Step::Tag { kind } => {
             let tag = crate::telegram::requests::reaction_type(kind);
             functions::set_saved_messages_tag_label(tag, text(0), client).await?;
-            Outcome::Done("Метка переименована")
+            Outcome::Done(t("own_the_tag_is_renamed"))
         }
         Step::Give { chat, user } => {
             crate::people::looks::give(chat, user, texts[0].clone(), client).await?;
-            Outcome::Done("Права владельца переданы")
+            Outcome::Done(t("own_the_ownership_is_transferred"))
         }
         Step::Room { room } => {
             functions::set_video_chat_title(room, text(0), client).await?;
-            Outcome::Done("Название изменено")
+            Outcome::Done(t("own_the_name_is_changed"))
         }
         Step::Note { user } => {
             let note = types::FormattedText { text: text(0), entities: Vec::new() };
             functions::set_user_note(user, note, client).await?;
-            Outcome::Done("Заметка сохранена")
+            Outcome::Done(t("own_the_note_is_saved"))
         }
         // It is sent by the window itself.
         Step::Place { .. } | Step::Code { .. } | Step::DropCode => Outcome::Done(""),
@@ -553,31 +551,31 @@ fn pretend(
     };
     Ok(match step {
         Step::Picture { public: true, .. } => Outcome::Done(t("own_public_photo_set")),
-        Step::Picture { .. } => Outcome::Done("Фото профиля изменено"),
+        Step::Picture { .. } => Outcome::Done(t("own_the_profile_photo_is")),
         Step::DropPublic => Outcome::Done(t("own_public_photo_gone")),
         Step::Forget { shipping, payment, sure: false } => {
             Outcome::Next(Step::Forget { shipping, payment, sure: true })
         }
         Step::Forget { .. } => Outcome::Done(t("own_forget_done")),
-        Step::DropPicture => Outcome::Done("Фото профиля удалено"),
+        Step::DropPicture => Outcome::Done(t("own_the_profile_photo_is_deleted")),
         Step::Phone => Outcome::Next(Step::PhoneCode {
             phone: phone_number(&texts[0]).unwrap_or_default(),
             how: describe(&AuthenticationCodeType::TelegramMessage(Default::default())),
         }),
         Step::PhoneCode { .. } if texts[0].trim() != "12345" => return refuse("PHONE_CODE_INVALID"),
-        Step::PhoneCode { .. } => Outcome::Done("Номер телефона изменён"),
+        Step::PhoneCode { .. } => Outcome::Done(t("own_the_phone_number_is")),
         Step::EmailCode { .. } | Step::Recover { .. } if texts[0].trim() != "12345" => {
             return refuse("CODE_INVALID");
         }
         Step::Recover { login, .. } => {
             Outcome::Next(Step::Renew { login, code: texts[0].trim().into() })
         }
-        Step::Note { .. } => Outcome::Done("Заметка сохранена"),
-        Step::Tag { .. } => Outcome::Done("Метка переименована"),
-        Step::Room { .. } => Outcome::Done("Название изменено"),
-        Step::Give { .. } if texts[0] == "demo" => Outcome::Done("Права владельца переданы"),
+        Step::Note { .. } => Outcome::Done(t("own_the_note_is_saved")),
+        Step::Tag { .. } => Outcome::Done(t("own_the_tag_is_renamed")),
+        Step::Room { .. } => Outcome::Done(t("own_the_name_is_changed")),
+        Step::Give { .. } if texts[0] == "demo" => Outcome::Done(t("own_the_ownership_is_transferred")),
         Step::Press { .. } | Step::Give { .. } if texts[0] != "demo" => return refuse("PASSWORD_HASH_INVALID"),
-        Step::Press { .. } | Step::Give { .. } => Outcome::Done("Бот получил нажатие"),
+        Step::Press { .. } | Step::Give { .. } => Outcome::Done(t("own_the_bot_has_got")),
         Step::Renew { login: true, .. }
         | Step::Place { .. }
         | Step::Code { .. }
@@ -591,7 +589,7 @@ fn pretend(
         | Step::Site { .. }
         | Step::LeaveSite { .. }
         | Step::DropCode => {
-            Outcome::Done("Новый пароль сохранён")
+            Outcome::Done(t("own_the_new_password_is"))
         }
         Step::Renew { .. } => {
             state.password_hint = texts[2].clone();
@@ -623,28 +621,28 @@ fn pretend(
 /// The title, and the main button with its colour.
 pub fn form_words(form: &Form) -> (&'static str, &'static str, &'static str) {
     let (title, action, color) = match &form.step {
-        Step::Picture { suggest: true, .. } => ("Предложить фото", "Отправить", "lightButtonFg"),
-        Step::Picture { .. } => ("Фото профиля", "Поставить", "lightButtonFg"),
-        Step::DropPicture => ("Удаление фото", "Удалить", "attentionButtonFg"),
-        Step::Phone => ("Смена номера", "Получить код", "lightButtonFg"),
-        Step::PhoneCode { .. } => ("Код для нового номера", "Сменить номер", "lightButtonFg"),
-        Step::Password { old: false } => ("Новый облачный пароль", "Включить", "lightButtonFg"),
-        Step::Password { old: true } => ("Смена пароля", "Сохранить", "lightButtonFg"),
-        Step::DropPassword => ("Отключение пароля", "Отключить", "attentionButtonFg"),
-        Step::Email => ("Почта для восстановления", "Получить код", "lightButtonFg"),
-        Step::EmailCode { .. } => ("Код из письма", "Подтвердить", "lightButtonFg"),
-        Step::Recover { .. } => ("Восстановление пароля", "Продолжить", "lightButtonFg"),
-        Step::Renew { .. } => ("Новый облачный пароль", "Сохранить", "lightButtonFg"),
-        Step::Place { .. } => ("Отправить геопозицию", "Отправить", "lightButtonFg"),
-        Step::Code { old: false } => ("Новый код-пароль", "Включить", "lightButtonFg"),
-        Step::Code { old: true } => ("Смена кода-пароля", "Сохранить", "lightButtonFg"),
-        Step::Press { .. } => ("Подтверждение паролем", "Подтвердить", "lightButtonFg"),
-        Step::Tag { .. } => ("Название метки", "Сохранить", "lightButtonFg"),
-        Step::Give { .. } => ("Новый владелец", "Передать", "attentionButtonFg"),
-        Step::Room { .. } => ("Название звонка", "Сохранить", "lightButtonFg"),
-        Step::Note { .. } => ("Заметка", "Сохранить", "lightButtonFg"),
-        Step::DropCode => ("Выключить код-пароль", "Выключить", "attentionButtonFg"),
-        Step::DropPublic => (t("lng_edit_privacy_profile_photo_public_remove"), "Удалить", "attentionButtonFg"),
+        Step::Picture { suggest: true, .. } => (t("own_suggest_a_photo"), t("lng_about_random_send"), "lightButtonFg"),
+        Step::Picture { .. } => (t("lng_mediaview_profile_photo"), t("own_set"), "lightButtonFg"),
+        Step::DropPicture => (t("own_deleting_a_photo"), t("lng_box_delete"), "attentionButtonFg"),
+        Step::Phone => (t("own_changing_the_number"), t("own_get_the_code"), "lightButtonFg"),
+        Step::PhoneCode { .. } => (t("own_code_for_the_new"), t("own_change_the_number"), "lightButtonFg"),
+        Step::Password { old: false } => (t("own_new_cloud_password"), t("own_turn_on"), "lightButtonFg"),
+        Step::Password { old: true } => (t("own_changing_the_password"), t("lng_ai_compose_tone_save"), "lightButtonFg"),
+        Step::DropPassword => (t("lng_cloud_password_remove"), t("lng_manage_messages_ttl_disable"), "attentionButtonFg"),
+        Step::Email => (t("own_recovery_email"), t("own_get_the_code"), "lightButtonFg"),
+        Step::EmailCode { .. } => (t("lng_signin_code"), t("lng_bot_emoji_status_confirm"), "lightButtonFg"),
+        Step::Recover { .. } => (t("lng_settings_cloud_password_email_recovery_subtitle"), t("lng_community_admin_continue"), "lightButtonFg"),
+        Step::Renew { .. } => (t("own_new_cloud_password"), t("lng_ai_compose_tone_save"), "lightButtonFg"),
+        Step::Place { .. } => (t("own_send_a_location"), t("lng_about_random_send"), "lightButtonFg"),
+        Step::Code { old: false } => (t("own_new_passcode"), t("own_turn_on"), "lightButtonFg"),
+        Step::Code { old: true } => (t("own_changing_the_passcode"), t("lng_ai_compose_tone_save"), "lightButtonFg"),
+        Step::Press { .. } => (t("own_confirmation_by_password"), t("lng_bot_emoji_status_confirm"), "lightButtonFg"),
+        Step::Tag { .. } => (t("own_tag_name"), t("lng_ai_compose_tone_save"), "lightButtonFg"),
+        Step::Give { .. } => (t("own_new_owner"), t("lng_gift_transfer_button"), "attentionButtonFg"),
+        Step::Room { .. } => (t("own_call_title"), t("lng_ai_compose_tone_save"), "lightButtonFg"),
+        Step::Note { .. } => (t("lng_contact_add_notes"), t("lng_ai_compose_tone_save"), "lightButtonFg"),
+        Step::DropCode => (t("own_turn_the_passcode_off"), t("own_turn_off"), "attentionButtonFg"),
+        Step::DropPublic => (t("lng_edit_privacy_profile_photo_public_remove"), t("lng_box_delete"), "attentionButtonFg"),
         Step::Timer { .. } => (t("lng_settings_ttl_title"), t("lng_sure_enable"), "lightButtonFg"),
         Step::Period { .. } => (t("lng_manage_messages_ttl_title"), t("lng_settings_save"), "lightButtonFg"),
         Step::Birthday { .. } => (t("lng_settings_birthday_title"), t("lng_settings_save"), "lightButtonFg"),
@@ -664,7 +662,7 @@ pub fn form_words(form: &Form) -> (&'static str, &'static str, &'static str) {
             (t("lng_clear_payment_info_title"), t("lng_clear_payment_info_clear"), "attentionButtonFg")
         }
     };
-    (title, if form.busy { "Подождите..." } else { action }, color)
+    (title, if form.busy { t("own_intro_wait") } else { action }, color)
 }
 
 /// Sends a code to the e-mail; the answer says where it went.
@@ -701,7 +699,7 @@ impl Rustgram {
                     let pattern = match (pattern.is_empty(), known.is_empty()) {
                         (false, _) => pattern,
                         (true, false) => known,
-                        (true, true) => "почту, привязанную к паролю".into(),
+                        (true, true) => t("own_the_email_linked_to").into(),
                     };
                     this.ask_form(Step::Recover { login, pattern }, window, cx)
                 }
@@ -754,41 +752,41 @@ impl Rustgram {
             Step::Scope { .. } | Step::ClearAlerts { .. } => {}
             Step::Session { .. } | Step::Site { .. } | Step::LeaveSite { .. } => {}
             Step::Device => field(t("lng_settings_device_name"), false),
-            Step::Phone => field("Новый номер, например +7...", false),
+            Step::Phone => field(t("own_new_number_for_example"), false),
             Step::PhoneCode { .. } | Step::EmailCode { .. } | Step::Recover { .. } => {
-                field("Код", false)
+                field(t("lng_code_ph"), false)
             }
             Step::Renew { .. } => {
-                field("Новый пароль", true);
-                field("Новый пароль ещё раз", true);
-                field("Подсказка, если хотите", false);
+                field(t("own_new_password"), true);
+                field(t("own_new_password_again"), true);
+                field(t("own_a_hint_if_you"), false);
             }
-            Step::Place { .. } => field("Координаты или ссылка на карту", false),
+            Step::Place { .. } => field(t("own_coordinates_or_a_link"), false),
             Step::Code { old } => {
                 if *old {
-                    field("Текущий код", true);
+                    field(t("own_current_code"), true);
                 }
-                field("Новый код", true);
-                field("Новый код ещё раз", true);
+                field(t("own_new_code"), true);
+                field(t("own_new_code_again"), true);
             }
-            Step::Press { .. } | Step::Give { .. } => field("Облачный пароль", true),
-            Step::Room { .. } => field("Например, планёрка", false),
-            Step::Tag { .. } => field("Например, рецепты", false),
-            Step::Note { .. } => field("Например, где познакомились", false),
-            Step::DropCode => field("Текущий код", true),
+            Step::Press { .. } | Step::Give { .. } => field(t("lng_settings_cloud_password_start_title"), true),
+            Step::Room { .. } => field(t("own_for_example_a_meeting"), false),
+            Step::Tag { .. } => field(t("own_for_example_recipes"), false),
+            Step::Note { .. } => field(t("own_for_example_where_you"), false),
+            Step::DropCode => field(t("own_current_code"), true),
             Step::Password { old } => {
                 if *old {
-                    field("Текущий пароль", true);
+                    field(t("own_current_password"), true);
                 }
-                field("Новый пароль", true);
-                field("Новый пароль ещё раз", true);
-                field("Подсказка, если хотите", false);
-                field("Почта для восстановления", false);
+                field(t("own_new_password"), true);
+                field(t("own_new_password_again"), true);
+                field(t("own_a_hint_if_you"), false);
+                field(t("own_recovery_email"), false);
             }
-            Step::DropPassword => field("Текущий пароль", true),
+            Step::DropPassword => field(t("own_current_password"), true),
             Step::Email => {
-                field("Текущий пароль", true);
-                field("Новая почта", false);
+                field(t("own_current_password"), true);
+                field(t("own_new_email"), false);
             }
         }
         if let Step::Note { user } = &step {
@@ -829,7 +827,7 @@ impl Rustgram {
                 }
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.notify_user("Не удалось открыть заметку".into(), cx);
+                    this.notify_user(t("own_could_not_open_the_note").into(), cx);
                 }
             });
         })
@@ -841,9 +839,9 @@ impl Rustgram {
         let here = self.profile.as_ref().map(|profile| profile.peer);
         let same = here.is_some_and(|peer| self.chat(peer).map_or(peer, |chat| chat.peer) == user);
         if let Some(profile) = self.profile.as_mut().filter(|_| same) {
-            profile.lines.retain(|(_, label)| *label != NOTE);
+            profile.lines.retain(|(_, label)| *label != t(NOTE));
             if !note.is_empty() {
-                profile.lines.push((note.clone(), NOTE));
+                profile.lines.push((note.clone(), t(NOTE)));
             }
         }
         self.notes.insert(user, note);
@@ -956,7 +954,7 @@ impl Rustgram {
                     Err(error) => {
                         eprintln!("profile picture: {error:#}");
                         let _ = this.update(cx, |this, cx| {
-                            this.form_failed(number, "Не удалось обрезать фото".into(), cx)
+                            this.form_failed(number, t("own_could_not_crop_the").into(), cx)
                         });
                         return;
                     }
@@ -1069,7 +1067,7 @@ impl Rustgram {
                         if open {
                             self.close_dialog(window, cx);
                         }
-                        self.notify_user("Сохранено".into(), cx);
+                        self.notify_user(t("own_saved").into(), cx);
                     }
                 }
             }
@@ -1085,7 +1083,7 @@ impl Rustgram {
             _ => None,
         };
         let Some(client) = self.td.as_ref().map(|td| td.client) else {
-            self.notify_user("Код в примере всегда 12345".into(), cx);
+            self.notify_user(t("own_the_code_in_the").into(), cx);
             return;
         };
         cx.spawn(async move |this, cx| {
@@ -1107,14 +1105,14 @@ impl Rustgram {
                     {
                         *how = new;
                     }
-                    this.notify_user("Код отправлен ещё раз".into(), cx);
+                    this.notify_user(t("own_the_code_is_sent").into(), cx);
                 }
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
                     // TDLib says so in many words when it is too early.
                     let text = match error.message.as_str() {
                         message if message.contains("can't be resent") => {
-                            "Пока нельзя отправить код ещё раз, подождите немного".into()
+                            t("own_the_code_cant_be").into()
                         }
                         message => explain(message),
                     };
@@ -1129,40 +1127,34 @@ impl Rustgram {
         let quiet = |text: String| div().text_color(c("windowSubTextFg")).child(text);
         let words = match &form.step {
             Step::Picture { film: Some(_), .. } => {
-                "Выберите нужную часть. Видео будет без звука, берутся первые 10 секунд."
+                t("own_choose_a_part_the")
                     .into()
             }
             Step::Picture { size, .. } => match (most(*size) > 1., size.0 == size.1) {
-                (true, _) => "Приблизьте фото колесом мыши и потяните, чтобы выбрать нужную часть.",
-                (_, false) => "Потяните фото, чтобы выбрать нужную часть.",
+                (true, _) => t("own_zoom_the_photo_with"),
+                (_, false) => t("own_drag_the_photo_to"),
                 _ => "",
             }
             .into(),
             Step::DropPicture => {
-                "Удалить текущее фото профиля? Если раньше были другие, покажется предыдущее.".into()
+                t("own_delete_the_current_profile").into()
             }
-            Step::Phone => "Аккаунт, чаты и контакты перейдут на новый номер. Для сторонних программ \
-                            Telegram не всегда присылает SMS, код может прийти в сам Telegram."
+            Step::Phone => t("own_the_account_chats_and")
                 .into(),
-            Step::PhoneCode { phone, how } => format!("Новый номер: {phone}. {how}"),
+            Step::PhoneCode { phone, how } => say("own_the_new_number", &[("phone", &phone), ("how", &how)]),
             Step::Password { old: false } => {
-                "Пароль понадобится при входе на новом устройстве. Без почты забытый пароль \
-                 может закрыть доступ к аккаунту."
+                t("own_the_password_will_be")
                     .into()
             }
-            Step::Password { old: true } => "Если оставить почту пустой, она не изменится.".into(),
-            Step::DropPassword => "Для входа снова хватит одного кода из Telegram или SMS.".into(),
-            Step::Email => "На неё придёт код. Почта поможет, если вы забудете пароль.".into(),
-            Step::EmailCode { pattern } => format!("Мы отправили код на {pattern}."),
-            Step::Recover { pattern, .. } => format!(
-                "Мы отправили код на {pattern}. После него вы придумаете новый пароль."
-            ),
-            Step::Renew { .. } => "Старый пароль перестанет действовать.".into(),
-            Step::Place { .. } => "Вставьте координаты или полную ссылку из Google, Яндекс или \
-                                   OpenStreetMap. Своё место программа сама не узнаёт."
+            Step::Password { old: true } => t("own_if_you_leave_the").into(),
+            Step::DropPassword => t("own_one_code_from_telegram").into(),
+            Step::Email => t("own_a_code_will_come").into(),
+            Step::EmailCode { pattern } => say("own_we_have_sent_the_code", &[("pattern", &pattern)]),
+            Step::Recover { pattern, .. } => say("own_we_have_sent_the_code_to", &[("pattern", &pattern)]),
+            Step::Renew { .. } => t("own_the_old_password_will").into(),
+            Step::Place { .. } => t("own_paste_coordinates_or_a")
                 .into(),
-            Step::Code { .. } => "Можно цифры и буквы. Если забыть код, придётся выйти из \
-                                  аккаунтов и войти заново."
+            Step::Code { .. } => t("own_digits_and_letters_are")
                 .into(),
             Step::DropCode | Step::Period { .. } | Step::Birthday { .. } => String::new(),
             Step::Session { .. } | Step::Device | Step::Site { .. } => String::new(),
@@ -1180,19 +1172,12 @@ impl Rustgram {
             Step::ClearAlerts { .. } => t("lng_notification_exceptions_clear_sure").into(),
             Step::Forget { sure: false, .. } => t("lng_clear_payment_info_sure").into(),
             Step::Forget { .. } => t("lng_clear_payment_info_confirm").into(),
-            Step::Press { chat, .. } => format!(
-                "«{}» просит подтвердить это действие. Пароль проверит Telegram, бот его не увидит.",
-                self.chat_name(*chat)
-            ),
-            Step::Tag { .. } => "Название видно рядом с меткой только вам.".into(),
-            Step::Room { .. } => "Его увидят все участники. Без названия будет имя чата.".into(),
-            Step::Give { chat, user } => format!(
-                "{} станет владельцем «{}». Вы останетесь админом. Вернуть права сможет только новый владелец.",
-                self.chat_name(*user),
-                self.chat_name(*chat)
-            ),
+            Step::Press { chat, .. } => say("own_asks_you_to_confirm", &[("value", &self.chat_name(*chat))]),
+            Step::Tag { .. } => t("own_the_name_beside_the").into(),
+            Step::Room { .. } => t("own_all_participants_will_see_it").into(),
+            Step::Give { chat, user } => say("own_will_become_the_owner", &[("value", &self.chat_name(*user)), ("value2", &self.chat_name(*chat))]),
             Step::Note { user } => {
-                format!("{}: заметку видите только вы.", self.chat_name(*user))
+                say("own_only_you_see_the", &[("value", &self.chat_name(*user))])
             }
         };
         let picture = match &form.step {
@@ -1289,7 +1274,7 @@ impl Rustgram {
                         .mt(px(12.))
                         .cursor_pointer()
                         .text_color(c("windowActiveTextFg"))
-                        .child("Отправить код ещё раз")
+                        .child(t("own_intro_code_again"))
                         .on_click(cx.listener(|this, _, _, cx| this.send_again(cx))),
                 )
             })
@@ -1450,7 +1435,7 @@ impl Rustgram {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Выбрать фото или видео".into()),
+            prompt: Some(t("lng_story_choose_media").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = picked.await
@@ -1485,7 +1470,7 @@ impl Rustgram {
                 }
                 Err(error) => {
                     eprintln!("profile picture: {error:#}");
-                    let text = "Подойдёт фото JPG, PNG, WebP или видео, не меньше 160 точек";
+                    let text = t("own_a_jpg_png_or_webp");
                     this.notify_user(text.into(), cx);
                 }
             });
@@ -1497,12 +1482,11 @@ impl Rustgram {
 
     pub fn password_page(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(state) = &settings.password else {
-            return vec![note("Загружаем...").pt(px(14.)).into_any_element()];
+            return vec![note(t("own_loading")).pt(px(14.)).into_any_element()];
         };
         let mut body = vec![
             note(
-                "Облачный пароль спрашивают при входе на новом устройстве, вместе с кодом. \
-                 Он защищает аккаунт, если кто-то получит ваш код.",
+                t("own_the_cloud_password_is"),
             )
             .pt(px(14.))
             .into_any_element(),
@@ -1517,18 +1501,18 @@ impl Rustgram {
         let waiting = state.recovery_email_address_code_info.as_ref();
         if let Some(info) = waiting {
             let pattern = info.email_address_pattern.clone();
-            body.push(head("Почта ждёт подтверждения").into_any_element());
-            body.push(link("email-code", "Ввести код из письма", &pattern.clone(), Step::EmailCode {
+            body.push(head(t("own_the_email_waits_for")).into_any_element());
+            body.push(link("email-code", t("own_enter_the_code_from"), &pattern.clone(), Step::EmailCode {
                 pattern,
             }));
         }
         if state.has_password {
-            let email = if state.has_recovery_email_address { "Есть" } else { "Нет" };
-            body.push(link("password-change", "Сменить пароль", "", Step::Password { old: true }));
-            body.push(link("password-email", "Почта для восстановления", email, Step::Email));
+            let email = if state.has_recovery_email_address { t("own_yes") } else { t("lng_box_no") };
+            body.push(link("password-change", t("lng_settings_cloud_password_manage_password_change"), "", Step::Password { old: true }));
+            body.push(link("password-email", t("own_recovery_email"), email, Step::Email));
             if state.has_recovery_email_address {
                 body.push(
-                    row("password-forgot", "Забыли пароль?", "".into())
+                    row("password-forgot", t("lng_signin_recover"), "".into())
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.forgot_password(false, String::new(), window, cx)
                         }))
@@ -1536,11 +1520,11 @@ impl Rustgram {
                 );
             }
         } else if waiting.is_none() {
-            body.push(link("password-new", "Включить пароль", "", Step::Password { old: false }));
+            body.push(link("password-new", t("own_turn_the_password_on"), "", Step::Password { old: false }));
         }
         if waiting.is_some() {
             body.push(
-                danger("email-cancel", "Не подтверждать эту почту")
+                danger("email-cancel", t("own_do_not_confirm_this"))
                     .on_click(cx.listener(|this, _, _, cx| this.forget_email(cx)))
                     .into_any_element(),
             );
@@ -1548,7 +1532,7 @@ impl Rustgram {
         if state.has_password {
             body.push(gap().into_any_element());
             body.push(
-                danger("password-drop", "Отключить пароль")
+                danger("password-drop", t("own_turn_the_password_off"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.ask_form(Step::DropPassword, window, cx)
                     }))
@@ -1607,7 +1591,7 @@ impl Rustgram {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let find = cx.new(|cx| TextInput::new("Поиск", cx));
+        let find = cx.new(|cx| TextInput::new(t("lng_country_ph"), cx));
         cx.subscribe(&find, |_, _, event, cx| {
             if matches!(event, InputEvent::Changed) {
                 cx.notify();
@@ -1628,7 +1612,7 @@ impl Rustgram {
             let _ = this.update_in(cx, |this, window, cx| match found {
                 Ok(enums::Users::Users(found)) => this.show_friends(found.user_ids, window, cx),
                 Err(error) => {
-                    this.notify_user(format!("Список не загрузился: {}", error.message), cx)
+                    this.notify_user(say("own_the_list_did_not", &[("message", &error.message)]), cx)
                 }
             });
         })
@@ -1644,7 +1628,7 @@ impl Rustgram {
             self.friends = people;
             return;
         };
-        self.attempt("Список не сохранён", cx, async move {
+        self.attempt(t("own_the_list_was_not"), cx, async move {
             functions::set_close_friends(people, client).await
         });
     }
@@ -1723,8 +1707,8 @@ impl Rustgram {
             .map(|(id, group, name)| {
                 let name = match (name.is_empty(), group) {
                     (false, _) => name,
-                    (true, true) => "Группа".into(),
-                    (true, false) => "Пользователь".into(),
+                    (true, true) => t("lng_sr_chat_group").into(),
+                    (true, false) => t("own_a_user").into(),
                 };
                 let photo = self.face_of(id);
                 let on = now.people.contains(&id) || now.groups.contains(&id);
@@ -1739,7 +1723,7 @@ impl Rustgram {
                         let muted = self.chat(id).is_some_and(|chat| chat.muted);
                         Some(t(if muted { "lng_notification_exceptions_muted" } else { "lng_notification_exceptions_unmuted" }).into())
                     }
-                    _ => group.then(|| "все участники".into()),
+                    _ => group.then(|| t("own_all_participants").into()),
                 };
                 person_row(("except", id as u64))
                     .child(avatar(id, &name, photo, 32.))
@@ -1890,7 +1874,7 @@ impl Rustgram {
                     avatar(self.me, &me.name, self.files.get(&me.photo), 100.)
                         .relative()
                         .child(
-                            button("picture-new", "settings_photo", "Выбрать фото")
+                            button("picture-new", "settings_photo", t("own_choose_a_photo"))
                                 .right(px(-8.))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.change_settings(|settings| settings.public_next = false, cx);
@@ -1899,7 +1883,7 @@ impl Rustgram {
                         )
                         // Telegram Desktop has this in the menu of the viewer.
                         .when(me.photo != 0, |el| {
-                            el.child(button("picture-drop", "menu_delete", "Удалить фото").left(px(-8.)).on_click(
+                            el.child(button("picture-drop", "menu_delete", t("own_delete_the_photo")).left(px(-8.)).on_click(
                                 cx.listener(|this, _, window, cx| {
                                     this.ask_form(Step::DropPicture, window, cx)
                                 }),
@@ -1920,7 +1904,7 @@ impl Rustgram {
                 )
                 .into_any_element(),
             gap().into_any_element(),
-            row("account-phone", "Номер телефона", phone)
+            row("account-phone", t("lng_contact_phone"), phone)
                 .on_click(cx.listener(|this, _, window, cx| this.ask_form(Step::Phone, window, cx)))
                 .into_any_element(),
             gap().into_any_element(),
@@ -1941,7 +1925,7 @@ impl RenderOnce for Mark {
 impl Except {
     pub fn title(&self) -> &'static str {
         match self.purpose {
-            Purpose::Friends => "Близкие друзья",
+            Purpose::Friends => t("lng_story_privacy_close_friends"),
             Purpose::Timer => t("lng_settings_ttl_title"),
             Purpose::Block => t("lng_blocked_list_add"),
             Purpose::Alerts(_) => t("lng_notification_exceptions_add"),
