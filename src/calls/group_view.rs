@@ -109,7 +109,9 @@ impl Rustgram {
     /// The strip under the head of a chat that has a call
     pub fn room_bar(&self, chat: i64, cx: &mut Context<Self>) -> Option<Div> {
         let (room, info) = self.room_of(chat)?;
-        if self.group.as_ref().is_some_and(|group| group.room == room) {
+        // The main window has the call; another one is told by Telegram only.
+        let there = self.windows.kind.is_some() && info.joined;
+        if there || self.group.as_ref().is_some_and(|group| group.room == room) {
             return None;
         }
         let word = self.room_word(chat);
