@@ -4,12 +4,13 @@ use crate::{
     editor::{Edits, can_edit},
     kit::icons::icon,
     kit::lang::t,
-    telegram::model::{self, fit},
+    telegram::model::{self, Card, CardKind, fit},
     kit::theme::c,
     ui::{PLAY, Rustgram, length_plate, play_circle},
-    media::video,
+    media::{video, voice},
 };
 use anyhow::{Result, ensure};
+use base64::prelude::*;
 use gpui::{
     ClipboardEntry, Context, Div, Focusable, FontWeight, MouseButton, MouseDownEvent, ObjectFit, PathPromptOptions,
     Stateful, Window, div, img, prelude::*, px,
@@ -17,13 +18,18 @@ use gpui::{
 use image::{DynamicImage, ImageDecoder, ImageReader, Rgb, RgbImage, codecs::jpeg::JpegEncoder};
 use std::{
     fs,
-    io::Cursor,
+    io::{Cursor, Read},
     path::{Path, PathBuf},
+    rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicU32, Ordering},
     },
     time::{Duration, SystemTime},
+};
+use tdlib_rs::{
+    enums::{InputFile, InputMessageContent},
+    types,
 };
 
 /// Telegram's limit for one album.
@@ -48,6 +54,8 @@ pub struct Attachment {
     pub size: i64,
     /// Can only be sent as a file.
     pub plain: bool,
+    /// Ogg with Opus inside, which may go as a voice message
+    pub voice: bool,
     /// What the editor did to it, and to which file
     pub edits: Option<Arc<(PathBuf, Edits)>>,
 }
@@ -77,6 +85,7 @@ impl Attachment {
             still: None,
             size: 0,
             plain: true,
+            voice: false,
             edits: None,
         }
     }
@@ -123,6 +132,32 @@ fn is_picture(path: &Path) -> bool {
     ["jpg", "jpeg", "png", "webp", "bmp"].contains(&extension.as_str())
 }
 
+/// canSendAsVoice: nothing else goes as a voice message in Telegram Desktop
+/// either, so there is nothing to encode anew.
+fn is_opus(path: &Path) -> bool {
+    let mut start = Vec::new();
+    let read = fs::File::open(path).and_then(|file| file.take(64).read_to_end(&mut start));
+    read.is_ok() && start.starts_with(b"OggS") && start.windows(8).any(|part| part == b"OpusHead")
+}
+
+/// How long a voice message is, and its shape
+fn listen(path: &Path) -> Result<(i32, Vec<u8>)> {
+    let wav = voice::to_wav(&fs::read(path)?)?;
+    let rate = u32::from_le_bytes(wav[24..28].try_into()?);
+    let peaks = wav[44..].chunks_exact(2).map(|part| i16::from_le_bytes([part[0], part[1]]).unsigned_abs());
+    let peaks: Vec<u16> = peaks.collect();
+    Ok(((peaks.len() as u32).div_ceil(rate) as i32, shape(&peaks)))
+}
+
+/// ReduceWaveform: up to a hundred numbers from 0 to 31. One loud click does
+/// not make the rest flat, and silence stays flat.
+fn shape(peaks: &[u16]) -> Vec<u8> {
+    let bars = peaks.chunks(peaks.len().div_ceil(100).max(1)).map(|part| part.iter().copied().max().unwrap_or(0) as u32);
+    let bars: Vec<u32> = bars.collect();
+    let most = (bars.iter().sum::<u32>() as f32 * 1.8 / bars.len().max(1) as f32).max(2500.) as u32;
+    bars.into_iter().map(|bar| (bar.min(most) * 31 / most) as u8).collect()
+}
+
 /// Looks at a file and prepares it the way Telegram sends its kind. What is
 /// neither a photo nor a playable video goes as a plain file.
 pub fn prepare(source: &Source, dir: &Path) -> Result<Attachment> {
@@ -139,7 +174,7 @@ pub fn prepare(source: &Source, dir: &Path) -> Result<Attachment> {
     } else if video::can_send(&path) {
         prepare_video(&path, dir)
     } else {
-        Ok(Attachment::plain(path.clone()))
+        Ok(Attachment { voice: is_opus(&path), ..Attachment::plain(path.clone()) })
     };
     let ready = ready.unwrap_or_else(|error| {
         eprintln!("attachment sent as a file: {error:#}");
@@ -307,6 +342,56 @@ impl Rustgram {
         .detach();
     }
 
+    /// Sends a file of the box as a voice message with the caption, at once.
+    /// Telegram Desktop only marks the file until the box is sent.
+    pub fn send_voice(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(chat), Some(photo)) = (self.selected, self.photos.get(index)) else { return };
+        let path = photo.original.clone();
+        let file = path.clone();
+        let heard = cx.background_executor().spawn(async move { listen(&file) });
+        cx.spawn_in(window, async move |this, cx| {
+            let heard = heard.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                // The box may have been closed or sent by now.
+                let place = this.photos.iter().position(|photo| photo.original == path);
+                let Some(place) = place.filter(|_| this.selected == Some(chat) && this.can_write()) else { return };
+                let (seconds, shape) = match heard {
+                    Ok(heard) => heard,
+                    Err(error) => {
+                        eprintln!("voice: {error:#}");
+                        return this.notify_user(t("own_voice_failed").into(), cx);
+                    }
+                };
+                let caption = this.caption.read(cx).written().trim();
+                let reply_to = this.reply_to.take();
+                this.photos.remove(place);
+                if this.photos.is_empty() {
+                    this.cancel_photos(window, cx);
+                } else {
+                    this.caption.update(cx, |input, cx| input.take(cx));
+                }
+                cx.notify();
+                if this.client().is_none() {
+                    let file = 1000 + this.files.len() as i32;
+                    let size = fs::metadata(&path).map_or(0, |meta| meta.len() as i64);
+                    Rc::make_mut(&mut this.files).insert(file, path);
+                    let card = Card { file, size, kind: CardKind::Voice { seconds, shape, heard: true } };
+                    return this.add_demo_message(chat, caption.text, None, Some(card), reply_to);
+                }
+                let path = path.to_string_lossy().into_owned();
+                let content = InputMessageContent::InputMessageVoiceNote(types::InputMessageVoiceNote {
+                    voice_note: InputFile::Local(types::InputFileLocal { path }),
+                    duration: seconds,
+                    waveform: BASE64_STANDARD.encode(voice::pack(&shape)),
+                    caption: (!caption.text.is_empty()).then(|| caption.write()),
+                    self_destruct_type: None,
+                });
+                this.post(chat, vec![content], reply_to.map(|m| m.id), cx);
+            });
+        })
+        .detach();
+    }
+
     pub fn cancel_photos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.photos.clear();
         (self.as_files, self.veil) = (false, false);
@@ -401,7 +486,13 @@ impl Rustgram {
         };
         let file_row = |photo: &Attachment| {
             let line = || div().h(px(18.)).truncate();
+            let index = self.photos.iter().position(|other| std::ptr::eq(other, photo)).unwrap_or(0);
             div()
+                .when(photo.voice && !swap, |el| {
+                    el.on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        this.editor_offer(index, event.position, cx)
+                    }))
+                })
                 .flex()
                 .items_center()
                 .gap(px(11.))
@@ -578,6 +669,17 @@ mod tests {
             assert!(sent.plain && sent.original == path && sent.size == 4, "{name}");
             assert_eq!(sent.name(), name);
         }
+        // Ogg with Opus inside may be a voice message.
+        let opus = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/demo/voice.ogg"));
+        let sent = prepare(&Source::File(opus.clone()), &dir).unwrap();
+        assert!(sent.plain && sent.voice);
+        // It is seven seconds of silence.
+        assert_eq!(listen(&opus).unwrap(), (7, vec![0; 100]));
+        let mut peaks = vec![1000u16; 20_000];
+        peaks[10_000..].fill(4000);
+        peaks[0] = 32_000;
+        let shape = shape(&peaks);
+        assert_eq!((shape.len(), shape[0], shape[1], shape[99]), (100, 31, 6, 24));
         assert!(prepare(&Source::File(dir.join("missing.txt")), &dir).is_err());
         assert!(prepare(&Source::File(dir.clone()), &dir).is_err());
         fs::write(dir.join("empty.txt"), b"").unwrap();

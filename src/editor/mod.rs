@@ -221,7 +221,8 @@ impl Rustgram {
         cx.notify();
     }
 
-    /// The menu of a photo in the box, with "Edit Image" in it
+    /// The menu of a photo in the box, with "Edit Image" in it, or of a file
+    /// that may be a voice message
     pub fn editor_offer(&mut self, index: usize, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.editor.offer = Some((index, at));
         cx.notify();
@@ -229,13 +230,18 @@ impl Rustgram {
 
     pub fn editor_menu(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (index, at) = self.editor.offer?;
-        let label = t("lng_context_draw");
-        let draw = menu_item("editor-draw", "menu_edit", label, scale);
-        let draw = draw.on_click(cx.listener(move |this, _, window, cx| {
-            this.editor.offer = None;
-            this.editor_open(index, window, cx);
-        }));
-        Some(popup(at, vec![draw], cx.listener(|this, _, _, cx| {
+        let (draw, voice) = (t("lng_context_draw"), t("lng_send_as_voice_message"));
+        let entry = match self.photos.get(index)?.voice {
+            true => menu_item("editor-voice", "menu_sound_enable", voice, scale).on_click(cx.listener(move |this, _, window, cx| {
+                this.editor.offer = None;
+                this.send_voice(index, window, cx);
+            })),
+            false => menu_item("editor-draw", "menu_edit", draw, scale).on_click(cx.listener(move |this, _, window, cx| {
+                this.editor.offer = None;
+                this.editor_open(index, window, cx);
+            })),
+        };
+        Some(popup(at, vec![entry], cx.listener(|this, _, _, cx| {
             this.editor.offer = None;
             cx.notify();
         })))

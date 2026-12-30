@@ -30,3 +30,4 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_editor_failed" = "This photo could not be opened";
 "own_editor_not_saved" = "The photo could not be saved";
 "own_editor_keys_paste" = "Paste image";
+"own_voice_failed" = "This file could not be sent as a voice message";
