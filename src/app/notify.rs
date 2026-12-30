@@ -580,8 +580,8 @@ impl Toasts {
     /// Lets Windows show it, together with what belongs to it.
     fn give(&self, id: Key, note: Note, main: WeakEntity<Rustgram>, cx: &mut App) {
         let mut stack = self.0.borrow_mut();
-        let of = |(old, before): &(Key, Note)| Some((*old, before.with(&note)?)).filter(|_| old.0 == id.0);
-        let joined = stack.given.iter().find_map(of);
+        let mut of_chat = stack.given.iter().filter(|(old, _)| old.0 == id.0);
+        let joined = of_chat.find_map(|(old, before)| Some((*old, before.with(&note)?)));
         let silent = joined.is_some();
         let (id, note) = joined.unwrap_or((id, note));
         stack.given.retain(|(old, _)| *old != id);
