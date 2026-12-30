@@ -4,7 +4,8 @@
 use crate::kit::lang::{say, t, word};
 use crate::{
     calls::call_helper::{FLAG, LAYERS, VERSIONS},
-    calls::call_video::{Event, read_event},
+    calls::call_sound::Running,
+    calls::call_video::{Event, Picture, read_event, show},
     calls::call_view::Films,
     kit::emoji, app::hidden,
     kit::icons::icon,
@@ -84,6 +85,10 @@ pub struct Call {
     awake: Option<Awake>,
     /// The bot of a made-up call must not be confused with a later one.
     pub number: u64,
+    /// Whether others can be asked in: conferenceSupported
+    pub grows: bool,
+    /// Where the own picture is
+    pub spot: crate::calls::call_view::Spot,
 }
 
 pub struct Helper {
@@ -244,6 +249,28 @@ fn play_tune(name: &str, bytes: &[u8], again: Option<u64>, stop: &Receiver<()>) 
         }
     }
     ask(&format!("close {name}"));
+}
+
+/// GetPermissionStatus: whether Windows keeps the microphone from programs.
+/// Its setting is only read.
+fn is_microphone_shut() -> bool {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
+    // A made-up call has a made-up answer.
+    if std::env::args().any(|arg| arg == "--call=deaf") {
+        return true;
+    }
+    let store = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone";
+    // For all programs, and for those that are not from the store
+    [store.to_string(), format!(r"{store}\NonPackaged")].iter().any(|key| {
+        let mut text = [0u16; 16];
+        let mut size = size_of_val(&text) as u32;
+        let to = Some(text.as_mut_ptr().cast());
+        let (key, name) = (HSTRING::from(key), HSTRING::from("Value"));
+        // SAFETY: the size is that of the buffer.
+        let found =
+            unsafe { RegGetValueW(HKEY_CURRENT_USER, &key, &name, RRF_RT_REG_SZ, None, to, Some(&mut size)) };
+        found.is_ok() && String::from_utf16_lossy(&text).starts_with("Deny")
+    })
 }
 
 fn protocol() -> types::CallProtocol {
@@ -457,7 +484,7 @@ impl Rustgram {
         };
         helper.send(json!({ "list": true }));
         let cameras = cx.background_spawn(async { crate::media::record::cameras() });
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let answer = events.next().await.unwrap_or_default();
             let mut cameras = cameras.await;
             if !cameras.is_empty() {
@@ -471,19 +498,54 @@ impl Rustgram {
             let Ok(demo) = demo else { return };
             // MicTester: the microphone is only open while the box is.
             let mut open = None::<Option<String>>;
+            // AddCameraSubsection: so is the camera, and not while a call has it.
+            let mut film = None::<(String, tokio::sync::mpsc::Receiver<Picture>, Running)>;
             for step in 0.. {
-                let microphone = this.update(cx, |this, _| {
+                let wanted = this.update_in(cx, |this, window, _| {
                     let shown = matches!(this.dialog, Some(Dialog::Devices));
-                    shown.then(|| this.layout.microphone.clone())
+                    // Nobody looks at it from the tray or from behind the passcode.
+                    if shown && (crate::app::lock::on() || !crate::app::tray::is_visible(window)) {
+                        this.drop_boxes();
+                        return None;
+                    }
+                    let any = this.devices.as_ref().is_some_and(|devices| !devices.cameras.is_empty());
+                    let camera = (any && !this.in_call()).then(|| this.camera());
+                    shown.then(|| (this.layout.microphone.clone(), camera))
                 });
-                let Ok(Some(microphone)) = microphone else { break };
+                let Ok(Some((microphone, camera))) = wanted else { break };
+                if film.as_ref().map(|(name, ..)| name) != camera.as_ref().filter(|_| !demo) {
+                    // The old one is closed before the new one opens.
+                    drop(film.take());
+                    film = camera.clone().filter(|_| !demo).map(|camera| {
+                        let (sender, pictures) = tokio::sync::mpsc::channel(2);
+                        let running = show(&camera, sender, || {});
+                        (camera, pictures, running)
+                    });
+                }
+                let mut picture = demo.then(|| Picture::sample((320, 180), step));
+                while let Some(next) = film.as_mut().and_then(|(_, pictures, _)| pictures.try_recv().ok()) {
+                    picture = Some(next);
+                }
+                let picture = picture.filter(|_| camera.is_some());
+                if let Some(picture) = picture {
+                    let small = if picture.width > 640 { picture.half() } else { picture };
+                    let image = cx.background_spawn(async move { small.image(true) }).await;
+                    let _ = this.update(cx, |this, cx| {
+                        if let Some(old) = this.calling.camera.replace(image) {
+                            cx.drop_image(old, None);
+                        }
+                        cx.notify();
+                    });
+                } else if camera.is_none() {
+                    let _ = this.update(cx, |this, cx| this.drop_camera(cx));
+                }
                 if !demo && open.as_ref() != Some(&microphone) {
                     helper.send(json!({ "listen": { "microphone": microphone } }));
                     open = Some(microphone);
                 }
-                // kLevelMeterUpdateInterval is 100 too.
-                cx.background_executor().timer(Duration::from_millis(100)).await;
-                let mut level = demo.then(|| (step as f32 * 0.4).sin().abs() * 0.8);
+                // kLevelMeterUpdateInterval is 100; the picture has to move.
+                cx.background_executor().timer(Duration::from_millis(40)).await;
+                let mut level = demo.then(|| (step as f32 * 0.16).sin().abs() * 0.8);
                 while let Ok(event) = events.try_recv() {
                     level = event["levels"]["0"].as_f64().map(|level| level as f32).or(level);
                 }
@@ -495,13 +557,24 @@ impl Rustgram {
                 });
             }
             drop(helper);
+            drop(film);
+            let _ = this.update(cx, |this, cx| {
+                this.calling.records = None;
+                this.drop_camera(cx)
+            });
         })
         .detach();
     }
 
+    fn drop_camera(&mut self, cx: &mut Context<Self>) {
+        if let Some(old) = self.calling.camera.take() {
+            cx.drop_image(old, None);
+            cx.notify();
+        }
+    }
+
     fn choose_device(&mut self, what: &'static str, id: String, cx: &mut Context<Self>) {
         let id = Some(id).filter(|id| !id.is_empty());
-        let microphone = what == "microphone";
         if what == "camera" {
             self.layout.camera = id;
             self.layout.save();
@@ -517,18 +590,24 @@ impl Rustgram {
             cx.notify();
             return;
         }
-        if microphone {
-            self.layout.microphone = id;
-        } else {
-            self.layout.speaker = id;
+        match what {
+            "microphone" => self.layout.microphone = id,
+            "speaker" => self.layout.speaker = id,
+            "call-microphone" => self.calling.own.microphone = id,
+            _ => self.calling.own.speaker = id,
         }
         self.layout.save();
         self.layout.share_microphone();
-        // A call that is going on changes at once.
-        let chosen = if microphone {
-            json!({ "devices": { "microphone": self.layout.microphone } })
-        } else {
-            json!({ "devices": { "speaker": self.layout.speaker } })
+        self.keep_calls(cx);
+        self.tell_devices(what.ends_with("microphone"), cx);
+    }
+
+    /// A call that is going on changes at once.
+    fn tell_devices(&mut self, microphone: bool, cx: &mut Context<Self>) {
+        let devices = self.call_devices();
+        let chosen = match microphone {
+            true => json!({ "devices": { "microphone": devices.0 } }),
+            false => json!({ "devices": { "speaker": devices.1 } }),
         };
         if let Some(muted) = self.group.as_ref().map(|group| group.muted) {
             self.tell_room(chosen.clone());
@@ -610,6 +689,51 @@ impl Rustgram {
         let microphones =
             part(t("lng_group_call_microphone"), "microphone", &devices.microphones, &self.layout.microphone);
         let speakers = part(t("lng_group_call_speakers"), "speaker", &devices.speakers, &self.layout.speaker);
+        // BuildCallDevicesSection
+        let own = &self.calling.own;
+        let apart = own.apart.then(|| {
+            div()
+                .child(part(t("lng_group_call_speakers"), "call-speaker", &devices.speakers, &own.speaker))
+                .child(part(t("lng_group_call_microphone"), "call-microphone", &devices.microphones, &own.microphone))
+        });
+        let same = crate::settings::window::toggle("call-devices-same", t("lng_settings_devices_calls_same"), !own.apart)
+            .mx(px(-22.))
+            .on_click(cx.listener(|this, _, _, cx| {
+                // They begin as those that were used so far.
+                let (microphone, speaker) = this.call_devices();
+                let own = &mut this.calling.own;
+                (own.apart, own.microphone, own.speaker) = (!own.apart, microphone, speaker);
+                this.keep_calls(cx);
+                this.tell_devices(true, cx);
+                this.tell_devices(false, cx);
+            }));
+        let calls = div()
+            .pb(px(10.))
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(c("windowActiveTextFg"))
+                    .child(t("lng_settings_devices_calls")),
+            )
+            .child(same)
+            .children(apart)
+            .child(self.talk_rows(cx));
+        let film = self.calling.camera.as_ref().map(|image| {
+            let size = image.size(0);
+            let shape = size.width.0 as f32 / size.height.0.max(1) as f32;
+            // As wide as the box, and not higher than 4 by 3
+            let height = (272. / shape).min(204.);
+            let picture = gpui::img(image.clone()).size_full().object_fit(gpui::ObjectFit::Contain).rounded(px(8.));
+            div().h(px(height)).mb(px(10.)).rounded(px(8.)).overflow_hidden().bg(gpui::black()).child(picture)
+        });
+        let system = crate::settings::window::row("sound-of-windows", t("lng_settings_call_open_system_prefs"), String::new())
+            .mx(px(-22.))
+            .on_click(cx.listener(|this, _, _, cx| {
+                // OpenSystemSettings. A hidden check opens nothing of Windows.
+                if !hidden::on() && Command::new("control.exe").arg("mmsys.cpl").spawn().is_err() {
+                    this.notify_user(t("lng_linux_no_audio_prefs").into(), cx);
+                }
+            }));
         let cameras = part(t("lng_attach_camera"), "camera", &devices.cameras, &self.layout.camera);
         // defaultLevelMeter: 44 lines, 3 wide, 18 high
         let lines = (0..44).map(|at| {
@@ -661,7 +785,10 @@ impl Rustgram {
                         .child(crate::settings::window::note(t("own_for_calls_with_headphones")).px_0()),
                 )
                 .child(speakers)
+                .child(calls)
                 .child(cameras)
+                .children(film)
+                .child(system)
         };
         div().child(note).child(crate::kit::scroll::scrolled("devices-scroll", list, |bar| bar.solid().edges()))
     }
@@ -703,6 +830,8 @@ impl Rustgram {
             hushed: false,
             awake: None,
             number: self.call_number,
+            grows: false,
+            spot: Default::default(),
         });
     }
 
@@ -716,8 +845,9 @@ impl Rustgram {
             self.notify_user(t("own_end_the_call_in").into(), cx);
             return;
         }
+        // activateCurrentCall
         if self.in_room() {
-            self.notify_user(t("own_leave_the_group_call").into(), cx);
+            self.call_large(cx);
             return;
         }
         match &mut self.call {
@@ -730,6 +860,9 @@ impl Rustgram {
     }
 
     pub fn dial(&mut self, video: bool, cx: &mut Context<Self>) {
+        if self.call_misses_microphone(cx) {
+            return;
+        }
         self.pause_for_call(cx);
         let source = video.then(|| self.camera());
         // It opens once the call is connected.
@@ -800,7 +933,7 @@ impl Rustgram {
                     }
                     call.emojis = ["🐼", "🎈", "🍋", "🚀"].map(String::from).to_vec();
                     if stage == Stage::Talking {
-                        (call.theirs, call.hushed) = (call.video, true);
+                        (call.theirs, call.hushed, call.grows) = (call.video, true, true);
                         this.pretend_pictures(number, cx);
                     }
                     this.set_stage(stage, cx);
@@ -862,6 +995,21 @@ impl Rustgram {
         cx.notify();
     }
 
+    /// requestPermissionOrFail: says it if Windows gives no microphone.
+    pub fn call_misses_microphone(&mut self, cx: &mut Context<Self>) -> bool {
+        let shut = is_microphone_shut();
+        if shut {
+            let words = t("lng_no_mic_permission").into();
+            self.call_sure("", words, t("lng_menu_settings"), "lightButtonFg", |_, cx| {
+                // A hidden check opens nothing of Windows.
+                if !hidden::on() {
+                    cx.open_url("ms-settings:privacy-microphone");
+                }
+            }, cx);
+        }
+        shut
+    }
+
     /// Shows the last words for a moment, or until the user calls once more.
     fn end_call(&mut self, text: String, cx: &mut Context<Self>) {
         let Some(call) = &mut self.call else { return };
@@ -904,6 +1052,8 @@ impl Rustgram {
     /// pauseOnCall: music and voice messages would mix with the talk, whatever
     /// window plays them.
     pub fn pause_for_call(&mut self, cx: &mut Context<Self>) {
+        // The panel of a planned video chat makes room for it.
+        self.group.take_if(|group| group.waits);
         self.pause_here(cx);
         self.room_tell_others(Self::pause_here, cx);
     }
@@ -942,6 +1092,9 @@ impl Rustgram {
     }
 
     pub fn answer_call(&mut self, video: bool, cx: &mut Context<Self>) {
+        if self.call_misses_microphone(cx) {
+            return self.hang_up(cx);
+        }
         self.pause_for_call(cx);
         let source = video.then(|| self.camera());
         self.show_in_call(source, cx);
@@ -959,12 +1112,16 @@ impl Rustgram {
 
     /// What Telegram is told when the call ends.
     fn discard(&self, lost: bool) -> Option<impl Future<Output = ()> + use<>> {
+        self.discard_for(lost, String::new())
+    }
+
+    /// With a link the other side comes over into the call of many.
+    pub fn discard_for(&self, lost: bool, link: String) -> Option<impl Future<Output = ()> + use<>> {
         let (call, client) = (self.call.as_ref()?, self.call_client()?);
         let id = Some(call.id).filter(|id| *id != 0)?;
         let seconds = call.since.map_or(0, |since| since.elapsed().as_secs() as i32);
         Some(async move {
-            let _ =
-                functions::discard_call(id, lost, String::new(), seconds, false, 0, client).await;
+            let _ = functions::discard_call(id, lost, link, seconds, false, 0, client).await;
         })
     }
 
@@ -1053,6 +1210,13 @@ impl Rustgram {
             CallState::ExchangingKeys => self.set_stage(Stage::Keys, cx),
             CallState::Ready(ready) => self.connect_call(ready, cx),
             CallState::HangingUp => {}
+            CallState::Discarded(types::CallStateDiscarded {
+                reason: CallDiscardReason::UpgradeToGroupCall(to), ..
+            }) => {
+                self.carry_call(Vec::new(), cx);
+                let way = types::InputGroupCallLink { link: to.invite_link };
+                self.join_link_call(enums::InputGroupCall::Link(way), cx);
+            }
             CallState::Discarded(state) => {
                 self.end_call(end_text(&state.reason, update.is_outgoing).into(), cx);
                 if state.need_rating {
@@ -1080,11 +1244,13 @@ impl Rustgram {
     }
 
     fn connect_call(&mut self, ready: types::CallStateReady, cx: &mut Context<Self>) {
+        let devices = self.call_devices();
         let Some(call) = &mut self.call else { return };
         if call.helper.is_some() {
             return;
         }
         call.emojis = ready.emojis.clone();
+        call.grows = ready.is_group_call_supported;
         eprintln!(
             "call: versions {:?}, {} servers, direct {}",
             ready.protocol.library_versions,
@@ -1108,8 +1274,8 @@ impl Rustgram {
             }
         };
         let mut start = start_message(&ready, call.out);
-        start["start"]["microphone"] = json!(self.layout.microphone);
-        start["start"]["speaker"] = json!(self.layout.speaker);
+        start["start"]["microphone"] = json!(devices.0);
+        start["start"]["speaker"] = json!(devices.1);
         start["start"]["clean"] = self.layout.clean();
         helper.send(start);
         for data in call.early.drain(..) {
@@ -1254,7 +1420,7 @@ impl Rustgram {
                 .flex_none()
                 .w_full()
                 .h(px(38.)) // callBarHeight
-                .bg(c("windowBgActive"))
+                .bg(c(if call.muted { "callBarBgMuted" } else { "callBarBg" }))
                 .text_color(c("windowFgActive"))
                 .flex()
                 .items_center()

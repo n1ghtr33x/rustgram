@@ -2,15 +2,20 @@
 //! people in and being asked. The call itself is in `group_call`, and TDLib seals
 //! what is said there, see `call_seal`.
 
-use crate::kit::lang::{say, word};
+use crate::kit::lang::{say, tf, tn, word};
 use crate::{
+    app::accounts::Shell,
     kit::boxes::Dialog,
-    calls::call::Tune,
+    calls::Carried,
+    calls::call::{Stage, Tune},
+    calls::call_video::CAMERAS,
+    calls::join_as::Selves,
+    calls::stream::Stream,
     kit::emoji,
     kit::field::search,
-    calls::group_call::{Info, sender},
+    calls::group_call::{Info, Ring, sender, sender_of},
     kit::icons::icon,
-    kit::input::TextInput,
+    kit::input::{InputEvent, TextInput},
     kit::lang::t,
     telegram::model::{self, ChatKind},
     kit::theme::c,
@@ -22,6 +27,7 @@ use serde_json::{Value, json};
 use std::{
     io::Write as _,
     process::ChildStdin,
+    rc::Rc,
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicI32, Ordering::Relaxed},
@@ -53,10 +59,26 @@ pub enum Step {
     Join { way: InputGroupCall, count: i32, ids: Vec<i64> },
     /// Asks people in; those of the group, if they are known. With a link
     /// the chats are chosen that it is sent to.
-    Invite { room: i32, link: String, members: Vec<i64>, find: Entity<TextInput>, to: Vec<i64> },
+    Invite { room: i32, link: String, members: Vec<i64>, find: Entity<TextInput>, to: Vec<i64>, film: bool },
     Remove { room: i32, user: i64 },
     NewLink { room: i32 },
+    /// As whom to join a video chat
+    As(Selves),
+    /// Begins one in a chat.
+    Start { chat: i64 },
+    /// Where another program has to broadcast
+    Stream(Stream),
+    /// What of a video chat to record, and how to name that
+    Record { room: i32, filmed: bool, upright: bool },
+    RecordName { room: i32, filmed: bool, upright: bool, name: Entity<TextInput> },
+    /// A question with one button besides the one that closes it
+    Sure { title: &'static str, words: String, action: &'static str, color: &'static str, then: Then },
 }
+
+pub type Then = Rc<dyn Fn(&mut Rustgram, &mut Context<Rustgram>)>;
+
+/// The number of a call that the one of two becomes with the first guest
+const GROWN: i32 = -1;
 
 /// Somebody asks the user into a call.
 pub struct Invited {
@@ -112,6 +134,123 @@ pub fn keep_secrets(
 impl Rustgram {
     fn link_client(&self) -> Option<i32> {
         self.td.as_ref().map(|td| td.client)
+    }
+
+    /// Does what needs a window: that of the call if the call is what the user
+    /// is busy with, or else the main one.
+    pub fn call_with(
+        &self,
+        act: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(call) = self.windows.call.flatten().filter(|_| self.call_asks()) else {
+            return self.call_main(act, cx);
+        };
+        let view = cx.entity();
+        cx.defer(move |cx| {
+            let _ = call.update(cx, |_, window, cx| view.update(cx, |this, cx| act(this, window, cx)));
+        });
+    }
+
+    /// The same in the main window, which has the chats.
+    pub fn call_main(
+        &self,
+        act: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let view = cx.entity();
+        cx.defer(move |cx| {
+            let main = cx.windows().into_iter().find(|window| window.downcast::<Shell>().is_some());
+            let Some(main) = main else { return };
+            let _ = main.update(cx, |_, window, cx| view.update(cx, |this, cx| act(this, window, cx)));
+        });
+    }
+
+    /// Asks before something is done.
+    pub fn call_sure(
+        &self,
+        title: &'static str,
+        words: String,
+        action: &'static str,
+        color: &'static str,
+        then: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let step = Step::Sure { title, words, action, color, then: Rc::new(then) };
+        self.call_with(|this, window, cx| this.ask(Dialog::LinkCall(step), window, cx), cx);
+    }
+
+    /// Panel::addPeople: a call of two becomes one of many.
+    pub fn ask_more_people(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.call.as_ref().is_some_and(|call| call.stage == Stage::Talking) {
+            self.ask_whom(GROWN, String::new(), window, cx);
+        } else {
+            self.notify_user(t("lng_call_error_add_not_started").into(), cx);
+        }
+    }
+
+    /// Makes the call of many, and sends the other one over there: migrating.
+    fn grow_call(&mut self, guests: Vec<i64>, cx: &mut Context<Self>) {
+        let Some(number) = self.call.as_ref().map(|call| call.number) else { return };
+        let Some(client) = self.link_client() else {
+            self.add_demo_link();
+            self.carry_call(guests, cx);
+            let way = types::InputGroupCallLink { link: DEMO_LINK.into() };
+            return self.join_link_call(InputGroupCall::Link(way), cx);
+        };
+        cx.spawn(async move |this, cx| {
+            let made = async {
+                let enums::GroupCallInfo::GroupCallInfo(made) = functions::create_group_call(None, client).await?;
+                functions::get_group_call(made.group_call_id, client).await
+            };
+            let made = made.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.call.as_ref().is_none_or(|call| call.number != number) {
+                    return;
+                }
+                match made {
+                    Ok(enums::GroupCall::GroupCall(call)) => {
+                        let link = call.invite_link.clone();
+                        this.on_room(call, cx);
+                        if let Some(request) = this.discard_for(false, link.clone()) {
+                            cx.spawn(async move |_, _| request.await).detach();
+                        }
+                        this.carry_call(guests, cx);
+                        this.join_link_call(InputGroupCall::Link(types::InputGroupCallLink { link }), cx);
+                    }
+                    Err(error) => {
+                        this.notify_user(say("own_could_not_create_the_call", &[("message", &error.message)]), cx)
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// What of the call of two goes on in the next one. The call itself is over.
+    pub fn carry_call(&mut self, guests: Vec<i64>, cx: &mut Context<Self>) {
+        let Some(call) = &self.call else { return };
+        let carried = Carried { muted: call.muted, showing: call.showing.clone(), guests };
+        self.drop_pictures(cx);
+        self.call = None;
+        self.calling.carried = Some(carried);
+    }
+
+    /// The call of many goes on: those who were chosen for it are called.
+    pub fn call_carried(&mut self, cx: &mut Context<Self>) {
+        let Some(carried) = self.calling.carried.take() else { return };
+        let Some(group) = &self.group else { return };
+        let (room, showing) = (group.room, carried.showing);
+        match showing {
+            Some(source) if source.starts_with(CAMERAS) => self.show_in_room(Some(source), cx),
+            Some(source) => self.share_in_room(Some(source), cx),
+            None => {}
+        }
+        if !carried.guests.is_empty() {
+            let find = cx.new(|cx| TextInput::new("", cx));
+            let (link, to) = (String::new(), carried.guests);
+            self.do_link_call(Step::Invite { room, link, members: Vec::new(), find, to, film: false }, cx);
+        }
     }
 
     /// Makes a call that everybody with its link can join.
@@ -190,12 +329,38 @@ impl Rustgram {
         if chat == 0 {
             return;
         }
+        self.find_members(room, chat, String::new(), cx);
+        // The first 200 are known; the rest of a large group is found by name.
+        if let Some(Dialog::LinkCall(Step::Invite { find, .. })) = &self.dialog {
+            let mut last = String::new();
+            cx.subscribe(&find.clone(), move |this, find, event, cx| {
+                let query = find.read(cx).text().trim().to_string();
+                if matches!(event, InputEvent::Changed) && query != last {
+                    last = query.clone();
+                    this.find_members(room, chat, query, cx);
+                }
+            })
+            .detach();
+        }
+    }
+
+    fn find_members(&mut self, room: i32, chat: i64, query: String, cx: &mut Context<Self>) {
         let Some(client) = self.link_client() else {
             return self.know_members(room, self.demo_people(), cx);
         };
         cx.spawn(async move |this, cx| {
-            // ponytail: the first 200; a large group needs a request for each search
-            let found = functions::search_chat_members(chat, String::new(), 200, None, client).await;
+            // AutoSearchTimeout, if something was typed
+            if !query.is_empty() {
+                cx.background_executor().timer(Duration::from_millis(400)).await;
+                let still = this.read_with(cx, |this, cx| match &this.dialog {
+                    Some(Dialog::LinkCall(Step::Invite { find, .. })) => find.read(cx).text().trim() == query,
+                    _ => false,
+                });
+                if !still.unwrap_or(false) {
+                    return;
+                }
+            }
+            let found = functions::search_chat_members(chat, query, 200, None, client).await;
             let Ok(enums::ChatMembers::ChatMembers(found)) = found else { return };
             let ids = found.members.iter().map(|member| sender(&member.member_id)).collect();
             let _ = this.update(cx, |this, cx| this.know_members(room, ids, cx));
@@ -204,12 +369,11 @@ impl Rustgram {
     }
 
     fn know_members(&mut self, of: i32, ids: Vec<i64>, cx: &mut Context<Self>) {
-        if let Some(Dialog::LinkCall(Step::Invite { room, members, to, .. })) = &mut self.dialog
+        if let Some(Dialog::LinkCall(Step::Invite { room, members, .. })) = &mut self.dialog
             && *room == of
         {
-            // Who is not in the list any more could not be taken back.
-            to.retain(|id| ids.contains(id));
-            *members = ids;
+            let fresh: Vec<_> = ids.into_iter().filter(|id| !members.contains(id)).collect();
+            members.extend(fresh);
             cx.notify();
         }
     }
@@ -218,7 +382,7 @@ impl Rustgram {
     pub fn ask_whom(&mut self, room: i32, link: String, window: &mut Window, cx: &mut Context<Self>) {
         let find = cx.new(|cx| TextInput::new(t("lng_country_ph"), cx));
         cx.observe(&find, |_, _, cx| cx.notify()).detach();
-        let step = Step::Invite { room, link, members: Vec::new(), find, to: Vec::new() };
+        let step = Step::Invite { room, link, members: Vec::new(), find, to: Vec::new(), film: false };
         self.ask(Dialog::LinkCall(step), window, cx);
     }
 
@@ -240,22 +404,51 @@ impl Rustgram {
                 }
                 self.notify_user(t("lng_share_done").into(), cx);
             }
-            Step::Invite { room, to, .. } => {
-                let Some(client) = client else {
-                    self.notify_user(say("own_invited", &[("value", &self.names(&to))]), cx);
+            Step::Invite { room: GROWN, to, .. } => self.grow_call(to, cx),
+            Step::Sure { then, .. } => then(self, cx),
+            Step::As(selves) => self.join_as(selves, cx),
+            Step::Start { chat } => self.start_room(chat, cx),
+            Step::Stream(stream) => self.use_stream(stream, cx),
+            Step::Record { room, filmed, upright } => self.ask_record_name(room, filmed, upright, cx),
+            Step::RecordName { room, filmed, upright, name } => {
+                let title = name.read(cx).text().trim().to_string();
+                self.record_room(room, Some((title, filmed, upright)), cx);
+            }
+            Step::Invite { room, to, members, film, .. } => {
+                // Calls of chats tell the members in the chat instead of ringing.
+                let chat = self.group.as_ref().filter(|g| g.room == room && g.way.is_none()).map(|g| g.chat);
+                let Some(chat) = chat else {
+                    to.into_iter().for_each(|user| self.call_in(room, user, film, cx));
                     return;
                 };
-                // Calls of chats tell the members in the chat instead of ringing.
-                if self.group.as_ref().is_some_and(|g| g.room == room && g.way.is_none()) {
-                    // At most ten at a time
-                    for some in to.chunks(10) {
-                        let request = functions::invite_video_chat_participants(room, some.to_vec(), client);
-                        self.attempt(t("own_could_not_invite"), cx, request);
-                    }
-                    return;
+                let strangers: Vec<_> = to.iter().copied().filter(|id| !members.contains(id)).collect();
+                if strangers.is_empty() {
+                    return self.invite_members(room, to, cx);
                 }
-                for user in to {
-                    self.call_in(room, user, client, cx);
+                // They have to come into the group first.
+                let group = self.chat_name(chat);
+                let words = match strangers.len() {
+                    1 => tf("lng_group_call_add_to_group_one", &[("user", &self.names(&strangers)), ("group", &group)]),
+                    all if all == to.len() => tf("lng_group_call_add_to_group_all", &[("group", &group)]),
+                    _ => tf("lng_group_call_add_to_group_some", &[("group", &group)]),
+                };
+                self.call_sure("", words, t("lng_group_call_invite_button"), "lightButtonFg", move |this, cx| {
+                    this.add_and_invite(room, chat, strangers.clone(), to.clone(), cx)
+                }, cx);
+            }
+            // Whoever is taken out of a video chat leaves the group too: kickParticipantSure
+            Step::Remove { room, user } if self.group.as_ref().is_some_and(|g| g.room == room && g.way.is_none()) => {
+                let chat = self.group.as_ref().map_or(0, |group| group.chat);
+                match client {
+                    Some(client) => self.attempt(t("own_could_not_remove_the"), cx, async move {
+                        let status = enums::ChatMemberStatus::Banned(Default::default());
+                        functions::set_chat_member_status(chat, sender_of(user), status, client).await
+                    }),
+                    None => {
+                        if let Some(group) = &mut self.group {
+                            group.members.retain(|member| member.id != user);
+                        }
+                    }
                 }
             }
             Step::Remove { room, user } => match client {
@@ -274,13 +467,57 @@ impl Rustgram {
         cx.notify();
     }
 
-    fn call_in(&self, room: i32, user: i64, client: i32, cx: &mut Context<Self>) {
+    fn invite_members(&mut self, room: i32, to: Vec<i64>, cx: &mut Context<Self>) {
+        let words = match to.len() {
+            1 => tf("lng_group_call_invite_done_user", &[("user", &self.names(&to))]),
+            count => tn("lng_group_call_invite_done_many", count as i64, &[]).replace("**", ""),
+        };
+        let Some(client) = self.link_client() else { return self.notify_user(words, cx) };
+        cx.spawn(async move |this, cx| {
+            // At most ten at a time
+            for some in to.chunks(10) {
+                let done = functions::invite_video_chat_participants(room, some.to_vec(), client).await;
+                if let Err(error) = done {
+                    let words = format!("{}: {}", t("own_could_not_invite"), error.message);
+                    let _ = this.update(cx, |this, cx| this.notify_user(words, cx));
+                    return;
+                }
+            }
+            let _ = this.update(cx, |this, cx| this.notify_user(words, cx));
+        })
+        .detach();
+    }
+
+    fn add_and_invite(&mut self, room: i32, chat: i64, strangers: Vec<i64>, to: Vec<i64>, cx: &mut Context<Self>) {
+        let Some(client) = self.link_client() else { return self.invite_members(room, to, cx) };
+        cx.spawn(async move |this, cx| {
+            let added = crate::groups::manage::add_people(chat, strangers, 100, client).await;
+            let _ = this.update(cx, |this, cx| match added {
+                Ok(refused) => {
+                    let to: Vec<_> = to.into_iter().filter(|id| !refused.contains(id)).collect();
+                    if !to.is_empty() {
+                        this.invite_members(room, to, cx);
+                    }
+                }
+                Err(error) => this.notify_user(format!("{}: {}", t("own_could_not_invite"), error.message), cx),
+            });
+        })
+        .detach();
+    }
+
+    /// Rings at somebody, with a picture or without.
+    fn call_in(&mut self, room: i32, user: i64, film: bool, cx: &mut Context<Self>) {
         use InviteGroupCallParticipantResult as Done;
         let name = self.member_name(user);
+        let Some(client) = self.link_client() else { return self.ring(room, Ring { user, chat: user, message: 1 }, cx) };
         cx.spawn(async move |this, cx| {
-            let done = functions::invite_group_call_participant(room, user, false, client).await;
+            let done = functions::invite_group_call_participant(room, user, film, client).await;
+            if let Ok(Done::Success(sent)) = &done {
+                let ring = Ring { user, chat: sent.chat_id, message: sent.message_id };
+                let _ = this.update(cx, |this, cx| this.ring(room, ring, cx));
+            }
             let text = match done {
-                Ok(Done::Success(_)) => say("own_the_invitation_is_sent", &[("name", &name)]),
+                Ok(Done::Success(_)) => tf("lng_confcall_invite_done_user", &[("user", &name)]),
                 Ok(Done::UserAlreadyParticipant) => say("own_already_in_the_call", &[("name", &name)]),
                 Ok(Done::UserPrivacyRestricted) => {
                     say("own_cant_be_invited_because", &[("name", &name)])
@@ -291,6 +528,36 @@ impl Rustgram {
             let _ = this.update(cx, |this, cx| this.notify_user(text, cx));
         })
         .detach();
+    }
+
+    /// Somebody is in the list as called, until they come, refuse or do not answer.
+    fn ring(&mut self, room: i32, ring: Ring, cx: &mut Context<Self>) {
+        let Some(group) = self.group.as_mut().filter(|group| group.room == room) else { return };
+        group.rings.retain(|old| old.user != ring.user);
+        group.rings.push(ring);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(PATIENCE as u64)).await;
+            let _ = this.update(cx, |this, cx| this.end_ring(ring.chat, &[ring.message], cx));
+        })
+        .detach();
+    }
+
+    fn end_ring(&mut self, chat: i64, messages: &[i64], cx: &mut Context<Self>) {
+        if let Some(group) = &mut self.group {
+            group.rings.retain(|ring| ring.chat != chat || !messages.contains(&ring.message));
+            cx.notify();
+        }
+    }
+
+    /// lng_group_call_context_stop_ringing
+    pub fn stop_ringing(&mut self, ring: Ring, cx: &mut Context<Self>) {
+        self.close_room_menus();
+        self.end_ring(ring.chat, &[ring.message], cx);
+        if let Some(client) = self.link_client() {
+            let request = functions::decline_group_call_invitation(ring.chat, ring.message, client);
+            self.attempt(t("own_could_not_decline"), cx, request);
+        }
     }
 
     fn change_link(&mut self, room: i32, cx: &mut Context<Self>) {
@@ -323,12 +590,14 @@ impl Rustgram {
         names.join(", ")
     }
 
-    /// People who can be asked in: the members of the group, or contacts and
-    /// those the user writes with
-    fn guests(&self, members: &[i64], query: &str) -> Vec<i64> {
+    /// People who can be asked in: the members of the group, and contacts and
+    /// those the user writes with, if there is no group or it is `open`
+    fn guests(&self, members: &[i64], open: bool, query: &str) -> Vec<i64> {
         let query = query.trim().to_lowercase();
-        let inside =
-            |id: i64| self.group.as_ref().is_some_and(|group| group.members.iter().any(|m| m.id == id));
+        let inside = |id: i64| {
+            self.group.as_ref().is_some_and(|group| group.members.iter().any(|m| m.id == id))
+                || self.call.as_ref().is_some_and(|call| call.user == id)
+        };
         let mut found: Vec<_> = self
             .people
             .iter()
@@ -337,14 +606,15 @@ impl Rustgram {
                     Some(chat) => chat.kind == ChatKind::Private,
                     None => person.contact,
                 };
-                let near = if members.is_empty() { near } else { members.contains(*id) };
+                let near = members.contains(*id) || (members.is_empty() || open) && near;
                 near && !person.bot && **id != self.me && !SERVICES.contains(*id) && !inside(**id)
             })
-            .map(|(id, person)| (person.name.to_lowercase(), *id))
-            .filter(|(name, _)| !name.is_empty() && name.contains(&query))
+            .map(|(id, person)| (!members.contains(id), person.name.to_lowercase(), *id))
+            .filter(|(_, name, _)| !name.is_empty() && name.contains(&query))
             .collect();
+        // The members first
         found.sort();
-        found.into_iter().map(|(_, id)| id).collect()
+        found.into_iter().map(|(.., id)| id).collect()
     }
 
     /// Title, body, button and its colour
@@ -407,8 +677,12 @@ impl Rustgram {
                     );
                 (t("lng_confcall_join_title"), body, t("lng_iv_join_channel"), "lightButtonFg")
             }
-            Step::Invite { find, to, members, link, .. } => {
+            Step::Invite { find, to, members, link, room, film } => {
                 let share = !link.is_empty();
+                // Who may add people to the group may ask in others than its members.
+                let group = self.group.as_ref().filter(|group| group.room == *room && group.chat != 0);
+                let open = group.and_then(|group| self.chat(group.chat)).is_some_and(|chat| chat.power.invite);
+                let rings = !share && group.is_none();
                 let query = find.read(cx).text().to_string();
                 let pick = |this: &mut Self, id: i64, _: &mut Window, cx: &mut Context<Self>| {
                     if let Some(Dialog::LinkCall(Step::Invite { to, .. })) = &mut this.dialog {
@@ -421,20 +695,45 @@ impl Rustgram {
                 };
                 let list = match share {
                     true => self.chat_picker(&query, to, cx, pick),
-                    false => self.picker(self.guests(members, &query), to, cx, pick),
+                    false => self.picker(self.guests(members, open, &query), to, cx, pick),
                 };
+                let films = rings.then(|| {
+                    crate::settings::window::toggle("invite-film", t("own_with_camera"), *film).mx(px(-24.)).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            if let Some(Dialog::LinkCall(Step::Invite { film, .. })) = &mut this.dialog {
+                                *film = !*film;
+                            }
+                            cx.notify();
+                        },
+                    ))
+                });
                 let (title, action) = match share {
                     true => (t("lng_group_call_share"), t("lng_group_invite_share")),
                     false => (t("own_invite_to_the_call"), t("own_invite")),
                 };
                 let action = if to.is_empty() { "" } else { action };
-                (title, div().child(div().mx(px(-24.)).child(search(find))).child(list.mt(px(8.))), action, "lightButtonFg")
+                let find = div().mx(px(-24.)).child(search(find));
+                (title, div().child(find).children(films).child(list.mt(px(8.))), action, "lightButtonFg")
             }
             Step::Remove { user, .. } => {
                 let name = self.member_name(*user);
-                let note = say("own_remove_from_the_call_coming", &[("name", &name)]);
-                (t("own_removing_a_member"), crate::kit::boxes::label(&note), t("lng_box_delete"), "attentionButtonFg")
+                let chat = self.group.as_ref().map_or(0, |group| group.chat);
+                let note = match (chat, *user > 0, self.room_in_channel(chat)) {
+                    (0, ..) => say("own_remove_from_the_call_coming", &[("name", &name)]),
+                    (_, true, true) => tf("lng_profile_sure_kick_channel", &[("user", &name)]),
+                    (_, true, _) => tf("lng_profile_sure_kick", &[("user", &name)]),
+                    (_, _, true) => tf("lng_group_call_remove_channel_from_channel", &[("channel", &name)]),
+                    _ => tf("lng_group_call_remove_channel", &[("channel", &name)]),
+                };
+                let title = if chat == 0 { t("own_removing_a_member") } else { "" };
+                (title, crate::kit::boxes::label(&note), t("lng_box_remove"), "attentionButtonFg")
             }
+            Step::As(selves) => self.join_as_box(selves, cx),
+            Step::Start { chat } => self.start_box(*chat, cx),
+            Step::Stream(stream) => self.stream_box(stream, scale, cx),
+            Step::Record { filmed, upright, .. } => self.record_box(*filmed, *upright, scale, cx),
+            Step::RecordName { name, .. } => self.record_name_box(name),
+            Step::Sure { title, words, action, color, .. } => (title, crate::kit::boxes::label(words), action, color),
             Step::NewLink { .. } => (
                 t("lng_chat_link_new_title"),
                 div().child(t("own_nobody_will_be_able")),
@@ -484,6 +783,8 @@ impl Rustgram {
     }
 
     pub fn end_invitation(&mut self, chat: i64, messages: &[i64], cx: &mut Context<Self>) {
+        self.end_ring(chat, messages, cx);
+        self.forget_talks(chat, messages, cx);
         if self.invited.as_ref().is_some_and(|i| i.chat == chat && messages.contains(&i.message)) {
             self.invited = None;
             cx.notify();
@@ -595,7 +896,7 @@ impl Rustgram {
     }
 
     pub fn demo_people(&self) -> Vec<i64> {
-        self.guests(&[], "").into_iter().take(3).collect()
+        self.guests(&[], false, "").into_iter().take(3).collect()
     }
 
     /// `--link=<what>` shows one of the parts.

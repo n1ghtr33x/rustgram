@@ -299,6 +299,7 @@ pub struct Rustgram {
     pub devices: Option<crate::calls::call::Devices>,
     /// Screens and windows that can be shown in a call
     pub shareable: [Vec<(String, String)>; 2],
+    pub calling: crate::calls::Extra,
     pub web_app: Option<crate::bots::webapp::Web>,
     /// The page for a card or for confirming a payment
     pub web_card: Option<crate::bots::webapp::Web>,
@@ -608,6 +609,7 @@ impl Rustgram {
             rooms: HashMap::new(),
             devices: None,
             shareable: Default::default(),
+            calling: Default::default(),
             web_app: None,
             web_card: None,
             web_pending: None,

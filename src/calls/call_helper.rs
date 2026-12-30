@@ -351,12 +351,13 @@ async fn talk() -> Result<()> {
         if matches!(device, StreamDevice::Camera | StreamDevice::Screen) {
             let films = numbered.lock().unwrap_or_else(PoisonError::into_inner);
             let mut watched = films.values().filter(|name| !name.is_empty());
-            let (first, several) = (watched.next(), watched.next().is_some());
+            let first = watched.next();
+            let count = first.iter().count() + watched.count();
             for frame in frames.iter() {
                 // A single film needs no number to be known.
-                let name = films.get(&(frame.ssrc as u32)).or(first.filter(|_| !several));
+                let name = films.get(&(frame.ssrc as u32)).or(first.filter(|_| count < 2));
                 if name.is_none_or(|name| !name.is_empty()) {
-                    shown.put_frame(name.map_or(THEIRS, String::as_str), frame, several);
+                    shown.put_frame(name.map_or(THEIRS, String::as_str), frame, count);
                 }
             }
             return;

@@ -7,10 +7,12 @@ use crate::{
     kit::emoji,
     calls::call_video::{OWN, THEIRS},
     calls::call_view::{call_button, call_circle},
-    calls::group_call::{Film, Group, Info, Member, begins},
+    calls::group_call::{Film, Group, Info, Member, Ring},
     calls::loudness::{self, Bar, Tone},
     kit::icons::icon,
-    kit::lang::{t, tn},
+    kit::lang::{t, tf, tn},
+    kit::tooltip::tip,
+    calls::join_as::Selves,
     calls::link_call::Step,
     kit::theme::c,
     ui::{Rustgram, avatar, menu_item, popup},
@@ -108,24 +110,31 @@ impl Rustgram {
     }
 
     /// The strip under the head of a chat that has a call
-    pub fn room_bar(&self, chat: i64, cx: &mut Context<Self>) -> Option<Div> {
+    pub fn room_bar(&self, chat: i64, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let (room, info) = self.room_of(chat)?;
         // The main window has the call; another one is told by Telegram only.
         let there = self.windows.kind.is_some() && info.joined;
         if there || self.group.as_ref().is_some_and(|group| group.room == room) {
             return None;
         }
-        let word = self.room_word(chat);
-        let (about, action) = match (info.start, info.manages) {
-            (0, _) => (people(info.count), t("lng_iv_join_channel")),
-            (date, true) => (begins(date), t("lng_group_call_recording_start_button")),
-            (date, false) if info.remind => (begins(date), t("own_dont_remind_me")),
-            (date, false) => (begins(date), t("lng_group_call_set_reminder")),
+        let (word, about, button) = if info.start != 0 {
+            self.room_planned(chat, info, cx)
+        } else {
+            let word = if self.room_in_channel(chat) { "lng_group_call_title_channel" } else { "lng_group_call_title" };
+            let about = if info.count == 0 { t("lng_group_call_no_members").into() } else { people(info.count) };
+            let button = div().id("room-join").bg(c("windowBgActive")).child(t("lng_iv_join_channel"));
+            (t(word).to_string(), about, button)
         };
-        let waits = info.start != 0;
+        // historyCommentsUserpics as the bar has them: 32, 12 over each other
+        let faces: Vec<_> = info.recent.iter().take(3).map(|(id, _)| *id).collect();
+        let faces = self.room_faces(&faces, 32., 12., 4., "topBarBg");
         Some(
             div()
+                .id("room-bar")
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| this.join_room(chat, cx)))
                 .flex_none()
+                .relative()
                 .h(px(crate::messages::pinned::HEIGHT))
                 .px(px(12.))
                 .flex()
@@ -144,34 +153,44 @@ impl Rustgram {
                                 .truncate()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(c("windowActiveTextFg"))
-                                .child(if info.title.is_empty() {
-                                    word.to_string()
-                                } else {
-                                    info.title.clone()
-                                }),
+                                .child(if info.title.is_empty() { word } else { info.title.clone() }),
                         )
                         .child(div().truncate().text_color(c("windowSubTextFg")).child(about)),
                 )
+                // The middle of the bar, as paintUserpics has it
+                .children(faces.map(|faces| {
+                    div().absolute().inset_0().flex().items_center().justify_center().child(faces)
+                }))
                 .child(
-                    div()
-                        .id("room-join")
+                    button
                         .flex_none()
                         .h(px(28.))
                         .px(px(14.))
                         .rounded_full()
                         .flex()
                         .items_center()
-                        .cursor_pointer()
-                        .bg(c("windowBgActive"))
                         .text_color(c("windowFgActive"))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .hover(|s| s.opacity(0.88))
-                        .child(action)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if waits { this.await_room(room, cx) } else { this.join_room(chat, cx) }
-                        })),
+                        .hover(|s| s.opacity(0.88)),
                 ),
         )
+    }
+
+    /// GroupCallUserpics: up to three faces that lie over each other, the first
+    /// one on top, with a rim in the colour of what is under them
+    fn room_faces(&self, ids: &[i64], size: f32, shift: f32, rim: f32, under: &str) -> Option<Div> {
+        let count = ids.len();
+        let faces = ids.iter().enumerate().rev().map(|(at, id)| {
+            let name = self.member_name(*id);
+            let photo = match self.people.get(id) {
+                Some(person) => self.files.get(&person.photo),
+                None => self.chat(*id).and_then(|chat| chat.photo.as_ref()),
+            };
+            let place = div().absolute().left(px(at as f32 * (size - shift) - rim / 2.)).top(px(-rim / 2.));
+            place.p(px(rim / 2.)).rounded_full().bg(c(under)).child(avatar(*id, &name, photo, size))
+        });
+        let wide = size + (count.max(1) - 1) as f32 * (size - shift);
+        (count > 0).then(|| div().relative().flex_none().w(px(wide)).h(px(size)).children(faces))
     }
 
     /// The strip over the chats while the panel is put away
@@ -197,6 +216,11 @@ impl Rustgram {
             (_, true) => "calls_call_record_muted",
             _ => "calls_call_record_active",
         };
+        // groupCallTopBarUserpics: who speaks now comes first
+        let mut ids: Vec<_> = group.members.iter().filter(|m| !m.me).collect();
+        ids.sort_by_key(|member| !member.speaks());
+        let ids: Vec<_> = ids.into_iter().take(3).map(|member| member.id).collect();
+        let faces = self.room_faces(&ids, 28., 8., 2., "callBarBg");
         Some(
             div()
                 .id("room-strip")
@@ -210,6 +234,7 @@ impl Rustgram {
                 .items_center()
                 .cursor_pointer()
                 .child(small("room-strip-mute", microphone, cx, Self::toggle_room_microphone))
+                .children(faces)
                 .child(
                     div()
                         .flex_1()
@@ -265,12 +290,69 @@ impl Rustgram {
     }
 
     fn room_status(&self, group: &Group) -> String {
+        if group.waits {
+            return t("lng_group_call_scheduled_status").into();
+        }
         if !group.connected {
             return t("lng_connecting").into();
         }
         // Telegram counts a little later than people come.
-        let known = self.rooms.get(&group.room).map_or(0, |info| info.count);
+        let info = self.rooms.get(&group.room);
+        let known = info.map_or(0, |info| info.count);
+        if info.is_some_and(|info| info.stream) {
+            return tn("lng_group_call_rtmp_viewers", known.max(1).into(), &[]);
+        }
         people(known.max(group.members.len() as i32))
+    }
+
+    /// MuteButtonTooltip
+    fn microphone_tip(group: &Group, wide: bool) -> Option<&'static str> {
+        Some(match (group.forbidden(), group.silent(), group.me().is_some_and(|me| me.hand)) {
+            (true, _, true) => t("lng_group_call_tooltip_raised_hand"),
+            (true, ..) => t("lng_group_call_tooltip_force_muted"),
+            (_, true, _) if wide => t("lng_group_call_tooltip_microphone"),
+            (_, true, _) => t("lng_group_call_unmute_sub"),
+            _ => return None,
+        })
+    }
+
+    /// Who is called in and has not answered yet
+    fn ring_row(&self, ring: Ring, scale: f32, cx: &mut Context<Self>) -> Stateful<Div> {
+        let name = self.member_name(ring.user);
+        let photo = self.people.get(&ring.user).and_then(|person| self.files.get(&person.photo));
+        div()
+            .id(("room-ring", ring.user as u64))
+            .flex_none()
+            .h(px(52.))
+            .pl(px(12.))
+            .pr(px(14.))
+            .flex()
+            .items_center()
+            .gap(px(11.))
+            .child(avatar(ring.user, &name, photo, 40.).opacity(0.6))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .line_height(px(18.))
+                    .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(emoji::text(&name)))
+                    .child(div().text_color(c("windowSubTextFg")).child(t("lng_group_call_calling_status"))),
+            )
+            .child(tip(
+                div()
+                    .id(("room-ring-stop", ring.user as u64))
+                    .flex_none()
+                    .size(px(36.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(c("windowBgOver")))
+                    .child(icon("calls_call_discard", c("attentionButtonFg"), scale))
+                    .on_click(cx.listener(move |this, _, _, cx| this.stop_ringing(ring, cx))),
+                t("lng_group_call_context_stop_ringing"),
+            ))
     }
 
     fn member_row(&self, member: &Member, group: &Group, scale: f32, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -356,7 +438,7 @@ impl Rustgram {
             }))
     }
 
-    fn room_buttons(&self, group: &Group, info: &Info, scale: f32, cx: &mut Context<Self>) -> Div {
+    fn room_buttons(&self, group: &Group, info: &Info, wide: bool, scale: f32, cx: &mut Context<Self>) -> Div {
         let round = |id, name, color, label| call_button(id, call_circle(name, color, scale), label);
         let (camera, screen) = (group.showing.is_some(), group.sharing.is_some());
         let color = |on| if on { "windowBgActive" } else { "windowBgOver" };
@@ -368,23 +450,52 @@ impl Rustgram {
             _ => ("calls_call_record_active", Tone::Live, t("lng_group_call_microphone")),
         };
         let camera_icon = if camera { "calls_call_camera_active" } else { "calls_call_camera_muted" };
-        div()
+        let row = div()
             .flex_none()
             .h(px(87.)) // callBottomControlsHeight
             .flex()
-            .justify_center()
-            .when(info.films, |el| {
-                el.child(round("room-film", camera_icon, color(camera), t("lng_attach_camera")).on_click(cx.listener(
+            .justify_center();
+        if group.waits {
+            let picture = icon("calls_call_record_active", c("windowFgActive"), scale);
+            let circle = loudness::button(&group.own, true, Tone::Forced, picture);
+            return row
+                .gap(px(24.))
+                .child(
+                    call_button("room-planned-go", circle, Self::planned_button(info))
+                        .on_click(cx.listener(|this, _, _, cx| this.press_planned(cx))),
+                )
+                .child(
+                    round("room-leave", "calls_call_discard", "callHangupBg", t("lng_group_call_close"))
+                        .on_click(cx.listener(|this, _, _, cx| this.leave_planned(cx))),
+                );
+        }
+        // showNiceTooltip: whoever is muted by an administrator is not told of the camera.
+        let hint = |button: Stateful<Div>, words: Option<&'static str>| match words {
+            Some(words) => tip(button, words),
+            None => button,
+        };
+        let free = !group.forbidden();
+        let camera_tip = if camera { "lng_group_call_tooltip_camera_off" } else { "lng_group_call_tooltip_camera" };
+        row.when(info.films, |el| {
+                let film = round("room-film", camera_icon, color(camera), t("lng_attach_camera")).on_click(cx.listener(
                     move |this, _, _, cx| {
                         let source = (!camera).then(|| this.camera());
                         this.show_in_room(source, cx)
                     },
-                )))
-                .child(round("room-share", "calls_group_calls_share", color(screen), t("lng_group_call_screen")).on_click(
-                    cx.listener(move |this, _, window, cx| {
+                ));
+                let share = round("room-share", "calls_group_calls_share", color(screen), t("lng_group_call_screen"))
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         if screen { this.share_in_room(None, cx) } else { this.offer_screens(window, cx) }
-                    }),
-                ))
+                    }));
+                el.child(hint(film, free.then(|| t(camera_tip))))
+                    .child(hint(share, free.then(|| t("lng_group_call_tooltip_screen"))))
+            })
+            .when(info.stream, |el| {
+                // The large button of a broadcast is for the whole screen: ExpandType.
+                let whole = call_circle("player_player_fullscreen", "windowBgActive", scale);
+                el.child(
+                    call_button("room-whole", whole, t("lng_mac_menu_fullscreen")).on_click(cx.listener(|this, _, _, cx| this.call_fill(cx))),
+                )
             })
             .when(!info.stream, |el| {
                 let fg = if group.connected { "windowFgActive" } else { "windowBoldFg" };
@@ -392,15 +503,13 @@ impl Rustgram {
                 let circle = loudness::button(&group.own, group.connected, tone, microphone);
                 let button = call_button("room-mute", circle, label)
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_room_microphone(cx)));
-                el.child(match group.silent() && !group.forbidden() {
-                    true => crate::kit::tooltip::tip(button, t("lng_group_call_unmute_sub")),
-                    false => button,
-                })
+                el.child(hint(button, Self::microphone_tip(group, wide)))
             })
-            .child(
+            .child(tip(
                 round("room-leave", "calls_call_discard", "callHangupBg", t("lng_box_leave"))
                     .on_click(cx.listener(|this, _, _, cx| this.leave_room(None, cx))),
-            )
+                t("lng_group_call_leave"),
+            ))
     }
 
     /// Everything that the others show, each film in its own part, with a click
@@ -412,7 +521,26 @@ impl Rustgram {
             Some(div().absolute().inset_0().child(image))
         };
         if stream {
-            return picture(THEIRS).map(|picture| div().relative().size_full().child(picture));
+            // setupEmptyRtmp
+            let empty = (group.connected && picture(THEIRS).is_none()).then(|| {
+                let words = if self.rooms.get(&group.room).is_some_and(|info| info.manages) {
+                    t("lng_group_call_no_stream_admin").to_string()
+                } else {
+                    tf("lng_group_call_no_stream", &[("group", &self.room_name(group))])
+                };
+                div().size_full().p(px(24.)).flex().items_center().justify_center().child(
+                    div()
+                        .max_w(px(380.)) // groupCallWidth
+                        .px(px(16.))
+                        .py(px(12.))
+                        .rounded(px(6.))
+                        .bg(c("videoPlayIconBg"))
+                        .text_color(c("videoPlayIconFg"))
+                        .text_center()
+                        .child(emoji::text(&words)),
+                )
+            });
+            return Some(div().relative().size_full().children(picture(THEIRS)).children(empty));
         }
         let tile = |(at, film): (usize, &Film)| {
             let whose = group.members.iter().find(|m| m.films().any(|other| other.name == film.name));
@@ -446,7 +574,7 @@ impl Rustgram {
                 .overflow_hidden()
                 .bg(gpui::black())
                 .cursor_pointer()
-                .when(shown.is_none(), |el| {
+                .when(shown.is_none() && !film.paused, |el| {
                     el.flex()
                         .items_center()
                         .justify_center()
@@ -454,6 +582,24 @@ impl Rustgram {
                         .child(t("own_waiting_for_the_picture"))
                 })
                 .children(shown)
+                // paintTile: the last picture gets darker while nothing comes.
+                .when(film.paused, |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .bg(gpui::black().opacity(0.5))
+                            .text_color(c("windowFgActive"))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_center()
+                            .gap(px(8.))
+                            .child(icon("calls_video_large_paused", c("windowFgActive"), scale))
+                            .child(t("lng_group_call_video_paused")),
+                    )
+                })
                 .children(caption)
                 .on_click(cx.listener(move |this, _, _, cx| this.pin_film(&name, cx)))
         };
@@ -504,7 +650,7 @@ impl Rustgram {
             img(image.clone()).size_full().object_fit(ObjectFit::Contain)
         };
         let own = group.shown.get(OWN);
-        let stream = info.stream && group.shown.contains_key(THEIRS);
+        let stream = info.stream && (group.connected || group.shown.contains_key(THEIRS));
         let filmed = own.is_some() || stream || !group.watching.is_empty();
         let size = window.viewport_size();
         let wide = f32::from(size.width) >= WIDE;
@@ -576,7 +722,8 @@ impl Rustgram {
                 self.member_row(&member, group, scale, cx)
             })
             .collect();
-        let rows: Vec<_> = rows.into_iter().chain(others).collect();
+        let rings: Vec<_> = group.rings.iter().map(|ring| self.ring_row(*ring, scale, cx)).collect();
+        let rows: Vec<_> = rows.into_iter().chain(others).chain(rings).collect();
         let secret = (!info.emojis.is_empty()).then(|| {
             div()
                 .flex_none()
@@ -608,10 +755,14 @@ impl Rustgram {
             .children(empty)
             .children(rows);
         let list = crate::kit::scroll::scrolled("room-members-scroll", list, |bar| bar.solid().edges());
-        let buttons = self.room_buttons(group, &info, scale, cx);
-        let words = self.room_words(info.may_write, scale, cx);
-        let side =
-            div().flex().flex_col().min_h_0().child(head).children(secret).child(list).children(words);
+        let buttons = self.room_buttons(group, &info, wide, scale, cx);
+        let words = self.room_words(info.may_write, scale, window, cx);
+        let side = div().flex().flex_col().min_h_0().child(head);
+        let side = if group.waits {
+            side.child(self.planned_body(&info, cx))
+        } else {
+            side.children(secret).child(list).children(words)
+        };
         // The space bar is for the call and not for a field below the panel.
         let taken = self.dialog.is_some() || group.menu.is_some() || group.more.is_some();
         let (root, field) = (self.root_focus.clone(), group.field.clone());
@@ -750,6 +901,10 @@ impl Rustgram {
                         this.mute_member(id, false, cx)
                     }));
                 }
+                if member.hand && self.rooms.get(&group.room).is_some_and(|info| info.manages) {
+                    let words = t("lng_group_call_context_remove_hand");
+                    add("room-hand", "menu_remove", words, Box::new(move |this, cx| this.lower_hand(id, cx)));
+                }
                 let kinds = [
                     ("room-pin-screen", &member.screen, "lng_group_call_context_pin_screen", "lng_group_call_context_unpin_screen"),
                     ("room-pin-camera", &member.camera, "lng_group_call_context_pin_camera", "lng_group_call_context_unpin_camera"),
@@ -761,15 +916,25 @@ impl Rustgram {
                     add(key, picture, t(words), Box::new(move |this, cx| this.pin_film(&name, cx)));
                 }
             }
-            let owned = self.rooms.get(&group.room).is_some_and(|info| info.owned);
+            // A video chat of a group: whoever may take people out of the group
+            let bans = self.chat(group.chat).is_some_and(|chat| chat.power.ban);
+            let owned = self.rooms.get(&group.room).is_some_and(|info| info.owned) || bans && id != group.chat;
             let (me, room) = (member.me, group.room);
             add("room-profile", "menu_profile", t("lng_context_view_profile"), Box::new(move |this, cx| {
                 this.close_room_menus();
                 this.call_forward(cx);
                 this.open_profile(id, cx)
             }));
+            if !me {
+                let words = t("lng_context_send_message");
+                add("room-write", "menu_reply", words, Box::new(move |this, cx| {
+                    this.close_room_menus();
+                    this.call_forward(cx);
+                    this.call_main(move |this, window, cx| this.open(id, window, cx), cx);
+                }));
+            }
             if owned && !me {
-                let words = t("own_remove_from_the_call");
+                let words = t("lng_group_call_context_remove");
                 items.push(menu_item("room-kick", "menu_remove", words, scale).on_click(
                     cx.listener(move |this, _, window, cx| {
                         this.close_room_menus();
@@ -781,16 +946,48 @@ impl Rustgram {
         } else {
             let at = group.more?;
             let info = self.rooms.get(&group.room)?;
-            let words = t("own_copy_the_link");
-            items.push(
-                menu_item("room-link", "menu_link", words, scale)
-                    .on_click(cx.listener(|this, _, window, cx| this.take_room_link(false, window, cx))),
-            );
-            let share = t("lng_group_invite_share");
-            items.push(
-                menu_item("room-share-link", "menu_share", share, scale)
-                    .on_click(cx.listener(|this, _, window, cx| this.take_room_link(true, window, cx))),
-            );
+            // JoinAsAction: who the user is there
+            if group.may_be.len() > 1 {
+                let (room, chat, ids, who) = (group.room, group.chat, group.may_be.clone(), group.who);
+                let words = t("lng_group_call_display_as_header");
+                items.push(menu_item("room-as", "menu_profile", words, scale).on_click(
+                    cx.listener(move |this, _, window, cx| {
+                        this.close_room_menus();
+                        let selves = Selves { room, chat, ids: ids.clone(), who, inside: true };
+                        this.ask(Dialog::LinkCall(Step::As(selves)), window, cx)
+                    }),
+                ));
+            }
+            // With two kinds of links the one for those who may speak is only
+            // for administrators: ShareInviteLinkAction.
+            let mut link = |key, picture, words, share, speaks| {
+                items.push(
+                    menu_item(key, picture, words, scale)
+                        .on_click(cx.listener(move |this, _, window, cx| this.take_room_link(share, speaks, window, cx))),
+                )
+            };
+            if group.way.is_none() && info.manages && !info.stream {
+                link("room-link", "menu_link", t("lng_group_call_copy_listener_link"), false, false);
+                link("room-link-speaks", "menu_link", t("lng_group_call_copy_speaker_link"), false, true);
+            } else {
+                link("room-link", "menu_link", t("own_copy_the_link"), false, false);
+            }
+            link("room-share-link", "menu_share", t("lng_group_invite_share"), true, false);
+            if info.manages && info.stream {
+                let (chat, room, words) = (group.chat, group.room, t("lng_group_call_rtmp_title"));
+                items.push(
+                    menu_item("room-stream", "menu_start_stream", words, scale)
+                        .on_click(cx.listener(move |this, _, _, cx| this.ask_stream(chat, room, false, cx))),
+                );
+            }
+            if info.manages && !group.waits {
+                let room = group.room;
+                let words = if info.recorded { "lng_group_call_recording_stop" } else { "lng_group_call_recording_start" };
+                items.push(
+                    menu_item("room-record", "calls_call_record_active", t(words), scale)
+                        .on_click(cx.listener(move |this, _, _, cx| this.ask_record(room, cx))),
+                );
+            }
             if group.way.is_none() {
                 let room = group.room;
                 let words = t("own_invite_participants");
@@ -850,7 +1047,14 @@ impl Rustgram {
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_room_words(cx))),
                 );
             }
-            if info.manages || info.owned {
+            if group.waits && info.manages {
+                let channel = self.room_in_channel(group.chat);
+                let words = if channel { "lng_group_call_cancel_channel" } else { "lng_group_call_cancel" };
+                items.push(
+                    menu_item("room-cancel", "menu_delete", t(words), scale)
+                        .on_click(cx.listener(|this, _, _, cx| this.leave_planned(cx))),
+                );
+            } else if info.manages || info.owned {
                 let (chat, room) = (group.chat, group.room);
                 let words = t("own_end_for_everyone");
                 items.push(menu_item("room-end", "menu_block", words, scale).on_click(

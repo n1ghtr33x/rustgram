@@ -255,7 +255,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_the_microphone_works_for" = "Микрофон действует для звонков и голосовых, динамик и камера для звонков.";
 "own_for_calls_with_headphones" = "Для звонков. В наушниках эхо лучше не убирать: голос может пропадать.";
 "own_end_the_call_in" = "Сначала завершите звонок в другом аккаунте";
-"own_leave_the_group_call" = "Сначала выйдите из группового звонка";
 "own_this_person_does_not" = "Этот человек не принимает звонки от вас";
 "own_could_not_call" = "Не удалось позвонить: {message}";
 "own_could_not_answer" = "Не удалось ответить";
@@ -309,7 +308,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_you_cant_show_video" = "Здесь вам нельзя показывать видео";
 "own_muted_for_you" = "звук выключен для вас";
 "own_wants_to_speak" = "хочет говорить";
-"own_dont_remind_me" = "Не напоминать";
 "own_unknown_participant" = "Неизвестный участник";
 "own_you" = "{name} (вы)";
 "own_raise_your_hand" = "Поднять руку";
@@ -321,7 +319,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_turn_the_microphone_off" = "Выключить микрофон";
 "own_mute_for_me" = "Не слышать";
 "own_unmute_for_me" = "Снова слышать";
-"own_remove_from_the_call" = "Удалить из звонка";
 "own_copy_the_link" = "Скопировать ссылку";
 "own_invite_participants" = "Позвать участников";
 "own_call_title" = "Название звонка";
@@ -338,10 +335,8 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_word_members#other" = "участника";
 "own_could_not_create_the_call" = "Не удалось создать звонок: {message}";
 "own_this_call_has_already" = "Этот звонок уже завершён или недоступен";
-"own_invited" = "Позвали: {value}";
 "own_could_not_invite" = "Не удалось позвать";
 "own_could_not_remove_the" = "Не удалось удалить участника";
-"own_the_invitation_is_sent" = "Приглашение отправлено: {name}";
 "own_already_in_the_call" = "Уже в звонке: {name}";
 "own_cant_be_invited_because" = "{name}: приглашать нельзя из-за настроек. Отправьте ссылку.";
 "own_access_to_this_call" = "{name}: доступ к этому звонку закрыт";

@@ -261,7 +261,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_the_microphone_works_for" = "The microphone works for calls and voice messages, the speakers and the camera for calls.";
 "own_for_calls_with_headphones" = "For calls. With headphones it is better to keep the echo: the voice may break up.";
 "own_end_the_call_in" = "End the call in the other account first";
-"own_leave_the_group_call" = "Leave the group call first";
 "own_this_person_does_not" = "This person does not accept calls from you";
 "own_could_not_call" = "Could not call: {message}";
 "own_could_not_answer" = "Could not answer";
@@ -315,7 +314,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_you_cant_show_video" = "You can't show video here";
 "own_muted_for_you" = "muted for you";
 "own_wants_to_speak" = "wants to speak";
-"own_dont_remind_me" = "Don't remind me";
 "own_unknown_participant" = "Unknown participant";
 "own_you" = "{name} (you)";
 "own_raise_your_hand" = "Raise your hand";
@@ -327,7 +325,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_turn_the_microphone_off" = "Turn the microphone off";
 "own_mute_for_me" = "Mute for me";
 "own_unmute_for_me" = "Unmute for me";
-"own_remove_from_the_call" = "Remove from the call";
 "own_copy_the_link" = "Copy the link";
 "own_invite_participants" = "Invite participants";
 "own_call_title" = "Call title";
@@ -344,10 +341,8 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_word_members#other" = "members";
 "own_could_not_create_the_call" = "Could not create the call: {message}";
 "own_this_call_has_already" = "This call has already ended or is not available";
-"own_invited" = "Invited: {value}";
 "own_could_not_invite" = "Could not invite";
 "own_could_not_remove_the" = "Could not remove the participant";
-"own_the_invitation_is_sent" = "The invitation is sent: {name}";
 "own_already_in_the_call" = "Already in the call: {name}";
 "own_cant_be_invited_because" = "{name}: can't be invited because of the privacy settings. Send the link.";
 "own_access_to_this_call" = "{name}: access to this call is closed";
