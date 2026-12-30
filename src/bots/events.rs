@@ -454,7 +454,7 @@ impl Rustgram {
         if is_telegram(&url) {
             self.come_forward(window, cx);
             // Asks once more where the link leads to another app.
-            self.follow(crate::messages::rich::Link::Hidden(url), window, cx);
+            self.open_telegram_link(url, true, window, cx);
         } else {
             self.open_address(&url, cx);
         }
@@ -647,7 +647,7 @@ impl Rustgram {
                     },
                 }
             }
-            Wish::Story { url, .. } => self.app_story(url, serial, window, cx),
+            Wish::Story { url, text } => self.app_story(url, text, serial, window, cx),
             Wish::Data(data) => self.send_app_data(data, cx),
             // A box that is open is about something else.
             Wish::Score if self.dialog.is_some() => {}
@@ -897,14 +897,12 @@ impl Rustgram {
 
     /// Takes a bot out of the menus of the user.
     pub fn drop_menu_bot(&mut self, bot: i64, cx: &mut Context<Self>) {
-        let side = self.attaching.bots.iter().any(|known| known.bot_user_id == bot && known.show_in_side_menu);
-        let done = if side { "lng_bot_remove_from_side_menu_done" } else { "lng_bot_remove_from_menu_done" };
         let gone = move |this: &mut Self, cx: &mut Context<Self>| {
             if let Some(web) = this.web_app.as_mut().filter(|web| web.launch.as_ref().is_some_and(|l| l.bot == bot)) {
                 web.in_menu = None;
             }
             this.app_menu(cx);
-            this.notify_user(t(done).into(), cx);
+            this.notify_user(t("lng_bot_remove_from_menu_done").into(), cx);
         };
         let Some(client) = self.client_id() else {
             self.trusted_bots.remove(&bot);

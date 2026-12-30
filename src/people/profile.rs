@@ -63,6 +63,10 @@ pub struct Person {
     pub last: String,
     pub contact: bool,
     pub bot: bool,
+    /// A bot that may be added to groups
+    pub joins: bool,
+    /// A bot of the user
+    pub edited: bool,
     /// File of the small photo, or zero
     pub photo: i32,
 }
@@ -1017,6 +1021,7 @@ impl Rustgram {
                             .child(item("menu-profile", "menu_profile", "Мой профиль").on_click(
                                 cx.listener(move |this, _, _, cx| this.open_profile(me, cx)),
                             ))
+                            .children(self.side_bot_rows(scale, cx))
                             .child(
                                 item("menu-saved", "menu_saved_messages", "Избранное").on_click(
                                     cx.listener(move |this, _, window, cx| {

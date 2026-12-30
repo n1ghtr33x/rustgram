@@ -128,7 +128,9 @@ impl Rustgram {
         let shared = self.profile.iter().filter(|profile| profile.peer == chat).flat_map(|profile| &profile.shared);
         // What the viewer has found beyond the loaded part of the chat
         let viewed = self.viewer.iter().filter(|viewer| viewer.shows(chat, message)).flat_map(|viewer| viewer.list.found.iter());
-        self.message(chat, message).or_else(|| shared.chain(viewed).find(|m| m.id == message))
+        let found = self.message(chat, message).or_else(|| shared.chain(viewed).find(|m| m.id == message));
+        // And what an inline bot has found for the open chat
+        found.or_else(|| self.answer_message(message).filter(|_| self.selected == Some(chat)))
     }
 
     fn track(&self, chat: i64, message: i64) -> Track {

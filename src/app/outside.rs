@@ -80,7 +80,7 @@ impl Shell {
             this.close_story(window, cx);
             // hideSettingsAndLayer
             (this.settings, this.drawer) = (None, false);
-            this.open_telegram_link(link, window, cx);
+            this.open_telegram_link(link, false, window, cx);
         });
     }
 }

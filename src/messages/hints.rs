@@ -212,6 +212,20 @@ impl Rustgram {
             return self.set_hints(part, query, found);
         }
         self.set_hints(part, query, Vec::new());
+        self.want_group_commands(chat, cx);
+    }
+
+    /// Whether the bots of a group have told what they can do
+    pub fn group_commands(&self, chat: i64) -> bool {
+        self.hints.bots.get(&chat).is_some_and(|known| !known.is_empty())
+    }
+
+    /// Asks for the commands of the bots of a group.
+    pub fn want_group_commands(&mut self, chat: i64, cx: &mut Context<Self>) {
+        let group = self.chat(chat).is_some_and(|chat| chat.kind == ChatKind::Group);
+        if !group || self.hints.bots.contains_key(&chat) {
+            return;
+        }
         let Some(client) = self.client() else {
             // Two of those who write there are bots.
             let mut bots: Vec<i64> =

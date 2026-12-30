@@ -546,7 +546,7 @@ impl Rustgram {
         cx.global_mut::<Keys>().picker = Default::default();
         let (closed, focus) = self.boxes.close(&mut self.dialog);
         // What a mini app waits for ends with its own box, or with the last one.
-        if self.dialog.is_none() || matches!(closed, Some(Dialog::Phone { .. } | Dialog::Pay(_))) {
+        if self.dialog.is_none() || matches!(closed, Some(Dialog::Pay(_))) {
             self.cancel_pending();
         }
         match (&self.dialog, focus) {
@@ -670,8 +670,8 @@ impl Rustgram {
         // are closed with it. A box that only tells something closes alone,
         // and what a mini app waits for under it goes on waiting.
         let tells = matches!(dialog, Dialog::Alert(_) | Dialog::Notice(_) | Dialog::Giveaway(_) | Dialog::Qr(_) | Dialog::Open(_));
-        let pending = if tells { None } else { self.web_pending.take() };
         if !tells {
+            self.web_pending = None;
             self.boxes.under.clear();
         }
         self.close_dialog(window, cx);
@@ -695,12 +695,7 @@ impl Rustgram {
             Dialog::RemoveContact { user } => self.remove_contact(user, cx),
             Dialog::Share { user, to } => self.share_contact(user, to, cx),
             Dialog::Open(url) => self.open_address(&url, cx),
-            Dialog::Phone { bot } => {
-                self.share_contact(self.me, bot, cx);
-                if pending.is_some() {
-                    self.answer_app("phone_requested", serde_json::json!({ "status": "sent" }));
-                }
-            }
+            Dialog::Phone { bot } => self.share_contact(self.me, bot, cx),
             Dialog::App(launch) => self.start_app(launch, window, cx),
             Dialog::Pay(bill) => self.pay(*bill, window, cx),
             Dialog::Hand(hand) => self.hand_over(hand, cx),
@@ -746,7 +741,7 @@ impl Rustgram {
             Dialog::Pick { .. } | Dialog::SendText(_) | Dialog::Qr(_) | Dialog::Alert(_) | Dialog::Notice(_) | Dialog::Look { .. } | Dialog::Talks { .. } => {}
             Dialog::Quick | Dialog::QuickAction | Dialog::Face { .. } => {}
             Dialog::Names | Dialog::OfferBirthday { .. } => {}
-            Dialog::Login(login) => self.do_login(login, cx),
+            Dialog::Login(login) => self.do_login(login, window, cx),
             Dialog::Crowd(_) | Dialog::Report(_) | Dialog::Proxies(_) => {}
             Dialog::UseProxy(proxy) => self.use_proxy(proxy, cx),
             Dialog::Language { english } => self.change_layout(|layout| layout.english = english, cx),
@@ -1242,7 +1237,7 @@ impl Rustgram {
             }
             Dialog::Hand(hand) => {
                 let (title, body, action) = self.hand_box(hand, cx);
-                (title, body, action, "lightButtonFg")
+                (title, body, action, hand.color())
             }
             Dialog::Boosts(boosts) => {
                 let (body, action) = self.boosts_box(boosts, cx);
@@ -1254,7 +1249,10 @@ impl Rustgram {
             }
             Dialog::Idle(idle) => (idle.title(), self.idle_box(*idle, cx), "", "lightButtonFg"),
             Dialog::Talks { chat } => ("Сообщения каналу", self.talks_box(*chat, cx), "", "lightButtonFg"),
-            Dialog::Login(login) => ("Вход на сайт", self.login_box(login, scale, cx), "Открыть", "lightButtonFg"),
+            Dialog::Login(login) => {
+                let (title, body, action) = self.login_box(login, scale, cx);
+                (title, body, action, "lightButtonFg")
+            }
             Dialog::Quick => ("Быстрая реакция", self.quick_box(scale, cx), "", "lightButtonFg"),
             Dialog::QuickAction => {
                 let title = crate::kit::lang::t("lng_settings_quick_dialog_action_title");
@@ -1346,16 +1344,10 @@ impl Rustgram {
             }
             Dialog::Devices => ("Звук и камера", self.devices_box(cx), "", "lightButtonFg"),
             Dialog::ShowScreen => ("Что показать", self.share_box(cx), "", "lightButtonFg"),
-            Dialog::App(launch) if matches!(launch.from, crate::bots::webapp::From::Game { .. }) => {
+            // Apps have a box of their own: Dialog::Hand.
+            Dialog::App(_) => {
                 let note = "Открыть игру? Это веб-страница, её автор может узнать ваше имя и ID.";
                 ("", text(note.into()), "Играть", "lightButtonFg")
-            }
-            Dialog::App(launch) => {
-                let note = format!(
-                    "«{}» откроет мини-приложение. Это веб-страница бота, она узнает ваше имя и ID.",
-                    name(launch.bot)
-                );
-                ("Мини-приложение", text(note), "Открыть", "lightButtonFg")
             }
             Dialog::Pay(bill) => ("Оплата", self.pay_box(bill, cx), bill.action(), "lightButtonFg"),
             Dialog::Audience { id, now } => {
@@ -1386,7 +1378,11 @@ impl Rustgram {
                 ("", text(t(asked.words).into()), t("lng_record_lock_discard"), "attentionButtonFg")
             }
         };
-        let cancel = if action.is_empty() { "Закрыть" } else { "Отмена" };
+        let cancel = match dialog {
+            Dialog::Login(login) => Self::login_no(login),
+            _ if action.is_empty() => "Закрыть",
+            _ => "Отмена",
+        };
         // boxWideWidth, and nothing around what it shows
         let wallpaper = matches!(dialog, Dialog::Wallpaper(_));
         let passing = matches!(dialog, Dialog::Forward { .. });
@@ -1397,6 +1393,7 @@ impl Rustgram {
                 Dialog::Wallpaper(_) => 364.,
                 // colorEditWidth
                 Dialog::Accent(_) => 390.,
+                Dialog::Hand(hand) => hand.width(),
                 _ => 320.,
             }))
             .rounded(px(8.)) // boxRadius
@@ -1421,7 +1418,7 @@ impl Rustgram {
                 buttons()
                     .child(
                         button("box-cancel", cancel, "lightButtonFg")
-                            .on_click(cx.listener(|this, _, window, cx| this.close_dialog(window, cx))),
+                            .on_click(cx.listener(|this, _, window, cx| this.refuse_box(window, cx))),
                     )
                     .when(!action.is_empty(), |el| {
                         el.child(

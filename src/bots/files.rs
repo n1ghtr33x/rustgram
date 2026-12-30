@@ -216,7 +216,14 @@ impl Rustgram {
 
     /// The page has a picture or a film for a story. The user sees it in the
     /// box of a new story and publishes it from there, or does not.
-    pub(super) fn app_story(&mut self, url: String, serial: u64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn app_story(
+        &mut self,
+        url: String,
+        said: String,
+        serial: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let failed = |this: &mut Self, cx: &mut Context<Self>| {
             this.notify_user(t("lng_bot_share_story_failed").into(), cx);
         };
@@ -250,7 +257,7 @@ impl Rustgram {
                     return failed(this, cx);
                 }
                 this.come_forward(window, cx);
-                this.prepare_story(to, window, cx);
+                this.prepare_story(to, said, window, cx);
             });
         })
         .detach();

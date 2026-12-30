@@ -90,6 +90,7 @@ impl Rustgram {
                 self.by_phone = false;
                 self.leaving_session = true;
                 (self.settings, self.call) = (None, None);
+                self.forget_web(cx);
                 self.drop_boxes();
                 self.login = Some(Login::Connecting);
             }
@@ -97,6 +98,7 @@ impl Rustgram {
             AuthorizationState::Closing if self.leaving_session => {}
             AuthorizationState::Closing | AuthorizationState::Closed => {
                 self.settings = None;
+                self.close_all_web(cx);
                 self.login = Some(Login::Failed("Сеанс завершён. Перезапустите приложение.".into()));
             }
             _ => {

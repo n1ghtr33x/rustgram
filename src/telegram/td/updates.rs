@@ -99,11 +99,15 @@ impl Rustgram {
                 let photo = user.profile_photo.map_or(0, |photo| photo.small.id);
                 // The row of a bot has a button for its own app.
                 let app = matches!(&user.r#type, UserType::Bot(bot) if bot.has_main_web_app);
+                let joins = matches!(&user.r#type, UserType::Bot(bot) if bot.can_join_groups);
+                let edited = matches!(&user.r#type, UserType::Bot(bot) if bot.can_be_edited);
                 self.chat_rows_note_bot(user.id, matches!(user.r#type, UserType::Bot(_)), app);
                 let person = Person {
                     name,
                     contact: user.is_contact,
                     bot: matches!(user.r#type, UserType::Bot(_)),
+                    joins,
+                    edited,
                     first: user.first_name,
                     last: user.last_name,
                     online,
@@ -347,6 +351,11 @@ impl Rustgram {
             Update::NewMessage(u) => {
                 let id = u.message.chat_id;
                 self.on_invitation(&u.message, cx);
+                if u.message.is_outgoing
+                    && let Some(tdlib_rs::enums::MessageReplyTo::Message(answered)) = &u.message.reply_to
+                {
+                    self.bot_keyboard_used(id, answered.message_id, cx);
+                }
                 if let MessageSender::User(user) = &u.message.sender_id {
                     self.typing.end(id, user.user_id);
                 }
@@ -604,7 +613,7 @@ impl Rustgram {
                 return is_open(self, u.chat_id);
             }
             Update::ServiceNotification(u) => self.on_service(u, cx),
-            Update::AttachmentMenuBots(u) => self.attaching.bots = u.bots,
+            Update::AttachmentMenuBots(u) => self.on_menu_bots(u.bots, cx),
             Update::InstalledStickerSets(u) => {
                 // Masks are not in the panel.
                 if u.sticker_type != StickerType::Mask {

@@ -91,7 +91,9 @@ impl Rustgram {
             Some(_) => self.draft.clone(),
             None => self.composer.read(cx).written(),
         };
-        Draft::new(&text, self.reply_to.as_ref().map_or(self.drafts.reply, |message| message.id))
+        let chosen = !self.bot_chose_answer() || !text.text.trim().is_empty();
+        let answered = self.reply_to.as_ref().filter(|_| chosen);
+        Draft::new(&text, answered.map_or(self.drafts.reply, |message| message.id))
     }
 
     /// Remembers the draft of the open chat. Returns what Telegram should know.

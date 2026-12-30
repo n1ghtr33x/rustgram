@@ -638,7 +638,7 @@ impl Rustgram {
         let Some(chat) = self.chat(chat) else { return };
         let Some((_, url)) = chat.app.clone() else { return };
         if crate::messages::interact::is_telegram(&url) {
-            self.open_telegram_link(url, window, cx);
+            self.open_telegram_link(url, false, window, cx);
         } else {
             let launch = Launch { chat: chat.id, bot: chat.peer, from: From::Button { url } };
             self.launch(launch, window, cx);
@@ -652,6 +652,7 @@ impl Rustgram {
         bot: String,
         name: Option<String>,
         start: String,
+        hidden: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -659,7 +660,7 @@ impl Rustgram {
             Some(name) => From::Link { name, start },
             None => From::Main { start },
         };
-        self.open_bot_link(bot, from, true, window, cx);
+        self.open_bot_link(bot, from, hidden, window, cx);
     }
 
     /// Finds the bot of a link and opens its app.

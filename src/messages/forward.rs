@@ -197,6 +197,7 @@ impl Rustgram {
         let height = match &self.dialog {
             Some(Dialog::Forward { to, .. }) if to.is_empty() => 320. - 33.,
             Some(Dialog::Forward { .. }) => 180.,
+            Some(Dialog::Hand(hand)) => hand.list_height(),
             _ => 320.,
         };
         let list = div()
