@@ -2,10 +2,10 @@
 
 use crate::{
     media::attach::Attachment,
-    messages::rich::Entity,
+    messages::{about::who, rich::Entity},
     telegram::model::{
         ALL, ARCHIVE, Card, CardKind, Chat, Clip, Folder, Media, MediaKind, Message,
-        Reply, StickerItem, clock, day, folder_icon, list_date, now, plural,
+        ReactionKind, Reply, StickerItem, clock, day, folder_icon, list_date, now, plural,
     },
     people::profile::{Person, Section},
     telegram::requests,
@@ -654,6 +654,7 @@ pub fn convert(m: &types::Message, chats: &[Chat], people: &HashMap<i64, Person>
             buttons: requests::buttons(&m.reply_markup),
             reactions: requests::reactions(&m.interaction_info),
             comments: requests::comments(&m.interaction_info).filter(|_| m.is_channel_post),
+            given: given(&m.interaction_info),
             thread: requests::thread_of(&m.topic_id),
             album: m.media_album_id,
             effect: m.effect_id,
@@ -698,6 +699,7 @@ pub fn convert(m: &types::Message, chats: &[Chat], people: &HashMap<i64, Person>
         message.sums = !m.summary_language_code.is_empty();
         if m.is_channel_post && message.service.is_none() {
             message.views = m.interaction_info.as_ref().map_or(0, |info| info.view_count);
+            (message.repliers, message.fresh_comments) = repliers(&m.interaction_info);
             message.signature = m.author_signature.clone();
             message.fact = m.fact_check.as_ref().and_then(crate::messages::hush::fact);
         }
@@ -728,6 +730,22 @@ pub fn convert(m: &types::Message, chats: &[Chat], people: &HashMap<i64, Person>
         }
         message
     }
+}
+
+/// Who has given each reaction to a message
+pub fn given(info: &Option<types::MessageInteractionInfo>) -> Vec<(ReactionKind, Vec<i64>)> {
+    let found = info.as_ref().and_then(|info| info.reactions.as_ref());
+    let all = found.into_iter().flat_map(|found| &found.reactions);
+    let known = all.filter(|reaction| !reaction.recent_sender_ids.is_empty());
+    known.map(|one| (requests::reaction_kind(&one.r#type), one.recent_sender_ids.iter().map(who).collect())).collect()
+}
+
+/// The last ones who commented a post, and areCommentsUnread
+pub fn repliers(info: &Option<types::MessageInteractionInfo>) -> (Vec<i64>, bool) {
+    let Some(info) = info.as_ref().and_then(|info| info.reply_info.as_ref()) else { return Default::default() };
+    let (read, last) = (info.last_read_inbox_message_id, info.last_message_id);
+    // kMaxRecentRepliers
+    (info.recent_replier_ids.iter().map(who).take(3).collect(), read > 0 && last > read)
 }
 
 /// `usual` is what the user has chosen for all chats of this kind.

@@ -6,6 +6,7 @@ use crate::{
     kit::emoji,
     kit::icons::icon,
     telegram::model::{self, Button, ButtonLook, Message, Poll, Press, Reaction, ReactionKind, plural},
+    messages::reactions::{self, Face},
     messages::rich::Link,
     kit::theme::c,
     messages::polls::Counts,
@@ -264,6 +265,7 @@ impl Rustgram {
 
     /// No options take the vote back.
     pub fn vote(&mut self, chat: i64, message: i64, options: Vec<usize>, cx: &mut Context<Self>) {
+        self.bar.shown.counts.borrow_mut().entry(message).or_default().mine = !options.is_empty();
         if self.td.is_some() {
             self.send_vote(chat, message, options, cx);
             return;
@@ -277,7 +279,7 @@ impl Rustgram {
 
     /// The buttons that a bot offers instead of typing: BotKeyboard. `wide`
     /// is the width of the chat.
-    pub fn reply_keyboard(&self, wide: f32, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    pub fn reply_keyboard(&self, wide: f32, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         const FONT: f32 = 15.; // botKbStyle
         let chat = self.selected.and_then(|id| self.chat(id))?;
         let keyboard = chat.keyboard.as_ref().filter(|_| self.keyboard_open)?;
@@ -332,8 +334,7 @@ impl Rustgram {
                     }))
             }))
         });
-        Some(
-            div()
+        let keys = div()
                 .id("keyboard")
                 .flex_none()
                 // computeMaxFieldHeight without the field of one line
@@ -348,8 +349,9 @@ impl Rustgram {
                 .flex()
                 .flex_col()
                 .gap(px(gap))
-                .children(rows),
-        )
+                .children(rows);
+        let keys = crate::kit::scroll::scrolled("keyboard-scroll", keys, |bar| bar.solid());
+        Some(div().flex_none().overflow_hidden().child(keys))
     }
 
     /// The commands of a bot over its button.
@@ -543,24 +545,47 @@ pub fn inline_keyboard(message: &Message, width: f32, context: &RowContext) -> D
     div().w(px(width)).mt(px(BUTTON_SKIP)).flex().flex_col().gap(px(BUTTON_SKIP)).children(rows)
 }
 
-/// The way from a post to its comments, at the bottom of the bubble.
-pub fn comments_bar(message: &Message, count: i32, accent: Hsla, context: &RowContext) -> Stateful<Div> {
+/// The way from a post to its comments, at the bottom of the bubble:
+/// Message::paintCommentsButton. `faces` are those who commented last, and
+/// whether there is something new; `bg` is the colour of the bubble.
+pub fn comments_bar(
+    message: &Message,
+    count: i32,
+    (faces, fresh): &(Vec<Face>, bool),
+    (accent, bg): (Hsla, Hsla),
+    context: &RowContext,
+) -> Stateful<Div> {
     let (chat, id, view) = (context.chat, message.id, context.view.clone());
     div()
         .id(("comments", id as u64))
         .h(px(COMMENTS))
-        .px(px(11.))
+        .pl(px(9.)) // historyCommentsSkipLeft
+        .pr(px(8.)) // historyCommentsSkipRight
         .flex()
         .items_center()
-        .gap(px(8.))
+        .gap(px(10.)) // historyCommentsSkipText
         .cursor_pointer()
         .border_t_1()
         .border_color(accent.opacity(0.2))
         .text_color(accent)
         .font_weight(FontWeight::SEMIBOLD)
         .hover(|s| s.opacity(0.85))
-        .child(icon("history_comments", accent, context.scale))
-        .child(div().flex_1().min_w_0().truncate().child(comments_label(count)))
+        .child(match faces.is_empty() {
+            true => icon("history_comments", accent, context.scale).into_any_element(),
+            // historyCommentsUserpics
+            false => reactions::photos(faces, (25., 6.), bg).into_any_element(),
+        })
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .child(div().min_w_0().truncate().child(comments_label(count)))
+                .when(*fresh, |el| {
+                    // mediaUnreadSize, mediaUnreadSkip and mediaUnreadTop
+                    el.child(div().flex_none().size(px(7.)).ml(px(5.)).mt(px(6.)).rounded_full().bg(c("msgFileInBg")))
+                }),
+        )
         .child(icon("history_comments_open", accent, context.scale))
         .on_click(move |_, window, cx| {
             cx.stop_propagation();

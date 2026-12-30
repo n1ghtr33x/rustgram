@@ -348,6 +348,12 @@ pub struct Message {
     pub story: Option<(i64, i32)>,
     /// The number of comments, if a post can have them
     pub comments: Option<i32>,
+    /// The last ones who commented, up to three, and whether the user has
+    /// read the comments before and not all of them now
+    pub repliers: Vec<i64>,
+    pub fresh_comments: bool,
+    /// Who has given each reaction, where Telegram tells it: up to three for one
+    pub given: Vec<(ReactionKind, Vec<i64>)>,
     /// The first message of the thread this one belongs to, or zero
     pub thread: i64,
     /// Pictures sent together have the same number; zero for all others
@@ -1231,12 +1237,13 @@ pub fn demo() -> Vec<Chat> {
         reaction("🎉", 1280, false),
         reaction("🦀", 41, false),
     ];
-    post.comments = Some(3);
+    (post.comments, post.repliers, post.fresh_comments) = (Some(3), vec![47, 33, 21], true);
 
     let mut comments = Chat::new(DEMO_COMMENTS, ChatKind::Group, "Новости Rust: обсуждение");
     comments.status = "3 210 участников".into();
     let mut root = channel.messages[0].clone();
     (root.id, root.comments, root.sender_id) = (1, None, 101);
+    root.repliers.clear();
     comments.messages = vec![
         root,
         msg(false, 21, "Кирилл", "Наконец-то! Обновился за минуту", 170),

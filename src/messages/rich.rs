@@ -834,6 +834,8 @@ pub fn draw(
                         };
                         if hidden && within(&Kind::Spoiler).is_some() {
                             state.reveal(own);
+                            drop(state);
+                            let _ = view.update(cx, |this, _| this.story_pressed(key));
                             window.refresh();
                             return;
                         }

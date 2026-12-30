@@ -1,15 +1,16 @@
 //! The soft shapes that move with the voices of a group call: around those who
-//! speak (calls_group_members_row.cpp) and around the button of the own
-//! microphone (call_mute_button.cpp).
+//! speak (calls_group_members_row.cpp), around the button of the own
+//! microphone (call_mute_button.cpp) and under the bar over the chats
+//! (calls_top_bar.cpp).
 
 use crate::{
     kit::anim::{self, Run, STILL},
     kit::theme::c,
-    media::blobs::{Blobs, Kind},
+    media::blobs::{Blobs, Kind, Level},
 };
 use gpui::{
-    AnyElement, Background, BoxShadow, Div, Hsla, PathBuilder, canvas, div, linear_color_stop,
-    linear_gradient, prelude::*, px,
+    AnyElement, Background, Bounds, BoxShadow, Canvas, ContentMask, Div, Hsla, PathBuilder, Pixels, Window,
+    canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px,
 };
 use std::{
     cell::RefCell,
@@ -169,12 +170,25 @@ pub struct Own {
     enter: Run,
     live: Run,
     forced: Run,
+    /// Under the bar over the chats
+    waves: Waves,
 }
 
 impl Own {
+    /// Whether the waves have come to rest and nobody waits for a voice yet.
+    /// From then on somebody does, until `heard`.
+    pub fn rests(&mut self) -> bool {
+        self.waves.calm() && !std::mem::replace(&mut self.waves.waits, true)
+    }
+
+    pub fn heard(&mut self) {
+        self.waves.waits = false;
+    }
+
     pub fn new() -> Self {
-        let blobs = Blobs::new(&OWN, Instant::now());
-        Self { blobs, enter: Run::at(0.), live: Run::at(0.), forced: Run::at(0.) }
+        let now = Instant::now();
+        let blobs = Blobs::new(&OWN, now);
+        Self { blobs, enter: Run::at(0.), live: Run::at(0.), forced: Run::at(0.), waves: Waves::new(now) }
     }
 
     pub fn hear(&mut self, level: f32) {
@@ -268,6 +282,232 @@ pub fn button(own: &Rc<RefCell<Own>>, connected: bool, tone: Tone, icon: impl In
         .into_any_element()
 }
 
+/// What the bar over the chats says: BarState
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Bar {
+    Connecting,
+    Live,
+    Muted,
+    Forced,
+}
+
+/// Where the middle one of three colours stands
+const MIDDLE: f32 = 0.35;
+
+impl Bar {
+    /// Colors of calls_top_bar.cpp, from the left to the right. The middle one
+    /// belongs to a bar that is mute; the others have theirs on the way.
+    fn colors(self) -> [Hsla; 3] {
+        let two = |from, to| [c(from), anim::mix(c(from), c(to), MIDDLE), c(to)];
+        match self {
+            Self::Connecting => [c("callBarBgMuted"); 3],
+            Self::Live => two("groupCallLive1", "groupCallLive2"),
+            Self::Muted => two("groupCallMuted1", "groupCallMuted2"),
+            Self::Forced => ["groupCallForceMutedBar1", "groupCallForceMutedBar2", "groupCallForceMutedBar3"].map(c),
+        }
+    }
+}
+
+/// LinearBlobs of the bar: into how many parts a wave is divided
+/// (kWaveSegments), its maxRadius, speedScale and alpha
+const WAVES: [(usize, f32, f32, f32); 3] = [(5, 4., 0.3, 1.), (7, 12., 0.7, 76. / 255.), (8, 12., 0.7, 76. / 255.)];
+/// groupCallMinorBlobIdleRadius: how far the waves reach while it is quiet
+const IDLE: f32 = 3.;
+/// maxRadius: how far they reach at most
+pub const REACH: f32 = 12.;
+
+/// One end of a part of a wave
+#[derive(Clone, Copy, Default)]
+struct Node {
+    progress: f32,
+    speed: f32,
+    now: f32,
+    next: f32,
+}
+
+impl Node {
+    /// LinearBlob::radiusAt
+    fn at(&self) -> f32 {
+        self.now + (self.next - self.now) * self.progress
+    }
+}
+
+/// The waves under the bar over the chats: LinearBlobs with TopDown
+struct Waves {
+    shapes: [Vec<Node>; 3],
+    level: Level,
+    last: Instant,
+    seed: u32,
+    /// How far they have gone back under the bar
+    hidden: Run,
+    /// The colours that the bar had and has, and since when
+    bar: (Bar, Bar, Instant),
+    /// Whether somebody waits for a voice while they rest
+    waits: bool,
+}
+
+impl Waves {
+    fn new(now: Instant) -> Self {
+        let shapes = WAVES.map(|(parts, ..)| vec![Node::default(); parts + 1]);
+        let bar = (Bar::Connecting, Bar::Connecting, now);
+        let mut waves = Self { shapes, level: Level::default(), last: now, seed: 0x1B87_3593, hidden: Run::at(1.), bar, waits: false };
+        for shape in 0..WAVES.len() {
+            for node in 0..waves.shapes[shape].len() {
+                // The second time fills what it is now, the first what comes next.
+                waves.renew(shape, node, IDLE);
+                waves.renew(shape, node, IDLE);
+            }
+        }
+        waves
+    }
+
+    /// RandomAdditional: hundredths from 0 up to 1
+    fn random(&mut self) -> f32 {
+        self.seed = self.seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (self.seed >> 16) as f32 % 100. / 100.
+    }
+
+    /// generateSingleValues and generateTwoValues of LinearBlob
+    fn renew(&mut self, shape: usize, node: usize, most: f32) {
+        let (speed, next) = (0.017 + 0.003 * self.random(), self.random() * most);
+        let node = &mut self.shapes[shape][node];
+        *node = Node { progress: 0., speed, now: node.next, next };
+    }
+
+    /// LinearBlobs::setLevel, with kBlobLevelDuration
+    fn hear(&mut self, level: f32) {
+        let level = level.min(1.);
+        if level != self.level.to {
+            self.level.go(level);
+            self.level.step = (level - self.level.now) / 250.;
+        }
+    }
+
+    /// LinearBlobs::updateLevel, `ms` later
+    fn pass(&mut self, ms: f32) {
+        // kRateLimit: a late frame counts as one
+        let ms = if ms > 20. { 17. } else { ms };
+        self.level.pass(ms);
+        let level = self.level.now;
+        for (shape, (_, most, scale, _)) in WAVES.iter().enumerate() {
+            for i in 0..self.shapes[shape].len() {
+                let node = &mut self.shapes[shape][i];
+                // kMinSpeed
+                node.progress += (0.8 + level * SPEED * scale) * node.speed * ms / (1000. / 60.);
+                if node.progress >= 1. {
+                    self.renew(shape, i, IDLE + (most - IDLE) * level);
+                }
+            }
+        }
+    }
+
+    /// Whether nobody is heard and the last loud wave has gone
+    fn calm(&self) -> bool {
+        let low = |node: &Node| node.now <= IDLE && node.next <= IDLE;
+        self.level.now == 0. && self.level.to == 0. && self.shapes.iter().flatten().all(low)
+    }
+
+    /// The colours of the bar now, and whether they are changing: the
+    /// gradients of _switchStateAnimation.
+    fn colors(&mut self, bar: Bar, now: Instant) -> ([Hsla; 3], bool) {
+        if bar != self.bar.1 {
+            self.bar = (self.bar.1, bar, now);
+        }
+        let t = anim::progress(self.bar.2, anim::UNIVERSAL_DURATION);
+        let (from, to) = (self.bar.0.colors(), self.bar.1.colors());
+        (std::array::from_fn(|i| anim::mix(from[i], to[i], t)), t < 1.)
+    }
+}
+
+/// Paints with three colours from the left to the right of `place`. GPUI has
+/// gradients of two, so each half is painted for itself.
+fn pour(place: Bounds<Pixels>, colors: [Hsla; 3], window: &mut Window, paint: impl Fn(Background, &mut Window)) {
+    let [first, middle, last] = colors;
+    let split = place.left() + place.size.width * MIDDLE;
+    let part = |from, till| Bounds::from_corners(point(from, place.top()), point(till, place.bottom()));
+    let halves = [
+        (part(place.left(), split), [linear_color_stop(first, 0.), linear_color_stop(middle, MIDDLE)]),
+        (part(split, place.right()), [linear_color_stop(middle, MIDDLE), linear_color_stop(last, 1.)]),
+    ];
+    for (bounds, [from, to]) in halves {
+        window.with_content_mask(Some(ContentMask { bounds }), |window| paint(linear_gradient(90., from, to), window));
+    }
+}
+
+/// TopBar::paintEvent: the ground of the bar over the chats
+pub fn ground(own: &Rc<RefCell<Own>>, bar: Bar) -> Canvas<()> {
+    let own = own.clone();
+    let paint = move |place: Bounds<Pixels>, _: (), window: &mut Window, _: &mut gpui::App| {
+        let (colors, moves) = own.borrow_mut().waves.colors(bar, Instant::now());
+        pour(place, colors, window, |color, window| window.paint_quad(fill(place, color)));
+        if moves {
+            window.request_animation_frame();
+        }
+    };
+    canvas(|_, _, _| (), paint).absolute().inset_0()
+}
+
+/// How loud the loudest one is that is heard at the moment: levelUpdates
+pub fn loudest<'a>(own: &Own, heard: impl Iterator<Item = &'a Rc<RefCell<Heard>>>) -> f32 {
+    let now = Instant::now();
+    let level = |heard: &Rc<RefCell<Heard>>| {
+        let heard = heard.borrow();
+        if ms(heard.spoke, now) < KEPT { heard.blobs.level.to } else { 0. }
+    };
+    heard.map(level).fold(own.blobs.level.to, f32::max)
+}
+
+/// TopBar::initBlobsUnder: the waves that hang from the bar over the chats.
+/// Telegram Desktop moves them all the time, here they rest while it is quiet.
+/// They are not there without animations.
+pub fn waves(own: &Rc<RefCell<Own>>, bar: Bar, shown: bool, level: f32) -> Option<Canvas<()>> {
+    if STILL.load(Ordering::Relaxed) {
+        return None;
+    }
+    let own = own.clone();
+    let paint = move |place: Bounds<Pixels>, _: (), window: &mut Window, _: &mut gpui::App| {
+        let now = Instant::now();
+        let mut state = own.borrow_mut();
+        let waves = &mut state.waves;
+        waves.hear(if shown { level } else { 0. });
+        // kHideBlobsDuration
+        let (hidden, slides) = waves.hidden.step(f32::from(!shown), 500, now);
+        let passed = ms(waves.last, now);
+        waves.last = now;
+        let calm = waves.calm();
+        if !calm {
+            waves.pass(passed);
+        }
+        if slides || !calm {
+            window.request_animation_frame();
+        }
+        if hidden >= 1. {
+            return;
+        }
+        let (colors, _) = waves.colors(bar, now);
+        let top = place.top() - px(REACH * hidden);
+        for (nodes, (parts, _, _, alpha)) in waves.shapes.iter().zip(&WAVES) {
+            let step = place.size.width / *parts as f32;
+            let at = |i: usize| point(place.left() + step * i as f32, top + px(nodes[i].at()));
+            // LinearBlob::paint
+            let mut path = PathBuilder::fill();
+            path.move_to(point(place.right(), top));
+            path.line_to(point(place.left(), top));
+            path.line_to(at(0));
+            for i in 1..nodes.len() {
+                let (from, to) = (at(i - 1), at(i));
+                let middle = from.x + (to.x - from.x) / 2.;
+                path.cubic_bezier_to(to, point(middle, from.y), point(middle, to.y));
+            }
+            path.close();
+            let Ok(path) = path.build() else { continue };
+            let colors = colors.map(|color| color.opacity(alpha * (1. - hidden)));
+            pour(place, colors, window, |color, window| window.paint_path(path.clone(), color));
+        }
+    };
+    Some(canvas(|_, _, _| (), paint))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -295,5 +535,25 @@ mod tests {
         assert!(!heard.pass(at(2010)));
         heard.hear(0.5, at(2020));
         assert!(heard.pass(at(2030)));
+    }
+
+    #[test]
+    fn the_waves_under_the_bar_rest_when_it_is_quiet() {
+        let mut waves = Waves::new(Instant::now());
+        assert!(waves.calm());
+        waves.hear(1.);
+        (0..120).for_each(|_| waves.pass(16.));
+        let far = |waves: &Waves| waves.shapes.iter().flatten().map(Node::at).fold(0., f32::max);
+        assert!(waves.level.now == 1. && !waves.calm());
+        assert!((IDLE..=REACH).contains(&far(&waves)), "{}", far(&waves));
+        // The major wave stays low all the time.
+        assert!(waves.shapes[0].iter().all(|node| node.at() <= 4.));
+        waves.hear(0.);
+        let steps = (0..600).take_while(|_| {
+            waves.pass(16.);
+            !waves.calm()
+        });
+        assert!((60..300).contains(&steps.count()));
+        assert!(far(&waves) <= IDLE);
     }
 }

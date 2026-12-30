@@ -6,7 +6,7 @@ use crate::{
     kit::emoji,
     calls::call_view::{call_button, call_circle},
     calls::group_call::{Group, Info, Member, begins},
-    calls::loudness::{self, Tone},
+    calls::loudness::{self, Bar, Tone},
     kit::icons::icon,
     kit::lang::tn,
     calls::link_call::Step,
@@ -17,7 +17,7 @@ use gpui::{
     AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton,
     ObjectFit, RenderImage, Stateful, Window, div, img, prelude::*, px,
 };
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 /// titleHeight
 const TITLE: f32 = 24.;
@@ -25,6 +25,24 @@ const TITLE: f32 = 24.;
 const LIST: f32 = 300.;
 /// A window this wide has room for both.
 const WIDE: f32 = 760.;
+
+/// callBarHeight
+pub const STRIP: f32 = 38.;
+
+/// How loud it is in the call
+fn room_level(group: &Group) -> f32 {
+    loudness::loudest(&group.own.borrow(), group.heard.values())
+}
+
+/// BarStateFromMuteState
+fn room_bar_state(group: &Group) -> Bar {
+    match (group.connected, group.forbidden(), group.muted) {
+        (false, ..) => Bar::Connecting,
+        (_, true, _) => Bar::Forced,
+        (_, _, true) => Bar::Muted,
+        _ => Bar::Live,
+    }
+}
 
 fn people(count: i32) -> String {
     tn("lng_group_call_members", count.into(), &[])
@@ -154,8 +172,9 @@ impl Rustgram {
                 .id("room-strip")
                 .flex_none()
                 .w_full()
-                .h(px(38.)) // callBarHeight
-                .bg(c("windowBgActive"))
+                .h(px(STRIP))
+                .relative()
+                .child(loudness::ground(&group.own, room_bar_state(group)))
                 .text_color(c("windowFgActive"))
                 .flex()
                 .items_center()
@@ -180,6 +199,43 @@ impl Rustgram {
                     }
                     cx.notify();
                 })),
+        )
+    }
+
+    /// The waves that hang from that strip over what is `top` below the upper
+    /// edge of the window. The mouse goes through them.
+    pub fn room_waves(&self, top: f32, cx: &mut Context<Self>) -> Option<Div> {
+        let group = self.group.as_ref().filter(|group| group.small)?;
+        let level = room_level(group);
+        let shown = group.connected && (self.active || crate::app::hidden::on());
+        let waves = loudness::waves(&group.own, room_bar_state(group), shown, level)?;
+        if level == 0. && group.own.borrow_mut().rests() {
+            // What comes in while the call is small draws nothing, so the
+            // waves look for a voice themselves: kBlobUpdateInterval.
+            let own = group.own.clone();
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_millis(100)).await;
+                    let quiet = this.read_with(cx, |this, _| {
+                        this.group.as_ref().is_some_and(|group| group.small && room_level(group) == 0.)
+                    });
+                    if !quiet.unwrap_or(false) {
+                        break;
+                    }
+                }
+                own.borrow_mut().heard();
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
+        Some(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .top(px(top))
+                .h(px(loudness::REACH))
+                .child(waves.size_full()),
         )
     }
 

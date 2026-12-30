@@ -1,7 +1,13 @@
-//! The small picture that stands for a photo or a film until it has come:
-//! blurred as Telegram Desktop blurs it.
+//! The small pictures of photos and films: the one that stands for them until
+//! they have come, blurred as Telegram Desktop blurs it, and the square ones
+//! beside words about a message.
 
-use gpui::{Image, ImageFormat};
+use crate::{
+    kit::particles,
+    telegram::model::{Media, MediaKind, Message},
+    ui::Files,
+};
+use gpui::{App, Bounds, Div, Image, ImageFormat, ObjectFit, Pixels, Window, canvas, div, img, prelude::*, px};
 use image::{ImageFormat as Format, RgbaImage};
 use std::{cell::RefCell, collections::HashMap, io::Cursor, sync::Arc};
 
@@ -69,6 +75,40 @@ fn blurred(small: &Image) -> Option<Arc<Image>> {
     let mut bytes = Vec::new();
     pixels.write_to(&mut Cursor::new(&mut bytes), Format::Png).ok()?;
     Some(Arc::new(Image::from_bytes(ImageFormat::Png, bytes)))
+}
+
+/// What a message shows for bars that tell of it: Media::replyPreview. The
+/// second is whether that is hidden there: hasSpoilerForPreview.
+pub fn of(message: &Message) -> Option<(&Media, bool)> {
+    let page = || message.page.as_ref().and_then(|page| page.picture.as_ref());
+    let media = message.media.as_ref().or_else(page).filter(|_| message.service.is_none())?;
+    Some((media, media.veiled || message.vanishes))
+}
+
+/// ReplyPreview::prepare: a square picture `side` wide with round corners. A
+/// `hidden` one is blurred and lies under particles.
+pub fn square(media: &Media, hidden: bool, files: &Files, side: f32) -> Option<Div> {
+    // RoundSmall
+    let round = if media.kind == MediaKind::Circle { side / 2. } else { 3f32.min(side / 8.) };
+    let file = [media.thumb, media.file].into_iter().find_map(|file| files.get(&file)).filter(|_| !hidden);
+    let source = match (file, &media.preview) {
+        (Some(path), _) => Some(img(path.clone())),
+        (None, Some(preview)) if hidden => Some(img(soft(preview))),
+        (None, Some(preview)) => Some(img(preview.clone())),
+        (None, None) if hidden => None,
+        (None, None) => return None,
+    };
+    let mist = move |bounds: Bounds<Pixels>, _: (), window: &mut Window, cx: &mut App| {
+        particles::cover(&[bounds], bounds.origin, px(round).into(), None, window, cx)
+    };
+    Some(
+        div()
+            .relative()
+            .flex_none()
+            .size(px(side))
+            .children(source.map(|source| source.size_full().rounded(px(round)).object_fit(ObjectFit::Cover)))
+            .when(hidden, |el| el.child(canvas(|_, _, _| (), mist).absolute().inset_0())),
+    )
 }
 
 /// How many times larger the blurred picture is kept than the small one

@@ -429,7 +429,8 @@ impl Rustgram {
             }
         }
         let list = div().id("crowd-list").mx(px(-24.)).max_h(px(380.)).overflow_y_scroll();
-        (crowd.title, div().child(list.children(rows)))
+        let list = crate::kit::scroll::scrolled("crowd-scroll", list.children(rows), |bar| bar.solid().edges());
+        (crowd.title, div().child(list))
     }
 
     // Favourite stickers
@@ -605,6 +606,7 @@ impl Rustgram {
             .max_h(px(380.))
             .overflow_y_scroll()
             .children(rows);
+        let list = crate::kit::scroll::scrolled("report-scroll", list, |bar| bar.solid().edges());
         (div().child(title).child(list), "")
     }
 }

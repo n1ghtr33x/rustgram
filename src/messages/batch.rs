@@ -552,6 +552,7 @@ impl Rustgram {
 
     /// Copies code that was clicked in a message, by its chat and number.
     pub fn copy_code(&mut self, key: (i64, i64), code: String, cx: &mut Context<Self>) {
+        self.story_pressed(key);
         if self.chat(key.0).is_some_and(|chat| kept_in(chat, key.1)) {
             return self.tell_kept(cx);
         }
@@ -796,12 +797,13 @@ pub fn cover(message: &Message, row: &RowContext) -> Option<Stateful<gpui::Div>>
 /// ring that fills towards its middle in the first three quarters of that
 /// time, while the check comes out from the left. It is there, unseen, with
 /// every message, so that the first one that is chosen fills its mark too.
-pub fn check(id: i64, on: bool, choosing: f32, scale: f32) -> AnyElement {
+/// `free` is what a wide chat leaves at the right of it.
+pub fn check(id: i64, on: bool, choosing: f32, free: f32, scale: f32) -> AnyElement {
     // The circle of 20 lies 5 above the bubble, which is 2 above the row;
     // its outline of 2 goes 1 beyond it.
     let place = div()
         .absolute()
-        .right(px(15. * choosing - 3.))
+        .right(px(15. * choosing - 3. + free))
         .bottom(px(6.))
         .size(px(22.))
         .opacity(choosing);

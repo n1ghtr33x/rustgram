@@ -491,6 +491,10 @@ impl Rustgram {
             cx.notify();
         });
         let side = between(20., 80.); // kMinScale, infoProfileTopBarPhotoSize
+        // The ring fades as the cover folds.
+        let circle = self.story_circle(peer, side, tinted).filter(|_| left > 0.4);
+        let circle = circle.map(|ring| div().absolute().inset_0().opacity((left - 0.4) / 0.6).child(ring));
+        let ringed = circle.is_some();
         div()
             .absolute()
             .top_0()
@@ -508,9 +512,14 @@ impl Rustgram {
                     .absolute()
                     .left(px((width - side) / 2.))
                     .top(px(between(-20., 24.))) // infoProfileTopBarPhotoTop
-                    .when(!profile.photos.is_empty(), |el| el.cursor_pointer())
+                    .when(ringed || !profile.photos.is_empty(), |el| el.cursor_pointer())
                     .child(avatar(peer, &name, photo.as_ref(), side))
+                    .children(circle)
+                    .when(ringed, |el| crate::kit::tooltip::tip(el, crate::kit::lang::t("lng_view_button_story")))
                     .on_click(cx.listener(move |this, _, window, cx| {
+                        if ringed && this.watch_ring(peer, window, cx) {
+                            return;
+                        }
                         let photos = this.profile.as_ref().map(|p| p.photos.clone());
                         if let Some(first) = photos.as_ref().and_then(|p| p.first()) {
                             let message = first.message;

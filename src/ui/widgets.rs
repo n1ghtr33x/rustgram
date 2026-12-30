@@ -5,6 +5,7 @@ use crate::{
     app::keys::Keys,
     kit::anim,
     kit::icons::icon,
+    kit::lang::t,
     telegram::model::{
         self,
     },
@@ -96,7 +97,23 @@ pub fn rounded_avatar(id: i64, title: &str, photo: Option<&PathBuf>, size: f32, 
             img(path.clone()).size_full().rounded(px(round)).object_fit(ObjectFit::Cover),
         );
     }
-    let (top, bottom) = userpic(id);
+    // PaintHiddenAuthor, PaintMyNotes and PaintInaccessibleAccount of
+    // empty_userpic.cpp. The large picture of a profile has an icon of its own.
+    // ponytail: told by the name, which is ours for all of them; somebody who
+    // takes such a name gets the picture with it.
+    let pair = |top: &str, bottom: &str| (c(top), c(bottom));
+    let (sign, (top, bottom)) = if title == t("lng_hidden_author_messages") {
+        let colors = pair("premiumButtonBg2", "premiumButtonBg3");
+        (Some(("dialogs_avatar_hidden", 32. / 46., "premiumButtonFg")), colors)
+    } else if title == t("lng_my_notes") {
+        let colors = pair("historyPeerSavedMessagesBg", "historyPeerSavedMessagesBg2");
+        (Some(("dialogs_avatar_notes", 32. / 46., "historyPeerUserpicFg")), colors)
+    } else if title == t("lng_deleted") {
+        let name = if size > 46. { "info_inaccessible_userpic" } else { "dialogs_inaccessible_userpic" };
+        (Some((name, 1., "historyPeerUserpicFg")), userpic(id))
+    } else {
+        (None, userpic(id))
+    };
     base.flex()
         .items_center()
         .justify_center()
@@ -105,7 +122,8 @@ pub fn rounded_avatar(id: i64, title: &str, photo: Option<&PathBuf>, size: f32, 
         .line_height(px(size))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(c("historyPeerUserpicFg"))
-        .child(model::initials(title))
+        .when(sign.is_none(), |el| el.child(model::initials(title)))
+        .children(sign.map(|(name, part, color)| icon(name, c(color), 2.).size(px(size * part))))
 }
 
 pub fn badge(text: String, bg: Hsla, fg: Hsla, height: f32) -> Div {

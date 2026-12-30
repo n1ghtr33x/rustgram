@@ -23,7 +23,7 @@
 | Галочки своего сообщения: отправляется, отправлено, прочитано, ошибка | dialogs/ui/dialogs_layout.cpp:857-884 | ui/chat_list.rs:747-768 | есть | – | – | вид |
 | Текст последнего сообщения с автором («Вы:», имя в группе) | dialogs/ui/dialogs_message_view.cpp:613-640; history/history_item.cpp:5137-5150 | ui/chat_list.rs:710-725, 945-964; telegram/model.rs:380-396 | есть | – | – | повседневное |
 | Мини-картинки фото и видео в тексте строки | dialogs/ui/dialogs_message_view.cpp:202-211, 337; dialogs/dialogs.style:498-502 | chats/rows.rs:338-382; ui/chat_list.rs:946-948 | есть | – | – | вид |
-| Спойлеры и коды входа в строке скрыты | dialogs/ui/dialogs_message_view.cpp:195, 339-341 | chats/rows.rs:257-299, 384-465 | есть | – | – | повседневное |
+| Спойлеры и коды входа в строке скрыты | dialogs/ui/dialogs_message_view.cpp:195, 339-341 | chats/rows.rs:420; ui/chat_list.rs:1397 | есть | – | – | повседневное |
 | Свои (кастомные) эмодзи в тексте строки | dialogs/ui/dialogs_message_view.cpp:164-200 | ui/chat_list.rs:360, 806; ui/pictures.rs:257 | есть | – | – | вид |
 | «Черновик:» с текстом вместо последнего сообщения | dialogs/ui/dialogs_layout.cpp:716-727 | ui/chat_list.rs:624, 633-638; chats/drafts.rs:231-241 | есть | – | – | повседневное |
 | «печатает…» и другие действия собеседника в строке | dialogs/ui/dialogs_layout.cpp:74, 711 | ui/chat_list.rs:639-644, 808; messages/typing.rs:28-45, 80-83 | есть | – | – | повседневное |
@@ -66,7 +66,7 @@
 | Подгрузка чатов при прокрутке до конца | dialogs/dialogs_widget.cpp:592-606; dialogs/dialogs_inner_widget.cpp:5304-5316 | chats/list.rs:121-174; telegram/td/loading.rs:223-241 | есть | – | – | повседневное |
 | Заглушка-скелет, пока список грузится | dialogs/dialogs_loading_skeleton.cpp:32 | chats/list.rs:244-266 | частично | Серые заготовки строк показаны, пока идёт loadChats. С dialogs_loading_skeleton.cpp не сверено (переливов нет); в примере без сети не видно | S | вид |
 | Пустой список: текст и кнопки («Новый контакт», «Изменить папку», «Создать тему») | dialogs/dialogs_inner_widget.cpp:5654-5724 | chats/list.rs:215-242 | частично | Текст в блоке 160, «Новое сообщение» в пустом списке и «Настроить папку» в пустой папке есть. Нет движущейся картинки no_chats и кнопки «Создать тему» в пустом форуме | S | вид |
-| Состояние соединения внизу списка | dialogs/dialogs_widget.cpp:1546; window/window_connecting_widget.cpp:460-484 | ui/chat_list.rs:592-639; chats/list.rs:359-384 | частично | Плашка с кольцом и словами есть. Слова «Соединение...» видны всегда, а в эталоне только под курсором; пока ждут сети, нет счёта секунд «Повтор через N сек...» и ссылки «Повторить»; нет значка прокси | S | повседневное |
+| Состояние соединения внизу списка | dialogs/dialogs_widget.cpp:1546; window/window_connecting_widget.cpp:460-484 | ui/chat_list.rs:1005, 1021; chats/list.rs:103 | частично | Пока ждут сети, нет счёта секунд «Повтор через N сек...» и ссылки «Повторить»: TDLib не сообщает срок новой попытки | S | повседневное |
 | Кнопка «наверх» в списке | dialogs/dialogs_widget.cpp:1088-1100, 1504-1544 | chats/list.rs:176-213 | есть | – | – | вид |
 | Полоса загрузок внизу списка | dialogs/dialogs_widget.cpp:1442 | – | нет | Есть только окно «Загрузки» из меню (media/downloads.rs:72) | S | редкое |
 | Кнопка-замок рядом с поиском, когда задан код-пароль | dialogs/dialogs_widget.cpp:539-560 | ui/chat_list.rs:456-474 | частично | Кнопка в поле поиска есть. Размеры стиля dialogsLock не сверены, на экране не проверена (в примере нет код-пароля) | S | вид |

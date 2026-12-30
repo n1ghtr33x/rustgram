@@ -33,16 +33,26 @@ pub struct RowMore {
     pub choosing: f32,
     /// In a chat with one person: that person and the user, for reactions
     pub pair: Option<[Face; 2]>,
+    /// Elsewhere: those whose photos stand at reactions and at comments
+    pub faces: HashMap<i64, Face>,
     /// Where the rows write down the places of their bubbles
     pub bodies: Rc<RefCell<HashMap<i64, Bounds<Pixels>>>>,
     /// The messages that fly to their places
     pub flights: crate::messages::sending::Flights,
-    /// The deleted ones that fall to dust
-    pub dusty: std::collections::HashSet<i64>,
+    /// The deleted ones that fall to dust, and how long their rows take to close
+    pub dusty: HashMap<i64, u64>,
     /// What stands beside the names
     pub marks: crate::messages::ranks::Marks,
     /// The polls whose results are on their way
     pub counts: crate::messages::polls::Counts,
+}
+
+impl RowMore {
+    /// Those who commented last. In an album any of the messages may know it.
+    fn repliers(&self, message: &Message, album: &[Message]) -> (Vec<Face>, bool) {
+        let own = album.iter().chain([message]).find(|one| !one.repliers.is_empty()).unwrap_or(message);
+        (own.repliers.iter().filter_map(|id| self.faces.get(id).cloned()).collect(), own.fresh_comments)
+    }
 }
 
 /// The colour of a chosen message on that of its bubble. The palettes of
@@ -240,6 +250,7 @@ pub fn service_row(message: &Message, context: &RowContext, window: &mut Window)
         .flex()
         .justify_center()
         .px(px(24.))
+        .when(context.wide, |el| el.pr(px(24. + context.width - WIDE_LINE)))
         .pt(px(6.))
         .pb(px(4.))
         .children(flash)
@@ -284,7 +295,10 @@ pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut
         (model::Way::Sent, false) => Tick::Sent,
     });
     let group = kind == ChatKind::Group;
-    let photo_skip = if group && !out { PHOTO_SKIP } else { 0. };
+    // hasRightLayout and hasFromPhoto
+    let right = out && !context.wide;
+    let photo = if context.wide { kind != ChatKind::Channel } else { group && !out };
+    let photo_skip = if photo { PHOTO_SKIP } else { 0. };
     // msgMargin 16/56
     let room = width - 16. - 56. - photo_skip;
 
@@ -347,7 +361,7 @@ pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut
         .flex_none()
         .flex()
         .flex_col()
-        .map(|el| if out { el.items_end() } else { el.items_start() })
+        .map(|el| if right { el.items_end() } else { el.items_start() })
         .child(body)
         .child(
             canvas(
@@ -360,13 +374,14 @@ pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut
             .inset_0(),
         )
         .when(!inside && !message.reactions.is_empty(), |el| {
-            let pair = more.pair.as_ref();
-            let laid = reactions::lay_chips(&message.reactions, pair, room.min(BUBBLE_MAX), &width_of);
-            let chips = reactions::chips(message, &laid, pair, laid.width + 1., Ground::Wall, context);
+            let faces = reactions::whose(message, more.pair.as_ref(), &more.faces);
+            let laid = reactions::lay_chips(&message.reactions, faces, room.min(BUBBLE_MAX), &width_of);
+            let chips = reactions::chips(message, &laid, laid.width + 1., Ground::Wall, context);
             el.child(chips.mt(px(4.)))
         })
         .when_some(message.comments.filter(|_| alone_or_round(message, &alone)), |el, count| {
-            let bar = interact::comments_bar(message, count, accent, context);
+            let faces = more.repliers(message, album);
+            let bar = interact::comments_bar(message, count, &faces, (accent, c("msgInBg")), context);
             el.child(bar.w(px(240.)).mt(px(4.)).rounded(px(8.)).bg(c("msgInBg")))
         })
         .when(!message.buttons.is_empty(), |el| {
@@ -406,8 +421,11 @@ pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut
         });
     // While messages are chosen each has its round check mark at the right.
     let choosing = more.choosing;
-    let check = crate::messages::batch::check(id, chosen, choosing, context.scale);
-    if out {
+    // The mark in a wide chat: msgMaxWidth, msgPhotoSkip, msgSelectionOffset,
+    // msgPadding and the mark itself
+    let free = if context.wide { (width - (BUBBLE_MAX + PHOTO_SKIP + 30. + 11. + 20.)).max(0.) } else { 0. };
+    let check = crate::messages::batch::check(id, chosen, choosing, free, context.scale);
+    if right {
         // Outgoing bubbles sit at the right in the normal, narrow chat mode,
         // and make room for the mark: AdditionalSpaceForSelectionCheckbox
         // finds 16 where msgPadding and msgSelectionOffset need 41.
@@ -416,7 +434,7 @@ pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut
     } else {
         line.pl(px(16.))
             // The photo of the author is drawn over the rows: `messages/faces.rs`.
-            .when(group, |el| el.child(div().flex_none().w(px(PHOTO_SKIP))))
+            .when(photo, |el| el.child(div().flex_none().w(px(PHOTO_SKIP))))
             .child(content)
             .children(cover)
             .child(check)
@@ -456,6 +474,7 @@ pub fn bubble(
     let RowContext { kind, scale, view, .. } = context;
     let scale = *scale;
     let out = sent.is_some();
+    let right = out && !context.wide;
     let full = room.clamp(182., BUBBLE_MAX);
     let max = full - 22.; // msgPadding 11
     let time = message.stamp();
@@ -471,10 +490,10 @@ pub fn bubble(
     // A picture at the very bottom has no tail below it.
     let tail = message.media.is_none() || !message.text.is_empty();
     let radii = [
-        radius(!out, !first, false),
-        radius(out, !first, false),
-        radius(out, !last, tail),
-        radius(!out, !last, tail),
+        radius(!right, !first, false),
+        radius(right, !first, false),
+        radius(right, !last, tail),
+        radius(!right, !last, tail),
     ];
     let chosen = context.chosen.as_ref().is_some_and(|ids| ids.contains(&message.id));
     // HistoryInner: a click on the time of a message chooses it.
@@ -540,8 +559,8 @@ pub fn bubble(
         long = text.long;
     }
     let width_of = |text: &str, weight| measure(text, 4000., weight, window).0;
-    let pair = more.pair.as_ref();
-    let laid = reactions::lay_chips(&message.reactions, pair, max, &width_of);
+    let faces = reactions::whose(message, more.pair.as_ref(), &more.faces);
+    let laid = reactions::lay_chips(&message.reactions, faces, max, &width_of);
     let mut chips_height = 0.;
     if reacted {
         let (widest, height) = fit_time(laid.width, laid.last, 1, info, max);
@@ -624,7 +643,8 @@ pub fn bubble(
         (false, true) => "msgInServiceFgSelected",
     });
     let bar = message.comments.map(|count| {
-        interact::comments_bar(message, count, accent, context).mx(px(-11.)).mb(px(-8.))
+        let faces = more.repliers(message, album);
+        interact::comments_bar(message, count, &faces, (accent, bg), context).mx(px(-11.)).mb(px(-8.))
     });
     let lift = if bar.is_some() { COMMENTS } else { 0. };
     if let Some(name) = name {
@@ -781,7 +801,7 @@ pub fn bubble(
         .children(below.map(|page| page.mt(px(5.)).mb(px(if reacted { 0. } else { 17. }))))
         .when(reacted, |el| {
             let ground = Ground::Bubble { out, chosen, bg };
-            let chips = reactions::chips(message, &laid, pair, text_width + 1. + reactions::INSET, ground, context);
+            let chips = reactions::chips(message, &laid, text_width + 1. + reactions::INSET, ground, context);
             el.child(div().mt(px(5.)).ml(px(-reactions::INSET)).h(px(chips_height)).child(chips))
         })
         .when(bar.is_some(), |el| el.child(div().h(px(8.))))
@@ -837,11 +857,11 @@ pub fn bubble(
         );
     }
     if last {
-        let tail = if out { "bubble_tail_flipped" } else { "bubble_tail" };
+        let tail = if right { "bubble_tail_flipped" } else { "bubble_tail" };
         let tail = icon(tail, bg, scale).absolute().bottom_0();
         // PaintBubbleGeneric: the shadow goes on under the tail.
         let under = div().absolute().bottom(px(-SHADOW)).w(px(TAIL)).h(px(SHADOW)).bg(shade(out, chosen));
-        bubble = match out {
+        bubble = match right {
             true => bubble.child(tail.right(px(-TAIL))).child(under.right(px(-TAIL))),
             false => bubble.child(tail.left(px(-TAIL))).child(under.left(px(-TAIL))),
         };
@@ -858,6 +878,11 @@ pub fn bubble(
     });
     (bubble.children(fold), width, true)
 }
+
+/// adaptiveChatWideWidth: from this width on a chat is wide
+pub const ADAPTIVE_WIDE: f32 = 880.;
+/// WideChatWidth: the dates and other lines stand in the middle of this then
+pub const WIDE_LINE: f32 = BUBBLE_MAX + 2. * PHOTO_SKIP + 2. * 16.;
 
 /// The width of the picture of a tail
 const TAIL: f32 = 6.;

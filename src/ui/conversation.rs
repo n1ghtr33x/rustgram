@@ -33,16 +33,16 @@ fn history_row(
     let message = match row {
         // The dates are drawn over the rows: `messages/floating.rs`.
         Row::Day(_) => return div().w_full().h(px(crate::messages::floating::ROW)).into_any_element(),
-        Row::Unread => return crate::messages::unread::line().into_any_element(),
+        Row::Unread => return crate::messages::unread::line(row_cx.wide).into_any_element(),
         Row::Message { message, .. } => message,
     };
     let shown = message_row(row, row_cx, more, window);
     if let Some(start) = row_cx.leaving.get(&message.id) {
-        let shown = match more.dusty.contains(&message.id) {
-            true => div().w_full().opacity(0.).child(shown).into_any_element(),
-            false => shown,
+        let (shown, pace): (_, anim::Pace) = match more.dusty.get(&message.id) {
+            Some(ms) => (div().w_full().opacity(0.).child(shown).into_any_element(), (*ms, anim::half_sine)),
+            None => (shown, (anim::USUAL, anim::ease)),
         };
-        return anim::shrink(shown, width, *start).into_any_element();
+        return anim::shrink(shown, width, *start, pace).into_any_element();
     }
     if let Some(flight) = more.flights.get(&message.id) {
         return crate::messages::sending::fly(flight.clone(), message, shown, row_cx, width).into_any_element();
@@ -77,7 +77,8 @@ impl Rustgram {
             .flex_col()
             .bg(c("historyScrollBarBg").opacity(0.))
             .border_l_1()
-            .border_color(c("shadowFg"));
+            .border_color(c("shadowFg"))
+            .on_drag_move(cx.listener(|this, event, _, cx| this.files_held(event, cx)));
         let Some(chat) = self.selected.and_then(|id| self.chat(id)) else {
             // The wallpaper of all chats is behind it, as in a chat.
             return base.items_center().justify_center().children(self.wall_layer(0, &self.layout)).child(
@@ -160,6 +161,8 @@ impl Rustgram {
         // SelectionModeResult::progress: the marks of the messages come and
         // go in universalDuration.
         let shown = &self.bar.shown;
+        let wide = width >= bubble::ADAPTIVE_WIDE && !self.layout.no_wide;
+        shown.wide.set(wide);
         let mut run = shown.choosing.get().unwrap_or(anim::Run::at(0.));
         let (choosing, moving) =
             run.step(f32::from(chosen.is_some()), anim::UNIVERSAL_DURATION, std::time::Instant::now());
@@ -175,6 +178,7 @@ impl Rustgram {
             flights: self.flights_now(written),
             dusty: self.dust_gone(window),
             pair: self.reaction_pair(chat),
+            faces: self.reacted_faces(cx),
             part: shown.part.clone(),
             places: shown.places.clone(),
             choosing,
@@ -185,6 +189,7 @@ impl Rustgram {
             covered: self.viewer.is_some() || self.story.is_some(),
             kind,
             width,
+            wide,
             scale,
             files: self.files.clone(),
             progress: self.progress.clone(),
@@ -452,7 +457,7 @@ impl Rustgram {
             .border_color(c("shadowFg"))
             .child(slide);
         // What lies over the rows of the chat keeps the drags of the mouse.
-        let (inline, hints) = (self.render_inline(scale, cx), self.render_hints(cx));
+        let (inline, hints) = (self.render_inline(scale, cx), self.render_hints(window, cx));
         let (found, preview) = (self.found_list(cx), self.record_preview(scale));
         let covered =
             self.panel.open || inline.is_some() || hints.is_some() || found.is_some() || preview.is_some();
@@ -508,6 +513,7 @@ impl Rustgram {
                 .child(settle)
                 .child(self.bar.shown.sending.presses())
                 .child(self.dust_layer(cx))
+                .child(self.fireworks_layer(cx))
                 .child(self.chosen_sweeper(covered, cx))
                 .children(self.faces_layer(cx))
                 .child(self.corner_layer(cx))
@@ -522,12 +528,7 @@ impl Rustgram {
                     let room = window.viewport_size().height.as_f32() - TITLE - TOP_BAR - 46. - 35.;
                     let room = room - if self.has_pins() { crate::messages::pinned::HEIGHT } else { 0. };
                     let height = (room * 0.75).clamp(278., 640.).min(room - 4.);
-                    el.child(anim::with_seen(self.panel_seen, || {
-                        let panel = self.render_panel(height, scale, cx).children(anim::shield());
-                        anim::show("panel-in", anim::QUICK, panel, |el, t| {
-                            el.opacity(t).bottom(px(2. - 14. * (1. - t)))
-                        })
-                    }))
+                    el.child(anim::with_seen(self.panel_seen, || self.render_panel(height, scale, window, cx)))
                 })
                 .children(self.corner_menu(scale, cx))
                 .children(self.corner_buttons(away, scale, cx).filter(|_| !self.panel.open && !self.record_covers()))
@@ -547,7 +548,11 @@ impl Rustgram {
                 .or(answered.as_ref())
                 .or(self.reply_to.as_ref())
                 .map(|message| {
-                    reply_bar(message, self.own_emoji(Some(message)), editing, scale, cx)
+                    let media = crate::messages::thumb::of(message);
+                    let picture = media.and_then(|(media, hidden)| {
+                        crate::messages::thumb::square(media, hidden, &self.files, 32.)
+                    });
+                    reply_bar(message, self.own_emoji(Some(message)), picture, editing, scale, cx)
                 }),
         ))
         .child(anim::fold(
@@ -695,7 +700,8 @@ impl Rustgram {
                                     .border_color(c("historyComposeIconFg")),
                             )
                             .id("emoji-panel")
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(cx))),
+                            .on_hover(cx.listener(|this, over, _, cx| this.panel_under(false, *over, cx)))
+                            .on_click(cx.listener(|this, _, _, cx| this.press_panel(cx))),
                         )
                         // send_button.cpp: the button is another one at once, its sign takes universalDuration
                         .child(div().relative().flex_none().child(if has_text {
@@ -737,5 +743,6 @@ impl Rustgram {
         .children(self.reply_keyboard(width, window, cx).filter(|_| foot.is_none()).map(|keys| {
             anim::show(("keys-in", id as u64), anim::USUAL, keys, |el, t| el.max_h(px(224. * t)))
         }))
+        .child(self.dropping_layer(scale, window, cx))
     }
 }

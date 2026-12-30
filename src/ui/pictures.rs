@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     kit::emoji,
-    kit::{boxes::Dialog, icons::icon, particles, radial},
+    kit::{anim, boxes::Dialog, icons::icon, particles, radial},
     telegram::model::{
         CustomEmoji, Mark,
         self, Media, MediaKind, Message,
@@ -241,11 +241,12 @@ fn transfer(message: i64, media: &Media, context: &RowContext) -> Option<Div> {
     // The numbers that the server gives are multiples of this: the message
     // is still being sent.
     let goes = message % (1 << 20) != 0;
-    if loaded && !goes {
-        return None;
-    }
     let (progress, file) = (&context.progress, media.file);
     let (done, total) = progress.get(&file).or_else(|| progress.get(&media.full).filter(|_| goes))?;
+    let over = done >= total;
+    if loaded && !goes && !over {
+        return None;
+    }
     let share = *done as f32 / (*total).max(1) as f32;
     let (view, chat) = (context.view.clone(), context.chat);
     let button = play_circle("history_file_cancel", context.scale)
@@ -265,6 +266,14 @@ fn transfer(message: i64, media: &Media, context: &RowContext) -> Option<Div> {
                 }
             });
         });
+    // radialOpacity: the button fades together with its arc.
+    let button = anim::follow(
+        ("photo-way-over", message as u64),
+        [f32::from(!over)],
+        anim::RADIAL_DURATION,
+        button,
+        |el, [shown]| el.opacity(shown),
+    );
     Some(div().absolute().inset_0().flex().items_center().justify_center().child(button))
 }
 
@@ -283,14 +292,15 @@ pub fn unwrapped(
     let (bg, fg) = (crate::kit::backdrop::service_bg(), c("msgServiceFg"));
     let plate = time_plate(message, time_width, sent, bg, fg, row).bottom_0();
     // Next to an incoming sticker, but over an outgoing one.
-    let plate = plate.right(px(if sent.is_some() { 0. } else { -time_width - pin_width(message) }));
+    let right = sent.is_some() && !row.wide;
+    let plate = plate.right(px(if right { 0. } else { -time_width - pin_width(message) }));
     let body = body.child(plate);
     let side = message.reply.as_ref().map(|reply| {
         let width = quote_width(reply, window).min(room - body_width - 6.).max(80.);
         quote(reply, message.id, fg, bg, row).flex_none().w(px(width)).text_color(fg)
     });
     let line = div().flex().items_start().gap(px(6.)); // msgReplyPadding.left
-    if sent.is_some() {
+    if right {
         line.children(side).child(body)
     } else {
         line.child(body).children(side)

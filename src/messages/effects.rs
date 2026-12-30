@@ -155,8 +155,8 @@ impl Rustgram {
             })
             .collect();
         (!cells.is_empty()).then(|| {
-            div()
-                .id("effects")
+            let all = div()
+                .id("effects-all")
                 .w(px(8. * 32. + 16.))
                 .max_h(px(4. * 32. + 10.))
                 .overflow_y_scroll()
@@ -164,7 +164,8 @@ impl Rustgram {
                 .pb(px(5.))
                 .flex()
                 .flex_wrap()
-                .children(cells)
+                .children(cells);
+            div().id("effects").child(crate::kit::scroll::scrolled("effects-scroll", all, |bar| bar.emoji()))
         })
     }
 

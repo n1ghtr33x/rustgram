@@ -5,6 +5,7 @@ use crate::{
     kit::anim,
     app::keys::{Key, Keys, typed, typing},
     app::login::Login,
+    calls::group_view::STRIP,
     media::attach::Source,
     kit::icons::icon,
     kit::input::{Copy, Paste},
@@ -73,7 +74,7 @@ impl Render for Rustgram {
                 drawn
             }};
         }
-        let panel = self.ghosts.panel.step(self.panel.open.then_some(&()), now);
+        let panel = self.ghosts.panel.step_for(self.panel.open.then_some(&()), now, anim::FADE_WRAP_DURATION);
         self.panel_seen = panel.map(|(_, seen)| seen);
         if self.panel_seen.is_some() {
             window.request_animation_frame();
@@ -247,6 +248,9 @@ impl Render for Rustgram {
             || [photos.is_some(), send_menu.is_some(), member_menu.is_some(), drawer.is_some(), self.has_corner_menu()].contains(&true)
             || article.is_some()
             || settings.is_some();
+        let strip = self.call_strip(scale, cx);
+        // Under the title and the strips of the calls
+        let waves = self.room_waves(TITLE + STRIP * if strip.is_some() { 2. } else { 1. }, cx);
         let frame = div()
             .track_focus(&self.root_focus)
             .size_full()
@@ -318,7 +322,11 @@ impl Render for Rustgram {
                 }
             }))
             .on_action(cx.listener(|this, _: &Paste, window, cx| this.key_paste_away(window, cx)))
+            // More files for the box that is open. A chat has its own places for them.
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                if this.photos.is_empty() {
+                    return cx.notify();
+                }
                 let sources = paths.paths().iter().cloned().map(Source::File).collect();
                 this.attach(sources, window, cx);
             }))
@@ -334,9 +342,10 @@ impl Render for Rustgram {
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.release_record(cx)))
             .child(self.mouse_back(cx))
             .child(title_bar(window, scale))
-            .children(self.call_strip(scale, cx))
+            .children(strip)
             .children(self.room_strip(scale, cx))
             .child(body)
+            .children(waves)
             .child(self.round_float(cx))
             .children(menu)
             .children(commands)
