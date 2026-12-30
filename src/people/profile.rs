@@ -928,7 +928,7 @@ impl Rustgram {
             if leaves && self.record_first(window, cx, again) {
                 return;
             }
-            self.open(chat, window, cx);
+            self.open_at(chat, true, window, cx);
             self.jump_to(message, cx);
         }
     }

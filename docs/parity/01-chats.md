@@ -201,7 +201,7 @@
 | Скрыть тему «Общее» от участников и показать снова | data/data_forum_topic.cpp:406, 494-499 (эталон только хранит признак: его никто не читает, пункта меню нет) | chats/forum.rs:498, 505, 852-865, 906-916 | не применимо | В эталоне действия нет; в Rustgram оно есть сверх эталона | – | редкое |
 | Подгрузка тем при прокрутке | dialogs/dialogs_widget.cpp:599-600; data/data_forum.cpp:226 | chats/forum.rs:482 | есть | – | – | редкое |
 | Профиль темы: сведения и медиа одной темы | window/window_peer_menu.cpp:650-651 | – | нет | Клик по шапке списка тем открывает профиль группы (chats/forum.rs:554) | M | редкое |
-| Темы в личном чате с ботом | history/view/history_view_subsection_tabs.cpp:527; window/window_peer_menu.cpp:1319 | telegram/td/updates.rs:106; chats/tabs.rs:127 | есть | – | – | редкое |
+| Темы в личном чате с ботом | history/view/history_view_subsection_tabs.cpp:527; window/window_peer_menu.cpp:1319 | telegram/td/updates.rs:113; chats/tabs.rs:127 | есть | – | – | редкое |
 
 ## «Избранное»
 

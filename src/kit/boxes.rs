@@ -882,12 +882,20 @@ impl Rustgram {
         // The boxes under it are laid out too, though nobody sees them, so
         // that their lists stay where they were scrolled to.
         let mut covered = Vec::new();
+        // The arrows stay with the list of the top one.
+        let picker = |cx: &mut Context<Self>| {
+            let picker = &cx.global::<Keys>().picker;
+            (picker.rows.clone(), picker.at, picker.pick.clone())
+        };
+        let list = picker(cx);
         for at in 0..self.boxes.under.len() {
             let under = self.boxes.under[at].0.clone();
             let top = self.dialog.replace(under);
             covered.extend(self.render_dialog(scale, cx));
             self.dialog = top;
         }
+        let picker = &mut cx.global_mut::<Keys>().picker;
+        (picker.rows, picker.at, picker.pick) = list;
         match covered.is_empty() {
             true => drawn,
             false => Some(div().absolute().inset_0().children(drawn).child(div().hidden().children(covered)).into_any_element()),

@@ -557,6 +557,7 @@ impl Rustgram {
         })
         .detach();
         cx.on_app_quit(|this, cx| this.save_draft_at_exit(cx)).detach();
+        cx.on_app_quit(|this, _| this.folders_at_exit()).detach();
         cx.on_app_quit(|this, _| this.hang_up_at_exit()).detach();
         cx.on_app_quit(|this, _| this.leave_room_at_exit()).detach();
         Self::animate(cx);

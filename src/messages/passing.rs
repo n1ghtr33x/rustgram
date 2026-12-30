@@ -363,7 +363,7 @@ impl Rustgram {
         }
         self.section_forward();
         match topic {
-            0 => self.open(to, window, cx),
+            0 => self.open_at(to, true, window, cx),
             topic => self.open_topic(to, topic, 0, window, cx),
         }
         let bare = bare && parcel.nameless;

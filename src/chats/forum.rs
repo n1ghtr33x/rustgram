@@ -555,6 +555,14 @@ impl Rustgram {
             _ => return false,
         };
         let root = self.thread.as_ref().map(|thread| thread.root);
+        // Later, without a sound or with an effect: whoever asks sets it only
+        // for as long as the call lasts.
+        let how = self.how;
+        let then = move |this: &mut Self, cx: &mut Context<Self>| {
+            let before = std::mem::replace(&mut this.how, how);
+            then(this, cx);
+            this.how = before;
+        };
         let Some(client) = self.client() else {
             let id = self.forums.make_up(chat, None, topic.name, topic.color);
             if let Some(made) = self.forums.topic_mut(chat, id) {

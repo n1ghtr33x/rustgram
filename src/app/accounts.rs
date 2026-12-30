@@ -639,6 +639,7 @@ impl Rustgram {
     /// Another account comes in front.
     pub fn step_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.theme_trial_over(window, cx);
+        self.folders_drop(cx);
         self.close_viewer(window, cx);
         // The boxes over a story go with it, unless something is written there.
         let written = match &self.dialog {

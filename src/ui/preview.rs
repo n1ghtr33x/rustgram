@@ -178,7 +178,7 @@ impl Rustgram {
     fn preview_open(&mut self, message: i64, window: &mut Window, cx: &mut Context<Self>) {
         self.chat_list.archive_menu = None;
         let Some(preview) = self.chat_list.preview.take() else { return };
-        self.open(preview.chat, window, cx);
+        self.open_at(preview.chat, message != 0, window, cx);
         if message != 0 && self.selected == Some(preview.chat) {
             self.jump_to(message, cx);
         }

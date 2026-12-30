@@ -144,6 +144,10 @@ impl Rustgram {
     ) {
         let Some(client) = self.td.as_ref().map(|td| td.client) else { return };
         if requests::thread_of(&topic) == crate::chats::forum::DRAFT as i64 {
+            // It was given up, and what was recorded for it goes with it.
+            if self.selected != Some(chat) {
+                return;
+            }
             // The topic is made with what is sent first.
             self.topic_first(cx, move |this, cx| {
                 let topic = this.topic(chat);
