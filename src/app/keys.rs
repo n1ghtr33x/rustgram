@@ -1065,16 +1065,16 @@ impl Rustgram {
             }
             // Without folders these keys open the pinned chats.
             ShowAllChats | ShowFolder(_) | ShowFolderLast if self.folders.len() < 2 => return false,
-            ShowAllChats => self.key_show_folder(0, cx),
-            ShowFolder(n) => self.key_show_folder(n as usize, cx),
-            ShowFolderLast => self.key_show_folder(usize::MAX, cx),
-            FolderNext => return self.key_step_folder(1, cx),
-            FolderPrevious => return self.key_step_folder(-1, cx),
+            ShowAllChats => self.key_show_folder(0, window, cx),
+            ShowFolder(n) => self.key_show_folder(n as usize, window, cx),
+            ShowFolderLast => self.key_show_folder(usize::MAX, window, cx),
+            FolderNext => return self.key_step_folder(1, window, cx),
+            FolderPrevious => return self.key_step_folder(-1, window, cx),
             ShowArchive => {
                 if !self.chats.iter().any(|chat| chat.lists.contains_key(&ARCHIVE)) {
                     return false;
                 }
-                (self.folder, self.forums.open) = (ARCHIVE, None);
+                self.show_folder(ARCHIVE, window, cx);
             }
             ShowContacts => self.ask_contacts(window, cx),
             ShowScheduled => {
@@ -1272,16 +1272,15 @@ impl Rustgram {
     }
 
     /// The folder at a place of the list; a place beyond it is the last one.
-    fn key_show_folder(&mut self, at: usize, cx: &mut Context<Self>) {
+    fn key_show_folder(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(folder) = self.folders.get(at.min(self.folders.len().saturating_sub(1))) else {
             return;
         };
-        (self.folder, self.forums.open) = (folder.id, None);
-        cx.notify();
+        self.show_folder(folder.id, window, cx);
     }
 
     /// CheckAndJumpToNearChatsFilter: the list of folders has two ends.
-    fn key_step_folder(&mut self, step: isize, cx: &mut Context<Self>) -> bool {
+    fn key_step_folder(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) -> bool {
         // The archive belongs to the usual list.
         let now = if self.folder == ARCHIVE { model::ALL } else { self.folder };
         let at = self.folders.iter().position(|folder| folder.id == now);
@@ -1289,7 +1288,7 @@ impl Rustgram {
         else {
             return false;
         };
-        self.key_show_folder(at, cx);
+        self.key_show_folder(at, window, cx);
         true
     }
 
