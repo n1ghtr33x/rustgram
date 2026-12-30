@@ -269,7 +269,7 @@
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
 | Кнопка-бургер, меню выезжает слева с затемнением | dialogs/dialogs_widget.cpp:1562-1590; window/window.style:120-122 | ui/chat_list.rs:146-159, 404-418; ui/frame.rs:183-196; people/profile.rs:1107-1148 | есть | – | – | вид |
-| Значок непрочитанного других аккаунтов на бургере | dialogs/dialogs_widget.cpp:1581-1588 | app/accounts.rs:560-563 | частично | Счётчик виден только в строке аккаунта внутри меню, на самой кнопке его нет | S | вид |
+| Значок непрочитанного других аккаунтов на бургере | dialogs/dialogs_widget.cpp:1581-1588 | ui/chat_list.rs:242-254, 305, 580 | есть | – | S | вид |
 | Шапка: аватар и имя | window/window_main_menu.cpp:590, 953-978 | people/profile.rs:1149-1166 | есть | – | – | вид |
 | Эмодзи-статус в шапке: поставить и сменить | window/window_main_menu.cpp:115-116, 631, 899-908 | – | нет | Статус меняется только в настройках аккаунта (settings/window/account_page.rs:252) | S | платное |
 | Аккаунты: список, переключение, «Добавить аккаунт» | window/window_main_menu.cpp:602-630; settings/sections/settings_information.cpp:822-1040 | app/accounts.rs:533-613; people/profile.rs:1174 | частично | Список нельзя свернуть, у аккаунта нет меню по правой кнопке; предел 5 (в эталоне 3, с Premium 6: main/main_domain.h:39-40) | S | повседневное |
@@ -280,7 +280,7 @@
 | «Звонки» | window/window_main_menu.cpp:733-738 | people/profile.rs:1205-1207 | есть | – | – | повседневное |
 | «Кошелёк» | window/window_main_menu.cpp:746-761 | – | невозможно | нет в TDLib 1.8.61: в TDLib нет кошелька (в api.tl слова wallet нет; есть только баланс Toncoin на стороне Telegram, api.tl:10067, 14377); эталон: wallet.getState (wallet/wallet_session.cpp:2459) | – | платное |
 | «Настройки» | window/window_main_menu.cpp:812-817 | people/profile.rs:1237-1243 | есть | – | – | повседневное |
-| Переключатель «Ночной режим» | window/window_main_menu.cpp:819-855 | settings/window/main_page.rs:265-271, 291-293 | частично | Тема выбирается только в «Настройках чатов», в меню переключателя нет | S | вид |
+| Переключатель «Ночной режим» | window/window_main_menu.cpp:819-855 | people/profile.rs:1397-1418 (theme_toggle_night) | есть | – | S | вид |
 | Низ меню: версия и «О программе» | window/window_main_menu.cpp:386-411 | settings/window/main_page.rs:213 | частично | Версия написана внизу настроек; окна «О программе» нет | S | вид |
 | Кнопка сброса масштаба интерфейса | window/window_main_menu.cpp:274, 980 | – | нет | Кнопки нет | S | редкое |
 
@@ -288,14 +288,14 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Следующий и предыдущий чат: Alt+↓/↑, Ctrl+PgDn/PgUp, Ctrl+Tab/Ctrl+Shift+Tab | core/shortcuts.cpp:581-584, 1015-1042 | app/keys.rs:43-46, 66-72 | частично | Нет Ctrl+PgDn и Ctrl+PgUp | S | вид |
-| Первый и последний чат: Ctrl+Alt+Home/End | core/shortcuts.cpp:586-587; dialogs/dialogs_inner_widget.cpp:6954-6959 | – | нет | Клавиш нет | S | вид |
-| Ctrl+1…8: папка по номеру, без папок закреплённый чат по номеру | core/shortcuts.cpp:595-610; dialogs/dialogs_inner_widget.cpp:6980-7037 | app/keys.rs:51-59 | частично | Папки переключаются; закреплённый чат по номеру не открывается | S | вид |
-| Соседняя папка: Ctrl+Shift+↓/↑ | core/shortcuts.cpp:612-613; dialogs/dialogs_inner_widget.cpp:7039-7047 | – | нет | Клавиш нет | S | вид |
-| Ctrl+9 открывает архив | core/shortcuts.cpp:617; dialogs/dialogs_inner_widget.cpp:6967-6978 | – | нет | Ctrl+9 выбирает девятую папку (app/keys.rs:54) | S | вид |
-| Ctrl+J открывает контакты | core/shortcuts.cpp:618 | – | нет | Клавиши нет | S | вид |
-| Ctrl+R помечает выбранный чат прочитанным | core/shortcuts.cpp:621; dialogs/dialogs_inner_widget.cpp:7049-7058 | – | нет | Клавиши нет | S | вид |
-| Ctrl+\ открывает меню чата | core/shortcuts.cpp:623 | – | нет | Клавиши нет | S | вид |
+| Следующий и предыдущий чат: Alt+↓/↑, Ctrl+PgDn/PgUp, Ctrl+Tab/Ctrl+Shift+Tab | core/shortcuts.cpp:581-584, 1015-1042 | app/keys.rs:310-313 | есть | – | S | вид |
+| Первый и последний чат: Ctrl+Alt+Home/End | core/shortcuts.cpp:586-587; dialogs/dialogs_inner_widget.cpp:6954-6959 | app/keys.rs:314-315, 1050 | есть | – | S | вид |
+| Ctrl+1…8: папка по номеру, без папок закреплённый чат по номеру | core/shortcuts.cpp:595-610; dialogs/dialogs_inner_widget.cpp:6980-7037 | app/keys.rs:332, 1053-1056 | есть | – | S | вид |
+| Соседняя папка: Ctrl+Shift+↓/↑ | core/shortcuts.cpp:612-613; dialogs/dialogs_inner_widget.cpp:7039-7047 | app/keys.rs:316-317, 1071-1072 | есть | – | S | вид |
+| Ctrl+9 открывает архив | core/shortcuts.cpp:617; dialogs/dialogs_inner_widget.cpp:6967-6978 | app/keys.rs:319, 1073-1078 | есть | – | S | вид |
+| Ctrl+J открывает контакты | core/shortcuts.cpp:618 | app/keys.rs:320, 1079 | есть | – | S | вид |
+| Ctrl+R помечает выбранный чат прочитанным | core/shortcuts.cpp:621; dialogs/dialogs_inner_widget.cpp:7049-7058 | app/keys.rs:322, 1112-1117 | есть | – | S | вид |
+| Ctrl+\ открывает меню чата | core/shortcuts.cpp:623 | app/keys.rs:323, 1126-1139 | есть | – | S | вид |
 | Esc: очистить поиск, выйти из списка тем | dialogs/dialogs_widget.cpp:4969-4983 | ui/frame.rs:260-318 | есть | – | – | вид |
 | Ctrl+L блокирует программу | core/shortcuts.cpp:564 | app/keys.rs:25-32 | есть | – | – | вид |
 
