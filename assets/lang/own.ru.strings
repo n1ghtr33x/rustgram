@@ -73,7 +73,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_create_group_ttl_about" = "Автоматически удалять сообщения в этой группе у всех участников спустя указанное время.";
 "own_did_not_work" = "Не получилось: {reason}";
 "own_report_failed" = "Жалоба не отправлена.";
-"own_invite_paid" = "Вход сюда платный, по подписке за звёзды. Оформить её в Rustgram пока нельзя.";
 "own_sets_failed" = "Не удалось загрузить наборы";
 "own_sets_added" = "Набор добавлен";
 "own_sets_removed" = "Набор удалён";
@@ -1269,7 +1268,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_a_video_chat_has" = "Начался видеочат";
 "own_the_video_chat_is" = "Видеочат завершён, {value}";
 "own_an_invitation_to_a" = "Приглашение в видеочат";
-"own_paid_2" = "Оплачено: ";
 "own_the_payment_went_through" = "Оплата прошла: {value}";
 "own_the_data_from_was" = "Данные из «{button_text}» переданы боту";
 "own_this_message_is_not_supported" = "Это сообщение пока не поддерживается";

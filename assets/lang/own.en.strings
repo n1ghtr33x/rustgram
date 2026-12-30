@@ -71,7 +71,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_create_group_ttl_about" = "Automatically delete messages in this group for everyone after the chosen time.";
 "own_did_not_work" = "This did not work: {reason}";
 "own_report_failed" = "The report was not sent.";
-"own_invite_paid" = "Joining costs a subscription in stars. It cannot be paid in Rustgram yet.";
 "own_sets_failed" = "Could not load the sets";
 "own_sets_added" = "The set is added";
 "own_sets_removed" = "The set is removed";
@@ -1275,7 +1274,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_a_video_chat_has" = "A video chat has started";
 "own_the_video_chat_is" = "The video chat is over, {value}";
 "own_an_invitation_to_a" = "An invitation to a video chat";
-"own_paid_2" = "Paid: ";
 "own_the_payment_went_through" = "The payment went through: {value}";
 "own_the_data_from_was" = "The data from \"{button_text}\" was sent to the bot";
 "own_this_message_is_not_supported" = "This message is not supported yet";

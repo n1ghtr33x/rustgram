@@ -27,6 +27,8 @@ enum Place {
     Text(Written),
     Article(String),
     Settings(Option<enums::SettingsSection>),
+    /// So many stars are needed for something
+    Stars(i64),
     Saved,
     Contacts,
     Calls,
@@ -99,6 +101,7 @@ async fn place(kind: Kind, client: i32) -> Result<Place, types::Error> {
         Kind::MessageDraft(link) => Place::Text(Written::read(&link.text)),
         Kind::InstantView(link) => Place::Article(link.url),
         Kind::Settings(link) => Place::Settings(link.section),
+        Kind::StarPurchase(link) => Place::Stars(link.star_count),
         Kind::SavedMessages => Place::Saved,
         Kind::ContactsPage(_) | Kind::NewPrivateChat => Place::Contacts,
         Kind::CallsPage(_) => Place::Calls,
@@ -180,6 +183,7 @@ impl Rustgram {
             Place::Text(text) => self.ask(Dialog::SendText(text), window, cx),
             Place::Article(url) => self.open_article(url, window, cx),
             Place::Settings(section) => self.open_settings_link(section, window, cx),
+            Place::Stars(count) => self.star_top_up_link(count, window, cx),
             Place::Saved => {
                 self.section_forward();
                 self.write_to(self.me, window, cx)
@@ -217,6 +221,19 @@ impl Rustgram {
             }
             "join" | "joinchat" => {
                 return self.demo_invite(either(said("invite")), window, cx);
+            }
+            "stars_topup" => Kind::StarPurchase(types::InternalLinkTypeStarPurchase {
+                star_count: said("balance").parse().unwrap_or(1),
+                purpose: said("purpose"),
+            }),
+            "stars" | "ton" => {
+                let stars = types::SettingsSectionMyStars { subsection: last.into() };
+                let section = if path == "ton" {
+                    enums::SettingsSection::MyToncoins
+                } else {
+                    enums::SettingsSection::MyStars(stars)
+                };
+                Kind::Settings(types::InternalLinkTypeSettings { section: Some(section) })
             }
             "setlanguage" => Kind::LanguagePack(types::InternalLinkTypeLanguagePack { language_pack_id: either(said("lang")) }),
             "bg" => Kind::Background(types::InternalLinkTypeBackground { background_name: either(said("slug")) }),
@@ -295,6 +312,8 @@ mod tests {
         assert!(matches!(now(Kind::MessageDraft(link)), Place::Text(text) if &*text.text == "https://rust-lang.org"));
         assert!(matches!(now(Kind::SavedMessages), Place::Saved));
         assert!(matches!(now(Kind::NewChannelChat), Place::Group { channel: true }));
+        let link = types::InternalLinkTypeStarPurchase { star_count: 50, purpose: "subs".into() };
+        assert!(matches!(now(Kind::StarPurchase(link)), Place::Stars(50)));
         assert!(matches!(now(Kind::RestorePurchases), Place::Unknown));
         let link = types::InternalLinkTypeTheme { theme_name: "night".into() };
         assert!(matches!(now(Kind::Theme(link)), Place::Told(text) if !text.is_empty()));

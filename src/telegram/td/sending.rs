@@ -92,6 +92,7 @@ impl Rustgram {
         mut reply_to: Option<i64>,
         cx: &mut Context<Self>,
     ) {
+        let price = std::mem::take(&mut self.stars.price);
         let mut caption = Some(caption).filter(|caption| !caption.text.is_empty());
         let (spoken, photos): (Vec<_>, Vec<_>) = photos.into_iter().partition(|photo| photo.spoken.is_some());
         let (files, photos): (Vec<_>, Vec<_>) =
@@ -101,6 +102,7 @@ impl Rustgram {
             attachment_content(photo, as_file, caption, veil)
         };
         let media: Vec<_> = photos.into_iter().map(|photo| content(photo, false)).collect();
+        let media = crate::stars::media::pack(media, price);
         let files: Vec<_> = files.into_iter().map(|photo| content(photo, true)).collect();
         // A voice message is never in an album.
         let spoken: Vec<_> = spoken.into_iter().map(|photo| vec![content(photo, true)]).collect();
@@ -143,7 +145,15 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) {
         let Some(client) = self.td.as_ref().map(|td| td.client) else { return };
-        let mut options = self.how_for(chat).options();
+        let again = (topic.clone(), contents.clone());
+        let again = move |this: &mut Self, _: &mut gpui::Window, cx: &mut Context<Self>| {
+            let (topic, contents) = again.clone();
+            this.post_to(chat, topic, contents, reply_to, marks, cx);
+        };
+        if !self.star_may_send(&[chat], contents.len(), cx, again) {
+            return;
+        }
+        let mut options = self.how_for(chat).times(contents.len()).options();
         if crate::stickers::options::options().dynamic
             && matches!(contents[..], [InputMessageContent::InputMessageSticker(_)])
         {
@@ -175,6 +185,7 @@ impl Rustgram {
                     InputMessageContent::InputMessagePhoto(m) => m.caption.as_mut(),
                     InputMessageContent::InputMessageVideo(m) => m.caption.as_mut(),
                     InputMessageContent::InputMessageDocument(m) => m.caption.as_mut(),
+                    InputMessageContent::InputMessagePaidMedia(m) => m.caption.as_mut(),
                     _ => None,
                 };
                 if let Some(text) = text {
@@ -213,13 +224,7 @@ impl Rustgram {
             self.refresh();
             return cx.notify();
         };
-        cx.spawn(async move |this, cx| {
-            let done = functions::resend_messages(chat, vec![message], None, 0, client).await;
-            if let Err(error) = done {
-                let _ = this.update(cx, |this, cx| this.not_sent(&error, cx));
-            }
-        })
-        .detach();
+        self.star_resend(client, chat, message, cx);
     }
 
     /// An answer that was refused is still an answer to that message, unless

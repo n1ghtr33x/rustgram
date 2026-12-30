@@ -185,6 +185,15 @@ impl Rustgram {
                 cx.listener(move |this, _, window, cx| this.ask_stats(id, None, window, cx)),
             ));
         }
+        if self.star_earns(id) {
+            let words = t("lng_channel_earn_title");
+            items.push(menu_item("chat-earn", "menu_earn", words, scale).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    this.chat_menu = None;
+                    this.star_open_earn(id, window, cx)
+                },
+            )));
+        }
         if !private && chat.joined && chat.power.calls && chat.room == 0 {
             let label = match chat.kind {
                 ChatKind::Channel => t("lng_menu_start_group_call_channel"),

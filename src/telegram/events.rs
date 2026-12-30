@@ -234,7 +234,7 @@ pub fn line(content: &Content, scene: &Scene) -> Option<Event> {
         Content::MessageSuggestBirthdate(_) => {
             act(t("own_suggested_a_birthday"), t("own_suggested_a_birthday_2"))
         }
-        _ => return None,
+        _ => return crate::stars::messages::line(content, scene).map(|text| (text, 0)),
     };
     Some((text, 0))
 }

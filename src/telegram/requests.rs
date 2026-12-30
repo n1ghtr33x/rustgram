@@ -994,6 +994,10 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) {
         let Some(client) = self.client() else { return };
+        let again = text.clone();
+        if !self.star_may_send(&[chat], 1, cx, move |this, _, cx| this.send_story_answer(chat, id, again.clone(), cx)) {
+            return;
+        }
         let content = InputMessageContent::InputMessageText(types::InputMessageText {
             text: types::FormattedText { text, entities: Vec::new() },
             link_preview_options: None,

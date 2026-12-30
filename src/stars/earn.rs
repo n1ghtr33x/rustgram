@@ -5,6 +5,7 @@
 use super::{
     Amount, GEM, STAR,
     amount::{self, grouped, typed},
+    graph::Graph,
     ledger::{Book, Way},
     sender,
     sheet::{Bill, Page, centered},
@@ -95,6 +96,7 @@ pub struct Earn {
     pub ton: Option<Sums>,
     /// What one star and one toncoin is worth, in billionths of a dollar
     rates: [i64; 2],
+    pub graphs: Vec<Graph>,
     ready: bool,
     failed: Option<String>,
 }
@@ -110,6 +112,27 @@ impl Earn {
             self.ton = Some(sums(ton(12_340_000_000), ton(15_900_500_000), ton(240_000_000_000)));
         }
         (self.rates, self.ready) = ([13_000_000, 3_210_000_000], true);
+        let days = |i: i64| (1_760_000_000_000 + i * 86_400_000).to_string();
+        let column = |name: &str, value: &dyn Fn(i64) -> String| {
+            let values: Vec<_> = (0..40).map(value).collect();
+            format!("[\"{name}\",{}]", values.join(","))
+        };
+        let made = |line: &str, color: &str, high: i64| {
+            let values = column("y0", &|i| ((i * 7919 % 13 + 3) * high).to_string());
+            let kind = r#""types":{"y0":"bar","x":"x"}"#;
+            format!(
+                r#"{{"columns":[{},{values}],{kind},"names":{{"y0":"{line}"}},"colors":{{"y0":"{color}"}}}}"#,
+                column("x", &days),
+            )
+        };
+        let graph = |title, sign, json_data| {
+            let data = types::StatisticalGraphData { json_data, zoom_token: String::new() };
+            Graph::new(title, sign, &enums::StatisticalGraph::Data(data))
+        };
+        if self.owner < 0 {
+            self.graphs.extend(graph("lng_channel_earn_chart_revenue", GEM, made("TON", "BLUE#4c86d9", 90_000_000)));
+        }
+        self.graphs.extend(graph("lng_bot_earn_chart_revenue", STAR, made("Stars", "GOLDEN#dfb332", 6)));
     }
 }
 
@@ -152,6 +175,7 @@ impl Rustgram {
             stars: None,
             ton: None,
             rates: [0; 2],
+            graphs: Vec::new(),
             ready: false,
             failed: None,
         };
@@ -177,15 +201,19 @@ impl Rustgram {
                 if let Some(enums::ChatRevenueStatistics::ChatRevenueStatistics(chat)) = &chat {
                     earn.ton = Some(Sums::of_chat(&chat.revenue_amount));
                     earn.rates[1] = amount::rate(chat.usd_rate);
+                    earn.graphs.extend(Graph::new("lng_channel_earn_chart_top_hours", "", &chat.revenue_by_hour_graph));
+                    earn.graphs.extend(Graph::new("lng_channel_earn_chart_revenue", GEM, &chat.revenue_graph));
                 }
                 if let Some(enums::TonRevenueStatistics::TonRevenueStatistics(own)) = &own {
                     earn.ton = Some(Sums::of_ton(&own.status));
                     earn.rates[1] = amount::rate(own.usd_rate);
+                    earn.graphs.extend(Graph::new("lng_channel_earn_chart_revenue", GEM, &own.revenue_by_day_graph));
                 }
                 match &stars {
                     Ok(enums::StarRevenueStatistics::StarRevenueStatistics(stars)) => {
                         earn.stars = Some(Sums::of_stars(&stars.status));
                         earn.rates[0] = amount::rate(stars.usd_rate);
+                        earn.graphs.extend(Graph::new("lng_bot_earn_chart_revenue", STAR, &stars.revenue_by_day_graph));
                     }
                     Err(error) if earn.ton.is_none() => earn.failed = Some(error.message.clone()),
                     Err(_) => {}
@@ -231,7 +259,7 @@ impl Rustgram {
             let wait = anim::infinite_radial("star-earn-wait", 40., 3., c("windowSubTextFg"));
             return sheet.child(div().h(px(200.)).flex().items_center().justify_center().child(wait));
         }
-        let mut page: Vec<AnyElement> = Vec::new();
+        let mut page: Vec<AnyElement> = self.earn_charts(serial, earn, cx);
         let words: [&'static str; 4] = match channel {
             true => [
                 "lng_channel_earn_overview_title",

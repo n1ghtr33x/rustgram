@@ -406,6 +406,16 @@ impl Rustgram {
         let Some(chat) = self.selected.filter(|_| self.can_write()) else { return };
         let Some(found) = self.inline.found.get(at) else { return };
         let (id, result, title) = (self.inline.id, found.id.clone(), found.title.clone());
+        let same = (id, result.clone());
+        if !self.star_may_send(&[chat], 1, cx, move |this, window, cx| {
+            let still = this.inline.found.get(at).is_some_and(|found| (this.inline.id, &found.id) == (same.0, &same.1));
+            if still && this.selected == Some(chat) {
+                this.send_answer(at, window, cx);
+            }
+        }) {
+            return;
+        }
+        let Some(found) = self.inline.found.get(at) else { return };
         let tile = found.tile.clone();
         let name = self.inline.asked.as_ref().map(|(name, _)| name.clone()).unwrap_or_default();
         let bot = self.inline.bots.get(&name).cloned().flatten().map_or(0, |(bot, _)| bot);

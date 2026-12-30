@@ -228,7 +228,7 @@ pub struct Boxes {
 impl Boxes {
     /// What makes two boxes the same one. The steps of a new group, and what
     /// the list of contacts asks, lie over one another, and so does what is
-    /// asked about a bot.
+    /// asked about a bot or about stars.
     fn kind(dialog: &Dialog) -> impl PartialEq + use<> {
         let step = match dialog {
             Dialog::Contacts(contacts) => Some(contacts.step()),
@@ -238,7 +238,11 @@ impl Boxes {
             Dialog::Hand(hand) => Some(std::mem::discriminant(&hand.goal)),
             _ => None,
         };
-        (std::mem::discriminant(dialog), step, goal)
+        let page = match dialog {
+            Dialog::Pay(bill) => Some(bill.kind()),
+            _ => None,
+        };
+        (std::mem::discriminant(dialog), step, goal, page)
     }
 
     /// showBox with LayerOption::KeepOther: `new` lies over the open box,
@@ -422,6 +426,10 @@ impl Rustgram {
             Dialog::LinkCall(Step::Invite { find, .. }) => window.focus(&find.focus_handle(cx), cx),
             Dialog::Forward { find, .. } | Dialog::Topic { find, .. } => window.focus(&find.focus_handle(cx), cx),
             Dialog::Hand(hand) => window.focus(&hand.find.focus_handle(cx), cx),
+            Dialog::Pay(bill) => {
+                let field = bill.focus(cx).unwrap_or_else(|| self.dialog_focus.clone());
+                window.focus(&field, cx)
+            }
             // Otherwise Enter would send what is in the composer.
             _ => window.focus(&self.dialog_focus, cx),
         }
@@ -579,7 +587,7 @@ impl Rustgram {
         cx.global_mut::<Keys>().picker = Default::default();
         let (closed, focus) = self.boxes.close(&mut self.dialog);
         // What a mini app waits for ends with its own box, or with the last one.
-        if self.dialog.is_none() || matches!(closed, Some(Dialog::Pay(_))) {
+        if self.dialog.is_none() || matches!(&closed, Some(Dialog::Pay(bill)) if bill.is_asked_by_app()) {
             self.cancel_pending();
         }
         match (&self.dialog, focus) {
@@ -1383,7 +1391,8 @@ impl Rustgram {
                 let note = t("own_open_the_game_it");
                 ("", text(note.into()), t("own_play"), "lightButtonFg")
             }
-            Dialog::Pay(bill) => (t("own_payment"), self.pay_box(bill, cx), bill.action(), "lightButtonFg"),
+            // It brings its own title and buttons.
+            Dialog::Pay(_) => ("", div(), "", "lightButtonFg"),
             Dialog::Audience { id, now } => {
                 (t("own_who_can_see_the"), self.audience_box(*id, now, cx), "", "lightButtonFg")
             }
@@ -1424,6 +1433,7 @@ impl Rustgram {
         // Such a box brings its buttons.
         let details = match dialog {
             Dialog::Login(login) if login.has_details() => Some(self.login_details(login, scale, cx)),
+            Dialog::Pay(bill) => Some(self.pay_box(bill, cx)),
             _ => None,
         };
         let has_details = details.is_some();
@@ -1505,7 +1515,12 @@ impl Rustgram {
             .flex()
             .items_center()
             .justify_center()
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.close_boxes(window, cx)))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                // Telegram has a window of its own for it, with much to fill in.
+                if !matches!(&this.dialog, Some(Dialog::Pay(bill)) if bill.is_invoice()) {
+                    this.close_boxes(window, cx)
+                }
+            }))
             .child(frame)
             .children(anim::shield());
         // BackgroundWidget::checkWasShown: the shade comes along easeOutCirc

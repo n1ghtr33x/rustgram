@@ -238,8 +238,12 @@ impl Rustgram {
         channel.status = "1 204 подписчика".into();
         let paid = |count, chosen| Reaction { kind: ReactionKind::Paid, count, chosen };
         let first = Message { reactions: vec![paid(490, true)], ..said(1, CHANNEL, name, "Где мы были в этом году") };
+        let hidden = |media: model::Media| model::Media { file: 0, full: 0, clip: None, veiled: true, ..media };
+        let parts = [MediaKind::Photo, MediaKind::Video, MediaKind::Photo].map(model::demo_media).map(hidden).to_vec();
+        let paid = super::post::Paid { price: 50, parts, open: false };
         let second = Message {
-            media: Some(model::demo_media(MediaKind::Photo)),
+            media: paid.parts.first().cloned(),
+            paid: Some(paid),
             ..said(2, CHANNEL, name, "Два снимка и видео с последнего похода")
         };
         channel.messages = vec![first, second];
@@ -253,15 +257,24 @@ impl Rustgram {
         let mut shop = made(SHOP, ChatKind::Private, name);
         (shop.bot, shop.status) = (true, "бот".into());
         let photo = Some(model::demo_media(MediaKind::Photo));
-        let lamp = "Фонарь\nСветит восемь часов.";
+        let bill = |receipt| types::MessageInvoice {
+            total_amount: 249_000,
+            currency: "RUB".into(),
+            is_test: true,
+            receipt_message_id: receipt,
+            ..Default::default()
+        };
+        let lamp = |receipt| format!("Фонарь\nСветит восемь часов.\n{}", super::post::invoice_state(&bill(receipt)));
         let link = |id, words: &str, url: &str| {
             let kind = rich::Kind::Link(rich::Link::Hidden(url.into()));
             Message { entities: vec![rich::Entity { range: 0..words.len(), kind }], ..said(id, SHOP, name, words) }
         };
+        let mut paid = Message { buttons: pay(""), ..said(3, SHOP, name, &lamp(3)) };
+        super::post::name_receipt(&bill(3), &mut paid.buttons);
         shop.messages = vec![
-            Message { media: photo, buttons: pay("Заплатить 2 490 ₽"), ..said(1, SHOP, name, lamp) },
+            Message { media: photo, buttons: pay("Заплатить 2 490 ₽"), ..said(1, SHOP, name, &lamp(0)) },
             Message { buttons: pay(&format!("Заплатить {STAR} 5000")), ..said(2, SHOP, name, "Полный каталог") },
-            Message { buttons: pay(t("lng_payments_receipt_button")), ..said(3, SHOP, name, lamp) },
+            paid,
             link(4, "Закрытый канал", "tg://join?invite=paid"),
             link(5, "Пополнить до тысячи", "tg://stars_topup?balance=1000&purpose=subs"),
         ];
@@ -292,7 +305,10 @@ impl Rustgram {
     }
 
     /// Something was given for stars.
-    pub fn star_demo_paid(&mut self, _: &InputInvoice, cx: &mut Context<Self>) {
+    pub fn star_demo_paid(&mut self, invoice: &InputInvoice, cx: &mut Context<Self>) {
+        if let InputInvoice::Message(place) = invoice {
+            self.star_demo_opened(place.chat_id, place.message_id);
+        }
         cx.notify();
     }
 

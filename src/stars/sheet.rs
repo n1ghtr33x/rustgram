@@ -102,11 +102,6 @@ pub enum Then {
 }
 
 impl Bill {
-    /// The boxes bring their own buttons.
-    pub fn action(&self) -> &'static str {
-        ""
-    }
-
     /// What makes two of them the same box
     pub fn kind(&self) -> impl PartialEq + use<> {
         std::mem::discriminant(&self.page)

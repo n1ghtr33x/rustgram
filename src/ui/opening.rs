@@ -250,6 +250,7 @@ impl Rustgram {
         self.photos.clear();
         self.editor_forget();
         (self.as_files, self.veil) = (false, false);
+        self.stars.price = 0;
         self.commands_open = None;
         self.quoted = None;
         self.close_hints();

@@ -30,6 +30,14 @@ impl Rustgram {
         if sticker.effect != 0 && !self.may_have_status() {
             return self.notify_user(t("lng_premium_summary_about_premium_stickers").into(), cx);
         }
+        let (count, again) = (1 + self.passing_shown().len(), sticker.clone());
+        if !self.star_may_send(&[id], count, cx, move |this, _, cx| {
+            if this.selected == Some(id) {
+                this.send_sticker(&again, cx);
+            }
+        }) {
+            return;
+        }
         let reply_to = self.reply_to.take();
         if self.td.is_some() {
             self.post_sticker(id, sticker, reply_to.map(|m| m.id), cx);
@@ -49,6 +57,16 @@ impl Rustgram {
     pub fn send_photos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // What is being edited would go as it was before.
         if self.editor_focus(cx).is_some() {
+            return;
+        }
+        let count = self.photos.len();
+        if let Some(id) = self.selected.filter(|_| count > 0 && self.editing.is_none())
+            && !self.star_may_send(&[id], count, cx, move |this, window, cx| {
+                if this.selected == Some(id) && this.photos.len() == count {
+                    this.send_photos(window, cx);
+                }
+            })
+        {
             return;
         }
         let photos = std::mem::take(&mut self.photos);
@@ -83,6 +101,7 @@ impl Rustgram {
             let album = chat.messages.get(known).map_or(0, |message| message.id);
             chat.messages[known..].iter_mut().for_each(|message| message.album = album);
         }
+        self.star_demo_sold(id, known);
         self.rebuild();
     }
 
@@ -156,6 +175,14 @@ impl Rustgram {
         }
         if let Some(text) = self.slow_refusal(id, !silent, &self.passing_shown()) {
             return self.notify_user(text, cx);
+        }
+        let count = self.passing_shown().len() + usize::from(!silent);
+        if !self.star_may_send(&[id], count, cx, move |this, _, cx| {
+            if this.selected == Some(id) {
+                this.send(cx);
+            }
+        }) {
+            return;
         }
         let text = self.composer.read(cx).written().trim();
         self.composer.update(cx, |input, cx| input.take(cx));
