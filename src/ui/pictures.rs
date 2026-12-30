@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     kit::emoji,
-    kit::icons::icon,
+    kit::{icons::icon, particles},
     telegram::model::{
         CustomEmoji, Mark,
         self, Media, MediaKind, Message,
@@ -14,7 +14,7 @@ use crate::{
     kit::theme::c,
 };
 use gpui::{
-    Div, FontWeight, Hsla, ObjectFit, Window, div, img, px,
+    Div, FontWeight, Hsla, ObjectFit, Window, canvas, div, img, px,
 };
 use std::collections::HashMap;
 
@@ -99,7 +99,10 @@ pub fn cell(
 ) -> Div {
     let RowContext { files, scale, .. } = context;
     let key = (context.chat, message);
-    let veiled = media.veiled && !context.selecting.borrow().is_revealed(key);
+    // Photo::draw: the picture lies under its blurred copy and the particles
+    // while they fade.
+    let veil = if media.veiled { context.selecting.borrow().veil(key) } else { 0. };
+    let veiled = veil == 1.;
     let layer = |image: gpui::Img, fit, [tl, tr, br, bl]: [f32; 4]| {
         image
             .absolute()
@@ -142,6 +145,7 @@ pub fn cell(
         None => files.get(&media.file).map(|path| img(path.clone())),
     };
     let [tl, tr, br, bl] = radii;
+    let soft = media.preview.as_ref().map(crate::messages::thumb::soft);
     // It disappears after it was looked at.
     let hidden = media.kind == MediaKind::Photo && media.file == 0;
     div()
@@ -153,27 +157,30 @@ pub fn cell(
             // A video may have no picture at all.
             el.bg(c("msgDateImgBg")).rounded_tl(px(tl)).rounded_tr(px(tr)).rounded_br(px(br)).rounded_bl(px(bl))
         })
-        .children(media.preview.clone().map(|p| layer(img(p), ObjectFit::Cover, radii)))
+        .children(soft.clone().map(|p| layer(img(p), ObjectFit::Cover, radii)))
         .children(own.map(|own| layer(own, object_fit, own_radii)))
+        .when(veil > 0., |el| {
+            let mist = canvas(
+                |_, _, _| (),
+                move |bounds, _, window, cx| {
+                    let corners = gpui::Corners { top_left: px(tl), top_right: px(tr), bottom_right: px(br), bottom_left: px(bl) };
+                    particles::cover(&[bounds], bounds.origin, corners, None, window, cx);
+                    if !veiled {
+                        window.request_animation_frame();
+                    }
+                },
+            );
+            let copy = soft.map(|p| layer(img(p), ObjectFit::Cover, radii));
+            el.child(div().absolute().inset_0().opacity(veil).children(copy.filter(|_| !veiled)).child(mist.absolute().inset_0()))
+        })
         .when(veiled, |el| {
             let (view, selecting) = (context.view.clone(), context.selecting.clone());
-            let plate = div()
-                .px(px(10.))
-                .py(px(4.))
-                .rounded(px(13.))
-                .bg(c("msgDateImgBg"))
-                .text_color(c("msgDateImgFg"))
-                .child("Спойлер");
             el.child(
                 div()
                     .id(("veil", message as u64))
                     .absolute()
                     .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
                     .cursor_pointer()
-                    .child(plate)
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         selecting.borrow_mut().reveal(key);

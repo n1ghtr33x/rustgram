@@ -176,7 +176,8 @@ impl Rustgram {
             let start = text.find(part).unwrap_or(0);
             (text.to_string(), vec![Entity { range: start..start + part.len(), kind: Kind::Spoiler }])
         };
-        let veiled = Media { veiled: true, ..model::demo_media(MediaKind::Photo) };
+        let preview = Some(crate::messages::thumb::made_up());
+        let veiled = Media { veiled: true, preview, ..model::demo_media(MediaKind::Photo) };
         let long = covered(
             "В новом сезоне убийцей оказался дворецкий, а сад он подстриг заранее, чтобы спрятать следы. Досмотри сам!",
             "убийцей оказался дворецкий, а сад он подстриг заранее, чтобы спрятать следы",

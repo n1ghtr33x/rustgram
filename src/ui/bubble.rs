@@ -474,11 +474,7 @@ pub fn bubble(
             .id(("stamp-plate", message.id as u64))
             .on_click(choose())
     };
-    // ponytail: the small picture is blurred here for a picture of its own;
-    // an album draws its parts itself. `td/content.rs` could blur it once
-    // for every place, where `blurred` makes it.
-    let soft = message.media.as_ref().and_then(crate::messages::thumb::softened);
-    let photo = soft.as_ref().or(message.media.as_ref()).map(|media| {
+    let photo = message.media.as_ref().map(|media| {
         let limit = if media.kind == MediaKind::Gif { GIF_MAX } else { MEDIA_MAX };
         let (w, h) = fit(media.width, media.height, full.min(limit), limit);
         if !album.is_empty() {
@@ -730,7 +726,7 @@ pub fn bubble(
         .when(!message.text.is_empty(), |el| {
             let key = (context.chat, message.id);
             // One spare pixel so that rounding never adds a line break.
-            el.child(div().h(px(text_height)).mr(px(-1.)).child(rich::draw(
+            el.child(div().h(px(text_height)).mr(px(-1.)).text_color(date_fg).child(rich::draw(
                 key,
                 &message.text,
                 &message.entities,
