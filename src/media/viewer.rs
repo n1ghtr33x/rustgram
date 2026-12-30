@@ -371,7 +371,7 @@ fn over_color() -> Hsla {
 }
 
 /// How many lines one step of the wheel scrolls, as Windows is set up.
-fn wheel_lines() -> f32 {
+pub fn wheel_lines() -> f32 {
     use windows::Win32::UI::WindowsAndMessaging::{
         SPI_GETWHEELSCROLLLINES, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
     };

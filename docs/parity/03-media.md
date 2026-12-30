@@ -122,7 +122,7 @@
 | Статус «записывает голосовое» для собеседника | history/view/controls/history_view_voice_record_bar.cpp:3859 | media/record_bar.rs:487, telegram/td/sending.rs:324 | есть | – | – | повседневное |
 | Сочетания клавиш для записи | core/shortcuts.cpp:131, :144 | app/keys.rs:67, media/record_bar.rs:440 | есть | – | – | редкое |
 | Текст по мере записи (распознавание на лету) | history/view/controls/history_view_voice_live_text.cpp:236, history/view/controls/history_view_voice_record_bar.cpp:3341 | – | нет | вся функция | L | редкое |
-| Отправить аудиофайл как голосовое | boxes/send_files_box.cpp:1977 | media/attach.rs:137, :347; editor/mod.rs:231 | частично | только OGG с Opus, как в эталоне; пункт меню отправляет сразу, а не ставит пометку до «Отправить», поэтому нельзя без звука и по расписанию (пометку должна читать telegram/td/content.rs:100); запрет голосовых в группе не проверяется | S | редкое |
+| Отправить аудиофайл как голосовое | boxes/send_files_box.cpp:1977 | media/attach.rs:137, :347; editor/mod.rs:231 | частично | пометка ставится до «Отправить», только OGG с Opus, как в эталоне; запрет голосовых в группе не проверяется | S | редкое |
 | Запись в Opus/Ogg с волной | media/audio/media_audio_capture.cpp:141 | media/record.rs:369, :416 | есть | – | – | повседневное |
 
 ## Редактор фото и видео перед отправкой
@@ -137,7 +137,7 @@
 | Текст на фото: шрифты, стили, выравнивание | editor/scene/scene_item_text.cpp:497, :881 | editor/typing.rs:71, :314; editor/words.rs:122, :153; editor/things.rs:359, :415 | частично | шрифт, стиль, выравнивание и размер помнятся только до выхода из программы: то же поле в app/layout.rs | S | редкое |
 | Стикеры и эмодзи на фото | editor/controllers/stickers_panel_controller.cpp:107, editor/scene/scene_item_sticker.cpp:24 | editor/stickers.rs:175, :181, :215, :232 | частично | нет масок, поиска, полосы наборов и своих эмодзи; движущийся стикер ложится одним кадром | S | редкое |
 | Отмена и повтор действий | editor/controllers/undo_controller.cpp:15, editor/photo_editor_controls.cpp:911 | editor/scene.rs:167, :229, :237; editor/paint.rs:309 | есть | – | – | редкое |
-| Улучшение фото (Enhance) | editor/editor_enhance.cpp:37 | editor/enhance.rs:38; editor/mod.rs:512, :545 | есть | – | – | редкое |
+| Улучшение фото (Enhance) | editor/editor_enhance.cpp:37 | editor/enhance.rs:38; editor/mod.rs:512, :545 | частично | готово, но включается только у фото для истории, как в эталоне (photo_editor_content.cpp:735), а редактора историй ещё нет | – | редкое |
 | Видео: обрезка по времени, качество, без звука, в GIF | editor/video/video_editor.cpp:203, editor/editor_trim_timeline.cpp:29, editor/editor_audio_menu.cpp:37, editor/editor_gif.cpp:21 | – | нет | видеоредактор и перекодирование | L | редкое |
 | Памятка по клавишам редактора | editor/editor_keys_legend.cpp:67 | editor/legend.rs:69; editor/mod.rs:978 | есть | – | – | редкое |
 

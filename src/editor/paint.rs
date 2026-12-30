@@ -192,9 +192,7 @@ impl Editor {
             return;
         }
         let notches = match event.delta {
-            // ponytail: the usual setting of Windows; `wheel_lines` of the
-            // viewer reads it, but is closed to this folder.
-            ScrollDelta::Lines(lines) => lines.y / 3.,
+            ScrollDelta::Lines(lines) => lines.y / crate::media::viewer::wheel_lines(),
             ScrollDelta::Pixels(far) => far.y.as_f32() / 120.,
         };
         let cursor = super::at(event.position);
@@ -307,7 +305,10 @@ impl Editor {
     }
 
     pub(super) fn step(&mut self, back: bool, cx: &mut Context<Self>) {
-        self.words_done(true, cx);
+        // The field has its own steps while words are typed.
+        if self.typing.is_some() {
+            return;
+        }
         let moved = if back { self.scene.undo() } else { self.scene.redo() };
         if moved {
             self.fresh.clear();
@@ -375,7 +376,7 @@ impl Editor {
                 true => ("editor-undo", "photo_editor_undo", this.scene.can_undo()),
                 false => ("editor-redo", "photo_editor_redo", this.scene.can_redo()),
             };
-            this.icon_button_as(id, name, if able { None } else { Some("mediaviewPipPlaybackInactive") }, scale)
+            this.icon_button_as(id, name, if able && this.typing.is_none() { None } else { Some("mediaviewPipPlaybackInactive") }, scale)
         };
         let undo = step(self, true).on_click(cx.listener(|this, _, _, cx| this.step(true, cx)));
         let redo = step(self, false).on_click(cx.listener(|this, _, _, cx| this.step(false, cx)));

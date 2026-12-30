@@ -1,7 +1,7 @@
 //! Sending photos, videos and files: picking, preparing and the box with a caption.
 
 use crate::{
-    editor::{Edits, can_edit},
+    editor::{Edits, Scene, can_edit},
     kit::icons::icon,
     kit::lang::t,
     telegram::model::{self, fit},
@@ -52,8 +52,8 @@ pub struct Attachment {
     pub voice: bool,
     /// It goes as one: how long it is, and its shape
     pub spoken: Option<(i32, Vec<u8>)>,
-    /// What the editor did to it, and to which file
-    pub edits: Option<Arc<(PathBuf, Edits)>>,
+    /// What the editor did to it, to which file, and the steps back from there
+    pub edits: Option<Arc<(PathBuf, Edits, Scene)>>,
 }
 
 #[derive(Clone, Debug)]

@@ -14,7 +14,7 @@ mod things;
 mod typing;
 mod words;
 
-pub use scene::Edits;
+pub use scene::{Edits, Scene};
 
 use crate::{
     app::{hidden, keys},
@@ -31,7 +31,6 @@ use gpui::{
 };
 use image::{Frame, RgbImage, RgbaImage, imageops};
 use paint::Brushes;
-use scene::Scene;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -145,6 +144,9 @@ pub struct Editor {
     /// What had been done to the photo before
     before: Edits,
     photo: Option<Arc<RgbImage>>,
+    /// A photo for a story: only that one is improved with the wheel (_storyPhoto).
+    /// ponytail: always false until stories are made in the editor.
+    story: bool,
     /// How much it is improved, the photo after that, and when it was changed
     enhance: u8,
     enhanced: Option<(u8, Arc<RgbImage>)>,
@@ -209,14 +211,14 @@ impl Rustgram {
     /// Opens the editor for a photo of the box.
     pub fn editor_open(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(photo) = self.photos.get(index).filter(|photo| !self.as_files && can_edit(photo)) else { return };
-        let (source, before) = match &photo.edits {
-            Some(edited) => (edited.0.clone(), edited.1.clone()),
-            None => (photo.original.clone(), Edits::default()),
+        let (source, before, scene) = match &photo.edits {
+            Some(edited) => (**edited).clone(),
+            None => (photo.original.clone(), Edits::default(), Scene::default()),
         };
         let which = photo.path.clone();
         let seen = hidden::handle(window).and_then(grab::grab);
         let (owner, brushes) = (cx.weak_entity(), self.editor.brushes.clone());
-        let editor = cx.new(|cx| Editor::new(owner, which, source, before, brushes, cx));
+        let editor = cx.new(|cx| Editor::new(owner, which, source, before, scene, brushes, cx));
         editor.update(cx, |editor, cx| editor.load(seen, window, cx));
         window.focus(&editor.focus_handle(cx), cx);
         self.editor.open = Some(editor);
@@ -237,7 +239,7 @@ impl Rustgram {
         let check = photo.spoken.is_some().then(|| icon("player_player_check", c("windowActiveTextFg"), scale));
         let check = check.map(|check| check.absolute().right(px(12.)).top(px(5.)));
         let entry = match photo.voice {
-            true => menu_item("editor-voice", "menu_sound_enable", voice, scale).children(check).on_click(cx.listener(move |this, _, _, cx| {
+            true => menu_item("editor-voice", "menu_sound_enable", voice, scale).pr(px(40.)).children(check).on_click(cx.listener(move |this, _, _, cx| {
                 this.editor.offer = None;
                 this.mark_voice(index, cx);
             })),
@@ -260,9 +262,13 @@ impl Rustgram {
         cx.notify();
     }
 
-    /// Esc and the back button of the mouse, which come past the editor. False
-    /// when it is not open.
+    /// Esc and the back button of the mouse, which come past the editor and its
+    /// menu in the box. False when neither is open.
     pub fn editor_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.editor.offer.take().is_some() {
+            cx.notify();
+            return true;
+        }
         let Some(editor) = self.editor.open.clone() else { return false };
         editor.update(cx, |editor, cx| editor.cancel(window, cx));
         true
@@ -308,13 +314,13 @@ pub fn can_edit(photo: &Attachment) -> bool {
 }
 
 /// What goes into the box after the editor
-fn finished(photo: &RgbImage, source: PathBuf, edits: Edits) -> anyhow::Result<Attachment> {
+fn finished(photo: &RgbImage, source: PathBuf, edits: Edits, scene: Scene) -> anyhow::Result<Attachment> {
     let dir = outgoing();
     if edits.is_none() {
         return attach::prepare(&Source::File(source), &dir);
     }
     let ready = attach::prepare_picture(draw::bake(photo, &edits)?, &dir)?;
-    Ok(Attachment { edits: Some(Arc::new((source, edits))), ..ready })
+    Ok(Attachment { edits: Some(Arc::new((source, edits, scene))), ..ready })
 }
 
 fn bounds(rect: Rect) -> Bounds<Pixels> {
@@ -342,6 +348,7 @@ impl Editor {
         which: PathBuf,
         source: PathBuf,
         before: Edits,
+        scene: Scene,
         brushes: Brushes,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -351,6 +358,7 @@ impl Editor {
             which,
             source,
             photo: None,
+            story: false,
             enhance: before.enhance,
             enhanced: None,
             enhancing: false,
@@ -364,7 +372,7 @@ impl Editor {
             crop: Rect::default(),
             turn: before.turn,
             ratio: crop::FREE,
-            scene: Scene::new(before.items.clone()),
+            scene,
             before,
             picker: Picker::default(),
             kept: None,
@@ -477,8 +485,8 @@ impl Editor {
         };
         self.saving = true;
         cx.notify();
-        let source = self.source.clone();
-        let work = cx.background_executor().spawn(async move { finished(&photo, source, edits) });
+        let (source, scene) = (self.source.clone(), self.scene.clone());
+        let work = cx.background_executor().spawn(async move { finished(&photo, source, edits, scene) });
         let (owner, which) = (self.owner.clone(), self.which.clone());
         cx.spawn_in(window, async move |this, cx| {
             let ready = work.await;
@@ -536,7 +544,7 @@ impl Editor {
     fn enhance_by(&mut self, notches: f32, at: Pt, cx: &mut Context<Self>) {
         let inside = self.view.is_some_and(|view| view.map_rect(self.canvas()).has(at));
         let amount = (self.enhance as f32 + (notches * 5.).round()).clamp(0., 100.) as u8;
-        if inside && !self.saving && amount != self.enhance {
+        if self.story && inside && !self.saving && amount != self.enhance {
             (self.enhance, self.enhanced_at) = (amount, Some(Instant::now()));
             cx.notify();
         }
@@ -959,12 +967,14 @@ impl Editor {
 
     /// The plate of a bar, so far from the lower edge
     fn pill(&self, bottom: f32) -> Div {
+        // Not wider than the window
+        let width = BAR_WIDTH.min(self.place.w + SKIP * 2.);
         div()
             .absolute()
             .bottom(px(bottom))
             .left_1_2()
-            .ml(px(-BAR_WIDTH / 2.))
-            .w(px(BAR_WIDTH))
+            .ml(px(-width / 2.))
+            .w(px(width))
             .h(px(BAR))
             .px(px(2.)) // photoEditorButtonBarPadding
             .rounded_full()

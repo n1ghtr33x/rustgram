@@ -21,18 +21,20 @@ const GAP: f32 = 4.;
 
 type Row = (Vec<SharedString>, &'static str);
 
-fn sections(paints: bool) -> Vec<(&'static str, Vec<Row>)> {
+fn sections(paints: bool, story: bool) -> Vec<(&'static str, Vec<Row>)> {
     let with = |modifier: &str, gesture: &'static str| -> Vec<SharedString> {
         vec![tf("lng_photo_editor_keys_gesture", &[("modifier", modifier), ("gesture", t(gesture))]).into()]
     };
     let keys = |names: &[&'static str]| -> Vec<SharedString> { names.iter().map(|name| SharedString::from(*name)).collect() };
     let last = ("", vec![(keys(&["?"]), t("lng_photo_editor_keys_legend"))]);
     if !paints {
-        let crop = vec![
+        let mut crop = vec![
             (keys(&["Ctrl"]), t("lng_photo_editor_keys_crop_room")),
             (with("Ctrl", "lng_photo_editor_keys_gesture_drag_edge"), t("lng_photo_editor_keys_crop_expand")),
-            (keys(&[t("lng_photo_editor_keys_wheel")]), t("lng_photo_editor_keys_enhance")),
         ];
+        if story {
+            crop.push((keys(&[t("lng_photo_editor_keys_wheel")]), t("lng_photo_editor_keys_enhance")));
+        }
         return vec![(t("lng_photo_editor_keys_crop"), crop), last];
     }
     let canvas = vec![
@@ -67,7 +69,7 @@ fn sections(paints: bool) -> Vec<(&'static str, Vec<Row>)> {
 
 impl Editor {
     pub(super) fn legend_rows(&self, window: &Window) -> Vec<Stateful<Div>> {
-        let sections = sections(self.paints);
+        let sections = sections(self.paints, self.story);
         // In the font of the keys, which is smaller than the usual one
         let wide = |key: &SharedString| {
             (measure(key, 1000., FontWeight::SEMIBOLD, window).0 / 13. * 12. + PADDING * 2. + 1.).clamp(LEAST, MOST)

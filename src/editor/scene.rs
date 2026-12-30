@@ -177,10 +177,6 @@ pub struct Scene {
 }
 
 impl Scene {
-    pub fn new(items: Vec<Item>) -> Self {
-        Self { items, ..Default::default() }
-    }
-
     /// Begins a change that takes several steps: `settle` makes one of them.
     pub fn hold(&mut self) {
         self.held.get_or_insert_with(|| self.items.clone());
@@ -433,11 +429,12 @@ mod tests {
 
     #[test]
     fn the_eraser_takes_strokes_only() {
-        let mut scene = Scene::new(vec![
+        let items = vec![
             line(Tool::Pen, &[(0., 0.), (10., 0.), (20., 0.)]),
             line(Tool::Pen, &[(0., 300.), (10., 300.)]),
             Item::Thing(thing((10., 0.), (40., 40.))),
-        ]);
+        ];
+        let mut scene = Scene { items, ..Default::default() };
         let rubbed = |scene: &Scene| scene.items.iter().map(|item| matches!(item, Item::Line(line) if !line.rubbed.is_empty())).collect::<Vec<_>>();
         scene.rub(5., &[(10., -20.), (10., 20.), (10., 5.)].into());
         assert_eq!(rubbed(&scene), [true, false, false]);
@@ -450,7 +447,8 @@ mod tests {
 
     #[test]
     fn things_change_their_places() {
-        let mut scene = Scene::new(vec![Item::Thing(thing((0., 0.), (90., 30.))), Item::Thing(thing((10., 0.), (20., 20.)))]);
+        let items = vec![Item::Thing(thing((0., 0.), (90., 30.))), Item::Thing(thing((10., 0.), (20., 20.)))];
+        let mut scene = Scene { items, ..Default::default() };
         assert_eq!((scene.find((10., 0.)), scene.find((-40., 0.)), scene.find((-40., 20.))), (Some(1), Some(0), None));
         scene.raise(0);
         assert_eq!(scene.items[1].thing().unwrap().size, (90., 30.));
