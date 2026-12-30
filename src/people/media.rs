@@ -401,8 +401,8 @@ impl Rustgram {
                 }
                 _ => ("menu_download", t("lng_media_download"), Action::Load),
             };
-            // A protected file is not saved: forbidsFileSave.
-            if icon == "menu_cancel" || !self.is_file_kept(peer, id) {
+            // AddSaveDocumentAction: a protected file is not offered to be saved.
+            if icon != "menu_download" || !self.is_file_kept(peer, id) {
                 let press: Press = Box::new(move |this, _, cx| this.press(peer, id, file, action, cx));
                 add("shared-file", icon, words, press);
             }

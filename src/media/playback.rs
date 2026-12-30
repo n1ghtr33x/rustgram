@@ -64,10 +64,6 @@ impl Rustgram {
             self.held_by_call = None;
             return;
         }
-        // DocumentSaveClickHandler::Save
-        if action == Action::Reveal && self.is_file_kept(chat, message) {
-            return self.tell_kept(cx);
-        }
         if let Some(path) = self.files.get(&file).cloned() {
             if !path.exists() {
                 self.notify_user("Файл не найден: возможно, его переместили или удалили".into(), cx);
@@ -83,6 +79,11 @@ impl Rustgram {
         } else if action == Action::Play {
             // What is only played goes into no list and to no folder.
             self.download_and(file, Some((chat, message)), cx);
+        } else if action == Action::Load && self.is_file_kept(chat, message) {
+            // allowsMediaDownloadControls: a film of a protected chat is only
+            // looked at, so it goes to no folder. A file that is clicked does,
+            // as in Telegram Desktop.
+            self.download(file, cx);
         } else {
             self.download_listed((chat, message), file, None, cx);
         }

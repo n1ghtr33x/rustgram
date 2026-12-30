@@ -229,12 +229,12 @@ impl Rustgram {
 
     /// What Telegram has refused can be written on, unless there is something
     /// else by now.
-    pub fn give_back(&mut self, id: i64, root: i64, text: &Written, cx: &mut Context<Self>) {
+    pub fn give_back(&mut self, id: i64, root: i64, text: &Written, answered: i64, cx: &mut Context<Self>) {
         let place = self.thread.as_ref().map_or(0, |thread| thread.root);
         let open = self.selected == Some(id) && place == root;
         let now = if open { self.unfinished(cx) } else { self.draft_of(id, root) };
         if now.is_none() {
-            self.on_draft(id, root, Draft::new(text, 0), cx);
+            self.on_draft(id, root, Draft::new(text, answered), cx);
         }
     }
 

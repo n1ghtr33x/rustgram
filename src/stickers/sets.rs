@@ -201,6 +201,8 @@ pub struct Sets {
     /// The sets that are chosen to do something with all of them
     chosen: Vec<i64>,
     pull: Option<Pull>,
+    /// The sets were changed while a row was being dragged
+    stale: bool,
     /// A menu and where it is open
     pub menu: Option<(Menu, Point<Pixels>)>,
 }
@@ -554,10 +556,15 @@ impl Rustgram {
     }
 
     /// The sets were changed, perhaps on another device: the list on the
-    /// screen is written back as a whole when a row is moved.
+    /// screen is written back as a whole when a row is moved. A row that is
+    /// being dragged is let go first.
     pub fn sets_moved(&mut self, kind: StickerType, cx: &mut Context<Self>) {
-        if self.sets.pack.kind() == kind && self.sets.tab == Tab::Mine && !cx.has_active_drag() {
-            self.refresh_sets(cx);
+        if self.sets.pack.kind() != kind || self.sets.tab != Tab::Mine {
+            return;
+        }
+        match self.sets.pull.is_some() {
+            true => self.sets.stale = true,
+            false => self.refresh_sets(cx),
         }
     }
 
@@ -893,6 +900,9 @@ impl Rustgram {
         cx.notify();
         if let Some(top) = pull.top {
             self.move_set(pull.at, place(top, self.sets.rows.len()), cx);
+        }
+        if std::mem::take(&mut self.sets.stale) {
+            self.refresh_sets(cx);
         }
     }
 

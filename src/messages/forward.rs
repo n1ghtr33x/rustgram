@@ -306,7 +306,7 @@ impl Rustgram {
                 if let Some(back) = back {
                     this.passing_back(to, root, back);
                     if let Some(written) = written {
-                        this.give_back(to, root, &written, cx);
+                        this.give_back(to, root, &written, 0, cx);
                     }
                 }
                 if let Some(text) = text {
