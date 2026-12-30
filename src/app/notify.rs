@@ -1089,6 +1089,7 @@ impl Rustgram {
     fn toasts_off(&self) -> bool {
         let layout = &self.layout;
         layout.quiet
+            || layout.quiet_accounts.contains(&self.number)
             || layout.one_account && !self.shown
             || busy()
             || layout.focus_assist && focus_assist()

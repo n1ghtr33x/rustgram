@@ -398,6 +398,7 @@ impl Rustgram {
             || self.panel_escape(window, cx)
             || self.forums.menu.take().is_some()
             || self.folder_menu.take().is_some()
+            || self.account_menu.take().is_some()
             || self.chat_list.archive_menu.take().is_some()
             || self.when_shut()
             || self.close_shortcut_menu(cx)
