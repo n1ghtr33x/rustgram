@@ -1,6 +1,7 @@
 //! The main window. Numbers are Telegram Desktop's own, named in comments
 //! after the `.style` entries they come from.
 
+use crate::kit::lang::t;
 use crate::{
     kit::anim,
     media::attach::Attachment,
@@ -243,6 +244,7 @@ pub struct Rustgram {
     pub albums: crate::stories::albums::Albums,
     /// The reaction of a double click, once Telegram has told it
     pub quick: Option<model::ReactionKind>,
+    pub reactions: crate::settings::window::Reactions,
     /// Whether the picture being chosen is only suggested to its person
     pub suggesting: bool,
     /// Whether chats show which folders they are in
@@ -441,6 +443,8 @@ pub struct Rustgram {
     pub profile_menu: Option<Point<Pixels>>,
     /// The menu of a whole chat
     pub chat_menu: Option<(i64, Point<Pixels>)>,
+    /// The menu of an account in the main menu
+    pub account_menu: Option<(u32, Point<Pixels>)>,
     pub folder_menu: Option<(i32, Point<Pixels>)>,
     pub dialog: Option<Dialog>,
     pub boxes: crate::kit::boxes::Boxes,
@@ -481,7 +485,7 @@ impl Rustgram {
             TextInput::new(crate::kit::lang::t("lng_dlg_filter"), cx)
         });
         let caption = cx.new(|cx| {
-            TextInput::new("Добавить подпись...", cx)
+            TextInput::new(t("lng_story_caption_ph"), cx)
                 .multiline()
                 .rich()
         });
@@ -497,11 +501,11 @@ impl Rustgram {
             }
         });
         let find_input = cx.new(|cx| {
-            TextInput::new("Поиск в чате", cx)
+            TextInput::new(t("own_search_in_the_chat"), cx)
         });
         cx.subscribe(&find_input, |this, _, _, cx| this.find(cx)).detach();
         let story_reply = cx.new(|cx| {
-            TextInput::new("Ответить...", cx).multiline()
+            TextInput::new(t("own_reply"), cx).multiline()
         });
         cx.subscribe_in(&story_reply, window, |this, _, event, window, cx| match event {
             InputEvent::Submitted => this.answer_story(window, cx),
@@ -585,6 +589,7 @@ impl Rustgram {
             names: Default::default(),
             albums: Default::default(),
             quick: None,
+            reactions: Default::default(),
             suggesting: false,
             folder_tags: false,
             looks: Vec::new(),
@@ -690,6 +695,7 @@ impl Rustgram {
             profile_menu: None,
             chosen: Default::default(),
             chat_menu: None,
+            account_menu: None,
             folder_menu: None,
             dialog: None,
             boxes: Default::default(),

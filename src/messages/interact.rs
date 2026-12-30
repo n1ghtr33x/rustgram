@@ -1,12 +1,13 @@
 //! The parts of a message that answer to clicks: buttons of bots, polls and
 //! the way to the comments. Also what their clicks and links do.
 
+use crate::kit::lang::{say, t, word};
 use crate::{
     kit::boxes::Dialog,
     kit::emoji,
     kit::icons::icon,
     kit::lang::tf,
-    telegram::model::{self, Button, ButtonLook, Message, Poll, Press, Reaction, ReactionKind, plural},
+    telegram::model::{self, Button, ButtonLook, Message, Poll, Press, Reaction, ReactionKind},
     messages::reactions::{self, Face},
     messages::rich::Link,
     kit::theme::c,
@@ -88,7 +89,7 @@ pub fn short_count(n: i32) -> String {
 impl Rustgram {
     pub fn copy_text(&mut self, text: String, cx: &mut Context<Self>) {
         crate::app::hidden::copy(cx, ClipboardItem::new_string(text));
-        self.notify_user("Скопировано".into(), cx);
+        self.notify_user(t("own_copied").into(), cx);
     }
 
     /// What is selected in the open chat.
@@ -115,7 +116,7 @@ impl Rustgram {
             // The words may promise something else than the address.
             Link::Hidden(url) => match web_address(&url) {
                 Some(url) => self.ask(Dialog::Open(url), window, cx),
-                None => self.notify_user("Такие ссылки не поддерживаются".into(), cx),
+                None => self.notify_user(t("own_such_links_are_not").into(), cx),
             },
             Link::Mention(name) => {
                 self.open_public(name.trim_start_matches('@').to_string(), None, window, cx)
@@ -147,7 +148,7 @@ impl Rustgram {
     pub fn open_address(&mut self, url: &str, cx: &mut Context<Self>) {
         match web_address(url) {
             Some(url) => cx.open_url(&url),
-            None => self.notify_user("Такие ссылки не поддерживаются".into(), cx),
+            None => self.notify_user(t("own_such_links_are_not").into(), cx),
         }
     }
 
@@ -232,7 +233,7 @@ impl Rustgram {
     ) {
         self.menu = None;
         if kind == ReactionKind::Paid {
-            self.notify_user("Платные реакции пока не поддерживаются".into(), cx);
+            self.notify_user(t("own_paid_reactions_are_not").into(), cx);
             return;
         }
         let found = self.message(chat, message).map(|m| {
@@ -633,8 +634,8 @@ pub fn comments_bar(
 
 pub fn comments_label(count: i32) -> String {
     match count {
-        ..=0 => "Прокомментировать".into(),
-        n => format!("{n} {}", plural(n, ["комментарий", "комментария", "комментариев"])),
+        ..=0 => t("lng_comments_open_none").into(),
+        n => format!("{n} {}", word(n, "own_word_comments")),
     }
 }
 
@@ -663,11 +664,11 @@ pub fn poll_view(
     let come = now.first().map_or(0., |now| now.shown);
     let picks = context.picks.get(&(chat, id));
     let kind = match (poll.closed, poll.quiz.is_some(), poll.anonymous) {
-        (true, ..) => "Итоги опроса",
-        (false, true, true) => "Анонимная викторина",
-        (false, true, false) => "Викторина",
-        (false, false, true) => "Анонимный опрос",
-        (false, false, false) => "Опрос",
+        (true, ..) => t("own_poll_results"),
+        (false, true, true) => t("lng_polls_anonymous_quiz"),
+        (false, true, false) => t("lng_polls_public_quiz"),
+        (false, false, true) => t("lng_polls_anonymous"),
+        (false, false, false) => t("lng_context_poll_message_tab"),
     };
     let options = poll.options.iter().zip(now).enumerate().map(|(i, (option, now))| {
         let view = context.view.clone();
@@ -771,13 +772,13 @@ pub fn poll_view(
     });
     let ready = picks.is_some_and(|picks| !picks.is_empty());
     let voters = if poll.quiz.is_some() {
-        ["ответ", "ответа", "ответов"]
+        "own_word_answers"
     } else {
-        ["голос", "голоса", "голосов"]
+        "own_word_votes"
     };
     let total = match poll.total {
-        0 => "Нет голосов".to_string(),
-        n => format!("{n} {}", plural(n, voters)),
+        0 => t("lng_polls_votes_none").to_string(),
+        n => format!("{n} {}", word(n, voters)),
     };
     let view = context.view.clone();
     div()
@@ -799,7 +800,7 @@ pub fn poll_view(
                         let _ = view.update(cx, |this, cx| this.submit_picks(chat, id, cx));
                     })
                 })
-                .child(if ready { "Проголосовать".to_string() } else { total })
+                .child(if ready { t("lng_view_button_boost").to_string() } else { total })
                 .into_any_element()
         } else {
             div().mt(px(4.)).text_color(dim).child(total).into_any_element()
@@ -810,8 +811,8 @@ pub fn poll_view(
 pub fn story_time(date: i64) -> String {
     let age = (model::now() - date).max(0) / 60;
     match age {
-        0 => "только что".into(),
-        1..60 => format!("{age} {} назад", plural(age as i32, ["минуту", "минуты", "минут"])),
+        0 => t("lng_mediaview_just_now").into(),
+        1..60 => say("own_ago", &[("age", &age), ("value", &(word(age as i32, "own_word_minutes_past")))]),
         _ => model::date_time(date),
     }
 }

@@ -3,12 +3,21 @@
 //! only opens a place or shows a question, so whoever can start programs can
 //! do no more with it than the user sees.
 
-use crate::{app::accounts::Shell, app::keys::Keys, app::lock, app::login::Login, messages::interact::is_telegram};
+use crate::{
+    app::accounts::Shell, app::keys::Keys, app::lock, app::login::Login, kit::boxes::Dialog,
+    messages::interact::is_telegram,
+};
 use gpui::{Context, Window};
-use std::sync::Mutex;
+use std::{path::Path, sync::Mutex};
 
 /// As much of a link as Telegram Desktop looks at
 pub const LONGEST: usize = 8192;
+
+/// Stands before the files that Explorer gives: `-sendpath` of the launcher
+pub const SEND: &str = "--send-to";
+/// As much as is taken of their names, and how many of them
+pub const LONGEST_FILES: usize = 65536;
+const MOST_FILES: usize = 100;
 
 /// The link that waits until the user has signed in and typed the passcode.
 /// The user looks at one place at a time, so the newest one is enough.
@@ -36,6 +45,20 @@ pub fn checked(text: &str) -> Option<String> {
 /// told to write it, or just a link
 pub fn given(words: impl Iterator<Item = String>) -> Option<String> {
     words.skip(1).find_map(|word| checked(&word))
+}
+
+/// `SEND` and whole paths behind it, one in a line. Only those of files that
+/// are there stay, and nothing is sent before the user chooses a chat.
+pub fn files(text: &str) -> Option<String> {
+    let there = |path: &&str| Path::new(path).is_absolute() && Path::new(path).is_file();
+    let paths: Vec<&str> = text.strip_prefix(SEND)?.lines().filter(there).take(MOST_FILES).collect();
+    (!paths.is_empty()).then(|| format!("{SEND}\n{}", paths.join("\n")))
+}
+
+/// The same from the words of a launch
+pub fn sent(words: impl Iterator<Item = String>) -> Option<String> {
+    let words: Vec<String> = words.skip_while(|word| word != SEND).collect();
+    files(&words.join("\n"))
 }
 
 /// Keeps a link until it can be followed.
@@ -81,6 +104,10 @@ impl Shell {
             // hideSettingsAndLayer
             (this.settings, this.drawer) = (None, false);
             Keys::guard_enter(cx);
+            if let Some(files) = link.strip_prefix(SEND) {
+                let files = files.lines().skip(1).map(Into::into).collect();
+                return this.ask(Dialog::SendFiles(files), window, cx);
+            }
             // The link that lets another program in is for `press_oauth` alone.
             match crate::messages::quick::is_outer(&link) {
                 true => this.press_oauth(link, window, cx),
@@ -113,6 +140,16 @@ mod tests {
         assert_eq!(given("rustgram.exe https://t.me/durov").as_deref(), Some("https://t.me/durov"));
         assert_eq!(given("rustgram.exe --autostart"), None);
         assert_eq!(given("tg://settings"), None);
+    }
+
+    #[test]
+    fn only_files_that_are_there_come_in() {
+        let own = std::env::current_exe().unwrap().to_string_lossy().into_owned();
+        let words = |all: &[&str]| sent(all.iter().map(|word| word.to_string()));
+        assert_eq!(words(&["rustgram.exe", SEND, &own, "C:\\no such.txt"]), Some(format!("{SEND}\n{own}")));
+        assert_eq!(words(&["rustgram.exe", SEND, "Cargo.toml", "tg://resolve?domain=a"]), None);
+        assert_eq!(words(&["rustgram.exe", &own]), None);
+        assert_eq!(checked(&format!("{SEND}\n{own}")), None);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! The pictures of a video call: from the camera, the screen or a window to the
 //! library, and from there to the program.
 
+use crate::kit::lang::{say, t};
 use crate::{calls::call_sound::Running, calls::computer_sound::Whose, media::record};
 use anyhow::{Context as _, Result, ensure};
 use gpui::RenderImage;
@@ -559,7 +560,7 @@ pub fn sources() -> [Vec<(String, String)>; 2] {
     let alone = screens.len() == 1;
     let name = |(i, (name, area)): (usize, (String, RECT))| {
         let (w, h) = sides(&area);
-        let title = if alone { "Весь экран".into() } else { format!("Экран {}", i + 1) };
+        let title = if alone { t("own_entire_screen").into() } else { say("own_screen_2", &[("value", &(i + 1))]) };
         (format!("{SCREENS}{name}"), format!("{title}, {w}×{h}"))
     };
     [screens.into_iter().enumerate().map(name).collect(), windows()]

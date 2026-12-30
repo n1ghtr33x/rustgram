@@ -1,6 +1,7 @@
 //! Search inside the open chat: the field in place of the top bar, the list of
 //! what was found and the words that are marked in the messages.
 
+use crate::kit::lang::{say, t};
 use crate::{
     chats::rows::veiled_text,
     kit::emoji,
@@ -114,11 +115,11 @@ impl Finder {
             _ if self.query.is_empty() && !self.filters.active() && self.tag.is_none() => {
                 String::new()
             }
-            _ if self.failed => "Ошибка".into(),
-            _ if self.loading && self.found.is_empty() => "Поиск...".into(),
-            _ if self.found.is_empty() => "Не найдено".into(),
-            Some(at) => format!("{} из {}", at + 1, self.total),
-            None => format!("Найдено: {}", self.total),
+            _ if self.failed => t("own_error").into(),
+            _ if self.loading && self.found.is_empty() => t("own_searching").into(),
+            _ if self.found.is_empty() => t("own_not_found").into(),
+            Some(at) => say("own_of", &[("value", &(at + 1)), ("total", &self.total)]),
+            None => say("own_found_2", &[("total", &self.total)]),
         }
     }
 }
@@ -439,7 +440,7 @@ impl Rustgram {
                                 .justify_center()
                                 .cursor_pointer()
                                 .text_color(c("windowActiveTextFg"))
-                                .child(if finder.loading { "Загрузка..." } else { "Показать ещё" })
+                                .child(if finder.loading { t("lng_community_chat_loading") } else { t("lng_view_button_full_article") })
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     if !this.finder.loading {
                                         this.find_page(None, cx);

@@ -1,6 +1,7 @@
 //! What has not been read in the open chat: the line above it, marking as
 //! read what is seen, and the buttons to mentions and reactions.
 
+use crate::kit::lang::{say, t};
 use crate::{
     telegram::model::{Chat, Message},
     telegram::td::HISTORY,
@@ -77,7 +78,7 @@ pub fn line(wide: bool) -> gpui::Div {
                     .w_full()
                     .when(wide, |el| el.max_w(px(crate::ui::WIDE_LINE)))
                     .text_center()
-                    .child("Непрочитанные сообщения"),
+                    .child(t("lng_unread_bar_some")),
             )
     )
 }
@@ -254,13 +255,13 @@ impl Rustgram {
         }
         cx.notify();
         let Some(client) = client else { return };
-        const FAILURE: &str = "Не удалось прочитать";
+        const FAILURE: &str = "own_could_not_mark_as_read";
         match thing {
             Thing::Mention => {
-                self.attempt(FAILURE, cx, functions::read_all_chat_mentions(id, client))
+                self.attempt(t(FAILURE), cx, functions::read_all_chat_mentions(id, client))
             }
             Thing::Reaction => {
-                self.attempt(FAILURE, cx, functions::read_all_chat_reactions(id, client))
+                self.attempt(t(FAILURE), cx, functions::read_all_chat_reactions(id, client))
             }
         }
     }
@@ -298,7 +299,7 @@ impl Rustgram {
                 let FoundChatMessages::FoundChatMessages(found) = match found {
                     Ok(found) => found,
                     Err(error) => {
-                        this.notify_user(format!("Не удалось найти: {}", error.message), cx);
+                        this.notify_user(say("own_could_not_find", &[("message", &error.message)]), cx);
                         return;
                     }
                 };

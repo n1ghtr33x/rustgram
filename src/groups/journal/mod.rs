@@ -416,8 +416,9 @@ impl Rustgram {
     }
 
     fn deed_message(&mut self, told: Told, who: i64, date: i64, cx: &mut Context<Self>) -> Message {
+        let chat = self.log.as_ref().map_or(0, |log| log.chat);
         let mut fetched = |this: &mut Self, content: &MessageContent| {
-            this.fetch_content_in(ChatKind::Group, content, cx);
+            this.fetch_content_in((chat, ChatKind::Group), content, cx);
             content_media(content).map(|(media, _)| media)
         };
         let page = |before: Before, picture: Option<crate::telegram::model::Media>| Page {

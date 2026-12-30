@@ -1,9 +1,10 @@
 //! Labels of folders on chats, and the search over posts of all channels, which
 //! Telegram gives only a few times a day.
 
+use crate::kit::lang::{say, t, word};
 use crate::{
     kit::emoji,
-    telegram::model::{ALL, ARCHIVE, Chat, plural},
+    telegram::model::{ALL, ARCHIVE, Chat},
     kit::theme::{self, c},
     ui::Rustgram,
 };
@@ -34,7 +35,7 @@ impl Rustgram {
             // Telegram tells when it has changed; without Premium it refuses.
             Some(client) => {
                 let request = functions::toggle_chat_folder_tags(on, client);
-                self.attempt("Метки не включились, для них нужен Telegram Premium", cx, request);
+                self.attempt(t("own_the_tags_did_not"), cx, request);
             }
             None => self.folder_tags = on,
         }
@@ -100,7 +101,7 @@ impl Rustgram {
                         .bg(c("windowBgActive"))
                         .text_color(c("windowFgActive"))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(emoji::text(&format!("Найти «{}»", self.global.query)))
+                        .child(emoji::text(&say("own_find", &[("query", &self.global.query)])))
                         .on_click(cx.listener(|this, _, _, cx| this.find_posts(cx))),
                 )
             })
@@ -116,14 +117,14 @@ fn may_search(limits: &types::PublicPostSearchLimits) -> bool {
 fn limit_words(limits: &types::PublicPostSearchLimits) -> String {
     let left = limits.remaining_free_query_count;
     if limits.is_current_query_free {
-        "Этот поиск не считается".into()
+        t("own_this_search_is_not").into()
     } else if left > 0 {
-        let word = plural(left, ["бесплатный поиск", "бесплатных поиска", "бесплатных поисков"]);
-        format!("На сегодня: {left} {word}")
+        let word = word(left, "own_word_free_searches");
+        say("own_for_today", &[("left", &left), ("word", &word)])
     } else {
         let hours = (limits.next_free_query_in + 3599) / 3600;
-        let word = plural(hours, ["час", "часа", "часов"]);
-        format!("Бесплатные поиски закончились. Следующий будет через {hours} {word}.")
+        let word = word(hours, "own_word_hours");
+        say("own_the_free_searches_are", &[("hours", &hours), ("word", &word)])
     }
 }
 

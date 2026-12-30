@@ -1,6 +1,7 @@
 //! Small things around calls, large emoji and one's own sticker sets: rating a
 //! call, the animation a tap on an emoji plays for both sides, renaming a set.
 
+use crate::kit::lang::{say, t};
 use crate::{
     kit::boxes::Dialog,
     kit::emoji,
@@ -25,15 +26,15 @@ const GROW: f32 = 1. + 0.245 * 2.;
 const SHIFT: f32 = 21. / 240.;
 
 const PROBLEMS: [(&str, CallProblem); 9] = [
-    ("Эхо", CallProblem::Echo),
-    ("Посторонний шум", CallProblem::Noise),
-    ("Звук прерывался", CallProblem::Interruptions),
-    ("Голос искажался", CallProblem::DistortedSpeech),
-    ("Не было слышно собеседника", CallProblem::SilentRemote),
-    ("Собеседник не слышал меня", CallProblem::SilentLocal),
-    ("Звонок оборвался", CallProblem::Dropped),
-    ("Видео искажалось", CallProblem::DistortedVideo),
-    ("Нечёткое видео", CallProblem::PixelatedVideo),
+    ("own_echo", CallProblem::Echo),
+    ("own_background_noise", CallProblem::Noise),
+    ("own_the_sound_was_interrupted", CallProblem::Interruptions),
+    ("own_the_voice_was_distorted", CallProblem::DistortedSpeech),
+    ("own_i_could_not_hear", CallProblem::SilentRemote),
+    ("own_the_other_side_could", CallProblem::SilentLocal),
+    ("own_the_call_was_dropped", CallProblem::Dropped),
+    ("own_the_video_was_distorted", CallProblem::DistortedVideo),
+    ("own_the_video_was_blurry", CallProblem::PixelatedVideo),
 ];
 
 /// What the user thinks of a call that is over
@@ -99,7 +100,7 @@ impl Rustgram {
         let (problems, stars) = (rating.told(), rating.stars);
         let request =
             functions::send_call_rating(rating.call, stars, String::new(), problems, client);
-        self.attempt("Не удалось отправить оценку", cx, request);
+        self.attempt(t("own_could_not_send_the"), cx, request);
     }
 
     pub fn rating_box(&self, rating: &Rating, scale: f32, cx: &mut Context<Self>) -> Div {
@@ -121,7 +122,7 @@ impl Rustgram {
             let on = rating.problems.contains(&at);
             let id = ("rate-problem", at);
             div().id(id).child(
-                crate::kit::boxes::checkbox("rate-check", label.to_string(), on, scale).on_click(
+                crate::kit::boxes::checkbox("rate-check", t(label).to_string(), on, scale).on_click(
                     cx.listener(move |this, _, _, cx| {
                         if let Some(rating) = this.rating() {
                             match rating.problems.iter().position(|other| *other == at) {
@@ -135,7 +136,7 @@ impl Rustgram {
             )
         });
         div()
-            .child("Как вам качество связи?")
+            .child(t("own_how_was_the_quality"))
             .child(div().flex().justify_center().gap(px(10.)).py(px(12.)).children(stars))
             .children(problems)
     }
@@ -202,7 +203,7 @@ impl Rustgram {
     pub fn drop_calls(&mut self, revoke: bool, cx: &mut Context<Self>) {
         let Some(client) = self.client() else { return };
         let request = functions::delete_all_call_messages(revoke, client);
-        self.attempt("Не удалось очистить журнал", cx, request);
+        self.attempt(t("own_could_not_clear_the"), cx, request);
     }
 
     pub fn ask_set_name(
@@ -213,7 +214,7 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) {
         self.sets.menu = None;
-        let field = self.box_field("Название набора", &title, window, cx);
+        let field = self.box_field(t("lng_sticker_pack_name"), &title, window, cx);
         self.ask(Dialog::SetName { name, field }, window, cx);
     }
 
@@ -243,7 +244,7 @@ impl Rustgram {
             let _ = this.update(cx, |this, cx| {
                 if let Err(error) = done {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.notify_user(format!("Не получилось: {}", error.message), cx);
+                    this.notify_user(say("own_it_did_not_work", &[("message", &error.message)]), cx);
                 }
                 this.reload_stickers(cx);
                 this.refresh_sets(cx);

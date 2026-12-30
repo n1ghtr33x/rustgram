@@ -1,5 +1,6 @@
 //! Who sees what, and who is blocked.
 
+use crate::kit::lang::say;
 use super::*;
 use crate::{
     kit::backdrop::{self, Lines},
@@ -248,13 +249,13 @@ impl Rustgram {
         let now = self.settings.as_ref().and_then(|settings| settings.idle.get(&idle).copied());
         let text = match idle {
             Idle::Session => {
-                "Если на устройстве не заходить в Telegram дольше этого срока, сеанс завершится сам."
+                t("own_if_telegram_is_not")
             }
             Idle::Account => {
-                "Если не заходить в Telegram дольше этого срока, аккаунт удалится вместе со всей перепиской."
+                t("own_if_you_do_not_open")
             }
             Idle::Messages => {
-                "Сообщения в новых личных чатах будут удаляться у всех через это время. Уже открытых чатов это не касается."
+                t("own_messages_in_new_private")
             }
         };
         let mut list = div().mt(px(8.)).mx(px(-24.));
@@ -276,7 +277,7 @@ impl Rustgram {
             if let Err(error) = functions::set_read_date_privacy_settings(wanted, client).await {
                 let _ = this.update(cx, |this, cx| {
                     this.change_settings(|settings| settings.read_date = Some(!show), cx);
-                    this.notify_user(format!("Не удалось изменить: {}", error.message), cx);
+                    this.notify_user(say("own_could_not_change_it", &[("message", &error.message)]), cx);
                 });
             }
         })
@@ -420,7 +421,7 @@ impl Rustgram {
             };
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(()) => this.notify_user("Сеанс завершён".into(), cx),
+                    Ok(()) => this.notify_user(t("own_the_session_is_over").into(), cx),
                     Err(error) => this.settings_failed(error, cx),
                 }
                 this.load_sessions(cx);
@@ -431,23 +432,23 @@ impl Rustgram {
 
     pub fn privacy_page(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let count = |count: Option<usize>| count.map_or("...".into(), |count| count.to_string());
-        let mut body = vec![head("Безопасность").into_any_element()];
+        let mut body = vec![head(t("lng_settings_security")).into_any_element()];
         for (id, label, value, page) in [
             (
                 "privacy-blocked",
-                "Чёрный список",
+                t("own_blocked_users"),
                 count(settings.blocked.total),
                 Page::Blocked,
             ),
             (
                 "privacy-sessions",
-                "Устройства",
+                t("own_devices"),
                 count(settings.sessions.as_ref().map(Vec::len)),
                 Page::Sessions,
             ),
             (
                 "privacy-sites",
-                "Сайты",
+                t("own_sites"),
                 count(settings.sites.as_ref().map(Vec::len)),
                 Page::Sites,
             ),
@@ -460,24 +461,24 @@ impl Rustgram {
         }
         let password = match settings.password.as_ref().map(|state| state.has_password) {
             None => "...",
-            Some(true) => "Включён",
-            Some(false) => "Выключен",
+            Some(true) => t("own_on"),
+            Some(false) => t("own_off_2"),
         };
         body.push(
-            row("privacy-password", "Облачный пароль", password.into())
+            row("privacy-password", t("lng_settings_cloud_password_start_title"), password.into())
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.turn_to(Page::Password, window, cx)
                 }))
                 .into_any_element(),
         );
-        let code = if self.layout.lock.is_some() { "Включён" } else { "Выключен" };
+        let code = if self.layout.lock.is_some() { t("own_on") } else { t("own_off_2") };
         body.push(
-            row("privacy-code", "Код-пароль", code.into())
+            row("privacy-code", t("lng_wallet_protection_title"), code.into())
                 .on_click(cx.listener(|this, _, window, cx| this.turn_to(Page::Code, window, cx)))
                 .into_any_element(),
         );
         body.push(gap().into_any_element());
-        body.push(head("Конфиденциальность").into_any_element());
+        body.push(head(t("lng_settings_section_privacy")).into_any_element());
         for private in PRIVATE[..ROWS].iter().copied() {
             let value = settings.rules.get(&private).map_or("...".into(), |access| access.describe(private, |id| self.crowd(id)));
             body.push(
@@ -504,7 +505,7 @@ impl Rustgram {
         }
         body.push(gap().into_any_element());
         body.push(
-            row("close-friends", "Близкие друзья для историй", "Изменить".into())
+            row("close-friends", t("own_close_friends_for_stories"), t("lng_article_button_edit").into())
                 .on_click(cx.listener(|this, _, window, cx| this.ask_friends(window, cx)))
                 .into_any_element(),
         );
@@ -519,7 +520,7 @@ impl Rustgram {
         );
         let ttl = settings.idle.get(&Idle::Account).map_or("...".into(), |days| idle_name(*days));
         body.push(
-            row("account-ttl", "Удалить аккаунт, если не заходить", ttl)
+            row("account-ttl", t("own_delete_the_account_if"), ttl)
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.ask(Dialog::Idle(Idle::Account), window, cx)
                 }))
@@ -528,24 +529,24 @@ impl Rustgram {
         if let Some(on) = settings.read_date {
             body.push(gap().into_any_element());
             body.push(
-                toggle("read-date", "Показывать время прочтения", on)
+                toggle("read-date", t("own_show_the_time_of"), on)
                     .on_click(cx.listener(move |this, _, _, cx| this.show_read_date(!on, cx)))
                     .into_any_element(),
             );
-            let words = "Если выключить, вы тоже не увидите, когда прочитали ваши сообщения. С Premium увидите.";
+            let words = t("own_if_you_turn_it");
             body.push(note(words).into_any_element());
         }
         if let Some(archive) = self.chat_list.archive.rules.as_ref().filter(|_| self.chat_list.archive.strangers) {
             let on = archive.archive_and_mute_new_chats_from_unknown_users;
             body.push(gap().into_any_element());
             body.push(
-                toggle("hide-unknown", "Незнакомых сразу в архив", on)
+                toggle("hide-unknown", t("own_archive_strangers_at_once"), on)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.archive_rule(|rules| rules.archive_and_mute_new_chats_from_unknown_users = !on, cx)
                     }))
                     .into_any_element(),
             );
-            let words = "Новые чаты от людей не из контактов попадут в архив без уведомлений.";
+            let words = t("own_new_chats_from_people");
             body.push(note(words).into_any_element());
         }
         body.push(gap().into_any_element());
@@ -599,7 +600,7 @@ impl Rustgram {
     ) -> Vec<AnyElement> {
         let mut body = Vec::new();
         let Some(access) = settings.rules.get(&private) else {
-            return vec![note("Загружаем...").pt(px(14.)).into_any_element()];
+            return vec![note(t("own_loading")).pt(px(14.)).into_any_element()];
         };
         match private {
             Private::Forwards => body.push(self.forward_sample(access.who, scale).into_any_element()),

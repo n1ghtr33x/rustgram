@@ -1,6 +1,7 @@
 //! What has been sent to a chat, by kind: a section of a profile with its
 //! search, choosing several and the menu of one. info_media_list_widget.cpp.
 
+use crate::kit::lang::say;
 use crate::{
     kit::{
         boxes::Dialog,
@@ -147,7 +148,7 @@ impl Section {
             (Self::Voices, true) => "lng_media_audio_empty_search",
             (Self::Music, true) => "lng_media_song_empty_search",
             (Self::Music | Self::Tunes, _) => "lng_media_song_empty",
-            _ => return "Здесь пока ничего нет",
+            _ => return t("own_nothing_here_yet"),
         })
     }
 }
@@ -223,7 +224,7 @@ impl Rustgram {
                     Err(error) => {
                         eprintln!("TDLib: {} {}", error.code, error.message);
                         profile.next = 0;
-                        return this.notify_user(format!("Не удалось загрузить: {}", error.message), cx);
+                        return this.notify_user(say("own_could_not_load_2", &[("message", &error.message)]), cx);
                     }
                 };
                 profile.next = found.next_offset.parse().unwrap_or(0);
@@ -239,7 +240,7 @@ impl Rustgram {
                 files.extend(messages.iter().filter_map(|m| {
                     let media = m.media.as_ref().filter(|media| media.kind == MediaKind::Gif)?;
                     let file = media.clip?.file;
-                    autoplay::alone(cx.entity_id(), kind, media.kind, file).then_some(file)
+                    autoplay::alone(cx.entity_id(), (peer, kind), media.kind, file).then_some(file)
                 }));
                 this.want_files(&files, cx);
                 profile.shared.extend(messages);
@@ -342,7 +343,7 @@ impl Rustgram {
     fn media_forward(&mut self, ids: Vec<i64>, window: &mut Window, cx: &mut Context<Self>) {
         self.media_rights(ids, window, cx, |this, from, messages, rights, window, cx| {
             if !rights.forward {
-                return this.notify_user("Среди выбранных есть то, что нельзя переслать".into(), cx);
+                return this.notify_user(t("own_some_of_the_chosen").into(), cx);
             }
             this.ask_forward(Parcel { from, messages, nameless: false, may_hide: rights.copy }, window, cx);
         });
@@ -351,7 +352,7 @@ impl Rustgram {
     fn media_delete(&mut self, ids: Vec<i64>, window: &mut Window, cx: &mut Context<Self>) {
         self.media_rights(ids, window, cx, |this, chat, messages, rights, window, cx| {
             if !rights.alone && !rights.all {
-                return this.notify_user("Среди выбранных есть то, что нельзя удалить".into(), cx);
+                return this.notify_user(t("own_some_of_the_chosen_messages").into(), cx);
             }
             let messages = messages.iter().map(|message| message.id).collect();
             let choice = rights.alone && rights.all;
@@ -636,7 +637,7 @@ impl Rustgram {
         let picture = |media: &Media| self.files.get(&media.thumb).or_else(|| self.files.get(&media.file)).cloned();
         let kind = self.chat(chat).map_or(ChatKind::Private, |chat| chat.kind);
         let moving = media.as_ref().filter(|_| gif).zip(clip).and_then(|(media, clip)| {
-            if self.client().is_some() && !autoplay::alone(cx.entity_id(), kind, media.kind, clip.file) {
+            if self.client().is_some() && !autoplay::alone(cx.entity_id(), (chat, kind), media.kind, clip.file) {
                 return None;
             }
             let fit = side * scale / media.width.min(media.height).max(1.);

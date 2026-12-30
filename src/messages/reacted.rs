@@ -235,7 +235,7 @@ impl Rustgram {
         let name = person.map(|p| p.name.clone()).or(chat.map(|chat| chat.title.clone()));
         let photo = person.and_then(|p| self.files.get(&p.photo));
         let photo = photo.or(chat.and_then(|chat| chat.photo.as_ref()));
-        Face { id, name: name.unwrap_or_else(|| "Участник".into()), photo: photo.cloned() }
+        Face { id, name: name.unwrap_or_else(|| t("own_a_member_2").into()), photo: photo.cloned() }
     }
 
     /// The words and the photos in the row of the menu.

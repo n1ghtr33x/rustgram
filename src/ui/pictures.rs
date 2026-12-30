@@ -1,5 +1,6 @@
 //! Photos, videos, stickers and large emoji in messages.
 
+use crate::kit::lang::t;
 use super::*;
 use crate::{
     kit::emoji,
@@ -233,7 +234,7 @@ pub fn cell(
                                 .rounded(px(13.))
                                 .bg(c("msgDateImgBg"))
                                 .text_color(c("msgDateImgFg"))
-                                .child("Нажмите, чтобы посмотреть"),
+                                .child(t("own_press_to_view")),
                         )
                     })
                     .on_click(playback::viewing(context, message)),
@@ -363,7 +364,7 @@ pub fn custom_picture(
 impl RowContext {
     /// Whether a GIF or round message plays by itself here.
     pub fn alone(&self, kind: MediaKind, file: i32) -> bool {
-        autoplay::alone(self.view.entity_id(), self.kind, kind, file)
+        autoplay::alone(self.view.entity_id(), (self.chat, self.kind), kind, file)
     }
 
     /// Whether it moves, by itself or after a click.

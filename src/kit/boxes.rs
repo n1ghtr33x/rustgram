@@ -1,5 +1,6 @@
 //! Small boxes over the window: confirmations, a new contact, a QR code.
 
+use crate::kit::lang::{say, t};
 use crate::{
     app::keys::{Keys, typing},
     kit::anim,
@@ -98,6 +99,8 @@ pub enum Dialog {
     Pick { user: i64 },
     /// A text from a link, and the chat for it is to be chosen
     SendText(crate::telegram::written::Written),
+    /// The same with the files that Explorer has given
+    SendFiles(Vec<std::path::PathBuf>),
     Share { user: i64, to: i64 },
     Qr(String),
     /// Whether to open an address in the browser
@@ -144,8 +147,7 @@ pub enum Dialog {
     Talks { chat: i64 },
     Rate(crate::messages::taps::Rating),
     Login(crate::messages::quick::Login),
-    /// The reaction of a double click
-    Quick,
+
     /// The picture of a contact
     Face { user: i64 },
     /// The usernames of the user
@@ -164,6 +166,9 @@ pub enum Dialog {
     /// Windows decides whether it is night, and the user wants another theme
     /// (or, with none, the other time of day): the main button ends that.
     AutoNight(Option<crate::kit::theme::Theme>),
+    /// What a theme from a file looks like, and whether to keep it once it is on
+    ThemeFile(crate::settings::window::ThemeFile),
+    ThemeKeep(crate::settings::window::ThemeKeep),
     /// An accent colour of the user's own for the theme that is on
     Accent(crate::kit::theme::editor::Editor),
     /// The family that everything is written in
@@ -176,7 +181,7 @@ pub enum Dialog {
     /// Whether to connect through the proxy of a link
     UseProxy(tdlib_rs::types::Proxy),
     /// Whether to take the language of a link, English or Russian
-    Language { english: bool },
+    Language(crate::settings::window::interface::Tongue),
     /// The set of a sticker
     Stickers(crate::stickers::set_box::Set),
     /// The microphone and the speakers
@@ -192,6 +197,8 @@ pub enum Dialog {
     Form(crate::settings::account::Form),
     /// Exceptions of a privacy setting
     Except(crate::settings::account::Except),
+    /// The countries, with the field that looks for one
+    Country(Entity<TextInput>),
     /// Whether to open a mini app
     App(crate::bots::webapp::Launch),
     Pay(Box<crate::bots::pay::Bill>),
@@ -406,6 +413,7 @@ impl Rustgram {
             Dialog::Poll(making) => window.focus(&making.question.focus_handle(cx), cx),
             Dialog::Folder(editing) => window.focus(&editing.name.focus_handle(cx), cx),
             Dialog::Except(except) => window.focus(&except.find.focus_handle(cx), cx),
+            Dialog::Country(find) => window.focus(&find.focus_handle(cx), cx),
             Dialog::Form(form) => match form.fields.first() {
                 Some(field) => window.focus(&field.focus_handle(cx), cx),
                 None => window.focus(&self.dialog_focus, cx),
@@ -440,8 +448,8 @@ impl Rustgram {
 
     pub fn ask_contact(&mut self, user: i64, window: &mut Window, cx: &mut Context<Self>) {
         let person = self.people.get(&user).cloned().unwrap_or_default();
-        let first = self.box_field("Имя", &person.first, window, cx);
-        let last = self.box_field("Фамилия", &person.last, window, cx);
+        let first = self.box_field(t("lng_passport_first_name"), &person.first, window, cx);
+        let last = self.box_field(t("lng_passport_last_name"), &person.last, window, cx);
         self.ask(Dialog::Contact { user, first, last, share: false }, window, cx);
     }
 
@@ -513,6 +521,7 @@ impl Rustgram {
             Some(Dialog::LinkCall(Step::Invite { find, .. })) => find.clone(),
             Some(Dialog::Hand(hand)) => hand.find.clone(),
             Some(Dialog::Except(except)) => except.find.clone(),
+            Some(Dialog::Country(find)) => find.clone(),
             Some(Dialog::Font(fonts)) => fonts.find().clone(),
             Some(Dialog::Manage(manage)) => match manage.find() {
                 Some(find) => find.clone(),
@@ -584,6 +593,9 @@ impl Rustgram {
         if let Some(Dialog::Contacts(crate::people::contacts::Contacts::Making(page))) = &closed {
             self.making_closed(page, window, cx);
         }
+        if let Some(Dialog::ThemeKeep(keep)) = &closed {
+            self.theme_file_back(keep, cx);
+        }
         cx.notify();
     }
 
@@ -596,7 +608,7 @@ impl Rustgram {
         }
         match &self.dialog {
             None
-            | Some(Dialog::Pick { .. } | Dialog::Topic { .. } | Dialog::SendText(_) | Dialog::ToFolder { .. }) => return,
+            | Some(Dialog::Pick { .. } | Dialog::Topic { .. } | Dialog::SendText(_) | Dialog::SendFiles(_) | Dialog::ToFolder { .. }) => return,
             Some(Dialog::LinkCall(Step::Invite { to, .. })) if to.is_empty() => return,
             // It has to stay open when a chat refuses the messages.
             Some(Dialog::Forward { .. }) => return self.passing_submit(Default::default(), window, cx),
@@ -620,7 +632,7 @@ impl Rustgram {
                 return;
             }
             Some(Dialog::Contact { first, .. }) if first.read(cx).text().trim().is_empty() => {
-                self.notify_user("Введите имя".into(), cx);
+                self.notify_user(t("own_enter_a_name_2").into(), cx);
                 return;
             }
             Some(Dialog::Link { .. }) => {
@@ -743,7 +755,9 @@ impl Rustgram {
             }
             Dialog::Stickers(set) => self.keep_set(set, cx),
             Dialog::AutoNight(theme) => self.theme_auto_off(theme, cx),
-            Dialog::Accent(editor) => self.theme_accent_choose(editor.color(), cx),
+            Dialog::ThemeFile(file) => self.theme_file_try(file, window, cx),
+            Dialog::ThemeKeep(keep) => self.theme_file_keep(keep, cx),
+            Dialog::Accent(editor) => self.accent_save(&editor, cx),
             Dialog::Font(fonts) => self.font_save(fonts.family(), cx),
             Dialog::Wallpaper(_) => {}
             Dialog::Rate(rating) => self.send_rating(rating, cx),
@@ -765,13 +779,13 @@ impl Rustgram {
                 }
             }
             Dialog::Link { .. } | Dialog::Code { .. } | Dialog::Folder(_) | Dialog::ToFolder { .. } => {}
-            Dialog::Pick { .. } | Dialog::SendText(_) | Dialog::Qr(_) | Dialog::Alert(_) | Dialog::Notice(_) | Dialog::Look { .. } | Dialog::Talks { .. } => {}
-            Dialog::Quick | Dialog::QuickAction | Dialog::Face { .. } => {}
+            Dialog::Pick { .. } | Dialog::SendText(_) | Dialog::SendFiles(_) | Dialog::Qr(_) | Dialog::Alert(_) | Dialog::Notice(_) | Dialog::Look { .. } | Dialog::Talks { .. } => {}
+            Dialog::QuickAction | Dialog::Face { .. } => {}
             Dialog::Names | Dialog::OfferBirthday { .. } => {}
             Dialog::Login(login) => self.do_login(login, window, cx),
             Dialog::Crowd(_) | Dialog::Report(_) | Dialog::Proxies(_) => {}
             Dialog::UseProxy(proxy) => self.use_proxy(proxy, cx),
-            Dialog::Language { english } => self.change_layout(|layout| layout.english = english, cx),
+            Dialog::Language(tongue) => self.interface_choose(tongue, cx),
             Dialog::Contacts(_) | Dialog::Idle(_) | Dialog::Audience { .. } => {}
             Dialog::Saved | Dialog::Tune(_) => {}
             Dialog::Journal(_) | Dialog::Speaker { .. } => {}
@@ -799,7 +813,7 @@ impl Rustgram {
             Dialog::ClearStorage => self.clear_storage(cx),
             Dialog::ResetNotifications => self.reset_notifications(cx),
             Dialog::Except(except) => self.save_except(except, window, cx),
-            Dialog::Form(_) => {}
+            Dialog::Form(_) | Dialog::Country(_) => {}
             Dialog::ResetKeys => self.reset_shortcuts(cx),
             Dialog::CancelEdit => self.cancel_edit(cx),
             Dialog::Discard(asked) => self.discard_recording(asked, window, cx),
@@ -860,17 +874,17 @@ impl Rustgram {
                 let what = batch::messages(messages.len());
                 let note = match (choice, revoke) {
                     (true, _) => "",
-                    (false, true) if one => " Оно исчезнет у всех.",
-                    (false, true) => " Они исчезнут у всех.",
-                    (false, false) if one => " У остальных оно останется.",
-                    (false, false) => " У остальных они останутся.",
+                    (false, true) if one => t("own_it_will_disappear_for"),
+                    (false, true) => t("own_they_will_disappear_for"),
+                    (false, false) if one => t("own_it_will_stay_for"),
+                    (false, false) => t("own_they_will_stay_for"),
                 };
-                let note = format!("Удалить {what}?{note}");
+                let note = say("own_delete", &[("what", &what), ("note", &note)]);
                 let private = self.chat(*chat).is_some_and(|chat| chat.kind == ChatKind::Private);
                 let label = if private {
-                    format!("Также удалить для {}", name(*chat))
+                    say("own_also_delete_for", &[("value", &name(*chat))])
                 } else {
-                    "Удалить для всех".into()
+                    t("lng_delete_for_everyone_check").into()
                 };
                 let body = text(note).when(*choice, |el| {
                     el.child(checkbox("revoke", label, *revoke, scale).on_click(cx.listener(
@@ -882,17 +896,17 @@ impl Rustgram {
                         },
                     )))
                 });
-                ("", body, "Удалить", "attentionButtonFg")
+                ("", body, t("lng_box_delete"), "attentionButtonFg")
             }
             Dialog::Erase { chat, remove, revoke, choice } => {
                 let title = self.chat_name(*chat);
                 let note = if *remove {
-                    format!("Удалить чат «{title}» вместе со всей перепиской? Вернуть её не получится.")
+                    say("own_delete_the_chat_with", &[("title", &title)])
                 } else {
-                    format!("Удалить все сообщения в чате «{title}»? Вернуть их не получится.")
+                    say("own_delete_all_messages_in", &[("title", &title)])
                 };
                 let body = text(note).when(*choice, |el| {
-                    let label = format!("Также удалить для {title}");
+                    let label = say("own_also_delete_for_2", &[("title", &title)]);
                     el.child(checkbox("erase-both", label, *revoke, scale).on_click(cx.listener(
                         |this, _, _, cx| {
                             if let Some(Dialog::Erase { revoke, .. }) = &mut this.dialog {
@@ -903,46 +917,42 @@ impl Rustgram {
                     )))
                 });
                 let (head, action) = if *remove {
-                    ("Удаление чата", "Удалить")
+                    (t("own_deleting_a_chat"), t("lng_box_delete"))
                 } else {
-                    ("Очистка истории", "Очистить")
+                    (t("own_clearing_history"), t("lng_call_box_clear_button"))
                 };
                 (head, body, action, "attentionButtonFg")
             }
             Dialog::Leave { chat } => {
                 let channel = self.chat(*chat).is_some_and(|chat| chat.kind == ChatKind::Channel);
                 let (head, what) =
-                    if channel { ("Выход из канала", "канал") } else { ("Выход из группы", "группу") };
-                let note = format!("Покинуть {what} «{}»?", self.chat_name(*chat));
-                (head, text(note), "Покинуть", "attentionButtonFg")
+                    if channel { (t("own_leaving_a_channel"), t("lng_channel_badge")) } else { (t("own_leaving_a_group"), t("own_the_group")) };
+                let note = say("own_leave", &[("what", &what), ("value", &self.chat_name(*chat))]);
+                (head, text(note), t("lng_profile_action_short_leave"), "attentionButtonFg")
             }
             Dialog::StartRoom { chat } => {
-                let note = format!(
-                    "Начать звонок в «{}»? Участники увидят его в чате и смогут присоединиться. \
-                     Ваш микрофон сначала будет выключен.",
-                    self.chat_name(*chat)
-                );
-                ("", text(note), "Начать", "lightButtonFg")
+                let note = say("own_start_a_call_in", &[("value", &self.chat_name(*chat))]);
+                ("", text(note), t("lng_group_call_recording_start_button"), "lightButtonFg")
             }
             Dialog::LinkCall(step) => self.link_call_box(step, scale, cx),
             Dialog::EndRoom { chat: 0, .. } => (
                 self.room_word(0),
-                text("Завершить этот звонок для всех участников?".into()),
-                "Завершить",
+                text(t("own_end_this_call_for").into()),
+                t("own_end"),
                 "attentionButtonFg",
             ),
             Dialog::EndRoom { chat, .. } => {
-                let note = format!("Завершить звонок в «{}» для всех участников?", self.chat_name(*chat));
-                (self.room_word(*chat), text(note), "Завершить", "attentionButtonFg")
+                let note = say("own_end_the_call_in_for", &[("value", &self.chat_name(*chat))]);
+                (self.room_word(*chat), text(note), t("own_end"), "attentionButtonFg")
             }
             Dialog::Block { user } => (
-                "Блокировка",
-                text(format!("{} больше не сможет вам писать. Заблокировать?", name(*user))),
-                "Заблокировать",
+                t("own_blocking"),
+                text(say("own_will_no_longer_be", &[("value", &name(*user))])),
+                t("lng_blocked_list_confirm_ok"),
                 "attentionButtonFg",
             ),
             Dialog::Contact { user, first, last, share } => {
-                let label = format!("Показать мой номер: {}", name(*user));
+                let label = say("own_show_my_number", &[("value", &name(*user))]);
                 let body = div().child(field(first)).child(field(last)).child(
                     checkbox("share-phone", label, *share, scale).on_click(cx.listener(
                         |this, _, _, cx| {
@@ -953,21 +963,21 @@ impl Rustgram {
                         },
                     )),
                 );
-                ("Новый контакт", body, "Готово", "lightButtonFg")
+                (t("lng_add_contact_button"), body, t("lng_about_done"), "lightButtonFg")
             }
             Dialog::Link { text, url, .. } => {
                 let body = div().child(field(text)).child(field(url));
-                ("Ссылка", body, "Готово", "lightButtonFg")
+                (t("lng_create_group_link"), body, t("lng_about_done"), "lightButtonFg")
             }
             Dialog::Code { language, .. } => {
-                let body = text("Строки станут блоком кода. Язык можно не указывать.".into())
+                let body = text(t("own_the_lines_will_become").into())
                     .child(field(language));
-                ("Блок кода", body, "Готово", "lightButtonFg")
+                (t("own_block_of_code"), body, t("lng_about_done"), "lightButtonFg")
             }
             Dialog::RemoveContact { user } => (
-                "Удаление контакта",
-                text(format!("Удалить {} из контактов?", name(*user))),
-                "Удалить",
+                t("own_deleting_a_contact"),
+                text(say("own_delete_from_contacts", &[("value", &name(*user))])),
+                t("lng_box_delete"),
                 "attentionButtonFg",
             ),
             Dialog::SendText(written) => {
@@ -978,14 +988,29 @@ impl Rustgram {
                 });
                 let preview = text(written.text.to_string()).line_clamp(3);
                 let preview = preview.mb(px(10.)).text_color(c("windowSubTextFg"));
-                ("Куда отправить", div().child(preview).child(list), "", "lightButtonFg")
+                (t("own_send_to"), div().child(preview).child(list), "", "lightButtonFg")
+            }
+            Dialog::SendFiles(files) => {
+                let sent = files.clone();
+                let list = self.chat_picker("", &[], cx, move |this, to, window, cx| {
+                    this.close_dialog(window, cx);
+                    this.open(to, window, cx);
+                    // A group with topics shows them, and one of them has to be opened.
+                    if this.selected == Some(to) {
+                        this.attach(sent.iter().cloned().map(crate::media::attach::Source::File).collect(), window, cx);
+                    }
+                });
+                let names: Vec<_> = files.iter().filter_map(|file| file.file_name()).map(|name| name.to_string_lossy()).collect();
+                let preview = text(names.join(", ")).line_clamp(3);
+                let preview = preview.mb(px(10.)).text_color(c("windowSubTextFg"));
+                (t("own_send_to"), div().child(preview).child(list), "", "lightButtonFg")
             }
             Dialog::Pick { user } => {
                 let user = *user;
                 let list = self.chat_picker("", &[], cx, move |this, to, window, cx| {
                     this.ask(Dialog::Share { user, to }, window, cx)
                 });
-                ("Кому отправить контакт", list, "", "lightButtonFg")
+                (t("own_send_the_contact_to"), list, "", "lightButtonFg")
             }
             Dialog::Forward { parcel, find, to } => {
                 let query = find.read(cx).text().to_string();
@@ -1001,13 +1026,13 @@ impl Rustgram {
                 let names: Vec<String> = to.iter().map(|id| self.chat_name(*id)).collect();
                 let what = batch::messages(parcel.messages.len());
                 let note = (!to.is_empty()).then(|| {
-                    let line = format!("Переслать {what}: {}", names.join(", "));
+                    let line = say("own_forward", &[("what", &what), ("value", &names.join(", "))]);
                     div().mt(px(10.)).line_clamp(2).child(emoji::text(&line))
                 });
                 let body = div().child(field(find)).child(list.mt(px(8.))).children(note).when(
                     parcel.may_hide,
                     |el| {
-                        let label = "Без имени отправителя".to_string();
+                        let label = t("own_without_the_name_of").to_string();
                         el.child(checkbox("nameless", label, parcel.nameless, scale).on_click(
                             cx.listener(|this, _, _, cx| {
                                 if let Some(Dialog::Forward { parcel, .. }) = &mut this.dialog {
@@ -1018,8 +1043,8 @@ impl Rustgram {
                         ))
                     },
                 );
-                let action = if to.is_empty() { "" } else { "Переслать" };
-                ("Переслать...", body, action, "lightButtonFg")
+                let action = if to.is_empty() { "" } else { t("lng_context_forward_msg") };
+                (t("lng_forward_choose"), body, action, "lightButtonFg")
             }
             Dialog::Topic { chat, find } => {
                 let chat = *chat;
@@ -1032,13 +1057,13 @@ impl Rustgram {
             }
             Dialog::Pin { chat, more, .. } => {
                 let label = match self.chat(*chat).map(|chat| chat.kind) {
-                    Some(ChatKind::Group) => Some("Уведомить участников".to_string()),
+                    Some(ChatKind::Group) => Some(t("own_notify_the_members").to_string()),
                     Some(ChatKind::Private) if *chat != self.me => {
-                        Some(format!("Также закрепить для {}", name(*chat)))
+                        Some(say("own_also_pin_for", &[("value", &name(*chat))]))
                     }
                     _ => None,
                 };
-                let body = text("Закрепить это сообщение?".into()).children(label.map(|label| {
+                let body = text(t("lng_pinned_pin_sure").into()).children(label.map(|label| {
                     checkbox("pin-more", label, *more, scale).on_click(cx.listener(
                         |this, _, _, cx| {
                             if let Some(Dialog::Pin { more, .. }) = &mut this.dialog {
@@ -1048,31 +1073,31 @@ impl Rustgram {
                         },
                     ))
                 }));
-                ("", body, "Закрепить", "lightButtonFg")
+                ("", body, t("lng_context_pin_msg"), "lightButtonFg")
             }
             Dialog::Unpin { .. } => (
                 "",
-                text("Открепить это сообщение?".into()),
-                "Открепить",
+                text(t("lng_pinned_unpin_sure").into()),
+                t("lng_context_unpin_from_top"),
                 "lightButtonFg",
             ),
-            Dialog::When(when) => (when.title(), self.when_box(when, cx), "Готово", "lightButtonFg"),
-            Dialog::Seen { people } => ("Кто прочитал", self.seen_box(people, cx), "", "lightButtonFg"),
-            Dialog::Sender { people } => ("От кого", self.sender_box(people, cx), "", "lightButtonFg"),
+            Dialog::When(when) => (when.title(), self.when_box(when, cx), t("lng_about_done"), "lightButtonFg"),
+            Dialog::Seen { people } => (t("own_who_has_read"), self.seen_box(people, cx), "", "lightButtonFg"),
+            Dialog::Sender { people } => (t("own_from_whom"), self.sender_box(people, cx), "", "lightButtonFg"),
             Dialog::Dates { year, month, day, pick } => (
-                if pick.is_some() { "Удалить за дни" } else { "Перейти к дате" },
+                if pick.is_some() { t("own_delete_by_days") } else { t("own_go_to_date") },
                 self.dates_box(*year, *month, *day, pick.as_deref(), scale, cx),
                 "",
                 "lightButtonFg",
             ),
             Dialog::Later { chat } => {
-                ("Отложенные сообщения", self.later_box(*chat, cx), "", "lightButtonFg")
+                (t("lng_scheduled_messages"), self.later_box(*chat, cx), "", "lightButtonFg")
             }
             Dialog::Poll(making) => {
                 use crate::kit::lang::t;
                 let (head, action) = match making.list {
                     Some(_) => (t("lng_todo_create_title"), t("lng_todo_create_button")),
-                    None => ("Новый опрос", "Создать"),
+                    None => (t("lng_polls_create_title"), t("lng_ai_compose_tone_create")),
                 };
                 (head, self.poll_box(making, scale, cx), action, "lightButtonFg")
             }
@@ -1097,18 +1122,14 @@ impl Rustgram {
             Dialog::Secret(ask) => self.secret_box(*ask, cx),
             Dialog::StopPoll { .. } => (
                 "",
-                text("Остановить опрос? Голосовать в нём больше никто не сможет.".into()),
-                "Остановить",
+                text(t("own_stop_the_poll_nobody").into()),
+                t("lng_bot_languages_stop"),
                 "attentionButtonFg",
             ),
             Dialog::Share { user, to } => (
-                "Отправка контакта",
-                text(format!(
-                    "Отправить контакт «{}» в чат «{}»?",
-                    name(*user),
-                    self.chat_name(*to)
-                )),
-                "Отправить",
+                t("own_sending_a_contact"),
+                text(say("own_send_the_contact_to_the", &[("value", &name(*user)), ("value2", &self.chat_name(*to))])),
+                t("lng_about_random_send"),
                 "lightButtonFg",
             ),
             Dialog::Qr(link) => {
@@ -1119,7 +1140,7 @@ impl Rustgram {
                     .gap(px(12.))
                     .child(qr(link, scale))
                     .child(link.clone());
-                ("QR-код", body, "", "lightButtonFg")
+                (t("own_qr_code"), body, "", "lightButtonFg")
             }
             Dialog::Open(url) => {
                 let address = div()
@@ -1129,24 +1150,24 @@ impl Rustgram {
                     .overflow_y_scroll()
                     .text_color(c("windowActiveTextFg"))
                     .child(url.clone());
-                let body = text("Открыть эту ссылку в браузере?".into())
+                let body = text(t("own_open_this_link_in").into())
                     .child(crate::kit::scroll::scrolled("address-scroll", address, |bar| bar.solid().edges()));
-                ("", body, "Открыть", "lightButtonFg")
+                ("", body, t("lng_animated_emoji_saved_open"), "lightButtonFg")
             }
             Dialog::Alert(message) => ("", text(message.clone()), "", "lightButtonFg"),
             Dialog::Phone { bot } => (
                 "",
-                text(format!("Отправить свой номер телефона в чат «{}»?", name(*bot))),
-                "Отправить",
+                text(say("own_send_your_phone_number", &[("value", &name(*bot))])),
+                t("lng_about_random_send"),
                 "lightButtonFg",
             ),
             Dialog::Folder(editing) => {
                 let body = self.folder_box(editing, scale, cx);
                 let (head, action) = match (editing.page, editing.id) {
-                    (Page::Chats { inside: true }, _) => ("Чаты в папке", "Готово"),
-                    (Page::Chats { inside: false }, _) => ("Чаты не для папки", "Готово"),
-                    (Page::Main, None) => ("Новая папка", "Создать"),
-                    (Page::Main, Some(_)) => ("Изменение папки", "Сохранить"),
+                    (Page::Chats { inside: true }, _) => (t("lng_filters_include_title"), t("lng_about_done")),
+                    (Page::Chats { inside: false }, _) => (t("own_chats_not_for_the"), t("lng_about_done")),
+                    (Page::Main, None) => (t("lng_filters_new"), t("lng_ai_compose_tone_create")),
+                    (Page::Main, Some(_)) => (t("own_editing_a_folder"), t("lng_ai_compose_tone_save")),
                 };
                 (head, body, action, "lightButtonFg")
             }
@@ -1156,99 +1177,101 @@ impl Rustgram {
                     true => crate::kit::lang::t("lng_filters_delete_sure").to_string(),
                     false => {
                         let name = folder.map(|folder| folder.name.as_str()).unwrap_or_default();
-                        format!("Удалить папку «{name}»? Чаты из неё останутся.")
+                        say("own_delete_the_folder_its", &[("name", &name)])
                     }
                 };
-                ("", text(note), "Удалить", "attentionButtonFg")
+                ("", text(note), t("lng_box_delete"), "attentionButtonFg")
             }
             Dialog::Story(post) => {
-                ("Новая история", self.story_box(post, scale, cx), "Опубликовать", "lightButtonFg")
+                (t("lng_story_post_title"), self.story_box(post, scale, cx), t("lng_suggest_accept_send"), "lightButtonFg")
             }
             Dialog::EndSession { id } => {
-                let what = if id.is_some() { "этот сеанс" } else { "все сеансы, кроме этого" };
-                let note = format!("Завершить {what}? На тех устройствах придётся войти заново.");
-                ("", text(note), "Завершить", "attentionButtonFg")
+                let what = if id.is_some() { t("own_this_session") } else { t("own_all_sessions_except_this") };
+                let note = say("own_end_you_will_have", &[("what", &what)]);
+                ("", text(note), t("own_end"), "attentionButtonFg")
             }
             Dialog::LogOut => {
-                let note = "Выйти из аккаунта в этой программе? Чтобы вернуться, придётся войти заново.";
-                ("", text(note.into()), "Выйти", "attentionButtonFg")
+                let note = t("own_log_out_of_the");
+                ("", text(note.into()), t("own_log_out"), "attentionButtonFg")
             }
             Dialog::ResetNotifications => {
-                let note = "Включить уведомления для всех чатов, групп и каналов и убрать все исключения? \
-                            Это подействует на всех ваших устройствах.";
-                ("Уведомления", text(note.into()), "Сбросить", "attentionButtonFg")
+                let note = t("own_turn_on_notifications_for");
+                (t("lng_chart_title_mute"), text(note.into()), t("lng_background_reset_default"), "attentionButtonFg")
             }
             Dialog::ClearStorage => {
                 let note = crate::media::cache::question();
-                ("Очистка памяти", text(note), "Удалить", "attentionButtonFg")
+                (t("own_clearing_storage"), text(note), t("lng_box_delete"), "attentionButtonFg")
             }
             Dialog::Form(form) => {
                 let (title, action, color) = crate::settings::account::form_words(form);
                 (title, self.form_box(form, cx), action, color)
             }
             Dialog::Except(except) => {
-                (except.title(), self.except_box(except, scale, cx), "Сохранить", "lightButtonFg")
+                (except.title(), self.except_box(except, scale, cx), t("lng_ai_compose_tone_save"), "lightButtonFg")
+            }
+            Dialog::Country(find) => {
+                (crate::kit::lang::t("lng_country_select"), self.country_box(find, cx), "", "lightButtonFg")
             }
             Dialog::Crowd(crowd) => {
                 let (title, body) = self.crowd_box(crowd, cx);
                 (title, body, "", "lightButtonFg")
             }
-            Dialog::Tune(whose) => ("Звук уведомлений", self.tune_box(*whose, cx), "", "lightButtonFg"),
-            Dialog::Saved => ("Разделы «Избранного»", self.saved_box(scale, cx), "", "lightButtonFg"),
+            Dialog::Tune(whose) => (t("lng_ringtones_box_title"), self.tune_box(*whose, cx), "", "lightButtonFg"),
+            Dialog::Saved => (t("own_sections_of_saved_messages"), self.saved_box(scale, cx), "", "lightButtonFg"),
             Dialog::Contacts(contacts) => {
                 let (title, body, action) = self.contacts_box(contacts, cx);
                 (title, body, action, contacts.color())
             }
             Dialog::FolderLinks(links) => {
                 let (body, action) = self.folder_links_box(links, cx);
-                ("Ссылки на папку", body, action, "lightButtonFg")
+                (t("own_links_to_the_folder"), body, action, "lightButtonFg")
             }
             Dialog::FolderInvite(invite) => {
                 let (body, action) = self.folder_invite_box(invite, cx);
-                ("Папка с чатами", body, action, "lightButtonFg")
+                (t("own_chat_folder"), body, action, "lightButtonFg")
             }
             Dialog::Caption { field, plain, .. } => {
                 let line = div().pb(px(6.)).border_b_1().border_color(c("shadowFg")).child(field.clone());
-                let lost = "Жирный текст, ссылки и другое оформление подписи пропадут, если её изменить.";
+                let lost = t("own_bold_text_links_and");
                 let body = div().child(line).when(!*plain, |el| el.child(text(lost.into()).mt(px(12.))));
-                ("Подпись к истории", body, "Сохранить", "lightButtonFg")
+                (t("own_story_caption"), body, t("lng_ai_compose_tone_save"), "lightButtonFg")
             }
-            Dialog::NewStickers(maker) => ("Новые стикеры", self.maker_box(maker), "Готово", "lightButtonFg"),
+            Dialog::NewStickers(maker) => (t("own_new_stickers"), self.maker_box(maker), t("lng_about_done"), "lightButtonFg"),
             Dialog::Task { field, .. } => {
                 let line = div().pb(px(6.)).border_b_2().border_color(c("activeLineFg")).child(field.clone());
-                ("Новая задача", div().child(line), "Добавить", "lightButtonFg")
+                (t("own_new_task"), div().child(line), t("lng_chatbots_add"), "lightButtonFg")
             }
-            Dialog::Names => ("Имена пользователя", self.names_box(cx), "", "lightButtonFg"),
+            Dialog::Names => (t("own_usernames"), self.names_box(cx), "", "lightButtonFg"),
             Dialog::OfferBirthday { date, .. } => {
-                let note = "Человек получит сообщение с этой датой и сам решит, указывать ли её.";
+                let note = t("own_the_person_will_get");
                 let field = div().pb(px(6.)).border_b_1().border_color(c("shadowFg")).child(date.clone());
                 let body = div().child(field).child(text(note.into()).mt(px(12.)));
-                ("Предложить день рождения", body, "Предложить", "lightButtonFg")
+                (t("own_suggest_a_birthday"), body, t("lng_profile_suggest_button"), "lightButtonFg")
             }
             Dialog::Journal(journal) => {
                 let (body, action) = self.journal_box(journal, cx);
-                (crate::kit::lang::t("lng_manage_peer_recent_actions"), body, action, "lightButtonFg")
+                (t("lng_manage_peer_recent_actions"), body, action, "lightButtonFg")
             }
             Dialog::Stats(stats) => {
                 let (title, body, action) = self.stats_box(stats, cx);
                 (title, body, action, "lightButtonFg")
             }
             Dialog::Speaker { chat } => {
-                ("От чьего имени писать", self.speaker_box(*chat, cx), "", "lightButtonFg")
+                (t("own_send_as"), self.speaker_box(*chat, cx), "", "lightButtonFg")
             }
-            Dialog::Giveaway(told) => ("Розыгрыш", text(told.clone()), "", "lightButtonFg"),
+            Dialog::Giveaway(told) => (t("lng_gift_link_reason_giveaway"), text(told.clone()), "", "lightButtonFg"),
             Dialog::Status(statuses) => {
-                ("Эмодзи-статус", self.status_box(statuses, scale, cx), "", "lightButtonFg")
+                (t("lng_profile_bot_emoji_status_access"), self.status_box(statuses, scale, cx), "", "lightButtonFg")
             }
-            Dialog::Color => ("Цвет имени", self.color_box(cx), "", "lightButtonFg"),
+            Dialog::Color => (t("lng_settings_theme_name_color"), self.color_box(cx), "", "lightButtonFg"),
             Dialog::OwnChannel(ids) => {
-                ("Личный канал", self.own_channel_box(ids.as_deref(), cx), "", "lightButtonFg")
+                (t("lng_settings_channel_label"), self.own_channel_box(ids.as_deref(), cx), "", "lightButtonFg")
             }
-            Dialog::Calls(log) => ("Звонки", self.calls_box(log, scale, cx), "", "lightButtonFg"),
+            Dialog::Calls(log) => (t("lng_call_box_title"), self.calls_box(log, scale, cx), "", "lightButtonFg"),
             Dialog::Speech(speech) => {
                 let ready = matches!(speech.result, Some(Ok(_))) && !speech.kept;
-                let action = if ready { "Копировать" } else { "" };
-                ("Расшифровка", self.speech_box(speech), action, "lightButtonFg")
+                let action = if ready { t("lng_group_invite_context_copy") } else { "" };
+                (t("lng_settings_transcription"), self.speech_box(speech), action, "lightButtonFg")
             }
             Dialog::Hand(hand) => {
                 let (title, body, action) = self.hand_box(hand, cx);
@@ -1256,43 +1279,42 @@ impl Rustgram {
             }
             Dialog::Boosts(boosts) => {
                 let (body, action) = self.boosts_box(boosts, cx);
-                ("Голоса", body, action, "lightButtonFg")
+                (t("lng_boosts_title"), body, action, "lightButtonFg")
             }
             Dialog::Export { chat } => {
                 let (body, action) = self.export_box(*chat, scale, cx);
-                ("Экспорт истории чата", body, action, "lightButtonFg")
+                (t("lng_profile_export_chat"), body, action, "lightButtonFg")
             }
             Dialog::Idle(idle) => (idle.title(), self.idle_box(*idle, cx), "", "lightButtonFg"),
-            Dialog::Talks { chat } => ("Сообщения каналу", self.talks_box(*chat, cx), "", "lightButtonFg"),
+            Dialog::Talks { chat } => (t("lng_manage_monoforum"), self.talks_box(*chat, cx), "", "lightButtonFg"),
             Dialog::Login(login) => {
                 let (title, body, action) = self.login_box(login, scale, cx);
                 (title, body, action, "lightButtonFg")
             }
-            Dialog::Quick => ("Быстрая реакция", self.quick_box(scale, cx), "", "lightButtonFg"),
             Dialog::QuickAction => {
                 let title = crate::kit::lang::t("lng_settings_quick_dialog_action_title");
                 (title, self.quick_action_box(scale, cx), "", "lightButtonFg")
             }
-            Dialog::Face { user } => ("Фото контакта", self.face_box(*user, cx), "", "lightButtonFg"),
+            Dialog::Face { user } => (t("own_contact_photo"), self.face_box(*user, cx), "", "lightButtonFg"),
             Dialog::Rate(rating) => {
                 let color = if rating.stars > 0 { "lightButtonFg" } else { "windowSubTextFg" };
-                ("Оценка звонка", self.rating_box(rating, scale, cx), "Отправить", color)
+                (t("own_rating_of_the_call"), self.rating_box(rating, scale, cx), t("lng_about_random_send"), color)
             }
             Dialog::Album { id, field, .. } => {
                 let line = div().pb(px(6.)).border_b_2().border_color(c("activeLineFg")).child(field.clone());
-                let head = if *id == 0 { "Новый альбом" } else { "Название альбома" };
-                (head, div().child(line), "Сохранить", "lightButtonFg")
+                let head = if *id == 0 { t("lng_stories_album_new_button") } else { t("own_album_name") };
+                (head, div().child(line), t("lng_ai_compose_tone_save"), "lightButtonFg")
             }
             Dialog::SetName { field, .. } => {
                 let line = div().pb(px(6.)).border_b_2().border_color(c("activeLineFg")).child(field.clone());
-                ("Название набора", div().child(line), "Сохранить", "lightButtonFg")
+                (t("lng_sticker_pack_name"), div().child(line), t("lng_ai_compose_tone_save"), "lightButtonFg")
             }
             Dialog::Gif { gif, field } => {
                 use crate::kit::lang::t;
                 let body = self.gif_box(gif, field, scale);
                 (t("lng_send_gif_with_caption"), body, t("lng_send_button"), "lightButtonFg")
             }
-            Dialog::Look { chat } => ("Оформление чата", self.look_box(*chat, cx), "", "lightButtonFg"),
+            Dialog::Look { chat } => (t("own_chat_theme"), self.look_box(*chat, cx), "", "lightButtonFg"),
             Dialog::Notice(words) => ("", text(words.clone()), "", "lightButtonFg"),
             // ToggleNightModeWithConfirmation
             Dialog::AutoNight(_) => {
@@ -1300,11 +1322,22 @@ impl Rustgram {
                 let words = text(t("lng_settings_auto_night_warning").into());
                 ("", words, t("lng_settings_auto_night_disable"), "lightButtonFg")
             }
+            Dialog::ThemeFile(file) => {
+                (t("lng_theme_preview_title"), self.theme_file_box(file), t("lng_theme_preview_apply"), "lightButtonFg")
+            }
+            Dialog::ThemeKeep(keep) => {
+                (t("lng_theme_sure_keep"), self.theme_keep_box(keep), t("lng_theme_keep_changes"), "lightButtonFg")
+            }
             // ColorsPalette::selectCustom
             Dialog::Accent(editor) => {
                 use crate::kit::lang::t;
-                let title = t("lng_settings_theme_accent_title");
-                (title, self.accent_box(editor, scale, cx), t("lng_settings_save"), "lightButtonFg")
+                let mut body = self.accent_box(editor, scale, cx);
+                let mut title = t("lng_settings_theme_accent_title");
+                if let Some(name) = &editor.name {
+                    title = t("lng_theme_editor_title");
+                    body = div().child(div().mb(px(8.)).text_color(c("windowSubTextFg")).child(name.clone())).child(body);
+                }
+                (title, body, t("lng_settings_save"), "lightButtonFg")
             }
             // ChooseFontBox
             Dialog::Font(fonts) => {
@@ -1319,61 +1352,58 @@ impl Rustgram {
                     .overflow_y_scroll()
                     .child(words.clone());
                 let body = crate::kit::scroll::scrolled("terms-scroll", body, |bar| bar.solid().edges());
-                ("Условия использования", div().child(body), "Принять", "lightButtonFg")
+                (t("lng_bot_terms"), div().child(body), t("lng_action_gift_offer_accept"), "lightButtonFg")
             }
             Dialog::LeaveSite { id: 0, .. } => {
-                let note = "Выйти на всех сайтах, где вы вошли через Telegram?";
-                ("Вход на сайтах", text(note.into()), "Выйти", "attentionButtonFg")
+                let note = t("own_log_out_of_all_sites");
+                (t("own_signing_in_to_sites"), text(note.into()), t("own_log_out"), "attentionButtonFg")
             }
             Dialog::LeaveSite { name, .. } => {
-                let note = format!("Выйти на сайте {name}? Чтобы вернуться, там придётся войти заново.");
-                ("Вход на сайте", text(note), "Выйти", "attentionButtonFg")
+                let note = say("own_log_out_of_the_site", &[("name", &name)]);
+                (t("own_signing_in_to_a_site"), text(note), t("own_log_out"), "attentionButtonFg")
             }
             Dialog::Proxies(proxies) => {
-                let (body, action) = self.proxies_box(proxies, cx);
-                ("Прокси", body, action, "lightButtonFg")
+                let (body, action) = self.proxies_box(proxies, scale, cx);
+                (t("own_proxy"), body, action, "lightButtonFg")
             }
             Dialog::UseProxy(proxy) => {
-                let note = format!(
-                    "Подключаться к Telegram через {}:{}? Владелец прокси увидит ваш IP-адрес, но не сообщения.",
-                    proxy.server, proxy.port
-                );
-                ("Прокси", text(note), "Подключиться", "lightButtonFg")
+                let note = say("own_connect_to_telegram_through", &[("server", &proxy.server), ("port", &proxy.port)]);
+                (t("own_proxy"), text(note), t("own_connect"), "lightButtonFg")
             }
-            Dialog::Language { english } => {
-                use crate::kit::lang::{t, tf};
-                let note = tf("own_language_switch", &[("lang_name", if *english { "English" } else { "Русский" })]);
-                (t("lng_language_switch_title"), text(note), t("lng_language_switch_apply"), "lightButtonFg")
+            Dialog::Language(tongue) => {
+                use crate::kit::lang::t;
+                let words = self.interface_box(tongue);
+                (t("lng_language_switch_title"), words, t("lng_language_switch_apply"), "lightButtonFg")
             }
             Dialog::Report(report) => {
                 let (body, action) = self.report_box(report, cx);
-                ("Жалоба", body, action, "attentionButtonFg")
+                (t("lng_profile_action_short_report"), body, action, "attentionButtonFg")
             }
             Dialog::Translation(translation) => {
                 let ready = matches!(translation.result, Some(Ok(_))) && !translation.kept;
-                let action = if ready { "Копировать" } else { "" };
+                let action = if ready { t("lng_group_invite_context_copy") } else { "" };
                 (translation.title, self.translation_box(translation), action, "lightButtonFg")
             }
             Dialog::Stickers(set) => {
                 self.set_box(set, cx)
             }
-            Dialog::Devices => ("Звук и камера", self.devices_box(cx), "", "lightButtonFg"),
-            Dialog::ShowScreen => ("Что показать", self.share_box(cx), "", "lightButtonFg"),
+            Dialog::Devices => (t("lng_settings_section_devices"), self.devices_box(cx), "", "lightButtonFg"),
+            Dialog::ShowScreen => (t("own_what_to_show"), self.share_box(cx), "", "lightButtonFg"),
             // Apps have a box of their own: Dialog::Hand.
             Dialog::App(_) => {
-                let note = "Открыть игру? Это веб-страница, её автор может узнать ваше имя и ID.";
-                ("", text(note.into()), "Играть", "lightButtonFg")
+                let note = t("own_open_the_game_it");
+                ("", text(note.into()), t("own_play"), "lightButtonFg")
             }
-            Dialog::Pay(bill) => ("Оплата", self.pay_box(bill, cx), bill.action(), "lightButtonFg"),
+            Dialog::Pay(bill) => (t("own_payment"), self.pay_box(bill, cx), bill.action(), "lightButtonFg"),
             Dialog::Audience { id, now } => {
-                ("Кто видит историю", self.audience_box(*id, now, cx), "", "lightButtonFg")
+                (t("own_who_can_see_the"), self.audience_box(*id, now, cx), "", "lightButtonFg")
             }
             Dialog::DeleteStory { .. } => {
-                let note = "Удалить эту историю? Вернуть её не получится.";
-                ("", text(note.into()), "Удалить", "attentionButtonFg")
+                let note = t("own_delete_this_story_it");
+                ("", text(note.into()), t("lng_box_delete"), "attentionButtonFg")
             }
             Dialog::ToFolder { chat } => {
-                ("Папки чата", self.folder_picker(*chat, scale, cx), "", "lightButtonFg")
+                (t("own_folders_of_the_chat"), self.folder_picker(*chat, scale, cx), "", "lightButtonFg")
             }
             // MakeConfirmBox of settings_shortcuts.cpp
             Dialog::ResetKeys => {
@@ -1394,9 +1424,10 @@ impl Rustgram {
             }
         };
         let cancel = match dialog {
+            Dialog::ThemeKeep(_) => t("lng_theme_revert"),
             Dialog::Login(login) => Self::login_no(login),
-            _ if action.is_empty() => crate::kit::lang::t("lng_close"),
-            _ => crate::kit::lang::t("lng_cancel"),
+            _ if action.is_empty() => t("lng_close"),
+            _ => t("lng_cancel"),
         };
         // boxWideWidth, and nothing around what it shows
         let wallpaper = matches!(dialog, Dialog::Wallpaper(_));
@@ -1415,7 +1446,7 @@ impl Rustgram {
                 Dialog::Wallpaper(_) => 364.,
                 _ if has_details => 364.,
                 // colorEditWidth
-                Dialog::Accent(_) => 390.,
+                Dialog::Accent(_) | Dialog::ThemeFile(_) => 390.,
                 Dialog::Hand(hand) => hand.width(),
                 _ => 320.,
             }))
@@ -1440,6 +1471,8 @@ impl Rustgram {
             })
             .when(!has_details, |el| el.child(
                 buttons()
+                    // addLeftButton
+                    .children(self.wallpaper_share(cx).map(|share| share.mr_auto()))
                     .child(
                         button("box-cancel", cancel, "lightButtonFg")
                             .on_click(cx.listener(|this, _, window, cx| this.refuse_box(window, cx))),
@@ -1466,7 +1499,8 @@ impl Rustgram {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 // Paying takes a click on the button. A button that the
                 // keys have come to is pressed by Enter itself.
-                let paying = matches!(this.dialog, Some(Dialog::Pay(_)));
+                // Nor is a theme kept by a key that is still held.
+                let paying = matches!(this.dialog, Some(Dialog::Pay(_) | Dialog::ThemeKeep(_)));
                 let own = this.dialog_focus.is_focused(window);
                 if event.keystroke.key == "enter" && !paying && own {
                     cx.stop_propagation();

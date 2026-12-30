@@ -1,6 +1,7 @@
 //! Whether the user may have an emoji after the name, and what one has to do in
 //! a giveaway.
 
+use crate::kit::lang::{say, t};
 use crate::{kit::boxes::Dialog, telegram::model, ui::Rustgram};
 use gpui::Context;
 use tdlib_rs::{
@@ -12,25 +13,25 @@ fn told(info: &GiveawayInfo) -> String {
     match info {
         GiveawayInfo::Ongoing(info) => {
             let taking = match &info.status {
-                Taking::Participating => "Вы участвуете.",
-                Taking::Eligible => "Вы ещё не участвуете: подпишитесь на все каналы розыгрыша.",
+                Taking::Participating => t("own_you_are_participating"),
+                Taking::Eligible => t("own_you_are_not_participating"),
                 Taking::AlreadyWasMember(_) => {
-                    "Вы не участвуете: розыгрыш только для новых подписчиков, а вы подписались раньше."
+                    t("own_you_are_not_participating_the")
                 }
-                Taking::Administrator(_) => "Вы не участвуете: админы каналов не могут выиграть.",
-                Taking::DisallowedCountry(_) => "Вы не участвуете: розыгрыш не для вашей страны.",
+                Taking::Administrator(_) => t("own_you_are_not_participating_admins"),
+                Taking::DisallowedCountry(_) => t("own_you_are_not_participating_the_giveaway"),
             };
-            let end = if info.is_ended { " Приём закончен, подводят итоги." } else { "" };
+            let end = if info.is_ended { t("own_no_more_entries_the") } else { "" };
             format!("{taking}{end}")
         }
         GiveawayInfo::Completed(info) => {
             let own = match (info.was_refunded, info.is_winner) {
-                (true, _) => "Розыгрыш отменён, деньги вернули организатору.",
-                (_, true) => "Вы выиграли! Приз придёт в чат с Telegram.",
-                _ => "Вы не выиграли.",
+                (true, _) => t("own_the_giveaway_was_canceled"),
+                (_, true) => t("own_you_have_won_the"),
+                _ => t("own_you_have_not_won"),
             };
             let when = model::exact(info.actual_winners_selection_date as i64);
-            format!("Розыгрыш завершён {when}. {own}")
+            say("own_the_giveaway_ended", &[("when", &when), ("own", &own)])
         }
     }
 }
@@ -39,7 +40,7 @@ impl Rustgram {
     /// Tells whether the user takes part. Nothing changes by asking.
     pub fn ask_giveaway(&mut self, chat: i64, message: i64, cx: &mut Context<Self>) {
         let Some(client) = self.td.as_ref().map(|td| td.client) else {
-            self.dialog = Some(Dialog::Giveaway("Вы участвуете.".into()));
+            self.dialog = Some(Dialog::Giveaway(t("own_you_are_participating").into()));
             cx.notify();
             return;
         };
@@ -50,7 +51,7 @@ impl Rustgram {
                     Ok(info) => this.dialog = Some(Dialog::Giveaway(told(&info))),
                     Err(error) => {
                         eprintln!("TDLib: {} {}", error.code, error.message);
-                        this.notify_user("Не удалось узнать о розыгрыше".into(), cx);
+                        this.notify_user(t("own_could_not_find_out_about").into(), cx);
                     }
                 }
                 cx.notify();

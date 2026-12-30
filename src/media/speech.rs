@@ -1,6 +1,7 @@
 //! The words of a voice message or a round video. Telegram recognizes them;
 //! without Premium it does so a few times a week.
 
+use crate::kit::lang::{say, t};
 use crate::{kit::boxes::Dialog, kit::emoji, kit::theme::c, ui::Rustgram};
 use gpui::{Context, Div, Window, div, prelude::*, px};
 use std::time::Duration;
@@ -28,7 +29,7 @@ fn heard(content: &MessageContent) -> Option<Result<String, String>> {
         _ => None,
     };
     match found? {
-        Heard::Text(found) if found.text.trim().is_empty() => Some(Err("Слов не слышно".into())),
+        Heard::Text(found) if found.text.trim().is_empty() => Some(Err(t("own_no_words_can_be").into())),
         Heard::Text(found) => Some(Ok(found.text.clone())),
         Heard::Error(found) => Some(Err(explain(&found.error.message))),
         Heard::Pending(_) => None,
@@ -37,11 +38,11 @@ fn heard(content: &MessageContent) -> Option<Result<String, String>> {
 
 fn explain(error: &str) -> String {
     match error {
-        "MSG_VOICE_TOO_LONG" => "Сообщение слишком длинное для расшифровки".into(),
+        "MSG_VOICE_TOO_LONG" => t("own_the_message_is_too").into(),
         _ if error.contains("PREMIUM") => {
-            "Бесплатные расшифровки закончились, дальше нужен Telegram Premium".into()
+            t("own_the_free_transcriptions_are").into()
         }
-        _ => format!("Не удалось расшифровать: {error}"),
+        _ => say("own_could_not_transcribe", &[("error", &error)]),
     }
 }
 
@@ -50,7 +51,7 @@ impl Rustgram {
         let Some(chat) = self.selected else { return };
         let key = (chat, message);
         let Some(client) = self.client() else {
-            let result = Some(Ok("Здесь будут слова из сообщения.".into()));
+            let result = Some(Ok(t("own_the_words_of_the").into()));
             return self.ask(Dialog::Speech(Speech { key, result, kept: self.is_kept(message) }), window, cx);
         };
         self.ask(Dialog::Speech(Speech { key, result: None, kept: self.is_kept(message) }), window, cx);
@@ -78,7 +79,7 @@ impl Rustgram {
                     }
                 }
             }
-            let result = result.unwrap_or_else(|| Err("Telegram долго не отвечает".into()));
+            let result = result.unwrap_or_else(|| Err(t("own_telegram_does_not_answer").into()));
             let _ = this.update(cx, |this, cx| {
                 if let Some(Dialog::Speech(open)) = &mut this.dialog
                     && open.key == key
@@ -93,7 +94,7 @@ impl Rustgram {
 
     pub fn speech_box(&self, speech: &Speech) -> Div {
         let (text, color) = match &speech.result {
-            None => ("Слушаю...", "windowSubTextFg"),
+            None => (t("own_listening"), "windowSubTextFg"),
             Some(Ok(text)) => (text.as_str(), "boxTextFg"),
             Some(Err(error)) => (error.as_str(), "attentionButtonFg"),
         };

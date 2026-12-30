@@ -1,5 +1,6 @@
 //! Everything Telegram tells by itself, one update after another.
 
+use crate::kit::lang::say;
 use super::*;
 use crate::{
     chats::drafts::Draft,
@@ -86,8 +87,8 @@ impl Rustgram {
                     _ => format!("{} {}", user.first_name, user.last_name).trim().to_string(),
                 };
                 let (online, status) = match &user.r#type {
-                    UserType::Bot(_) => (false, "бот".into()),
-                    UserType::Deleted => (false, "аккаунт удалён".into()),
+                    UserType::Bot(_) => (false, t("lng_status_bot").into()),
+                    UserType::Deleted => (false, t("own_the_account_is_deleted").into()),
                     _ => user_status(&user.status),
                 };
                 let own = user.id == self.me;
@@ -178,6 +179,7 @@ impl Rustgram {
             Update::DefaultReactionType(u) => {
                 self.quick = Some(requests::reaction_kind(&u.reaction_type));
             }
+            Update::ActiveEmojiReactions(u) => self.reactions.active = u.emojis,
             Update::AnimatedEmojiMessageClicked(u) => {
                 self.show_tap(u.chat_id, u.message_id, Some(u.sticker.sticker), cx)
             }
@@ -461,7 +463,7 @@ impl Rustgram {
                     let wanted = crate::telegram::model::marks(&message.entities);
                     self.want_marks(&wanted, cx);
                     let kind = self.chat(u.chat_id).map_or(ChatKind::Private, |chat| chat.kind);
-                    self.fetch_content_in(kind, &u.new_content, cx);
+                    self.fetch_content_in((u.chat_id, kind), &u.new_content, cx);
                 }
                 // Bots change their messages often; the chat must not jump.
                 if is_open(self, u.chat_id) {
@@ -636,8 +638,8 @@ impl Rustgram {
                 self.reaction_alerts = Some(u.notification_settings)
             }
             Update::SpeedLimitNotification(u) => {
-                let what = if u.is_upload { "Отправка" } else { "Загрузка" };
-                self.notify_user(format!("{what} идёт медленнее: быстрее она только с Premium"), cx);
+                let what = if u.is_upload { t("lng_sr_chat_sending") } else { t("lng_sr_message_downloading") };
+                self.notify_user(say("own_is_slower_only_premium", &[("what", &what)]), cx);
             }
             _ => {}
         }
@@ -706,7 +708,7 @@ impl Rustgram {
             apply_position(&mut chat, position);
         }
         if raw.id == self.me {
-            chat.title = "Избранное".into();
+            chat.title = t("lng_saved_messages").into();
         } else if let Some(user) = self.people.get(&chat.peer) {
             chat.online = user.online;
             chat.status = user.status.clone();

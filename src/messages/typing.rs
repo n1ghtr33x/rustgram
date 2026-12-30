@@ -1,5 +1,6 @@
 //! "Is typing": what the others in a chat are doing now.
 
+use crate::kit::lang::{say, t};
 use crate::{telegram::model::ChatKind, ui::Rustgram};
 use gpui::Context;
 use std::time::{Duration, Instant};
@@ -27,19 +28,19 @@ pub struct Typing {
 
 fn describe(action: &ChatAction) -> Option<&'static str> {
     Some(match action {
-        ChatAction::Typing => "печатает",
-        ChatAction::RecordingVideo => "записывает видео",
-        ChatAction::UploadingVideo(_) => "отправляет видео",
-        ChatAction::RecordingVoiceNote => "записывает голосовое",
-        ChatAction::UploadingVoiceNote(_) => "отправляет голосовое",
-        ChatAction::UploadingPhoto(_) => "отправляет фото",
-        ChatAction::UploadingDocument(_) => "отправляет файл",
-        ChatAction::ChoosingSticker => "выбирает стикер",
-        ChatAction::RecordingVideoNote => "записывает кружок",
-        ChatAction::UploadingVideoNote(_) => "отправляет кружок",
-        ChatAction::ChoosingLocation => "выбирает место",
-        ChatAction::ChoosingContact => "выбирает контакт",
-        ChatAction::StartPlayingGame => "играет",
+        ChatAction::Typing => t("lng_typing"),
+        ChatAction::RecordingVideo => t("lng_send_action_record_video"),
+        ChatAction::UploadingVideo(_) => t("lng_send_action_upload_video"),
+        ChatAction::RecordingVoiceNote => t("own_is_recording_a_voice"),
+        ChatAction::UploadingVoiceNote(_) => t("own_is_sending_a_voice"),
+        ChatAction::UploadingPhoto(_) => t("lng_send_action_upload_photo"),
+        ChatAction::UploadingDocument(_) => t("lng_send_action_upload_file"),
+        ChatAction::ChoosingSticker => t("lng_send_action_choose_sticker"),
+        ChatAction::RecordingVideoNote => t("own_is_recording_a_video"),
+        ChatAction::UploadingVideoNote(_) => t("own_is_sending_a_video"),
+        ChatAction::ChoosingLocation => t("own_is_choosing_a_location"),
+        ChatAction::ChoosingContact => t("own_is_choosing_a_contact"),
+        ChatAction::StartPlayingGame => t("lng_playing_game"),
         _ => return None,
     })
 }
@@ -55,7 +56,7 @@ impl Typing {
 
     /// For the made-up chats
     pub fn show(&mut self, chat: i64, name: &str) {
-        self.begin(chat, 0, name.into(), "печатает");
+        self.begin(chat, 0, name.into(), t("lng_typing"));
     }
 
     pub fn end(&mut self, chat: i64, who: i64) {
@@ -68,10 +69,10 @@ impl Typing {
         Some(match 1 + here.count() {
             1 if !group => format!("{}...", first.what),
             1 => {
-                let name = first.name.split_whitespace().next().unwrap_or("Кто-то");
+                let name = first.name.split_whitespace().next().unwrap_or(t("own_someone"));
                 format!("{name} {}...", first.what)
             }
-            many => format!("{many} печатают..."),
+            many => say("own_are_typing", &[("many", &many)]),
         })
     }
 }

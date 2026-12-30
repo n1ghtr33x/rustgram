@@ -1,11 +1,11 @@
 //! Links that share a folder of chats: making them and following them.
 
+use crate::kit::lang::{say, word};
 use crate::{
     kit::boxes::Dialog,
     kit::emoji,
     kit::icons::icon,
     kit::lang::t,
-    telegram::model::plural,
     settings::window::toggle_named,
     kit::theme::c,
     ui::Rustgram,
@@ -39,7 +39,7 @@ pub struct Invite {
 }
 
 fn chats(count: usize) -> String {
-    format!("{count} {}", plural(count as i32, ["чат", "чата", "чатов"]))
+    format!("{count} {}", word(count as i32, "own_word_chats"))
 }
 
 impl Rustgram {
@@ -53,11 +53,11 @@ impl Rustgram {
     fn link_failed(&mut self, error: types::Error, cx: &mut Context<Self>) {
         eprintln!("TDLib: {} {}", error.code, error.message);
         let text = match error.message.as_str() {
-            "CHATLISTS_TOO_MUCH" => "Слишком много папок со ссылками".to_string(),
-            "INVITES_TOO_MUCH" => "У этой папки уже слишком много ссылок".into(),
-            "FILTER_INCLUDE_TOO_MUCH" => "В папке слишком много чатов".into(),
-            "INVITE_SLUG_EXPIRED" => "Ссылка больше не действует".into(),
-            message => format!("Не получилось: {message}"),
+            "CHATLISTS_TOO_MUCH" => t("own_too_many_folders_with").to_string(),
+            "INVITES_TOO_MUCH" => t("own_this_folder_already_has").into(),
+            "FILTER_INCLUDE_TOO_MUCH" => t("own_there_are_too_many").into(),
+            "INVITE_SLUG_EXPIRED" => t("own_the_link_no_longer").into(),
+            message => say("own_it_did_not_work", &[("message", &message)]),
         };
         self.notify_user(text, cx);
     }
@@ -141,11 +141,10 @@ impl Rustgram {
 
     pub fn folder_links_box(&self, links: &Links, cx: &mut Context<Self>) -> (Div, &'static str) {
         let dim = c("windowSubTextFg");
-        let note = "По ссылке любой увидит чаты папки и сможет вступить в них сразу во все. \
-                    Личные чаты в ссылку не попадают.";
+        let note = t("own_by_the_link_anyone");
         let body = div().child(div().text_color(dim).child(note));
         let Some(all) = &links.links else {
-            return (body.child(div().mt(px(12.)).child("Загрузка...")), "");
+            return (body.child(div().mt(px(12.)).child(t("lng_community_chat_loading"))), "");
         };
         let folder = links.folder;
         let rows: Vec<_> = all
@@ -187,7 +186,7 @@ impl Rustgram {
                             .id(("folder-link-drop", at))
                             .flex_none()
                             .text_color(c("attentionButtonFg"))
-                            .child("Удалить")
+                            .child(t("lng_box_delete"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.drop_folder_link(folder, dropped.clone(), cx);
@@ -252,7 +251,7 @@ impl Rustgram {
         cx.spawn(async move |this, cx| {
             let done = functions::add_chat_folder_by_invite_link(invite.link, join, client).await;
             let _ = this.update(cx, |this, cx| match done {
-                Ok(()) => this.notify_user(format!("Папка «{}» добавлена", invite.name), cx),
+                Ok(()) => this.notify_user(say("own_the_folder_is_added", &[("value", &invite.name)]), cx),
                 Err(error) => this.link_failed(error, cx),
             });
         })
@@ -262,13 +261,13 @@ impl Rustgram {
     pub fn folder_invite_box(&self, invite: &Invite, cx: &mut Context<Self>) -> (Div, &'static str) {
         let chosen = invite.missing.iter().filter(|(_, on)| *on).count();
         let (text, action) = if invite.missing.is_empty() && invite.added {
-            (format!("Папка «{}» у вас уже есть, все её чаты тоже.", invite.name), "")
+            (say("own_you_already_have_the", &[("value", &invite.name)]), "")
         } else if invite.missing.is_empty() {
-            let text = format!("В папке «{}» {}, все они у вас есть.", invite.name, chats(invite.present));
-            (text, "Добавить папку")
+            let text = say("own_the_folder_has_and", &[("value", &invite.name), ("value2", &chats(invite.present))]);
+            (text, t("lng_filters_by_link_title"))
         } else {
-            let text = format!("Папка «{}». Выберите, в какие чаты вступить.", invite.name);
-            (text, if chosen > 0 { "Добавить" } else { "" })
+            let text = say("own_the_folder_choose_which", &[("value", &invite.name)]);
+            (text, if chosen > 0 { t("lng_chatbots_add") } else { "" })
         };
         let rows: Vec<_> = invite
             .missing
@@ -276,7 +275,7 @@ impl Rustgram {
             .enumerate()
             .map(|(at, &(id, on))| {
                 let name = match self.chat_name(id) {
-                    name if name.is_empty() => "Чат".to_string(),
+                    name if name.is_empty() => t("own_chat").to_string(),
                     name => name,
                 };
                 toggle_named(format!("join-{at}"), name, on).on_click(cx.listener(

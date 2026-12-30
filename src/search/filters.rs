@@ -93,22 +93,22 @@ impl Choice {
 
     fn label(self) -> &'static str {
         match self {
-            Self::Kind(Kind::Any) => "Любые сообщения",
-            Self::Kind(Kind::Photo) => "Фото",
-            Self::Kind(Kind::Video) => "Видео",
-            Self::Kind(Kind::File) => "Файлы",
-            Self::Kind(Kind::Music) => "Музыка",
-            Self::Kind(Kind::Voice) => "Голосовые",
-            Self::Kind(Kind::Link) => "Ссылки",
-            Self::Place(None) => "Все чаты",
-            Self::Place(Some(ChatKind::Private)) => "Личные",
-            Self::Place(Some(ChatKind::Group)) => "Группы",
-            Self::Place(Some(ChatKind::Channel)) => "Каналы",
-            Self::Period(Period::Any) => "За всё время",
-            Self::Period(Period::Today) => "Сегодня",
-            Self::Period(Period::Week) => "За неделю",
-            Self::Period(Period::Month) => "За месяц",
-            Self::Period(Period::Year) => "За год",
+            Self::Kind(Kind::Any) => t("own_any_messages"),
+            Self::Kind(Kind::Photo) => t("lng_story_draft_photo"),
+            Self::Kind(Kind::Video) => t("lng_group_call_video"),
+            Self::Kind(Kind::File) => t("lng_all_files"),
+            Self::Kind(Kind::Music) => t("lng_all_music"),
+            Self::Kind(Kind::Voice) => t("lng_all_voice"),
+            Self::Kind(Kind::Link) => t("lng_all_links"),
+            Self::Place(None) => t("lng_filters_all"),
+            Self::Place(Some(ChatKind::Private)) => t("own_private"),
+            Self::Place(Some(ChatKind::Group)) => t("lng_bot_groups"),
+            Self::Place(Some(ChatKind::Channel)) => t("lng_filters_include_channels"),
+            Self::Period(Period::Any) => t("own_all_time"),
+            Self::Period(Period::Today) => t("own_today"),
+            Self::Period(Period::Week) => t("own_last_week"),
+            Self::Period(Period::Month) => t("own_last_month"),
+            Self::Period(Period::Year) => t("own_last_year"),
         }
     }
 }
@@ -259,10 +259,10 @@ impl Rustgram {
             Which::Period => "filter-period",
         };
         let label = match choice {
-            Choice::Kind(Kind::Any) => "Тип",
+            Choice::Kind(Kind::Any) => t("lng_sr_chat_column_type"),
             Choice::Place(None) if unarchived => t("lng_search_filter_non_archived"),
-            Choice::Place(None) => "Чаты",
-            Choice::Period(Period::Any) => "Время",
+            Choice::Place(None) => t("lng_export_state_chats"),
+            Choice::Period(Period::Any) => t("lng_sr_chat_column_time"),
             choice => choice.label(),
         };
         chip(id, label.into(), on, true, scale).on_click(cx.listener(
@@ -275,7 +275,7 @@ impl Rustgram {
 
     fn filter_reset(&self, inside: bool, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         self.filters(inside).active().then(|| {
-            crate::messages::later::small("filter-reset", "Сбросить", "windowActiveTextFg")
+            crate::messages::later::small("filter-reset", t("lng_background_reset_default"), "windowActiveTextFg")
                 .flex_none()
                 .text_size(px(12.))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -325,7 +325,7 @@ impl Rustgram {
         let channel = self.selected.is_some_and(|id| self.is_kind(id, ChatKind::Channel));
         self.finder.open.then(|| {
             let sender = self.finder.filters.sender.as_ref();
-            let label = sender.map_or("От кого".into(), |(_, name)| name.clone());
+            let label = sender.map_or(t("own_from_whom").into(), |(_, name)| name.clone());
             div()
                 .flex_none()
                 .h(px(40.))
@@ -394,7 +394,7 @@ impl Rustgram {
     fn ask_sender(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(chat) = self.selected.and_then(|id| self.chat(id)) else { return };
         let (id, group) = (chat.id, chat.kind == ChatKind::Group);
-        let mut people = vec![(self.me, "Вы".to_string())];
+        let mut people = vec![(self.me, t("lng_from_you").to_string())];
         if !group {
             people.push((chat.peer, chat.title.clone()));
         }

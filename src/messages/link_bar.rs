@@ -44,7 +44,7 @@ struct Shown {
 
 fn lines(site: &str, title: &str, about: &str, url: &str) -> (String, String) {
     let parts: Vec<&str> = [site, title, about].into_iter().filter(|part| !part.is_empty()).collect();
-    let first = parts.first().copied().unwrap_or("Ссылка");
+    let first = parts.first().copied().unwrap_or(t("lng_create_group_link"));
     let second = parts.get(1).copied().unwrap_or(url);
     (first.replace('\n', " "), second.replace('\n', " "))
 }
@@ -81,10 +81,10 @@ impl Rustgram {
         cx.notify();
         let Some(link) = link.filter(|_| self.link_bar.off.is_none()) else { return };
         let Some(client) = self.client() else {
-            let site = "Пример";
+            let site = t("own_example");
             let picture = Media { preview: Some(thumb::made_up()), ..demo_media(MediaKind::Photo) };
             self.link_bar.page = Some(Shown {
-                lines: lines(site, "Так ссылка будет выглядеть в чате", "", &link),
+                lines: lines(site, t("own_this_is_how_the"), "", &link),
                 picture: Some(picture),
                 sizes: (true, true),
                 film: false,

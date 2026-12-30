@@ -1,5 +1,6 @@
 //! Who has read a message and when.
 
+use crate::kit::lang::{say, t};
 use crate::{
     kit::boxes::Dialog,
     kit::emoji,
@@ -34,16 +35,15 @@ impl Seen {
     fn label(&self) -> Option<String> {
         Some(match self {
             Self::Unknown => return None,
-            Self::Loading => "Кто прочитал...".into(),
+            Self::Loading => t("own_who_has_read_2").into(),
             Self::By(people) => match people.len() {
-                0 => "Пока никто не прочитал".into(),
+                0 => t("own_nobody_has_read_it").into(),
                 count => {
-                    let forms = ["Прочитал", "Прочитали", "Прочитали"];
-                    format!("{} {count}", model::plural(count as i32, forms))
+                    format!("{} {count}", crate::kit::lang::word(count as i32, "own_word_read_by"))
                 }
             },
-            Self::At(date) => format!("Прочитано {}", model::date_time(*date)),
-            Self::NotYet => "Ещё не прочитано".into(),
+            Self::At(date) => say("own_read", &[("value", &model::date_time(*date))]),
+            Self::NotYet => t("own_not_read_yet").into(),
             Self::Hidden(why) => (*why).into(),
         })
     }
@@ -86,10 +86,10 @@ impl Rustgram {
                     Ok(MessageReadDate::Read(read)) => Seen::At(read.read_date as i64),
                     Ok(MessageReadDate::Unread) => Seen::NotYet,
                     Ok(MessageReadDate::UserPrivacyRestricted) => {
-                        Seen::Hidden("Собеседник скрыл время чтения")
+                        Seen::Hidden(t("own_the_other_side_hides"))
                     }
                     Ok(MessageReadDate::MyPrivacyRestricted) => {
-                        Seen::Hidden("Ваше время чтения скрыто")
+                        Seen::Hidden(t("own_your_time_of_reading"))
                     }
                     Ok(MessageReadDate::TooOld) | Err(_) => Seen::Unknown,
                 }

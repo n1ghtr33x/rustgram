@@ -131,7 +131,7 @@ fn check(
     let long = |text: &str, limit| text.chars().count() > limit;
     let question = question.trim().to_string();
     if question.is_empty() {
-        return Err("Напишите вопрос");
+        return Err(t("own_write_a_question"));
     }
     let filled: Vec<(usize, String)> = options
         .iter()
@@ -140,24 +140,24 @@ fn check(
         .filter(|(_, text)| !text.is_empty())
         .collect();
     if filled.len() < 2 {
-        return Err("Нужно хотя бы два варианта");
+        return Err(t("own_at_least_two_options"));
     }
     if long(&question, QUESTION) {
-        return Err("Слишком длинный вопрос");
+        return Err(t("own_the_question_is_too"));
     }
     if filled.iter().any(|(_, text)| long(text, OPTION)) {
-        return Err("Слишком длинный вариант ответа");
+        return Err(t("own_an_option_is_too"));
     }
     let right = match quiz {
         None => None,
         Some(right) => {
             let place = right.and_then(|right| filled.iter().position(|(at, _)| *at == right));
-            Some(place.ok_or("Отметьте правильный ответ")?)
+            Some(place.ok_or(t("own_mark_the_right_answer"))?)
         }
     };
     let explanation = if quiz.is_some() { explanation.trim() } else { "" }.to_string();
     if long(&explanation, EXPLANATION) {
-        return Err("Слишком длинное пояснение");
+        return Err(t("own_the_explanation_is_too"));
     }
     Ok(Ready {
         question,
@@ -224,7 +224,7 @@ impl Rustgram {
         let Some(making) = self.making() else { return };
         let (most, hint) = match making.list {
             Some(_) => (TASKS, t("lng_todo_create_list_add")),
-            None => (OPTIONS, "Добавить вариант..."),
+            None => (OPTIONS, t("own_add_an_option")),
         };
         let full = making.options.len() >= most;
         let last = making.options.last().cloned();
@@ -237,10 +237,10 @@ impl Rustgram {
     }
 
     pub fn ask_poll(&mut self, chat: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let question = self.poll_field("Вопрос", window, cx);
+        let question = self.poll_field(t("lng_polls_create_question"), window, cx);
         let options =
-            (0..2).map(|_| self.poll_field("Добавить вариант...", window, cx)).collect();
-        let explanation = self.poll_field("Пояснение к ответу", window, cx);
+            (0..2).map(|_| self.poll_field(t("own_add_an_option"), window, cx)).collect();
+        let explanation = self.poll_field(t("own_explanation_of_the_answer"), window, cx);
         let making = Making {
             chat,
             question,
@@ -331,16 +331,16 @@ impl Rustgram {
         };
         // Votes in channels are always secret.
         let secret = (!channel).then(|| {
-            choice("poll-secret", "Анонимное голосование", making.anonymous, |making| {
+            choice("poll-secret", t("own_anonymous_voting"), making.anonymous, |making| {
                 making.anonymous = !making.anonymous
             })
         });
         let many = (!quiz).then(|| {
-            choice("poll-many", "Выбор нескольких ответов", making.multiple, |making| {
+            choice("poll-many", t("own_multiple_answers"), making.multiple, |making| {
                 making.multiple = !making.multiple
             })
         });
-        let test = choice("poll-quiz", "Режим викторины", quiz, |making| {
+        let test = choice("poll-quiz", t("own_quiz_mode"), quiz, |making| {
             making.quiz = !making.quiz;
             making.multiple = false;
         });
@@ -369,7 +369,7 @@ impl Rustgram {
                     }))
             }
             None => div()
-                .child(head("Настройки"))
+                .child(head(t("lng_bot_settings")))
                 .children(secret)
                 .children(many)
                 .child(test)
@@ -385,8 +385,8 @@ impl Rustgram {
             .child(line(&making.question))
             .child(head(match making.list {
                 Some(_) => t("lng_todo_create_list"),
-                None if quiz => "Ответы, отметьте правильный",
-                None => "Варианты ответа",
+                None if quiz => t("own_the_answers_mark_the"),
+                None => t("lng_polls_create_options"),
             }))
             .children(options)
             .child(settings);
@@ -499,7 +499,7 @@ impl Rustgram {
     pub fn end_poll(&mut self, chat: i64, message: i64, cx: &mut Context<Self>) {
         if let Some(client) = self.td.as_ref().map(|td| td.client) {
             let request = functions::stop_poll(chat, message, client);
-            self.attempt("Не удалось завершить опрос", cx, request);
+            self.attempt(t("own_could_not_stop_the"), cx, request);
         } else if let Some(poll) = self.message_mut(chat, message).and_then(|m| m.poll.as_mut()) {
             poll.closed = true;
             self.refresh();
@@ -510,7 +510,7 @@ impl Rustgram {
     pub fn take_vote_back(&mut self, chat: i64, message: i64, cx: &mut Context<Self>) {
         if let Some(client) = self.td.as_ref().map(|td| td.client) {
             let request = functions::set_poll_answer(chat, message, Vec::new(), client);
-            self.attempt("Не удалось отменить голос", cx, request);
+            self.attempt(t("own_could_not_retract_the"), cx, request);
         } else if let Some(poll) = self.message_mut(chat, message).and_then(|m| m.poll.as_mut()) {
             poll.unvote();
             self.refresh();

@@ -24,6 +24,12 @@ fn decode(name: &str) -> Option<RgbaImage> {
     Some(image::load_from_memory(bytes(name)?).ok()?.to_rgba8())
 }
 
+/// How opaque an icon is in a square of that side, for those who draw without GPUI
+pub fn opacity(name: &str, side: u32) -> Option<Vec<u8>> {
+    let whole = image::imageops::resize(&decode(name)?, side, side, FilterType::Lanczos3);
+    Some(whole.pixels().map(|pixel| pixel[2]).collect())
+}
+
 /// An icon at its natural Telegram size, tinted with `color`.
 pub fn icon(name: &'static str, color: Hsla, scale: f32) -> Img {
     let rgba = Rgba::from(color);

@@ -1,5 +1,6 @@
 //! What the interface shows, independent of where it came from.
 
+use crate::kit::lang::{say, t, tf};
 use crate::messages::rich::{Entity, Kind, Link};
 use std::collections::HashMap;
 
@@ -107,10 +108,10 @@ pub enum CardKind {
 impl Card {
     pub fn label(&self) -> &str {
         match &self.kind {
-            CardKind::Voice { .. } => "Голосовое сообщение",
+            CardKind::Voice { .. } => t("lng_in_dlg_audio"),
             CardKind::Document { name, .. } | CardKind::Song { name, .. } => name,
             CardKind::Call { title, .. } | CardKind::Place { title, .. } => title,
-            CardKind::Contact { .. } => "Контакт",
+            CardKind::Contact { .. } => t("lng_in_dlg_contact"),
         }
     }
 }
@@ -175,7 +176,7 @@ impl StickerItem {
         let file = if self.animated { self.thumbnail } else { self.file };
         Media {
             kind: MediaKind::Sticker,
-            label: format!("{} Стикер", self.emoji),
+            label: say("own_sticker", &[("emoji", &self.emoji)]),
             file,
             full: file,
             thumb: file,
@@ -485,7 +486,7 @@ impl Message {
     /// The time in the corner.
     pub fn stamp(&self) -> String {
         let time = clock(self.date);
-        let time = if self.edited != 0 { format!("изменено {time}") } else { time };
+        let time = if self.edited != 0 { say("own_edited_2", &[("time", &time)]) } else { time };
         let time = match self.signature.as_str() {
             "" => time,
             name => format!("{}, {time}", name.chars().take(24).collect::<String>()),
@@ -787,15 +788,15 @@ pub fn transferred(done: i64, total: i64) -> String {
         let tenths = bytes.max(0) * 10 / (1 << 20);
         format!("{},{}", tenths / 10, tenths % 10)
     };
-    format!("{} / {} МБ", tenths(done), tenths(total))
+    say("own_mb", &[("value", &tenths(done)), ("value2", &tenths(total))])
 }
 
 pub fn file_size(bytes: i64) -> String {
     let (unit, name) = match bytes {
-        ..1024 => return format!("{} Б", bytes.max(0)),
-        ..0x10_0000 => (1 << 10, "КБ"),
-        ..0x4000_0000 => (1 << 20, "МБ"),
-        _ => (1 << 30, "ГБ"),
+        ..1024 => return say("own_b", &[("value", &bytes.max(0))]),
+        ..0x10_0000 => (1 << 10, t("lng_size_kilobytes")),
+        ..0x4000_0000 => (1 << 20, t("lng_size_megabytes")),
+        _ => (1 << 30, t("lng_size_gigabytes")),
     };
     let tenths = bytes / (unit / 10).max(1);
     format!("{},{} {name}", tenths / 10, tenths % 10)
@@ -837,7 +838,7 @@ pub fn list_date(date: i64) -> String {
         clock(date)
     } else if age < 7 {
         // 1970-01-01 was a Thursday.
-        ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"][(d + 3).rem_euclid(7) as usize].into()
+        [t("lng_weekday1"), t("lng_weekday2"), t("lng_weekday3"), t("lng_weekday4"), t("lng_weekday5"), t("lng_weekday6"), t("lng_weekday7")][(d + 3).rem_euclid(7) as usize].into()
     } else {
         let (y, m, d) = civil(d);
         format!("{d:02}.{m:02}.{y}")
@@ -853,34 +854,25 @@ pub fn exact(date: i64) -> String {
 /// A date with its time, as `сегодня в 12:38`.
 pub fn date_time(date: i64) -> String {
     let day = match day(now()) - day(date) {
-        0 => "сегодня".into(),
-        1 => "вчера".into(),
+        0 => t("own_today_2").into(),
+        1 => t("lng_polls_vote_yesterday").into(),
         _ => day_label(date),
     };
-    format!("{day} в {}", clock(date))
-}
-
-pub fn plural(n: i32, forms: [&'static str; 3]) -> &'static str {
-    match (n % 10, n % 100) {
-        (_, 11..=14) => forms[2],
-        (1, _) => forms[0],
-        (2..=4, _) => forms[1],
-        _ => forms[2],
-    }
+    say("own_at", &[("day", &day), ("value", &clock(date))])
 }
 
 /// The floating day label inside a chat.
 pub fn day_label(date: i64) -> String {
-    const MONTHS: [&str; 12] = [
-        "января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября",
-        "октября", "ноября", "декабря",
-    ];
     let (y, m, d) = civil(day(date));
-    let month = MONTHS[m as usize - 1];
-    if y == civil(day(now())).0 {
-        format!("{d} {month}")
-    } else {
-        format!("{d} {month} {y}")
+    day_words(d as i32, m as i32, (y != civil(day(now())).0).then_some(y as i32))
+}
+
+/// A day of a month (1 to 12) in the order of the chosen language.
+pub fn day_words(day: i32, month: i32, year: Option<i32>) -> String {
+    let (day, month) = (day.to_string(), tf(&format!("lng_month_day{}", month.clamp(1, 12)), &[]));
+    match year.map(|year| year.to_string()) {
+        Some(year) => tf("lng_month_day_year", &[("day", &day), ("month", &month), ("year", &year)]),
+        None => tf("lng_month_day", &[("day", &day), ("month", &month)]),
     }
 }
 

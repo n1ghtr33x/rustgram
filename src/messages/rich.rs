@@ -2,6 +2,7 @@
 //!
 //! Every offset counts bytes of the original text. Emoji stand-ins keep them valid.
 
+use crate::kit::lang::t;
 use crate::{
     kit::{anim, emoji::{self, Prepared}, particles},
     messages::{code, history::Places},
@@ -642,7 +643,7 @@ pub fn draw(
             Shape::Pre(language) => {
                 let code = text[range].to_string();
                 let view = view.clone();
-                let label = if language.is_empty() { "код".to_string() } else { language };
+                let label = if language.is_empty() { t("own_code").to_string() } else { language };
                 quote()
                     .child(
                         div()

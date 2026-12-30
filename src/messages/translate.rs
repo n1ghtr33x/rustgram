@@ -1,23 +1,58 @@
 //! Translating a message, or the selected part of it. Telegram does it; the
 //! answer is shown in a box as in Telegram Desktop.
 
+use crate::kit::lang::say;
 use crate::{
     kit::{
         boxes::Dialog,
         emoji,
-        lang::{ENGLISH, t},
+        lang::{self, t},
         theme::c,
     },
     messages::tongue,
     ui::Rustgram,
 };
+use crate::app::layout::Layout;
 use gpui::{ClickEvent, Context, Div, FontWeight, WeakEntity, Window, div, prelude::*, px};
-use std::sync::atomic::Ordering;
+use std::cell::RefCell;
 use tdlib_rs::{enums::FormattedText, functions, types};
 
+thread_local! {
+    /// The languages that are not translated, or nothing if the button is
+    /// not wanted at all: `Layout::apply` tells.
+    static SKIP: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+}
+
 /// The language of the interface, which is the one the user reads.
-fn home() -> &'static str {
-    if ENGLISH.load(Ordering::Relaxed) { "en" } else { "ru" }
+pub fn home() -> &'static str {
+    let code = lang::code();
+    let short = code.split(['-', '_']).next().unwrap_or(code);
+    [code, short].into_iter().find(|code| tongue::ALL.contains(code)).unwrap_or("en")
+}
+
+/// Tells the menus what the user has chosen.
+pub fn apply(layout: &Layout) {
+    SKIP.set((!layout.no_translate).then(|| skipped(layout)));
+}
+
+/// skipTranslationLanguages: the languages that the user reads
+pub fn skipped(layout: &Layout) -> Vec<String> {
+    match layout.translate_skip.is_empty() {
+        true => vec![home().into()],
+        false => layout.translate_skip.clone(),
+    }
+}
+
+/// The language that messages are translated into
+pub fn target(layout: &Layout) -> &str {
+    Some(layout.translate_to.as_str()).filter(|to| tongue::ALL.contains(to)).unwrap_or(home())
+}
+
+/// ChooseTranslateTo: another language if the text is in that one already
+fn into(from: Option<&str>, to: &str, skip: &[String]) -> String {
+    let differs = |code: &&str| Some(*code) != from && tongue::ALL.contains(code);
+    let others = skip.iter().map(String::as_str).chain([home(), "en", "es"]);
+    [to].into_iter().chain(others).find(differs).unwrap_or(to).into()
 }
 
 #[derive(Clone, Debug)]
@@ -46,26 +81,28 @@ struct Way {
     view: WeakEntity<Rustgram>,
 }
 
-/// Whether the text is worth translating: SkipTranslate.
+/// Whether the menu offers to translate a text: SkipTranslate.
 pub fn is_foreign(text: &str) -> bool {
-    foreign(text, home())
+    SKIP.with_borrow(|skip| skip.as_ref().is_some_and(|skip| foreign(text, skip)))
 }
 
-fn foreign(text: &str, home: &str) -> bool {
+/// Whether the text is in none of the languages that the user reads
+fn foreign(text: &str, skip: &[String]) -> bool {
     let letters = text.chars().filter(|letter| letter.is_alphabetic()).count();
     if letters < 2 {
         return false;
     }
     match tongue::of(text) {
-        Some(from) => from != home,
+        Some(from) => !skip.contains(&from),
         // Of a few words only the letters tell something.
-        None => {
-            let own = |letter: &char| match home {
+        None => !skip.iter().any(|home| {
+            let own = |letter: &char| match home.as_str() {
                 "en" => letter.is_ascii_alphabetic(),
-                _ => matches!(letter, 'а'..='я' | 'А'..='Я' | 'ё' | 'Ё'),
+                "ru" => matches!(letter, 'а'..='я' | 'А'..='Я' | 'ё' | 'Ё'),
+                _ => false,
             };
-            text.chars().filter(own).count() * 2 < letters
-        }
+            text.chars().filter(own).count() * 2 >= letters
+        }),
     }
 }
 
@@ -82,11 +119,12 @@ impl Rustgram {
         // What is written in a secret chat is not told to the server.
         let secret = |id: &i64| self.chat(*id).is_some_and(|chat| chat.secret.is_some());
         let Some(chat) = self.selected.filter(|id| !secret(id)) else { return };
-        let to = Some(self.layout.translate_to.as_str()).filter(|to| tongue::ALL.contains(to)).unwrap_or(home());
+        let from = tongue::of(&text);
+        let to = into(from.as_deref(), target(&self.layout), &skipped(&self.layout));
         let view = cx.weak_entity();
-        let way = Way { chat, message, part, from: tongue::of(&text), to: to.into(), choosing: false, view };
+        let way = Way { chat, message, part, from, to, choosing: false, view };
         let kept = self.is_kept(message);
-        let translation = Translation { title: "Перевод", original: text, result: None, kept, way: Some(way) };
+        let translation = Translation { title: t("lng_passport_translation"), original: text, result: None, kept, way: Some(way) };
         self.ask(Dialog::Translation(translation), window, cx);
         self.translate_go(cx);
     }
@@ -97,7 +135,7 @@ impl Rustgram {
         let Some(Dialog::Translation(open)) = &mut self.dialog else { return };
         let Some(Way { chat, message, part, to, .. }) = open.way.clone() else { return };
         let Some(client) = client else {
-            open.result = Some(Ok(format!("Здесь будет перевод от Telegram: {}.", tongue::name(&to))));
+            open.result = Some(Ok(say("own_the_translation_by_telegram", &[("value", &tongue::name(&to))])));
             return cx.notify();
         };
         open.result = None;
@@ -114,10 +152,10 @@ impl Rustgram {
                 Ok(FormattedText::FormattedText(found)) => Ok(found.text),
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    Err(format!("Не удалось перевести: {}", error.message))
+                    Err(say("own_could_not_translate", &[("message", &error.message)]))
                 }
             };
-            let _ = this.update(cx, |this, cx| this.translated("Перевод", &text, Some((chat, message, &to)), result, cx));
+            let _ = this.update(cx, |this, cx| this.translated(t("lng_passport_translation"), &text, Some((chat, message, &to)), result, cx));
         })
         .detach();
     }
@@ -158,32 +196,32 @@ impl Rustgram {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        const TITLE: &str = "Кратко";
+        const TITLE: &str = "own_summary";
         let Some(chat) = self.selected else { return };
         let client = self.client();
-        let result = client.is_none().then(|| Ok("Здесь будет пересказ от Telegram.".to_string()));
-        let shown = Translation { title: TITLE, original: text.clone(), result, kept: self.is_kept(message), way: None };
+        let result = client.is_none().then(|| Ok(t("own_the_summary_by_telegram").to_string()));
+        let shown = Translation { title: t(TITLE), original: text.clone(), result, kept: self.is_kept(message), way: None };
         self.ask(Dialog::Translation(shown), window, cx);
         let Some(client) = client else { return };
         // The summary is in the language of the message otherwise.
-        let language = if is_foreign(&text) { home() } else { "" };
+        let language = if foreign(&text, &skipped(&self.layout)) { home() } else { "" };
         cx.spawn(async move |this, cx| {
             let answer = functions::summarize_message(chat, message, language.into(), client).await;
             let result = match answer {
                 Ok(FormattedText::FormattedText(found)) => Ok(found.text),
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    Err(format!("Не удалось пересказать: {}", error.message))
+                    Err(say("own_could_not_summarize", &[("message", &error.message)]))
                 }
             };
-            let _ = this.update(cx, |this, cx| this.translated(TITLE, &text, None, result, cx));
+            let _ = this.update(cx, |this, cx| this.translated(t(TITLE), &text, None, result, cx));
         })
         .detach();
     }
 
     pub fn translation_box(&self, translation: &Translation) -> Div {
         let (text, color) = match &translation.result {
-            None => ("Подождите...", "windowSubTextFg"),
+            None => (t("own_intro_wait"), "windowSubTextFg"),
             Some(Ok(text)) => (text.as_str(), "boxTextFg"),
             Some(Err(error)) => (error.as_str(), "attentionButtonFg"),
         };
@@ -270,6 +308,7 @@ mod tests {
 
     #[test]
     fn only_other_languages_are_translated() {
+        let foreign = |text, home: &str| foreign(text, &[home.to_string()]);
         assert!(foreign("How are you?", "ru"));
         assert!(foreign("Hello", "ru"));
         assert!(foreign("Як справи? Ходімо їсти", "ru"));
@@ -280,5 +319,26 @@ mod tests {
         assert!(!foreign("How are you doing today, my friend?", "en"));
         assert!(!foreign("Hello", "en"));
         assert!(foreign("Привет", "en"));
+    }
+
+    #[test]
+    fn languages_of_the_list_are_left_alone() {
+        let skip = ["ru".to_string(), "uk".into()];
+        assert!(!super::foreign("Як справи? Ходімо їсти", &skip) && !super::foreign("Привет", &skip));
+        assert!(super::foreign("How are you doing today, my friend?", &skip));
+        // A text is never translated into its own language.
+        assert_eq!(into(Some("en"), "ru", &skip), "ru");
+        assert_eq!(into(Some("ru"), "ru", &skip), "uk");
+        assert_eq!(into(Some("ru"), "ru", &["ru".into()]), "en");
+        assert_eq!(into(None, "de", &skip), "de");
+        // Without the button nothing is offered.
+        let mut layout = Layout::default();
+        layout.no_translate = true;
+        apply(&layout);
+        assert!(!is_foreign("How are you doing today, my friend?"));
+        (layout.no_translate, layout.translate_skip) = (false, vec!["de".into()]);
+        apply(&layout);
+        assert!(is_foreign("How are you doing today, my friend?"));
+        assert!(!is_foreign("Ich habe heute leider keine Zeit für dich"));
     }
 }

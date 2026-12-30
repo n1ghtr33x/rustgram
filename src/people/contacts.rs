@@ -1,6 +1,7 @@
 //! The box of this folder: the list of contacts, someone new by the phone
 //! number, the name of a contact, and what the other files here ask about.
 
+use crate::kit::lang::say;
 use crate::{
     kit::boxes::{Dialog, button, label},
     kit::emoji,
@@ -174,7 +175,7 @@ impl Rustgram {
                 let new = [
                     self.box_field(t("lng_signup_firstname"), "", window, cx),
                     self.box_field(t("lng_signup_lastname"), "", window, cx),
-                    self.box_field("Номер телефона с кодом страны", "", window, cx),
+                    self.box_field(t("own_phone_number_with_the"), "", window, cx),
                 ];
                 let focus = new[0].focus_handle(cx);
                 self.ask(Dialog::Contacts(Contacts::New(new, false)), window, cx);
@@ -200,7 +201,7 @@ impl Rustgram {
     ) {
         let [first, last] = fields.map(|field| field.read(cx).text().trim().to_string());
         if first.is_empty() {
-            return self.notify_user("Впишите имя".into(), cx);
+            return self.notify_user(t("own_enter_a_name_3").into(), cx);
         }
         self.close_dialog(window, cx);
         let Some(client) = self.client() else {
@@ -214,7 +215,7 @@ impl Rustgram {
             return cx.notify();
         };
         let phone_number = self.people.get(&user).map(|person| person.phone.clone()).unwrap_or_default();
-        self.attempt("Не удалось изменить контакт", cx, async move {
+        self.attempt(t("own_could_not_edit_the"), cx, async move {
             // The note goes along, or Telegram would forget it.
             let enums::UserFullInfo::UserFullInfo(info) = functions::get_user_full_info(user, client).await?;
             let note = info.note.unwrap_or_default();
@@ -227,7 +228,7 @@ impl Rustgram {
         self.close_dialog(window, cx);
         self.contacts_list(|list| list.chosen.clear(), cx);
         if let Some(client) = self.client() {
-            return self.attempt("Не удалось удалить контакты", cx, functions::remove_contacts(people, client));
+            return self.attempt(t("own_could_not_delete_the_contacts"), cx, functions::remove_contacts(people, client));
         }
         for id in people {
             if let Some(person) = self.people.get_mut(&id) {
@@ -251,16 +252,16 @@ impl Rustgram {
         let [first, last, number] =
             fields.map(|field| field.read(cx).text().trim().to_string());
         if first.is_empty() {
-            self.notify_user("Впишите имя".into(), cx);
+            self.notify_user(t("own_enter_a_name_3").into(), cx);
             return;
         }
         let Some(number) = phone(&number) else {
-            self.notify_user("Впишите номер целиком, вместе с кодом страны".into(), cx);
+            self.notify_user(t("own_enter_the_whole_number").into(), cx);
             return;
         };
         let Some(client) = self.td.as_ref().map(|td| td.client) else {
             self.close_dialog(window, cx);
-            self.notify_user("В примере контакты не добавляются".into(), cx);
+            self.notify_user(t("own_in_the_example_contacts").into(), cx);
             return;
         };
         self.contact_waits(&name, true);
@@ -284,13 +285,13 @@ impl Rustgram {
                                 this.write_to(user, window, cx)
                             }
                             None => {
-                                this.notify_user(format!("{first}: этого номера нет в Telegram"), cx)
+                                this.notify_user(say("own_this_number_is_not", &[("first", &first)]), cx)
                             }
                         }
                     }
                     Err(error) => {
                         eprintln!("TDLib: {} {}", error.code, error.message);
-                        this.notify_user(format!("Не получилось: {}", error.message), cx);
+                        this.notify_user(say("own_it_did_not_work", &[("message", &error.message)]), cx);
                     }
                 }
             });

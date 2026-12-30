@@ -1,17 +1,18 @@
 //! Several accounts in one window. Each has its own `Rustgram` with everything
 //! that belongs to it, and stays connected while another one is shown.
 
+use crate::kit::lang::{say, t};
 use crate::{
     kit::{boxes::Dialog, icons::icon},
     app::login::Login,
     app::notify::Toasts,
     telegram::td,
     kit::theme::c,
-    ui::{Rustgram, avatar, badge},
+    ui::{Rustgram, avatar, badge, menu_item, popup},
 };
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, Focusable, FontWeight, Render, WeakEntity, Window,
-    div, prelude::*, px,
+    AnyElement, Context, Entity, EventEmitter, Focusable, FontWeight, MouseButton, MouseDownEvent, Render, WeakEntity,
+    Window, div, prelude::*, px,
 };
 use std::{cell::RefCell, fs, path::PathBuf, rc::Rc, time::Duration};
 use tdlib_rs::functions;
@@ -27,6 +28,8 @@ pub enum Ask {
     /// The session is over.
     Gone,
     Show(u32),
+    /// The first one takes the place of the second in the list.
+    Move(u32, u32),
     /// A notification was clicked, or a chat belongs to another window. Without
     /// a message it is zero.
     Open { chat: i64, message: i64 },
@@ -63,7 +66,7 @@ impl List {
     fn parse(text: &str) -> Self {
         let mut list = Self { numbers: Vec::new(), shown: 0 };
         for (name, value) in text.lines().filter_map(|line| line.split_once('=')) {
-            let numbers = value.split_whitespace().filter_map(|n| n.parse().ok()).filter(|n| *n > 0);
+            let mut numbers = value.split_whitespace().filter_map(|n| n.parse().ok()).filter(|n| *n > 0);
             match name.trim() {
                 "accounts" => {
                     for number in numbers {
@@ -72,7 +75,7 @@ impl List {
                         }
                     }
                 }
-                "shown" => list.shown = numbers.last().unwrap_or(0),
+                "shown" => list.shown = numbers.next_back().unwrap_or(0),
                 _ => {}
             }
         }
@@ -89,6 +92,36 @@ impl List {
     fn text(&self) -> String {
         let numbers: Vec<String> = self.numbers.iter().map(u32::to_string).collect();
         format!("accounts = {}\nshown = {}\n", numbers.join(" "), self.shown)
+    }
+}
+
+/// Puts one number in the place of another, as AccountsList::Reorder does.
+fn moved(mut numbers: Vec<u32>, number: u32, to: u32) -> Vec<u32> {
+    let place = |number| numbers.iter().position(|other| *other == number);
+    if let (Some(from), Some(to)) = (place(number), place(to)) {
+        numbers.remove(from);
+        numbers.insert(to, number);
+    }
+    numbers
+}
+
+/// An account that the mouse carries over the others
+#[derive(Clone)]
+struct Pulled(u32, String);
+
+impl Render for Pulled {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(12.))
+            .py(px(8.))
+            .rounded(px(6.))
+            .shadow(crate::kit::shadow::layer())
+            .bg(c("windowBg"))
+            .text_color(c("windowBoldFg"))
+            .font_family(crate::ui::FONT)
+            .text_size(px(13.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(crate::kit::emoji::text(&self.1))
     }
 }
 
@@ -261,7 +294,7 @@ impl Shell {
         if self.lock.is_some() {
             match ask {
                 Ask::Open { .. } => return crate::app::tray::show(window, cx),
-                Ask::Show(_) | Ask::Add | Ask::Call | Ask::Lock => return,
+                Ask::Show(_) | Ask::Move(..) | Ask::Add | Ask::Call | Ask::Lock => return,
                 Ask::Window(..) | Ask::Reopen | Ask::CloseOthers => return,
                 Ask::Ready | Ask::Gone | Ask::Leave => {}
             }
@@ -271,6 +304,15 @@ impl Shell {
             Ask::Ready => self.signed_in(at, window, cx),
             Ask::Gone => self.gone(at, window, cx),
             Ask::Show(number) => drop(self.may_show(number, window, cx)),
+            Ask::Move(number, to) => {
+                let numbers = self.accounts.iter().map(|account| account.number).collect();
+                let numbers = moved(numbers, number, to);
+                let place = |number: u32| numbers.iter().position(|other| *other == number);
+                self.accounts.sort_by_key(|account| place(account.number));
+                self.peers.borrow_mut().sort_by_key(|(number, _)| place(*number));
+                self.save();
+                self.view().update(cx, |_, cx| cx.notify());
+            }
             Ask::Open { chat, message } if self.room_shows(number, chat, message, cx) => {}
             Ask::Open { chat, message } => {
                 crate::app::tray::show(window, cx);
@@ -315,7 +357,7 @@ impl Shell {
             let refused = self.view().update(cx, |this, cx| {
                 let records = there || this.recordings.current.is_some();
                 if records {
-                    let text = format!("Сначала закончите запись, потом откройте «{name}»");
+                    let text = say("own_finish_the_recording_first", &[("name", &name)]);
                     this.notify_user(text, cx);
                 }
                 records
@@ -403,7 +445,7 @@ impl Shell {
         if !self.demo
             && let Err(error) = fs::create_dir_all(td::folder(number))
         {
-            let text = format!("Не удалось создать папку для аккаунта: {error}");
+            let text = say("own_could_not_create_the", &[("error", &error)]);
             self.view().update(cx, |this, cx| this.notify_user(text, cx));
             return;
         }
@@ -442,12 +484,18 @@ impl Shell {
         self.show(same, window, cx);
         self.remove(number, cx);
         self.view().update(cx, |this, cx| {
-            this.notify_user("Этот аккаунт уже добавлен".into(), cx);
+            this.notify_user(t("own_this_account_is_already").into(), cx);
         });
     }
 
     fn gone(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         let number = self.accounts[at].number;
+        // Whoever gets this number next has not asked for silence.
+        self.view().update(cx, |this, cx| {
+            if this.layout.quiet_accounts.contains(&number) {
+                this.change_layout(|layout| layout.quiet_accounts.retain(|other| *other != number), cx);
+            }
+        });
         if self.accounts.len() > 1 {
             self.show_other(number, window, cx);
             self.remove(number, cx);
@@ -529,6 +577,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::kit::scale::keep(window, cx);
         match self.lock_page(window, cx) {
             Some(page) => page,
             None => div().size_full().relative().child(self.view()).children(self.rooms_offer(window.scale_factor(), cx)),
@@ -539,7 +588,7 @@ impl Render for Shell {
 impl Rustgram {
     pub fn brief_name(&self) -> String {
         let name = self.people.get(&self.me).map(|person| person.name.clone());
-        name.filter(|name| !name.is_empty()).unwrap_or_else(|| "Новый аккаунт".into())
+        name.filter(|name| !name.is_empty()).unwrap_or_else(|| t("own_new_account").into())
     }
 
     pub fn brief(&self) -> Brief {
@@ -564,6 +613,7 @@ impl Rustgram {
         self.drawer = false;
         self.panel_away(cx);
         (self.menu, self.chat_menu, self.folder_menu) = (None, None, None);
+        self.account_menu = None;
         (self.member_menu, self.send_menu, self.profile_menu) = (None, None, None);
         self.filter_menu = None;
         self.sections.leave(window);
@@ -600,6 +650,96 @@ impl Rustgram {
         self.other_accounts().iter().any(|view| view.read(cx).in_call())
     }
 
+    /// SetupAccountsWrap: the menu of the right button
+    fn account_menu(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (number, at) = self.account_menu?;
+        let own = number == self.number;
+        // A window beside the main one only knows how the others look.
+        let view = self.other_accounts().into_iter().find(|view| view.read(cx).number == number);
+        let phone_of = |this: &Self| this.people.get(&this.me).map(|me| me.phone.clone()).filter(|phone| !phone.is_empty());
+        let phone = if own { phone_of(self) } else { view.as_ref().and_then(|view| phone_of(view.read(cx))) };
+        let quiet = self.layout.quiet_accounts.contains(&number);
+        let shut = |this: &mut Self| (this.account_menu, this.drawer) = (None, false);
+        let mut items = Vec::new();
+        if !own {
+            let label = t("lng_context_new_window");
+            items.push(menu_item("account-window", "menu_new_window", label, scale).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    shut(this);
+                    cx.emit(Ask::Window(number, crate::app::rooms::Kind::Account, 0));
+                    cx.notify();
+                },
+            )));
+        }
+        let (sign, label) = match quiet {
+            true => ("menu_unmute", t("lng_enable_notifications_from_tray")),
+            false => ("menu_mute", t("lng_disable_notifications_from_tray")),
+        };
+        items.push(menu_item("account-quiet", sign, label, scale).on_click(cx.listener(move |this, _, _, cx| {
+            this.account_menu = None;
+            this.change_layout(
+                |layout| match quiet {
+                    true => layout.quiet_accounts.retain(|other| *other != number),
+                    false => layout.quiet_accounts.push(number),
+                },
+                cx,
+            );
+        })));
+        if let Some(phone) = phone {
+            let label = t("lng_profile_copy_phone");
+            items.push(menu_item("account-phone", "menu_copy", label, scale).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.account_menu = None;
+                    this.copy_text(format!("+{phone}"), cx);
+                    cx.notify();
+                },
+            )));
+        }
+        if !own {
+            let label = t("lng_menu_activate");
+            items.push(menu_item("account-show", "menu_profile", label, scale).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    shut(this);
+                    cx.emit(Ask::Show(number));
+                    cx.notify();
+                },
+            )));
+        }
+        if own || view.is_some() {
+            let (label, view) = (t("lng_context_mark_read_all"), view.clone());
+            items.push(menu_item("account-read", "menu_read", label, scale).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    shut(this);
+                    let Some(view) = &view else { return this.ask_read_all(crate::telegram::model::ALL, window, cx) };
+                    let asks = view.update(cx, |that, cx| {
+                        that.ask_read_all(crate::telegram::model::ALL, window, cx);
+                        that.dialog.is_some()
+                    });
+                    // The question has to be seen.
+                    if asks {
+                        cx.emit(Ask::Show(number));
+                    }
+                    cx.notify();
+                },
+            )));
+        }
+        if let Some(view) = view {
+            let label = t("lng_settings_logout");
+            let item = menu_item("account-leave", "menu_leave", label, scale).text_color(c("attentionButtonFg"));
+            items.push(item.on_click(cx.listener(move |this, _, window, cx| {
+                shut(this);
+                view.update(cx, |that, cx| that.ask(Dialog::LogOut, window, cx));
+                cx.emit(Ask::Show(number));
+                cx.notify();
+            })));
+        }
+        let close = cx.listener(|this, _: &MouseDownEvent, _, cx| {
+            this.account_menu = None;
+            cx.notify();
+        });
+        Some(popup(at, items, close))
+    }
+
     /// The accounts in the main menu.
     pub fn account_rows(&self, scale: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut briefs: Vec<Brief> =
@@ -609,7 +749,11 @@ impl Rustgram {
         let room = briefs.len() + 1 < MOST;
         if !briefs.is_empty() {
             briefs.push(self.brief());
-            briefs.sort_by_key(|brief| brief.number);
+            // As the user has put them
+            let peers = self.peers.borrow().iter().map(|(number, _)| *number).collect::<Vec<_>>();
+            let told = self.windows.briefs.iter().map(|brief| brief.number).collect();
+            let order = if self.windows.kind.is_some() { told } else { peers };
+            briefs.sort_by_key(|brief| order.iter().position(|number| *number == brief.number));
         }
         let row = |id: (&'static str, u64)| {
             div()
@@ -635,6 +779,16 @@ impl Rustgram {
                         .px(px(5.))
                 });
                 row(("account", number as u64))
+                    .on_drag(Pulled(number, brief.name.clone()), |pulled, _, _, cx| cx.new(|_| pulled.clone()))
+                    .drag_over::<Pulled>(|el, _, _, _| el.bg(c("windowBgRipple")))
+                    .on_drop(cx.listener(move |_, pulled: &Pulled, _, cx| cx.emit(Ask::Move(pulled.0, number))))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            this.account_menu = Some((number, event.position));
+                            cx.notify();
+                        }),
+                    )
                     .child(avatar(brief.id, &brief.name, brief.photo.as_ref(), 28.))
                     .child(
                         div()
@@ -648,7 +802,7 @@ impl Rustgram {
                                         .line_height(px(14.))
                                         .font_weight(FontWeight::NORMAL)
                                         .text_color(c("windowActiveTextFg"))
-                                        .child("Идёт звонок"),
+                                        .child(t("own_a_call_is_in")),
                                 )
                             }),
                     )
@@ -674,7 +828,7 @@ impl Rustgram {
                     .pl(px(20.))
                     .gap(px(17.))
                     .child(icon("menu_add", c("menuIconFg"), scale))
-                    .child("Добавить аккаунт")
+                    .child(t("lng_menu_add_account"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.drawer = false;
                         cx.emit(Ask::Add);
@@ -684,6 +838,7 @@ impl Rustgram {
             );
         }
         rows.push(div().h(px(1.)).my(px(8.)).bg(c("shadowFg")).into_any_element());
+        rows.extend(self.account_menu(scale, cx));
         rows
     }
 }
@@ -696,6 +851,14 @@ mod tests {
     fn the_list_is_remembered() {
         let list = List { numbers: vec![1, 3], shown: 3 };
         assert_eq!(List::parse(&list.text()), list);
+    }
+
+    #[test]
+    fn a_dragged_account_takes_the_place_of_another() {
+        assert_eq!(moved(vec![1, 2, 3], 1, 3), [2, 3, 1]);
+        assert_eq!(moved(vec![1, 2, 3], 3, 1), [3, 1, 2]);
+        assert_eq!(moved(vec![1, 2, 3], 2, 2), [1, 2, 3]);
+        assert_eq!(moved(vec![1, 2, 3], 7, 1), [1, 2, 3]);
     }
 
     #[test]

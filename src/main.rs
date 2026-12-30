@@ -17,6 +17,7 @@ mod stories;
 mod telegram;
 mod ui;
 
+use crate::kit::lang::t;
 use crate::{
     app::{accounts, hidden, layout, login, outside, tray},
     calls::call_helper,
@@ -68,7 +69,7 @@ fn main() {
     // `--tray` lets the made-up chats have an icon near the clock too.
     let with_tray = demo.is_none() || said("--tray");
     // `-- <link>` opens a link, in the copy that runs already if there is one.
-    let link = outside::given(std::env::args());
+    let link = outside::given(std::env::args()).or_else(|| outside::sent(std::env::args()));
     if with_tray && tray::wake_other(link.as_deref()) {
         return;
     }
@@ -116,10 +117,9 @@ fn main() {
         } else {
             layout::Layout::load()
         };
-        // The words are read once, so their language has to be known before the first of them.
-        kit::lang::ENGLISH.store(layout.english, std::sync::atomic::Ordering::Relaxed);
+
         layout.place(&mut options, cx);
-        let in_tray = by_windows && !layout.start_open && !layout.no_tray;
+        let in_tray = by_windows && !layout.start_open && !layout.no_tray && !layout.no_tray_icon;
         if in_tray {
             (options.focus, options.show) = (false, false);
             tray::started_hidden();
@@ -151,7 +151,7 @@ fn main() {
                     // `--password` shows the page where the password is asked for.
                     if std::env::args().any(|arg| arg == "--password") {
                         app.login = Some(login::Login::Password {
-                            input: cx.new(|cx| input::TextInput::new("Пароль", cx).masked()),
+                            input: cx.new(|cx| input::TextInput::new(t("lng_connection_password_ph"), cx).masked()),
                             hint: "кличка кота".into(),
                             error: None,
                             email: Some("a***@example.com".into()),

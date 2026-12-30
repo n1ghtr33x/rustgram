@@ -191,7 +191,7 @@ async fn game(chat: i64, message: i64, client: i32) -> Result<String, types::Err
     let refuse = |text: &str| Err(types::Error { code: 400, message: text.into() });
     let enums::Message::Message(found) = functions::get_message(chat, message, client).await?;
     let enums::MessageContent::MessageGame(content) = found.content else {
-        return refuse("в сообщении нет игры");
+        return refuse(t("own_the_message_has_no"));
     };
     let name = types::CallbackQueryPayloadGame { game_short_name: content.game.short_name };
     let payload = enums::CallbackQueryPayload::Game(name);
@@ -199,7 +199,7 @@ async fn game(chat: i64, message: i64, client: i32) -> Result<String, types::Err
         functions::get_callback_query_answer(chat, message, payload, client).await?;
     match crate::messages::interact::web_address(&answer.url) {
         Some(url) => Ok(url),
-        None => refuse("бот не прислал адрес игры"),
+        None => refuse(t("own_the_bot_did_not_send")),
     }
 }
 

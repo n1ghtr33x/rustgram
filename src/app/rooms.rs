@@ -290,6 +290,7 @@ impl Room {
 
 impl Render for Room {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::kit::scale::keep(window, cx);
         let title = self.view.read(cx).room_title();
         if title != self.title {
             window.set_window_title(&title);
@@ -678,7 +679,7 @@ impl Shell {
                 tray::show(window, cx);
                 self.on_ask(number, ask, window, cx);
             }
-            Ask::Open { .. } | Ask::Lock | Ask::Window(..) | Ask::Reopen | Ask::CloseOthers => {
+            Ask::Open { .. } | Ask::Move(..) | Ask::Lock | Ask::Window(..) | Ask::Reopen | Ask::CloseOthers => {
                 self.on_ask(number, ask, window, cx)
             }
             Ask::Ready | Ask::Leave | Ask::Call => {}

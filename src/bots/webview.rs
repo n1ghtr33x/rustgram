@@ -8,6 +8,7 @@
 //! at once what happens to the other one. So `open` belongs into a task, and
 //! the rest only leaves jobs for the window of the page.
 
+use crate::kit::lang::t;
 use crate::app::hidden;
 use anyhow::{Context as _, Result, ensure};
 use futures::channel::{mpsc::UnboundedSender, oneshot};
@@ -446,7 +447,7 @@ impl Inner {
             }
             view.add_ProcessFailed(
                 &ProcessFailedEventHandler::create(Box::new(move |_, _| {
-                    tell(Event::Failed("страница перестала работать".into()));
+                    tell(Event::Failed(t("own_the_page_has_stopped").into()));
                     Ok(())
                 })),
                 &mut token,

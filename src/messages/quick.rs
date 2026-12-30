@@ -5,7 +5,7 @@ use crate::{
     kit::boxes::{Dialog, button, checkbox, label_rich},
     kit::emoji,
     kit::icons::icon,
-    kit::lang::{t, tf},
+    kit::lang::{say, t, tf},
     telegram::model::ReactionKind,
     messages::rich::Link,
     settings::window::{row, toggle},
@@ -19,12 +19,13 @@ use tdlib_rs::{
     functions, types,
 };
 
-const CHOICES: [&str; 16] = [
+/// The reactions there are until Telegram has told of all of them
+pub const CHOICES: [&str; 16] = [
     "❤️", "👍", "👎", "🔥", "🥰", "👏", "😁", "🤔", "🤯", "😱", "🤬", "😢", "🎉", "🤩", "🙏", "👌",
 ];
 
 /// Telegram writes the heart without the sign that makes it colored.
-fn plain(emoji: &str) -> String {
+pub fn plain(emoji: &str) -> String {
     emoji.replace('\u{fe0f}', "")
 }
 
@@ -97,33 +98,6 @@ impl Rustgram {
         self.react(chat, message, kind, cx);
     }
 
-    pub fn quick_box(&self, scale: f32, cx: &mut Context<Self>) -> Div {
-        let now = self.quick_reaction();
-        let cells = CHOICES.iter().filter_map(|symbol| {
-            let kind = ReactionKind::Emoji(plain(symbol));
-            let index = *emoji::isolated(symbol)?.first()?;
-            let on = kind == now;
-            Some(
-                div()
-                    .id(*symbol)
-                    .size(px(34.))
-                    .rounded(px(8.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .when(on, |el| el.bg(c("windowBgActive")))
-                    .when(!on, |el| el.hover(|s| s.bg(c("windowBgOver"))))
-                    .child(emoji::picture(index, 24., scale))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.close_dialog(window, cx);
-                        this.choose_quick(kind.clone(), cx);
-                    })),
-            )
-        });
-        let cells: Vec<_> = cells.collect();
-        div().flex().flex_wrap().children(cells)
-    }
 
     pub fn choose_quick(&mut self, kind: ReactionKind, cx: &mut Context<Self>) {
         self.quick = Some(kind.clone());
@@ -131,7 +105,7 @@ impl Rustgram {
         if let Some(client) = self.client() {
             let kind = crate::telegram::requests::reaction_type(kind);
             let request = functions::set_default_reaction_type(kind, client);
-            self.attempt("Не удалось сменить реакцию", cx, request);
+            self.attempt(t("own_could_not_change_the_reaction"), cx, request);
         }
     }
 
@@ -237,7 +211,7 @@ impl Rustgram {
 
     /// The words of the button that closes the box
     pub fn login_no(login: &Login) -> &'static str {
-        if login.sure { t("lng_url_auth_phone_sure_deny") } else { "Отмена" }
+        if login.sure { t("lng_url_auth_phone_sure_deny") } else { t("lng_cancel") }
     }
 
     pub fn login_box(&self, login: &Login, scale: f32, cx: &mut Context<Self>) -> (&'static str, Div, &'static str) {
@@ -260,23 +234,23 @@ impl Rustgram {
         };
         let enter = turn(
             "login-enter",
-            format!("Войти на {} как {me}", login.domain),
+            say("own_sign_in_to_as", &[("domain", &login.domain), ("me", &me)]),
             login.enter,
             |login| &mut login.enter,
         );
         let write = (login.asks && login.enter).then(|| {
-            let label = format!("Разрешить «{bot}» писать мне");
+            let label = say("own_allow_to_write_to", &[("bot", &bot)]);
             turn("login-write", label, login.write, |login| &mut login.write)
         });
         let body = div()
-            .child(format!("Открыть {} в браузере?", login.domain))
+            .child(say("own_open_in_the_browser", &[("domain", &login.domain)]))
             .child(enter)
             .children(write)
             .when(login.enter, |el| {
-                let words = "Сайт узнает ваше имя, имя пользователя и фото, но не номер телефона.";
+                let words = t("own_the_site_will_learn");
                 el.child(div().mt(px(12.)).text_color(c("windowSubTextFg")).child(words))
             });
-        ("Вход на сайт", body, "Открыть")
+        (t("own_signing_in_to_a"), body, t("lng_animated_emoji_saved_open"))
     }
 
     /// Nothing opens here when a link asks: it is another device that gets
@@ -427,7 +401,7 @@ impl Rustgram {
                 }
                 Ok(HttpUrl::HttpUrl(found)) => this.open_address(&found.url, cx),
                 Err(error) => {
-                    this.notify_user(format!("Не удалось войти: {}", error.message), cx)
+                    this.notify_user(say("own_could_not_sign_in_2", &[("message", &error.message)]), cx)
                 }
             });
         })
@@ -444,19 +418,18 @@ impl Rustgram {
                 this.pick_picture(user, window, cx);
             }))
         };
-        let note = "Ваше фото для контакта видите только вы. Предложенное фото человек \
-                    получит сообщением и сам решит, ставить ли его.";
+        let note = t("own_only_you_see_your");
         div()
             .mx(px(-22.))
-            .child(pick("face-own", "Поставить своё фото", false))
-            .child(pick("face-offer", "Предложить фото", true))
-            .child(line("face-reset", "Вернуть фото контакта").on_click(cx.listener(
+            .child(pick("face-own", t("own_set_your_own_photo"), false))
+            .child(pick("face-offer", t("own_suggest_a_photo"), true))
+            .child(line("face-reset", t("own_bring_back_the_photo")).on_click(cx.listener(
                 move |this, _, window, cx| {
                     this.close_dialog(window, cx);
                     if let Some(client) = this.client() {
                         let request =
                             functions::set_user_personal_profile_photo(user, None, client);
-                        this.attempt("Не удалось вернуть фото", cx, request);
+                        this.attempt(t("own_could_not_bring_the"), cx, request);
                     }
                 },
             )))
@@ -491,7 +464,7 @@ mod tests {
 
     #[test]
     fn every_quick_reaction_has_a_picture() {
-        assert!(CHOICES.iter().all(|symbol| emoji::isolated(symbol).is_some()));
+        assert!(CHOICES.iter().all(|symbol| crate::kit::emoji::isolated(symbol).is_some()));
         assert_eq!(plain("❤️"), "❤");
     }
 }

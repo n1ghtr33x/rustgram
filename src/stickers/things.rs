@@ -1,6 +1,7 @@
 //! What the menu of a sticker or a GIF in the panel can do with it: sending it
 //! quietly, at another time or with a caption.
 
+use crate::kit::lang::say;
 use crate::{
     kit::{boxes::Dialog, input::TextInput, lang::t, theme::c},
     messages::later::How,
@@ -52,11 +53,11 @@ impl Rustgram {
                     let send = move |this: &mut Self, at, _: &mut Window, cx: &mut Context<Self>| {
                         if this.selected == Some(chat) {
                             // Whatever keeps it back is told in place of this.
-                            this.notify_user(format!("Отправится {}", model::exact(at)), cx);
+                            this.notify_user(say("own_will_be_sent", &[("value", &model::exact(at))]), cx);
                             this.send_thing(&thing, How { at: Some(at), ..How::default() }, cx);
                         }
                     };
-                    this.ask_when_then("Когда отправить", send, window, cx);
+                    this.ask_when_then(t("own_when_to_send"), send, window, cx);
                 },
             )));
         }

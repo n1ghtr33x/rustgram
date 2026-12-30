@@ -1,5 +1,6 @@
 //! The calls of the last time, from all chats.
 
+use crate::kit::lang::t;
 use crate::{
     kit::boxes::Dialog,
     kit::emoji,
@@ -83,9 +84,9 @@ impl Rustgram {
                 seconds,
             };
             log.talks = [
-                talk(3, "Входящий звонок", false, 1, 252),
-                talk(13, "Пропущенный звонок", true, 20, 0),
-                talk(3, "Исходящий видеозвонок", false, 30, 1900),
+                talk(3, t("lng_call_incoming"), false, 1, 252),
+                talk(13, t("lng_call_missed"), true, 20, 0),
+                talk(3, t("lng_call_video_outgoing"), false, 30, 1900),
             ]
             .into_iter()
             .filter(|talk| !log.missed || talk.lost)
@@ -117,7 +118,7 @@ impl Rustgram {
 
     pub fn calls_box(&self, log: &Log, scale: f32, cx: &mut Context<Self>) -> Div {
         let dim = c("windowSubTextFg");
-        let tabs = [("Все", false), ("Пропущенные", true)].map(|(label, missed)| {
+        let tabs = [(t("lng_filters_all_short"), false), (t("own_missed_2"), true)].map(|(label, missed)| {
             let on = log.missed == missed;
             small(label, label, if on { "windowActiveTextFg" } else { "windowSubTextFg" })
                 .on_click(cx.listener(move |this, _, _, cx| this.turn_calls(missed, cx)))
@@ -194,14 +195,14 @@ impl Rustgram {
             })
             .collect();
         let note = match (log.loading, log.failed, rows.is_empty()) {
-            (true, _, true) => Some("Загрузка..."),
-            (_, true, _) => Some("Не удалось загрузить звонки"),
-            (_, _, true) => Some("Звонков пока нет"),
+            (true, _, true) => Some(t("lng_community_chat_loading")),
+            (_, true, _) => Some(t("own_could_not_load_the")),
+            (_, _, true) => Some(t("own_no_calls_yet")),
             _ => None,
         };
         let more = !log.next.is_empty();
         let clear = (!log.talks.is_empty()).then(|| {
-            small("clear-calls", "Очистить", "attentionButtonFg").on_click(cx.listener(
+            small("clear-calls", t("lng_call_box_clear_button"), "attentionButtonFg").on_click(cx.listener(
                 |this, _, window, cx| {
                     let sure = crate::groups::manage::Sure::DropCalls { revoke: false };
                     this.ask(Dialog::Sure(sure), window, cx);
@@ -217,7 +218,7 @@ impl Rustgram {
                 .children(note.map(|note| div().px(px(24.)).text_color(dim).child(note)))
                 .children(rows)
                 .when(more, |el| {
-                    let label = if log.loading { "Загрузка..." } else { "Показать ещё" };
+                    let label = if log.loading { t("lng_community_chat_loading") } else { t("lng_view_button_full_article") };
                     el.child(
                         div().px(px(24.)).py(px(10.)).child(
                             small("more-calls", label, "windowActiveTextFg")

@@ -27,12 +27,16 @@ pub const USUAL: [Limits; 3] = [[8, 8, 50, 50, 50], [8, 8, 50, 50, 50], [8, 0, 5
 
 /// How the lines of `layout.txt` are called
 const NAMES: [&str; 3] = ["auto_private", "auto_groups", "auto_channels"];
+const EXCEPT: [(&str, bool); 2] = [("auto_always", true), ("auto_never", false)];
 
 thread_local! {
     static LIMITS: Cell<[Limits; 3]> = const { Cell::new(USUAL) };
     /// Files of messages that have been seen, by account and chat: whether
     /// they come by themselves has been decided.
     static SEEN: RefCell<HashSet<(EntityId, i64, i32)>> = RefCell::default();
+    /// AutoDownload::Override: the chats where everything comes by itself,
+    /// and those where nothing does
+    static FORCED: RefCell<[Vec<i64>; 2]> = RefCell::default();
 }
 
 /// The place of a kind of chats among the sources (SourceFromPeer)
@@ -59,6 +63,23 @@ pub fn limits(layout: &Layout) -> [Limits; 3] {
     limits
 }
 
+/// The limit in one chat, which may be an exception: ForceAllowLimit.
+pub fn limit_in((chat, of): (i64, ChatKind), kind: Kind, limits: &[Limits; 3]) -> u32 {
+    let (source, kind) = (source(of), kind as usize);
+    let own = limits[source][kind];
+    FORCED.with_borrow(|[always, never]| match own {
+        _ if never.contains(&chat) => 0,
+        // kDefaultMaxSize where there is nothing usual
+        0 if always.contains(&chat) => Some(USUAL[source][kind]).filter(|usual| *usual > 0).unwrap_or(8),
+        own => own,
+    })
+}
+
+/// The chats where everything comes by itself, or nothing does.
+pub fn forced(always: bool) -> Vec<i64> {
+    FORCED.with_borrow(|forced| forced[usize::from(!always)].clone())
+}
+
 /// shouldDownload: whether something of so many bytes comes by itself.
 pub fn within(limit: u32, size: i64) -> bool {
     limit > 0 && size <= (limit as i64) << 20
@@ -73,7 +94,7 @@ pub fn seen(view: &WeakEntity<Rustgram>, chat: i64, file: i32, size: i64, cx: &m
     let view = view.clone();
     cx.defer(move |cx| {
         let _ = view.update(cx, |this, cx| {
-            if this.chat(chat).is_some_and(|chat| this.comes_alone(chat.kind, Kind::File, size)) {
+            if this.chat(chat).is_some_and(|chat| this.comes_alone((chat.id, chat.kind), Kind::File, size)) {
                 this.want_files(&[file], cx);
             }
         });
@@ -82,10 +103,23 @@ pub fn seen(view: &WeakEntity<Rustgram>, chat: i64, file: i32, size: i64, cx: &m
 
 impl Rustgram {
     /// Whether something of this size comes or plays by itself in such a chat.
-    pub fn comes_alone(&self, chat: ChatKind, kind: Kind, size: i64) -> bool {
+    pub fn comes_alone(&self, chat: (i64, ChatKind), kind: Kind, size: i64) -> bool {
         // Photos have no size worth asking about.
         let size = if kind == Kind::Photo { 0 } else { size };
-        within(limits(&self.layout)[source(chat)][kind as usize], size)
+        within(limit_in(chat, kind, &limits(&self.layout)), size)
+    }
+
+    /// The exceptions among the chats of one kind. A chat that joins one of
+    /// the two lists leaves the other.
+    pub fn force_downloads(&mut self, of: usize, always: bool, chosen: Vec<i64>, cx: &mut gpui::Context<Self>) {
+        let same = |id: &i64| self.chat(*id).is_some_and(|chat| source(chat.kind) == of);
+        FORCED.with_borrow_mut(|forced| {
+            forced[usize::from(!always)].retain(|id| !same(id));
+            forced[usize::from(always)].retain(|id| !chosen.contains(id));
+            forced[usize::from(!always)].extend(chosen);
+        });
+        let limits = limits(&self.layout)[of];
+        self.set_limits(of, limits, cx);
     }
 
     pub fn set_limits(&mut self, source: usize, new: Limits, cx: &mut gpui::Context<Self>) {
@@ -109,11 +143,22 @@ pub fn lines() -> String {
             lines += &format!("{name} = {limits}\n");
         }
     }
+    for (name, always) in EXCEPT {
+        let chats = forced(always);
+        if !chats.is_empty() {
+            lines += &format!("{name} = {}\n", chats.iter().map(i64::to_string).collect::<Vec<_>>().join(" "));
+        }
+    }
     lines + &viewer_film::lines() + &round_float::lines() + &cache::lines() + &power::lines()
 }
 
 /// Takes one of those lines. Returns whether it was one.
 pub fn read(name: &str, value: &str) -> bool {
+    if let Some((_, always)) = EXCEPT.iter().find(|(known, _)| *known == name) {
+        let chats = value.split_whitespace().filter_map(|id| id.parse().ok()).collect();
+        FORCED.with_borrow_mut(|forced| forced[usize::from(!always)] = chats);
+        return true;
+    }
     let Some(source) = NAMES.iter().position(|known| *known == name) else {
         return [viewer_film::read, round_float::read, cache::read, power::read].iter().any(|read| read(name, value));
     };
@@ -152,5 +197,19 @@ mod tests {
     fn only_what_is_small_enough_comes_alone() {
         assert!(within(8, 8 << 20) && !within(8, (8 << 20) + 1));
         assert!(!within(0, 0) && within(1, 0));
+    }
+
+    #[test]
+    fn some_chats_are_exceptions() {
+        assert!(read("auto_always", "5 -7 x") && read("auto_never", "9"));
+        assert_eq!(lines(), "auto_always = 5 -7\nauto_never = 9\n");
+        let mut limits = USUAL;
+        let of = |chat, kind, limits: &_| limit_in((chat, ChatKind::Channel), kind, limits);
+        assert_eq!([5, 6, 9].map(|chat| of(chat, Kind::Film, &limits)), [50, 50, 0]);
+        // What is off in channels comes in an exception up to a usual size.
+        assert_eq!([5, 6, 9].map(|chat| of(chat, Kind::File, &limits)), [8, 0, 0]);
+        limits[2][Kind::Film as usize] = 3;
+        assert_eq!(of(5, Kind::Film, &limits), 3);
+        assert!(read("auto_always", "") && read("auto_never", "") && lines().is_empty());
     }
 }

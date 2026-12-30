@@ -52,7 +52,8 @@ impl Rustgram {
             })));
         }
         if own {
-            let item = menu_item("chat-saved", "menu_saved_messages", "Разделы", scale);
+            let words = t("own_topics");
+            let item = menu_item("chat-saved", "menu_saved_messages", words, scale);
             items.push(item.on_click(cx.listener(|this, _, window, cx| this.ask_saved(window, cx))));
         }
         if chat.forum && self.forums.open == Some(id) && self.topics_searched(id) {
@@ -67,9 +68,9 @@ impl Rustgram {
         if chat.forum {
             let listed = self.forums.open == Some(id);
             let (key, icon, label) = if listed {
-                ("chat-whole", "menu_chat_bubble", "Показать как чат")
+                ("chat-whole", "menu_chat_bubble", t("own_show_as_a_chat"))
             } else {
-                ("chat-topics", "menu_topics", "Показать темы")
+                ("chat-topics", "menu_topics", t("own_show_topics"))
             };
             items.push(menu_item(key, icon, label, scale).on_click(cx.listener(
                 move |this, _, window, cx| {
@@ -103,25 +104,26 @@ impl Rustgram {
         }
         let archived = chat.lists.contains_key(&ARCHIVE);
         if archived {
-            add("chat-archive", "menu_unarchive", "Вернуть из архива", |this, id, cx| {
+            add("chat-archive", "menu_unarchive", t("lng_archived_remove"), |this, id, cx| {
                 this.archive_chat(id, false, cx)
             });
         } else if chat.lists.contains_key(&ALL) && !own && id != SERVICE {
-            add("chat-archive", "menu_archive", "Архивировать", |this, id, cx| {
+            add("chat-archive", "menu_archive", t("lng_archived_add"), |this, id, cx| {
                 this.archive_chat(id, true, cx)
             });
         }
         match chat.lists.get(&self.folder) {
-            Some((_, true)) => add("chat-pin", "menu_unpin", "Открепить", |this, id, cx| {
+            Some((_, true)) => add("chat-pin", "menu_unpin", t("lng_context_unpin_from_top"), |this, id, cx| {
                 this.pin_chat(id, false, cx)
             }),
-            Some((_, false)) => add("chat-pin", "menu_pin", "Закрепить", |this, id, cx| {
+            Some((_, false)) => add("chat-pin", "menu_pin", t("lng_context_pin_msg"), |this, id, cx| {
                 this.pin_chat(id, true, cx)
             }),
             None => {}
         }
         if listed && !archived {
-            items.push(menu_item("chat-folder", "menu_add_to_folder", "Папки...", scale).on_click(
+            let words = t("own_folders");
+            items.push(menu_item("chat-folder", "menu_add_to_folder", words, scale).on_click(
                 cx.listener(move |this, _, window, cx| {
                     this.ask(Dialog::ToFolder { chat: id }, window, cx)
                 }),
@@ -138,36 +140,37 @@ impl Rustgram {
         };
         if !own && (private || chat.joined) {
             if chat.muted {
-                add("chat-mute", "menu_unmute", "Включить уведомления", |this, id, cx| {
+                add("chat-mute", "menu_unmute", t("lng_context_unmute"), |this, id, cx| {
                     this.set_muted(id, false, cx)
                 });
             } else {
                 let look = if self.mute_silent((id, None)) { "menu_silent" } else { "menu_mute" };
+                let words = t("own_mute_notifications");
                 items.push(
-                    menu_item("chat-mute", look, "Отключить уведомления...", scale)
+                    menu_item("chat-mute", look, words, scale)
                         .on_click(cx.listener(move |this, _, _, cx| this.mute_open((id, None), at, cx))),
                 );
             }
         }
         if self.linked_to(id).is_some() {
             let (icon, label) = match chat.kind {
-                ChatKind::Channel => ("menu_discussion", "Обсуждение"),
-                _ => ("menu_channel", "Открыть канал"),
+                ChatKind::Channel => ("menu_discussion", t("lng_manage_discussion_group")),
+                _ => ("menu_channel", t("lng_view_button_channel")),
             };
             items.push(menu_item("chat-linked", icon, label, scale).on_click(cx.listener(
                 move |this, _, window, cx| this.open_linked(id, window, cx),
             )));
         }
         if self.letters.to(id).is_some() {
-            let label = if chat.manages { "Сообщения каналу" } else { "Написать каналу" };
+            let label = if chat.manages { t("lng_manage_monoforum") } else { t("own_message_the_channel") };
             items.push(menu_item("chat-letters", "menu_channel", label, scale).on_click(
                 cx.listener(move |this, _, window, cx| this.write_channel(id, window, cx)),
             ));
         }
         if self.may_manage(id) {
             let label = match chat.kind {
-                ChatKind::Channel => "Управление каналом",
-                _ => "Управление группой",
+                ChatKind::Channel => t("lng_manage_channel_title"),
+                _ => t("lng_manage_group_title"),
             };
             items.push(menu_item("chat-manage", "menu_manage", label, scale).on_click(cx.listener(
                 move |this, _, window, cx| {
@@ -177,21 +180,23 @@ impl Rustgram {
             )));
         }
         if self.has_stats(id) {
-            items.push(menu_item("chat-stats", "menu_stats", "Статистика", scale).on_click(
+            let words = t("lng_stats_title");
+            items.push(menu_item("chat-stats", "menu_stats", words, scale).on_click(
                 cx.listener(move |this, _, window, cx| this.ask_stats(id, None, window, cx)),
             ));
         }
         if !private && chat.joined && chat.power.calls && chat.room == 0 {
             let label = match chat.kind {
-                ChatKind::Channel => "Начать трансляцию",
-                _ => "Начать видеочат",
+                ChatKind::Channel => t("lng_menu_start_group_call_channel"),
+                _ => t("lng_menu_start_group_call"),
             };
             items.push(menu_item("chat-room", "menu_video_chat", label, scale).on_click(cx.listener(
                 move |this, _, window, cx| this.ask(Dialog::StartRoom { chat: id }, window, cx),
             )));
         }
         if self.may_look(id) {
-            items.push(menu_item("chat-look", "menu_palette", "Оформление чата", scale).on_click(
+            let words = t("own_chat_theme");
+            items.push(menu_item("chat-look", "menu_palette", words, scale).on_click(
                 cx.listener(move |this, _, window, cx| this.ask_look(id, window, cx)),
             ));
         }
@@ -199,7 +204,8 @@ impl Rustgram {
         // Telegram takes no polls for people, only for bots and for oneself.
         let polls = !private || own || person.is_some_and(|person| person.bot);
         if polls && self.selected == Some(id) && self.can_write() {
-            items.push(menu_item("chat-poll", "menu_create_poll", "Создать опрос", scale).on_click(
+            let words = t("lng_polls_create");
+            items.push(menu_item("chat-poll", "menu_create_poll", words, scale).on_click(
                 cx.listener(move |this, _, window, cx| {
                     this.chat_menu = None;
                     this.ask_poll(id, window, cx)
@@ -207,8 +213,9 @@ impl Rustgram {
             ));
         }
         if self.selected == Some(id) && self.can_write() {
+            let words = t("own_send_a_location");
             items.push(
-                menu_item("chat-place", "chat_filled_location", "Отправить геопозицию", scale)
+                menu_item("chat-place", "chat_filled_location", words, scale)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.chat_menu = None;
                         this.ask_form(crate::settings::account::Step::Place { chat: id }, window, cx)
@@ -226,27 +233,30 @@ impl Rustgram {
         };
         let secret = chat.secret.as_ref().map(|secret| secret.state);
         if chat.is_unread() {
-            add("chat-read", "menu_read", "Пометить как прочитанное", Self::read_chat);
+            add("chat-read", "menu_read", t("lng_context_mark_read"), Self::read_chat);
         } else if listed {
-            add("chat-read", "menu_unread", "Пометить как непрочитанное", |this, id, cx| {
+            add("chat-read", "menu_unread", t("lng_context_mark_unread"), |this, id, cx| {
                 this.mark_chat(id, true, cx)
             });
         }
         // Small groups have no levels.
         if !private && chat.joined && (self.td.is_none() || id < crate::telegram::td::CHANNELS) {
-            items.push(menu_item("chat-boost", "menu_boosts", "Голоса", scale).on_click(
+            let words = t("lng_boosts_title");
+            items.push(menu_item("chat-boost", "menu_boosts", words, scale).on_click(
                 cx.listener(move |this, _, window, cx| this.ask_boosts(id, window, cx)),
             ));
         }
         if person.is_some_and(|person| person.contact && !person.bot) {
             let user = chat.peer;
-            items.push(menu_item("chat-note", "menu_edit", "Заметка", scale).on_click(
+            let words = t("lng_contact_add_notes");
+            items.push(menu_item("chat-note", "menu_edit", words, scale).on_click(
                 cx.listener(move |this, _, window, cx| this.ask_note(user, window, cx)),
             ));
         }
         let may_unpin = private || chat.manages || chat.power.owner;
         if may_unpin && self.pin_count(id) > 1 {
-            items.push(menu_item("chat-unpin-all", "menu_unpin", "Открепить все сообщения", scale).on_click(
+            let words = t("own_unpin_all_messages");
+            items.push(menu_item("chat-unpin-all", "menu_unpin", words, scale).on_click(
                 cx.listener(move |this, _, window, cx| {
                     this.chat_menu = None;
                     this.ask(Dialog::Sure(crate::groups::manage::Sure::UnpinAll { chat: id }), window, cx)
@@ -254,7 +264,8 @@ impl Rustgram {
             ));
         }
         if self.may_export(id) {
-            items.push(menu_item("chat-export", "menu_export", "Экспорт истории", scale).on_click(
+            let words = t("own_export_chat_history");
+            items.push(menu_item("chat-export", "menu_export", words, scale).on_click(
                 cx.listener(move |this, _, window, cx| {
                     this.ask(Dialog::Export { chat: id }, window, cx)
                 }),
@@ -269,7 +280,7 @@ impl Rustgram {
                 },
             )));
         };
-        add("chat-profile", "menu_profile", "Показать профиль", |this, id, cx| {
+        add("chat-profile", "menu_profile", t("lng_context_view_profile"), |this, id, cx| {
             this.open_profile(id, cx)
         });
         let mut offer = |key, icon, label, ask: Ask| {
@@ -280,15 +291,15 @@ impl Rustgram {
         match secret {
             None if private && self.may_be_secret(chat.peer) => {
                 let ask = Ask::Start { user: chat.peer };
-                offer("chat-secret", "menu_lock", "Начать секретный чат", ask);
+                offer("chat-secret", "menu_lock", t("own_start_a_secret_chat"), ask);
             }
             Some(state) => {
-                offer("chat-key", "menu_lock", "Ключ шифрования", Ask::Key { chat: id });
+                offer("chat-key", "menu_lock", t("own_encryption_key"), Ask::Key { chat: id });
                 if state == State::Ready {
-                    offer("chat-timer", "menu_timer", "Таймер удаления", Ask::Timer { chat: id });
+                    offer("chat-timer", "menu_timer", t("own_self_destruct_timer"), Ask::Timer { chat: id });
                 }
                 if state != State::Closed {
-                    let label = "Завершить секретный чат";
+                    let label = t("own_end_the_secret_chat");
                     offer("chat-end", "menu_block", label, Ask::End { chat: id });
                 }
             }
@@ -303,9 +314,9 @@ impl Rustgram {
                     },
                 )));
             };
-            erase("chat-clear", "menu_clear", "Очистить историю", false);
+            erase("chat-clear", "menu_clear", t("lng_profile_clear_history"), false);
             if private || !chat.joined {
-                erase("chat-delete", "menu_delete", "Удалить чат", true);
+                erase("chat-delete", "menu_delete", t("lng_profile_delete_conversation"), true);
             }
         }
         // «Select» of the chats begins with this one, where the list is in sight.
@@ -320,7 +331,7 @@ impl Rustgram {
         }
         if !private && chat.joined && listed {
             let label =
-                if chat.kind == ChatKind::Channel { "Покинуть канал" } else { "Покинуть группу" };
+                if chat.kind == ChatKind::Channel { t("lng_profile_leave_channel") } else { t("lng_profile_leave_group") };
             items.push(menu_item("chat-leave", "menu_leave", label, scale).on_click(cx.listener(
                 move |this, _, window, cx| this.ask(Dialog::Leave { chat: id }, window, cx),
             )));
@@ -359,13 +370,13 @@ impl Rustgram {
         let (from, to) = if archive { (ALL, ARCHIVE) } else { (ARCHIVE, ALL) };
         if let Some(client) = self.td.as_ref().map(|td| td.client) {
             let request = functions::add_chat_to_list(id, crate::telegram::td::list_of(to), client);
-            self.attempt("Не удалось переместить чат", cx, request);
+            self.attempt(t("own_could_not_move_the_chat"), cx, request);
         } else if let Some(chat) = self.chat_mut(id)
             && let Some(place) = chat.lists.remove(&from)
         {
             chat.lists.insert(to, place);
         }
-        let text = if archive { "Чат перемещён в архив" } else { "Чат возвращён из архива" };
+        let text = if archive { t("own_the_chat_is_moved") } else { t("own_the_chat_is_back") };
         self.notify_user(text.into(), cx);
     }
 
@@ -375,9 +386,9 @@ impl Rustgram {
             let list = crate::telegram::td::list_of(folder);
             let request = functions::toggle_chat_is_pinned(list, id, pinned, client);
             let failed = if pinned {
-                "Не удалось закрепить чат"
+                t("own_could_not_pin_the")
             } else {
-                "Не удалось открепить чат"
+                t("own_could_not_unpin_the")
             };
             self.attempt(failed, cx, request);
             return;
@@ -397,7 +408,7 @@ impl Rustgram {
         }
         if let Some(client) = self.td.as_ref().map(|td| td.client) {
             let request = functions::toggle_chat_is_marked_as_unread(id, marked, client);
-            self.attempt("Не удалось изменить отметку", cx, request);
+            self.attempt(t("own_could_not_change_the_mark"), cx, request);
         } else if let Some(chat) = self.chat_mut(id) {
             chat.marked = marked;
         }
@@ -410,7 +421,7 @@ impl Rustgram {
         if let Some(client) = self.td.as_ref().map(|td| td.client) {
             if let Some(last) = last {
                 let request = functions::view_messages(id, vec![last], None, true, client);
-                self.attempt("Не удалось отметить прочитанным", cx, request);
+                self.attempt(t("own_could_not_mark_as"), cx, request);
             }
         } else if let Some(chat) = self.chat_mut(id) {
             chat.unread = 0;
@@ -443,7 +454,7 @@ impl Rustgram {
                 Ok(()) => {}
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.notify_user("Не удалось удалить сообщения".into(), cx);
+                    this.notify_user(t("own_could_not_delete_the").into(), cx);
                 }
             });
         })
@@ -466,7 +477,7 @@ impl Rustgram {
                 Ok(()) => this.forget_chat(id, cx),
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.notify_user("Не удалось покинуть чат".into(), cx);
+                    this.notify_user(t("own_could_not_leave_the").into(), cx);
                 }
             });
         })

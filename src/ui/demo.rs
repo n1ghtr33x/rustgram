@@ -74,7 +74,7 @@ impl Rustgram {
         self.layout = Layout::for_demo();
         self.selected = open.or(self.chats.first().map(|chat| chat.id));
         self.panel.clear_stickers();
-        self.panel.add_stickers("Недавние".into(), &model::demo_stickers());
+        self.panel.add_stickers(crate::kit::lang::t("lng_recent_title").into(), &model::demo_stickers());
         for (id, title, _) in crate::stickers::sets::SETS {
             self.panel.add_part(Part::made_up(id, title, true), &model::demo_stickers());
         }

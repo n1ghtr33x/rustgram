@@ -1,6 +1,7 @@
 //! Talking to TDLib about buttons of bots, reactions, polls, comments, links
 //! to chats and stories. `td` has the rest.
 
+use crate::kit::lang::{say, t};
 use crate::{
     bots::joining::Scope,
     kit::boxes::Dialog,
@@ -295,7 +296,7 @@ impl Rustgram {
                     this.sections.next = way;
                     this.open_peer(linked, window, cx)
                 }
-                false => this.notify_user("Этот чат недоступен".into(), cx),
+                false => this.notify_user(t("own_this_chat_is_not").into(), cx),
             });
         })
         .detach();
@@ -371,7 +372,7 @@ impl Rustgram {
                 cx.background_executor().timer(Duration::from_secs(2)).await;
                 let _ = this.update(cx, |this, cx| {
                     this.answered(&key, cx);
-                    this.notify_user("Бот получил нажатие".into(), cx);
+                    this.notify_user(t("own_the_bot_has_got").into(), cx);
                 });
             })
             .detach();
@@ -390,7 +391,7 @@ impl Rustgram {
                     Err(error) if error.code == 502 => {}
                     Err(error) => {
                         eprintln!("TDLib: {} {}", error.code, error.message);
-                        this.notify_user("Бот не ответил".into(), cx);
+                        this.notify_user(t("own_the_bot_did_not").into(), cx);
                     }
                 }
                 cx.notify();
@@ -413,7 +414,7 @@ impl Rustgram {
     ) {
         let Some(client) = self.client() else { return };
         let kind = reaction_type(kind);
-        self.attempt("Реакция не поставлена", cx, async move {
+        self.attempt(t("own_the_reaction_was_not"), cx, async move {
             if add {
                 functions::add_message_reaction(chat, message, kind, false, true, client).await
             } else {
@@ -433,7 +434,7 @@ impl Rustgram {
         let Some(client) = self.client() else { return };
         let options = options.into_iter().map(|option| option as i32).collect();
         let request = functions::set_poll_answer(chat, message, options, client);
-        self.attempt("Голос не принят", cx, request);
+        self.attempt(t("own_the_vote_was_not"), cx, request);
     }
 
     /// Finds the ordinary emoji that stand for custom ones in reactions.
@@ -588,7 +589,7 @@ impl Rustgram {
             self.send_plain("/start".into(), cx);
             return;
         };
-        self.attempt("Не удалось начать", cx, async move {
+        self.attempt(t("own_could_not_start_2"), cx, async move {
             functions::send_bot_start_message(bot, id, parameter, client).await.map(|_| ())
         });
         cx.notify();
@@ -596,7 +597,7 @@ impl Rustgram {
 
     pub fn join(&mut self, id: i64, cx: &mut Context<Self>) {
         if let Some(client) = self.client() {
-            self.attempt("Не удалось вступить", cx, functions::join_chat(id, client));
+            self.attempt(t("own_could_not_join"), cx, functions::join_chat(id, client));
         }
     }
 
@@ -614,8 +615,8 @@ impl Rustgram {
                 }
                 Err(error) => {
                     let text = match error.message.as_str() {
-                        "INVITE_REQUEST_SENT" => "Заявка отправлена".to_string(),
-                        message => format!("Не удалось вступить: {message}"),
+                        "INVITE_REQUEST_SENT" => t("own_the_request_is_sent").to_string(),
+                        message => say("own_could_not_join_2", &[("message", &message)]),
                     };
                     let _ = this.update(cx, |this, cx| this.notify_user(text, cx));
                 }
@@ -633,13 +634,13 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) {
         let Some(client) = self.client() else {
-            self.notify_user(format!("В примере нельзя открыть @{name}"), cx);
+            self.notify_user(say("own_in_the_example_cant", &[("name", &name)]), cx);
             return;
         };
         cx.spawn_in(window, async move |this, cx| {
             let found = functions::search_public_chat(name.clone(), client).await;
             let Ok(enums::Chat::Chat(chat)) = found else {
-                let text = format!("Не удалось найти @{name}");
+                let text = say("own_could_not_find_2", &[("name", &name)]);
                 let _ = this.update(cx, |this, cx| this.notify_user(text, cx));
                 return;
             };
@@ -708,7 +709,7 @@ impl Rustgram {
                             (info.chat_id, info.message.map_or(0, |m| m.id), topic)
                         }
                         _ => {
-                            let text = "Это сообщение недоступно".to_string();
+                            let text = t("own_this_message_is_not_available").to_string();
                             let _ = this.update(cx, |this, cx| this.notify_user(text, cx));
                             return;
                         }
@@ -764,7 +765,7 @@ impl Rustgram {
                 Ok(InternalLinkType::Proxy(link)) => {
                     let _ = this.update_in(cx, |this, window, cx| match link.proxy {
                         Some(proxy) => this.ask(Dialog::UseProxy(proxy), window, cx),
-                        None => this.notify_user("Ссылка на прокси с ошибкой".into(), cx),
+                        None => this.notify_user(t("own_the_link_to_the").into(), cx),
                     });
                 }
                 Ok(InternalLinkType::Invoice(link)) => {
@@ -785,7 +786,7 @@ impl Rustgram {
                                 this.ask_invite(invite, window, cx);
                             }
                         }
-                        Err(_) => this.notify_user("Приглашение недействительно".into(), cx),
+                        Err(_) => this.notify_user(t("own_the_invitation_is_not").into(), cx),
                     });
                 }
                 Ok(kind) => crate::telegram::deep::follow(&this, kind, url, client, cx).await,
@@ -794,7 +795,7 @@ impl Rustgram {
                     let _ = this.update_in(cx, |this, window, cx| {
                         match crate::messages::interact::web_address(&url) {
                             Some(url) => this.ask(Dialog::Open(url), window, cx),
-                            None => this.notify_user("Ссылка с ошибкой".into(), cx),
+                            None => this.notify_user(t("own_the_link_has_a").into(), cx),
                         }
                     });
                 }
@@ -838,7 +839,7 @@ impl Rustgram {
             let info = match functions::get_message_thread(channel, post, client).await {
                 Ok(enums::MessageThreadInfo::MessageThreadInfo(info)) => info,
                 Err(error) => {
-                    let text = format!("Комментарии недоступны: {}", error.message);
+                    let text = say("own_comments_are_not_available", &[("message", &error.message)]);
                     let _ = this.update(cx, |this, cx| this.notify_user(text, cx));
                     return;
                 }
@@ -982,7 +983,7 @@ impl Rustgram {
         let Some(client) = self.client() else { return };
         let heart = liked.then(|| reaction_type(ReactionKind::Emoji("❤".into())));
         let request = functions::set_story_reaction(chat, id, heart, true, client);
-        self.attempt("Реакция не поставлена", cx, request);
+        self.attempt(t("own_the_reaction_was_not"), cx, request);
     }
 
     pub fn send_story_answer(
@@ -1007,8 +1008,8 @@ impl Rustgram {
             let result =
                 functions::send_message(chat, None, Some(story), options, content, client).await;
             let text = match result {
-                Ok(_) => "Ответ отправлен".to_string(),
-                Err(error) => format!("Не удалось отправить: {}", error.message),
+                Ok(_) => t("own_the_reply_is_sent").to_string(),
+                Err(error) => say("own_could_not_send", &[("message", &error.message)]),
             };
             let _ = this.update(cx, |this, cx| this.notify_user(text, cx));
         })
@@ -1073,7 +1074,7 @@ pub fn story_media(content: &StoryContent) -> Option<Media> {
             let still = video.thumbnail.as_ref().and_then(still_file).map_or(0, |file| file.id);
             Some(Media {
                 kind: MediaKind::Video,
-                label: "История".into(),
+                label: t("lng_in_dlg_story").into(),
                 file: still,
                 full: still,
                 thumb: still,

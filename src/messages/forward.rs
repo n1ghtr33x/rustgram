@@ -1,5 +1,6 @@
 //! Forwarding messages, and choosing a chat for them.
 
+use crate::kit::lang::{say, t};
 use crate::{
     kit::boxes::Dialog,
     kit::emoji,
@@ -39,13 +40,13 @@ pub fn origin(
         MessageOrigin::Chat(o) => (o.sender_chat_id, name_of(o.sender_chat_id)),
         MessageOrigin::Channel(o) => (o.chat_id, name_of(o.chat_id)),
     };
-    let name = name.filter(|name| !name.is_empty()).unwrap_or_else(|| "неизвестного".into());
+    let name = name.filter(|name| !name.is_empty()).unwrap_or_else(|| t("own_an_unknown_one").into());
     Origin { id, name }
 }
 
 /// The field over a list that it filters
 pub fn finding(cx: &mut Context<Rustgram>) -> Entity<TextInput> {
-    let find = cx.new(|cx| TextInput::new("Поиск", cx));
+    let find = cx.new(|cx| TextInput::new(t("lng_country_ph"), cx));
     cx.subscribe(&find, |_, _, event, cx| {
         if matches!(event, InputEvent::Changed) {
             cx.notify();
@@ -61,7 +62,7 @@ impl Rustgram {
             return chat.title.clone();
         }
         if id == self.me {
-            return "Избранное".into();
+            return t("lng_saved_messages").into();
         }
         self.people.get(&id).map(|person| person.name.clone()).unwrap_or_default()
     }
@@ -137,7 +138,7 @@ impl Rustgram {
         cx: &mut Context<Self>,
         pick: impl Fn(&mut Self, i64, &mut Window, &mut Context<Self>) + Clone + 'static,
     ) -> Div {
-        self.picker_of(targets, "Ничего не найдено", cx, pick, |id, row| {
+        self.picker_of(targets, t("own_nothing_found"), cx, pick, |id, row| {
             let title = self.chat_name(id);
             let photo = self.chat(id).and_then(|chat| chat.photo.as_ref());
             let photo = photo.or_else(|| self.files.get(&self.people.get(&id)?.photo));
@@ -223,8 +224,8 @@ impl Rustgram {
     /// them: ShareBox::DefaultForwardCallback.
     pub fn forward(&mut self, parcel: Parcel, to: Vec<i64>, comment: Written, cx: &mut Context<Self>) {
         let sent = match to[..] {
-            [one] => format!("Переслано: {}", self.chat_name(one)),
-            _ => format!("Переслано в чаты: {}", to.len()),
+            [one] => say("own_forwarded", &[("value", &self.chat_name(one))]),
+            _ => say("own_forwarded_to_chats", &[("value", &to.len())]),
         };
         self.chosen_done();
         // The mark in the box may have brought the names back.
@@ -296,12 +297,12 @@ impl Rustgram {
                     if found.messages.iter().all(Option::is_some) {
                         sent
                     } else {
-                        Some(format!("Часть сообщений не удалось переслать: {name}"))
+                        Some(say("own_some_of_the_messages", &[("name", &name)]))
                     }
                 }
-                Ok(_) if one => Some(format!("Это сообщение нельзя переслать: {name}")),
-                Ok(_) => Some(format!("Эти сообщения нельзя переслать: {name}")),
-                Err(error) => Some(format!("Не удалось переслать ({name}): {}", error.message)),
+                Ok(_) if one => Some(say("own_this_message_cant_be", &[("name", &name)])),
+                Ok(_) => Some(say("own_these_messages_cant_be", &[("name", &name)])),
+                Err(error) => Some(say("own_could_not_forward", &[("name", &name), ("message", &error.message)])),
             };
             let _ = this.update(cx, |this, cx| {
                 if let Some(back) = back {
@@ -336,7 +337,7 @@ impl Rustgram {
                 id: chat.messages.last().map_or(1, |m| m.id + 1),
                 out: true,
                 sender_id: 1,
-                sender: "Вы".into(),
+                sender: t("lng_from_you").into(),
                 date: at.unwrap_or_else(model::now),
                 origin: origin.filter(|_| !copy),
                 text,

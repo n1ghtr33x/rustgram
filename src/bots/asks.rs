@@ -680,7 +680,7 @@ impl Rustgram {
                     return self.notify_user(t("own_demo_choice").into(), cx);
                 };
                 let request = functions::share_users_with_bot(chat, message, button, to, false, client);
-                self.attempt("Telegram не принял этот выбор", cx, request);
+                self.attempt(t("own_telegram_did_not_accept"), cx, request);
             }
             Goal::Sure(place, _, shared) => self.share_chat(place, shared, cx),
             Goal::Make(place, want) => {
@@ -703,7 +703,7 @@ impl Rustgram {
                         copy_options: None,
                     };
                     let content = enums::InputMessageContent::InputMessageForwarded(content);
-                    self.attempt("Не удалось поделиться игрой", cx, async move {
+                    self.attempt(t("own_could_not_share_the_game"), cx, async move {
                         functions::send_message(to, None, None, None, content, client).await?;
                         Ok(())
                     });
@@ -725,7 +725,7 @@ impl Rustgram {
     fn share_chat(&mut self, Place { chat, message, button }: Place, shared: i64, cx: &mut Context<Self>) {
         let Some(client) = self.client() else { return self.notify_user(t("own_demo_choice").into(), cx) };
         let request = functions::share_chat_with_bot(chat, message, button, shared, false, client);
-        self.attempt("Telegram не принял этот выбор", cx, request);
+        self.attempt(t("own_telegram_did_not_accept"), cx, request);
     }
 
     /// Makes a chat that fits the button, and gives it to the bot.

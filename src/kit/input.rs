@@ -14,7 +14,7 @@ pub mod replaces;
 mod words;
 
 use crate::{
-    kit::anim, kit::emoji, messages::format,
+    kit::anim, kit::emoji, kit::spelling::{self, Spelled}, messages::format,
     messages::rich::{self, Entity as Part, Kind, Link},
     kit::theme::c,
     telegram::written::{self, Written},
@@ -172,6 +172,7 @@ pub struct TextInput {
     hidden: bool,
     hiding: Option<Instant>,
     menu: Option<menu::Menu>,
+    spelled: Spelled,
 }
 
 impl EventEmitter<InputEvent> for TextInput {}
@@ -215,6 +216,7 @@ impl TextInput {
             hidden: false,
             hiding: None,
             menu: None,
+            spelled: Spelled::default(),
         }
     }
 
@@ -278,6 +280,13 @@ impl TextInput {
         self.body.set(Written::default(), 0);
         self.put_done(cx);
         text
+    }
+
+    /// Writes what was typed in another way, as numbers of phones are. No
+    /// step leads back to how it was.
+    pub fn rewritten(&mut self, text: &str, cursor: usize, cx: &mut Context<Self>) {
+        self.put(&text.to_string().into(), cx);
+        self.move_to(cursor, cx);
     }
 
     /// The placeholder does not move for a text that was put from outside:
@@ -459,6 +468,10 @@ impl TextInput {
                 selection: c("msgInBgSelected"),
             })
         };
+        let runs = match spelling::on() {
+            true => spelling::mark(runs, &self.spelled.wrong, c("attentionButtonFg")),
+            false => runs,
+        };
         let wrap = if self.multiline { width } else { None };
         window
             .text_system()
@@ -490,8 +503,77 @@ impl TextInput {
     /// held were places in the old text.
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.press = None;
+        self.spell(cx);
         cx.emit(InputEvent::Changed);
         self.touched(cx);
+    }
+
+    /// The spelling is checked in the fields for messages, once nothing has
+    /// been typed for a moment: SpellingHighlighter.
+    fn spell(&mut self, cx: &mut Context<Self>) {
+        self.spelled.under = None;
+        if !self.body.rich || !spelling::on() {
+            self.spelled = Spelled::default();
+            return;
+        }
+        let text = self.body.content.clone();
+        self.spelled.follow(&text);
+        self.spelled.task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(500)).await;
+            let wrong = spelling::check(text.clone()).await;
+            let _ = this.update(cx, |this, cx| {
+                // Code and addresses are written as they have to be.
+                let entities = &this.body.entities;
+                let own = |range: &Range<usize>| {
+                    entities.iter().any(|entity| {
+                        let exact = matches!(entity.kind, Kind::Code | Kind::Pre(_) | Kind::Link(_));
+                        exact && entity.range.start < range.end && entity.range.end > range.start
+                    })
+                };
+                let wrong = wrong.into_iter().filter(|range| !own(range)).collect();
+                if this.body.content == text {
+                    this.spelled.checked(text, wrong);
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    /// Finds what can be put in place of a wrong word under the menu.
+    fn spell_menu(&mut self, at: usize, cx: &mut Context<Self>) {
+        self.spelled.under = self.spelled.at(at).filter(|_| spelling::on()).map(|range| (range, Vec::new()));
+        let Some((range, _)) = self.spelled.under.clone() else { return };
+        let Some(word) = self.body.content.get(range.clone()).map(String::from) else { return };
+        cx.spawn(async move |this, cx| {
+            let words = spelling::suggest(word).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some((under, offered)) = &mut this.spelled.under
+                    && *under == range
+                {
+                    *offered = words;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Puts one of the offered words in place of the wrong one.
+    fn spell_fix(&mut self, at: usize, cx: &mut Context<Self>) {
+        let Some((range, words)) = self.spelled.under.take() else { return };
+        if let Some(word) = words.get(at).filter(|_| self.body.content.get(range.clone()).is_some()) {
+            self.edit(range, &word.clone().into(), Step::Alone, cx);
+        }
+    }
+
+    fn spell_learn(&mut self, keep: bool, cx: &mut Context<Self>) {
+        let Some((range, _)) = self.spelled.under.take() else { return };
+        let Some(word) = self.body.content.get(range).map(str::to_lowercase) else { return };
+        spelling::learn(&word, keep);
+        self.spell(cx);
+        let content = &self.body.content;
+        self.spelled.wrong.retain(|range| content.get(range.clone()).is_none_or(|other| other.to_lowercase() != word));
+        cx.notify();
     }
 
     fn move_to(&mut self, offset: usize, cx: &mut Context<Self>) {
@@ -847,6 +929,7 @@ impl TextInput {
     fn show_menu(&mut self, cx: &mut Context<Self>) {
         let below = self.caret() + point(px(0.), self.line_height);
         let at = self.bounds.map_or(below, |bounds| bounds.origin + below);
+        self.spell_menu(self.cursor(), cx);
         self.open_menu(at, cx);
     }
 
@@ -1348,6 +1431,7 @@ impl Render for TextInput {
                     if !(selected.start..=selected.end).contains(&at) {
                         this.move_to(at, cx);
                     }
+                    this.spell_menu(at, cx);
                     this.open_menu(event.position, cx);
                 }),
             )

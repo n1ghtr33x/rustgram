@@ -1,6 +1,7 @@
 //! The list of files the user has downloaded, and the chats whose notifications
 //! differ from the rest.
 
+use crate::kit::lang::say;
 use crate::{
     kit::emoji,
     kit::icons::icon,
@@ -307,7 +308,7 @@ impl Rustgram {
     fn hold_download(&mut self, file: i32, hold: bool, cx: &mut Context<Self>) {
         let Some(client) = self.td.as_ref().map(|td| td.client) else { return };
         let request = functions::toggle_download_is_paused(file, hold, client);
-        self.attempt("Не удалось изменить загрузку", cx, request);
+        self.attempt(t("own_could_not_change_the_download"), cx, request);
     }
 
     /// The list has changed, and it may be on the screen.
@@ -364,7 +365,7 @@ impl Rustgram {
             cx,
         );
         let Some(client) = self.td.as_ref().map(|td| td.client) else { return };
-        let failure = "Не удалось убрать из списка";
+        let failure = t("own_could_not_remove_it");
         match file {
             Some(file) => {
                 let request = functions::remove_file_from_downloads(file, false, client);
@@ -386,11 +387,11 @@ impl Rustgram {
 
     fn downloads_body(&self, settings: &Settings, scale: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let empty = |text| vec![note(text).pt(px(14.)).into_any_element()];
-        let Some(list) = &settings.downloads else { return empty("Загружаем...") };
+        let Some(list) = &settings.downloads else { return empty(t("own_loading")) };
         let (field, query, next) =
             found(cx.entity_id(), |found| (found.field.clone(), found.query.clone(), !found.next.is_empty() && !found.loading));
         if list.is_empty() && query.is_empty() {
-            return empty("Здесь появятся видео, музыка и файлы, которые вы скачаете из чатов.");
+            return empty(t("own_videos_music_and_files"));
         }
         let mut body = Vec::new();
         body.extend(field.map(|field| {
@@ -412,13 +413,13 @@ impl Rustgram {
         let missing = || list.iter().filter(|loaded| !self.files.contains_key(&loaded.file));
         let going = missing().any(|loaded| self.progress.contains_key(&loaded.file));
         if going || missing().any(|loaded| loaded.paused) {
-            let label = if going { "Приостановить все загрузки" } else { "Продолжить все загрузки" };
+            let label = if going { t("own_pause_all_downloads") } else { t("own_resume_all_downloads") };
             body.push(
                 crate::settings::window::row("hold-all", label, String::new())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let Some(client) = this.td.as_ref().map(|td| td.client) else { return };
                         let request = functions::toggle_all_downloads_are_paused(going, client);
-                        this.attempt("Не удалось изменить загрузки", cx, request);
+                        this.attempt(t("own_could_not_change_the_downloads"), cx, request);
                     }))
                     .into_any_element(),
             );
@@ -428,9 +429,9 @@ impl Rustgram {
             let (transfer, here) = (self.progress.get(&file), self.files.contains_key(&file));
             let (picture, about) = match (transfer, self.files.contains_key(&file)) {
                 (Some((done, total)), _) => ("history_file_cancel", model::transferred(*done, *total)),
-                (None, false) if paused => ("history_file_download", "На паузе".to_string()),
-                (None, true) => ("history_file_document", "На компьютере".to_string()),
-                (None, false) => ("history_file_download", "Не загружен".to_string()),
+                (None, false) if paused => ("history_file_download", t("own_paused").to_string()),
+                (None, true) => ("history_file_document", t("own_on_the_computer").to_string()),
+                (None, false) => ("history_file_download", t("own_not_downloaded").to_string()),
             };
             let mut about = vec![about];
             if transfer.is_none() && loaded.size > 0 {
@@ -545,11 +546,11 @@ impl Rustgram {
         }
         body.push(gap().into_any_element());
         body.push(
-            crate::settings::window::row("forget-downloads", "Очистить список", String::new())
+            crate::settings::window::row("forget-downloads", t("own_clear_the_list"), String::new())
                 .on_click(cx.listener(|this, _, _, cx| this.forget_downloads(None, cx)))
                 .into_any_element(),
         );
-        body.push(note("Сами файлы останутся на компьютере и в чатах.").into_any_element());
+        body.push(note(t("own_the_files_themselves_will")).into_any_element());
         body.push(
             danger("erase-downloads", t("lng_context_delete_all_files"))
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -587,7 +588,7 @@ impl Rustgram {
             let Some(mut settings) = td.notify.get(&id).cloned() else { return };
             settings.use_default_mute_for = true;
             let request = functions::set_chat_notification_settings(id, settings, td.client);
-            self.attempt("Не удалось изменить уведомления", cx, request);
+            self.attempt(t("own_could_not_change_the_notifications"), cx, request);
         } else if let Some(chat) = self.chat_mut(id) {
             chat.muted = false;
         }
@@ -612,7 +613,7 @@ impl Rustgram {
             let done = functions::reset_all_notification_settings(client).await;
             let _ = this.update(cx, |this, cx| {
                 if let Err(error) = done {
-                    this.notify_user(format!("Не удалось сбросить: {}", error.message), cx);
+                    this.notify_user(say("own_could_not_reset", &[("message", &error.message)]), cx);
                 }
                 this.load_apart(cx);
             });
@@ -622,18 +623,17 @@ impl Rustgram {
 
     pub fn apart_page(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let empty = |text| vec![note(text).pt(px(14.)).into_any_element()];
-        let Some(apart) = &settings.apart else { return empty("Загружаем...") };
+        let Some(apart) = &settings.apart else { return empty(t("own_loading")) };
         let chats: Vec<_> = apart.iter().filter_map(|id| self.chat(*id)).collect();
         if chats.is_empty() {
             return empty(
-                "У всех чатов обычные настройки. Чтобы изменить их для одного чата, нажмите на него \
-                 правой кнопкой в списке.",
+                t("own_all_chats_have_the"),
             );
         }
         let mut body = Vec::new();
         for chat in chats {
             let id = chat.id;
-            let about = if chat.muted { "Уведомления выключены" } else { "Уведомления включены" };
+            let about = if chat.muted { t("own_notifications_are_off") } else { t("own_notifications_are_on") };
             body.push(
                 div()
                     .flex_none()
@@ -663,7 +663,7 @@ impl Rustgram {
                             .flex_none()
                             .cursor_pointer()
                             .text_color(c("windowActiveTextFg"))
-                            .child("Сбросить")
+                            .child(t("lng_background_reset_default"))
                             .on_click(cx.listener(move |this, _, _, cx| this.follow_scope(id, cx))),
                     )
                     .into_any_element(),
@@ -671,7 +671,7 @@ impl Rustgram {
         }
         body.push(gap().into_any_element());
         body.push(
-            danger("reset-notifications", "Сбросить все настройки уведомлений")
+            danger("reset-notifications", t("own_reset_all_notification_settings"))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.ask(crate::kit::boxes::Dialog::ResetNotifications, window, cx)
                 }))

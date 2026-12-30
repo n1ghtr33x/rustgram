@@ -1,6 +1,7 @@
 //! Chats that were found lately, shown under the empty search field, and the
 //! wait between messages in groups with slow mode.
 
+use crate::kit::lang::say;
 use crate::{
     chats::secret::Ask,
     kit::boxes::Dialog,
@@ -170,7 +171,7 @@ impl Rustgram {
         cx.notify();
         if let Some(client) = self.td.as_ref().map(|td| td.client) {
             let request = functions::clear_recently_found_chats(client);
-            self.attempt("Не удалось очистить", cx, request);
+            self.attempt(t("own_could_not_clear_it"), cx, request);
         }
     }
 
@@ -268,14 +269,14 @@ impl Rustgram {
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c("windowSubTextFg"))
-                    .child("Недавнее"),
+                    .child(t("own_recent")),
             )
             .child(
                 div()
                     .id("clear-recent")
                     .cursor_pointer()
                     .text_color(c("windowActiveTextFg"))
-                    .child("Очистить")
+                    .child(t("lng_call_box_clear_button"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.ask(Dialog::Secret(Ask::Forget(Forget::Chats)), window, cx)
                     })),
@@ -359,7 +360,7 @@ impl Rustgram {
         }
         // ignoreSlowmodeCountdown
         let left = self.slow_left(chat).filter(|_| self.how.at.is_none());
-        left.map(|left| format!("Медленный режим: следующее сообщение через {left}"))
+        left.map(|left| say("own_slow_mode_the_next", &[("left", &left)]))
     }
 
     // The group where a channel is discussed
@@ -400,7 +401,7 @@ impl Rustgram {
             }
             return self.ask_manage(channel, Page::Main, window, cx);
         };
-        self.act("Сохранено", Some(Page::Main), window, cx, async move {
+        self.act(t("own_saved"), Some(Page::Main), window, cx, async move {
             let group = if group == 0 { 0 } else { open_history(group, client).await? };
             functions::set_chat_discussion_group(channel, group, client).await?;
             Ok(channel)

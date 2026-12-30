@@ -2,6 +2,7 @@
 //! people in and being asked. The call itself is in `group_call`, and TDLib seals
 //! what is said there, see `call_seal`.
 
+use crate::kit::lang::{say, word};
 use crate::{
     kit::boxes::Dialog,
     calls::call::Tune,
@@ -10,7 +11,7 @@ use crate::{
     kit::icons::icon,
     kit::input::TextInput,
     kit::lang::t,
-    telegram::model::{self, ChatKind, plural},
+    telegram::model::{self, ChatKind},
     kit::theme::c,
     ui::{Rustgram, avatar},
 };
@@ -71,7 +72,7 @@ fn rings(call: &types::MessageGroupCall, out: bool, age: i64) -> bool {
 }
 
 fn people(count: i32) -> String {
-    format!("{count} {}", plural(count, ["участник", "участника", "участников"]))
+    format!("{count} {}", word(count, "own_word_members"))
 }
 
 /// Passes to TDLib what the helper wants to have sealed or opened. This must not
@@ -136,7 +137,7 @@ impl Rustgram {
                 }
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.notify_user(format!("Не удалось создать звонок: {}", error.message), cx);
+                    this.notify_user(say("own_could_not_create_the_call", &[("message", &error.message)]), cx);
                 }
             });
         })
@@ -162,7 +163,7 @@ impl Rustgram {
                 }
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.notify_user("Этот звонок уже завершён или недоступен".into(), cx);
+                    this.notify_user(t("own_this_call_has_already").into(), cx);
                 }
             });
         })
@@ -214,7 +215,7 @@ impl Rustgram {
 
     /// With a link it asks where that is sent: ShareInviteLinkBox.
     pub fn ask_whom(&mut self, room: i32, link: String, window: &mut Window, cx: &mut Context<Self>) {
-        let find = cx.new(|cx| TextInput::new("Поиск", cx));
+        let find = cx.new(|cx| TextInput::new(t("lng_country_ph"), cx));
         cx.observe(&find, |_, _, cx| cx.notify()).detach();
         let step = Step::Invite { room, link, members: Vec::new(), find, to: Vec::new() };
         self.ask(Dialog::LinkCall(step), window, cx);
@@ -240,7 +241,7 @@ impl Rustgram {
             }
             Step::Invite { room, to, .. } => {
                 let Some(client) = client else {
-                    self.notify_user(format!("Позвали: {}", self.names(&to)), cx);
+                    self.notify_user(say("own_invited", &[("value", &self.names(&to))]), cx);
                     return;
                 };
                 // Calls of chats tell the members in the chat instead of ringing.
@@ -248,7 +249,7 @@ impl Rustgram {
                     // At most ten at a time
                     for some in to.chunks(10) {
                         let request = functions::invite_video_chat_participants(room, some.to_vec(), client);
-                        self.attempt("Не удалось позвать", cx, request);
+                        self.attempt(t("own_could_not_invite"), cx, request);
                     }
                     return;
                 }
@@ -259,7 +260,7 @@ impl Rustgram {
             Step::Remove { room, user } => match client {
                 Some(client) => {
                     let request = functions::ban_group_call_participants(room, vec![user], client);
-                    self.attempt("Не удалось удалить участника", cx, request);
+                    self.attempt(t("own_could_not_remove_the"), cx, request);
                 }
                 None => {
                     if let Some(group) = &mut self.group {
@@ -278,13 +279,13 @@ impl Rustgram {
         cx.spawn(async move |this, cx| {
             let done = functions::invite_group_call_participant(room, user, false, client).await;
             let text = match done {
-                Ok(Done::Success(_)) => format!("Приглашение отправлено: {name}"),
-                Ok(Done::UserAlreadyParticipant) => format!("Уже в звонке: {name}"),
+                Ok(Done::Success(_)) => say("own_the_invitation_is_sent", &[("name", &name)]),
+                Ok(Done::UserAlreadyParticipant) => say("own_already_in_the_call", &[("name", &name)]),
                 Ok(Done::UserPrivacyRestricted) => {
-                    format!("{name}: приглашать нельзя из-за настроек. Отправьте ссылку.")
+                    say("own_cant_be_invited_because", &[("name", &name)])
                 }
-                Ok(Done::UserWasBanned) => format!("{name}: доступ к этому звонку закрыт"),
-                Err(error) => format!("Не удалось позвать {name}: {}", error.message),
+                Ok(Done::UserWasBanned) => say("own_access_to_this_call", &[("name", &name)]),
+                Err(error) => say("own_could_not_invite_2", &[("name", &name), ("message", &error.message)]),
             };
             let _ = this.update(cx, |this, cx| this.notify_user(text, cx));
         })
@@ -293,7 +294,7 @@ impl Rustgram {
 
     fn change_link(&mut self, room: i32, cx: &mut Context<Self>) {
         let Some(client) = self.link_client() else {
-            self.notify_user("В примере ссылка не меняется".into(), cx);
+            self.notify_user(t("own_in_the_example_the_link").into(), cx);
             return;
         };
         cx.spawn(async move |this, cx| {
@@ -306,9 +307,9 @@ impl Rustgram {
                 let text = match done {
                     Ok(enums::GroupCall::GroupCall(call)) => {
                         this.on_room(call, cx);
-                        "Старая ссылка больше не работает".into()
+                        t("own_the_old_link_no").into()
                     }
-                    Err(error) => format!("Не удалось сменить ссылку: {}", error.message),
+                    Err(error) => say("own_could_not_change_the_link", &[("message", &error.message)]),
                 };
                 this.notify_user(text, cx);
             });
@@ -377,10 +378,10 @@ impl Rustgram {
                     .child(icon("menu_copy", c("menuIconFg"), scale))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         crate::app::hidden::copy(cx, gpui::ClipboardItem::new_string(copied.clone()));
-                        this.notify_user("Ссылка скопирована".into(), cx);
+                        this.notify_user(t("lng_username_copied").into(), cx);
                     }));
-                let note = "Войти сможет любой, у кого есть эта ссылка. Ваш микрофон сначала будет выключен.";
-                ("Звонок по ссылке", div().child(note).child(line), "Войти", "lightButtonFg")
+                let note = t("own_anyone_with_this_link");
+                (t("own_call_by_link"), div().child(note).child(line), t("own_join"), "lightButtonFg")
             }
             Step::Join { count, ids, .. } => {
                 let faces = ids.iter().take(5).map(|id| {
@@ -388,7 +389,7 @@ impl Rustgram {
                     let photo = self.people.get(id).and_then(|person| self.files.get(&person.photo));
                     avatar(*id, &name, photo, 44.)
                 });
-                let who = if *count == 0 { "Пока никого нет".to_string() } else { people(*count) };
+                let who = if *count == 0 { t("own_nobody_yet").to_string() } else { people(*count) };
                 let body = div()
                     .flex()
                     .flex_col()
@@ -401,9 +402,9 @@ impl Rustgram {
                         div()
                             .text_center()
                             .text_color(c("windowSubTextFg"))
-                            .child("Участники увидят ваше имя. Микрофон сначала будет выключен."),
+                            .child(t("own_the_participants_will_see")),
                     );
-                ("Групповой звонок", body, "Присоединиться", "lightButtonFg")
+                (t("lng_confcall_join_title"), body, t("lng_iv_join_channel"), "lightButtonFg")
             }
             Step::Invite { find, to, members, link, .. } => {
                 let share = !link.is_empty();
@@ -429,20 +430,20 @@ impl Rustgram {
                     .child(find.clone());
                 let (title, action) = match share {
                     true => (t("lng_group_call_share"), t("lng_group_invite_share")),
-                    false => ("Позвать в звонок", "Позвать"),
+                    false => (t("own_invite_to_the_call"), t("own_invite")),
                 };
                 let action = if to.is_empty() { "" } else { action };
                 (title, div().child(field).child(list.mt(px(8.))), action, "lightButtonFg")
             }
             Step::Remove { user, .. } => {
                 let name = self.member_name(*user);
-                let note = format!("Удалить {name} из звонка? Вернуться по ссылке не получится.");
-                ("Удаление участника", crate::kit::boxes::label(&note), "Удалить", "attentionButtonFg")
+                let note = say("own_remove_from_the_call_coming", &[("name", &name)]);
+                (t("own_removing_a_member"), crate::kit::boxes::label(&note), t("lng_box_delete"), "attentionButtonFg")
             }
             Step::NewLink { .. } => (
-                "Новая ссылка",
-                div().child("По старой ссылке больше никто не войдёт. Кто уже в звонке, останется."),
-                "Сменить",
+                t("lng_chat_link_new_title"),
+                div().child(t("own_nobody_will_be_able")),
+                t("own_change"),
                 "attentionButtonFg",
             ),
         }
@@ -505,7 +506,7 @@ impl Rustgram {
             self.join_link_call(way, cx);
         } else if let Some(client) = self.link_client() {
             let request = functions::decline_group_call_invitation(chat_id, message_id, client);
-            self.attempt("Не удалось отклонить", cx, request);
+            self.attempt(t("own_could_not_decline"), cx, request);
         }
     }
 
@@ -536,7 +537,7 @@ impl Rustgram {
                 .child(div().text_size(px(12.)).child(label))
                 .on_click(cx.listener(move |this, _, _, cx| this.answer_invitation(accept, cx)))
         };
-        let what = if invited.video { "Зовёт в групповой видеозвонок" } else { "Зовёт в групповой звонок" };
+        let what = if invited.video { t("own_invites_you_to_a") } else { t("own_invites_you_to_a_group") };
         let card = div()
             .w(px(320.))
             .h(px(380.))
@@ -565,8 +566,8 @@ impl Rustgram {
                     .mb(px(20.))
                     .flex()
                     .gap(px(24.))
-                    .child(round("invited-no", "calls_call_discard", "callHangupBg", "Отклонить", false))
-                    .child(round("invited-yes", "calls_call_answer", "callAnswerBg", "Войти", true)),
+                    .child(round("invited-no", "calls_call_discard", "callHangupBg", t("lng_call_decline"), false))
+                    .child(round("invited-yes", "calls_call_answer", "callAnswerBg", t("own_join"), true)),
             );
         Some(
             div()

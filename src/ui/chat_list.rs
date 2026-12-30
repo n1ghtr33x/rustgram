@@ -373,7 +373,7 @@ impl Rustgram {
                 let (unread, muted) = self.unread_in(id);
                 let fg = if active { "lightButtonFg" } else { "windowSubTextFg" };
                 let bg = if muted { "dialogsUnreadBgMuted" } else { "dialogsUnreadBg" };
-                let name = if id == ALL { "Все" } else { &folder.name };
+                let name = if id == ALL { t("lng_filters_all_short") } else { &folder.name };
                 let tab = strip_tab("folder-tabs", id as u64, active, 6.)
                     .gap(px(5.))
                     .when(icons, |el| {
@@ -1004,8 +1004,12 @@ impl Rustgram {
         if matches!(state, State::Ready | State::ConnectingToProxy) {
             self.note_proxy(cx);
         }
-        let since = self.link.map_or_else(Instant::now, |(_, since)| since);
+        let before = self.link;
+        let since = before.map_or_else(Instant::now, |(_, since)| since);
         self.link = words.map(|words| (words, since));
+        if before.is_none() && words.is_some() {
+            self.proxy_broken(since, cx);
+        }
         if self.link.is_some() {
             // Short breaks are not worth a word.
             cx.spawn(async move |this, cx| {

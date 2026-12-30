@@ -175,7 +175,7 @@ impl Rustgram {
             return self.notify_user(tf(words, &[("link", "")]).trim_end().into(), cx);
         };
         let request = functions::set_emoji_status(status, client);
-        self.attempt("Не удалось поставить статус", cx, request);
+        self.attempt(t("own_could_not_set_the"), cx, request);
     }
 
     /// fillEmojiStatusMenu: for how long
@@ -233,7 +233,7 @@ impl Rustgram {
         }
         let nothing = rows.is_empty().then(|| match (&statuses.offered, &statuses.found, statuses.query.is_empty()) {
             (_, Some(_), false) => t("lng_emoji_nothing_found"),
-            (_, None, false) | (None, _, true) => "Загружаем...",
+            (_, None, false) | (None, _, true) => t("own_loading"),
             _ => "",
         });
         let (packs, files, view) = (self.panel.packs.clone(), self.files.clone(), cx.weak_entity());
@@ -274,7 +274,7 @@ impl Rustgram {
         .size_full();
         let line = div().mt(px(10.)).pb(px(6.)).border_b_2().border_color(c("activeLineFg"));
         div()
-            .child(quiet("Его увидят все рядом с вашим именем."))
+            .child(quiet(t("own_everyone_will_see_it")))
             .child(line.child(statuses.find.clone()))
             .child(div().mt(px(10.)).h(px(300.)).child(match nothing {
                 Some(words) => quiet(words).text_center().pt(px(40.)).into_any_element(),

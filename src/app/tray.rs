@@ -1,10 +1,11 @@
 //! An ordinary Windows program: the icon near the clock, which stays when the
 //! window is closed, the start together with Windows, and a single copy.
 
+use crate::kit::lang::say;
 use crate::{
     app::accounts::{Ask, Shell},
     app::counter::{self, Badge},
-    app::{hidden, lock, outside, system_notes},
+    app::{hidden, layout::Layout, lock, outside, system_notes},
     kit::lang::{t, tn},
     ui::Rustgram,
 };
@@ -22,7 +23,7 @@ use windows::{
     Win32::{
         Foundation::{ERROR_SUCCESS, HWND, LPARAM, LRESULT, POINT, WAIT_ABANDONED, WAIT_OBJECT_0, WPARAM},
         System::{
-            Com::{COINIT_APARTMENTTHREADED, CoInitializeEx},
+            Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, IPersistFile},
             DataExchange::COPYDATASTRUCT,
             LibraryLoader::GetModuleHandleW,
             Registry::{
@@ -37,7 +38,7 @@ use windows::{
             WindowsAndMessaging::*,
         },
     },
-    core::{HSTRING, PCWSTR, w},
+    core::{HSTRING, Interface, PCWSTR, w},
 };
 
 /// Given to the copy that Windows starts by itself
@@ -78,6 +79,11 @@ struct Known {
     /// The main window, and whether it has a button on the taskbar
     window: isize,
     visible: bool,
+    /// WorkMode: whether there is an icon near the clock and a button on the
+    /// taskbar, and whether the icon is a plain plane
+    icon: bool,
+    button: bool,
+    plain: bool,
     /// The accounts to choose from, if there are several
     accounts: Vec<(u32, String)>,
 }
@@ -88,6 +94,9 @@ impl Known {
         quiet: false,
         window: 0,
         visible: false,
+        icon: false,
+        button: true,
+        plain: false,
         accounts: Vec::new(),
     };
 }
@@ -125,16 +134,17 @@ fn give(window: HWND, link: &str) -> bool {
     taken == 1
 }
 
-/// The link in a WM_COPYDATA. Any program can send one, so nothing but a link
-/// is taken from it.
+/// The link in a WM_COPYDATA, or the files to send. Any program can send one,
+/// so nothing else is taken from it.
 fn given(data: &COPYDATASTRUCT) -> Option<String> {
     let size = data.cbData as usize;
-    if data.dwData != LINK || size > outside::LONGEST || data.lpData.is_null() {
+    if data.dwData != LINK || size > outside::LONGEST_FILES || data.lpData.is_null() {
         return None;
     }
     // SAFETY: Windows has copied that many bytes here for the time of the message.
     let bytes = unsafe { std::slice::from_raw_parts(data.lpData as *const u8, size) };
-    outside::checked(std::str::from_utf8(bytes).ok()?)
+    let text = std::str::from_utf8(bytes).ok()?;
+    outside::checked(text).or_else(|| outside::files(text))
 }
 
 /// Whether another copy is running already. It gets the link or `message` then.
@@ -298,11 +308,20 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
             return LRESULT(1);
         }
         REFRESH => {
-            notify_icon(NIM_MODIFY, window);
+            let wanted = KNOWN.lock().unwrap().icon;
+            match (wanted, ADDED.load(Ordering::Relaxed)) {
+                (true, true) => _ = notify_icon(NIM_MODIFY, window),
+                (true, false) => add(window),
+                (false, _) => remove(),
+            }
             count_on_button();
         }
+        // The taskbar may have become light or dark.
+        WM_SETTINGCHANGE if ADDED.load(Ordering::Relaxed) => _ = notify_icon(NIM_MODIFY, window),
         _ if message == RESTARTED.load(Ordering::Relaxed) => {
-            add(window);
+            if KNOWN.lock().unwrap().icon {
+                add(window);
+            }
             // The new taskbar makes its buttons after this message.
             // SAFETY: the window belongs to this thread.
             unsafe { SetTimer(Some(window), 1, 3000, None) };
@@ -324,8 +343,8 @@ fn notify_icon(what: NOTIFY_ICON_MESSAGE, window: HWND) -> bool {
     if hidden::on() {
         return true;
     }
-    let badge = KNOWN.lock().unwrap().badge;
-    let icon = if what == NIM_DELETE { None } else { counter::small_icon(badge) };
+    let Known { badge, plain, .. } = *KNOWN.lock().unwrap();
+    let icon = if what == NIM_DELETE { None } else { counter::small_icon(badge, plain) };
     // SAFETY: the data is complete, and Windows has its own copy of the icon.
     unsafe {
         let done = Shell_NotifyIconW(what, &icon_data(window, badge.count, icon)).as_bool();
@@ -376,8 +395,8 @@ fn run() -> windows::core::Result<()> {
         create(class_name, Some(HWND_MESSAGE))?;
         RESTARTED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Ordering::Relaxed);
         let window = create(class_name, None)?;
+        // The icon comes with the first REFRESH, when it is known whether there is one.
         WINDOW.store(window.0 as isize, Ordering::Relaxed);
-        add(window);
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&message);
@@ -427,6 +446,42 @@ pub fn show(window: &Window, cx: &gpui::App) {
         }
     })
     .detach();
+}
+
+/// MainWindow::workmodeUpdated: a window that has an owner gets no button on
+/// the taskbar. Minimized it would be a stub above the taskbar then, so it goes
+/// to the icon instead. GPUI must not be busy.
+fn keep_button(window: isize, wanted: bool) {
+    static OWNER: AtomicIsize = AtomicIsize::new(0);
+    if window == 0 || hidden::on() {
+        return;
+    }
+    let window = HWND(window as *mut _);
+    // SAFETY: a window that is gone is an error, nothing more; the owner lives
+    // as long as the program.
+    unsafe {
+        let there = GetWindowLongPtrW(window, GWLP_HWNDPARENT) == 0;
+        if there == wanted {
+            if !there && IsIconic(window).as_bool() && IsWindowVisible(window).as_bool() {
+                let _ = ShowWindow(window, SW_HIDE);
+            }
+            return;
+        }
+        if OWNER.load(Ordering::Relaxed) == 0 {
+            let made = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), NAME, WS_POPUP, 0, 0, 0, 0, None, None, None, None);
+            let Ok(made) = made else { return };
+            OWNER.store(made.0 as isize, Ordering::Relaxed);
+        }
+        // The taskbar looks at a window only when it comes.
+        let seen = IsWindowVisible(window).as_bool();
+        if seen {
+            let _ = ShowWindow(window, SW_HIDE);
+        }
+        SetWindowLongPtrW(window, GWLP_HWNDPARENT, if wanted { 0 } else { OWNER.load(Ordering::Relaxed) });
+        if seen {
+            let _ = ShowWindow(window, SW_SHOW);
+        }
+    }
 }
 
 /// Leaves only the icon near the clock.
@@ -485,6 +540,28 @@ fn write(key: PCWSTR, value: &str) -> windows::core::Result<()> {
 }
 
 /// Whether Windows starts this very program.
+/// The entry of the program in «Send to» of Explorer
+fn send_to_place() -> Option<std::path::PathBuf> {
+    let own = std::env::var_os("APPDATA")?;
+    Some(std::path::Path::new(&own).join(r"Microsoft\Windows\SendTo\Rustgram.lnk"))
+}
+
+/// psSendToMenu: makes that entry or takes it away.
+fn keep_send_to(on: bool) -> windows::core::Result<()> {
+    let Some(place) = send_to_place() else { return Ok(()) };
+    if !on {
+        return Ok(std::fs::remove_file(place)?);
+    }
+    let program = std::env::current_exe()?;
+    // SAFETY: COM calls with valid arguments; GPUI has made COM ready in this thread.
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        link.SetPath(&HSTRING::from(program.as_os_str()))?;
+        link.SetArguments(&HSTRING::from(outside::SEND))?;
+        link.cast::<IPersistFile>()?.Save(&HSTRING::from(place.as_os_str()), true)
+    }
+}
+
 fn starts_with_windows() -> bool {
     let mut switched = [0u8; 12];
     let mut size = 12;
@@ -589,6 +666,7 @@ impl Shell {
                     known
                 });
                 let Ok(known) = known else { break };
+                keep_button(known.window, known.button);
                 let window = WINDOW.load(Ordering::Relaxed);
                 if window != 0 && *KNOWN.lock().unwrap() != known {
                     *KNOWN.lock().unwrap() = known;
@@ -618,6 +696,9 @@ impl Shell {
             quiet: self.view().read(cx).layout.quiet,
             window: hidden::handle(window).unwrap_or(0),
             visible: is_visible(window),
+            icon: !self.view().read(cx).layout.no_tray_icon,
+            button: !self.view().read(cx).layout.no_button,
+            plain: self.view().read(cx).layout.plain_icon,
             accounts: signed.map(|view| (view.number, view.brief_name())).collect(),
         }
     }
@@ -676,6 +757,10 @@ impl Rustgram {
             self.close_story(window, cx);
             return false;
         }
+        if self.layout.no_tray_icon && self.layout.to_taskbar {
+            window.minimize_window();
+            return false;
+        }
         if self.layout.no_tray || !ADDED.load(Ordering::Relaxed) {
             // The accounts go with the window, and with them what they still
             // have to do at the end: on_app_quit asks only those that live.
@@ -686,10 +771,26 @@ impl Rustgram {
         false
     }
 
+    fn toggle_send_to(&mut self, cx: &mut Context<Self>) {
+        let Some(on) = self.settings.as_ref().map(|settings| !settings.send_to) else { return };
+        // Made-up chats must not change Windows.
+        if self.td.is_some()
+            && let Err(error) = keep_send_to(on)
+        {
+            self.notify_user(say("own_could_not_change_the", &[("message", &error.message())]), cx);
+            return;
+        }
+        self.change_settings(|settings| settings.send_to = on, cx);
+    }
+
     pub fn load_system(&mut self, cx: &mut Context<Self>) {
         self.links_look();
         if self.td.is_some() {
-            self.change_settings(|settings| settings.autostart = starts_with_windows(), cx);
+            let there = send_to_place().is_some_and(|place| place.exists());
+            self.change_settings(
+                |settings| (settings.autostart, settings.send_to) = (starts_with_windows(), there),
+                cx,
+            );
         }
     }
 
@@ -699,7 +800,7 @@ impl Rustgram {
         if self.td.is_some()
             && let Err(error) = start_with_windows(on)
         {
-            self.notify_user(format!("Не удалось изменить автозапуск: {}", error.message()), cx);
+            self.notify_user(say("own_could_not_change_the", &[("message", &error.message())]), cx);
             return;
         }
         self.change_settings(|settings| settings.autostart = on, cx);
@@ -709,13 +810,13 @@ impl Rustgram {
         use crate::settings::window::{gap, head, note, toggle};
         let layout = &self.layout;
         let mut page = vec![
-            head("Запуск").into_any_element(),
-            toggle("autostart", "Запускать вместе с Windows", autostart)
+            head(t("own_start")).into_any_element(),
+            toggle("autostart", t("own_launch_with_windows"), autostart)
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_autostart(cx)))
                 .into_any_element(),
         ];
         if autostart {
-            let row = toggle("start-in-tray", "Запускать свёрнутым в трей", !layout.start_open);
+            let row = toggle("start-in-tray", t("own_launch_minimized_to_the"), !layout.start_open);
             page.push(
                 row.on_click(cx.listener(|this, _, _, cx| {
                     this.change_layout(|layout| layout.start_open = !layout.start_open, cx)
@@ -732,17 +833,63 @@ impl Rustgram {
         );
         page.extend([
             gap().into_any_element(),
-            head("Закрытие").into_any_element(),
-            toggle("close-to-tray", "Сворачивать в трей при закрытии", !layout.no_tray)
-                .on_click(cx.listener(|this, _, _, cx| {
+            head(t("own_closing")).into_any_element(),
+        ]);
+        if layout.no_tray_icon {
+            let row = toggle("close-to-taskbar", t("lng_settings_close_to_taskbar"), layout.to_taskbar);
+            page.push(
+                row.on_click(cx.listener(|this, _, _, cx| {
+                    this.change_layout(|layout| layout.to_taskbar = !layout.to_taskbar, cx)
+                }))
+                .into_any_element(),
+            );
+        } else {
+            let row = toggle("close-to-tray", t("own_close_to_the_tray"), !layout.no_tray);
+            page.push(
+                row.on_click(cx.listener(|this, _, _, cx| {
                     this.change_layout(|layout| layout.no_tray = !layout.no_tray, cx)
                 }))
                 .into_any_element(),
-            note(
-                "Свёрнутая программа остаётся возле часов и показывает уведомления. Чтобы выйти \
-                 совсем, нажмите на её значок правой кнопкой и выберите «Выйти».",
-            )
-            .into_any_element(),
+            );
+            page.push(note(t("own_the_minimized_program_stays")).into_any_element());
+        }
+        // WorkMode: one of the two is always there.
+        page.extend([
+            gap().into_any_element(),
+            head(t("lng_settings_system_integration")).into_any_element(),
+            toggle("show-tray", t("lng_settings_workmode_tray"), !layout.no_tray_icon)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let flip = |layout: &mut Layout| {
+                        (layout.no_tray_icon, layout.no_button) = (!layout.no_tray_icon, layout.no_tray_icon && layout.no_button)
+                    };
+                    this.change_layout(flip, cx)
+                }))
+                .into_any_element(),
+            toggle("show-taskbar", t("lng_settings_workmode_window"), !layout.no_button)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let flip = |layout: &mut Layout| {
+                        (layout.no_button, layout.no_tray_icon) = (!layout.no_button, layout.no_button && layout.no_tray_icon)
+                    };
+                    this.change_layout(flip, cx)
+                }))
+                .into_any_element(),
+        ]);
+        let send_to = self.settings.as_ref().is_some_and(|settings| settings.send_to);
+        page.push(
+            toggle("send-to", t("lng_settings_add_sendto"), send_to)
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_send_to(cx)))
+                .into_any_element(),
+        );
+        if !layout.no_tray_icon {
+            let row = toggle("plain-icon", t("lng_settings_monochrome_icon"), layout.plain_icon);
+            page.push(
+                row.on_click(cx.listener(|this, _, _, cx| {
+                    this.change_layout(|layout| layout.plain_icon = !layout.plain_icon, cx)
+                }))
+                .into_any_element(),
+            );
+        }
+        page.extend([
             gap().into_any_element(),
             head(t("lng_settings_window_system")).into_any_element(),
             toggle("title-chat", t("lng_settings_title_chat_name"), !layout.no_title_chat)

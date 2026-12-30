@@ -2,6 +2,7 @@
 //! GroupInfoBox and SetupChannelBox of boxes/add_contact_box.cpp,
 //! boxes/peers/add_participants_box.cpp.
 
+use crate::kit::lang::say;
 use crate::{
     groups::manage::{Power, add_people, is_member, name_answer, name_problem},
     kit::{
@@ -243,7 +244,7 @@ impl Rustgram {
             Making::New(new) if new.busy => {}
             Making::New(new) => {
                 if new.name.read(cx).text().trim().is_empty() {
-                    return self.notify_user("Впишите название".into(), cx);
+                    return self.notify_user(t("own_enter_a_name_4").into(), cx);
                 }
                 match new.channel {
                     true => self.make_chat(new, Vec::new(), window, cx),
@@ -341,8 +342,8 @@ impl Rustgram {
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
                     this.making_waits(&field, false);
-                    let what = if channel { "канал" } else { "группу" };
-                    this.notify_user(format!("Не удалось создать {what}: {}", error.message), cx);
+                    let what = if channel { t("lng_channel_badge") } else { t("own_the_group") };
+                    this.notify_user(say("own_could_not_create", &[("what", &what), ("message", &error.message)]), cx);
                 }
             });
         })
@@ -488,7 +489,7 @@ impl Rustgram {
                 Err(error) => {
                     waits(this, false);
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.notify_user(format!("Не удалось сохранить ссылку: {}", error.message), cx);
+                    this.notify_user(say("own_could_not_save_the_link", &[("message", &error.message)]), cx);
                 }
             });
         })
@@ -518,7 +519,7 @@ impl Rustgram {
             let (failed, people): (Vec<_>, Vec<_>) = people.into_iter().partition(|id| *id == 13);
             if !people.is_empty() {
                 self.demo_members(chat, people);
-                self.notify_user("Участники добавлены".into(), cx);
+                self.notify_user(t("own_the_members_are_added").into(), cx);
             }
             return self.offer_link(chat, failed, window, cx);
         };
@@ -529,13 +530,13 @@ impl Rustgram {
                 match done {
                     Ok(failed) => {
                         if failed.len() < count {
-                            this.notify_user("Участники добавлены".into(), cx);
+                            this.notify_user(t("own_the_members_are_added").into(), cx);
                         }
                         this.offer_link(chat, failed, window, cx);
                     }
                     Err(error) => {
                         eprintln!("TDLib: {} {}", error.code, error.message);
-                        this.notify_user(format!("Не удалось добавить: {}", error.message), cx);
+                        this.notify_user(say("own_could_not_add", &[("message", &error.message)]), cx);
                     }
                 }
                 this.load_known(chat, cx);
@@ -594,7 +595,7 @@ impl Rustgram {
                 Ok(()) => this.notify_user(done, cx),
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.notify_user(format!("Не удалось отправить ссылку: {}", error.message), cx);
+                    this.notify_user(say("own_could_not_send_the_link", &[("message", &error.message)]), cx);
                 }
             });
         })
@@ -606,7 +607,7 @@ impl Rustgram {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Выбрать фото".into()),
+            prompt: Some(t("own_choose_a_photo").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else { return };
@@ -623,7 +624,7 @@ impl Rustgram {
                 ),
                 Err(error) => {
                     eprintln!("chat picture: {error:#}");
-                    this.notify_user("Подойдёт фото JPG, PNG или WebP, не меньше 160 точек".into(), cx);
+                    this.notify_user(t("own_a_jpg_png_or").into(), cx);
                 }
             });
         })
@@ -732,7 +733,7 @@ impl Rustgram {
                     )
                 }))
         });
-        let topics = checkbox("new-topics", "С темами".into(), new.topics, new.scale);
+        let topics = checkbox("new-topics", t("own_with_topics").into(), new.topics, new.scale);
         div()
             .child(top)
             .child(div().mb(px(8.)).child(t("lng_manage_messages_ttl_title")))
@@ -802,7 +803,7 @@ impl Rustgram {
             .children(rows);
         let count = match page.chosen.len() {
             0 => String::new(),
-            count => format!("Выбрано: {count}"),
+            count => say("own_chosen", &[("count", &count)]),
         };
         let count = div().flex_none().text_color(c("windowSubTextFg")).child(count);
         div()
