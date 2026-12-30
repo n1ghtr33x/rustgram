@@ -167,6 +167,19 @@ fn limit_text(limit: usize, value: u32) -> String {
     }
 }
 
+/// RoundCheckView: a ring that fills and gets a tick
+pub(super) fn mark(on: bool, side: f32, color: &'static str) -> impl IntoElement {
+    let ring = div().flex_none().relative().size(px(side)).rounded_full().border_2();
+    anim::follow("mark", [f32::from(u8::from(on))], 160, ring, move |el, [t]| {
+        let fill = anim::mix(c("checkboxFg"), c(color), t);
+        let tick = canvas(|_, _, _| {}, move |bounds, _, window, _| {
+            tick(bounds, 2., c("overviewCheckFgActive").opacity(t), window)
+        });
+        // It lies over the frame too.
+        el.border_color(fill).bg(fill.opacity(t)).child(tick.absolute().inset(px(-2.)))
+    })
+}
+
 /// The line of `layout.txt` about the limits
 pub(super) fn lines() -> String {
     LIMITS.get().map_or_else(String::new, |[total, media, days]| format!("cache_limits = {total} {media} {days}\n"))
@@ -551,16 +564,6 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (name, color) = NAMES[part];
-        // localStorageCategoryCheck
-        let mark = div().flex_none().relative().size(px(20.)).rounded_full().border_2();
-        let mark = anim::follow("mark", [f32::from(u8::from(on))], 160, mark, move |el, [t]| {
-            let fill = anim::mix(c("checkboxFg"), c(color), t);
-            let tick = canvas(|_, _, _| {}, move |bounds, _, window, _| {
-                tick(bounds, 2., c("overviewCheckFgActive").opacity(t), window)
-            });
-            // It lies over the frame too.
-            el.border_color(fill).bg(fill.opacity(t)).child(tick.absolute().inset(px(-2.)))
-        });
         let row = div()
             .id(("cache-part", part))
             .relative()
@@ -572,7 +575,7 @@ impl Rustgram {
             .cursor_pointer()
             .hover(|s| s.bg(c("windowBgOver")))
             .child(anim::ripple("ripple", None))
-            .child(mark)
+            .child(mark(on, 20., color)) // localStorageCategoryCheck
             .child(div().ml(px(14.)).min_w_0().truncate().text_color(c("windowBoldFg")).child(t(name)))
             .children((percent > 0).then(|| {
                 let percent = div().flex_none().ml(px(8.)).font_weight(FontWeight::SEMIBOLD).child(format!("{percent}%"));

@@ -1,7 +1,7 @@
 //! What comes and plays by itself in each kind of chats
 //! (data_auto_download.cpp of Telegram Desktop), kept in `layout.txt`.
 
-use crate::{app::layout::Layout, media::{cache, round_float, viewer_film}, telegram::model::ChatKind, ui::Rustgram};
+use crate::{app::layout::Layout, media::{cache, power, round_float, viewer_film}, telegram::model::ChatKind, ui::Rustgram};
 use gpui::{App, WeakEntity};
 use std::{
     cell::{Cell, RefCell},
@@ -109,13 +109,13 @@ pub fn lines() -> String {
             lines += &format!("{name} = {limits}\n");
         }
     }
-    lines + &viewer_film::lines() + &round_float::lines() + &cache::lines()
+    lines + &viewer_film::lines() + &round_float::lines() + &cache::lines() + &power::lines()
 }
 
 /// Takes one of those lines. Returns whether it was one.
 pub fn read(name: &str, value: &str) -> bool {
     let Some(source) = NAMES.iter().position(|known| *known == name) else {
-        return [viewer_film::read, round_float::read, cache::read].iter().any(|read| read(name, value));
+        return [viewer_film::read, round_float::read, cache::read, power::read].iter().any(|read| read(name, value));
     };
     let numbers: Vec<u32> = value.split_whitespace().filter_map(|n| n.parse().ok()).collect();
     if let Ok(limits) = Limits::try_from(numbers) {

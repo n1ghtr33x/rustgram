@@ -4,7 +4,7 @@
 //! Only what is on the screen are decoded, a frame at a time and off the main
 //! thread, so memory does not grow with the length of the animation.
 
-use crate::media::video::Film;
+use crate::media::{power, video::Film};
 use anyhow::{Context as _, Result, bail, ensure};
 use gpui::RenderImage;
 use image::{DynamicImage, Frame, RgbaImage, imageops};
@@ -475,8 +475,8 @@ impl Decoder {
     }
 }
 
-/// The file id and the width in screen pixels.
-type Key = (i32, u32);
+/// The file id, the width in screen pixels, and the kind for `power::saves`
+type Key = (i32, u32, u32);
 
 struct Player {
     path: PathBuf,
@@ -523,18 +523,24 @@ impl Job {
     }
 }
 
-/// The stickers being played.
+/// The stickers being played, and what kind of them is asked for.
 #[derive(Clone, Default)]
-pub struct Motions(Rc<RefCell<HashMap<Key, Player>>>);
+pub struct Motions(Rc<RefCell<HashMap<Key, Player>>>, u32);
 
 impl Motions {
+    /// For stickers of a kind of `power.rs`, which may have to stand still.
+    #[allow(dead_code)] // The places that draw them name it once all branches are merged.
+    pub fn of(&self, kind: u32) -> Self {
+        Self(self.0.clone(), kind)
+    }
+
     /// The current picture of a sticker that is being drawn, once there is one.
     pub fn show(&self, file: i32, path: &Path, (w, h): (f32, f32)) -> Option<Arc<RenderImage>> {
         let side = |v: f32| (v.round() as u32).clamp(1, MAX_SIDE);
         let size = (side(w), side(h));
         let now = Instant::now();
         let mut players = self.0.borrow_mut();
-        let player = players.entry((file, size.0)).or_insert_with(|| Player {
+        let player = players.entry((file, size.0, self.1)).or_insert_with(|| Player {
             path: path.into(),
             size,
             decoder: None,
@@ -548,20 +554,25 @@ impl Motions {
         player.shown.clone()
     }
 
-    /// The same for something that is played only once: nothing after its end.
+    /// The same for something that is played only once: nothing after its
+    /// end, and nothing at all where effects are not wanted.
     pub fn once(&self, file: i32, path: &Path, size: (f32, f32)) -> Option<Arc<RenderImage>> {
+        let kind = if self.1 == 0 { power::CHAT_EFFECTS } else { self.1 };
+        if power::saves(kind) {
+            return None;
+        }
         let frame = self.show(file, path, size);
         let players = self.0.borrow();
         let over = players
             .iter()
-            .filter(|((id, _), _)| *id == file)
+            .filter(|((id, ..), _)| *id == file)
             .any(|(_, player)| player.length.is_some_and(|length| player.born.elapsed() >= length));
         frame.filter(|_| !over)
     }
 
     /// Plays a file from the start again.
     pub fn restart(&self, file: i32) {
-        for ((id, _), player) in self.0.borrow_mut().iter_mut() {
+        for ((id, ..), player) in self.0.borrow_mut().iter_mut() {
             if *id == file {
                 player.born = Instant::now();
             }
@@ -571,10 +582,15 @@ impl Motions {
     /// Frames to make now, and pictures that will not be needed again.
     pub fn plan(&self) -> (Vec<Job>, Vec<Arc<RenderImage>>) {
         let now = Instant::now();
+        let changed = power::watch();
         let mut players = self.0.borrow_mut();
         let mut old = Vec::new();
-        players.retain(|_, player| {
-            let keep = now.duration_since(player.seen) < FORGOTTEN;
+        // What stands still does not draw the window anew, so it is there
+        // until something else has been drawn without it.
+        let latest = players.values().map(|player| player.seen).max().unwrap_or(now);
+        players.retain(|(.., kind), player| {
+            let until = if power::saves(*kind) { latest } else { now };
+            let keep = until.duration_since(player.seen) < FORGOTTEN || changed;
             if !keep {
                 old.extend(player.shown.take());
             }
@@ -582,7 +598,10 @@ impl Motions {
         });
         let jobs = players
             .iter_mut()
-            .filter(|(_, player)| !player.finished && now.duration_since(player.seen) < HIDDEN)
+            .filter(|((.., kind), player)| {
+                let stands = player.shown.is_some() && power::saves(*kind);
+                !player.finished && !stands && (changed || now.duration_since(player.seen) < HIDDEN)
+            })
             .map(|(key, player)| Job {
                 key: *key,
                 path: player.path.clone(),
@@ -653,6 +672,30 @@ mod tests {
         assert_eq!(last.get_pixel(10, 32).0, [0, 0, 255, 255]);
         let again = tgs.frame(Duration::from_millis(1005), (64, 64)).unwrap().unwrap();
         assert_eq!(again, first);
+    }
+
+    #[test]
+    fn what_saves_power_shows_one_frame() {
+        let path = std::env::temp_dir().join(format!("rustgram-still-{}.tgs", std::process::id()));
+        std::fs::write(&path, gzip(SQUARE)).unwrap();
+        power::read("battery_saver_ignored", "true");
+        power::read("power_saving", &(power::STICKERS_CHAT | power::CHAT_EFFECTS).to_string());
+        let motions = Motions::default();
+        // How many of the two are played now
+        let step = || {
+            motions.of(power::STICKERS_CHAT).show(1, &path, (32., 32.));
+            motions.show(2, &path, (32., 32.));
+            let (jobs, _) = motions.plan();
+            let count = jobs.len();
+            jobs.into_iter().for_each(|job| drop(motions.finish(job.run())));
+            count
+        };
+        assert_eq!([step(), step(), step()], [2, 1, 1]);
+        assert!(motions.of(power::STICKERS_CHAT).show(1, &path, (32., 32.)).is_some());
+        assert!(motions.once(3, &path, (32., 32.)).is_none());
+        power::read("power_saving", "0");
+        assert_eq!(step(), 2);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

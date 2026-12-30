@@ -130,6 +130,9 @@ impl Rustgram {
                     el.on_click(cx.listener(|this, _, window, cx| this.open_cache_box(window, cx)))
                 })
                 .into_any_element(),
+            row("power", t("lng_settings_power_menu"), String::new())
+                .on_click(cx.listener(|this, _, window, cx| this.open_power_box(window, cx)))
+                .into_any_element(),
             gap().into_any_element(),
             head("Соединение").into_any_element(),
             row("proxies", "Прокси", String::new())

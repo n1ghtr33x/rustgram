@@ -148,6 +148,7 @@ impl Layout {
         crate::kit::theme::font::set(self.font.as_deref());
         crate::kit::input::CTRL_ENTER.store(self.ctrl_enter, Ordering::Relaxed);
         crate::kit::anim::STILL.store(self.still, Ordering::Relaxed);
+        crate::media::power::apply(self.still);
     }
 
     /// The settings that are only written down when they are on

@@ -8,6 +8,7 @@ use crate::{
     kit::theme::c,
     media::{
         options::{self, Kind, Limits},
+        power::Choice,
         save::Place,
         viewer_film::{Look, slider},
     },
@@ -31,6 +32,8 @@ pub enum About {
     Erase(Vec<i32>, bool),
     /// What TDLib keeps (`cache.rs`)
     Cache,
+    /// What stands still (`power.rs`)
+    Power(Choice),
 }
 
 #[derive(Default)]
@@ -156,7 +159,7 @@ impl Rustgram {
     }
 
     /// Changes what is chosen in the open box.
-    fn media_box_choose(&mut self, change: impl FnOnce(&mut About), cx: &mut Context<Self>) {
+    pub(super) fn media_box_choose(&mut self, change: impl FnOnce(&mut About), cx: &mut Context<Self>) {
         BOXES.with_borrow_mut(|boxes| {
             if let Some((about, _)) = &mut boxes.open {
                 change(about);
@@ -172,6 +175,7 @@ impl Rustgram {
             Some(About::Auto(source, limits)) => self.set_limits(source, limits, cx),
             Some(About::Folder(place)) => self.set_place(place, cx),
             Some(About::Erase(files, all)) => self.erase_downloads(files, all, cx),
+            Some(About::Power(choice)) => self.set_power(choice, cx),
             Some(About::Cache) | None => {}
         }
     }
@@ -208,10 +212,13 @@ impl Rustgram {
                 ("Telegram", padded(words), "lng_box_delete", "attentionButtonFg")
             }
             About::Cache => (t("lng_local_storage_title"), self.cache_box(cx), "lng_close", "lightButtonFg"),
+            About::Power(choice) => {
+                (t("lng_settings_power_title"), self.power_box(*choice, cx), "lng_settings_save", "lightButtonFg")
+            }
         };
         let frame = div()
             // boxWidth and boxWideWidth
-            .w(px(if matches!(about, About::Cache) { 364. } else { 320. }))
+            .w(px(if matches!(about, About::Cache | About::Power(_)) { 364. } else { 320. }))
             .max_h_full()
             .rounded(px(8.)) // boxRadius
             .bg(c("boxBg"))
