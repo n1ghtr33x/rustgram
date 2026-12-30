@@ -884,6 +884,8 @@ impl Rustgram {
                 if !plain {
                     this.add_recent(id, cx);
                 }
+                // SectionStack: the chat itself is asked for.
+                this.log = None;
                 this.open(id, window, cx)
             }))
             .on_mouse_down(

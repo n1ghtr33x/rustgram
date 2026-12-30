@@ -87,6 +87,10 @@ impl Rustgram {
                 service("Выберите, кому хотели бы написать").bg(crate::kit::backdrop::service_at(&self.room_wall())),
             );
         };
+        if self.log_shown().is_some() {
+            let context = self.plain_context(chat, width, scale, cx);
+            return self.journal_view(base, context, window, cx);
+        }
         let (id, kind, muted) = (chat.id, chat.kind, chat.muted);
         let says = self.bot_field_hint().unwrap_or_else(|| "Написать сообщение...".into());
         self.composer.update(cx, |field, _| field.say(says));

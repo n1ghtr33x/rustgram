@@ -662,6 +662,8 @@ impl Rustgram {
     }
 
     fn go_to(&mut self, id: i64, cx: &mut Context<Self>) {
+        // The message is in the chat, and the recent actions are not.
+        self.log = None;
         self.bar.pending = false;
         self.bar.shown.newer = self.first_drawn().is_some_and(|first| id > first);
         if self.reveal(id) {

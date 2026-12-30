@@ -131,8 +131,6 @@ pub struct Known {
     links: HashMap<i64, Links>,
     /// The other admins who have made links, with how many
     makers: Vec<(i64, i32)>,
-    /// Links that no longer work
-    pub revoked: Vec<String>,
     /// The last of those who have asked to be let in
     asking: Vec<i64>,
     /// How many admins, restricted and removed people Telegram has counted
@@ -264,8 +262,6 @@ pub enum Sure {
     DropSticker { file: i32 },
     /// Forgetting the recent emoji, archiving or removing sets
     Stickers(crate::stickers::ask::Ask),
-    /// Forgetting a revoked link, or all of them
-    DropRevoked { chat: i64, link: Option<String> },
     UnpinTopic { chat: i64, id: i32 },
     /// Deleting a story album, not its stories
     DropAlbum { id: i32, name: String },

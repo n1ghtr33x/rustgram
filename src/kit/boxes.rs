@@ -83,8 +83,6 @@ pub enum Dialog {
     Later { chat: i64 },
     /// Who has read a message, and when
     Seen { people: Vec<(i64, i64)> },
-    /// Who has joined through a link, and when
-    Came { people: Vec<(i64, i64)> },
     /// Whose messages to look for in the open chat
     Sender { people: Vec<(i64, String)> },
     /// The calendar for going to a day: the month shown and the day marked
@@ -342,6 +340,12 @@ pub fn checkbox(id: &'static str, label: String, checked: bool, scale: f32) -> S
 
 impl Rustgram {
     pub fn ask(&mut self, dialog: Dialog, window: &mut Window, cx: &mut Context<Self>) {
+        // What members have written is deleted together with what to do about them.
+        if let Dialog::Delete { chat, messages, .. } = &dialog
+            && self.manage_moderates(*chat, messages, window, cx)
+        {
+            return;
+        }
         self.menu = None;
         self.profile_menu = None;
         self.chat_menu = None;
@@ -512,7 +516,7 @@ impl Rustgram {
     /// Closes the open box. The box that it lay over is open again.
     pub fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The gallery of wallpapers is behind the one that is tried on.
-        if self.wallpapers_back() {
+        if self.wallpapers_back() || self.manage_answered() {
             return cx.notify();
         }
         self.close_top(window, cx);
@@ -573,7 +577,7 @@ impl Rustgram {
             // It has to stay open when a chat refuses the messages.
             Some(Dialog::Forward { .. }) => return self.passing_submit(Default::default(), window, cx),
             Some(Dialog::Later { .. }) => return,
-            Some(Dialog::Seen { .. } | Dialog::Came { .. } | Dialog::Dates { .. } | Dialog::Sender { .. }) => return,
+            Some(Dialog::Seen { .. } | Dialog::Dates { .. } | Dialog::Sender { .. }) => return,
             Some(Dialog::Secret(Ask::Timer { .. } | Ask::Key { .. })) => return,
             Some(Dialog::When(_)) => {
                 self.use_time(window, cx);
@@ -755,7 +759,7 @@ impl Rustgram {
             Dialog::Terms { id, .. } => self.accept_terms(id, cx),
             Dialog::Devices | Dialog::ShowScreen | Dialog::Later { .. } => {}
             Dialog::When(_) | Dialog::Poll(_) | Dialog::Manage(_) | Dialog::Forward { .. } | Dialog::Topic { .. } => {}
-            Dialog::Seen { .. } | Dialog::Came { .. } | Dialog::Export { .. } | Dialog::Boosts(_) => {}
+            Dialog::Seen { .. } | Dialog::Export { .. } | Dialog::Boosts(_) => {}
             Dialog::Giveaway(_) | Dialog::Status(_) | Dialog::Calls(_) => {}
             Dialog::Color | Dialog::OwnChannel(_) | Dialog::NewStickers(_) => {}
             Dialog::Speech(speech) => {
@@ -1030,7 +1034,6 @@ impl Rustgram {
                 "lightButtonFg",
             ),
             Dialog::When(when) => (when.title(), self.when_box(when, cx), "Готово", "lightButtonFg"),
-            Dialog::Came { people } => ("Кто вступил", self.seen_box(people, cx), "", "lightButtonFg"),
             Dialog::Seen { people } => ("Кто прочитал", self.seen_box(people, cx), "", "lightButtonFg"),
             Dialog::Sender { people } => ("От кого", self.sender_box(people, cx), "", "lightButtonFg"),
             Dialog::Dates { year, month, day, pick } => (
@@ -1212,7 +1215,7 @@ impl Rustgram {
             }
             Dialog::Journal(journal) => {
                 let (body, action) = self.journal_box(journal, cx);
-                ("Недавние действия", body, action, "lightButtonFg")
+                (crate::kit::lang::t("lng_manage_peer_recent_actions"), body, action, "lightButtonFg")
             }
             Dialog::Stats(stats) => {
                 let (title, body, action) = self.stats_box(stats, cx);
@@ -1380,8 +1383,8 @@ impl Rustgram {
         };
         let cancel = match dialog {
             Dialog::Login(login) => Self::login_no(login),
-            _ if action.is_empty() => "Закрыть",
-            _ => "Отмена",
+            _ if action.is_empty() => crate::kit::lang::t("lng_close"),
+            _ => crate::kit::lang::t("lng_cancel"),
         };
         // boxWideWidth, and nothing around what it shows
         let wallpaper = matches!(dialog, Dialog::Wallpaper(_));
@@ -1390,6 +1393,7 @@ impl Rustgram {
             // boxWidth
             .w(px(match dialog {
                 Dialog::Stats(_) => crate::groups::stats::WIDTH,
+                Dialog::Manage(_) | Dialog::Journal(_) => crate::groups::manage::WIDTH,
                 Dialog::Wallpaper(_) => 364.,
                 // colorEditWidth
                 Dialog::Accent(_) => 390.,

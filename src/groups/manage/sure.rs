@@ -52,13 +52,6 @@ impl Rustgram {
                 let text = format!("Удалить альбом «{name}»? Сами истории останутся в профиле.");
                 ("Удаление альбома", text, "Удалить")
             }
-            Sure::DropRevoked { link, .. } => {
-                let text = match link {
-                    Some(link) => format!("Удалить отозванную ссылку {link}?"),
-                    None => "Удалить все отозванные ссылки?".into(),
-                };
-                ("Отозванные ссылки", text, "Удалить")
-            }
             Sure::UnpinTopic { .. } => {
                 ("Открепление", "Открепить все сообщения в этой теме?".into(), "Открепить")
             }
@@ -151,7 +144,6 @@ impl Rustgram {
             Sure::DropSet { name, .. } => self.drop_set(name, cx),
             Sure::DropSticker { file } => self.drop_sticker(file, cx),
             Sure::Stickers(ask) => self.do_about_stickers(ask, cx),
-            Sure::DropRevoked { chat, link } => self.drop_revoked(chat, link, window, cx),
             Sure::UnpinTopic { chat, id } => self.unpin_topic(chat, id, cx),
             Sure::DropAlbum { id, .. } => self.drop_album(id, cx),
             Sure::DropCalls { revoke } => self.drop_calls(revoke, cx),

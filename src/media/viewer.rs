@@ -447,7 +447,11 @@ impl Rustgram {
         }
         let kind = self.message(chat, message).and_then(|m| Some(m.media.as_ref()?.kind));
         let gifs = kind == Some(MediaKind::Gif);
-        let loaded = self.chat(chat).map(|chat| kinds(chat.id, &chat.messages, gifs));
+        let loaded = match self.log_message(message) {
+            // The recent actions have it, and the chat has not.
+            Some(message) => Some(kinds(chat, std::slice::from_ref(message), gifs)),
+            None => self.chat(chat).map(|chat| kinds(chat.id, &chat.messages, gifs)),
+        };
         let mut loaded = loaded.unwrap_or_default();
         // Pictures that disappear are only opened by a click on them.
         let alone = loaded.iter().any(|shot| shot.message == message && shot.vanishes);

@@ -228,6 +228,39 @@ impl Rustgram {
         rows
     }
 
+    /// For messages that are shown somewhere else than in their open chat: in
+    /// a preview and in the recent actions. Nothing in them moves by itself.
+    pub fn plain_context(&self, chat: &Chat, width: f32, scale: f32, cx: &mut Context<Self>) -> RowContext {
+        RowContext {
+            chat: chat.id,
+            covered: self.viewer_covers() || self.story.is_some(),
+            // Everybody has a name and a photo here, also in a channel.
+            kind: ChatKind::Group,
+            width,
+            wide: width >= ADAPTIVE_WIDE && !self.layout.no_wide,
+            scale,
+            files: self.files.clone(),
+            progress: self.progress.clone(),
+            motions: self.motions.clone(),
+            fresh: HashMap::new(),
+            leaving: HashMap::new(),
+            burst: None,
+            effects: self.effects.clone(),
+            flash: None,
+            playing: self.playing.clone(),
+            view: cx.weak_entity(),
+            waiting: None,
+            picks: self.picks.clone(),
+            custom: self.custom.clone(),
+            maps: self.maps.clone(),
+            strangers: self.strangers_shown(),
+            bubble: None,
+            selecting: self.selecting.clone(),
+            marked: None,
+            chosen: None,
+        }
+    }
+
     /// The popup itself. `at` is where the pointer was.
     pub fn preview_popup(&self, at: Point<Pixels>, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let preview = self.chat_list.preview.as_ref()?;
@@ -248,33 +281,14 @@ impl Rustgram {
             preview.list.reset(rows.len());
         }
         let context = Rc::new(RowContext {
-            chat: id,
             // No film goes on in a preview.
             covered: true,
             kind: chat.kind,
-            width: SIZE.0,
             wide: false,
-            scale,
-            files: self.files.clone(),
-            progress: self.progress.clone(),
-            motions: self.motions.clone(),
-            fresh: HashMap::new(),
-            leaving: HashMap::new(),
-            burst: None,
-            effects: self.effects.clone(),
-            flash: None,
-            playing: self.playing.clone(),
-            view: cx.weak_entity(),
-            waiting: None,
-            picks: self.picks.clone(),
-            custom: self.custom.clone(),
-            maps: self.maps.clone(),
-            bubble: None,
             // Its own: a spoiler that was opened in the chat is closed here.
             selecting: Selected::default(),
-            marked: None,
-            chosen: None,
             strangers: Default::default(),
+            ..self.plain_context(chat, SIZE.0, scale, cx)
         });
         let view = cx.weak_entity();
         let more = Rc::new(RowMore::default());

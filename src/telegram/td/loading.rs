@@ -264,6 +264,10 @@ impl Rustgram {
         part: Option<Message>,
         cx: &mut Context<Self>,
     ) {
+        // In the recent actions
+        if message.id < 0 {
+            return self.journal_menu(at, message.id, None, cx);
+        }
         let (message, whole) = match part {
             Some(part) => (part, Some(message)),
             None => (message, None),

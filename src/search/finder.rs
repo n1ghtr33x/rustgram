@@ -125,7 +125,7 @@ impl Finder {
 
 impl Rustgram {
     pub fn open_finder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selected.is_none() {
+        if self.selected.is_none() || self.journal_find(window, cx) {
             return;
         }
         self.finder.open = true;

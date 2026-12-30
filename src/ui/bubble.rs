@@ -21,7 +21,7 @@ use gpui::{
     AnyElement, App, Bounds, Div, Focusable, FontWeight, Hsla, MouseButton, Pixels, Stateful, TextRun, WeakEntity,
     Window, canvas, div, point, px,
 };
-use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc};
+use std::{cell::RefCell, collections::{BTreeSet, HashMap}, ops::Range, rc::Rc};
 
 /// What a row is told beside its `RowContext`, which `ui/mod.rs` owns.
 #[derive(Default)]
@@ -267,7 +267,10 @@ pub fn service_row(message: &Message, context: &RowContext, window: &mut Window)
                 .id(("service", message.id as u64))
                 .max_w(px((context.width - 48.).clamp(100., 420.)))
                 .text_center()
-                .child(emoji::text(&message.text))
+                .map(|el| match message.entities.is_empty() {
+                    true => el.child(emoji::text(&message.text)),
+                    false => el.child(service_words(message, context)),
+                })
                 .when(target != 0 && context.chosen.is_none(), |el| {
                     el.cursor_pointer().on_click(move |_, window, cx| {
                         let _ = view.update(cx, |this, cx| {
@@ -277,6 +280,48 @@ pub fn service_row(message: &Message, context: &RowContext, window: &mut Window)
                 }),
         ))
         .into_any_element()
+}
+
+/// The words of a service message one by one: so its lines stand in the
+/// middle, and the links in them can be pressed.
+fn service_words(message: &Message, context: &RowContext) -> Div {
+    let text = &message.text;
+    let ends = message.entities.iter().flat_map(|entity| [entity.range.start, entity.range.end]);
+    let spaces = text.match_indices(' ').map(|(at, _)| at + 1);
+    let ends: BTreeSet<usize> = ends.chain(spaces).chain([0, text.len()]).collect();
+    let ends: Vec<usize> = ends.into_iter().collect();
+    let words = ends.windows(2).map(|ends| {
+        let inside = |entity: &&rich::Entity| entity.range.start <= ends[0] && ends[1] <= entity.range.end;
+        let entities = || message.entities.iter().filter(inside);
+        let picture = entities().find_map(|entity| context.frame(entity));
+        let link = entities().find_map(|entity| match &entity.kind {
+            rich::Kind::Link(link) => Some(link.clone()),
+            _ => None,
+        });
+        div()
+            .id(("service-word", ends[0]))
+            .map(|el| match picture {
+                Some(picture) => el.child(gpui::img(picture).size(px(LINE))),
+                None => el.child(emoji::text(&text[ends[0]..ends[1]])),
+            })
+            .when_some(link, |el, link| {
+                let (view, menu, id) = (context.view.clone(), context.view.clone(), message.id);
+                let who = match &link {
+                    rich::Link::User(who) => Some(*who),
+                    _ => None,
+                };
+                el.cursor_pointer()
+                    .hover(|s| s.underline())
+                    .on_click(move |_, window, cx| {
+                        let _ = view.update(cx, |this, cx| this.follow(link.clone(), window, cx));
+                    })
+                    .on_mouse_down(MouseButton::Right, move |event, _, cx| {
+                        cx.stop_propagation();
+                        let _ = menu.update(cx, |this, cx| this.journal_menu(event.position, id, who, cx));
+                    })
+            })
+    });
+    div().flex().flex_wrap().justify_center().children(words)
 }
 
 pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut Window) -> AnyElement {
@@ -416,7 +461,8 @@ pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut
             // A double click answers, as in Telegram Desktop.
             let (view, message) = (view.clone(), message.clone());
             move |event, window, cx| {
-                if event.click_count() == 2 {
+                // What the recent actions tell of cannot be answered.
+                if event.click_count() == 2 && message.id > 0 {
                     let _ = view
                         .update(cx, |this, cx| match this.selected.filter(|_| this.layout.quick) {
                             Some(chat) => this.react_quickly(chat, message.id, cx),
