@@ -98,3 +98,4 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_bot_added" = "The bot was added to “{chat}”";
 "own_bot_texts_wrong" = "Not saved: the name is empty or one of the texts is too long";
 "own_bot_without_name" = "The bot has no username";
+"own_name_first" = "Make it the first";

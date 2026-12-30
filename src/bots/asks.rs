@@ -79,6 +79,8 @@ pub enum Goal {
     /// A chat where the bot is asked something
     Switch { bot: i64, question: String, types: TargetChatTypes },
     Prepared(Prepared),
+    /// A chat where a bot of the paper clip's menu is opened
+    Menu { bot: i64, url: String, types: TargetChatTypes, hidden: bool },
     /// Passes on a game with the points of the user
     Score { chat: i64, message: i64 },
     /// Takes a bot out of the menus
@@ -101,6 +103,27 @@ pub struct Hand {
     scale: f32,
     /// Since when it can be read
     since: Instant,
+}
+
+impl Hand {
+    /// What is around the list has to fit into the smallest window too.
+    pub fn list_height(&self) -> f32 {
+        match &self.goal {
+            Goal::Prepared(_) => 170.,
+            Goal::Share(..) => 220.,
+            _ => 320.,
+        }
+    }
+
+    /// boxWideWidth for EditAdminBox, and boxWidth
+    pub fn width(&self) -> f32 {
+        if matches!(self.goal, Goal::Rights(_)) { 364. } else { 320. }
+    }
+
+    /// The colour of the main button
+    pub fn color(&self) -> &'static str {
+        if matches!(self.goal, Goal::Drop { .. }) { "attentionButtonFg" } else { "lightButtonFg" }
+    }
 }
 
 impl Want {
@@ -194,7 +217,7 @@ impl Goal {
     fn most(&self) -> usize {
         match self {
             Self::Share(_, Want::People { most, .. }) => *most,
-            Self::Switch { .. } | Self::Add(_) => 0,
+            Self::Switch { .. } | Self::Menu { .. } | Self::Add(_) => 0,
             // ShareBox takes more, but nobody passes a game on to so many.
             Self::Score { .. } => 20,
             _ => 1,
@@ -202,7 +225,15 @@ impl Goal {
     }
 
     fn has_list(&self) -> bool {
-        matches!(self, Self::Share(..) | Self::Switch { .. } | Self::Add(_) | Self::Score { .. } | Self::Prepared(_))
+        matches!(
+            self,
+            Self::Share(..)
+                | Self::Switch { .. }
+                | Self::Menu { .. }
+                | Self::Add(_)
+                | Self::Score { .. }
+                | Self::Prepared(_)
+        )
     }
 
     fn has_field(&self) -> bool {
@@ -315,7 +346,7 @@ impl Rustgram {
                     .map(|chat| (place(chat), chat.id))
                     .collect()
             }
-            Goal::Switch { types, .. } | Goal::Prepared(Prepared { types, .. }) => self
+            Goal::Switch { types, .. } | Goal::Menu { types, .. } | Goal::Prepared(Prepared { types, .. }) => self
                 .chats
                 .iter()
                 .filter(open)
@@ -453,6 +484,7 @@ impl Rustgram {
             }
             Goal::Launch(launch, gate) => self.launch_box(launch, *gate, hand.scale, cx),
             Goal::Switch { .. } => (t("lng_inline_switch_choose"), self.hand_list(hand, cx), ""),
+            Goal::Menu { .. } => (t("lng_forward_choose"), self.hand_list(hand, cx), ""),
             Goal::Prepared(message) => {
                 let about = tf("lng_bot_share_prepared_about", &[("bot", &self.chat_name(message.bot))]);
                 let shown = div()
@@ -591,6 +623,7 @@ impl Rustgram {
             }
             Goal::Launch(launch, gate) => self.launch_agreed(launch, gate, window, cx),
             Goal::Switch { bot, question, .. } => self.ask_bot_in(first, bot, question, window, cx),
+            Goal::Menu { bot, url, hidden, .. } => self.open_menu_bot(first, bot, url, hidden, window, cx),
             Goal::Prepared(message) => self.send_prepared(message, first, cx),
             Goal::Score { chat, message } => {
                 let Some(client) = self.client() else { return self.notify_user(t("own_demo_choice").into(), cx) };

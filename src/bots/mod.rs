@@ -8,6 +8,7 @@ pub mod events;
 pub mod files;
 pub mod inline;
 pub mod joining;
+pub mod menus;
 pub mod own;
 pub mod panel;
 pub mod pay;

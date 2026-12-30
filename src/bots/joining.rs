@@ -204,18 +204,15 @@ impl Rustgram {
     ) {
         let Some(client) = self.client() else { return };
         cx.spawn_in(window, async move |this, cx| {
-            let found = functions::search_public_chat(name, client).await;
-            let bot = match found {
-                Ok(enums::Chat::Chat(types::Chat { r#type: enums::ChatType::Private(person), .. })) => {
-                    match functions::get_user(person.user_id, client).await {
-                        Ok(enums::User::User(user)) => match user.r#type {
-                            enums::UserType::Bot(bot) if bot.can_join_groups => Some(user.id),
-                            _ => None,
-                        },
-                        Err(_) => None,
-                    }
-                }
-                _ => None,
+            let bot = match super::webapp::named_user(name, client).await {
+                Some(user) => match functions::get_user(user, client).await {
+                    Ok(enums::User::User(user)) => match user.r#type {
+                        enums::UserType::Bot(bot) if bot.can_join_groups || scope == Scope::Channels => Some(user.id),
+                        _ => None,
+                    },
+                    Err(_) => None,
+                },
+                None => None,
             };
             let _ = this.update_in(cx, |this, window, cx| match bot {
                 Some(bot) => this.ask_add_bot(bot, start, (scope, rights), window, cx),

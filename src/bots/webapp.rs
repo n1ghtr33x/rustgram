@@ -538,6 +538,36 @@ impl Rustgram {
         .detach();
     }
 
+    /// The user leaves the account. What its pages have kept is not for
+    /// whoever signs in here next.
+    pub fn forget_web(&mut self, cx: &mut Context<Self>) {
+        self.close_all_web(cx);
+        self.trusted_bots.clear();
+        if self.td.is_none() {
+            return;
+        }
+        let folder = data_folder(false, self.number);
+        // ponytail: the browser lets go of its files a while after its window;
+        // a program that is closed in these seconds leaves them there.
+        std::thread::spawn(move || {
+            for _ in 0..20 {
+                match std::fs::remove_dir_all(&folder) {
+                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                        std::thread::sleep(Duration::from_millis(500))
+                    }
+                    _ => return,
+                }
+            }
+        });
+    }
+
+    /// The account goes, and no page of it stays.
+    pub fn close_all_web(&mut self, cx: &mut Context<Self>) {
+        for kind in [Kind::App, Kind::Card, Kind::Check] {
+            self.close_web(kind, cx);
+        }
+    }
+
     pub fn close_web(&mut self, kind: Kind, cx: &mut Context<Self>) {
         let Some(web) = self.slot(kind).take() else { return };
         if let (true, Some(client)) = (web.id != 0, self.client_id()) {
@@ -615,7 +645,8 @@ impl Rustgram {
         }
     }
 
-    /// A link to an app of a bot. Without a name it is the main one.
+    /// A link to an app of a bot. Without a name it is the main one. The
+    /// words of a hidden link may promise something else.
     pub fn open_app_link(
         &mut self,
         bot: String,
@@ -641,22 +672,27 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) {
         let Some(client) = self.client_id() else {
-            let bot = self.selected.unwrap_or_default();
+            let known = self.people.iter().find(|(_, person)| person.username == bot).map(|(id, _)| *id);
+            let bot = known.or(self.selected).unwrap_or_default();
             return self.launch_from(Launch { chat: bot, bot, from }, hidden, window, cx);
         };
         cx.spawn_in(window, async move |this, cx| {
-            let found = functions::search_public_chat(bot, client).await;
-            let user = match found {
-                Ok(enums::Chat::Chat(types::Chat { r#type: enums::ChatType::Private(person), .. })) => person.user_id,
-                _ => {
-                    let _ = this.update(cx, |this, cx| this.notify_user(t("own_bot_not_found").into(), cx));
-                    return;
-                }
+            let Some(user) = named_user(bot, client).await else {
+                let _ = this.update(cx, |this, cx| this.notify_user(t("own_bot_not_found").into(), cx));
+                return;
             };
             let launch = Launch { chat: user, bot: user, from };
             let _ = this.update_in(cx, |this, window, cx| this.launch_from(launch, hidden, window, cx));
         })
         .detach();
+    }
+}
+
+/// Whose name it is, unless it is a group or a channel
+pub(super) async fn named_user(name: String, client: i32) -> Option<i64> {
+    match functions::search_public_chat(name, client).await {
+        Ok(enums::Chat::Chat(types::Chat { r#type: enums::ChatType::Private(person), .. })) => Some(person.user_id),
+        _ => None,
     }
 }
 

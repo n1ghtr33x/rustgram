@@ -263,6 +263,10 @@ impl Rustgram {
         // Nothing is paid behind the passcode, and the app may be gone.
         let waits = self.bill_waits(&bill);
         if crate::app::lock::on() || bill.slug.is_some() && bill.card.is_none() && waits.is_none() {
+            if waits.is_some() {
+                self.web_pending = None;
+                self.tell_app(&bill.slug, "cancelled");
+            }
             return;
         }
         if waits.is_some() {
