@@ -81,7 +81,10 @@ impl Rustgram {
                     self.own_pattern = user.background_custom_emoji_id;
                     self.own_backdrop = user.profile_background_custom_emoji_id;
                 }
-                let name = format!("{} {}", user.first_name, user.last_name).trim().to_string();
+                let name = match user.r#type {
+                    UserType::Deleted => t("lng_deleted").into(),
+                    _ => format!("{} {}", user.first_name, user.last_name).trim().to_string(),
+                };
                 let (online, status) = match &user.r#type {
                     UserType::Bot(_) => (false, "бот".into()),
                     UserType::Deleted => (false, "аккаунт удалён".into()),
@@ -187,7 +190,8 @@ impl Rustgram {
             }
             Update::ChatTitle(u) => {
                 if let Some(chat) = self.chat_mut(u.chat_id) {
-                    chat.title = u.title;
+                    // Somebody who has deleted the account has no name any more.
+                    chat.title = if u.title.is_empty() { t("lng_deleted").into() } else { u.title };
                 }
             }
             Update::ChatMessageSender(u) => self.put_speaker(u.chat_id, u.message_sender_id, cx),
@@ -652,6 +656,9 @@ impl Rustgram {
         } else if let Some(user) = self.people.get(&chat.peer) {
             chat.online = user.online;
             chat.status = user.status.clone();
+            if chat.title.is_empty() {
+                chat.title = user.name.clone();
+            }
         }
         if let Some(group) = self.td.as_ref().and_then(|td| td.groups.get(&raw.id)) {
             group.describe(&mut chat);
