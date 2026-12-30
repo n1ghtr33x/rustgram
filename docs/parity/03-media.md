@@ -36,7 +36,7 @@
 | Исчезающие фото и видео (с таймером) | media/view/media_view_overlay_widget.cpp:1331, :1408 | media/viewer.rs:159, :661, :1700 | частично | значок с обратным отсчётом и значок «один просмотр» есть; у второго нет подсказки (lng_ttl_photo_tooltip_in) | S | редкое |
 | Индикатор загрузки (кольцо) | media/view/media_view_overlay_widget.cpp:6976 | media/viewer.rs:1679; media/playback.rs:616 | есть | – | – | вид |
 | Автоскрытие элементов управления при бездействии | media/view/media_view_overlay_widget.cpp:990, :3400 | media/viewer.rs:741, :756 | есть | – | – | вид |
-| Отдельное окно просмотра: оконный режим, свернуть, другой монитор | media/view/media_view_overlay_widget.cpp:1051, :1170, :3342 | media/viewer.rs:515 | частично | просмотр рисуется в главном окне и переводит его в полный экран; своего окна и оконного режима нет (окно создаётся в app/, не в media/) | M | вид |
+| Отдельное окно просмотра: оконный режим, свернуть, другой монитор | media/view/media_view_overlay_widget.cpp:1051, :1170, :3342 | media/viewer_window.rs | есть | на весь экран или в своём окне, кнопка заголовка переводит туда и обратно; второй монитор вживую не проверен | M | вид |
 | Предзагрузка соседних медиа | media/view/media_view_overlay_widget.cpp:4252 | media/viewer.rs:640 | есть | – | – | вид |
 | Защита от снимков экрана для защищённого контента | media/view/media_view_overlay_widget.cpp:957, :4964 | media/viewer.rs:376, :1367, :1391 | есть | – | – | редкое |
 | Листание жестом тачпада | media/view/media_view_overlay_widget.cpp:8006 | media/viewer.rs:1280 | частично | жест листает после 80px; нет кружка-индикатора жеста (Ui::Controls::SetupSwipeBack); на настоящем тачпаде не проверено | S | редкое |
@@ -52,7 +52,7 @@
 | Скорость видео 0,5–2,5× | media/view/media_view_playback_controls.cpp:44, media/player/media_player_dropdown.cpp:179, media/media_common.h:42 | media/viewer_film.rs:47, :570, :791 | есть | – | – | повседневное |
 | Выбор качества видео | media/view/media_view_overlay_widget.cpp:6103, :6153, media/player/media_player_dropdown.cpp:984 | – | нет | чтение alternative_videos и меню; в `Media` (telegram/model.rs:103) других качеств нет | M | редкое |
 | Полноэкранный режим видео: кнопка, двойной клик | media/view/media_view_playback_controls.cpp:47, :116, media/view/media_view_overlay_widget.cpp:8585 | media/viewer.rs:841, :1215; media/viewer_film.rs:722 | есть | – | – | вид |
-| Видео поверх окон (картинка в картинке) | media/view/media_view_pip.cpp:965, :1238, media/view/media_view_overlay_widget.cpp:6208 | – | нет | отдельное окно поверх всех, перетаскивание и размер, кнопки, возврат в просмотр | L | повседневное |
+| Видео поверх окон (картинка в картинке) | media/view/media_view_pip.cpp:965, :1238, media/view/media_view_overlay_widget.cpp:6208 | media/pip.rs:267; media/pip.rs:706 | есть | – | – | повседневное |
 | Клавиши видео: K, J/L, ←/→ на 5 с, 0–9 | media/view/media_view_overlay_widget.cpp:7814, :7823, :7877, :7884 | media/viewer.rs:949, :956, :965, :969 | есть | – | – | вид |
 | Ускорение 2× при удержании пробела или мыши | media/view/media_view_overlay_widget.cpp:7366 | media/viewer_film.rs:300, :328, :347, :367 | есть | – | – | редкое |
 | Покадровый шаг клавишами «,» и «.» | media/view/media_view_overlay_widget.cpp:5907 | media/viewer.rs:1054, :1007; app/keys.rs:365-366; media/player.rs:171 | частично | клавиши есть, удержанная шагает не чаще раза в 150 мс, как в эталоне; назад Media Foundation шагает не на каждое нажатие | S | редкое |

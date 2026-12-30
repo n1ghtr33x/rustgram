@@ -136,7 +136,8 @@ pub(super) fn menu_box(
         .bg(c("groupCallMenuBg"))
         .text_color(c("groupCallMembersFg"))
         .whitespace_nowrap()
-        .shadow_lg()
+        // mediaviewMenuShadow: what hangs at its button has none.
+        .when(!shown.hangs, |el| el.shadow(crate::kit::shadow::menu()))
         .opacity(seen)
         .child(content);
     div()
@@ -199,7 +200,7 @@ pub(super) fn acts(
         (Act::Copy, seen && kept),
         (Act::Forward, sent && forward),
         (Act::Delete, sent && delete),
-        (Act::SaveAs, here && kept),
+        (Act::SaveAs, (film || here) && kept),
         (Act::All, sent && !vanishes),
     ]
     .into_iter()
@@ -300,15 +301,21 @@ impl Rustgram {
         else {
             return;
         };
-        self.close_viewer(window, cx);
-        self.show_message(chat, message, window, cx);
+        let act = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            this.close_viewer(window, cx);
+            this.show_message(chat, message, window, cx);
+        };
+        self.viewer_home(act, window, cx);
     }
 
     /// Shows what the chat has of this kind (showMediaOverview).
     pub(super) fn viewer_show_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(chat) = self.viewer.as_ref().map(|viewer| viewer.shot().chat) else { return };
-        self.close_viewer(window, cx);
-        self.open_profile(chat, cx);
+        let act = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            this.viewer_make_way(window, cx);
+            this.open_profile(chat, cx);
+        };
+        self.viewer_home(act, window, cx);
     }
 
     fn viewer_act(&mut self, act: Act, window: &mut Window, cx: &mut Context<Self>) {
@@ -326,13 +333,15 @@ impl Rustgram {
             Act::Folder => {
                 if let Some(path) = self.shot_file() {
                     cx.reveal_path(&path);
-                    self.close_viewer(window, cx);
+                    if self.viewer_covers() {
+                        self.close_viewer(window, cx);
+                    }
                 }
             }
             Act::Copy => self.copy_shot(cx),
             Act::Forward => {
                 let Some(message) = self.shot_message(&shot).cloned() else { return };
-                self.close_viewer(window, cx);
+                self.viewer_make_way(window, cx);
                 let parcel =
                     Parcel { from: chat, messages: vec![message], nameless: false, may_hide: rights.copy };
                 self.ask_forward(parcel, window, cx);
@@ -349,12 +358,15 @@ impl Rustgram {
         }
     }
 
-    /// Asks where to put the file that is shown, if it may be kept (saveAs);
-    /// the key for it is Ctrl+S.
+    /// Asks where to put the file that is shown, if it may be kept (saveAs),
+    /// and downloads it there if it is not here yet; the key for it is Ctrl+S.
     pub fn viewer_save_as(&mut self, cx: &mut Context<Self>) {
-        let may = self.viewer.as_ref().is_some_and(|v| self.viewer_acts(v, cx).contains(&Act::SaveAs));
-        if let Some(path) = self.shot_file().filter(|_| may) {
-            self.save_as(path, cx);
+        let Some(viewer) = self.viewer.as_ref().filter(|v| self.viewer_acts(v, cx).contains(&Act::SaveAs)) else { return };
+        let shot = viewer.shot();
+        let (of, file) = ((shot.chat, shot.message), shot.media.clip.map_or(shot.media.full, |clip| clip.file));
+        match self.shot_file() {
+            Some(path) => self.save_as(path, cx),
+            None => self.download_as(of, file, cx),
         }
     }
 
@@ -385,7 +397,9 @@ impl Rustgram {
             let entries = acts.into_iter().map(|act| {
                 let (name, label) = act.look(film, file);
                 entry(name, label, scale).when(shown.is_ready(), |el| {
-                    el.on_click(cx.listener(move |this, _, window, cx| this.viewer_act(act, window, cx)))
+                    el.on_click(cx.listener(move |this, _, window, cx| {
+                        this.viewer_home(move |this, window, cx| this.viewer_act(act, window, cx), window, cx)
+                    }))
                 })
             });
             let content = div().children(entries);
@@ -442,9 +456,11 @@ mod tests {
         // A photo of a chat that has come
         let photo = acts((true, false), (false, true, true), false, all);
         assert_eq!(photo, [Act::ToMessage, Act::Copy, Act::Forward, Act::Delete, Act::SaveAs, Act::All]);
-        // A film that is still being downloaded can only be stopped, found, passed on and deleted.
+        // A film that is still being downloaded can be stopped, or sent to another place.
         let coming = acts((true, true), (true, false, false), false, all);
-        assert_eq!(coming, [Act::Cancel, Act::ToMessage, Act::Forward, Act::Delete, Act::All]);
+        assert_eq!(coming, [Act::Cancel, Act::ToMessage, Act::Forward, Act::Delete, Act::SaveAs, Act::All]);
+        // A photo that has not come has nothing to save.
+        assert!(!acts((true, false), (false, false, false), false, all).contains(&Act::SaveAs));
         // A film that has come has a file to show.
         assert!(acts((true, true), (false, true, false), false, all).contains(&Act::Folder));
         assert!(!acts((true, true), (false, true, false), false, all).contains(&Act::Copy));

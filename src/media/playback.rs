@@ -79,6 +79,11 @@ impl Rustgram {
         } else if action == Action::Play {
             // What is only played goes into no list and to no folder.
             self.download_and(file, Some((chat, message)), cx);
+        } else if action == Action::Load && self.is_file_kept(chat, message) {
+            // allowsMediaDownloadControls: a film of a protected chat is only
+            // looked at, so it goes to no folder. A file that is clicked does,
+            // as in Telegram Desktop.
+            self.download(file, cx);
         } else {
             self.download_listed((chat, message), file, None, cx);
         }
@@ -123,7 +128,9 @@ impl Rustgram {
         let shared = self.profile.iter().filter(|profile| profile.peer == chat).flat_map(|profile| &profile.shared);
         // What the viewer has found beyond the loaded part of the chat
         let viewed = self.viewer.iter().filter(|viewer| viewer.shows(chat, message)).flat_map(|viewer| viewer.list.found.iter());
-        self.message(chat, message).or_else(|| shared.chain(viewed).find(|m| m.id == message))
+        let found = self.message(chat, message).or_else(|| shared.chain(viewed).find(|m| m.id == message));
+        // And what an inline bot has found for the open chat
+        found.or_else(|| self.answer_message(message).filter(|_| self.selected == Some(chat)))
     }
 
     fn track(&self, chat: i64, message: i64) -> Track {
@@ -183,6 +190,7 @@ impl Rustgram {
             None => return,
         };
         self.stop_playing(cx);
+        self.room_quiet_others(cx);
         self.mark_opened(chat, message, cx);
         // What is around it, for the list and for the track that comes next
         self.player_load(&track, cx);
@@ -261,7 +269,8 @@ impl Rustgram {
         // A film that the viewer shows stays at its last picture, to be played again.
         let kept = state.ended && self.playing.borrow().as_ref().is_some_and(|player| {
             let track = &player.track;
-            track.film && self.viewer.as_ref().is_some_and(|v| v.shows(track.chat, track.message))
+            let viewed = self.viewer.as_ref().is_some_and(|v| v.shows(track.chat, track.message));
+            track.film && (viewed || self.pip_plays())
         });
         if state.failed || (state.ended && !kept) {
             let track = self.playing.borrow().as_ref().map(|player| player.track.clone());
@@ -322,13 +331,15 @@ impl Rustgram {
 
     /// Stops an ordinary video, but not what is only listened to.
     pub fn stop_film(&mut self, cx: &mut Context<Self>) {
-        if self.playing.borrow().as_ref().is_some_and(|player| player.track.film) {
+        // The one in the small window goes on, whatever the others show.
+        if self.playing.borrow().as_ref().is_some_and(|player| player.track.film) && !self.pip_plays() {
             self.stop_playing(cx);
         }
     }
 
     pub fn stop_playing(&mut self, cx: &mut Context<Self>) {
         self.play_number += 1;
+        self.pip_close(cx);
         let player = self.playing.borrow_mut().take();
         if let Some(player) = player {
             if let Some(frame) = &player.shown {

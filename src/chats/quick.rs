@@ -189,12 +189,11 @@ fn bands(radius: f32, (wide, high): (f32, f32)) -> Vec<(f32, f32, f32, f32)> {
     strips.collect()
 }
 
-/// How wide some words are in semiboldFont
-fn width(words: &str, cx: &App) -> f32 {
+/// How wide some words are
+pub fn width(words: &str, weight: FontWeight, size: f32, cx: &App) -> f32 {
     let texts = cx.text_system();
-    let family = Font { weight: FontWeight::SEMIBOLD, ..font(crate::ui::FONT) };
-    let id = texts.resolve_font(&family);
-    words.chars().map(|ch| texts.advance(id, px(13.), ch).map_or(7., |size| size.width.as_f32())).sum()
+    let id = texts.resolve_font(&Font { weight, ..font(crate::ui::FONT) });
+    words.chars().map(|ch| texts.advance(id, px(size), ch).map_or(size / 2., |size| size.width.as_f32())).sum()
 }
 
 /// DrawQuickAction: the picture over its words, in the middle of a place of
@@ -202,7 +201,7 @@ fn width(words: &str, cx: &App) -> f32 {
 fn drawing(label: Label, (wide, high): (f32, f32), two: bool, scale: f32, cx: &App) -> Div {
     let words = label.words();
     let lines: Vec<&str> = if two { words.splitn(2, ' ').collect() } else { vec![words] };
-    let size = fit(width(words, cx), wide);
+    let size = fit(width(words, FontWeight::SEMIBOLD, 13., cx), wide);
     let top = (high - SIZE * 2.) / 2.;
     // The words stand on the lower edge of a place that is two pictures high.
     let text = div()

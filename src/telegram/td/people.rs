@@ -2,6 +2,7 @@
 
 use crate::{people::profile::Profile, ui::Rustgram};
 use gpui::Context;
+use std::time::Instant;
 use tdlib_rs::{
     enums::{BlockList, MessageSender},
     functions, types,
@@ -101,13 +102,13 @@ impl Rustgram {
     /// Changes the open profile if it is still the one that was asked about.
     pub fn update_profile(
         this: &gpui::WeakEntity<Self>,
-        peer: i64,
+        since: Instant,
         cx: &mut gpui::AsyncApp,
         change: impl FnOnce(&mut Self, &mut Profile, &mut Context<Self>),
     ) -> bool {
         this.update(cx, |this, cx| {
             let Some(mut profile) = this.profile.take() else { return false };
-            let same = profile.peer == peer;
+            let same = profile.since == since;
             if same {
                 change(this, &mut profile, cx);
                 cx.notify();

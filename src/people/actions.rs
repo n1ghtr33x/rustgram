@@ -3,6 +3,7 @@
 //! TopBar::setupActions and Filler::fillProfileActions.
 
 use crate::{
+    bots::joining::Scope,
     groups::manage,
     kit::{
         boxes::{Dialog, checkbox, label},
@@ -67,6 +68,8 @@ struct Place {
     own: bool,
     person: bool,
     bot: bool,
+    /// The account is deleted.
+    gone: bool,
     /// There is a chat with settings of its own
     known: bool,
     muted: bool,
@@ -89,7 +92,7 @@ fn acts(place: &Place) -> Vec<Act> {
         (Act::Message, place.person),
         (Act::Join, group && !place.joined),
         (if place.muted { Act::Unmute } else { Act::Mute }, place.known),
-        (Act::Call, place.person && !place.bot),
+        (Act::Call, place.person && !place.bot && !place.gone),
         (either(Act::Discuss, Act::Channel), group && place.linked),
         (Act::Manage, place.may_manage),
         (either(Act::LiveStream, Act::VideoChat), group && place.joined && place.room),
@@ -120,6 +123,7 @@ impl Rustgram {
             own: profile.user == self.me,
             person: self.is_person(profile.peer),
             bot: self.people.get(&profile.user).is_some_and(|person| person.bot),
+            gone: self.peer(profile.peer).0 == t("lng_deleted"),
             known: chat.is_some(),
             muted: chat.is_some_and(|chat| chat.muted),
             joined: chat.is_some_and(|chat| chat.joined),
@@ -257,31 +261,39 @@ impl Rustgram {
         self.close_dialog(window, cx);
         let Block { user, spam, clear, .. } = block;
         let chat = self.people_chat(user);
+        let clear = clear == Some(true);
+        let Some(client) = self.client() else { return self.blocked(user, chat, clear, cx) };
+        let spam = chat.filter(|_| spam == Some(true));
+        cx.spawn(async move |this, cx| {
+            // Before the rest, while the bar above the chat allows it. Whoever
+            // is not reported is blocked all the same.
+            if let Some(chat) = spam {
+                crate::people::strangers::report_spam(chat, client).await;
+            }
+            let sender = enums::MessageSender::User(types::MessageSenderUser { user_id: user });
+            let done = functions::set_message_sender_block_list(sender, Some(enums::BlockList::Main), client).await;
+            let _ = this.update(cx, |this, cx| match done {
+                Ok(()) => this.blocked(user, chat, clear, cx),
+                Err(error) => {
+                    eprintln!("TDLib: {} {}", error.code, error.message);
+                    this.notify_user(tf("own_did_not_work", &[("reason", &error.message)]), cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Somebody is blocked now; `clear` deletes the chat with them.
+    fn blocked(&mut self, user: i64, chat: Option<i64>, clear: bool, cx: &mut Context<Self>) {
         if let Some(chat) = chat.and_then(|id| self.chat_mut(id)) {
             chat.offer = None;
         }
         if let Some(profile) = self.profile.as_mut().filter(|profile| profile.user == user) {
             profile.blocked = true;
         }
-        if let Some(client) = self.client() {
-            let sender = enums::MessageSender::User(types::MessageSenderUser { user_id: user });
-            let spam = chat.filter(|_| spam == Some(true));
-            self.attempt("Не получилось", cx, async move {
-                if let Some(chat) = spam {
-                    // Before the rest: the chat can be reported this way while
-                    // the bar above it offers that.
-                    let report = functions::report_chat(chat, String::new(), Vec::new(), String::new(), client);
-                    // Whoever is not reported is blocked all the same.
-                    if let Err(error) = report.await {
-                        eprintln!("TDLib: {} {}", error.code, error.message);
-                    }
-                }
-                functions::set_message_sender_block_list(sender, Some(enums::BlockList::Main), client).await
-            });
-        }
         let name = self.chat_name(user);
         self.notify_user(tf("lng_new_contact_block_done", &[("user", &name)]), cx);
-        if let Some(chat) = chat.filter(|_| clear == Some(true)) {
+        if let Some(chat) = chat.filter(|_| clear) {
             self.erase_chat(chat, true, false, cx);
         }
         cx.notify();
@@ -327,6 +339,16 @@ impl Rustgram {
             } else if !person.bot {
                 let words = t("lng_info_add_as_contact");
                 add("menu-contact", "menu_invite", words, Box::new(move |this, window, cx| this.ask_contact(user, window, cx)));
+            }
+            if person.edited {
+                let press: Press = Box::new(move |this, window, cx| this.ask_own_bot(user, window, cx));
+                add("menu-own-bot", "menu_manage", t("lng_manage_bot_title"), press);
+            }
+            if person.joins {
+                let press: Press = Box::new(move |this, window, cx| {
+                    this.ask_add_bot(user, String::new(), (Scope::All, None), window, cx)
+                });
+                add("menu-add-bot", "menu_groups_create", t("lng_profile_add_bot_as_admin"), press);
             }
             if !person.phone.is_empty() {
                 add("menu-share", "menu_share", t("lng_info_share_contact"), ask(Dialog::Pick { user }));
@@ -421,6 +443,7 @@ mod tests {
         let person = Place { person: true, known: true, ..Place::default() };
         assert_eq!(acts(&person), [Act::Message, Act::Mute, Act::Call]);
         assert_eq!(acts(&Place { bot: true, ..person.clone() }), [Act::Message, Act::Mute]);
+        assert_eq!(acts(&Place { gone: true, ..person.clone() }), [Act::Message, Act::Mute]);
         assert_eq!(acts(&Place { own: true, ..person }), [Act::Photo, Act::Story, Act::Edit]);
         let group = Place { known: true, joined: true, muted: true, ..Place::default() };
         assert_eq!(acts(&group), [Act::Unmute, Act::Leave]);

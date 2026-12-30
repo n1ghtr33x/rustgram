@@ -31,7 +31,11 @@ use windows::{
             },
             Threading::{CreateMutexW, WaitForSingleObject},
         },
-        UI::{Input::KeyboardAndMouse::GetDoubleClickTime, Shell::*, WindowsAndMessaging::*},
+        UI::{
+            Input::KeyboardAndMouse::{GetAsyncKeyState, GetDoubleClickTime, VK_CONTROL},
+            Shell::*,
+            WindowsAndMessaging::*,
+        },
     },
     core::{HSTRING, PCWSTR, w},
 };
@@ -539,6 +543,12 @@ impl Shell {
                 let done = this.update_in(cx, |shell, window, cx| match event {
                     Event::Open => show(window, cx),
                     Event::Hide => hide(window, cx),
+                    // tray_accounts_menu.cpp: with Ctrl it opens in a window of its own.
+                    // SAFETY: takes a number and gives one.
+                    Event::Account(number) if unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) < 0 } => {
+                        let kind = crate::app::rooms::Kind::Account;
+                        shell.view().update(cx, |_, cx| cx.emit(Ask::Window(number, kind, 0)));
+                    }
                     Event::Account(number) => {
                         show(window, cx);
                         shell.view().update(cx, |_, cx| cx.emit(Ask::Show(number)));
@@ -661,7 +671,7 @@ impl Rustgram {
     pub fn on_cross(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.note_window(window);
         self.layout.save();
-        if self.viewer.is_some() || self.story.is_some() {
+        if self.viewer_covers() || self.story.is_some() {
             self.close_viewer(window, cx);
             self.close_story(window, cx);
             return false;
@@ -713,6 +723,13 @@ impl Rustgram {
                 .into_any_element(),
             );
         }
+        page.push(
+            toggle("restore-windows", t("lng_settings_restore_windows"), layout.rooms_come)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.change_layout(|layout| (layout.rooms_come, layout.rooms_asked) = (!layout.rooms_come, true), cx)
+                }))
+                .into_any_element(),
+        );
         page.extend([
             gap().into_any_element(),
             head("Закрытие").into_any_element(),

@@ -577,6 +577,9 @@ impl Rustgram {
     }
 
     pub fn join_room(&mut self, chat: i64, cx: &mut Context<Self>) {
+        if self.room_to_main(move |main, cx| main.join_room(chat, cx), cx) {
+            return;
+        }
         let Some(room) = self.room_of(chat).map(|(room, _)| room) else { return };
         if let Some(group) = self.group.as_mut().filter(|group| group.room == room) {
             group.small = false;
@@ -587,6 +590,10 @@ impl Rustgram {
     }
 
     pub fn join_link_call(&mut self, way: InputGroupCall, cx: &mut Context<Self>) {
+        let there = way.clone();
+        if self.room_to_main(move |main, cx| main.join_link_call(there, cx), cx) {
+            return;
+        }
         // The user may be in this one already.
         if let (InputGroupCall::Link(link), Some(group)) = (&way, &mut self.group)
             && self.rooms.get(&group.room).is_some_and(|info| info.link == link.link)
@@ -973,6 +980,9 @@ impl Rustgram {
 
     /// Begins a call in a chat and joins it.
     pub fn start_room(&mut self, chat: i64, cx: &mut Context<Self>) {
+        if self.room_to_main(move |main, cx| main.start_room(chat, cx), cx) {
+            return;
+        }
         let word = self.room_word(chat);
         let Some(client) = self.room_client() else {
             let info = Info { active: true, count: 1, manages: true, films: true, may_quiet: true, ..Info::default() };

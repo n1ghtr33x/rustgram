@@ -137,15 +137,19 @@ impl Rustgram {
                     .child(t("lng_forum_choose_title_and_icon")),
             )
             .child(
-                div()
-                    .id("topic-icons")
-                    .mt(px(8.))
-                    .mx(px(-10.))
-                    .max_h(px(235.))
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_wrap()
-                    .children(cells),
+                crate::kit::scroll::scrolled(
+                    "topic-icons-scroll",
+                    div()
+                        .id("topic-icons")
+                        .mt(px(8.))
+                        .mx(px(-10.))
+                        .max_h(px(235.))
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_wrap()
+                        .children(cells),
+                    |bar| bar.solid().edges().outside(14.),
+                ),
             );
         match edit.id {
             None => (t("lng_forum_topic_new"), body, t("lng_create_group_create")),

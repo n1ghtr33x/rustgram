@@ -33,7 +33,7 @@ impl Greeting {
 }
 
 /// Whether there is nothing in the chat at all, and not just nothing loaded.
-fn is_empty(chat: &Chat) -> bool {
+pub fn is_empty(chat: &Chat) -> bool {
     chat.kind == ChatKind::Private
         && chat.secret.is_none()
         && chat.last.is_none()
@@ -153,7 +153,7 @@ impl Rustgram {
                     .px(px(18.))
                     .py(px(14.))
                     .rounded(px(14.))
-                    .bg(crate::kit::backdrop::service_at("chat"))
+                    .bg(crate::kit::backdrop::service_at(&self.room_wall()))
                     .text_color(c("msgServiceFg"))
                     .flex()
                     .flex_col()

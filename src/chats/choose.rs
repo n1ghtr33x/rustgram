@@ -432,13 +432,17 @@ impl Rustgram {
         if asked.len() > NAMES {
             names.push(tn("own_more_chats", (asked.len() - NAMES) as i64, &[]));
         }
-        let names = div()
-            .id("asked-chats")
-            .mt(px(12.))
-            .max_h(px(160.))
-            .overflow_y_scroll()
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(emoji::text(&names.join(", ")));
+        let names = crate::kit::scroll::scrolled(
+            "asked-chats-scroll",
+            div()
+                .id("asked-chats")
+                .mt(px(12.))
+                .max_h(px(160.))
+                .overflow_y_scroll()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(emoji::text(&names.join(", "))),
+            |bar| bar.solid().edges().outside(24.),
+        );
         (t(title), boxes::label(&tn(words, count, &[])).child(names), t(button), "attentionButtonFg")
     }
 
@@ -664,10 +668,10 @@ impl Rustgram {
     }
 }
 
-/// Whether a click with these keys held begins to choose chats. Telegram
-/// Desktop has Shift for it, and Ctrl opens a window that is not here.
+/// Whether a click with these keys held begins to choose chats. Ctrl opens a
+/// window for the chat.
 pub fn chooses(held: Modifiers) -> bool {
-    held.shift || held.control
+    held.shift
 }
 
 #[cfg(test)]

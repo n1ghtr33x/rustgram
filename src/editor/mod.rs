@@ -32,7 +32,7 @@ use gpui::{
 use image::{RgbImage, RgbaImage, imageops};
 use paint::Brushes;
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     collections::HashMap,
     path::PathBuf,
     rc::Rc,
@@ -1092,8 +1092,6 @@ fn panel(
     rows: Vec<Stateful<Div>>,
     close: impl Fn(&MouseDownEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
-    let leaving = anim::shield().is_some();
-    let seen = Rc::new(Cell::new((1., 1.)));
     let body = div()
         .relative()
         .occlude()
@@ -1106,15 +1104,7 @@ fn panel(
         .children(rows)
         .children(anim::shield());
     let id = gpui::SharedString::from(format!("editor-menu-{}-{}", at.x.as_f32(), at.y.as_f32()));
-    let body = anim::show_as(id, 200, anim::linear, body, {
-        let seen = seen.clone();
-        move |el, t| {
-            let (time, fade) = if leaving { (1., t) } else { (t, 1.) };
-            seen.set((time, fade));
-            el.opacity(anim::unfolded_alpha(time) * fade)
-        }
-    });
-    let grown = anim::unfold(body, at, seen, c("groupCallMenuBg"));
+    let grown = anim::unfold(id, body, at, c("groupCallMenuBg"));
     deferred(anchored().anchor(anchor).position(at).snap_to_window_with_margin(px(8.)).child(grown)).with_priority(1).into_any_element()
 }
 

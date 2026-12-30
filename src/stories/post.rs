@@ -237,13 +237,14 @@ impl Rustgram {
             if let Ok(Ok(Some(paths))) = picked.await
                 && let Some(path) = paths.into_iter().next()
             {
-                let _ = this.update_in(cx, |this, window, cx| this.prepare_story(path, window, cx));
+                let _ = this.update_in(cx, |this, window, cx| this.prepare_story(path, String::new(), window, cx));
             }
         })
         .detach();
     }
 
-    pub fn prepare_story(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    /// `said` is what the caption begins with: a mini app may have words for it.
+    pub fn prepare_story(&mut self, path: PathBuf, said: String, window: &mut Window, cx: &mut Context<Self>) {
         self.notify_user("Готовлю историю...".into(), cx);
         let work = cx.background_executor().spawn(async move { prepare(&path, &outgoing()) });
         cx.spawn_in(window, async move |this, cx| {
@@ -253,7 +254,7 @@ impl Rustgram {
                     if ready.cut {
                         this.notify_user("Видео длиннее минуты, взято начало".into(), cx);
                     }
-                    let caption = this.box_field("Подпись", "", window, cx);
+                    let caption = this.box_field("Подпись", &said, window, cx);
                     let post =
                         Post { ready, caption, who: Who::Contacts, page: false, protect: false };
                     this.ask(Dialog::Story(post), window, cx);

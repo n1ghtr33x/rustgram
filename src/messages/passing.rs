@@ -4,7 +4,7 @@
 
 use crate::{
     kit::boxes::Dialog,
-    kit::anim,
+    chats::rows::veiled_text,
     kit::emoji,
     kit::input::{InputEvent, TextInput},
     kit::lang::{t, tf, tn},
@@ -15,9 +15,9 @@ use crate::{
     telegram::model::{self, ALL, Message},
     telegram::td::fill,
     telegram::written::Written,
-    ui::{Rustgram, field_bar, menu_item, popup},
+    ui::{Rustgram, field_bar, menu_item, popup, strip_tab},
 };
-use gpui::{AnyElement, Context, Div, Entity, FontWeight, Pixels, Point, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, Div, Entity, Pixels, Point, Window, div, prelude::*, px};
 use std::collections::HashMap;
 use tdlib_rs::{
     enums::{InputMessageReplyTo, MessageContent},
@@ -239,7 +239,7 @@ impl Rustgram {
             true if bare && captions > 0 => {
                 emoji::text(&Message { text: String::new(), entities: Vec::new(), ..first.clone() }.preview())
             }
-            true => emoji::text_with(&first.covered(), self.own_marks(&first.marks())),
+            true => veiled_text(&first.covered(), self.own_marks(&first.marks())),
             false => emoji::text(&tn("lng_forward_messages", messages.len() as i64, &[])),
         };
         let picture = thumb::of(first).filter(|_| one);
@@ -353,7 +353,7 @@ impl Rustgram {
         if parcel.messages.is_empty() {
             return;
         }
-        self.chosen = Default::default();
+        self.chosen_done();
         if to == self.me {
             self.passing.bare = bare;
             return self.forward(parcel, vec![to], Written::default(), cx);
@@ -405,31 +405,12 @@ impl Rustgram {
         let tabs = self.folders.iter().map(|folder| {
             let (id, active) = (folder.id, self.passing.folder == folder.id);
             let name = if id == ALL { t("lng_filters_all_short") } else { &folder.name };
-            div()
-                .id(("passing-tab", id as u64))
-                .relative()
-                .flex_none()
-                .h(px(33.))
-                .px(px(9.))
-                .flex()
-                .items_center()
-                .cursor_pointer()
-                .whitespace_nowrap()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(c(if active { "lightButtonFg" } else { "windowSubTextFg" }))
-                .child(emoji::text(name))
-                .child(
-                    anim::tab_line("passing-tabs", id as u64, active, "lightButtonFg")
-                        .absolute()
-                        .left(px(6.))
-                        .right(px(6.))
-                        .bottom_0()
-                        .h(px(3.)),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
+            strip_tab("passing-tabs", id as u64, active, 6.).child(emoji::text(name)).on_click(cx.listener(
+                move |this, _, _, cx| {
                     this.passing.folder = id;
                     cx.notify();
-                }))
+                },
+            ))
         });
         let row = div().id("passing-tabs").flex().overflow_x_scroll().mx(px(-24.)).px(px(15.));
         let row = row.border_b_1().border_color(c("shadowFg")).children(tabs);

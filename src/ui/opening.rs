@@ -51,6 +51,8 @@ pub struct Sections {
     /// The chat, whose profile is beside it or over it, and what is open there
     pub profile: Turn<(Option<i64>, i64, Option<Section>)>,
     pub settings: Turn<Page>,
+    /// A profile was over the chat then.
+    pub hides: bool,
     /// Something lay over the columns, or over the settings, when they were
     /// drawn last: the picture of the window has it too.
     pub covered: (bool, bool),
@@ -209,7 +211,8 @@ impl Rustgram {
     /// What stands in the place of the chat, with the section that it has
     /// taken the place of while that one leaves.
     pub fn sections_draw(&self, section: impl IntoElement) -> Div {
-        let whole = div().size_full().flex().bg(c("chatBg")).child(section);
+        // Beside a column it does not grow over it.
+        let whole = div().size_full().min_w_0().flex().bg(c("chatBg")).child(section);
         match &self.sections.main.slide {
             Some(slide) => slide.draw(None, whole),
             None => whole,
@@ -232,7 +235,8 @@ impl Rustgram {
         self.cancel_recording(cx);
         self.cancel_edit(cx);
         self.save_draft(cx);
-        self.attend(self.selected, to, cx);
+        // Telegram goes on to tell about a chat that another window shows.
+        self.attend(self.selected.filter(|id| !self.room_shares(*id, cx)), to, cx);
         if let Some(id) = to {
             self.mark_chat(id, false, cx);
         }
@@ -261,7 +265,6 @@ impl Rustgram {
         self.filter_menu = None;
         self.reset_finder(cx);
         self.start_param = None;
-        self.keyboard_open = true;
         self.selecting.borrow_mut().clear();
         self.chosen = Default::default();
         // What unfolds in the old chat does not fold up in the new one.
@@ -276,6 +279,9 @@ impl Rustgram {
     }
 
     pub fn enter_thread(&mut self, thread: Thread, window: &mut Window, cx: &mut Context<Self>) {
+        if self.room_elsewhere(thread.chat, Some(&thread), cx) {
+            return;
+        }
         let again = thread.clone();
         if self.record_first(window, cx, move |this, window, cx| this.enter_thread(again.clone(), window, cx)) {
             return;
@@ -288,6 +294,9 @@ impl Rustgram {
 
     /// From the comments to their post, or from a chat to the list.
     pub fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.room_at_home() {
+            return;
+        }
         if self.record_first(window, cx, |this, window, cx| this.go_back(window, cx)) {
             return;
         }
@@ -321,7 +330,9 @@ impl Rustgram {
     /// Opens a chat, or the list of topics if it has them.
     pub fn open(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         if self.chat(id).is_some_and(|chat| chat.forum) {
-            self.open_forum(id, window, cx);
+            if !self.room_forum_elsewhere(id, cx) {
+                self.open_forum(id, window, cx);
+            }
             return;
         }
         // The topics stay where they are if the answer is no.
@@ -336,6 +347,9 @@ impl Rustgram {
     /// Opens a chat with the messages of all topics.
     pub fn open_whole(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected != Some(id) || self.thread.is_some() {
+            if self.room_elsewhere(id, None, cx) {
+                return;
+            }
             if self.record_first(window, cx, move |this, window, cx| this.open_whole(id, window, cx)) {
                 return;
             }
@@ -348,9 +362,7 @@ impl Rustgram {
             self.load_bot(id, cx);
             self.want_greeting(id, cx);
             self.want_wall(id, cx);
-            if self.panel.open || self.panel_wanted() {
-                self.show_group_set(cx);
-            }
+            self.panel_follows(cx);
             if self.profile.is_some() && self.columns(window).1 >= BESIDE {
                 self.open_profile(id, cx);
             }

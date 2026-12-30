@@ -77,7 +77,7 @@ impl Rustgram {
     /// The chats that the list shows, from the top: the ones that `dialogs`
     /// draws. The topics of a group are not chats.
     pub fn key_list_chats(&self, window: &Window, cx: &Context<Self>) -> Vec<i64> {
-        if self.forums.open.is_some() {
+        if self.forums.open.is_some() || self.windows.is_alone() {
             return Vec::new();
         }
         let narrow = !is_single(window) && self.layout.collapsed;
@@ -374,20 +374,8 @@ impl Rustgram {
                 let fg = if active { "lightButtonFg" } else { "windowSubTextFg" };
                 let bg = if muted { "dialogsUnreadBgMuted" } else { "dialogsUnreadBg" };
                 let name = if id == ALL { "Все" } else { &folder.name };
-                let tab = div()
-                    .id(("tab", id as u64))
-                    .relative()
-                    .flex_none()
-                    .h(px(33.))
-                    .px(px(9.))
-                    .flex()
-                    .items_center()
+                let tab = strip_tab("folder-tabs", id as u64, active, 6.)
                     .gap(px(5.))
-                    .cursor_pointer()
-                    .whitespace_nowrap()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(c(fg))
-                    .child(anim::ripple_of("ripple", anim::Shape::Rect, if active { "lightButtonBgOver" } else { "windowBgOver" }))
                     .when(icons, |el| {
                         let picture = icon(folder.icon, c(fg), scale * 2. / 3.);
                         el.child(picture.flex_none().size(px(24.)))
@@ -397,14 +385,6 @@ impl Rustgram {
                         let count = unread.to_string();
                         el.child(badge(count, c(bg), c("dialogsUnreadFg"), 19.).px(px(6.)))
                     })
-                    .child(
-                        anim::tab_line("folder-tabs", id as u64, active, "lightButtonFg")
-                            .absolute()
-                            .left(px(6.))
-                            .right(px(6.))
-                            .bottom_0()
-                            .h(px(3.)),
-                    )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.chat_list.spent {
                             return;
@@ -684,7 +664,10 @@ impl Rustgram {
                         .hover(|s| s.bg(c("dialogsBgOver")))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(c("dialogsNameFg"))
-                        .child(icon("info_back", c("menuIconFg"), scale))
+                        // The window of the archive leads nowhere else.
+                        .when(!self.room_lists(crate::app::rooms::Kind::Archive), |el| {
+                            el.child(icon("info_back", c("menuIconFg"), scale))
+                        })
                         .when(!narrow, |el| el.child(t("lng_archived_name")))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.folder = ALL;
@@ -889,6 +872,10 @@ impl Rustgram {
                 if plain && (this.choosing() || chooses(event.modifiers())) {
                     return this.choose_chat(id, event.modifiers().shift, window, cx);
                 }
+                // newWindow of chosenRow
+                if event.modifiers().control {
+                    return this.room_ask_chat(id, window, cx);
+                }
                 // isUserpicPressOnWide: left of nameLeft
                 let photo = event.position().x - this.chat_list.scroll.bounds().left() < px(68.);
                 if photo && !narrow && id != this.me && this.watch_ring(id, window, cx) {
@@ -1072,7 +1059,7 @@ impl Rustgram {
             .px(px(7.))
             .rounded(px(17.))
             .bg(c("windowBg"))
-            .shadow(crate::kit::shadow::menu())
+            .shadow(crate::kit::shadow::plate())
             .cursor_pointer()
             // The chat below it is not clicked.
             .occlude()
@@ -1424,7 +1411,7 @@ impl Rustgram {
                     .min_w_0()
                     .truncate()
                     .text_color(preview_fg)
-                    .child(rows::covered_text(&said.text, own, said.hidden, preview_fg)),
+                    .child(rows::covered_text(&said.text, own, said.hidden, Some(preview_fg))),
             )
             .when(jump.is_some(), |el| {
                 // forumDialogJumpArrow in forumDialogJumpArrowSkip and the padding

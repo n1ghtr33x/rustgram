@@ -320,7 +320,7 @@ impl Rustgram {
 
     /// The mouse has moved over the open chat, or is elsewhere now.
     pub fn corner_mouse(&mut self, at: Option<Point<Pixels>>, on_button: bool, cx: &mut Context<Self>) {
-        let free = self.chosen.ids.is_empty() && self.menu.is_none() && self.viewer.is_none();
+        let free = self.chosen.ids.is_empty() && self.menu.is_none() && !self.viewer_covers();
         let free = free && !self.layout.no_corner;
         let at = at.filter(|_| free);
         let mut corner = std::mem::take(&mut *self.bar.shown.corner.borrow_mut());

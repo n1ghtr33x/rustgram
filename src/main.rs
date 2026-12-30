@@ -146,7 +146,7 @@ fn main() {
                     let story = std::env::args()
                         .find_map(|arg| Some(arg.strip_prefix("--story=")?.into()));
                     if let Some(path) = story {
-                        app.prepare_story(path, window, cx);
+                        app.prepare_story(path, String::new(), window, cx);
                     }
                     // `--password` shows the page where the password is asked for.
                     if std::env::args().any(|arg| arg == "--password") {

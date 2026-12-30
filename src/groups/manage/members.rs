@@ -63,11 +63,25 @@ pub async fn add_people(
             functions::add_chat_members(chat, people, client).await?;
         failed = left.failed_to_add_members;
     } else {
+        // One who is refused does not keep the rest from coming, and can get
+        // a link like the others who could not be added.
+        let (all, mut refused) = (people.len(), Vec::new());
+        let mut why = None;
         for id in people {
-            let FailedToAddMembers::FailedToAddMembers(left) =
-                functions::add_chat_member(chat, id, past, client).await?;
-            failed.extend(left.failed_to_add_members);
+            match functions::add_chat_member(chat, id, past, client).await {
+                Ok(FailedToAddMembers::FailedToAddMembers(left)) => failed.extend(left.failed_to_add_members),
+                Err(error) => {
+                    eprintln!("TDLib: {} {}", error.code, error.message);
+                    refused.push(id);
+                    why = Some(error);
+                }
+            }
         }
+        if let Some(error) = why.filter(|_| refused.len() == all) {
+            return Err(error);
+        }
+        let failed = failed.into_iter().map(|failed: types::FailedToAddMember| failed.user_id);
+        return Ok(failed.chain(refused).collect());
     }
     Ok(failed.into_iter().map(|failed| failed.user_id).collect())
 }

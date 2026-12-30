@@ -197,6 +197,7 @@ impl Rustgram {
         let height = match &self.dialog {
             Some(Dialog::Forward { to, .. }) if to.is_empty() => 320. - 33.,
             Some(Dialog::Forward { .. }) => 180.,
+            Some(Dialog::Hand(hand)) => hand.list_height(),
             _ => 320.,
         };
         let list = div()
@@ -225,7 +226,7 @@ impl Rustgram {
             [one] => format!("Переслано: {}", self.chat_name(one)),
             _ => format!("Переслано в чаты: {}", to.len()),
         };
-        self.chosen = Default::default();
+        self.chosen_done();
         // The mark in the box may have brought the names back.
         let bare = std::mem::take(&mut self.passing.bare) && parcel.nameless;
         for to in to {
@@ -306,7 +307,7 @@ impl Rustgram {
                 if let Some(back) = back {
                     this.passing_back(to, root, back);
                     if let Some(written) = written {
-                        this.give_back(to, root, &written, cx);
+                        this.give_back(to, root, &written, 0, cx);
                     }
                 }
                 if let Some(text) = text {

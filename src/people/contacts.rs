@@ -18,8 +18,9 @@ use tdlib_rs::{enums, enums::ImportedContacts, functions, types};
 #[derive(Clone)]
 pub enum Contacts {
     All(List),
-    /// Name, last name and phone number of someone new
-    New([Entity<TextInput>; 3]),
+    /// Name, last name and phone number of someone new, and whether Telegram
+    /// is asked already
+    New([Entity<TextInput>; 3], bool),
     /// The name that the user has given to a contact
     Name { user: i64, fields: [Entity<TextInput>; 2] },
     /// Whether to take these from the list
@@ -31,6 +32,24 @@ pub enum Contacts {
 }
 
 impl Contacts {
+    /// Which of the boxes it is
+    pub fn step(&self) -> impl PartialEq + use<> {
+        let making = match self {
+            Self::Making(page) => Some(std::mem::discriminant(page)),
+            _ => None,
+        };
+        (std::mem::discriminant(self), making)
+    }
+
+    /// The field that filters the list
+    pub fn find(&self) -> Option<&Entity<TextInput>> {
+        match self {
+            Self::All(list) => Some(&list.find),
+            Self::Making(Making::People(page)) => Some(&page.find),
+            _ => None,
+        }
+    }
+
     /// Of the main button: attentionBoxButton under what cannot be taken back
     pub fn color(&self) -> &'static str {
         match self {
@@ -158,10 +177,11 @@ impl Rustgram {
                     self.box_field("Номер телефона с кодом страны", "", window, cx),
                 ];
                 let focus = new[0].focus_handle(cx);
-                self.ask(Dialog::Contacts(Contacts::New(new)), window, cx);
+                self.ask(Dialog::Contacts(Contacts::New(new, false)), window, cx);
                 window.focus(&focus, cx);
             }
-            Contacts::New(fields) => self.import_contact(fields, window, cx),
+            Contacts::New(_, true) => {}
+            Contacts::New(fields, _) => self.import_contact(fields, window, cx),
             Contacts::Name { user, fields } => self.rename_contact(user, fields, window, cx),
             Contacts::Drop(people) => self.drop_contacts(people, window, cx),
             Contacts::Block(block) => self.do_block(block, window, cx),
@@ -204,7 +224,8 @@ impl Rustgram {
     }
 
     fn drop_contacts(&mut self, people: Vec<i64>, window: &mut Window, cx: &mut Context<Self>) {
-        self.ask_contacts(window, cx);
+        self.close_dialog(window, cx);
+        self.contacts_list(|list| list.chosen.clear(), cx);
         if let Some(client) = self.client() {
             return self.attempt("Не удалось удалить контакты", cx, functions::remove_contacts(people, client));
         }
@@ -215,7 +236,18 @@ impl Rustgram {
         }
     }
 
+    /// Whether the box with this name is still open; marks there whether
+    /// Telegram is asked.
+    fn contact_waits(&mut self, name: &Entity<TextInput>, busy: bool) -> bool {
+        let open = self.open_box(|dialog| match dialog {
+            Dialog::Contacts(Contacts::New(fields, busy)) if fields[0] == *name => Some(busy),
+            _ => None,
+        });
+        open.map(|now| *now = busy).is_some()
+    }
+
     fn import_contact(&mut self, fields: [Entity<TextInput>; 3], window: &mut Window, cx: &mut Context<Self>) {
+        let name = fields[0].clone();
         let [first, last, number] =
             fields.map(|field| field.read(cx).text().trim().to_string());
         if first.is_empty() {
@@ -226,11 +258,12 @@ impl Rustgram {
             self.notify_user("Впишите номер целиком, вместе с кодом страны".into(), cx);
             return;
         };
-        self.close_dialog(window, cx);
         let Some(client) = self.td.as_ref().map(|td| td.client) else {
+            self.close_dialog(window, cx);
             self.notify_user("В примере контакты не добавляются".into(), cx);
             return;
         };
+        self.contact_waits(&name, true);
         let contact = types::ImportedContact {
             phone_number: number,
             first_name: first.clone(),
@@ -239,18 +272,26 @@ impl Rustgram {
         };
         cx.spawn_in(window, async move |this, cx| {
             let answer = functions::import_contacts(vec![contact], client).await;
-            let _ = this.update_in(cx, |this, window, cx| match answer {
-                Ok(ImportedContacts::ImportedContacts(found)) => {
-                    match found.user_ids.first().copied().filter(|user| *user != 0) {
-                        Some(user) => this.write_to(user, window, cx),
-                        None => {
-                            this.notify_user(format!("{first}: этого номера нет в Telegram"), cx)
+            let _ = this.update_in(cx, |this, window, cx| {
+                let waits = this.contact_waits(&name, false);
+                match answer {
+                    Ok(ImportedContacts::ImportedContacts(found)) => {
+                        match found.user_ids.first().copied().filter(|user| *user != 0) {
+                            // Who has closed the box is busy with something else.
+                            Some(_) if !waits => {}
+                            Some(user) => {
+                                this.close_boxes(window, cx);
+                                this.write_to(user, window, cx)
+                            }
+                            None => {
+                                this.notify_user(format!("{first}: этого номера нет в Telegram"), cx)
+                            }
                         }
                     }
-                }
-                Err(error) => {
-                    eprintln!("TDLib: {} {}", error.code, error.message);
-                    this.notify_user(format!("Не получилось: {}", error.message), cx);
+                    Err(error) => {
+                        eprintln!("TDLib: {} {}", error.code, error.message);
+                        this.notify_user(format!("Не получилось: {}", error.message), cx);
+                    }
                 }
             });
         })
@@ -265,7 +306,7 @@ impl Rustgram {
         let of = |fields: &[Entity<TextInput>]| div().children(fields.iter().map(contacts_field));
         match contacts {
             Contacts::All(list) => self.contacts_all(list, cx),
-            Contacts::New(fields) => (t("lng_add_contact_button"), of(fields), t("lng_add_contact")),
+            Contacts::New(fields, _) => (t("lng_add_contact_button"), of(fields), t("lng_add_contact")),
             Contacts::Name { fields, .. } => (t("lng_edit_contact_title"), of(fields), t("lng_box_done")),
             Contacts::Drop(people) => {
                 let words = match people.as_slice() {

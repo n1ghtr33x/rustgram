@@ -13,10 +13,9 @@ const SIGNS: [(&str, &str); 5] = [
     ("xD ", "\u{1F606}"),
 ];
 
-/// Signs that are faces: GetReplacementPairs.
-/// ponytail: the list lies in the sources of `codegen`, which are not at hand,
-/// so it is written from memory; compare it with emoji/replaces.cpp there.
-const FACES: [(&str, &str); 26] = [
+/// Signs that are faces: `Replaces` in codegen/emoji/data.cpp of the
+/// `desktop-app/codegen` repository. `:)` is not among them.
+const FACES: [(&str, &str); 25] = [
     (":-)", "\u{1F60A}"),
     ("8-)", "\u{1F60D}"),
     ("<3", "\u{2764}\u{FE0F}"),
@@ -42,8 +41,6 @@ const FACES: [(&str, &str); 26] = [
     ("8o", "\u{1F632}"),
     (":X", "\u{1F637}"),
     ("}:)", "\u{1F608}"),
-    // Not there, but it is what the setting is known by
-    (":)", "\u{1F642}"),
 ];
 
 /// Emoji by the names of Telegram Desktop's `emoji_autocomplete.json`,
@@ -85,7 +82,7 @@ mod tests {
         assert_eq!(find("ну :o", ' '), Some((2, "\u{1F628}")));
         assert_eq!(find("xD", ' '), Some((2, "\u{1F606}")));
         assert_eq!(find("да :-", ')'), Some((2, "\u{1F60A}")));
-        assert_eq!(find("да :", ')'), Some((1, "\u{1F642}")));
+        assert_eq!(find("да :", ')'), None);
         // The longer one goes first.
         assert_eq!(find("O:", ')'), Some((2, "\u{1F607}")));
         // Only the very signs, in their case.

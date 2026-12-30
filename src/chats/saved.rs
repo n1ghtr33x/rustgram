@@ -279,22 +279,29 @@ impl Rustgram {
                     )
                     .child(drop)
                     .child(pin)
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                         this.close_boxes(window, cx);
-                        this.open_saved(id, window, cx);
+                        match event.modifiers().control {
+                            true => this.room_ask(crate::app::rooms::Kind::Saved(id), window, cx),
+                            false => this.open_saved(id, window, cx),
+                        }
                     }));
             rows.push(if part.pinned { self.movable_topic(row, (self.me, id), name, 320., cx) } else { row });
         }
         div().child(
-            div()
-                .id("saved-parts")
-                .mx(px(-24.))
-                .max_h(px(380.))
-                .overflow_y_scroll()
-                .on_drop(cx.listener(|this, drag: &crate::chats::tidy::DragTopic, _, cx| {
-                    this.drop_topic_here(drag, cx)
-                }))
-                .children(rows),
+            crate::kit::scroll::scrolled(
+                "saved-parts-scroll",
+                div()
+                    .id("saved-parts")
+                    .mx(px(-24.))
+                    .max_h(px(380.))
+                    .overflow_y_scroll()
+                    .on_drop(cx.listener(|this, drag: &crate::chats::tidy::DragTopic, _, cx| {
+                        this.drop_topic_here(drag, cx)
+                    }))
+                    .children(rows),
+                |bar| bar.solid().edges(),
+            ),
         )
     }
 

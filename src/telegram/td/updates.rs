@@ -99,11 +99,15 @@ impl Rustgram {
                 let photo = user.profile_photo.map_or(0, |photo| photo.small.id);
                 // The row of a bot has a button for its own app.
                 let app = matches!(&user.r#type, UserType::Bot(bot) if bot.has_main_web_app);
+                let joins = matches!(&user.r#type, UserType::Bot(bot) if bot.can_join_groups);
+                let edited = matches!(&user.r#type, UserType::Bot(bot) if bot.can_be_edited);
                 self.chat_rows_note_bot(user.id, matches!(user.r#type, UserType::Bot(_)), app);
                 let person = Person {
                     name,
                     contact: user.is_contact,
                     bot: matches!(user.r#type, UserType::Bot(_)),
+                    joins,
+                    edited,
                     first: user.first_name,
                     last: user.last_name,
                     online,
@@ -347,6 +351,11 @@ impl Rustgram {
             Update::NewMessage(u) => {
                 let id = u.message.chat_id;
                 self.on_invitation(&u.message, cx);
+                if u.message.is_outgoing
+                    && let Some(tdlib_rs::enums::MessageReplyTo::Message(answered)) = &u.message.reply_to
+                {
+                    self.bot_keyboard_used(id, answered.message_id, cx);
+                }
                 if let MessageSender::User(user) = &u.message.sender_id {
                     self.typing.end(id, user.user_id);
                 }
@@ -422,6 +431,10 @@ impl Rustgram {
                 self.known.entry(CHANNELS - u.supergroup_id).or_default().slow = slow;
                 let left = u.supergroup_full_info.slow_mode_delay_expires_in;
                 self.put_slow(CHANNELS - u.supergroup_id, left, cx);
+                self.put_group_commands(CHANNELS - u.supergroup_id, u.supergroup_full_info.bot_commands, cx);
+            }
+            Update::BasicGroupFullInfo(u) => {
+                self.put_group_commands(-u.basic_group_id, u.basic_group_full_info.bot_commands, cx)
             }
             Update::MessageSendFailed(u) => {
                 self.not_sent(&u.error, cx);
@@ -604,12 +617,15 @@ impl Rustgram {
                 return is_open(self, u.chat_id);
             }
             Update::ServiceNotification(u) => self.on_service(u, cx),
-            Update::AttachmentMenuBots(u) => self.attaching.bots = u.bots,
-            Update::InstalledStickerSets(types::UpdateInstalledStickerSets {
-                sticker_type: StickerType::Regular | StickerType::CustomEmoji,
-                ..
-            })
-            | Update::RecentStickers(types::UpdateRecentStickers { is_attached: false, .. })
+            Update::AttachmentMenuBots(u) => self.on_menu_bots(u.bots, cx),
+            Update::InstalledStickerSets(u) => {
+                // Masks are not in the panel.
+                if u.sticker_type != StickerType::Mask {
+                    self.panel_stale(cx);
+                }
+                self.sets_moved(u.sticker_type, cx);
+            }
+            Update::RecentStickers(types::UpdateRecentStickers { is_attached: false, .. })
             | Update::FavoriteStickers(_) => self.panel_stale(cx),
             Update::EmojiChatThemes(u) => self.on_looks(u.chat_themes, cx),
             Update::ChatTheme(u) => self.on_chat_look(u.chat_id, u.theme.as_ref(), cx),

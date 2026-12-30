@@ -51,8 +51,9 @@ impl Rustgram {
                     let thing = thing.clone();
                     let send = move |this: &mut Self, at, _: &mut Window, cx: &mut Context<Self>| {
                         if this.selected == Some(chat) {
-                            this.send_thing(&thing, How { at: Some(at), ..How::default() }, cx);
+                            // Whatever keeps it back is told in place of this.
                             this.notify_user(format!("Отправится {}", model::exact(at)), cx);
+                            this.send_thing(&thing, How { at: Some(at), ..How::default() }, cx);
                         }
                     };
                     this.ask_when_then("Когда отправить", send, window, cx);

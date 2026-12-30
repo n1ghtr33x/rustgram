@@ -170,13 +170,17 @@ impl Rustgram {
                 });
                 let text = "Новые сообщения исчезнут у обоих через это время после прочтения.";
                 let body = note(text.into()).child(
-                    div()
-                        .id("timers")
-                        .mt(px(8.))
-                        .mx(px(-24.))
-                        .max_h(px(330.))
-                        .overflow_y_scroll()
-                        .children(rows),
+                    crate::kit::scroll::scrolled(
+                        "timers-scroll",
+                        div()
+                            .id("timers")
+                            .mt(px(8.))
+                            .mx(px(-24.))
+                            .max_h(px(330.))
+                            .overflow_y_scroll()
+                            .children(rows),
+                        |bar| bar.solid().edges(),
+                    ),
                 );
                 ("Таймер удаления", body, "", "lightButtonFg")
             }

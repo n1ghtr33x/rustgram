@@ -202,6 +202,13 @@ impl Panel {
         panel
     }
 
+    /// For another client of TDLib: the numbers of files are its own. What was
+    /// asked for before comes too late.
+    pub fn renew(&mut self) {
+        let (thrown, number) = (self.thrown + 1, self.number + 1);
+        *self = Self { thrown, number, ..Self::new(self.find.clone()) };
+    }
+
     pub fn show_all_emoji(&mut self, recent: &[u16]) {
         let (mut rows, starts) = panel_find::all_emoji(recent, &CATEGORIES);
         rows.extend(self.custom_rows(false));
@@ -534,10 +541,10 @@ impl Rustgram {
             return;
         }
         let left = self.panel.left;
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             // kHideTimeoutMs
             cx.background_executor().timer(std::time::Duration::from_millis(300)).await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update(cx, |this, cx| {
                 // preventAutoHide: what was opened from the panel is in the way of the mouse.
                 let busy = this.thing_menu.is_some()
                     || this.dialog.is_some()
@@ -546,10 +553,6 @@ impl Rustgram {
                     || this.panel.skins.is_some();
                 if !this.panel.kept && this.panel.left == left && this.panel.over == [false; 2] && !busy {
                     this.panel.open = false;
-                    // The keys do not stay in a field that nobody sees.
-                    if this.panel.find.focus_handle(cx).is_focused(window) {
-                        window.focus(&this.composer.focus_handle(cx), cx);
-                    }
                     cx.notify();
                 }
             });
@@ -609,6 +612,9 @@ impl Rustgram {
         self.load_moods(cx);
         self.panel.moods.forget();
         self.panel.query.clear();
+        // What was still being looked for is not wanted any more.
+        self.panel.number += 1;
+        self.panel.waiting = false;
         self.panel.find.clone().update(cx, |field, cx| field.set("", cx));
         // Otherwise they would jump under the pointer after every click.
         self.show_all();
@@ -847,21 +853,12 @@ impl Rustgram {
             .children(anim::shield());
         // It unfolds from the corner at the button in emojiPanShowDuration, and
         // fades as a picture in emojiPanDuration.
-        let (leaving, seen) = (anim::shield().is_some(), Rc::new(Cell::new((1., 1.))));
-        let shown = anim::show_as("panel-in", anim::FADE_WRAP_DURATION, anim::linear, whole, {
-            let seen = seen.clone();
-            move |el, t| {
-                let (time, fade) = if leaving { (1., t) } else { (t, 1.) };
-                seen.set((time, fade));
-                el.opacity(anim::unfolded_alpha(time) * fade)
-            }
-        });
         let corner = gpui::point(px(f32::MAX), px(f32::MAX));
         div()
             .absolute()
             .right(px(2.))
             .bottom(px(2.))
-            .child(anim::unfold(shown, corner, seen, c("emojiPanBg")))
+            .child(anim::unfold("panel-in", whole, corner, c("emojiPanBg")))
             .children(self.panel_above(scale, window, cx))
     }
 
@@ -876,7 +873,26 @@ impl Rustgram {
         if options().beside && self.profile.is_some() && room >= BESIDE {
             cx.defer_in(window, |this, _, cx| this.change_sticker_options(|options| options.beside = false, cx));
         }
-        self.panel_wanted() && room >= BESIDE
+        let there = self.panel_wanted() && room >= BESIDE;
+        if !there && !self.panel.open {
+            // The keys do not stay in what nobody sees.
+            if self.panel.picked.take().is_some() || self.panel.find.focus_handle(cx).is_focused(window) {
+                cx.defer_in(window, |this, window, cx| window.focus(&this.composer.focus_handle(cx), cx));
+            }
+        }
+        there
+    }
+
+    /// Another chat has opened beside the panel.
+    pub fn panel_follows(&mut self, cx: &mut Context<Self>) {
+        if !self.panel.open && !self.panel_wanted() {
+            return;
+        }
+        self.panel.picked = None;
+        if std::mem::take(&mut self.panel.stale) {
+            self.reload_stickers(cx);
+        }
+        self.show_group_set(cx);
     }
 
     /// The panel in the column beside the chat, also while it closes:

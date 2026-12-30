@@ -30,6 +30,8 @@ pub struct Set {
     pub items: Vec<StickerItem>,
     /// Made by the user, who may take stickers out
     pub owned: bool,
+    /// One of Telegram, which is not removed from here
+    pub official: bool,
     /// The stickers are being put in another order, and which one is held
     pub order: Option<Option<i32>>,
 }
@@ -38,7 +40,7 @@ impl Set {
     /// A set of the made-up chats
     pub fn made_up(id: i64, title: &str, pack: Pack, installed: bool, owned: bool) -> Self {
         let name = format!("primer_{id}");
-        Self { id, title: title.into(), name, pack, installed, items: demo_stickers(), owned, order: None }
+        Self { id, title: title.into(), name, pack, installed, items: demo_stickers(), owned, official: false, order: None }
     }
 
     /// Puts a sticker in the place of another one. Returns whether it moved.
@@ -86,11 +88,10 @@ impl Rustgram {
     }
 
     /// The main button of the box: the order is done, or the set is added to
-    /// the user's own ones, or removed.
+    /// the user's own ones. Before it is removed there is a question.
     pub fn keep_set(&mut self, set: Set, cx: &mut Context<Self>) {
-        if set.order.is_none() {
-            let change = if set.installed { Change::Remove } else { Change::Add };
-            self.change_sets(vec![set.id], change, cx);
+        if set.order.is_none() && !set.installed {
+            self.change_sets(vec![set.id], Change::Add, cx);
         }
     }
 
@@ -322,6 +323,7 @@ impl Rustgram {
         };
         match (order, set.installed) {
             (Some(_), _) => (t(title), body, t("lng_box_done"), "lightButtonFg"),
+            (_, true) if set.official => (t(title), body, t("lng_about_done"), "lightButtonFg"),
             (_, true) => (t(title), body, t(remove), "attentionButtonFg"),
             (_, false) => (t(title), body, t(add), "lightButtonFg"),
         }

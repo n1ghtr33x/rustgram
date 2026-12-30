@@ -222,6 +222,14 @@ impl Chosen {
 }
 
 impl Rustgram {
+    /// What was chosen in the chat or in its shared media is passed on or gone.
+    pub fn chosen_done(&mut self) {
+        self.chosen = Default::default();
+        if let Some(profile) = &mut self.profile {
+            profile.media.chosen.clear();
+        }
+    }
+
     /// HistoryInner::hasSelectRestriction: what may not be passed on is not
     /// chosen either, but by those who may delete it.
     pub fn may_select(&self) -> bool {
@@ -548,6 +556,14 @@ impl Rustgram {
     /// Whether a message of the open chat may not be copied.
     pub fn is_kept(&self, id: i64) -> bool {
         self.selected.and_then(|id| self.chat(id)).is_some_and(|chat| kept_in(chat, id))
+    }
+
+    /// Whether the file of a message may not be saved. It may be known only
+    /// from the shared media.
+    pub fn is_file_kept(&self, chat: i64, id: i64) -> bool {
+        let shared = self.profile.as_ref().filter(|profile| profile.peer == chat);
+        let shared = shared.is_some_and(|profile| kept(false, profile.shared.iter().filter(|message| message.id == id)));
+        shared || self.chat(chat).is_some_and(|chat| kept_in(chat, id))
     }
 
     /// Copies code that was clicked in a message, by its chat and number.

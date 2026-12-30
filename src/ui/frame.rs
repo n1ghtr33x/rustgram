@@ -15,7 +15,7 @@ use crate::{
     kit::theme::c,
 };
 use gpui::{
-    Animation, AnimationExt, ClipboardItem, Context, DispatchPhase, Div, ExternalPaths, Focusable, Hsla,
+    Animation, AnimationExt, ClipboardItem, Context, Deferred, DispatchPhase, Div, ExternalPaths, Focusable, Hsla,
     KeyDownEvent, KeyUpEvent, Keystroke, ModifiersChangedEvent, MouseButton, MouseDownEvent,
     NavigationDirection, Render, Window, WindowControlArea, canvas, deferred, div, px,
 };
@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 impl Render for Rustgram {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.room_step(window, cx);
         self.columns_step(window);
         self.follow_search(window, cx);
         self.follow_keys(window, cx);
@@ -34,9 +35,11 @@ impl Render for Rustgram {
             cx.defer_in(window, |this, window, cx| this.close_viewer(window, cx));
         }
         let single = is_single(window);
+        // Whether there is a list of chats beside the chat
+        let listed = !single && !self.windows.is_alone();
         let (left_end, mut main) = self.columns(window);
         let mut left = left_end;
-        if !single {
+        if listed {
             let state = u8::from(self.layout.collapsed);
             let moving;
             // mainwidget.cpp: universalDuration along easeOutCirc
@@ -88,7 +91,7 @@ impl Render for Rustgram {
                 .min_h_0()
                 .flex()
                 .when(folders_aside(), |el| el.child(self.folders(scale, cx)))
-                .when(!single, |el| el.child(self.list_column(left, left_end, false, scale, cx)))
+                .when(listed, |el| el.child(self.list_column(left, left_end, false, scale, cx)))
                 .child(
                     div()
                         .flex_1()
@@ -136,12 +139,19 @@ impl Render for Rustgram {
                                 }),
                         ),
                 )
-                .when(!single, |el| el.relative().child(self.edge(left, cx)))
+                .when(listed, |el| el.relative().child(self.edge(left, cx)))
                 .into_any_element(),
         };
-        let composes = self.can_write() && !self.may_start();
-        if !composes && self.composer.focus_handle(cx).is_focused(window) {
+        // A profile over the chat takes the keys from the field under it.
+        let hides = self.profile.is_some() && side_end >= main;
+        let composes = self.can_write() && !self.may_start() && !hides;
+        let field = self.composer.focus_handle(cx);
+        if !composes && field.is_focused(window) {
             window.focus(&self.root_focus, cx);
+        }
+        let hid = std::mem::replace(&mut self.sections.hides, hides);
+        if hid && composes && self.root_focus.is_focused(window) {
+            window.focus(&field, cx);
         }
         let menu = draw!(self.menu, menu, self.menu.as_ref().map(|menu| {
             message_menu(
@@ -208,44 +218,25 @@ impl Render for Rustgram {
                 anim::show("settings-in", anim::QUICK, settings, |el, t| el.opacity(t))
             })
         });
-        let viewer = draw!(self.viewer, viewer, {
-            self.render_viewer(window, cx).map(|viewer| anim::cover("viewer-in", viewer))
-        });
+        let viewer = if self.windows.viewer.is_some() {
+            // It is drawn there, and nothing of it leaves this window.
+            self.ghosts.viewer = Default::default();
+            self.render_viewer(window, cx)
+        } else {
+            draw!(self.viewer, viewer, {
+                self.render_viewer(window, cx).map(|viewer| anim::cover("viewer-in", viewer).into_any_element())
+            })
+        };
         let story = draw!(self.story, story, {
             self.render_story(window, cx).map(|story| anim::cover("story-in", story))
         });
-        let dialog = self.render_boxes(scale, now, window, cx);
+        // What a call asks and tells is in its window.
+        let asks = self.call_asks();
+        let dialog = if asks { None } else { self.render_boxes(scale, now, window, cx) };
         // A sticker that is held in a box. The panel draws its own.
         let look = dialog.is_some().then(|| self.panel_look_layer(window)).flatten();
-        // toast.cpp: in the middle of the window, where it only fades in and
-        // out. It times itself and stays behind unseen.
-        let notice = self.notice.as_ref().map(|(text, number)| {
-            // defaultMultilineToast
-            let toast = div()
-                .min_w(px(160.))
-                .max_w(px(360.))
-                .px(px(19.))
-                .pt(px(13.))
-                .pb(px(12.))
-                .rounded(px(8.))
-                .bg(c("toastBg"))
-                .text_color(c("toastFg"))
-                .child(text.clone());
-            let line = div().absolute().inset_0().top(px(TITLE)).flex().items_center().justify_center();
-            // durationFadeIn, what is left of kDefaultDuration after it, durationFadeOut
-            let (come, go) = (anim::span(200), anim::span(1000));
-            let stay = Duration::from_millis(1500).saturating_sub(come).max(Duration::from_millis(1));
-            let steps = vec![Animation::new(come), Animation::new(stay).with_steps(1), Animation::new(go)];
-            let shown = line.child(toast).with_animations(("notice-in", *number), steps, |el, step, t| {
-                el.opacity(match step {
-                    0 => t,
-                    1 => 1.,
-                    _ => 1. - t,
-                })
-            });
-            // Above the menus and the date that floats over the messages
-            deferred(shown).with_priority(3)
-        });
+        let told = asks || self.windows.told.is_some() && self.windows.told == self.notice_number();
+        let notice = if told { None } else { self.render_notice() };
         // What the picture of a section that leaves would have in it
         let above = dialog.is_some() || viewer.is_some() || story.is_some() || folder_menu.is_some();
         let covered = above
@@ -313,7 +304,7 @@ impl Render for Rustgram {
                 }
             }))
             .on_action(cx.listener(|this, _: &Copy, _, cx| {
-                if this.viewer.is_some() {
+                if this.viewer_covers() {
                     this.copy_shot(cx);
                 } else if !this.chosen.ids.is_empty() {
                     // copySelectedText: the chosen messages are copied whole.
@@ -335,10 +326,15 @@ impl Render for Rustgram {
                 let sources = paths.paths().iter().cloned().map(Source::File).collect();
                 this.attach(sources, window, cx);
             }))
+            // What a click opens belongs to this window.
+            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                Keys::turn_to(window, cx);
+                this.windows.asks &= this.dialog.is_some();
+            }))
             // The button for recording may be released anywhere.
-            .on_mouse_move(cx.listener(|this, event, _, cx| {
+            .on_mouse_move(cx.listener(|this, event, window, cx| {
                 this.move_record(event, cx);
-                this.move_edge(event, cx);
+                this.move_edge(event, window, cx);
             }))
             .capture_any_mouse_up(cx.listener(|this, _, _, cx| {
                 this.release_record(cx);
@@ -371,9 +367,6 @@ impl Render for Rustgram {
             .children(self.render_set_menu(scale, cx))
             .children(viewer)
             .children(story)
-            .children(self.call_panel(scale, cx))
-            .children(self.room_panel(scale, window, cx))
-            .children(self.room_menu(scale, cx))
             .children(self.invited_panel(scale, cx))
             .children(dialog)
             .children(look)
@@ -417,8 +410,6 @@ impl Rustgram {
             if !self.clear_dialog_query(cx) {
                 self.close_dialog(window, cx);
             }
-        } else if self.call_covers() {
-            // calls_panel.cpp: a call goes on, and what is behind it stays.
         } else if self.settings.is_some() {
             // That of an exception of the notifications
             match self.chat_menu.take() {
@@ -543,7 +534,7 @@ impl Rustgram {
                     }
                     cx.stop_propagation();
                     this.update(cx, |this, cx| {
-                        if this.viewer.is_some() {
+                        if this.viewer_covers() {
                             this.close_viewer(window, cx);
                         } else if this.story.is_some() {
                             this.close_story(window, cx);
@@ -563,8 +554,18 @@ impl Rustgram {
         )
     }
 
-    /// A letter that is typed while nothing has the focus goes to the field
-    /// that it is meant for: the message, or without a chat the search.
+    /// The field that is meant while nothing has the focus: the message, or
+    /// without a chat the search
+    fn field_away(&self, window: &Window) -> Option<Entity<TextInput>> {
+        match self.selected {
+            // The narrow list has no field.
+            None => (!self.layout.collapsed || is_single(window)).then(|| self.search.clone()),
+            // A profile over the chat hides the field too.
+            Some(_) => (self.can_write() && !self.may_start() && !self.sections.hides).then(|| self.composer.clone()),
+        }
+    }
+
+    /// A letter that is typed while nothing has the focus goes to `field_away`.
     fn key_type_away(&mut self, keystroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(text) = typed(keystroke) else { return false };
         // While something is recorded, the bar of the recording stands in
@@ -573,13 +574,7 @@ impl Rustgram {
         if !self.root_focus.is_focused(window) || busy {
             return false;
         }
-        let field = match self.selected {
-            // The narrow list has no field.
-            None if self.layout.collapsed && !is_single(window) => return false,
-            None => self.search.clone(),
-            Some(_) if self.can_write() && !self.may_start() => self.composer.clone(),
-            Some(_) => return false,
-        };
+        let Some(field) = self.field_away(window) else { return false };
         window.focus(&field.focus_handle(cx), cx);
         // redirectKeyToSearch: the space bar leads to the search and writes nothing.
         if self.selected.is_some() || text != " " {
@@ -592,14 +587,7 @@ impl Rustgram {
     fn key_paste_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let busy = self.recordings.current.is_some() || menu_shown(window, cx) || self.keys_covered(cx);
         let nowhere = !self.root_focus.is_focused(window) || busy;
-        let field = match self.selected {
-            _ if nowhere => None,
-            None if self.layout.collapsed && !is_single(window) => None,
-            None => Some(self.search.clone()),
-            Some(_) if self.can_write() && !self.may_start() => Some(self.composer.clone()),
-            Some(_) => None,
-        };
-        let Some(field) = field else { return cx.propagate() };
+        let Some(field) = self.field_away(window).filter(|_| !nowhere) else { return cx.propagate() };
         window.focus(&field.focus_handle(cx), cx);
         field.update(cx, |field, cx| field.paste(window, cx));
     }
@@ -678,6 +666,43 @@ fn behind(section: bool, forum: Option<i64>, archive: bool, stacked: bool, root:
         Behind::Archive
     } else {
         Behind::Chat
+    }
+}
+
+impl Rustgram {
+    pub fn notice_number(&self) -> Option<u64> {
+        self.notice.as_ref().map(|(_, number)| *number)
+    }
+
+    /// toast.cpp: in the middle of the window, where it only fades in and
+    /// out. It times itself and stays behind unseen.
+    pub fn render_notice(&self) -> Option<Deferred> {
+        let (text, number) = self.notice.as_ref()?;
+        // defaultMultilineToast
+        let toast = div()
+            .min_w(px(160.))
+            .max_w(px(360.))
+            .px(px(19.))
+            .pt(px(13.))
+            .pb(px(12.))
+            .rounded(px(8.))
+            .bg(c("toastBg"))
+            .text_color(c("toastFg"))
+            .child(text.clone());
+        let line = div().absolute().inset_0().top(px(TITLE)).flex().items_center().justify_center();
+        // durationFadeIn, what is left of kDefaultDuration after it, durationFadeOut
+        let (come, go) = (anim::span(200), anim::span(1000));
+        let stay = Duration::from_millis(1500).saturating_sub(come).max(Duration::from_millis(1));
+        let steps = vec![Animation::new(come), Animation::new(stay).with_steps(1), Animation::new(go)];
+        let shown = line.child(toast).with_animations(("notice-in", *number), steps, |el, step, t| {
+            el.opacity(match step {
+                0 => t,
+                1 => 1.,
+                _ => 1. - t,
+            })
+        });
+        // Above the menus and the date that floats over the messages
+        Some(deferred(shown).with_priority(3))
     }
 }
 

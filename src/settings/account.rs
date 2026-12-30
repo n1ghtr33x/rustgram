@@ -414,6 +414,12 @@ async fn send(step: Step, texts: Vec<String>, me: i64, client: i32) -> Result<Ou
                     functions::suggest_user_profile_photo(chat, photo, client).await?;
                     return Ok(Outcome::Done("Фото предложено"));
                 }
+                // A bot of the user gets it for everybody.
+                let enums::User::User(user) = functions::get_user(chat, client).await?;
+                if matches!(user.r#type, enums::UserType::Bot(bot) if bot.can_be_edited) {
+                    functions::set_bot_profile_photo(chat, Some(photo), client).await?;
+                    return Ok(Outcome::Done("Фото изменено"));
+                }
                 functions::set_user_personal_profile_photo(chat, Some(photo), client).await?;
                 return Ok(Outcome::Done("Теперь вы видите у контакта это фото"));
             }

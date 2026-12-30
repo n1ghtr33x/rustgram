@@ -547,7 +547,8 @@ impl Rustgram {
     }
 
     /// The sets have changed, here or on another device. An open panel does not
-    /// jump: it shows them the next time.
+    /// jump: it shows them the next time, and the one in the column with
+    /// another chat.
     pub fn panel_stale(&mut self, cx: &mut Context<Self>) {
         if !self.td.as_ref().is_some_and(|td| td.stickers_asked) {
             return;
