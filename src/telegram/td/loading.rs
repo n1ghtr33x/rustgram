@@ -11,7 +11,7 @@ use crate::telegram::written::Written;
 use gpui::{Context, Focusable};
 use tdlib_rs::{
     enums::{
-        AvailableReactions, ReactionType, MessageProperties, MessageContent, MessageReplyTo, MessageSender, Messages,
+        MessageProperties, MessageContent, MessageReplyTo, MessageSender, Messages,
     },
     functions, types,
 };
@@ -301,23 +301,12 @@ impl Rustgram {
                 }
                 Err(_) => None,
             };
-            let offered = match functions::get_message_available_reactions(chat, id, 8, client).await {
-                Ok(AvailableReactions::AvailableReactions(found)) => found
-                    .top_reactions
-                    .into_iter()
-                    .filter(|reaction| !reaction.needs_premium)
-                    .filter_map(|reaction| match reaction.r#type {
-                        ReactionType::Emoji(emoji) => Some(emoji.emoji),
-                        _ => None,
-                    })
-                    .take(7)
-                    .collect(),
-                Err(_) => Vec::new(),
-            };
+            let kinds = crate::messages::reactions::allowed(chat, id, client).await;
             let _ = this.update(cx, |this, cx| {
                 if this.selected != Some(chat) {
                     return;
                 }
+                let offered = this.reactions_known(id, kinds, cx);
                 let mut menu = Menu {
                     at,
                     message,

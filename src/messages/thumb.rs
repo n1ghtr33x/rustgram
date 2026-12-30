@@ -1,7 +1,6 @@
 //! The small picture that stands for a photo or a film until it has come:
 //! blurred as Telegram Desktop blurs it.
 
-use crate::telegram::model::Media;
 use gpui::{Image, ImageFormat};
 use image::{ImageFormat as Format, RgbaImage};
 use std::{cell::RefCell, collections::HashMap, io::Cursor, sync::Arc};
@@ -48,7 +47,8 @@ fn blur(mut pixels: RgbaImage) -> RgbaImage {
     pixels
 }
 
-fn soft(small: &Arc<Image>) -> Arc<Image> {
+/// The small picture of a photo blurred, made once.
+pub fn soft(small: &Arc<Image>) -> Arc<Image> {
     SOFT.with_borrow_mut(|soft| {
         // ponytail: everything goes when there are too many; an order of use
         // if chats with thousands of pictures show them blurred again.
@@ -73,12 +73,6 @@ fn blurred(small: &Image) -> Option<Arc<Image>> {
 
 /// How many times larger the blurred picture is kept than the small one
 const LARGER: u32 = 8;
-
-/// The media of a message with its small picture blurred, if it has one.
-pub fn softened(media: &Media) -> Option<Media> {
-    let preview = Some(soft(media.preview.as_ref()?));
-    Some(Media { preview, ..media.clone() })
-}
 
 /// A small sharp picture for a made-up photo that never comes: a sun over
 /// two hills, 40 by 27, as large as the ones that Telegram sends along.

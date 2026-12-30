@@ -185,7 +185,7 @@ impl Rustgram {
                 chat.messages.iter().rev().filter(|m| m.pinned).cloned().collect()
             });
             self.pins.custom = pinned.iter().map(|m| (m.id, m.marks())).collect();
-            self.pins.set(id, pinned.iter().map(|m| (m.id, m.preview())).collect());
+            self.pins.set(id, pinned.iter().map(|m| (m.id, m.covered())).collect());
             return;
         };
         cx.spawn(async move |this, cx| {
@@ -214,7 +214,7 @@ impl Rustgram {
                 this.pins.custom = messages.iter().map(|m| (m.id, m.marks())).collect();
                 let all: Vec<Mark> = messages.iter().flat_map(Message::marks).collect();
                 this.want_marks(&all, cx);
-                this.pins.set(id, messages.iter().map(|m| (m.id, m.preview())).collect());
+                this.pins.set(id, messages.iter().map(|m| (m.id, m.covered())).collect());
                 cx.notify();
             });
         })

@@ -188,6 +188,12 @@ fn kept<'a>(protected: bool, mut messages: impl Iterator<Item = &'a Message>) ->
     protected || messages.any(|message| message.kept)
 }
 
+/// HistoryInner::hasCopyRestriction: whether a message or its whole chat is
+/// protected.
+fn kept_in(chat: &model::Chat, id: i64) -> bool {
+    kept(chat.protected, chat.messages.iter().filter(|message| message.id == id))
+}
+
 /// HistoryItem::canBeSelected: not what only tells of an event, and not what
 /// Telegram does not have yet.
 pub fn may_choose(message: &Message) -> bool {
@@ -230,6 +236,10 @@ impl Rustgram {
         }
         if !protected {
             self.ask_kept(id, cx);
+        } else if self.selected == Some(id) {
+            // An open menu still offers to copy.
+            self.menu = None;
+            cx.notify();
         }
         if self.selected == Some(id) && !self.may_select() {
             self.chosen_cancel(cx);
@@ -370,6 +380,11 @@ impl Rustgram {
     /// it takes the messages on its way, or gives them back when the first
     /// of them was chosen. Over or under the chat it scrolls it.
     fn chosen_drag(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        // The button went down on the wave of a voice message or on the ring of
+        // a round one, which takes the drag for itself.
+        if self.playing.borrow().as_ref().is_some_and(|player| player.seeking.is_some()) {
+            self.chosen.press = None;
+        }
         let Some((pressed, height, began, began_inside)) = self.chosen.press else { return };
         let from = self.rows.iter().position(|row| matches!(row, Row::Message { message, .. } if message.id == pressed));
         // The button went down on the bar that scrolls the chat, or the
@@ -530,11 +545,17 @@ impl Rustgram {
         }
     }
 
-    /// HistoryInner::hasCopyRestriction: whether the message or its whole
-    /// chat is protected.
+    /// Whether a message of the open chat may not be copied.
     pub fn is_kept(&self, id: i64) -> bool {
-        let chat = self.selected.and_then(|id| self.chat(id));
-        chat.is_some_and(|chat| kept(chat.protected, chat.messages.iter().filter(|message| message.id == id)))
+        self.selected.and_then(|id| self.chat(id)).is_some_and(|chat| kept_in(chat, id))
+    }
+
+    /// Copies code that was clicked in a message, by its chat and number.
+    pub fn copy_code(&mut self, key: (i64, i64), code: String, cx: &mut Context<Self>) {
+        if self.chat(key.0).is_some_and(|chat| kept_in(chat, key.1)) {
+            return self.tell_kept(cx);
+        }
+        self.copy_text(code, cx);
     }
 
     /// Whether the chosen messages may be copied and passed on: one that is
@@ -629,7 +650,8 @@ impl Rustgram {
                 this.notify_user("Среди выбранных есть то, что нельзя удалить".into(), cx);
                 return;
             };
-            let messages = messages.iter().map(|message| message.id).collect();
+            let messages: Vec<i64> = messages.iter().map(|message| message.id).collect();
+            this.dust_look(messages.clone());
             this.ask(Dialog::Delete { chat, messages, revoke, choice }, window, cx);
         });
     }
@@ -907,6 +929,15 @@ mod tests {
         assert!(!kept(false, [&usual, &usual].into_iter()));
         assert!(kept(false, [&usual, &secret].into_iter()));
         assert!(kept(true, [&usual].into_iter()));
+    }
+
+    #[test]
+    fn a_protected_chat_keeps_its_messages() {
+        let mut chat = model::Chat::new(1, model::ChatKind::Group, "chat");
+        chat.messages = vec![Message { id: 1, ..Message::default() }, Message { id: 2, kept: true, ..Message::default() }];
+        assert_eq!([1, 2].map(|id| kept_in(&chat, id)), [false, true]);
+        chat.protected = true;
+        assert_eq!([1, 2].map(|id| kept_in(&chat, id)), [true, true]);
     }
 
     #[test]

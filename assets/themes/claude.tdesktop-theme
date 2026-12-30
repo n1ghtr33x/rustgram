@@ -47,6 +47,7 @@ boxDividerBg: #1a1918;
 introBg: #262624;
 introTitleFg: #faf9f5;
 introDescriptionFg: #a6a49b;
+contactsBgOver: #3a3a37;
 contactsStatusFg: #a6a49b;
 contactsStatusFgOnline: #e08a6d;
 
@@ -112,6 +113,8 @@ msgInBgSelected: #d9775766;
 historyTextInFg: #faf9f5;
 historyTextOutFg: #faf9f5;
 msgInDateFg: #a6a49b;
+msgInServiceFg: #e08a6d;
+msgInServiceFgSelected: #e08a6d;
 msgOutDateFg: #a6a49b;
 msgOutServiceFg: #e08a6d;
 historyOutIconFg: #d97757;

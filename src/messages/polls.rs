@@ -1,6 +1,7 @@
 //! Making polls and quizzes, ending them and taking a vote back.
 
 use crate::{
+    kit::anim,
     kit::boxes::{Dialog, checkbox},
     kit::input::{InputEvent, TextInput},
     telegram::model::{Poll, PollChoice},
@@ -8,6 +9,7 @@ use crate::{
     ui::Rustgram,
 };
 use gpui::{Context, Div, Entity, Focusable, FontWeight, Window, div, prelude::*, px};
+use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::atomic::Ordering, time::Instant};
 use tdlib_rs::{
     enums::{InputMessageContent, PollType},
     functions, types,
@@ -32,6 +34,59 @@ pub struct Making {
     pub quiz: bool,
     /// The right answer of a quiz
     right: Option<usize>,
+}
+
+/// How an answer of a poll is drawn: its number, how much of its line is
+/// filled, and how far the results have come in instead of the circles.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Answer {
+    pub percent: f32,
+    pub line: f32,
+    pub shown: f32,
+}
+
+/// The answers of a poll on their way to new results:
+/// Poll::Options::startAnswersAnimation.
+#[derive(Default)]
+pub struct Count {
+    from: Vec<Answer>,
+    now: Vec<Answer>,
+    to: Vec<Answer>,
+    start: Option<Instant>,
+}
+
+/// The polls of a chat by their messages
+pub type Counts = Rc<RefCell<HashMap<i64, Count>>>;
+
+impl Count {
+    /// The answers as they are now, and whether they still move. A poll that
+    /// is seen for the first time is at rest.
+    pub fn step(&mut self, poll: &Poll) -> (Vec<Answer>, bool) {
+        let shows = poll.shows_results();
+        let result = |option: &PollChoice| Answer {
+            percent: option.percent as f32,
+            line: option.percent as f32 / 100.,
+            shown: 1.,
+        };
+        let to = poll.options.iter().map(|option| if shows { result(option) } else { Answer::default() });
+        let to: Vec<_> = to.collect();
+        if self.to != to {
+            let runs = self.to.len() == to.len() && !anim::STILL.load(Ordering::Relaxed);
+            self.from = if runs { self.now.clone() } else { to.clone() };
+            (self.to, self.start) = (to, runs.then(Instant::now));
+        }
+        let t = self.start.map_or(1., |start| anim::progress(start, 300)); // historyPollDuration
+        let line = if shows { anim::ease_out_circ(t) } else { t };
+        let mix = |from: f32, to: f32, t: f32| from + (to - from) * t;
+        self.now = std::iter::zip(&self.from, &self.to)
+            .map(|(from, to)| Answer {
+                percent: mix(from.percent, to.percent, t),
+                line: mix(from.line, to.line, line),
+                shown: mix(from.shown, to.shown, t),
+            })
+            .collect();
+        (self.now.clone(), t < 1.)
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -350,6 +405,28 @@ mod tests {
         assert!(check("Идём?", &options, Some(Some(0)), "").is_err());
         assert!(check("Идём?", &options, Some(None), "").is_err());
         assert_eq!(check("Идём?", &options, None, "x").unwrap().explanation, "");
+    }
+
+    #[test]
+    fn results_run_from_nothing_to_their_percents() {
+        let choice = |votes| PollChoice { votes, percent: 0, chosen: false, text: String::new() };
+        let mut poll = Poll {
+            question: String::new(),
+            options: vec![choice(3), choice(0)],
+            total: 3,
+            anonymous: true,
+            closed: false,
+            multiple: false,
+            quiz: None,
+        };
+        let mut count = Count::default();
+        assert_eq!(count.step(&poll), (vec![Answer::default(); 2], false));
+        poll.vote(&[1]);
+        let (now, moves) = count.step(&poll);
+        assert!(moves && now[0].percent < 40. && now[0].shown < 0.5);
+        count.start = Instant::now().checked_sub(std::time::Duration::from_secs(9));
+        let (now, moves) = count.step(&poll);
+        assert_eq!((now[0].percent, now[1].percent, now[0].shown, moves), (75., 25., 1., false));
     }
 
     #[test]

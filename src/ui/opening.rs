@@ -253,6 +253,7 @@ impl Rustgram {
         {
             self.composer.update(cx, |field, cx| field.set(&text, cx));
         }
+        self.dust_forget(cx);
         self.bar = Default::default();
         self.send_menu = None;
         self.filter_menu = None;

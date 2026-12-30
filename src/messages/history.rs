@@ -4,7 +4,7 @@
 use crate::{
     kit::anim,
     kit::icons::icon,
-    telegram::model::{Media, MediaKind, Message, Reply},
+    telegram::model::{COVER, Media, MediaKind, Message, Reply},
     telegram::td::HISTORY,
     kit::theme::c,
     ui::{Row, Rustgram, Thread},
@@ -63,6 +63,16 @@ pub struct Shown {
     returns: Vec<i64>,
     /// Where the bubbles of the messages that are drawn lie
     pub bodies: Rc<RefCell<HashMap<i64, Bounds<Pixels>>>>,
+    /// The button of reactions beside the message under the mouse
+    pub corner: RefCell<crate::messages::corner::Corner>,
+    /// What has just been sent and flies to its place
+    pub sending: crate::messages::sending::Sending,
+    /// What the deleted messages have become
+    pub dusts: RefCell<crate::messages::dust::Dusts>,
+    /// Who runs the group
+    pub ranks: crate::messages::ranks::Ranks,
+    /// The polls whose votes were seen
+    pub counts: crate::messages::polls::Counts,
     /// How far the choosing of messages has come in
     pub choosing: Cell<Option<anim::Run>>,
     /// How many messages the bar of the chosen ones has counted last
@@ -208,9 +218,13 @@ pub fn quoted_part(text: &str, quote: &Quote) -> Option<Range<usize>> {
         here
     };
     let at = line.char_indices().find(reaches).map_or(line.len(), |(at, _)| at);
-    let found = line.match_indices(quote.text.as_str()).map(|(start, _)| start);
-    let start = found.min_by_key(|start| (start.abs_diff(at), *start < at))?;
-    Some(start..start + quote.text.len())
+    // What is hidden in a quote may be any sign of the text.
+    let found = line.char_indices().filter_map(|(start, _)| {
+        let mut signs = line[start..].char_indices();
+        let same = quote.text.chars().all(|sign| signs.next().is_some_and(|(_, own)| sign == own || sign == COVER));
+        same.then(|| start..signs.next().map_or(line.len(), |(end, _)| start + end))
+    });
+    found.min_by_key(|part| (part.start.abs_diff(at), part.start < at))
 }
 
 /// What has to be replaced to turn `old` rows into `new` ones: a range of the
@@ -1023,6 +1037,8 @@ mod tests {
         assert_eq!(quoted_part("да 🎲 да да", &quote("да", 1)), Some(0..4));
         assert_eq!(quoted_part("да 🎲 да да", &quote("да", 99)), Some(15..19));
         assert_eq!(quoted_part("one two", &quote("four", 0)), None);
+        // A quote with a part that is covered is found where that part is.
+        assert_eq!(quoted_part("да, но ёж тут", &quote("но ▚▚", 0)), Some(6..15));
         assert_eq!(quoted_part("one two", &quote("", 0)), None);
         // The message is edited while it is marked: the part moves or goes.
         assert_eq!(quoted_part("ещё one two", &quote("two", 0)), Some(11..14));

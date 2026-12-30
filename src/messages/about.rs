@@ -5,7 +5,7 @@ use crate::{
     kit::boxes::Dialog,
     kit::emoji,
     kit::input::TextInput,
-    telegram::model::{Card, CardKind, ChatKind, Message},
+    telegram::model::{Card, CardKind, Message},
     telegram::requests::reaction_text,
     kit::theme::c,
     ui::{Menu, Rustgram, avatar, menu_item},
@@ -15,7 +15,7 @@ use gpui::{
 };
 use tdlib_rs::{
     enums::{
-        AddedReactions, Chats, InputFile, MessageLink, MessageSender, MessageSenders, ReportChatResult,
+        Chats, InputFile, MessageLink, MessageSender, MessageSenders, ReportChatResult,
         ReportStoryResult,
         Stickers, StoryInteractionType, StoryInteractions,
     },
@@ -36,6 +36,14 @@ pub struct Crowd {
     message: i64,
     /// Nothing until Telegram has answered
     groups: Option<Vec<Group>>,
+    /// Whether it is the list of `messages/reacted.rs`
+    reacted: bool,
+}
+
+impl Crowd {
+    pub fn reacted() -> Self {
+        Self { title: "Реакции", reacted: true, ..Self::default() }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -74,7 +82,8 @@ fn same_question(answer: ReportStoryResult) -> ReportChatResult {
     }
 }
 
-fn who(sender: &MessageSender) -> i64 {
+/// The person or the chat that something is from
+pub fn who(sender: &MessageSender) -> i64 {
     match sender {
         MessageSender::User(user) => user.user_id,
         MessageSender::Chat(chat) => chat.chat_id,
@@ -82,7 +91,7 @@ fn who(sender: &MessageSender) -> i64 {
 }
 
 /// The entries of the menu after copying.
-pub fn entries(menu: &Menu, kind: ChatKind, scale: f32, cx: &mut Context<Rustgram>) -> Vec<Stateful<Div>> {
+pub fn entries(menu: &Menu, scale: f32, cx: &mut Context<Rustgram>) -> Vec<Stateful<Div>> {
     let message = &menu.message;
     let id = message.id;
     let mut items = Vec::new();
@@ -165,11 +174,6 @@ pub fn entries(menu: &Menu, kind: ChatKind, scale: f32, cx: &mut Context<Rustgra
             cx.listener(move |this, _, window, cx| this.ask_voters(id, window, cx)),
         ));
     }
-    if kind == ChatKind::Group && !message.reactions.is_empty() {
-        items.push(menu_item("reacted", "menu_read_reactions", "Кто поставил реакцию", scale).on_click(
-            cx.listener(move |this, _, window, cx| this.ask_reacted(id, window, cx)),
-        ));
-    }
     if menu.may_count {
         items.push(menu_item("message-stats", "menu_stats", "Статистика", scale).on_click(cx.listener(
             move |this, _, window, cx| {
@@ -243,7 +247,7 @@ impl Rustgram {
         let options: Vec<(String, i32)> = poll
             .map(|poll| poll.options.iter().map(|o| (o.text.clone(), o.votes)).collect())
             .unwrap_or_default();
-        let mut crowd = Crowd { title: "Кто голосовал", message, none: HIDDEN, groups: None };
+        let mut crowd = Crowd { title: "Кто голосовал", message, none: HIDDEN, groups: None, reacted: false };
         let Some(client) = self.td.as_ref().map(|td| td.client) else {
             let groups = options.into_iter().filter(|(_, votes)| *votes > 0).map(|(name, votes)| {
                 let people: Vec<_> =
@@ -278,45 +282,11 @@ impl Rustgram {
         .detach();
     }
 
-    fn ask_reacted(&mut self, message: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(chat) = self.selected else { return };
-        let mut crowd = Crowd { title: "Реакции", message, none: HIDDEN, groups: None };
-        let Some(client) = self.td.as_ref().map(|td| td.client) else {
-            let people = vec![(21, "👍".to_string()), (33, "🔥".to_string())];
-            crowd.groups = Some(vec![Group { name: String::new(), people, more: 0 }]);
-            self.ask(Dialog::Crowd(crowd), window, cx);
-            return;
-        };
-        self.ask(Dialog::Crowd(crowd), window, cx);
-        cx.spawn(async move |this, cx| {
-            let asked = functions::get_message_added_reactions(
-                chat, message, None, String::new(), PAGE, client,
-            );
-            let groups = match asked.await {
-                Ok(AddedReactions::AddedReactions(found)) => {
-                    let people: Vec<_> = found
-                        .reactions
-                        .iter()
-                        .map(|added| (who(&added.sender_id), reaction_text(&added.r#type)))
-                        .collect();
-                    let more = (found.total_count - people.len() as i32).max(0);
-                    vec![Group { name: String::new(), people, more }]
-                }
-                Err(error) => {
-                    eprintln!("TDLib: {} {}", error.code, error.message);
-                    Vec::new()
-                }
-            };
-            let _ = this.update(cx, |this, cx| this.fill_crowd(message, groups, cx));
-        })
-        .detach();
-    }
-
     /// Who has seen the user's own story
     pub fn ask_viewers(&mut self, story: i32, window: &mut Window, cx: &mut Context<Self>) {
         let message = story as i64;
         let none = "Пока никого. Через сутки после публикации список видно только с Premium.";
-        let mut crowd = Crowd { title: "Кто смотрел", none, message, groups: None };
+        let mut crowd = Crowd { title: "Кто смотрел", none, message, groups: None, reacted: false };
         let client = self.td.as_ref().map(|td| td.client);
         if client.is_none() {
             let people = vec![(3, "❤".to_string()), (13, String::new())];
@@ -357,7 +327,7 @@ impl Rustgram {
     /// Channels that Telegram finds similar to one
     pub fn ask_similar(&mut self, chat: i64, window: &mut Window, cx: &mut Context<Self>) {
         let none = "Telegram не нашёл похожих каналов.";
-        let mut crowd = Crowd { title: "Похожие каналы", none, message: chat, groups: None };
+        let mut crowd = Crowd { title: "Похожие каналы", none, message: chat, groups: None, reacted: false };
         let client = self.td.as_ref().map(|td| td.client);
         if client.is_none() {
             let people = vec![(101, String::new())];
@@ -390,6 +360,9 @@ impl Rustgram {
     }
 
     pub fn crowd_box(&self, crowd: &Crowd, cx: &mut Context<Self>) -> (&'static str, Div) {
+        if crowd.reacted {
+            return (crowd.title, self.reacted_box(cx));
+        }
         let dim = c("windowSubTextFg");
         let empty = match &crowd.groups {
             None => Some("Загрузка..."),

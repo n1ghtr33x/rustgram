@@ -78,7 +78,7 @@
 | Расшифровка голосовых и кружков | history/view/history_view_transcribe_button.cpp:77 | media/speech.rs:47, ui/message_menu.rs:102 | частично | через меню и отдельное окошко; нет кнопки у сообщения и текста под ним | S | платное |
 | Одноразовые голосовые и кружки | chat_helpers/ttl_media_layer_widget.cpp:507 | media/playback.rs:123, telegram/td/content.rs:463 | частично | играют как обычные, без отдельного слоя и пояснения | M | редкое |
 | Музыка: карточка с обложкой, длительностью и размером | history/view/media/history_view_document.cpp:546 | media/playback.rs:594, :605, :640 | есть | – | – | повседневное |
-| Спойлер на фото и видео | history/view/media/history_view_media_spoiler.h:19 | ui/pictures.rs:102, :154 | частично | плашка «Спойлер» вместо анимации частиц; открывается без эффекта | M | вид |
+| Спойлер на фото и видео | history/view/media/history_view_media_spoiler.h:19 | ui/pictures.rs:114, 173, kit/particles.rs:170, ui/message_menu.rs:106 | есть | – | – | вид |
 | Альбом мозаикой | history/view/media/history_view_media_grouped.cpp:72 | media/album.rs:181 | есть | – | – | повседневное |
 | Стикер в ленте: клик открывает набор | history/view/media/history_view_sticker.cpp:507 | ui/bubble.rs:183, people/strangers.rs:277 | есть | – | – | повседневное |
 
