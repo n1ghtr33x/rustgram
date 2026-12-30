@@ -570,6 +570,15 @@ impl Toasts {
         self.tick(cx);
     }
 
+    /// Takes everything away at once: behind the passcode nothing may fade.
+    pub fn clear(&self, cx: &mut App) {
+        let stack = &mut *self.0.borrow_mut();
+        stack.queue.clear();
+        for shown in stack.shown.drain(..).chain(stack.leaving.drain(..)).chain(stack.hide_all.take()) {
+            remove(shown.window, cx);
+        }
+    }
+
     pub fn close(&self, id: Key, cx: &mut App) {
         if id == ALL {
             let all: Vec<Shown> = {
@@ -808,6 +817,12 @@ fn remove(window: Option<AnyWindowHandle>, cx: &mut App) {
     .detach();
 }
 
+/// The answer that Enter sends. A window that goes away has sent its own already.
+fn outgoing(gone: bool, take: impl FnOnce() -> String) -> Option<String> {
+    let text = if gone { String::new() } else { take() };
+    Some(text.trim().to_string()).filter(|text| !text.is_empty())
+}
+
 impl Popup {
     fn height(&self) -> f32 {
         match (&self.note, &self.reply) {
@@ -828,13 +843,14 @@ impl Popup {
         let input = cx.new(|cx| {
             TextInput::new("Написать ответ...", cx)
         });
-        let sender = view.clone();
-        cx.subscribe(&input, move |_, event, cx| match event {
-            InputEvent::Submitted => {
-                let view = sender.clone();
-                cx.defer(move |cx| Self::send(&view, cx));
+        // The window has the field, so the field may not have the window.
+        let sender = view.downgrade();
+        cx.subscribe(&input, move |_, event, cx| {
+            let Some(view) = sender.upgrade() else { return };
+            match event {
+                InputEvent::Submitted => cx.defer(move |cx| Self::send(&view, cx)),
+                _ => view.update(cx, |_, cx| cx.notify()),
             }
-            _ => sender.update(cx, |_, cx| cx.notify()),
         })
         .detach();
         let all = view.update(cx, |this, cx| {
@@ -852,10 +868,9 @@ impl Popup {
 
     fn send(view: &Entity<Self>, cx: &mut App) {
         let this = view.read(cx);
-        let (Some(input), Some(note)) = (&this.reply, this.note.clone()) else { return };
-        let text = input.read(cx).text().trim().to_string();
-        let (id, main) = (this.id, this.main.clone());
-        if !text.is_empty() {
+        let (Some(input), Some(note)) = (this.reply.clone(), this.note.clone()) else { return };
+        let (id, main, gone) = (this.id, this.main.clone(), this.gone);
+        if let Some(text) = outgoing(gone, || input.update(cx, |input, cx| input.take(cx))) {
             let _ = main.update(cx, |main, cx| main.answer_toast(id, note, text, cx));
         }
     }
@@ -1076,6 +1091,16 @@ mod tests {
         assert_eq!(stack(1000., &[80.]), [913.]);
         assert_eq!(stack(1000., &[36., 80., 117.]), [746., 789., 876.]);
         assert!(stack(1000., &[]).is_empty());
+    }
+
+    #[test]
+    fn an_answer_is_sent_once() {
+        let mut field = " On my way ".to_string();
+        let mut enter = |gone| outgoing(gone, || std::mem::take(&mut field));
+        assert_eq!(enter(false).as_deref(), Some("On my way"));
+        // The window is not closed yet, or it fades away.
+        assert_eq!((enter(false), enter(true)), (None, None));
+        assert_eq!(outgoing(true, || "again".into()), None);
     }
 
     #[test]
