@@ -350,8 +350,8 @@ impl Rustgram {
             head(t("lng_settings_themes")).into_any_element(),
             self.theme_tiles(cx).into_any_element(),
         ]);
-        // SetupAnimations: only for those who have turned them off
-        if self.layout.still {
+        // SetupAnimations: only while they are turned off
+        if crate::kit::anim::STILL.load(std::sync::atomic::Ordering::Relaxed) {
             body.extend([
                 gap().into_any_element(),
                 row("moving", t("lng_settings_power_menu"), String::new())
@@ -364,6 +364,7 @@ impl Rustgram {
             page_row("settings-faq", "menu_faq", faq, String::new(), scale)
                 .on_click(cx.listener(|this, _, window, cx| this.open_faq(window, cx)))
                 .into_any_element(),
+            div().children(self.media_box(cx)).into_any_element(),
         ]);
         body
     }

@@ -474,7 +474,7 @@ impl Rustgram {
                 Kind::Telegram => fields.push(&edit.secret),
                 _ => fields.extend([&edit.user, &edit.password]),
             }
-            let body = div().child(div().flex().gap(px(20.)).children(kinds));
+            let body = div().child(div().flex().justify_between().children(kinds));
             return (body.children(fields.into_iter().map(field)), t("lng_ai_compose_tone_save"));
         }
         let Some(list) = &proxies.list else {
@@ -512,7 +512,8 @@ impl Rustgram {
             let more = open.then(|| {
                 div()
                     .flex()
-                    .gap(px(10.))
+                    .flex_wrap()
+                    .gap_x(px(10.))
                     .pl(px(52.))
                     .pb(px(8.))
                     .child(
