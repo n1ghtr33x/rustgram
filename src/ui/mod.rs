@@ -149,11 +149,13 @@ pub struct RowContext {
     pub strangers: std::collections::HashSet<i64>,
     /// Colour of one's own messages if the chat has a theme
     bubble: Option<gpui::Hsla>,
-    selecting: Selected,
+    pub selecting: Selected,
     /// Words to mark while the user searches
     marked: Option<String>,
     /// The chosen messages, while the user chooses
     pub chosen: Option<Rc<BTreeSet<i64>>>,
+    /// The messages whose files may not be saved
+    pub kept: std::collections::HashSet<i64>,
 }
 
 /// What was open a moment ago and still fades.
@@ -369,6 +371,8 @@ pub struct Rustgram {
     /// How many boxes for the account have been opened
     pub forms: u64,
     pub viewer: Option<Viewer>,
+    /// The message that plays only once and has a layer of its own
+    pub once: Option<crate::media::once::Once>,
     pub viewer_focus: FocusHandle,
     pub recordings: Recordings,
     /// Whether what is played has no sound
@@ -653,6 +657,7 @@ impl Rustgram {
             settings: None,
             forms: 0,
             viewer: None,
+            once: None,
             viewer_focus: cx.focus_handle(),
             recordings: Recordings::default(),
             muted: false,

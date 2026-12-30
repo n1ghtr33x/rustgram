@@ -562,7 +562,7 @@ mod tests {
     fn names_go_along_only_when_nothing_is_hidden() {
         let parcel = |nameless| {
             let messages = vec![message(7, "Лена"), message(5, "Лена"), message(7, "Лена")];
-            Parcel { from: 1, messages, nameless, may_hide: true }
+            Parcel { from: 1, messages, nameless, may_hide: true, at: None }
         };
         let told = |nameless, bare| {
             let request = request(&parcel(nameless), bare, How::default());

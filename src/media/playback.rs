@@ -13,6 +13,7 @@ use crate::{
     media::player::{Player, Source, Track},
     media::player_bar::{self, Repeat},
     media::round_float,
+    media::speech,
     media::stream::Remote,
     kit::theme::c,
     ui::{PLAY, Progress, RowContext, Rustgram, length_plate, play_circle},
@@ -54,6 +55,14 @@ pub enum Action {
 }
 
 impl Rustgram {
+    /// A click on a file. A picture that was sent as a file is looked at, not
+    /// looked for in its folder.
+    fn file_press(&mut self, chat: i64, message: i64, file: i32, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.view_file(chat, message, window, cx) && !self.theme_file_view(chat, message, window, cx) {
+            self.press(chat, message, file, Action::Reveal, cx);
+        }
+    }
+
     /// A click on a video, voice message or file: downloads it first if needed.
     pub fn press(
         &mut self,
@@ -93,6 +102,12 @@ impl Rustgram {
         } else {
             self.download_listed((chat, message), file, None, cx);
         }
+    }
+
+    /// The messages of a chat whose files may not be saved
+    pub fn media_kept(&self, chat: i64) -> std::collections::HashSet<i64> {
+        let Some(chat) = self.chat(chat) else { return Default::default() };
+        chat.messages.iter().filter(|message| chat.protected || message.kept).map(|message| message.id).collect()
     }
 
     /// `transfer` for the messages of this account
@@ -196,6 +211,7 @@ impl Rustgram {
             None => return,
         };
         self.stop_playing(cx);
+        self.once_begins(chat, message);
         self.room_quiet_others(cx);
         self.mark_opened(chat, message, cx);
         // What is around it, for the list and for the track that comes next
@@ -324,7 +340,7 @@ impl Rustgram {
         // Pulled down to nothing it is as good as muted, and comes back too.
         self.muted = !self.muted && player_bar::volume() > 0.;
         if !self.muted && player_bar::volume_back() {
-            self.layout.save();
+            self.media_settings_save(cx);
         }
         if let Some(player) = self.playing.borrow().as_ref() {
             if !player.track.film {
@@ -345,6 +361,7 @@ impl Rustgram {
 
     pub fn stop_playing(&mut self, cx: &mut Context<Self>) {
         self.play_number += 1;
+        self.once_ends(cx);
         self.pip_close(cx);
         let player = self.playing.borrow_mut().take();
         if let Some(player) = player {
@@ -438,13 +455,9 @@ fn presser(
     let (view, chat) = (context.view.clone(), context.chat);
     move |_, window, cx| {
         cx.stop_propagation();
-        let _ = view.update(cx, |this, cx| {
-            // A picture that was sent as a file is looked at, not looked for in its folder.
-            let shown = action == Action::Reveal
-                && (this.view_file(chat, message, window, cx) || this.theme_file_view(chat, message, window, cx));
-            if !shown {
-                this.press(chat, message, file, action, cx);
-            }
+        let _ = view.update(cx, |this, cx| match action {
+            Action::Reveal => this.file_press(chat, message, file, window, cx),
+            _ => this.press(chat, message, file, action, cx),
         });
     }
 }
@@ -457,7 +470,13 @@ pub fn viewing(
     let (view, chat) = (context.view.clone(), context.chat);
     move |_, window, cx| {
         cx.stop_propagation();
-        let _ = view.update(cx, |this, cx| this.view_message(chat, message, window, cx));
+        let _ = view.update(cx, |this, cx| {
+            // The small picture of a file does what the rest of its row does.
+            match this.message(chat, message).filter(|message| message.media.is_none()).and_then(|message| message.card.as_ref()) {
+                Some(card) => this.file_press(chat, message, card.file, window, cx),
+                None => this.view_message(chat, message, window, cx),
+            }
+        });
     }
 }
 
@@ -543,7 +562,9 @@ pub fn overlay(
         .children(status.map(|text| match film {
             true => {
                 let size = autoplay::size_of(clip.file, context);
-                let press = (!loaded && w >= CORNER).then(|| presser(context, message, clip.file, Action::Load));
+                // Gif::downloadInCorner: a protected film is only looked at.
+                let saves = !loaded && w >= CORNER && !context.kept.contains(&message);
+                let press = saves.then(|| presser(context, message, clip.file, Action::Load));
                 film_plate(text, (transfer, size), press, silent.is_some(), scale)
             }
             false => length_plate(text).when(circle, |el| el.left_0().top(px(h - 22.))),
@@ -958,7 +979,8 @@ pub fn card_row(
         _ => model::file_size(card.size),
     };
     let action = if sounds { Action::Play } else { Action::Reveal };
-    let room = width - CARD_TEXT;
+    let words = speech::button(message, out, context);
+    let room = width - CARD_TEXT - speech::button_room(message, context.chat);
     let line = || div().absolute().left(px(CARD_TEXT)).w(px(room));
     let row = div()
         .id(("card", message.id as u64))
@@ -973,6 +995,7 @@ pub fn card_row(
             el.child(seen.absolute().size_0())
         })
         .on_click(presser(context, message.id, card.file, action))
+        .children(words.map(|button| div().absolute().right_0().top_0().child(button)))
         .children(player.and_then(|player| {
             // paintPlaybackBlobs: the shapes behind the button of a voice
             // message that is played follow how loud it is where it plays.
@@ -1016,7 +1039,14 @@ pub fn card_row(
                     name,
                     pick("historyFileInIconFg", "historyFileOutIconFg"),
                     scale,
-                ))),
+                )))
+                // TTLRectFromInner: it is heard only once.
+                .when(message.vanishes && matches!(card.kind, CardKind::Voice { .. }), |el| {
+                    let sign = icon("chat_mini_media_once", pick("historyFileInIconFg", "historyFileOutIconFg"), scale);
+                    let badge = div().absolute().right_0().bottom_0().size(px(17.)).rounded_full().border_1();
+                    let badge = badge.border_color(pick("msgInBg", "msgOutBg")).bg(pick("msgFileInBg", "msgFileOutBg"));
+                    el.child(badge.flex().items_center().justify_center().child(sign))
+                }),
         )
         .child(
             line()

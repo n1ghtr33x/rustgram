@@ -1,8 +1,8 @@
 //! What comes and plays by itself in each kind of chats
 //! (data_auto_download.cpp of Telegram Desktop), kept in `layout.txt`.
 
-use crate::{app::layout::Layout, media::{cache, power, round_float, viewer_film}, telegram::model::ChatKind, ui::Rustgram};
-use gpui::{App, EntityId, WeakEntity};
+use crate::{app::layout::Layout, media::{cache, power, round_float, viewer_film}, people::media, telegram::model::ChatKind, ui::Rustgram};
+use gpui::{App, Context, Entity, EntityId, WeakEntity};
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
@@ -102,6 +102,23 @@ pub fn seen(view: &WeakEntity<Rustgram>, chat: i64, file: i32, size: i64, cx: &m
 }
 
 impl Rustgram {
+    /// Writes down how films and the player are set. Those settings are common
+    /// to all the windows, and only the main one has the file.
+    pub fn media_settings_save(&self, cx: &mut Context<Self>) {
+        self.layout.save();
+        if self.windows.kind.is_none() {
+            return;
+        }
+        let (number, others) = (self.number, self.room_others(cx));
+        // Another window may be the one that has asked for it.
+        cx.defer(move |cx| {
+            let main = |view: &&Entity<Self>| view.read(cx).windows.kind.is_none() && view.read(cx).number == number;
+            if let Some(main) = others.iter().find(main) {
+                main.read(cx).layout.save();
+            }
+        });
+    }
+
     /// Whether something of this size comes or plays by itself in such a chat.
     pub fn comes_alone(&self, chat: (i64, ChatKind), kind: Kind, size: i64) -> bool {
         // Photos have no size worth asking about.
@@ -149,7 +166,7 @@ pub fn lines() -> String {
             lines += &format!("{name} = {}\n", chats.iter().map(i64::to_string).collect::<Vec<_>>().join(" "));
         }
     }
-    lines + &viewer_film::lines() + &round_float::lines() + &cache::lines() + &power::lines()
+    lines + &viewer_film::lines() + &round_float::lines() + &cache::lines() + &power::lines() + &media::lines()
 }
 
 /// Takes one of those lines. Returns whether it was one.
@@ -160,7 +177,7 @@ pub fn read(name: &str, value: &str) -> bool {
         return true;
     }
     let Some(source) = NAMES.iter().position(|known| *known == name) else {
-        return [viewer_film::read, round_float::read, cache::read, power::read].iter().any(|read| read(name, value));
+        return [viewer_film::read, round_float::read, cache::read, power::read, media::read].iter().any(|read| read(name, value));
     };
     let numbers: Vec<u32> = value.split_whitespace().filter_map(|n| n.parse().ok()).collect();
     if let Ok(limits) = Limits::try_from(numbers) {

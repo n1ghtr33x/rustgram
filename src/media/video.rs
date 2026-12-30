@@ -229,10 +229,19 @@ impl Film {
     }
 
     pub fn rewind(&mut self) -> Result<()> {
-        // SAFETY: a position of zero in the usual units.
-        unsafe { self.reader.SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(0i64))? };
-        Ok(())
+        self.seek(Duration::ZERO)
     }
+
+    /// The next picture is the last one before `to` that stands on its own.
+    pub fn seek(&mut self, to: Duration) -> Result<()> {
+        go_to(&self.reader, to)
+    }
+}
+
+fn go_to(reader: &IMFSourceReader, to: Duration) -> Result<()> {
+    // SAFETY: a position in the usual units, of 100 ns.
+    unsafe { reader.SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from((to.as_nanos() / 100) as i64))? };
+    Ok(())
 }
 
 /// How good a size and speed of a camera is: 720 lines and 30 pictures a second
@@ -273,43 +282,84 @@ fn upright(frame: RgbImage, shown_width: u32, turn: u32) -> RgbImage {
     }
 }
 
-/// The sound of a file as one channel with 48000 samples a second.
-pub fn sound(path: &Path, longest: Duration) -> Result<Vec<i16>> {
-    const AUDIO: u32 = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
+/// The sound of a file from a moment on, as one channel with 48000 samples a second
+pub struct Sound {
+    reader: IMFSourceReader,
+    begin: Duration,
+}
+
+impl Sound {
+    const STREAM: u32 = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
     const RATE: u32 = 48000;
-    start_media_foundation()?;
-    let most = (longest.as_secs_f64() * RATE as f64) as usize;
-    let mut samples = Vec::new();
-    // SAFETY: COM calls with valid arguments; the buffer stays locked while its
-    // bytes are being copied.
-    unsafe {
-        let reader = MFCreateSourceReaderFromURL(&HSTRING::from(path.as_os_str()), None)?;
-        reader.SetStreamSelection(ALL, false)?;
-        reader.SetStreamSelection(AUDIO, true)?;
-        let wanted = MFCreateMediaType()?;
-        wanted.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
-        wanted.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM)?;
-        wanted.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
-        wanted.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, RATE)?;
-        wanted.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 1)?;
-        wanted.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 2)?;
-        wanted.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, RATE * 2)?;
-        reader.SetCurrentMediaType(AUDIO, None, &wanted)?;
-        while samples.len() < most {
-            let (mut flags, mut sample) = (0, None);
-            reader.ReadSample(AUDIO, 0, None, Some(&mut flags), None, Some(&mut sample))?;
-            if let Some(sample) = sample {
-                let buffer = sample.ConvertToContiguousBuffer()?;
-                let (mut start, mut size) = (std::ptr::null_mut(), 0);
-                buffer.Lock(&mut start, None, Some(&mut size))?;
-                let data = std::slice::from_raw_parts(start, size as usize);
-                samples.extend(data.chunks_exact(2).map(|s| i16::from_le_bytes([s[0], s[1]])));
-                buffer.Unlock()?;
+
+    pub fn open(path: &Path, begin: Duration) -> Result<Self> {
+        start_media_foundation()?;
+        // SAFETY: COM calls with valid arguments.
+        let reader = unsafe {
+            let reader = MFCreateSourceReaderFromURL(&HSTRING::from(path.as_os_str()), None)?;
+            reader.SetStreamSelection(ALL, false)?;
+            reader.SetStreamSelection(Self::STREAM, true)?;
+            let wanted = MFCreateMediaType()?;
+            wanted.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+            wanted.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM)?;
+            wanted.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
+            wanted.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, Self::RATE)?;
+            wanted.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 1)?;
+            wanted.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 2)?;
+            wanted.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, Self::RATE * 2)?;
+            reader.SetCurrentMediaType(Self::STREAM, None, &wanted)?;
+            reader
+        };
+        if !begin.is_zero() {
+            go_to(&reader, begin)?;
+        }
+        Ok(Self { reader, begin })
+    }
+
+    /// The next part, or nothing at the end
+    pub fn next(&mut self) -> Result<Option<Vec<i16>>> {
+        loop {
+            let (mut flags, mut time, mut sample) = (0, 0, None);
+            // SAFETY: COM calls with valid arguments; the buffer stays locked
+            // while its bytes are being copied.
+            let mut samples: Vec<i16> = unsafe {
+                self.reader.ReadSample(Self::STREAM, 0, None, Some(&mut flags), Some(&mut time), Some(&mut sample))?;
+                match sample {
+                    Some(sample) => {
+                        let buffer = sample.ConvertToContiguousBuffer()?;
+                        let (mut start, mut size) = (std::ptr::null_mut(), 0);
+                        buffer.Lock(&mut start, None, Some(&mut size))?;
+                        let data = std::slice::from_raw_parts(start, size as usize);
+                        let samples = data.chunks_exact(2).map(|s| i16::from_le_bytes([s[0], s[1]])).collect();
+                        buffer.Unlock()?;
+                        samples
+                    }
+                    None => Vec::new(),
+                }
+            };
+            // It goes on from a little before the moment that was asked for.
+            let early = self.begin.saturating_sub(Duration::from_nanos(time.max(0) as u64 * 100));
+            let early = (early.as_secs_f64() * Self::RATE as f64) as usize;
+            samples.drain(..early.min(samples.len()));
+            if !samples.is_empty() {
+                return Ok(Some(samples));
             }
             if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
-                break;
+                return Ok(None);
             }
         }
+    }
+}
+
+/// The same all at once, up to a length
+pub fn sound(path: &Path, longest: Duration) -> Result<Vec<i16>> {
+    let most = (longest.as_secs_f64() * Sound::RATE as f64) as usize;
+    let mut sound = Sound::open(path, Duration::ZERO)?;
+    let mut samples = Vec::new();
+    while samples.len() < most
+        && let Some(part) = sound.next()?
+    {
+        samples.extend(part);
     }
     samples.truncate(most);
     Ok(samples)

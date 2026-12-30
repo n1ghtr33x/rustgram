@@ -378,7 +378,7 @@ impl Rustgram {
                 return this.notify_user(t("lng_forward_cant").into(), cx);
             }
             let may_hide = rights.iter().all(|right| right.copy);
-            this.ask_forward(Parcel { from, messages, nameless: false, may_hide }, window, cx);
+            this.ask_forward(Parcel { from, messages, nameless: false, may_hide, at: None }, window, cx);
             match to.1 {
                 0 => this.passing_choose(to.0, window, cx),
                 topic => this.passing_put(to.0, topic, window, cx),

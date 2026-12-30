@@ -94,6 +94,7 @@ impl Rustgram {
             CustomEmoji { emoji: "🚀".into(), media: Some(model::demo_stickers()[2].media()) },
         );
         self.add_demo_transfer(cx);
+        self.add_demo_media();
         self.add_demo_effects(cx);
         self.add_demo_bots(cx);
         self.rebuild();
@@ -366,6 +367,7 @@ impl Rustgram {
             film: false,
             above: false,
             instant: false,
+            more: Vec::new(),
         };
         chat.messages = (1..=72)
             .map(|id| {
@@ -391,9 +393,86 @@ impl Rustgram {
                         };
                         message.card = Some(model::Card { file: 9, size: 21959, kind });
                     }
+                    7 if id % 16 == 7 => message.media = Some(model::demo_media(MediaKind::Circle)),
+                    7 => {
+                        let kind = CardKind::Voice { seconds: 3, shape: vec![9; 60], heard: true };
+                        message.card = Some(model::Card { file: 8, size: 10941, kind });
+                    }
                     _ => message.media = Some(model::demo_media(MediaKind::Photo)),
                 }
                 message
+            })
+            .collect();
+        chat.last = chat.messages.last().cloned();
+        self.chats.push(chat);
+    }
+
+    /// What media can be besides the ordinary: `--demo=9230` opens it. A
+    /// picture sent as a file that has not come, one with a long caption, those
+    /// that are seen or heard once, a film with chapters, what is said, and a
+    /// film that may not be saved.
+    fn add_demo_media(&mut self) {
+        const CHAT: i64 = 9230;
+        let mut chat = model::Chat::new(CHAT, ChatKind::Private, "Лена Соколова");
+        (chat.loaded, chat.complete, chat.start) = (true, true, 0);
+        chat.status = "был(а) недавно".into();
+        chat.place(model::ALL, 1, false);
+        let kind = |seconds, heard| CardKind::Voice { seconds, shape: (0..100).map(|i| (i * 7 % 31) as u8).collect(), heard };
+        let voice = |heard| Some(Card { file: 8, size: 10941, kind: kind(3, heard) });
+        let media = |kind| Some(model::demo_media(kind));
+        let long = "Длинная подпись к фотографии, которой не хватает места под ней. ".repeat(30);
+        let chapters = "0:00 Начало\n0:01 Середина пути\n0:02 Конец";
+        let small = Media { width: 320., height: 214., ..model::demo_media(MediaKind::Photo) };
+        let kind = CardKind::Document { name: "Фото 1.jpg".into(), thumb: Some(Box::new(small)) };
+        let times = chapters.match_indices("0:0").zip(0..).map(|((at, _), seconds)| crate::messages::rich::Entity {
+            range: at..at + 4,
+            kind: crate::messages::rich::Kind::Link(crate::messages::rich::Link::Time(seconds)),
+        });
+        let covered = Some(Media { veiled: true, ..model::demo_media(MediaKind::Photo) });
+        // An album behind a link, and an article with pictures
+        let still = Media { clip: None, motion: None, kind: MediaKind::Photo, ..model::demo_media(MediaKind::Video) };
+        let page = |url: &str, more: Vec<Media>| crate::messages::previews::Page {
+            url: url.into(),
+            site: "Example".into(),
+            title: "Снимки с прогулки".into(),
+            picture: media(MediaKind::Photo),
+            large: true,
+            instant: more.is_empty(),
+            more,
+            ..Default::default()
+        };
+        let mut unsaved = media(MediaKind::Video);
+        if let Some(clip) = unsaved.as_mut().and_then(|media| media.clip.as_mut()) {
+            clip.file = 9232;
+        }
+        let link = |url: &str, more| Message { text: url.into(), page: Some(page(url, more)), ..Message::default() };
+        let messages = [
+            // Its file comes only when it is asked for.
+            Message { card: Some(Card { file: 9231, size: 21959, kind }), ..Message::default() },
+            Message { media: media(MediaKind::Photo), text: long, ..Message::default() },
+            Message { media: media(MediaKind::Video), text: chapters.into(), entities: times.collect(), ..Message::default() },
+            Message { media: covered.clone(), vanishes: true, ..Message::default() },
+            Message { media: covered, vanishes: true, ..Message::default() },
+            Message { card: voice(false), vanishes: true, ..Message::default() },
+            Message { media: media(MediaKind::Circle), vanishes: true, ..Message::default() },
+            Message { card: voice(true), vanishes: true, out: true, ..Message::default() },
+            Message { card: voice(true), ..Message::default() },
+            Message { card: voice(true), out: true, ..Message::default() },
+            Message { media: media(MediaKind::Circle), ..Message::default() },
+            Message { media: media(MediaKind::Circle), out: true, ..Message::default() },
+            link("https://example.com/album", vec![still]),
+            link("https://example.com/story", Vec::new()),
+            Message { media: unsaved, kept: true, ..Message::default() },
+        ];
+        chat.messages = messages
+            .into_iter()
+            .zip(1..)
+            .map(|(message, id)| Message {
+                id,
+                sender_id: if message.out { self.me } else { CHAT },
+                sender: if message.out { "Вы".into() } else { chat.title.clone() },
+                date: model::now() - 7200 + id * 60,
+                ..message
             })
             .collect();
         chat.last = chat.messages.last().cloned();
@@ -465,6 +544,7 @@ impl Rustgram {
             return (None, Some(card));
         }
         let (kind, label) = match photo.film {
+            Some(_) if photo.gif() => (MediaKind::Gif, "GIF"),
             Some(_) => (MediaKind::Video, "Видео"),
             None => (MediaKind::Photo, "Фотография"),
         };

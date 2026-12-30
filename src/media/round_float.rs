@@ -322,7 +322,7 @@ impl Rustgram {
         let whole = numbers(window.viewport_size().into());
         let closed = inside(at, whole) < 0.5;
         CORNER.set(nearest(&self.round_columns(window), at));
-        self.layout.save();
+        self.media_settings_save(cx);
         ROUND.with_borrow_mut(|round| {
             let Some(round) = round.get_mut(&own) else { return };
             round.dropped = Some((at, Instant::now()));

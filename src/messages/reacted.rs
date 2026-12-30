@@ -273,7 +273,7 @@ impl Rustgram {
     /// The list with its tabs, in the box for people.
     pub fn reacted_box(&self, cx: &mut Context<Self>) -> Div {
         let Some(reacted) = &self.effects.reacted else { return div() };
-        let scale = crate::messages::reactions::pixels();
+        let scale = crate::messages::reactions::pixels(cx.entity_id());
         let tabs = reacted.tabs.iter().enumerate().map(|(i, (tab, count))| {
             let on = *tab == reacted.tab;
             let color = c(if on { "activeButtonFg" } else { "windowFg" });

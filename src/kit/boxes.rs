@@ -44,7 +44,6 @@ pub enum Dialog {
     QuickAction,
     /// Channels that can stand in the profile, once they are known
     OwnChannel(Option<Vec<i64>>),
-    Speech(crate::media::speech::Speech),
     /// Choosing people or a chat for a bot
     Hand(crate::bots::asks::Hand),
     /// Whether the user takes part
@@ -826,11 +825,6 @@ impl Rustgram {
             Dialog::Seen { .. } | Dialog::Export { .. } | Dialog::Boosts(_) => {}
             Dialog::Giveaway(_) | Dialog::Status(_) | Dialog::Calls(_) => {}
             Dialog::Color | Dialog::OwnChannel(_) | Dialog::NewStickers(_) => {}
-            Dialog::Speech(speech) => {
-                if let Some(Ok(text)) = speech.result.filter(|_| !speech.kept) {
-                    self.copy_text(text, cx);
-                }
-            }
             Dialog::Dates { .. } | Dialog::Sender { .. } => {}
             Dialog::Sure(sure) => self.do_sure(sure, window, cx),
             Dialog::Secret(ask) => self.do_secret(ask, window, cx),
@@ -1293,11 +1287,6 @@ impl Rustgram {
                 (t("lng_settings_channel_label"), self.own_channel_box(ids.as_deref(), cx), "", "lightButtonFg")
             }
             Dialog::Calls(log) => (t("lng_call_box_title"), self.calls_box(log, scale, cx), "", "lightButtonFg"),
-            Dialog::Speech(speech) => {
-                let ready = matches!(speech.result, Some(Ok(_))) && !speech.kept;
-                let action = if ready { t("lng_group_invite_context_copy") } else { "" };
-                (t("lng_settings_transcription"), self.speech_box(speech), action, "lightButtonFg")
-            }
             Dialog::Hand(hand) => {
                 let (title, body, action) = self.hand_box(hand, cx);
                 (title, body, action, hand.color())
@@ -1444,7 +1433,7 @@ impl Rustgram {
             // showDiscardBox of history_view_voice_record_bar.cpp
             Dialog::Discard(asked) => {
                 use crate::kit::lang::t;
-                ("", text(t(asked.words).into()), t("lng_record_lock_discard"), "attentionButtonFg")
+                ("", text(t(asked.words).into()), t(asked.act), "attentionButtonFg")
             }
         };
         let cancel = match dialog {

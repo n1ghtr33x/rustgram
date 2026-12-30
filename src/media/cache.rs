@@ -623,7 +623,7 @@ impl Rustgram {
                 LIMITS.set(Some(choose(limits(), limit, value)));
                 let _ = view.update(cx, |this, cx| {
                     if done {
-                        this.layout.save();
+                        this.media_settings_save(cx);
                         this.trim_cache(cx);
                     }
                     cx.notify();

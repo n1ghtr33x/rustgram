@@ -5,6 +5,7 @@
 mod crop;
 pub mod draw;
 mod enhance;
+mod film;
 pub mod frame;
 mod legend;
 mod paint;
@@ -64,10 +65,17 @@ pub type Edited = (PathBuf, Edits, Scene);
 /// What the window keeps of the editor
 #[derive(Default)]
 pub struct State {
-    open: Option<Entity<Editor>>,
-    ghost: RefCell<anim::Ghost<Entity<Editor>>>,
+    open: Option<Open>,
+    ghost: RefCell<anim::Ghost<Open>>,
     /// The menu of a photo in the box
     offer: Option<(usize, Point<Pixels>)>,
+}
+
+/// The editor of a photo or of a film
+#[derive(Clone)]
+enum Open {
+    Photo(Entity<Editor>),
+    Film(Entity<film::Cutter>),
 }
 
 /// A part of the photo as a layer needs it: how large it is in the pixels of
@@ -214,7 +222,11 @@ pub struct Editor {
 impl Rustgram {
     /// Opens the editor for a photo of the box.
     pub fn editor_open(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(photo) = self.photos.get(index).filter(|photo| !self.as_files && can_edit(photo)) else { return };
+        let Some(photo) = self.photos.get(index).filter(|photo| !self.as_files && opens(photo)) else { return };
+        if photo.film.is_some() {
+            let film = photo.clone();
+            return self.editor_open_film(&film, window, cx);
+        }
         let (source, before, scene) = match &photo.edits {
             Some(edited) => (**edited).clone(),
             None => (photo.original.clone(), Edits::default(), Scene::default()),
@@ -225,7 +237,7 @@ impl Rustgram {
         let editor = cx.new(|cx| Editor::new(owner, which, source, before, scene, brushes, cx));
         editor.update(cx, |editor, cx| editor.load(seen, window, cx));
         window.focus(&editor.focus_handle(cx), cx);
-        self.editor.open = Some(editor);
+        self.editor.open = Some(Open::Photo(editor));
         cx.notify();
     }
 
@@ -245,7 +257,7 @@ impl Rustgram {
             editor.load(seen, window, cx)
         });
         window.focus(&editor.focus_handle(cx), cx);
-        self.editor.open = Some(editor);
+        self.editor.open = Some(Open::Photo(editor));
         cx.notify();
     }
 
@@ -267,6 +279,13 @@ impl Rustgram {
                 this.editor.offer = None;
                 this.mark_voice(index, cx);
             })),
+            false if photo.film.is_some() => {
+                let words = t("lng_context_edit_video");
+                menu_item("editor-film", "menu_edit", words, scale).on_click(cx.listener(move |this, _, window, cx| {
+                    this.editor.offer = None;
+                    this.editor_open(index, window, cx);
+                }))
+            }
             false => menu_item("editor-draw", "menu_edit", draw, scale).on_click(cx.listener(move |this, _, window, cx| {
                 this.editor.offer = None;
                 this.editor_open(index, window, cx);
@@ -279,7 +298,7 @@ impl Rustgram {
     }
 
     fn editor_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(editor) = self.editor.open.take() {
+        if let Some(Open::Photo(editor)) = self.editor.open.take() {
             let brushes = editor.read(cx).brushes.line();
             if self.layout.brushes != brushes {
                 self.layout.brushes = brushes;
@@ -300,8 +319,11 @@ impl Rustgram {
             cx.notify();
             return true;
         }
-        let Some(editor) = self.editor.open.clone() else { return false };
-        editor.update(cx, |editor, cx| editor.cancel(window, cx));
+        match self.editor.open.clone() {
+            None => return false,
+            Some(Open::Photo(editor)) => editor.update(cx, |editor, cx| editor.cancel(window, cx)),
+            Some(Open::Film(film)) => film.update(cx, |film, cx| film.cancel(window, cx)),
+        }
         true
     }
 
@@ -313,7 +335,10 @@ impl Rustgram {
 
     /// Where the keys go while the editor is open
     pub fn editor_focus(&self, cx: &gpui::App) -> Option<FocusHandle> {
-        self.editor.open.as_ref().map(|editor| editor.focus_handle(cx))
+        self.editor.open.as_ref().map(|open| match open {
+            Open::Photo(editor) => editor.focus_handle(cx),
+            Open::Film(film) => film.focus_handle(cx),
+        })
     }
 
     /// The editor over the box, also while it fades away
@@ -321,7 +346,10 @@ impl Rustgram {
         let gone = self.editor.ghost.borrow_mut().step(self.editor.open.as_ref(), Instant::now());
         let seen = gone.as_ref().map(|(_, seen)| *seen);
         let editor = self.editor.open.clone().or(gone.map(|(editor, _)| editor))?;
-        let id = ("editor-in", editor.entity_id());
+        let (id, editor) = match editor {
+            Open::Photo(editor) => (("editor-in", editor.entity_id()), editor.into_any_element()),
+            Open::Film(film) => (("editor-in", film.entity_id()), film.into_any_element()),
+        };
         Some(anim::with_seen(seen, || {
             let again = canvas(
                 move |_, window, _| {
@@ -342,6 +370,49 @@ impl Rustgram {
 /// A photo, and not a video or a file
 pub fn can_edit(photo: &Attachment) -> bool {
     photo.film.is_none() && !photo.plain
+}
+
+/// What a click in the box opens in an editor
+pub fn opens(photo: &Attachment) -> bool {
+    can_edit(photo) || photo.film.is_some() && !photo.plain
+}
+
+/// The window behind the editor, out of focus
+fn blurred(seen: Option<RgbaImage>) -> Option<Arc<RenderImage>> {
+    let seen = seen?;
+    // An eighth of the size: what is blurred has no small things. The fast
+    // blur leaves black holes here and there.
+    let small = imageops::thumbnail(&seen, seen.width() / 8 + 1, seen.height() / 8 + 1);
+    Some(opaque_bgra(imageops::blur(&small, 3.)))
+}
+
+/// The dark veil over the blurred window: half at night, more by day
+fn behind(back: Option<Arc<RenderImage>>, whole: gpui::Size<Pixels>) -> impl IntoElement {
+    let veil = gpui::black().opacity(if c("windowBg").l < 0.5 { 0.5 } else { 0.75 });
+    let behind = canvas(
+        |_, _, _| {},
+        move |area, _, window, _| {
+            if let Some(back) = back {
+                let whole = Bounds::new(Point::default(), whole);
+                let _ = window.paint_image(whole, whole, Default::default(), back, 0, false);
+            }
+            window.paint_quad(gpui::fill(area, veil));
+        },
+    );
+    behind.absolute().size_full()
+}
+
+/// Closes the editor and maybe tells why.
+fn leave(owner: WeakEntity<Rustgram>, tell: Option<&'static str>, window: &mut Window, cx: &mut gpui::App) {
+    // Not from within: the window is drawing or handling this very editor.
+    window.defer(cx, move |window, cx| {
+        let _ = owner.update(cx, |app, cx| {
+            app.editor_close(window, cx);
+            if let Some(text) = tell {
+                app.notify_user(text.into(), cx);
+            }
+        });
+    });
 }
 
 /// What goes into the box after the editor
@@ -432,12 +503,7 @@ impl Editor {
 
     /// Reads the photo and blurs the window behind, both in the background.
     fn load(&mut self, seen: Option<RgbaImage>, window: &mut Window, cx: &mut Context<Self>) {
-        let blurred = cx.background_executor().spawn(async move {
-            let seen = seen?;
-            // A quarter of the size: what is blurred has no small things.
-            let small = imageops::thumbnail(&seen, seen.width() / 4 + 1, seen.height() / 4 + 1);
-            Some(opaque_bgra(imageops::fast_blur(&small, 6.)))
-        });
+        let blurred = cx.background_executor().spawn(async move { blurred(seen) });
         let source = self.source.clone();
         let read = cx.background_executor().spawn(async move {
             // The fonts of the words on the photo take a while the first time.
@@ -485,16 +551,7 @@ impl Editor {
     }
 
     fn leave(&mut self, tell: Option<&'static str>, window: &mut Window, cx: &mut Context<Self>) {
-        let owner = self.owner.clone();
-        // Not from within: the window is drawing or handling this very editor.
-        window.defer(cx, move |window, cx| {
-            let _ = owner.update(cx, |app, cx| {
-                app.editor_close(window, cx);
-                if let Some(text) = tell {
-                    app.notify_user(text.into(), cx);
-                }
-            });
-        });
+        leave(self.owner.clone(), tell, window, cx);
     }
 
     /// Done: from the painting back to the crop, and from there into the box
@@ -716,6 +773,13 @@ impl Editor {
             }
             return;
         }
+        if self.picker_typed(window, cx) {
+            if place.as_deref() == Some("escape") {
+                cx.stop_propagation();
+                self.picker_escape(window, cx);
+            }
+            return;
+        }
         // Nothing below the editor hears a key.
         cx.stop_propagation();
         // Nothing is done under a hand that is drawing: preventHandleKeyPress.
@@ -921,33 +985,6 @@ impl Editor {
             .children(field)
     }
 
-    /// EdgeButton: Cancel and Done at the ends of a bar
-    fn edge_button(&self, id: &'static str, label: &'static str, color: &'static str) -> Stateful<Div> {
-        let back = div()
-            .absolute()
-            .inset(px(4.)) // photoEditorEdgeButtonMargins
-            .rounded_full()
-            .overflow_hidden()
-            .group_hover(id, |s| s.bg(c("shadowFg")))
-            .child(anim::ripple_of("ripple", anim::Shape::Rounded(20.), "shadowFg"));
-        let button = div()
-            .id(id)
-            .group(id)
-            .relative()
-            .h_full()
-            .px(px(22.)) // photoEditorTextButtonPadding
-            .rounded_full()
-            .flex()
-            .items_center()
-            .text_size(px(14.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(c(color))
-            .cursor_pointer()
-            .child(back)
-            .child(label);
-        key_stop(button, "shadowFg")
-    }
-
     /// An IconButton of a bar. `on` gives it the colour of what is chosen.
     fn icon_button(&self, id: &'static str, name: &'static str, on: bool, scale: f32) -> Stateful<Div> {
         self.icon_button_as(id, name, on.then_some("lightButtonFg"), scale)
@@ -987,47 +1024,15 @@ impl Editor {
         div().id(id).relative().child(place.absolute().size_full())
     }
 
-    /// ButtonBar: the buttons with the same room between them, and what is at
-    /// one end takes as much as what is at the other
-    fn bar(&self, first: Stateful<Div>, middle: Vec<AnyElement>, last: Stateful<Div>, window: &Window) -> Div {
-        // Both words in the font of these buttons, with their paddings
-        let wide = |text| crate::ui::measure(text, 1000., FontWeight::SEMIBOLD, window).0 / 13. * 14. + 44.;
-        let end = wide(t("lng_cancel")).max(wide(t("lng_box_done"))).ceil();
-        let cell = || div().h_full().w(px(end)).flex();
-        self.pill(SKIP)
-            .justify_between()
-            .child(cell().child(first))
-            .children(middle)
-            .child(cell().justify_end().child(last))
-    }
-
-    /// The plate of a bar, so far from the lower edge
-    fn pill(&self, bottom: f32) -> Div {
-        // Not wider than the window
-        let width = BAR_WIDTH.min(self.place.w + SKIP * 2.);
-        div()
-            .absolute()
-            .bottom(px(bottom))
-            .left_1_2()
-            .ml(px(-width / 2.))
-            .w(px(width))
-            .h(px(BAR))
-            .px(px(2.)) // photoEditorButtonBarPadding
-            .rounded_full()
-            .bg(c("radialBg")) // roundedBg
-            .occlude()
-            .flex()
-    }
-
     fn done_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        self.edge_button("editor-done", t("lng_box_done"), "mediaviewTextLinkFg")
+        edge_button("editor-done", t("lng_box_done"), "mediaviewTextLinkFg")
             // photoEditorButtonDisabledOpacity
             .when(self.saving || self.waits(), |el| el.opacity(0.35))
             .on_click(cx.listener(|this, _, window, cx| this.done(window, cx)))
     }
 
     fn cancel_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        self.edge_button("editor-cancel", t("lng_cancel"), "mediaviewCaptionFg")
+        edge_button("editor-cancel", t("lng_cancel"), "mediaviewCaptionFg")
             .on_click(cx.listener(|this, _, window, cx| this.cancel(window, cx)))
     }
 
@@ -1059,6 +1064,10 @@ impl Editor {
     }
 
     fn render_menu(&mut self, scale: f32, now: Instant, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // The field of the panel goes with it, and the keys come back.
+        if !matches!(self.menu, Some((Menu::Stickers, _))) && self.picker_typed(window, cx) {
+            window.focus(&self.focus, cx);
+        }
         let gone = self.menu_ghost.step(self.menu.as_ref(), now);
         let seen = gone.as_ref().map(|(_, seen)| *seen);
         if seen.is_some() {
@@ -1090,6 +1099,65 @@ impl Editor {
             }))
         }))
     }
+}
+
+/// EdgeButton: Cancel and Done at the ends of a bar
+fn edge_button(id: &'static str, label: &'static str, color: &'static str) -> Stateful<Div> {
+    let back = div()
+        .absolute()
+        .inset(px(4.)) // photoEditorEdgeButtonMargins
+        .rounded_full()
+        .overflow_hidden()
+        .group_hover(id, |s| s.bg(c("shadowFg")))
+        .child(anim::ripple_of("ripple", anim::Shape::Rounded(20.), "shadowFg"));
+    let button = div()
+        .id(id)
+        .group(id)
+        .relative()
+        .h_full()
+        .px(px(22.)) // photoEditorTextButtonPadding
+        .rounded_full()
+        .flex()
+        .items_center()
+        .text_size(px(14.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(c(color))
+        .cursor_pointer()
+        .child(back)
+        .child(label);
+    key_stop(button, "shadowFg")
+}
+
+/// ButtonBar: the buttons with the same room between them, and what is at
+/// one end takes as much as what is at the other
+fn bar(first: Stateful<Div>, middle: Vec<AnyElement>, last: Stateful<Div>, window: &Window) -> Div {
+    // Both words in the font of these buttons, with their paddings
+    let wide = |text| crate::ui::measure(text, 1000., FontWeight::SEMIBOLD, window).0 / 13. * 14. + 44.;
+    let end = wide(t("lng_cancel")).max(wide(t("lng_box_done"))).ceil();
+    let cell = || div().h_full().w(px(end)).flex();
+    pill(SKIP, window)
+        .justify_between()
+        .child(cell().child(first))
+        .children(middle)
+        .child(cell().justify_end().child(last))
+}
+
+/// The plate of a bar, so far from the lower edge
+fn pill(bottom: f32, window: &Window) -> Div {
+    // Not wider than the window
+    let width = BAR_WIDTH.min(window.viewport_size().width.as_f32());
+    div()
+        .absolute()
+        .bottom(px(bottom))
+        .left_1_2()
+        .ml(px(-width / 2.))
+        .w(px(width))
+        .h(px(BAR))
+        .px(px(2.)) // photoEditorButtonBarPadding
+        .rounded_full()
+        .bg(c("radialBg")) // roundedBg
+        .occlude()
+        .flex()
 }
 
 /// An entry of mediaviewMenu
@@ -1175,19 +1243,6 @@ impl Render for Editor {
         let keys = self.keys_button(scale, window, cx);
         let told = self.enhance_over(height, now, window);
         let menu = self.render_menu(scale, now, window, cx);
-        // The dark veil over the blurred window: half at night, more by day
-        let veil = gpui::black().opacity(if c("windowBg").l < 0.5 { 0.5 } else { 0.75 });
-        let back = self.back.clone();
-        let behind = canvas(
-            |_, _, _| {},
-            move |area, _, window, _| {
-                if let Some(back) = back {
-                    let whole = Bounds::new(Point::default(), whole);
-                    let _ = window.paint_image(whole, whole, Default::default(), back, 0, false);
-                }
-                window.paint_quad(gpui::fill(area, veil));
-            },
-        );
         div()
             .id("photo-editor")
             .track_focus(&self.focus)
@@ -1198,7 +1253,7 @@ impl Render for Editor {
             .on_key_down(cx.listener(Self::key))
             // Ctrl gives room around the photo.
             .on_modifiers_changed(|_, window, _| window.refresh())
-            .child(behind.absolute().size_full())
+            .child(behind(self.back.clone(), whole))
             .child(stage)
             .children(told)
             .child(div().absolute().size_full().top(px(away)).child(bars).children(keys))

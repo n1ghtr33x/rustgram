@@ -255,13 +255,13 @@ fn put(from: &Path, to: Target) -> io::Result<PathBuf> {
 impl Rustgram {
     pub fn set_place(&mut self, place: Place, cx: &mut Context<Self>) {
         SAVES.with_borrow_mut(|saves| saves.place = place);
-        self.layout.save();
+        self.media_settings_save(cx);
         cx.notify();
     }
 
     pub fn set_ask_place(&mut self, ask: bool, cx: &mut Context<Self>) {
         SAVES.with_borrow_mut(|saves| saves.ask = ask);
-        self.layout.save();
+        self.media_settings_save(cx);
         cx.notify();
     }
 
@@ -293,7 +293,7 @@ impl Rustgram {
                         let old = saves.kept.len().saturating_sub(KEPT);
                         saves.kept.drain(..old);
                     });
-                    this.layout.save();
+                    this.media_settings_save(cx);
                     Rc::make_mut(&mut this.files).insert(file, path);
                     cx.notify();
                 }
@@ -322,7 +322,7 @@ impl Rustgram {
             let (left, gone) = erased.await;
             let _ = this.update(cx, |this, cx| {
                 SAVES.with_borrow_mut(|saves| saves.kept.retain(|kept| !gone.contains(&kept.path)));
-                this.layout.save();
+                this.media_settings_save(cx);
                 let shown = Rc::make_mut(&mut this.files);
                 ids.iter().for_each(|id| drop(shown.remove(id)));
                 if let Some(td) = &mut this.td {

@@ -11,6 +11,7 @@ use crate::{
     media::player::State,
     media::viewer::{FADE, Fade, PANEL, SKIP, Viewer},
     media::viewer_menu::{EDGE, ENTRY, Shown, menu_box},
+    media::viewer_quality,
     messages::rich::{Entity, Kind, Link},
     telegram::model,
     ui::{Rustgram, measure},
@@ -49,11 +50,15 @@ pub(super) fn lines() -> String {
         true => String::new(),
         false => format!("{name} = {value:.2}\n"),
     };
-    line("film_volume", VOLUME.get()) + &line("film_speed", SPEED.get())
+    line("film_volume", VOLUME.get()) + &line("film_speed", SPEED.get()) + &viewer_quality::line()
 }
 
 /// Takes one of those lines. Returns whether it was one.
 pub(super) fn read(name: &str, value: &str) -> bool {
+    if name == "film_quality" {
+        viewer_quality::read(value);
+        return true;
+    }
     let (place, least, most) = match name {
         "film_volume" => (&VOLUME, 0., 1.),
         "film_speed" => (&SPEED, SLOWEST, FASTEST),
@@ -101,6 +106,8 @@ pub(super) struct Film {
     pub sliding: bool,
     /// The chapter that was gone to: its name, which way and when
     chapter: Option<(String, isize, Instant)>,
+    /// The chapter whose name is under the line, the one before it, and since when
+    said: Cell<(Option<usize>, Option<usize>, Option<Instant>)>,
     /// When a picture of the film that stands was stepped to last
     pub stepped: Option<Instant>,
 }
@@ -559,7 +566,7 @@ impl Rustgram {
         VOLUME.set(volume);
         if done {
             LOUD.set(if volume > 0. { volume } else { LOUD.get() });
-            self.layout.save();
+            self.media_settings_save(cx);
         }
         if let Some(player) = self.playing.borrow().as_ref().filter(|player| player.track.film) {
             player.volume(volume as f64);
@@ -574,7 +581,7 @@ impl Rustgram {
 
     fn viewer_speed(&mut self, speed: f32, cx: &mut Context<Self>) {
         SPEED.set(speed);
-        self.layout.save();
+        self.media_settings_save(cx);
         if let Some(player) = self.playing.borrow().as_ref().filter(|player| player.track.film) {
             player.rate(speed as f64);
         }
@@ -674,8 +681,19 @@ impl Rustgram {
         let chapters = self.viewer_chapters(viewer);
         let gaps = chapters.iter().map(|chapter| chapter.part).filter(|part| *part > 0.).collect();
         let named = chapters.iter().any(|chapter| !chapter.label.is_empty());
-        let chapter = chapters.iter().rev().find(|chapter| chapter.part <= progress);
-        let chapter = chapter.map(|chapter| chapter.label.clone()).unwrap_or_default();
+        let chapter = chapters.iter().rposition(|chapter| chapter.part <= progress);
+        let (mut said, mut before, mut since) = viewer.film.said.get();
+        if said != chapter {
+            (before, said, since) = (said, chapter, Some(Instant::now()));
+            viewer.film.said.set((said, before, since));
+        }
+        // CrossFadeLabel: the names pass by each other, the way that the film goes.
+        let shift = since.map_or(1., |since| anim::ease_out_circ(anim::progress(since, 200)));
+        let way = if said > before { 16. } else { -16. };
+        let names = [(before, 1. - shift, way * shift), (said, shift, -way * (1. - shift))].map(|(at, shown, dx)| {
+            let label = at.and_then(|at| chapters.get(at)).filter(|_| shown > 0.)?.label.clone();
+            Some((label, shown, dx))
+        });
         // Up to where the film is here (receivedTill)
         let received = state.as_ref().map_or(0., |(state, _)| state.received.unwrap_or(1.));
         let seek = slider("seek", progress, Look { got: (received, line.got.1), ..line }, gaps, {
@@ -782,16 +800,17 @@ impl Rustgram {
                     .child(label().child(model::duration(position)))
                     .child(
                         div().relative().flex_1().mt(px(3.)).h(px(12.)).child(seek).when(named, |el| {
-                            // mediaviewTimestampLabel at mediaviewTimestampLabelTop
-                            let line = div().absolute().left_0().right_0().top(px(63. - 49.)).h(px(16.));
-                            el.child(
+                            el.children(names.into_iter().flatten().map(|(label, shown, dx)| {
+                                // mediaviewTimestampLabel at mediaviewTimestampLabelTop
+                                let line = div().absolute().left(px(dx)).right(px(-dx)).top(px(63. - 49.)).h(px(16.));
                                 line.flex()
                                     .justify_center()
                                     .text_size(px(12.))
                                     .line_height(px(16.))
-                                    .text_color(c("mediaviewPlaybackProgressFg").opacity(seen))
-                                    .child(div().min_w_0().truncate().child(emoji::text(&chapter))),
-                            )
+                                    .text_color(c("mediaviewPlaybackProgressFg").opacity(seen * shown))
+                                    .child(div().min_w_0().truncate().child(emoji::text(&label)))
+                            }))
+                            .children((shift < 1.).then(anim::awake))
                         }),
                     )
                     .child(label().child(format!("\u{2212}{}", model::duration(total - position)))),
@@ -811,13 +830,23 @@ impl Rustgram {
     ) -> Option<AnyElement> {
         let shown = viewer.film.speeds.as_ref().filter(|shown| !shown.gone())?;
         let now = SPEED.get();
+        let shot = viewer.shot();
+        let here = shot.media.clip.is_some_and(|clip| self.files.contains_key(&clip.file));
+        let side = shot.media.width.min(shot.media.height) as i32;
+        let sizes = viewer_quality::entries(&viewer.more.qualities, side, here);
         let widest = SPEEDS
             .iter()
-            .map(|(_, _, key)| measure(t(key), 4000., FontWeight::NORMAL, window).0)
+            .map(|(_, _, key)| t(key))
+            .chain(sizes.iter().map(|size| size.name.as_str()))
+            .map(|text| measure(text, 4000., FontWeight::NORMAL, window).0)
             .fold(0f32, f32::max);
         // itemPadding of mediaviewSpeedMenuInner; the slider needs sliderPadding and sliderWidth
         let width = (54. + widest.ceil() + 54.).max(50. + 122. + 12.).clamp(156., 300.);
-        let height = 2. * EDGE + ENTRY + 14. + ENTRY * SPEEDS.len() as f32;
+        let tall = ENTRY + 14. + ENTRY * SPEEDS.len() as f32;
+        let tall = if sizes.is_empty() { tall } else { tall + 14. + ENTRY * sizes.len() as f32 };
+        // A low window has room for a part of it.
+        let bottom = panel_top + 6. - 31.;
+        let height = (2. * EDGE + tall).min((bottom - EDGE).max(100.));
         let view = cx.weak_entity();
         let look = Look {
             active: c("mediaviewTextLinkFg"),
@@ -854,7 +883,7 @@ impl Rustgram {
             )
             .child(div().absolute().left(px(50.)).right(px(12.)).top(px(8.)).bottom(px(8.)).child(slide));
         // mediaviewWideMenuSeparator
-        let separator = div().my(px(4.)).h(px(6.)).bg(c("groupCallMenuBgOver"));
+        let separator = || div().flex_none().my(px(4.)).h(px(6.)).bg(c("groupCallMenuBgOver"));
         let speeds = SPEEDS.into_iter().map(|(speed, name, key)| {
             let chosen = (speed - now).abs() < 0.01;
             let color = if chosen { c("mediaviewTextLinkFg") } else { c("mediaviewMenuFg") };
@@ -881,11 +910,44 @@ impl Rustgram {
                     ))
                 })
         });
-        let content = div().child(slider_row).child(separator).children(speeds);
+        // They are called by their sizes, without pictures (qualityMenu).
+        let qualities = sizes.iter().map(|size| {
+            let (chosen, wanted) = (size.chosen, size.side);
+            let color = if chosen { c("mediaviewTextLinkFg") } else { c("mediaviewMenuFg") };
+            div()
+                .id(("quality", wanted as u64))
+                .relative()
+                .h(px(ENTRY))
+                .pl(px(17.))
+                .pr(px(if chosen { 40. } else { 17. }))
+                .pt(px(7.))
+                .text_color(color)
+                .child(anim::ripple("ripple", None))
+                .child(size.name.clone())
+                .children((!size.beside.is_empty()).then(|| {
+                    let beside = div().absolute().right(px(40.)).top(px(7.)).child(size.beside.clone());
+                    beside.text_color(c("mediaviewMenuFg").opacity(0.6))
+                }))
+                .when(chosen, |el| {
+                    el.child(icon("player_player_check", color, scale).absolute().right(px(8.)).top(px(5.)))
+                })
+                .when(!chosen, |el| {
+                    el.cursor_pointer().hover(|s| s.bg(c("groupCallMenuBgOver"))).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.viewer_quality(wanted, cx);
+                            this.viewer_close_menus(cx);
+                        },
+                    ))
+                })
+        });
+        let qualities: Vec<_> = qualities.collect();
+        let rows = div().child(slider_row).child(separator()).children(speeds);
+        let rows = rows.when(!qualities.is_empty(), |el| el.child(separator()).children(qualities));
+        let content = div().child(div().id("speeds-rows").size_full().overflow_y_scroll().child(rows));
         // menuPosition of mediaviewSpeedButton: its right edge 2 inside that of
         // the button, its bottom 31 above the top of the button
         let panel = PANEL.0.min(vw - 2. * SKIP);
-        let corner = (((vw - panel) / 2.).floor() + panel - 8. - 2., panel_top + 6. - 31.);
+        let corner = (((vw - panel) / 2.).floor() + panel - 8. - 2., bottom);
         let menu = menu_box(shown, corner, (width, height), (true, true), content);
         Some(self.viewer_hanging(menu, true, cx))
     }

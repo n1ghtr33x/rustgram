@@ -398,7 +398,7 @@ impl Editor {
     }
 
     /// The bar with the brushes, over the lower one
-    fn tools_bar(&mut self, scale: f32, cx: &mut Context<Self>) -> Div {
+    fn tools_bar(&mut self, scale: f32, window: &Window, cx: &mut Context<Self>) -> Div {
         let step = |this: &Self, back: bool| {
             let (id, name, able) = match back {
                 true => ("editor-undo", "photo_editor_undo", this.scene.can_undo()),
@@ -409,7 +409,7 @@ impl Editor {
         let undo = step(self, true).on_click(cx.listener(|this, _, _, cx| this.step(true, cx)));
         let redo = step(self, false).on_click(cx.listener(|this, _, _, cx| this.step(false, cx)));
         let row = if self.palette { self.palette_row(cx) } else { self.tools_row(scale, cx) };
-        self.pill(SKIP + BAR + BETWEEN).justify_between().child(undo).child(row).child(redo)
+        super::pill(SKIP + BAR + BETWEEN, window).justify_between().child(undo).child(row).child(redo)
     }
 
     fn tools_row(&mut self, scale: f32, cx: &mut Context<Self>) -> Div {
@@ -508,7 +508,7 @@ impl Editor {
 
     /// Both bars of the second look
     pub(super) fn paint_bars(&mut self, scale: f32, window: &Window, cx: &mut Context<Self>) -> Div {
-        let tools = self.tools_bar(scale, cx);
+        let tools = self.tools_bar(scale, window, cx);
         let brush = self.icon_button("editor-brush", "photo_editor_paint", true, scale);
         // TextToolButton: a letter, half as high as its place of 42
         let glyph = div().absolute().inset_0().pt(px(3.)).flex().items_center().justify_center();
@@ -528,7 +528,7 @@ impl Editor {
             this.open_menu(Menu::Stickers, window, cx);
         }));
         let middle = [brush, stickers, words, shapes].map(|button| button.into_any_element()).into();
-        let lower = self.bar(self.cancel_button(cx), middle, self.done_button(cx), window);
+        let lower = super::bar(self.cancel_button(cx), middle, self.done_button(cx), window);
         div().size_full().child(tools).child(lower)
     }
 

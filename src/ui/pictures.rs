@@ -305,8 +305,10 @@ pub fn unwrapped(
     let plate = time_plate(message, time_width, sent, bg, fg, row).bottom_0();
     // Next to an incoming sticker, but over an outgoing one.
     let right = sent.is_some() && !row.wide;
-    let plate = plate.right(px(if right { 0. } else { -time_width - pin_width(message) }));
-    let body = body.child(plate);
+    let beside = time_width + pin_width(message);
+    let plate = plate.right(px(if right { 0. } else { -beside }));
+    let words = crate::media::speech::round_button(message, right, beside, room - body_width, row);
+    let body = body.child(plate).children(words);
     let side = message.reply.as_ref().map(|reply| {
         let width = quote_width(reply, window).min(room - body_width - 6.).max(80.);
         quote(reply, message.id, fg, bg, row).flex_none().w(px(width)).text_color(fg)

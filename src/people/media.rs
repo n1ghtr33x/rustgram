@@ -3,6 +3,7 @@
 
 use crate::kit::lang::say;
 use crate::{
+    app::rooms::Kind,
     kit::{
         boxes::Dialog,
         emoji,
@@ -25,12 +26,16 @@ use crate::{
     ui::{Rustgram, menu_item, popup},
 };
 use gpui::{
-    AnyElement, ClickEvent, ClipboardItem, Context, Div, Entity, Focusable, FontWeight, MouseButton, MouseDownEvent,
-    ObjectFit, Pixels, Point, Stateful, Window, canvas, div, img, prelude::*, px,
+    AnyElement, ClickEvent, ClipboardItem, Context, DispatchPhase, Div, Entity, Focusable, FontWeight, MouseButton,
+    MouseDownEvent, ObjectFit, Pixels, Point, ScrollEvent, ScrollHandle, Stateful, Window, canvas, div, img, point,
+    prelude::*, px,
 };
-use std::ops::Range;
+use std::{
+    cell::Cell,
+    ops::{Range, RangeInclusive},
+};
 use tdlib_rs::{
-    enums::MessageProperties,
+    enums::{MessageProperties, SearchMessagesFilter},
     functions,
 };
 
@@ -43,15 +48,128 @@ const THUMB: f32 = 46.;
 const FILE: f32 = 70.;
 const SONG: f32 = 36.;
 
+/// overviewCheck and defaultPeerListCheck: the sign that one is chosen
+const CHECK: f32 = 29.;
+const SMALL_CHECK: f32 = 20.;
+/// kStepMin and kStepMax
+const STEPS: RangeInclusive<i32> = -2..=3;
+
+thread_local! {
+    /// How large the tiles are, the same for all accounts (mediaGridZoomStep)
+    static ZOOM: Cell<i32> = const { Cell::new(0) };
+}
+
+/// The line of `layout.txt` about the tiles
+pub fn lines() -> String {
+    match ZOOM.get() {
+        0 => String::new(),
+        step => format!("media_grid = {step}\n"),
+    }
+}
+
+/// Takes that line. Returns whether it was it.
+pub fn read(name: &str, value: &str) -> bool {
+    if let Some(step) = value.parse().ok().filter(|step| name == "media_grid" && STEPS.contains(step)) {
+        ZOOM.set(step);
+    }
+    name == "media_grid"
+}
+
+/// Which of the voice messages are shown (VoiceFilterFlag)
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+enum Spoken {
+    #[default]
+    Both,
+    Voice,
+    Round,
+}
+
+impl Spoken {
+    /// One of the two kinds is wanted or not. The last one stays.
+    fn turned(self, round: bool) -> Self {
+        match (self, round) {
+            (Self::Both, true) => Self::Voice,
+            (Self::Both, false) => Self::Round,
+            (Self::Voice, true) | (Self::Round, false) => Self::Both,
+            (same, _) => same,
+        }
+    }
+
+    fn shows(self, round: bool) -> bool {
+        self == Self::Both || (self == Self::Round) == round
+    }
+}
+
+/// The tiles of a section: how many stand side by side, and how large
+/// they are (ListZoom::columnsForGridSize)
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Grid {
+    columns: usize,
+    side: f32,
+}
+
+impl Grid {
+    fn new(section: Section, width: f32, step: i32) -> Self {
+        // infoMediaMinGridSize and infoMediaGridSizeStep; minVideoGridSize
+        let least = 82. + step as f32 * 16.;
+        let least = if section == Section::Videos { least.max(65.) } else { least };
+        // infoMediaLeft 3, infoMediaSkip 2
+        let columns = ((width - 6. + 2.) / (least + 2.)).floor().max(1.);
+        // Rounded to the dots of the screen, a tile more would not fit.
+        Self { columns: columns as usize, side: ((width - 7. - (columns - 1.) * 2.) / columns).floor() }
+    }
+
+    /// The step at which there are fewer tiles in a row, or more of them
+    fn next(section: Section, width: f32, step: i32, larger: bool) -> Option<i32> {
+        let now = Self::new(section, width, step).columns;
+        let mut steps: Vec<i32> = STEPS.filter(|next| if larger { *next > step } else { *next < step }).collect();
+        if !larger {
+            steps.reverse();
+        }
+        steps.into_iter().find(|next| Self::new(section, width, *next).columns != now)
+    }
+
+    /// Where the middle of the row of a tile is, by the months above it
+    fn middle(self, months: &[Range<usize>], at: usize) -> f32 {
+        let mut top = 0.;
+        for month in months {
+            let rows = |count: usize| count.div_ceil(self.columns) as f32 * (self.side + 2.);
+            top += HEAD;
+            if month.contains(&at) {
+                return top + ((at - month.start) / self.columns) as f32 * (self.side + 2.) + self.side / 2.;
+            }
+            top += rows(month.len()) - 2.;
+        }
+        top
+    }
+
+    /// The first tile of the row that is nearest to a place
+    fn at(self, months: &[Range<usize>], place: f32) -> usize {
+        let all = months.iter().flat_map(|month| month.clone().step_by(self.columns));
+        let far = |at: usize| (self.middle(months, at) - place).abs();
+        all.min_by(|a, b| far(*a).total_cmp(&far(*b))).unwrap_or(0)
+    }
+}
+
+/// infoMediaHeaderHeight and the room above it
+const HEAD: f32 = 28. + 6.;
+
 /// How the section that is open is looked through
 #[derive(Default)]
 pub struct Looking {
     find: Option<Entity<TextInput>>,
+    /// Which of the voice messages are looked at
+    spoken: Spoken,
+    scroll: ScrollHandle,
+    /// How wide it was drawn
+    width: Cell<f32>,
     query: String,
     /// The messages that something will be done with, as they were clicked
     pub chosen: Vec<i64>,
-    /// The one whose menu is open
+    /// The one whose menu is open; zero for that of the section itself
     menu: Option<i64>,
+    /// The section that a menu of the profile would open in its own window
+    apart: Option<Section>,
     /// Whether what is shown was found by words that are gone now
     stale: bool,
 }
@@ -115,6 +233,11 @@ fn site(url: &str) -> &str {
 }
 
 impl Section {
+    /// Tiles, and not rows
+    fn is_grid(self) -> bool {
+        matches!(self, Self::Photos | Self::Videos | Self::Gifs)
+    }
+
     /// Only these are looked through by words.
     fn is_searched(self) -> bool {
         matches!(self, Self::Files | Self::Links | Self::Music | Self::Voices)
@@ -171,13 +294,14 @@ impl Rustgram {
         let Some(profile) = &mut self.profile else { return };
         profile.shared.clear();
         (profile.next, profile.loading, profile.media.stale) = (0, false, false);
-        let (section, query) = (profile.section, profile.media.query.to_lowercase());
+        let (section, query, spoken) = (profile.section, profile.media.query.to_lowercase(), profile.media.spoken);
         if self.td.is_none() {
             let (peer, thread) = self.profile.as_ref().map_or((0, 0), |profile| (profile.peer, profile.topic as i64));
             let shared = match section {
                 Some(Section::Tunes) => self.demo_tunes(),
                 Some(section) => self.chat(peer).map_or(Vec::new(), |chat| {
-                    let mine = |m: &&Message| section.holds(m) && (thread == 0 || m.thread == thread);
+                    let shown = |m: &Message| !m.vanishes && (section != Section::Voices || spoken.shows(m.media.is_some()));
+                    let mine = |m: &&Message| section.holds(m) && shown(m) && (thread == 0 || m.thread == thread);
                     let found = chat.messages.iter().rev().filter(mine);
                     found.filter(|m| m.preview().to_lowercase().contains(&query) || m.text.to_lowercase().contains(&query)).cloned().collect()
                 }),
@@ -208,14 +332,20 @@ impl Rustgram {
         let (peer, since, from, query) = (profile.peer, profile.since, profile.next, profile.media.query.clone());
         let topic = (profile.topic != 0).then(|| crate::telegram::requests::forum_topic(profile.topic));
         let secret = self.chat(peer).is_some_and(|chat| chat.secret.is_some());
+        let spoken = profile_spoken(&self.profile);
         cx.spawn(async move |this, cx| {
-            let kind = Some(section_filter(section));
+            let kind = Some(match (section, spoken) {
+                (Section::Voices, Spoken::Voice) => SearchMessagesFilter::VoiceNote,
+                (Section::Voices, Spoken::Round) => SearchMessagesFilter::VideoNote,
+                _ => section_filter(section),
+            });
             let wanted = Wanted { chat: peer, secret, topic, query: query.clone(), sender: None, kind };
             let start = if from == 0 { String::new() } else { from.to_string() };
             let found = in_chat(wanted, start, PAGE, client).await;
             Self::update_profile(&this, since, cx, |this, profile, cx| {
                 // Another section or another search has begun.
-                if profile.section != Some(section) || profile.media.query != query || profile.next != from {
+                let same = profile.section == Some(section) && profile.media.query == query && profile.media.spoken == spoken;
+                if !same || profile.next != from {
                     return;
                 }
                 profile.loading = false;
@@ -232,7 +362,8 @@ impl Rustgram {
                     .messages
                     .iter()
                     .map(|message| convert(message, &this.chats, &this.people))
-                    .filter(|message| profile.shared.iter().all(|old| old.id != message.id))
+                    // MediaPhoto::sharedMediaTypes: what goes after a time is not there.
+                    .filter(|message| !message.vanishes && profile.shared.iter().all(|old| old.id != message.id))
                     .collect();
                 let mut files: Vec<i32> = messages.iter().filter_map(|m| Some(m.media.as_ref()?.thumb)).collect();
                 files.extend(messages.iter().filter_map(|m| Some(m.page.as_ref()?.picture.as_ref()?.thumb)));
@@ -290,6 +421,97 @@ impl Rustgram {
         cx.notify();
     }
 
+    /// Shows more of the tiles or fewer, and leaves the one in its place that
+    /// is at `at`, or in the middle (ListZoom::zoomBy).
+    fn media_zoom(&mut self, larger: bool, at: Option<Pixels>, cx: &mut Context<Self>) {
+        let Some(profile) = &self.profile else { return };
+        let Some(section) = profile.section.filter(|section| section.is_grid()) else { return };
+        let (scroll, width) = (&profile.media.scroll, profile.media.width.get());
+        let old = Grid::new(section, width, ZOOM.get());
+        let Some(step) = Grid::next(section, width, ZOOM.get(), larger) else { return };
+        let new = Grid::new(section, width, step);
+        let months: Vec<Range<usize>> = months(&profile.shared).into_iter().map(|(_, range)| range).collect();
+        let bounds = scroll.bounds();
+        let held = at.map_or(bounds.size.height / 2., |at| at - bounds.top()).as_f32();
+        let place = held - scroll.offset().y.as_f32();
+        let tile = old.at(&months, place);
+        let moved = new.middle(&months, tile) - old.middle(&months, tile);
+        // ponytail: the tiles jump to their new places, in Telegram a picture
+        // of the old ones melts into one of the new ones for 200 ms.
+        scroll.set_offset(point(px(0.), (scroll.offset().y - px(moved)).min(px(0.))));
+        ZOOM.set(step);
+        self.media_settings_save(cx);
+        cx.notify();
+    }
+
+    /// Shows only one kind of the voice messages, or both again.
+    fn media_spoken(&mut self, round: bool, cx: &mut Context<Self>) {
+        let Some(profile) = &mut self.profile else { return };
+        profile.media.spoken = profile.media.spoken.turned(round);
+        profile.media.chosen.clear();
+        self.media_again(cx);
+    }
+
+    /// The menu of the section itself (Widget::fillTopBarMenu)
+    fn media_own_menu(&self, profile: &Profile, scale: f32, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+        let (width, step) = (profile.media.width.get(), ZOOM.get());
+        let mut items = Vec::new();
+        match profile.section {
+            Some(section) if section.is_grid() => {
+                let zoom = [
+                    (true, "shared-larger", "menu_zoom_in", "lng_media_zoom_in"),
+                    (false, "shared-smaller", "menu_zoom_out", "lng_media_zoom_out"),
+                ];
+                for (larger, id, icon, words) in zoom {
+                    if Grid::next(section, width, step, larger).is_some() {
+                        items.push(menu_item(id, icon, t(words), scale).on_click(cx.listener(move |this, _, _, cx| {
+                            this.profile_menu = None;
+                            this.media_zoom(larger, None, cx)
+                        })));
+                    }
+                }
+            }
+            Some(Section::Voices) => {
+                let kinds = [
+                    (false, "shared-voices", "menu_sound_enable", "lng_send_text_type_voice_messages"),
+                    (true, "shared-rounds", "menu_video_chat", "lng_send_text_type_video_messages"),
+                ];
+                for (round, id, name, words) in kinds {
+                    let check = profile.media.spoken.shows(round).then(|| {
+                        icon("player_player_check", c("windowActiveTextFg"), scale).absolute().right(px(12.)).top(px(5.))
+                    });
+                    items.push(menu_item(id, name, t(words), scale).pr(px(40.)).children(check).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.profile_menu = None;
+                            this.media_spoken(round, cx)
+                        },
+                    )));
+                }
+            }
+            _ => {}
+        }
+        items
+    }
+
+    /// Looks again whether what may not be saved still may not: that is known
+    /// from when the section was loaded.
+    fn media_kept_again(&mut self, id: i64, cx: &mut Context<Self>) {
+        let (Some(client), Some(profile)) = (self.client(), &self.profile) else { return };
+        let (peer, since) = (profile.peer, profile.since);
+        if !profile.shared.iter().any(|message| message.id == id && message.kept) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let Ok(tdlib_rs::enums::Message::Message(found)) = functions::get_message(peer, id, client).await else { return };
+            Self::update_profile(&this, since, cx, |_, profile, cx| {
+                let kept = crate::telegram::td::is_kept(&found);
+                profile.shared.iter_mut().filter(|message| message.id == id).for_each(|message| message.kept = kept);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Takes messages that were deleted out of the open section.
     pub fn media_gone(&mut self, chat: i64, ids: &[i64]) {
         let Some(profile) = self.profile.as_mut().filter(|profile| profile.peer == chat) else { return };
@@ -345,7 +567,7 @@ impl Rustgram {
             if !rights.forward {
                 return this.notify_user(t("own_some_of_the_chosen").into(), cx);
             }
-            this.ask_forward(Parcel { from, messages, nameless: false, may_hide: rights.copy }, window, cx);
+            this.ask_forward(Parcel { from, messages, nameless: false, may_hide: rights.copy, at: None }, window, cx);
         });
     }
 
@@ -363,7 +585,23 @@ impl Rustgram {
     /// The menu of what was right-clicked in a section
     pub fn media_menu(&self, at: Point<Pixels>, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let profile = self.profile.as_ref()?;
+        let shut = cx.listener(|this: &mut Self, _: &MouseDownEvent, _, cx| {
+            this.profile_menu = None;
+            cx.notify();
+        });
+        if let Some(section) = profile.media.apart {
+            let words = t("lng_context_new_window");
+            let item = menu_item("shared-apart", "menu_new_window", words, scale);
+            let item = item.on_click(cx.listener(move |this, _, window, cx| {
+                this.profile_menu = None;
+                this.media_apart(section, window, cx);
+            }));
+            return Some(popup(at, vec![item], shut));
+        }
         let (peer, id) = (profile.peer, profile.media.menu?);
+        if id == 0 {
+            return Some(popup(at, self.media_own_menu(profile, scale, cx), shut));
+        }
         let message = profile.shared.iter().find(|message| message.id == id)?;
         let chosen = &profile.media.chosen;
         let choosing = !chosen.is_empty();
@@ -423,25 +661,35 @@ impl Rustgram {
             add("shared-delete", "menu_delete", t("lng_context_delete_msg"), press);
             add("shared-choose", "menu_select", t("lng_context_select_msg"), Box::new(move |this, _, cx| this.media_choose(id, cx)));
         }
-        Some(popup(
-            at,
-            items,
-            cx.listener(|this, _, _, cx| {
-                this.profile_menu = None;
-                cx.notify();
-            }),
-        ))
+        Some(popup(at, items, shut))
     }
 
-    /// Whether the menu that is open is of something in a section
+    /// Whether the menu that is open is of a section or of something in it
     pub fn media_menu_open(&self) -> bool {
-        self.profile.as_ref().is_some_and(|profile| profile.media.menu.is_some())
+        self.profile.as_ref().is_some_and(|profile| profile.media.menu.is_some() || profile.media.apart.is_some())
     }
 
     pub fn media_menu_shut(&mut self) {
         if let Some(profile) = &mut self.profile {
-            profile.media.menu = None;
+            (profile.media.menu, profile.media.apart) = (None, None);
         }
+    }
+
+    /// showInNewWindow: a section of the open profile gets a window of its own.
+    pub fn media_apart(&mut self, section: Section, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(profile) = &self.profile else { return };
+        let kind = Kind::Media(profile.peer, profile.topic, section);
+        self.room_ask(kind, window, cx);
+    }
+
+    /// AddContextMenuToButton: the same from a menu
+    pub fn media_apart_offer(&mut self, section: Section, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.media_menu_shut();
+        if let Some(profile) = &mut self.profile {
+            profile.media.apart = Some(section);
+            self.profile_menu = Some(at);
+        }
+        cx.notify();
     }
 
     /// The top bar of a section: its name, the field for searching, or what
@@ -457,10 +705,14 @@ impl Rustgram {
             .items_center()
             .border_b_1()
             .border_color(c("shadowFg"))
-            .child(top_button("profile-back", back, scale).on_click(cx.listener(|this, _, _, cx| {
-                this.profile_back();
-                cx.notify();
-            })));
+            .map(|el| match back == "info_back" && self.room_of_media() {
+                // Its window has nothing else to go back to.
+                true => el.child(div().w(px(12.))),
+                false => el.child(top_button("profile-back", back, scale).on_click(cx.listener(|this, _, _, cx| {
+                    this.profile_back();
+                    cx.notify();
+                }))),
+            });
         let title = |words: String| {
             div()
                 .flex_1()
@@ -496,6 +748,17 @@ impl Rustgram {
                         .on_click(cx.listener(|this, _, window, cx| this.media_find(window, cx))),
                 )
             })
+            .when(section.is_grid() || section == Section::Voices, |el| {
+                el.child(top_button("shared-more", "title_menu_dots", scale).on_click(cx.listener(
+                    |this, event: &ClickEvent, _, cx| {
+                        if let Some(profile) = &mut this.profile {
+                            profile.media.menu = Some(0);
+                            this.profile_menu = Some(event.position());
+                        }
+                        cx.notify();
+                    },
+                )))
+            })
             .when(!alone, |el| {
                 el.child(top_button("profile-close", "info_close", scale).on_click(cx.listener(|this, _, _, cx| {
                     this.profile = None;
@@ -512,13 +775,11 @@ impl Rustgram {
         scale: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let base = div().id("section").flex_1().min_h_0().overflow_y_scroll().pb(px(2.));
+        let base = div().id("section").flex_1().min_h_0().overflow_y_scroll().track_scroll(&profile.media.scroll).pb(px(2.));
+        profile.media.width.set(width);
         let album = matches!(section, Section::Stories | Section::OldStories);
-        let grid = matches!(section, Section::Photos | Section::Videos | Section::Gifs);
-        // infoMediaLeft 3, infoMediaSkip 2
-        // Row by row: rounded to the dots of the screen, a tile more would not fit.
-        let columns = ((width - 6.) / 110.).floor().max(3.);
-        let side = ((width - 7. - (columns - 1.) * 2.) / columns).floor();
+        let grid = section.is_grid();
+        let Grid { columns, side } = Grid::new(section, width, ZOOM.get());
         let base = if album {
             base.pt(px(6.)).children(self.album_bar(profile, cx)).child(self.render_album(profile, width, cx))
         } else if section == Section::Groups {
@@ -540,13 +801,13 @@ impl Rustgram {
                 });
                 let part = match grid {
                     true => div().px(px(3.)).flex().flex_col().gap(px(2.)).children(
-                        part.chunks(columns as usize).map(|row| {
+                        part.chunks(columns).map(|row| {
                             let tiles = row.iter().map(|m| self.media_tile(peer, m, side, scale, cx));
                             div().flex().gap(px(2.)).children(tiles.collect::<Vec<_>>())
                         }),
                     ),
                     false if section == Section::Links => {
-                        div().px(px(14.)).children(part.iter().map(|m| self.link_row(m, cx)))
+                        div().px(px(14.)).children(part.iter().map(|m| self.link_row(m, scale, cx)))
                     }
                     false if section == Section::Files => {
                         div().px(px(14.)).children(part.iter().map(|m| self.file_row(peer, m, scale, cx)))
@@ -582,7 +843,33 @@ impl Rustgram {
                     _ => this.load_media(cx),
                 }))
             });
-        crate::kit::scroll::scrolled("section-scroll", base, |bar| bar).into_any_element()
+        let bar = crate::kit::scroll::bar(&profile.media.scroll);
+        base.child(bar).when(grid, |el| el.child(self.media_wheel(cx))).into_any_element()
+    }
+
+    /// The wheel with Ctrl over the tiles changes how large they are
+    /// (ListZoom::processWheel). It is asked before the page scrolls.
+    fn media_wheel(&self, cx: &mut Context<Self>) -> Div {
+        let view = cx.weak_entity();
+        let scroll = self.profile.as_ref().map(|profile| profile.media.scroll.clone());
+        let area = canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let Some(scroll) = scroll.clone() else { return };
+                window.on_mouse_event(move |event: &ScrollEvent, phase, _, cx| {
+                    let over = scroll.bounds().contains(&event.position);
+                    if phase != DispatchPhase::Capture || !event.modifiers.control || !over {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    let up = event.delta.pixel_delta(px(18.)).y;
+                    if up != px(0.) {
+                        let _ = view.update(cx, |this, cx| this.media_zoom(up > px(0.), Some(event.position.y), cx));
+                    }
+                });
+            },
+        );
+        div().absolute().size_0().child(area)
     }
 
     /// The end of a list that goes on: what it does once it comes near the
@@ -613,18 +900,29 @@ impl Rustgram {
     }
 
     /// The menu of one of them, and the sign that it is chosen
-    fn media_marked(&self, el: Stateful<Div>, id: i64, corner: (f32, f32), cx: &mut Context<Self>) -> Stateful<Div> {
+    fn media_marked(&self, el: Stateful<Div>, id: i64, corner: (f32, f32, f32), scale: f32, cx: &mut Context<Self>) -> Stateful<Div> {
         let chosen = self.profile.as_ref().map_or(&[][..], |profile| &profile.media.chosen);
         let on = chosen.contains(&id);
-        let circle = || div().absolute().left(px(corner.0)).top(px(corner.1)).size(px(20.));
-        let free = || circle().rounded_full().border_2().border_color(c("overviewCheckBorder")).bg(c("overviewCheckBg"));
-        el.when(on, |el| el.child(circle().child(crate::groups::manage::mark())))
+        let (left, top, side) = corner;
+        let circle = || div().absolute().left(px(left)).top(px(top)).size(px(side)).rounded_full();
+        let free = || circle().border_2().border_color(c("overviewCheckBorder")).bg(c("overviewCheckBg"));
+        let mark = || match side == CHECK {
+            // The check stands 4 to the right and 8 down in its circle.
+            true => circle()
+                .border_2()
+                .border_color(c("overviewCheckBorder"))
+                .bg(c("overviewCheckBgActive"))
+                .child(icon("overview_photo_check", c("overviewCheckFgActive"), scale).absolute().left(px(2.)).top(px(6.))),
+            false => circle().child(crate::groups::manage::mark()),
+        };
+        el.when(on, |el| el.child(mark()))
             .when(!on && !chosen.is_empty(), |el| el.child(free()))
             .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                 if let Some(profile) = &mut this.profile {
                     profile.media.menu = Some(id);
                     this.profile_menu = Some(event.position);
                 }
+                this.media_kept_again(id, cx);
                 cx.notify();
             }))
     }
@@ -683,12 +981,13 @@ impl Rustgram {
                 found.reverse();
                 this.view(found, id, window, cx);
             }));
-        self.media_marked(tile, id, (side - 25., 5.), cx) // overviewCheckSkip
+        // overviewCheckSkip
+        self.media_marked(tile, id, (side - 5. - CHECK, 5., CHECK), scale, cx)
     }
 
     /// Link::paint of overview_layout.cpp: the picture of the page or the
     /// first letter of the site, what the page is about, and the addresses.
-    fn link_row(&self, message: &Message, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn link_row(&self, message: &Message, scale: f32, cx: &mut Context<Self>) -> Stateful<Div> {
         let id = message.id;
         let found = links(message);
         let page = message.page.as_ref();
@@ -768,7 +1067,7 @@ impl Rustgram {
                     this.follow(link, window, cx);
                 }
             }));
-        self.media_marked(row, id, (THUMB - 15., 8. + THUMB - 15.), cx)
+        self.media_marked(row, id, (THUMB - 15., 8. + THUMB - 15., SMALL_CHECK), scale, cx)
     }
 
     /// How much of a file that is on its way is here, or that it has just come
@@ -868,7 +1167,7 @@ impl Rustgram {
                     this.press(chat, id, file, Action::Reveal, cx)
                 }
             }));
-        self.media_marked(row, id, (FILE - 5. - 20., 4. + FILE - 5. - 20.), cx)
+        self.media_marked(row, id, (FILE - 5. - 20., 4. + FILE - 5. - 20., SMALL_CHECK), scale, cx)
     }
 
     /// Document::paint for a song and Voice::paint: a round button, a name and
@@ -1019,8 +1318,12 @@ impl Rustgram {
                         })),
                 )
             });
-        self.media_marked(row, id, (17. + SONG + 5. - 20., 7. + SONG + 5. - 20.), cx)
+        self.media_marked(row, id, (17. + SONG + 5. - 20., 7. + SONG + 5. - 20., SMALL_CHECK), scale, cx)
     }
+}
+
+fn profile_spoken(profile: &Option<Profile>) -> Spoken {
+    profile.as_ref().map(|profile| profile.media.spoken).unwrap_or_default()
 }
 
 /// The ring of a transfer inside a round button
@@ -1051,11 +1354,11 @@ fn skeleton(section: Section, width: f32, high: f32) -> Div {
         div().absolute().left(px(left)).top(px(top)).w(px(wide)).h(px(high)).bg(shade)
     };
     let mut shapes = Vec::new();
-    if matches!(section, Section::Photos | Section::Videos | Section::Gifs) {
-        let columns = (width / 110.).floor().max(1.); // infoMediaMinGridSize
-        let side = (width - (columns - 1.)) / columns;
+    if section.is_grid() {
+        let columns = Grid::new(section, width, ZOOM.get()).columns;
+        let side = (width - (columns - 1) as f32) / columns as f32;
         for row in 0..(high / (side + 1.)).ceil() as usize {
-            for column in 0..columns as usize {
+            for column in 0..columns {
                 shapes.push(shape(column as f32 * (side + 1.), row as f32 * (side + 1.), side, side));
             }
         }
@@ -1094,6 +1397,41 @@ mod tests {
         assert_eq!(generic_of("x.zip"), (3, "zip".into()));
         // Others go by the first letter of the ending, or of the name.
         assert_eq!([generic_of("x.exe").0, generic_of("Makefile").0, generic_of("a.").0, generic_of("").0], [1, 1, 1, 0]);
+    }
+
+    #[test]
+    fn tiles_become_larger_and_smaller() {
+        let grid = |section, step| Grid::new(section, 345., step);
+        assert_eq!(grid(Section::Photos, 0), Grid { columns: 4, side: 83. });
+        // They fill the page and do not go beyond it.
+        for step in STEPS {
+            let Grid { columns, side } = grid(Section::Photos, step);
+            let whole = columns as f32 * (side + 2.) - 2. + 6.;
+            assert!(whole <= 345. && whole > 345. - columns as f32 - 2., "{step}: {whole}");
+        }
+        // A step that changes nothing is passed over.
+        assert_eq!(Grid::next(Section::Photos, 345., 0, true), Some(1));
+        assert_eq!(Grid::next(Section::Photos, 345., 0, false), Some(-1));
+        assert_eq!(Grid::next(Section::Photos, 345., 2, true), None);
+        assert_eq!(Grid::next(Section::Photos, 345., 3, false), Some(1));
+        // The time has to fit on a video.
+        assert!(grid(Section::Videos, -2).columns < grid(Section::Photos, -2).columns);
+        assert!(Grid::new(Section::Photos, 20., 3).columns == 1);
+        // A tile is found by its place, below the months above it.
+        let (months, grid) = ([0..5, 5..6, 6..20], Grid { columns: 4, side: 83. });
+        for at in [0, 4, 5, 6, 10, 18] {
+            assert_eq!(grid.at(&months, grid.middle(&months, at) + 9.), at);
+        }
+        assert_eq!(grid.middle(&months, 5), HEAD + 2. * 85. - 2. + HEAD + 41.5);
+    }
+
+    #[test]
+    fn one_kind_of_voices_is_always_shown() {
+        assert_eq!(Spoken::Both.turned(true), Spoken::Voice);
+        assert_eq!(Spoken::Voice.turned(false), Spoken::Voice);
+        assert_eq!(Spoken::Voice.turned(true), Spoken::Both);
+        assert_eq!(Spoken::Both.turned(false), Spoken::Round);
+        assert!(Spoken::Round.shows(true) && !Spoken::Round.shows(false) && Spoken::Both.shows(false));
     }
 
     #[test]

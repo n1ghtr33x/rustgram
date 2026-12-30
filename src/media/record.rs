@@ -619,7 +619,8 @@ pub struct FilmWriter {
     size: (u32, u32),
     writer: IMFSinkWriter,
     video: u32,
-    audio: u32,
+    /// A GIF has none.
+    audio: Option<u32>,
     /// Samples written so far
     heard: u64,
     /// Where the last picture ends
@@ -636,6 +637,11 @@ impl FilmWriter {
 
     /// H.265 when `modern`, otherwise H.264.
     pub fn create(path: &Path, size: (u32, u32), bitrate: u32, modern: bool) -> Result<Self> {
+        Self::make(path, size, bitrate, modern, true)
+    }
+
+    /// The same, maybe without a place for the sound
+    pub fn make(path: &Path, size: (u32, u32), bitrate: u32, modern: bool, sounds: bool) -> Result<Self> {
         video::start_media_foundation()?;
         // SAFETY: COM calls with valid arguments.
         unsafe {
@@ -670,13 +676,17 @@ impl FilmWriter {
             input.SetUINT32(&MF_MT_DEFAULT_STRIDE, size.0 * 4)?;
             writer.SetInputMediaType(video, &input, None)?;
 
-            let output = sound(&MFAudioFormat_AAC)?;
-            output.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 12_000)?;
-            let audio = writer.AddStream(&output)?;
-            let input = sound(&MFAudioFormat_PCM)?;
-            input.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 2)?;
-            input.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, RATE * 2)?;
-            writer.SetInputMediaType(audio, &input, None)?;
+            let mut audio = None;
+            if sounds {
+                let output = sound(&MFAudioFormat_AAC)?;
+                output.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 12_000)?;
+                let stream = writer.AddStream(&output)?;
+                let input = sound(&MFAudioFormat_PCM)?;
+                input.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 2)?;
+                input.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, RATE * 2)?;
+                writer.SetInputMediaType(stream, &input, None)?;
+                audio = Some(stream);
+            }
             writer.BeginWriting()?;
             Ok(Self { size, writer, video, audio, heard: 0, shown: Duration::ZERO })
         }
@@ -716,7 +726,9 @@ impl FilmWriter {
         for part in samples.chunks(RATE as usize / 10) {
             let time = |n: u64| Duration::from_nanos(n * 1_000_000_000 / RATE as u64);
             let data: Vec<u8> = part.iter().flat_map(|s| s.to_le_bytes()).collect();
-            self.write(self.audio, &data, time(self.heard), time(part.len() as u64))?;
+            if let Some(audio) = self.audio {
+                self.write(audio, &data, time(self.heard), time(part.len() as u64))?;
+            }
             self.heard += part.len() as u64;
         }
         Ok(())
@@ -724,7 +736,7 @@ impl FilmWriter {
 
     /// Silence goes on for as long as the pictures do: a film without any
     /// sound would have no place for it, and could not be joined or cut.
-    fn finish_circle(mut self) -> Result<()> {
+    pub fn finish_whole(mut self) -> Result<()> {
         let silence = self.shown.saturating_sub(self.heard()).as_secs_f64() * RATE as f64;
         self.sound(&vec![0; silence.ceil() as usize])?;
         self.finish()
@@ -946,7 +958,7 @@ fn cut_film(from: &Path, to: &Path, part: std::ops::Range<f32>) -> Result<RgbIma
         }
     }
     sound.try_for_each(|samples| writer.sound(samples))?;
-    writer.finish_circle()?;
+    writer.finish_whole()?;
     still.context("nothing is left of the video")
 }
 
@@ -1089,7 +1101,7 @@ fn film_camera(path: &Path, halt: &AtomicBool, shared: &Mutex<Shared>, seen: See
             writer.sound(&samples)?;
         }
         // What was filmed until something failed is whole nevertheless.
-        writer.finish_circle()?;
+        writer.finish_whole()?;
         film.and(sound)
     })
 }
@@ -1110,7 +1122,7 @@ fn film_nothing(path: &Path, halt: &AtomicBool, shared: &Mutex<Shared>, seen: Se
         film.sound(&sound)?;
         lock(shared).level = loudness(&sound.iter().map(|s| s / 5).collect::<Vec<_>>());
         if !seen(at.as_secs_f32(), &picture) || halt.load(Ordering::Relaxed) {
-            return film.finish_circle();
+            return film.finish_whole();
         }
         thread::sleep(Duration::from_millis(33));
     }
@@ -1315,7 +1327,7 @@ mod tests {
                 writer.picture(&test_picture(at), Duration::from_secs_f32(at)).unwrap();
             }
             writer.sound(&tone(0, sound)).unwrap();
-            writer.finish_circle().unwrap();
+            writer.finish_whole().unwrap();
             path
         };
         let one = film("one.mp4", 1, 0);

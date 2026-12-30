@@ -350,8 +350,24 @@ pub struct Discard {
     /// The recording that it is about
     number: u64,
     pub words: &'static str,
+    /// What the button says that does it
+    pub act: &'static str,
     then: Option<Then>,
 }
+
+impl Discard {
+    /// The same question about something that is not a recording
+    pub fn plain(
+        words: &'static str,
+        act: &'static str,
+        then: impl Fn(&mut Rustgram, &mut Window, &mut Context<Rustgram>) + 'static,
+    ) -> Self {
+        Self { number: u64::MAX, words, act, then: Some(Rc::new(then)) }
+    }
+}
+
+/// The words of the button that gives a recording up
+const DISCARD: &str = "lng_record_lock_discard";
 
 impl Current {
     fn new(recorder: Recorder, (chat, thread): (i64, Option<Thread>), locked: bool, focus: FocusHandle) -> Self {
@@ -710,7 +726,8 @@ impl Rustgram {
                 then(this, window, cx)
             });
             let number = self.recordings.number;
-            self.ask(Dialog::Discard(Discard { number, words: "lng_forum_discard_sure", then: Some(then) }), window, cx);
+            let asked = Discard { number, words: "lng_forum_discard_sure", act: DISCARD, then: Some(then) };
+            self.ask(Dialog::Discard(asked), window, cx);
             return true;
         };
         let words = match (current.heard.is_some(), current.recorder.circle) {
@@ -720,7 +737,7 @@ impl Rustgram {
             (true, true) => "lng_record_listen_cancel_sure_round",
         };
         let number = self.recordings.number;
-        self.ask(Dialog::Discard(Discard { number, words, then }), window, cx);
+        self.ask(Dialog::Discard(Discard { number, words, act: DISCARD, then }), window, cx);
         true
     }
 

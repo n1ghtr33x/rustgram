@@ -2,7 +2,7 @@
 //! the chat has not loaded: Telegram is asked for the ones around the shown one.
 
 use crate::{
-    media::viewer::{Shot, kinds},
+    media::viewer::{Shot, Sort, kinds},
     telegram::model::Message,
     telegram::td::convert,
     ui::Rustgram,
@@ -90,9 +90,10 @@ impl Rustgram {
         list.asked = Some(number);
         let shot = &viewer.shots[at];
         let (chat, message) = (shot.chat, shot.message);
-        let filter = match viewer.gifs {
-            true => SearchMessagesFilter::Animation,
-            false => SearchMessagesFilter::PhotoAndVideo,
+        let filter = match viewer.sort {
+            Sort::Gifs => SearchMessagesFilter::Animation,
+            Sort::Films => SearchMessagesFilter::PhotoAndVideo,
+            Sort::Files => SearchMessagesFilter::Document,
         };
         let topic = self.topic(chat);
         cx.spawn(async move |this, cx| {
@@ -153,7 +154,7 @@ impl Rustgram {
         let shown = viewer.shot().message;
         let chat = viewer.shot().chat;
         let came: Vec<i64> = messages.iter().map(|m| m.id).collect();
-        let mut found = kinds(chat, &messages, viewer.gifs);
+        let mut found = kinds(chat, &messages, viewer.sort);
         found.retain(|shot| !shot.vanishes);
         let all = merged(&viewer.shots, found);
         let (first, last) = reached(message, &came, &all);
@@ -167,6 +168,8 @@ impl Rustgram {
         viewer.at = all.iter().position(|shot| shot.message == shown).unwrap_or(0);
         let asked = all.iter().position(|shot| shot.message == message);
         viewer.shots = Rc::new(all);
+        // Among the files there are others than pictures, which are not leafed through.
+        let place = place.filter(|_| viewer.sort != Sort::Files);
         if let (Some(place), Some(asked), Ok(total)) = (place, asked, usize::try_from(total)) {
             // Older than the asked one are those that are not newer and not itself.
             viewer.list.total = Some(total);

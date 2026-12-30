@@ -93,7 +93,8 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) {
         let mut caption = Some(caption).filter(|caption| !caption.text.is_empty());
-        let (spoken, photos): (Vec<_>, Vec<_>) = photos.into_iter().partition(|photo| photo.spoken.is_some());
+        let alone = |photo: &Attachment| photo.spoken.is_some() || photo.gif() && !as_files;
+        let (alone, photos): (Vec<_>, Vec<_>) = photos.into_iter().partition(alone);
         let (files, photos): (Vec<_>, Vec<_>) =
             photos.into_iter().partition(|photo| as_files || photo.plain);
         let mut content = |photo: Attachment, as_file: bool| {
@@ -102,9 +103,9 @@ impl Rustgram {
         };
         let media: Vec<_> = photos.into_iter().map(|photo| content(photo, false)).collect();
         let files: Vec<_> = files.into_iter().map(|photo| content(photo, true)).collect();
-        // A voice message is never in an album.
-        let spoken: Vec<_> = spoken.into_iter().map(|photo| vec![content(photo, true)]).collect();
-        for contents in [media, files].into_iter().chain(spoken) {
+        // A voice message or a GIF is never in an album.
+        let alone: Vec<_> = alone.into_iter().map(|photo| vec![content(photo, false)]).collect();
+        for contents in [media, files].into_iter().chain(alone) {
             if !contents.is_empty() {
                 self.post_marked(chat, contents, reply_to.take(), true, cx);
             }
@@ -182,6 +183,7 @@ impl Rustgram {
                     InputMessageContent::InputMessageText(m) => Some(&mut m.text),
                     InputMessageContent::InputMessagePhoto(m) => m.caption.as_mut(),
                     InputMessageContent::InputMessageVideo(m) => m.caption.as_mut(),
+                    InputMessageContent::InputMessageAnimation(m) => m.caption.as_mut(),
                     InputMessageContent::InputMessageDocument(m) => m.caption.as_mut(),
                     _ => None,
                 };

@@ -53,7 +53,7 @@ impl Rustgram {
         let (chat, id) = watching.now();
         let media = watching.story().and_then(|story| story.media.clone());
         let message = Message { story: Some((chat, id)), sender_id: chat, sender: self.chat_name(chat), media, ..Message::default() };
-        let parcel = Parcel { from: chat, messages: vec![message], nameless: false, may_hide: false };
+        let parcel = Parcel { from: chat, messages: vec![message], nameless: false, may_hide: false, at: None };
         self.ask_forward(parcel, window, cx);
     }
 

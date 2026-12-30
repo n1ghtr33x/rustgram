@@ -182,7 +182,7 @@ impl Rustgram {
                 },
             };
             let _ = this.update_in(cx, |this, window, cx| {
-                let parcel = Parcel { from, messages, nameless: false, may_hide };
+                let parcel = Parcel { from, messages, nameless: false, may_hide, at: None };
                 match own {
                     _ if !may => this.tell_kept(cx),
                     true => this.forward(parcel, vec![this.me], Default::default(), cx),

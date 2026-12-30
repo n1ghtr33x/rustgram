@@ -690,7 +690,7 @@ impl Rustgram {
                 return;
             }
             let may_hide = rights.iter().all(|right| right.copy);
-            let parcel = Parcel { from, messages, nameless: false, may_hide };
+            let parcel = Parcel { from, messages, nameless: false, may_hide, at: None };
             this.ask_forward(parcel, window, cx);
         });
     }

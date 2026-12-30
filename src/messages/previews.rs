@@ -34,6 +34,17 @@ pub struct Page {
     pub above: bool,
     /// Whether it can be read right here
     pub instant: bool,
+    /// The other photos of an album, which are looked at with the first one
+    pub more: Vec<Media>,
+}
+
+impl Page {
+    /// Whether a click on the picture shows it: otherwise it opens the page,
+    /// as the words about it do (WebPage::replaceAttachLink).
+    pub fn shows_picture(&self) -> bool {
+        let silent = self.site.is_empty() && self.title.is_empty() && self.text.is_empty();
+        self.picture.is_some() && !self.film && (silent || !self.more.is_empty())
+    }
 }
 
 pub type Picture<'a> = Option<(Media, &'a types::File)>;
@@ -86,7 +97,17 @@ pub fn page(content: &MessageContent) -> Option<(Page, Option<&types::File>)> {
         _ => (None, false),
     };
     let (picture, file) = picture.unzip();
+    // ponytail: the films of an album are left out, they open with the page.
+    let photo = |media: &LinkPreviewAlbumMedia| match media {
+        LinkPreviewAlbumMedia::Photo(m) => of_photo(&m.photo).map(|(media, _)| media),
+        LinkPreviewAlbumMedia::Video(_) => None,
+    };
+    let more = match &link.r#type {
+        Kind::Album(m) => m.media.iter().skip(1).filter_map(photo).collect(),
+        _ => Vec::new(),
+    };
     let page = Page {
+        more,
         url: link.url.clone(),
         site: link.site_name.clone(),
         title: match link.title.as_str() {
@@ -141,10 +162,21 @@ pub fn view(
                 }
             })
     };
+    let shows = page.shows_picture() && context.chosen.is_none();
+    // The click on the picture, over that on the page
+    let opened = |el: Div| {
+        let (view, chat, id) = (context.view.clone(), context.chat, message.id);
+        el.id(("page-picture", id as u64)).when(shows, |el| {
+            el.cursor_pointer().on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                let _ = view.update(cx, |this, cx| this.view_page_pictures(chat, id, window, cx));
+            })
+        })
+    };
     let inner = width - 18.;
     let large = page.picture.as_ref().filter(|_| page.large).map(|media| {
         let height = (inner * media.height / media.width.max(1.)).clamp(60., 260.);
-        shown(inner, height).mt(px(5.)).when(page.film, |el| {
+        opened(shown(inner, height).mt(px(5.)).when(page.film, |el| {
             el.child(
                 div().absolute().inset_0().flex().items_center().justify_center().child(
                     div()
@@ -157,9 +189,9 @@ pub fn view(
                         .child(icon("history_file_play", c("msgDateImgFg"), context.scale)),
                 ),
             )
-        })
+        }))
     });
-    let small = (page.picture.is_some() && !page.large).then(|| shown(SMALL, SMALL));
+    let small = (page.picture.is_some() && !page.large).then(|| opened(shown(SMALL, SMALL)));
     let words = div()
         .flex_1()
         .min_w_0()

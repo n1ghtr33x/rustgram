@@ -2,7 +2,7 @@
 
 use crate::kit::lang::say;
 use crate::{
-    editor::{Edits, Scene, can_edit},
+    editor::{Edits, Scene, can_edit, opens},
     kit::field::field,
     kit::icons::icon,
     kit::lang::{t, tf},
@@ -10,7 +10,7 @@ use crate::{
     telegram::model::{self, ChatKind, fit},
     kit::theme::c,
     ui::{PLAY, Rustgram, length_plate, play_circle},
-    media::{video, voice},
+    media::{recode::Cut, video, voice},
 };
 use anyhow::{Result, ensure};
 use gpui::{
@@ -59,6 +59,8 @@ pub struct Attachment {
     pub spoken: Option<(i32, Vec<u8>)>,
     /// What the editor did to it, to which file, and the steps back from there
     pub edits: Option<Arc<(PathBuf, Edits, Scene)>>,
+    /// The same for a film
+    pub cut: Option<Arc<(PathBuf, Cut)>>,
 }
 
 #[derive(Clone, Debug)]
@@ -89,7 +91,13 @@ impl Attachment {
             voice: false,
             spoken: None,
             edits: None,
+            cut: None,
         }
+    }
+
+    /// A film without any sound goes as a GIF, and never in an album.
+    pub fn gif(&self) -> bool {
+        self.cut.as_ref().is_some_and(|cut| cut.1.gif)
     }
 
     pub fn name(&self) -> String {
@@ -572,8 +580,8 @@ impl Rustgram {
         let preview = |photo: &Attachment, w: f32, h: f32| {
             let index = self.photos.iter().position(|other| std::ptr::eq(other, photo)).unwrap_or(0);
             movable(div().id(("attachment", index)), index, photo)
-                // A photo opens in the editor: canEditPhoto.
-                .when(can_edit(photo), |el| {
+                // It opens in the editor: canEditPhoto and canEditVideo.
+                .when(opens(photo), |el| {
                     el.cursor_pointer()
                         .on_click(cx.listener(move |this, _, window, cx| this.editor_open(index, window, cx)))
                         .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -598,7 +606,10 @@ impl Rustgram {
                 }))
                 .when_some(photo.film.as_ref(), |el, film| {
                     el.child(play_circle("history_file_play", scale).left(px((w - PLAY) / 2.)).top(px((h - PLAY) / 2.)))
-                        .child(length_plate(model::duration(film.seconds as i32)))
+                        .child(length_plate(match photo.gif() {
+                            true => "GIF".into(),
+                            false => model::duration(film.seconds as i32),
+                        }))
                 })
                 // sendBoxAlbumGroupSkip
                 .when(!swap, |el| {

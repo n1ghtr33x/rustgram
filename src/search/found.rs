@@ -83,7 +83,7 @@ impl Rustgram {
                 let copy = may(|may| may.can_be_copied);
                 add(entry("found-forward", "menu_forward", "lng_context_forward_msg"), Box::new(move |this, window, cx| {
                     let Some(message) = this.global.message(id, message).cloned() else { return };
-                    let parcel = Parcel { from: id, messages: vec![message], nameless: false, may_hide: copy };
+                    let parcel = Parcel { from: id, messages: vec![message], nameless: false, may_hide: copy, at: None };
                     this.ask_forward(parcel, window, cx);
                 }));
             }

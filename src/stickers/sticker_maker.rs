@@ -74,12 +74,16 @@ fn pack(picture: &RgbaImage) -> Result<Vec<u8>> {
 
 /// Makes a file for a sticker and keeps what is transparent.
 fn prepare(path: &Path) -> Result<PathBuf> {
-    static NEXT: AtomicU32 = AtomicU32::new(0);
     let bytes = fs::read(path)?;
     let mut decoder = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?.into_decoder()?;
     let orientation = decoder.orientation()?;
     let mut picture = DynamicImage::from_decoder(decoder)?;
     picture.apply_orientation(orientation);
+    keep(picture)
+}
+
+fn keep(picture: DynamicImage) -> Result<PathBuf> {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
     let (width, height) = fit(picture.width(), picture.height());
     let packed = pack(&picture.resize_exact(width, height, FilterType::Triangle).to_rgba8())?;
     let time = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
@@ -117,6 +121,29 @@ impl Rustgram {
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else { return };
             let _ = this.update_in(cx, |this, window, cx| this.make_stickers(set, paths, window, cx));
+        })
+        .detach();
+    }
+
+    /// A new sticker of a picture that is shown, turned and mirrored as it is
+    /// (Api::CreateStickerFromImage).
+    pub fn sticker_of_picture(
+        &mut self,
+        path: PathBuf,
+        (turns, flip): (u8, (bool, bool)),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if turns == 0 && flip == (false, false) {
+            return self.make_stickers(None, vec![path], window, cx);
+        }
+        let work = cx.background_executor().spawn(async move {
+            let picture = crate::media::viewer::looked(&path, turns, flip)?;
+            keep(picture.into()).inspect_err(|error| eprintln!("sticker: {error:#}")).ok()
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let made = work.await.into_iter().collect();
+            let _ = this.update_in(cx, |this, window, cx| this.make_stickers(None, made, window, cx));
         })
         .detach();
     }

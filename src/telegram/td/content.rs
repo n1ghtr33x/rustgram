@@ -149,6 +149,19 @@ pub fn attachment_content(
             caption,
         });
     }
+    if let Some(film) = photo.film.as_ref().filter(|_| photo.gif()) {
+        return InputMessageContent::InputMessageAnimation(types::InputMessageAnimation {
+            animation: local(&photo.path),
+            thumbnail,
+            added_sticker_file_ids: Vec::new(),
+            duration: film.seconds as i32,
+            width: photo.width as i32,
+            height: photo.height as i32,
+            caption,
+            show_caption_above_media: false,
+            has_spoiler: veil,
+        });
+    }
     if let Some(film) = &photo.film {
         return InputMessageContent::InputMessageVideo(types::InputMessageVideo {
             video: local(&photo.path),
