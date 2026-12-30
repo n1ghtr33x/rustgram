@@ -458,7 +458,8 @@ impl Rustgram {
         // The server cannot keep what it cannot read.
         let secret = to.iter().any(|id| self.chat(*id).is_some_and(|chat| chat.secret.is_some()));
         if !secret {
-            items.push(menu_item("passing-later", "menu_calendar", t("lng_schedule_button"), scale).on_click(cx.listener(
+            let later = t("lng_schedule_button");
+            items.push(menu_item("passing-later", "menu_calendar", later, scale).on_click(cx.listener(
                 |this, _, window, cx| {
                     this.passing.ways = None;
                     this.ask_when(0, None, model::now() + 3600, window, cx);
