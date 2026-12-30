@@ -6,6 +6,7 @@ use crate::{
     kit::icons::icon,
     messages::history::{Places, Quote, quoted_part},
     messages::interact::{self, COMMENTS},
+    messages::ranks,
     messages::reactions::{self, Face, Ground},
     telegram::model::{
         self, CardKind, ChatKind, Media, MediaKind, Message,
@@ -38,6 +39,10 @@ pub struct RowMore {
     pub flights: crate::messages::sending::Flights,
     /// The deleted ones that fall to dust
     pub dusty: std::collections::HashSet<i64>,
+    /// What stands beside the names
+    pub marks: crate::messages::ranks::Marks,
+    /// The polls whose results are on their way
+    pub counts: crate::messages::polls::Counts,
 }
 
 /// The colour of a chosen message on that of its bubble. The palettes of
@@ -474,11 +479,10 @@ pub fn bubble(
             let _ = view.update(cx, |this, cx| this.choose_message(id, false, cx));
         }
     };
-    let plate = |time: String| {
-        time_plate(time, time_width, sent, c("msgDateImgBg"), c("msgDateImgFg"), scale)
+    let plate = || {
+        time_plate(message, time_width, sent, c("msgDateImgBg"), c("msgDateImgFg"), context)
             .right(px(4.)) // msgDateImgDelta
             .bottom(px(4.))
-            .children(crate::messages::effects::mark(message, context).map(|el| el.left(px(8.)).top(px(4.))))
             .id(("stamp-plate", message.id as u64))
             .on_click(choose())
     };
@@ -506,12 +510,11 @@ pub fn bubble(
         && message.via.is_empty()
         && name.is_none()
     {
-        return (picture(message.id, media, context, (w, h), radii).child(plate(time)), w, false);
+        return (picture(message.id, media, context, (w, h), radii).child(plate()), w, false);
     }
 
     let (mut text_width, mut text_height) = ((wide - 22.).max(0.), 0.);
-    // historyPinWidth: a pinned message has its pin before the time.
-    let pin = if message.pinned { 24. } else { 0. };
+    let pin = pin_width(message);
     let info = time_width + pin + if out { STATE } else { 0. };
     let reacted = !message.reactions.is_empty();
     let mut long = Vec::new();
@@ -546,8 +549,11 @@ pub fn bubble(
     if message.comments.is_some() {
         text_width = text_width.max(max.min(240.));
     }
+    let rank = name.as_ref().and_then(|_| more.marks.rank(message, context.chat));
     if let Some(name) = &name {
-        text_width = text_width.max(measure(name, max, FontWeight::SEMIBOLD, window).0);
+        let sign = if more.marks.has_sign(message.sender_id) { ranks::SIGN } else { 0. };
+        let rank = rank.as_ref().map_or(0., |(role, rank)| ranks::room(*role, width_of(rank, FontWeight::NORMAL)));
+        text_width = text_width.max((width_of(name, FontWeight::SEMIBOLD) + sign + rank).min(max));
     }
     let origin = message.origin.as_ref().map(|origin| {
         let text = if message.story.is_some() { "История от " } else { "Переслано от " };
@@ -617,16 +623,24 @@ pub fn bubble(
     });
     let lift = if bar.is_some() { COMMENTS } else { 0. };
     if let Some(name) = name {
+        let color = if chosen { accent } else { peer_name(message.sender_id) };
+        let name = div()
+            .id(("sender", message.id as u64))
+            .cursor_pointer()
+            .on_click(show_sender(message.sender_id, view))
+            .min_w_0()
+            .truncate()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(color)
+            .child(emoji::text(&name));
         bubble = bubble.child(
             div()
-                .id(("sender", message.id as u64))
-                .cursor_pointer()
-                .on_click(show_sender(message.sender_id, view))
                 .h(px(LINE))
-                .truncate()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(if chosen { accent } else { peer_name(message.sender_id) })
-                .child(emoji::text(&name)),
+                .flex()
+                .items_center()
+                .child(name)
+                .children(more.marks.sign(message.sender_id, color, context))
+                .children(rank.map(|(role, rank)| ranks::pill(role, rank))),
         );
     }
     if let Some((origin, text)) = origin {
@@ -689,7 +703,7 @@ pub fn bubble(
                 .ml(px(-11.))
                 .mt(px(if headless { -8. } else { 5. })) // mediaInBubbleSkip
                 .mb(px(if captioned { 5. } else if edge { -8. } else { 0. })) // mediaCaptionSkip
-                .when(!captioned, |el| el.child(plate(time.clone()))),
+                .when(!captioned, |el| el.child(plate())),
         );
         if !captioned {
             return (bubble.children(bar), width, false);
@@ -700,7 +714,7 @@ pub fn bubble(
         bubble = bubble.child(row.when(!message.text.is_empty(), |el| el.mb(px(6.))));
     }
     if let Some(poll) = &message.poll {
-        bubble = bubble.child(interact::poll_view(message, poll, (out, chosen), accent, date_fg, context));
+        bubble = bubble.child(interact::poll_view(message, poll, (out, chosen), accent, date_fg, &more.counts, context));
     }
     if let Some(tasks) = &message.tasks {
         bubble = bubble.child(crate::messages::tasks::view(message, tasks, accent, date_fg, context));

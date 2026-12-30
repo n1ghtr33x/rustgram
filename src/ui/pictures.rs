@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     kit::emoji,
-    kit::{icons::icon, particles},
+    kit::{boxes::Dialog, icons::icon, particles, radial},
     telegram::model::{
         CustomEmoji, Mark,
         self, Media, MediaKind, Message,
@@ -25,7 +25,6 @@ pub fn eye(time: &str, color: Hsla, scale: f32) -> Option<Div> {
         .then(|| div().absolute().left_0().top_0().h(px(LINE)).flex().items_center().child(eye))
 }
 
-/// The time on its own plate, over a picture.
 /// The mark after the time of an own message
 #[derive(Clone, Copy, PartialEq)]
 pub enum Tick {
@@ -58,21 +57,32 @@ impl Tick {
     }
 }
 
-pub fn time_plate(time: String, width: f32, sent: Option<Tick>, bg: Hsla, fg: Hsla, scale: f32) -> Div {
-    let state = if sent.is_some() { STATE } else { 0. };
+/// historyPinWidth, where a pinned message has its pin before the time
+pub fn pin_width(message: &Message) -> f32 {
+    if message.pinned { 24. } else { 0. }
+}
+
+/// The time of a message on its own plate, over a picture. `width` is what
+/// its words need.
+pub fn time_plate(message: &Message, width: f32, sent: Option<Tick>, bg: Hsla, fg: Hsla, row: &RowContext) -> Div {
+    let (state, scale, time) = (if sent.is_some() { STATE } else { 0. }, row.scale, message.stamp());
+    let pin = pin_width(message);
+    let place = |sign: Div, left: f32, top: f32| sign.absolute().left(px(left)).top(px(top));
     div()
         .absolute()
-        .w(px(width + state + 16.))
+        .w(px(pin + width + state + 16.))
         .h(px(LINE + 4.))
-        .px(px(8.)) // msgDateImgPadding
+        .pl(px(pin + 8.)) // msgDateImgPadding
         .py(px(2.))
         .rounded(px(11.))
         .whitespace_nowrap()
         .bg(bg)
         .text_color(fg)
-        .children(eye(&time, fg, scale).map(|eye| eye.left(px(8.)).top(px(2.))))
+        .when(pin > 0., |el| el.child(place(div().child(icon("history_pin", fg, scale)), 8., 2.)))
+        .children(eye(&time, fg, scale).map(|eye| place(eye, pin + 8., 2.)))
+        .children(crate::messages::effects::mark(message, row).map(|sign| place(div().child(sign), pin + 8., 2.)))
         .child(time)
-        .children(sent.map(|tick| tick.draw(fg, scale).absolute().left(px(width + 17.)).top(px(5.))))
+        .children(sent.map(|tick| place(tick.draw(fg, scale), pin + width + 17., 5.)))
 }
 
 /// A picture in a box, with its blurred preview until the file arrives and
@@ -210,6 +220,40 @@ pub fn cell(
             )
         })
         .children(media.clip.filter(|_| !veiled).map(|clip| playback::overlay(message, media.kind, clip, context, (w, h))))
+        .children(Some(media).filter(|media| media.kind == MediaKind::Photo).and_then(|media| transfer(message, media, context)))
+}
+
+/// Photo::draw: while a photo comes or goes, the arc of it and the cross that
+/// stops it.
+fn transfer(message: i64, media: &Media, context: &RowContext) -> Option<Div> {
+    let loaded = context.files.contains_key(&media.file);
+    // The numbers that the server gives are multiples of this: the message
+    // is still being sent.
+    let goes = message % (1 << 20) != 0;
+    if loaded && !goes {
+        return None;
+    }
+    let (progress, file) = (&context.progress, media.file);
+    let (done, total) = progress.get(&file).or_else(|| progress.get(&media.full).filter(|_| goes))?;
+    let share = *done as f32 / (*total).max(1) as f32;
+    let (view, chat) = (context.view.clone(), context.chat);
+    let button = play_circle("history_file_cancel", context.scale)
+        .relative()
+        .id(("photo-way", message as u64))
+        .cursor_pointer()
+        .child(radial::radial("radial", share, c("historyFileThumbRadialFg")).absolute().inset(px(1.5)))
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            let _ = view.update(cx, |this, cx| {
+                if loaded {
+                    // PhotoCancelClickHandler: what is not sent yet is deleted, if the user is sure.
+                    this.ask(Dialog::Delete { chat, messages: vec![message], revoke: true, choice: false }, window, cx);
+                } else {
+                    this.press(chat, message, file, playback::Action::Load, cx);
+                }
+            });
+        });
+    Some(div().absolute().inset_0().flex().items_center().justify_center().child(button))
 }
 
 /// A sticker or large emoji without a bubble: its time, and the quote beside it
@@ -223,13 +267,11 @@ pub fn unwrapped(
     row: &RowContext,
     window: &Window,
 ) -> Div {
-    let time = message.stamp();
-    let time_width = measure(&time, 200., FontWeight::NORMAL, window).0;
+    let time_width = measure(&message.stamp(), 200., FontWeight::NORMAL, window).0;
     let (bg, fg) = (crate::kit::backdrop::service_bg(), c("msgServiceFg"));
-    let plate = time_plate(time, time_width, sent, bg, fg, row.scale).bottom_0();
+    let plate = time_plate(message, time_width, sent, bg, fg, row).bottom_0();
     // Next to an incoming sticker, but over an outgoing one.
-    let plate = plate.right(px(if sent.is_some() { 0. } else { -time_width }));
-    let plate = plate.children(crate::messages::effects::mark(message, row).map(|el| el.left(px(8.)).top(px(4.))));
+    let plate = plate.right(px(if sent.is_some() { 0. } else { -time_width - pin_width(message) }));
     let body = body.child(plate);
     let side = message.reply.as_ref().map(|reply| {
         let width = quote_width(reply, window).min(room - body_width - 6.).max(80.);

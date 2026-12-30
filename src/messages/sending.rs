@@ -31,12 +31,15 @@ const CELL: f32 = 64.;
 /// historyComposeFieldMaxHeight times kMorphMaxFieldHeights: a higher message does not fly
 const HIGHEST: f32 = 224. * 1.5;
 
+/// Something that was seen last, and when
+type Seen<T> = Rc<Cell<Option<(T, Instant)>>>;
+
 #[derive(Default)]
 pub struct Sending {
     /// The field as it was drawn last with something in it
-    field: Rc<Cell<Option<(Bounds<Pixels>, Instant)>>>,
+    field: Seen<Bounds<Pixels>>,
     /// The last press of the mouse
-    press: Rc<Cell<Option<(Point<Pixels>, Instant)>>>,
+    press: Seen<Point<Pixels>>,
     flights: RefCell<HashMap<i64, Rc<Flight>>>,
 }
 

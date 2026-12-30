@@ -24,6 +24,7 @@ pub mod polls;
 pub mod previews;
 pub mod quick;
 pub mod quotes;
+pub mod ranks;
 pub mod reacted;
 pub mod reactions;
 pub mod rich;

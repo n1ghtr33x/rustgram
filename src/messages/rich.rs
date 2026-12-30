@@ -327,8 +327,8 @@ fn runs(
             (run.underline, run.strikethrough) = (None, None);
         }
         if covered > 0. {
-            let clear = |color: Hsla| color.opacity(1. - covered);
-            run.color = clear(run.color);
+            let clear = move |color: Hsla| color.opacity(1. - covered);
+            run.color = run.color.opacity(1. - covered);
             run.underline = run.underline.map(|line| UnderlineStyle { color: line.color.map(clear), ..line });
             run.strikethrough = run.strikethrough.map(|line| StrikethroughStyle { color: line.color.map(clear), ..line });
         }

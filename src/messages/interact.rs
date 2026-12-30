@@ -8,21 +8,25 @@ use crate::{
     telegram::model::{self, Button, ButtonLook, Message, Poll, Press, Reaction, ReactionKind, plural},
     messages::rich::Link,
     kit::theme::c,
-    ui::{RowContext, Rustgram, menu_stop, popup_of},
+    messages::polls::Counts,
+    kit::anim::{STILL, span},
+    ui::{RowContext, Rustgram, measure, menu_stop, popup_of},
     bots::webapp::{From, Launch},
 };
 use gpui::{
     Animation, AnimationExt, AnyElement, Bounds, ClipboardItem, Context, Div,
-    FontWeight, Hsla, PathBuilder, Pixels, Point, Stateful, Window,
-    canvas, div, point, prelude::*, px,
+    FontWeight, Hsla, Pixels, Point, Stateful, Window,
+    canvas, div, linear_color_stop, linear_gradient, prelude::*, px,
 };
-use std::time::Duration;
+use std::sync::atomic::Ordering;
 
 pub use crate::messages::reactions::Burst;
 
 const BUTTON: f32 = 36.; // msgBotKbButton.height
 const BUTTON_SKIP: f32 = 4.;
-const SPINNER: f32 = 14.;
+/// bubbleRadiusLarge and bubbleRadiusSmall
+const LARGE: f32 = 16.;
+const SMALL: f32 = 6.;
 /// historyCommentsButtonHeight
 pub const COMMENTS: f32 = 40.;
 
@@ -268,22 +272,39 @@ impl Rustgram {
         cx.notify();
     }
 
-    /// The buttons that a bot offers instead of typing.
-    pub fn reply_keyboard(&self, scale: f32, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    /// The buttons that a bot offers instead of typing: BotKeyboard. `wide`
+    /// is the width of the chat.
+    pub fn reply_keyboard(&self, wide: f32, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        const FONT: f32 = 15.; // botKbStyle
         let chat = self.selected.and_then(|id| self.chat(id))?;
         let keyboard = chat.keyboard.as_ref().filter(|_| self.keyboard_open)?;
         let (id, message) = (chat.id, keyboard.message);
+        let words = |button: &Button| measure(&button.text, 4000., FontWeight::SEMIBOLD, window).0 * FONT / 13.;
+        // ReplyKeyboard::isEnoughSpace: four and more words in a row that do
+        // not fit make all of the buttons small.
+        let fits = keyboard.rows.iter().filter(|row| row.len() > 3).all(|row| {
+            row.iter().map(words).sum::<f32>() + row.len() as f32 * 30. - 10. <= wide - 24.
+        });
+        // botKbButton and botKbTinyButton: height, margin and padding
+        let (high, gap, pad) = if fits { (38., 10., 10.) } else { (25., 4., 3.) };
+        let last = keyboard.rows.len().saturating_sub(1);
         let rows = keyboard.rows.iter().enumerate().map(|(y, row)| {
-            div().flex().gap(px(8.)).children(row.iter().enumerate().map(|(x, button)| {
+            div().flex_none().flex().gap(px(gap)).children(row.iter().enumerate().map(|(x, button)| {
                 let press = button.press.clone();
+                // kBotKeyboardRounding: only the corners of the whole are large.
+                let (top, bottom) = (y == 0, y == last);
+                let (left, right) = (x == 0, x + 1 == row.len());
+                let round = |outer: bool| px(if outer { LARGE } else { SMALL });
                 div()
                     .id(("key", y * 100 + x))
                     .flex_1()
                     .min_w_0()
-                    .min_h(px(36.)) // botKbButton
-                    .px(px(8.))
-                    .py(px(8.))
-                    .rounded(px(6.))
+                    .h(px(high))
+                    .px(px(pad))
+                    .rounded_tl(round(top && left))
+                    .rounded_tr(round(top && right))
+                    .rounded_bl(round(bottom && left))
+                    .rounded_br(round(bottom && right))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -294,30 +315,36 @@ impl Rustgram {
                         ButtonLook::Danger => c("botKbDangerBg"),
                         ButtonLook::Success => c("botKbSuccessBg"),
                     })
-                    .hover(|s| s.bg(c("botKbDownBg")))
                     .relative()
-                    .child(crate::kit::anim::ripple_of("ripple", crate::kit::anim::Shape::Rounded(6.), "botKbDownBg"))
-                    .text_color(c("botKbColor"))
+                    .child(crate::kit::anim::ripple_of("ripple", crate::kit::anim::Shape::Rounded(SMALL), "botKbDownBg"))
+                    .text_size(px(FONT))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(match button.look {
+                        ButtonLook::Usual => c("botKbColor"),
+                        _ => gpui::white(),
+                    })
                     .child(div().min_w_0().truncate().child(emoji::text(&button.text)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.press_button(id, message, press.clone(), window, cx)
                     }))
             }))
         });
-        let _ = scale;
         Some(
             div()
                 .id("keyboard")
                 .flex_none()
-                .max_h(px(224.))
+                // computeMaxFieldHeight without the field of one line
+                .max_h(px(224. - 46.))
                 .overflow_y_scroll()
                 .bg(c("historyComposeAreaBg"))
                 .border_t_1()
                 .border_color(c("shadowFg"))
-                .p(px(8.))
+                .pl(px(10.))
+                .pr(px(14.)) // botKbScroll
+                .py(px(6.))
                 .flex()
                 .flex_col()
-                .gap(px(8.))
+                .gap(px(gap))
                 .children(rows),
         )
     }
@@ -409,39 +436,40 @@ pub fn keyboard_width(message: &Message, measure: Measure) -> f32 {
     message.buttons.iter().map(row).fold(0f32, f32::max)
 }
 
-/// Turns at the right edge of a button until the bot answers.
-fn spinner() -> impl IntoElement {
+/// KeyboardStyle::paintButtonLoading: until the bot answers, a light runs over
+/// the button and along its edges, from the left of all the buttons to their
+/// right. `wide` is their width. Without animations there is a clock.
+fn loading(wide: f32, scale: f32) -> AnyElement {
+    if STILL.load(Ordering::Relaxed) {
+        // historySendingInvertedIcon with msgBotKbIconPadding
+        let clock = icon("dialogs_dialogs_sending", c("historySendingInvertedIconFg"), scale);
+        return clock.absolute().right(px(4.)).bottom(px(4.)).into_any_element();
+    }
+    // The light shows as much as the plate of the button does.
+    let light = |most: f32| c("premiumButtonFg").opacity(most * crate::kit::backdrop::service_bg().a);
+    let half = |from: Hsla, to: Hsla| {
+        div().flex_1().h_full().bg(linear_gradient(90., linear_color_stop(from, 0.), linear_color_stop(to, 1.)))
+    };
+    let run = move |id: &'static str, most: f32| {
+        let (edge, middle) = (light(0.), light(most));
+        let body = div().absolute().top_0().bottom_0().w(px(wide)).flex();
+        body.child(half(edge, middle)).child(half(middle, edge)).with_animation(
+            id,
+            Animation::new(span(1100)).repeat(),
+            move |el, t| el.left(px(wide * (2. * t - 1.))),
+        )
+    };
+    let line = || div().absolute().left(px(SMALL)).right(px(SMALL)).h(px(1.)).overflow_hidden();
     div()
         .absolute()
-        .right(px(4.))
-        .top(px((BUTTON - SPINNER) / 2. - 1.))
-        .size(px(SPINNER))
-        .with_animation(
-            "bot-answer",
-            Animation::new(Duration::from_millis(900)).repeat(),
-            |el, turn| el.child(arc(turn)),
-        )
-}
-
-/// Three quarters of a circle, turned by a part of a full turn.
-fn arc(turn: f32) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let center = bounds.center();
-            let radius = bounds.size.width / 2. - px(1.);
-            let mut path = PathBuilder::stroke(px(2.));
-            for step in 0..=24 {
-                let angle = (turn + 0.75 * step as f32 / 24.) * std::f32::consts::TAU;
-                let at = point(center.x + radius * angle.sin(), center.y - radius * angle.cos());
-                if step == 0 { path.move_to(at) } else { path.line_to(at) }
-            }
-            if let Ok(path) = path.build() {
-                window.paint_path(path, c("msgServiceFg"));
-            }
-        },
-    )
-    .size_full()
+        .inset(px(-1.)) // the border of the button
+        .rounded(px(8.))
+        .overflow_hidden()
+        .child(run("bot-answer", 0.5)) // kMaxGlareOpaque
+        .child(div().absolute().inset_0().rounded(px(8.)).border_1().border_color(light(0.5))) // kBgOutlineAlpha
+        .child(line().top_0().child(run("bot-answer-top", 0.8))) // kFgOutlineAlpha
+        .child(line().bottom_0().child(run("bot-answer-bottom", 0.8)))
+        .into_any_element()
 }
 
 /// How much of a message lies under its bubble: the buttons, and one line of
@@ -488,13 +516,11 @@ pub fn inline_keyboard(message: &Message, width: f32, context: &RowContext) -> D
                 .hover(|s| s.opacity(0.85))
                 .active(|s| s.opacity(0.6))
                 .border_1()
-                .border_color(if waiting { c("windowBgActive") } else { gpui::black().opacity(0.) })
+                .border_color(gpui::black().opacity(0.))
                 .child(crate::kit::anim::ripple_of("ripple", crate::kit::anim::Shape::Rounded(8.), "msgBotKbRippleBg"))
                 .child(
                     div()
                         .min_w_0()
-                        // The loading must not cover the text.
-                        .when(waiting, |el| el.px(px(11.)))
                         .truncate()
                         .child(emoji::text(&button.text)),
                 )
@@ -502,7 +528,7 @@ pub fn inline_keyboard(message: &Message, width: f32, context: &RowContext) -> D
                     // msgBotKbIconPadding
                     icon(name, c("msgBotKbIconFg"), scale).absolute().right(px(4.)).top(px(4.))
                 }))
-                .when(waiting, |el| el.child(spinner()))
+                .when(waiting, |el| el.child(loading(width, scale)))
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     let press = press.clone();
@@ -554,6 +580,7 @@ pub fn poll_view(
     (out, selected): (bool, bool),
     accent: Hsla,
     dim: Hsla,
+    counts: &Counts,
     context: &RowContext,
 ) -> Div {
     // msgFileBg, and historyPollChoiceRight with historyPollChosen upon it
@@ -565,6 +592,9 @@ pub fn poll_view(
     };
     let (chat, id, scale) = (context.chat, message.id, context.scale);
     let results = poll.shows_results();
+    let (now, moves) = counts.borrow_mut().entry(message.id).or_default().step(poll);
+    // How much of the results has come in
+    let come = now.first().map_or(0., |now| now.shown);
     let picks = context.picks.get(&(chat, id));
     let kind = match (poll.closed, poll.quiz.is_some(), poll.anonymous) {
         (true, ..) => "Итоги опроса",
@@ -573,7 +603,7 @@ pub fn poll_view(
         (false, false, true) => "Анонимный опрос",
         (false, false, false) => "Опрос",
     };
-    let options = poll.options.iter().enumerate().map(|(i, option)| {
+    let options = poll.options.iter().zip(now).enumerate().map(|(i, (option, now))| {
         let view = context.view.clone();
         let picked = picks.is_some_and(|picks| picks.contains(&i));
         // Only quizzes know right from wrong.
@@ -597,12 +627,14 @@ pub fn poll_view(
             .relative()
             .pl(px(38.))
             .pt(px(8.))
-            .pb(px(if results { 12. } else { 10. }))
-            .when(!results, |el| {
-                el.cursor_pointer().child(
+            .pb(px(10. + 2. * come))
+            .when(!results, |el| el.cursor_pointer())
+            .when(come < 1., |el| {
+                el.child(
                     // historyPollRadio
                     div()
                         .absolute()
+                        .opacity(1. - come)
                         .left(px(2.))
                         .top(px(8.))
                         .size(px(18.))
@@ -618,9 +650,10 @@ pub fn poll_view(
                         }),
                 )
             })
-            .when(results, |el| {
+            .when(come > 0., |el| {
                 el.child(
                     div()
+                        .opacity(come)
                         .absolute()
                         .left_0()
                         .top(px(8.))
@@ -628,21 +661,31 @@ pub fn poll_view(
                         .flex()
                         .justify_end()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(format!("{}%", option.percent)),
+                        .child(format!("{}%", now.percent as i32)),
                 )
                 .child(
-                    div().absolute().left(px(38.)).right(px(4.)).bottom(px(3.)).h(px(4.)).child(
-                        div()
-                            .h_full()
-                            .min_w(px(4.)) // historyPollFillingMin
-                            .w(gpui::relative(option.percent as f32 / 100.))
-                            .rounded(px(2.))
-                            .bg(color),
-                    ),
+                    div()
+                        .opacity(come)
+                        .absolute()
+                        .left(px(38.))
+                        .right(px(4.))
+                        .bottom(px(3.))
+                        .h(px(4.))
+                        .rounded(px(2.))
+                        .bg(color.opacity(0.15)) // historyPollFillingBgOpacity
+                        .child(
+                            div()
+                                .h_full()
+                                .min_w(px(4.)) // historyPollFillingMin
+                                .w(gpui::relative(now.line))
+                                .rounded(px(2.))
+                                .bg(color),
+                        ),
                 )
             })
             .children(mark.map(|name| {
                 div()
+                    .opacity(come)
                     .absolute()
                     .left(px(20.))
                     .bottom(px(-2.))
@@ -675,6 +718,9 @@ pub fn poll_view(
         .child(div().font_weight(FontWeight::SEMIBOLD).child(emoji::text(&poll.question)))
         .child(div().mt(px(2.)).text_color(dim).child(kind))
         .children(options)
+        .when(moves, |el| {
+            el.child(canvas(|_, _, _| (), |_, _, window, _| window.request_animation_frame()).absolute().size_0())
+        })
         .child(if poll.multiple && !results {
             div()
                 .id(("vote", id as u64))

@@ -170,6 +170,8 @@ impl Rustgram {
         crate::messages::reactions::note_window(window);
         let written = !self.composer.read(cx).text().is_empty();
         let more = Rc::new(RowMore {
+            marks: if kind == ChatKind::Group { self.name_marks(id, cx) } else { Default::default() },
+            counts: shown.counts.clone(),
             flights: self.flights_now(written),
             dusty: self.dust_gone(window),
             pair: self.reaction_pair(chat),
@@ -735,7 +737,7 @@ impl Rustgram {
             window,
             cx,
         ))
-        .children(self.reply_keyboard(scale, cx).filter(|_| foot.is_none()).map(|keys| {
+        .children(self.reply_keyboard(width, window, cx).filter(|_| foot.is_none()).map(|keys| {
             anim::show(("keys-in", id as u64), anim::USUAL, keys, |el, t| el.max_h(px(224. * t)))
         }))
     }

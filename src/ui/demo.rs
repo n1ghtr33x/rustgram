@@ -242,9 +242,37 @@ impl Rustgram {
             said(2, 33, "Лена Соколова", "А я тут за порядком слежу", vec![reaction("❤", 2, false)]),
             said(3, 47, "Марат", "Просто читаю", vec![reaction("😁", 1, false)]),
             said(4, 1, "Вы", "И я тоже", vec![reaction("👏", 2, false)]),
+            said(5, 9211, "Вера", "У меня звезда у имени", Vec::new()),
+            said(6, 9212, "Тимур", "А у меня эмодзи", Vec::new()),
         ];
+        let star = crate::kit::badges::Badge { premium: true, ..Default::default() };
+        let emoji = crate::kit::badges::Badge { emoji: Some(model::DEMO_EMOJI), ..star };
+        self.badges.extend([(9211, star), (9212, emoji)]);
         group.last = group.messages.last().cloned();
         self.chats.push(group);
+
+        // Photos on their way here and there
+        const WAY: i64 = 9202;
+        let mut way = model::Chat::new(WAY, ChatKind::Private, "Фото в пути");
+        (way.loaded, way.complete, way.start) = (true, true, 0);
+        way.status = "был(а) недавно".into();
+        way.place(model::ALL, 1, false);
+        let photo = model::demo_media(MediaKind::Photo);
+        let (comes, goes) = (Media { file: 9202, ..photo.clone() }, Media { full: 9203, ..photo });
+        way.messages = [(1, comes), (2, goes)]
+            .map(|(id, media)| Message {
+                id,
+                sender_id: if id == 2 { 1 } else { WAY },
+                sender: way.title.clone(),
+                out: id == 2,
+                date: model::now() - 7200 + id * 60,
+                media: Some(media),
+                ..Message::default()
+            })
+            .into();
+        way.last = way.messages.last().cloned();
+        self.chats.push(way);
+        Rc::make_mut(&mut self.progress).extend([(9202, (1 << 20, 4 << 20)), (9203, (3 << 20, 4 << 20))]);
     }
 
     /// What a message with a file looks like without an account

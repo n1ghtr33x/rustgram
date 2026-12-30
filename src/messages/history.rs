@@ -69,6 +69,10 @@ pub struct Shown {
     pub sending: crate::messages::sending::Sending,
     /// What the deleted messages have become
     pub dusts: RefCell<crate::messages::dust::Dusts>,
+    /// Who runs the group
+    pub ranks: crate::messages::ranks::Ranks,
+    /// The polls whose votes were seen
+    pub counts: crate::messages::polls::Counts,
     /// How far the choosing of messages has come in
     pub choosing: Cell<Option<anim::Run>>,
     /// How many messages the bar of the chosen ones has counted last
