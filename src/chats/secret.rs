@@ -67,6 +67,8 @@ pub enum Ask {
     Mute(crate::chats::mute::Page),
     /// The name and the icon of a topic: `chats/topic_box.rs`
     Topic,
+    /// Everything in a part of «Избранное» goes away: `chats/saved.rs`
+    Part(i64),
 }
 
 /// The timers that Telegram offers, in seconds
@@ -180,6 +182,10 @@ impl Rustgram {
                 let (body, button) = self.mute_page(page, cx);
                 (crate::kit::lang::t("lng_mute_box_title"), body, button, "lightButtonFg")
             }
+            Ask::Part(id) => {
+                let words = tf("lng_sure_delete_history", &[("contact", &self.part_named(id))]);
+                (t("lng_profile_delete_conversation"), note(words), t("lng_box_delete"), "attentionButtonFg")
+            }
             Ask::Topic => {
                 let (title, body, button) = self.topic_box(cx);
                 (title, body, button, "lightButtonFg")
@@ -231,6 +237,7 @@ impl Rustgram {
             Ask::Forget(forget) => self.recent_forget(forget, cx),
             Ask::Mute(page) => self.mute_agreed(page, cx),
             Ask::Topic => self.topic_save(window, cx),
+            Ask::Part(id) => self.drop_part(id, window, cx),
         }
     }
 
