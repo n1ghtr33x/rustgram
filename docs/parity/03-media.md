@@ -21,7 +21,7 @@
 | «Показать в чате» из просмотра | media/view/media_view_overlay_widget.cpp:3474, :2324 | media/viewer_menu.rs:291 | есть | – | – | повседневное |
 | Переслать из просмотра | media/view/media_view_overlay_widget.cpp:3815 | media/viewer_menu.rs:326 | есть | – | – | повседневное |
 | Удалить из просмотра | media/view/media_view_overlay_widget.cpp:3834 | media/viewer_menu.rs:333 | есть | – | – | повседневное |
-| «Показать все фото/файлы» (переход в общие медиа) | media/view/media_view_overlay_widget.cpp:3896 | media/viewer_menu.rs:301 | частично | открывается профиль чата, а не сразу его раздел «Фото» или «Файлы»: `open_section` в people/profile.rs:277 не виден из других папок | S | редкое |
+| «Показать все фото/файлы» (переход в общие медиа) | media/view/media_view_overlay_widget.cpp:3896 | media/viewer_menu.rs:301 | частично | открывается профиль чата, а не сразу его раздел «Фото» или «Файлы»: `open_section` (people/media.rs:157) из просмотра не зовётся (media/viewer_menu.rs:312) | S | редкое |
 | «Показать в папке» из просмотра | media/view/media_view_overlay_widget.cpp:3803 | media/viewer_menu.rs:319 | есть | – | – | редкое |
 | Поделиться видео с отметкой времени | media/view/media_view_overlay_widget.cpp:3670 | – | нет | пункт «Поделиться с {время}»: пересылке (messages/forward.rs, `Parcel`) нужна отметка времени; в TDLib она есть (inputMessageForwarded.new_video_start_timestamp) | S | редкое |
 | Стикеры, прикреплённые к фото | media/view/media_view_overlay_widget.cpp:4027 | – | нет | пункт и окно наборов; в `Media` (telegram/model.rs:103) нет признака, что у фото есть стикеры | S | редкое |
@@ -137,7 +137,7 @@
 | Текст на фото: шрифты, стили, выравнивание | editor/scene/scene_item_text.cpp:497, :881 | editor/typing.rs:71, :314; editor/words.rs:122, :153; editor/things.rs:359, :415 | есть | – | – | редкое |
 | Стикеры и эмодзи на фото | editor/controllers/stickers_panel_controller.cpp:107, editor/scene/scene_item_sticker.cpp:24 | editor/stickers.rs:175, :181, :215, :232 | частично | нет масок, поиска, полосы наборов и своих эмодзи; движущийся стикер ложится одним кадром | S | редкое |
 | Отмена и повтор действий | editor/controllers/undo_controller.cpp:15, editor/photo_editor_controls.cpp:911 | editor/scene.rs:167, :229, :237; editor/paint.rs:309 | есть | – | – | редкое |
-| Улучшение фото (Enhance) | editor/editor_enhance.cpp:37 | editor/enhance.rs:38; editor/mod.rs:512, :545 | частично | готово, но включается только у фото для истории, как в эталоне (photo_editor_content.cpp:735), а редактора историй ещё нет | – | редкое |
+| Улучшение фото (Enhance) | editor/editor_enhance.cpp:37 | editor/enhance.rs:38; editor/mod.rs:234, :583 (только у фото для истории, как в эталоне) | есть | – | – | редкое |
 | Видео: обрезка по времени, качество, без звука, в GIF | editor/video/video_editor.cpp:203, editor/editor_trim_timeline.cpp:29, editor/editor_audio_menu.cpp:37, editor/editor_gif.cpp:21 | – | нет | видеоредактор и перекодирование | L | редкое |
 | Памятка по клавишам редактора | editor/editor_keys_legend.cpp:67 | editor/legend.rs:69; editor/mod.rs:978 | есть | – | – | редкое |
 

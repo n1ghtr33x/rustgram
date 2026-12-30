@@ -96,7 +96,7 @@
 | События: «контакт теперь в Telegram» и закреплённые сообщения | settings/sections/settings_notifications.cpp:1247; settings/sections/settings_notifications.cpp:1264 | settings/window/notifications.rs:207; settings/window/notifications.rs:214 | есть | – | – | редкое |
 | Принимать звонки на этом устройстве | settings/sections/settings_notifications.cpp:1298 | settings/window/privacy.rs:646; people/looks.rs:133 | есть | Лежит в списке устройств, а не в уведомлениях | – | редкое |
 | Счётчик непрочитанного: учитывать чаты без звука, папки, считать сообщения | settings/sections/settings_notifications.cpp:1329; settings/sections/settings_notifications.cpp:1346 | settings/window/notifications.rs:225; ui/chat_list.rs:152; app/tray.rs:403 | есть | – | – | повседневное |
-| Системные уведомления Windows вместо своих окон | settings/sections/settings_notifications.cpp:1416 | — | нет | Тосты Windows (WinRT) с ответом и выключатель; сейчас только свои окна (app/notify.rs:282) | M | редкое |
+| Системные уведомления Windows вместо своих окон | settings/sections/settings_notifications.cpp:1416 | app/system_notes.rs:140, :234 | есть | – | – | редкое |
 | Учитывать режим «Не беспокоить» Windows | settings/sections/settings_notifications.cpp:1453 | settings/window/notifications.rs:246; app/notify.rs:388 | есть | – | – | редкое |
 | Экран, угол и число уведомлений | settings/sections/settings_notifications.cpp:1477; settings/sections/settings_notifications.cpp:1548; settings/sections/settings_notifications.cpp:1555 | settings/window/notifications.rs:257; settings/window/notifications.rs:313; app/notify.rs:155 | есть | – | – | повседневное |
 | Скрывать содержимое уведомлений под код-паролем | window/notifications_manager.cpp:1283 | app/notify.rs:556 | есть | – | – | редкое |
@@ -233,11 +233,11 @@
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
 | Список папок: создать, изменить, удалить | settings/sections/settings_folders.cpp:607; settings/sections/settings_folders.cpp:495 | settings/window/main_page.rs:328; settings/window/main_page.rs:356 | есть | – | – | повседневное |
-| Порядок папок перетаскиванием | settings/sections/settings_folders.cpp:198 | settings/window/main_page.rs:347 | частично | Порядок меняется только через меню правой кнопки | S | вид |
+| Порядок папок перетаскиванием | settings/sections/settings_folders.cpp:198 | settings/window/main_page.rs:347 | частично | Порядок меняется через меню правой кнопки и перетаскиванием в самой колонке папок (chats/carry.rs), на странице настроек перетаскивания нет | S | вид |
 | Рекомендованные папки | settings/sections/settings_folders.cpp:873 | settings/window/main_page.rs:373 | есть | – | – | редкое |
 | Метки папок в списке чатов | settings/sections/settings_folders.cpp:1092 | settings/window/main_page.rs:368 | есть | – | – | платное |
-| Расположение вкладок папок: слева или сверху | settings/sections/settings_folders.cpp:1156 | — | нет | Папки всегда столбцом слева | M | вид |
-| Вид вкладок: текст, значки или оба | settings/sections/settings_folders.cpp:1194 | — | нет | Выбор из четырёх видов | S | вид |
+| Расположение вкладок папок: слева или сверху | settings/sections/settings_folders.cpp:1156 | chats/folder_look.rs:61; ui/chat_list.rs:364 | есть | – | – | вид |
+| Вид вкладок: текст, значки или оба | settings/sections/settings_folders.cpp:1194 | chats/folder_look.rs:61 | есть | – | – | вид |
 
 ## 11. Данные и память, соединение
 
@@ -263,7 +263,7 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Заголовок окна: имя чата, значок, аккаунт, счётчик | settings/sections/settings_advanced.cpp:352; settings/sections/settings_advanced.cpp:393 | — | нет | Заголовок всегда «Rustgram» (main.rs:98), полоса сверху пустая (ui/frame.rs:402) | M | вид |
+| Заголовок окна: имя чата, значок, аккаунт, счётчик | settings/sections/settings_advanced.cpp:352; settings/sections/settings_advanced.cpp:393 | app/tray.rs:502, :706, :896 | есть | – | – | вид |
 | Системная рамка окна вместо своей | settings/sections/settings_advanced.cpp:412 | — | нет | Выключатель | S | вид |
 | При закрытии окна: в фоне, на панель задач или выход | settings/sections/settings_advanced.cpp:449 | app/tray.rs:839 | есть | – | – | повседневное |
 | Показывать значок в трее и на панели задач | settings/sections/settings_advanced.cpp:518; settings/sections/settings_advanced.cpp:531 | app/tray.rs:860; app/tray.rs:454 | есть | – | – | редкое |
