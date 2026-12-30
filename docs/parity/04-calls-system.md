@@ -31,7 +31,7 @@
 | Полоски качества связи | calls/calls_signal_bars.cpp:17; calls/calls_call.cpp:1387 | – | нет | Нет индикатора | S | вид |
 | Отдельное окно звонка (720×540, двигается и меняет размер само по себе) | calls/calls_window.cpp:88; calls/calls_panel.cpp:275; calls/calls.style:42 | calls/window.rs:135 | есть | – | – | вид |
 | Запоминание места и размера окна звонка | calls/calls_panel.cpp:239 | calls/window.rs:229; app/layout.rs:404 | есть | – | – | вид |
-| Звонок на весь экран | calls/calls_panel.cpp:230; calls/calls_panel.cpp:1310 | – | нет | Нет полноэкранного режима | M | вид |
+| Звонок на весь экран | calls/calls_panel.cpp:230; calls/calls_panel.cpp:1310 | – | нет | Полноэкранного режима нет: окно звонка только разворачивается кнопкой заголовка (calls/window.rs:58) | M | вид |
 | Закрепить окно звонка поверх всех окон | calls/calls_panel.cpp:1249 | calls/window.rs:220 | есть | – | – | вид |
 | Автоскрытие кнопок поверх видео | calls/calls_panel.cpp:1328 | – | нет | Кнопки видны всегда | S | вид |
 | Выбор устройств прямо из звонка | calls/calls_panel.cpp:1099; calls/ui/calls_device_menu.cpp:218 | calls/call_view.rs:366; calls/call.rs:460 | есть | – (окошко вместо выпадающего меню) | – | повседневное |
@@ -55,7 +55,7 @@
 | «Новый звонок» из окна звонков | calls/calls_box_controller.cpp:848 | people/profile.rs:1213 | есть | – (пункт главного меню) | – | повседневное |
 | «Принимать звонки на этом устройстве» | settings/sections/settings_calls.cpp:418 | settings/window/privacy.rs:646; people/looks.rs:152 | есть | – | – | редкое |
 | Кто может мне звонить | settings/sections/settings_privacy_security.cpp:856 | settings/window/mod.rs:117; settings/window/privacy.rs:347 | есть | – | – | редкое |
-| Кому показывать мой IP в звонках (peer-to-peer) | settings/settings_privacy_controllers.cpp:892 | – | нет | Нет настройки; звонок берёт то, что разрешил сервер | S | редкое |
+| Кому показывать мой IP в звонках (peer-to-peer) | settings/settings_privacy_controllers.cpp:892 | settings/window/privacy.rs:638; settings/window/rules.rs:105 | есть | – | – | редкое |
 
 ## Видеочаты групп и трансляции каналов
 
@@ -71,7 +71,7 @@
 | Отменить запланированный видеочат | calls/group/calls_group_menu.cpp:574 | – | нет | В запланированный нельзя войти, значит и отменить | S | редкое |
 | Трансляция из другого приложения: адрес сервера и ключ, отзыв ключа | calls/group/calls_group_rtmp.cpp:41; calls/group/calls_group_rtmp.cpp:227; window/window_peer_menu.cpp:4430 | – | нет | Нет окна «Трансляция через…» | M | редкое |
 | Просмотр трансляции (RTMP) | calls/group/calls_group_stream_join.cpp:92; calls/group/calls_group_panel.cpp:2086; calls/group/calls_group_panel.cpp:2943 | calls/group_call.rs:630; calls/group_view.rs:334 | частично | Нет заглушки «трансляция не идёт», пишет «участников» вместо «зрителей» | S | повседневное |
-| Отдельное окно видеочата | calls/group/calls_group_panel.cpp:365; calls/calls_window.cpp:88 | calls/group_view.rs:346 | частично | Слой внутри главного окна | L | вид |
+| Отдельное окно видеочата | calls/group/calls_group_panel.cpp:365; calls/calls_window.cpp:88 | calls/window.rs:136 | есть | – | – | вид |
 | Список участников со статусами (говорит, слушает, хочет говорить, «о себе») | calls/group/calls_group_members.cpp:986; calls/group/calls_group_members_row.cpp:26 | calls/group_view.rs:192; calls/group_view.rs:31 | есть | – | – | повседневное |
 | Анимация громкости голоса вокруг аватара | calls/group/calls_group_members_row.cpp:26 | calls/loudness.rs:120; calls/call_helper.rs:247; calls/group_view.rs:250 | есть | – | – | вид |
 | Большая кнопка микрофона: включить, «вы в эфире», «выключен админом» | calls/group/calls_group_panel.cpp:883 | calls/group_view.rs:308; calls/group_call.rs:883 | есть | – | – | повседневное |
@@ -91,7 +91,7 @@
 | Надпись «видео на паузе» | calls/group/calls_group_viewport_raster.cpp:278 | calls/group_call.rs:94 | частично | Приостановленное видео просто пропадает | S | вид |
 | Широкий и узкий вид панели | calls/group/calls_group_panel.cpp:1995 | calls/group_view.rs:355 | есть | – | – | вид |
 | Скрыть и показать колонку участников в широком виде | calls/group/calls_group_panel.cpp:1577 | calls/group_view.rs:674 | есть | – | – | вид |
-| Видеочат на весь экран | calls/group/calls_group_panel.cpp:680 | – | нет | Нет полноэкранного режима | M | вид |
+| Видеочат на весь экран | calls/group/calls_group_panel.cpp:680 | – | нет | Полноэкранного режима нет: окно только разворачивается кнопкой заголовка | M | вид |
 | Закрепить окно видеочата поверх всех окон | calls/group/calls_group_panel.cpp:1471 | calls/window.rs:220 | есть | – | – | вид |
 | Подсказки у кнопок (камера выключена, вы без звука) | calls/group/calls_group_panel.cpp:2349 | – | нет | Нет подсказок | S | вид |
 | Название видеочата | calls/group/calls_group_menu.cpp:494; calls/group/ui/calls_group_recording_box.cpp:262 | calls/group_view.rs:667; settings/account.rs:510 | есть | – | – | редкое |
@@ -187,7 +187,7 @@
 | События: «контакт появился в Telegram», «закреплённые сообщения» | settings/sections/settings_notifications.cpp:1248; settings/sections/settings_notifications.cpp:1265 | settings/window/notifications.rs:204-214 | есть | – | – | редкое |
 | Счётчик: считать и заглушённые чаты; считать сообщения, а не чаты | settings/sections/settings_notifications.cpp:1330; settings/sections/settings_notifications.cpp:1347 | app/tray.rs:632; settings/window/notifications.rs:225-239 | есть | – | – | редкое |
 | Заглушить чат на время или навсегда | menu/menu_mute.cpp:355; menu/menu_mute.cpp:102 | messages/later.rs:412; chats/chat_menu.rs:118 | есть | – | – | повседневное |
-| Заглушить до произвольного времени | menu/menu_mute.cpp:198 | – | нет | Только готовые сроки | S | редкое |
+| Заглушить до произвольного времени | menu/menu_mute.cpp:198 | chats/mute.rs:264, :300, :348 | есть | – | – | редкое |
 | Свой звук для одного чата, «без звука» | menu/menu_mute.cpp:324; menu/menu_mute.cpp:339 | messages/later.rs:420; settings/tunes.rs:92 | есть | – | – | редкое |
 
 ## Трей и панель задач
@@ -197,13 +197,13 @@
 | Значок возле часов | platform/win/tray_win.cpp:163 | app/tray.rs:338 | есть | – | – | повседневное |
 | Число непрочитанного на значке | platform/win/tray_win.cpp:104 | app/counter.rs:180; app/counter.rs:231; app/tray.rs:309 | есть | – | – | повседневное |
 | Серый счётчик, когда непрочитанное только в заглушённых | platform/win/tray_win.cpp:319 | app/tray.rs:597; app/counter.rs:27 | есть | – | – | вид |
-| Одноцветный значок | settings/sections/settings_advanced.cpp:541; platform/win/tray_win.cpp:66 | – | нет | Нет настройки | S | вид |
+| Одноцветный значок | settings/sections/settings_advanced.cpp:541; platform/win/tray_win.cpp:66 | app/tray.rs:878; app/counter.rs:165 | есть | – | – | вид |
 | Меню: открыть или свернуть, уведомления, выход | tray.cpp:80 | app/tray.rs:213; app/tray.rs:239 | есть | – | – | повседневное |
 | Аккаунты в меню значка | tray_accounts_menu.cpp:43 | app/tray.rs:227-236 | есть | – | – | редкое |
 | Клик по значку показывает окно, второй клик прячет | tray.cpp:66 | app/tray.rs:268 | есть | – | – | повседневное |
 | Крестик прячет окно в трей | window/main_window.cpp:504; mainwindow.cpp:746 | app/tray.rs:651 | есть | – | – | повседневное |
-| Что делает крестик: в трей, на панель задач или выход | settings/sections/settings_advanced.cpp:450 | app/tray.rs:685 | частично | Нет «свернуть на панель задач» | S | редкое |
-| Только значок в трее без кнопки на панели задач, и наоборот | settings/sections/settings_advanced.cpp:519; settings/sections/settings_advanced.cpp:532; platform/win/main_window_win.cpp:514 | – | нет | Нет выбора | S | редкое |
+| Что делает крестик: в трей, на панель задач или выход | settings/sections/settings_advanced.cpp:450 | app/tray.rs:839 | есть | – | – | редкое |
+| Только значок в трее без кнопки на панели задач, и наоборот | settings/sections/settings_advanced.cpp:519; settings/sections/settings_advanced.cpp:532; platform/win/main_window_win.cpp:514 | app/tray.rs:860 | есть | – | – | редкое |
 | Подсказка «программа ещё работает» при сворачивании | platform/win/tray_win.cpp:271 | – | нет | Нет всплывающей подсказки | S | редкое |
 | Пункт «уведомления» пропадает из меню под код-паролем | tray.cpp:98 | app/tray.rs:219 | есть | – | – | редкое |
 | Счётчик поверх значка на панели задач | platform/win/main_window_win.cpp:592; platform/win/main_window_win.cpp:652 | app/counter.rs:241; app/tray.rs:327 | есть | – | – | повседневное |
@@ -226,15 +226,15 @@
 | Третья колонка: профиль рядом с чатом | window/window_session_controller.cpp:3012; window/window_session_controller.cpp:3028; mainwidget.cpp:2665 | ui/frame.rs:42 | частично | Ширина третьей колонки не тянется, окно не расширяется при её открытии | S | вид |
 | Чат в отдельном окне | core/application.cpp:1646; dialogs/dialogs_inner_widget.cpp:4475; window/window_separate_id.h:32 | app/rooms.rs:314; ui/chat_list.rs:894 | есть | – | – | повседневное |
 | Отдельные окна для архива, форума, «Избранного», общих медиа | window/window_separate_id.h:32 | app/rooms.rs:45 | частично | Нет окна общих медиа (SeparateType::SharedMedia) | S | редкое |
-| Восстановление открытых окон при запуске | settings/sections/settings_advanced.cpp:785; window/window_saved_windows.cpp:533 | – | нет | Зависит от отдельных окон | M | редкое |
+| Восстановление открытых окон при запуске | settings/sections/settings_advanced.cpp:785; window/window_saved_windows.cpp:533 | app/rooms.rs:463, :504, :531; app/tray.rs:828 | есть | – | – | редкое |
 | Закрыть другие окна, вернуть закрытое (Ctrl+Shift+W, Ctrl+Shift+T) | core/shortcuts.cpp:567 | app/keys.rs:1051; app/rooms.rs:708; app/rooms.rs:729 | есть | – | – | редкое |
 | Клавиши окна: Ctrl+W закрыть, Ctrl+M свернуть, Ctrl+Q выйти | core/shortcuts.cpp:562 | app/keys.rs:302-306, 988-1006 | есть | – | S | вид |
 | Просмотр медиа отдельным окном | media/view/media_view_overlay_widget.cpp:662 | media/viewer_window.rs:165 | частично | Окно двигается только за заголовок, а в эталоне за любое место без кнопок; остальное есть: место и размер помнятся, кнопка заголовка переводит на весь экран и обратно | S | вид |
 | Видео поверх всех окон (картинка в картинке) | media/view/media_view_pip.cpp:910 | media/pip.rs:267 | есть | – | – | повседневное |
-| Индикатор «Соединение…» с отсчётом, «Повторить сейчас» и входом в прокси | window/window_connecting_widget.cpp:462; window/window_connecting_widget.cpp:483 | ui/chat_list.rs:534; ui/chat_list.rs:555 | частично | Только слова о состоянии; нет отсчёта, повтора и перехода в прокси | S | повседневное |
+| Индикатор «Соединение…» с отсчётом, «Повторить сейчас» и входом в прокси | window/window_connecting_widget.cpp:462; window/window_connecting_widget.cpp:483 | ui/chat_list.rs:1053 | частично | Кольцо, слова под курсором и щит прокси, который ведёт в настройки прокси, есть; нет отсчёта и «Повторить сейчас» | S | повседневное |
 | Вопрос перед выходом, если идёт отправка, загрузка или экспорт | core/application.cpp:1237 | app/tray.rs:640 | нет | Выход сразу | S | редкое |
 | Сообщения читаются, только когда окно на виду и активно | mainwindow.cpp:609 | app/notify.rs:633 | есть | – | – | повседневное |
-| Защита окна от снимков экрана | platform/win/specific_win.cpp:514; core/core_screenshot_protection.cpp:19 | – | нет | Нет запрета захвата | S | редкое |
+| Защита окна от снимков экрана | platform/win/specific_win.cpp:514; core/core_screenshot_protection.cpp:19 | media/viewer.rs:394, :1457; media/pip.rs:530 | частично | Из записи убраны только окна просмотра и видео поверх окон, когда показано исчезающее или защищённое; главное окно не защищается | S | редкое |
 
 ## Системная интеграция Windows
 
@@ -248,9 +248,9 @@
 | Разбор ссылок tg:// и t.me внутри программы | core/local_url_handlers.cpp:1871 | telegram/requests.rs:647; telegram/deep.rs:50; telegram/deep.rs:161 | частично | Нет passport, confirmphone, premium_offer, stars, ton, nft, oauth. Невозможная часть (нет в TDLib 1.8.61): темы addtheme (api.tl:8757 «TDLib has no theme support yet»), о них говорит окошко | S | повседневное |
 | Один экземпляр программы | core/sandbox.cpp:127; core/sandbox.cpp:386 | app/tray.rs:104; app/tray.rs:167 | есть | – | – | повседневное |
 | Ключ запуска «выйти» для работающей копии | core/launcher.cpp:609; core/sandbox.cpp:223 | main.rs:57; app/tray.rs:172 | есть | – | – | редкое |
-| Ключи -workdir (несколько установок) и -scale | core/launcher.cpp:610; core/launcher.cpp:612 | main.rs:55 | нет | Папка данных и масштаб не задаются ключами | S | редкое |
-| Отправка файлов через «Отправить» в Проводнике | platform/win/specific_win.cpp:834; settings/sections/settings_advanced.cpp:808 | – | нет | Нет ярлыка в SendTo и его настройки | S | редкое |
-| Файлы в аргументах запуска открывают окно отправки | mainwindow.cpp:801; core/application.cpp:1319 | main.rs:78 | нет | `--photo=` действует только в примере без сети | S | редкое |
+| Ключи -workdir (несколько установок) и -scale | core/launcher.cpp:610; core/launcher.cpp:612 | kit/scale.rs:62 | частично | Ключ -scale есть, -workdir нет: папка данных ключом не задаётся | S | редкое |
+| Отправка файлов через «Отправить» в Проводнике | platform/win/specific_win.cpp:834; settings/sections/settings_advanced.cpp:808 | app/tray.rs:549, :888; app/outside.rs:59 | есть | – | – | редкое |
+| Файлы в аргументах запуска открывают окно отправки | mainwindow.cpp:801; core/application.cpp:1319 | app/outside.rs:59, :107; main.rs:73 | есть | – | – | редкое |
 | Перетаскивание файлов из Проводника в окно | history/history_widget.cpp:739 | messages/dropping.rs:47, 72, 90, ui/frame.rs:325 | есть | – | – | вид |
 | Перетаскивание фото и файлов из чата в Проводник | window/main_window.cpp:1309; history/history_inner_widget.cpp:2508 | – | нет | GPUI не умеет отдавать файлы наружу, нужен свой источник перетаскивания | M | повседневное |
 | Автообновление программы | core/update_checker.cpp:2050; core/update_checker.cpp:2378; settings/sections/settings_advanced.cpp:1178 | settings/window/main_page.rs:213 | нет | Только номер версии; нет проверки, загрузки и установки | L | повседневное |
@@ -258,12 +258,12 @@
 | Тёмный системный заголовок окна | platform/win/main_window_win.cpp:685 | ui/frame.rs:374 | не применимо | Системного заголовка у главного окна нет, он рисуется самой программой; у окна мини-приложений тёмный заголовок есть (bots/webview.rs:181) | – | вид |
 | Следовать тёмной теме Windows | platform/win/specific_win.cpp:380; core/application.cpp:588; settings/sections/settings_chat.cpp:779 | main.rs:128-130; settings/window/themes.rs:209, 274-277; kit/theme.rs:228-231 (режим «Авто-ночной») | есть | – | S | вид |
 | Высокое DPI и смена масштаба между мониторами | core/launcher.cpp:361; core/sandbox.cpp:319 | kit/icons.rs:1; app/notify.rs:166 (WM_DPICHANGED ведёт GPUI: gpui_platform_windows-0.3.0/src/events.rs:107) | есть | – | – | вид |
-| Свой масштаб интерфейса | settings/sections/settings_main.cpp:1068 | settings/window/main_page.rs:241 | нет | Меняется только размер текста сообщений | M | вид |
+| Свой масштаб интерфейса | settings/sections/settings_main.cpp:1068 | settings/window/scale.rs:26 | есть | – | – | вид |
 | Ввод через IME | platform/win/main_window_win.cpp:570 | kit/input.rs:533 | есть | – | – | повседневное |
 | Сон компьютера и смена времени: переподключение | platform/win/integration_win.cpp:224; platform/win/integration_win.cpp:238 | – | нет | После пробуждения вызвать setNetworkType (tdlib-rs tl/api.tl:14450), он заново открывает соединения, как requestConnectionCheck в эталоне (platform/win/integration_win.cpp:252, 263); по смене времени пересчитать автоблокировку (:224-226) | S | редкое |
 | AppUserModelID и проверка закреплённого ярлыка | platform/win/windows_app_user_model_id.cpp:469; platform/win/windows_app_user_model_id.cpp:354 | app/system_notes.rs:30; app/system_notes.rs:108 | частично | Имя есть только у системных уведомлений; ярлык не проверяется, у процесса имя не задано | S | редкое |
 | Меню «Открыть с помощью» для файла | platform/win/file_utilities_win.cpp:171 | ui/message_menu.rs:230 | частично | Открывает только программой по умолчанию | S | редкое |
-| Пометка «файл из интернета» у скачанного | platform/win/file_utilities_win.cpp:306 | – | нет | Пометка не ставится | S | редкое |
+| Пометка «файл из интернета» у скачанного | platform/win/file_utilities_win.cpp:306 | bots/files.rs:177 | частично | Помечаются только файлы мини-приложений, остальные скачанные файлы нет | S | редкое |
 | Окно сбоя и отправка отчёта | core/crash_report_window.cpp:292 | app/tray.rs:504 | нет | Ошибки только пишутся в rustgram.log | M | редкое |
 
 ## Прокси и соединение
