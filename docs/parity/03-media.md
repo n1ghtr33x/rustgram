@@ -13,7 +13,7 @@
 | Перетаскивание увеличенной картинки | media/view/media_view_overlay_widget.cpp:8568 | media/viewer.rs:85, :359 | есть | – | – | вид |
 | Поворот на 90° (кнопка) | media/view/media_view_overlay_widget.cpp:5848, :1803 | media/viewer.rs:79, :854, :899; media/player.rs:144 | частично | фото и видео поворачиваются, поворот помнится до выхода из программы; GIF не поворачивается, и кнопки у него нет: его показывает то же, что играет его в чате | S | вид |
 | Отражение по горизонтали и вертикали (клавиши H, V) | media/view/media_view_overlay_widget.cpp:7919, :7929 | media/viewer.rs:864, :992 | есть | – | – | редкое |
-| Сохранить в папку загрузок (кнопка) | media/view/media_view_overlay_widget.cpp:3683, :1006 | media/viewer.rs:1158, :1191, :1542; media/save.rs:22 | частично | настройки пути загрузок нет: папку «Загрузки» называет Windows | S | повседневное |
+| Сохранить в папку загрузок (кнопка) | media/view/media_view_overlay_widget.cpp:3683, :1006 | media/viewer.rs:1196; media/save.rs:127, :174 | есть | – | – | повседневное |
 | «Сохранить как…» (Ctrl+S, меню просмотра) | media/view/media_view_overlay_widget.cpp:3496 | media/viewer_menu.rs:348; app/keys.rs:358; ui/message_menu.rs:160; media/save.rs:87 | есть | – | – | повседневное |
 | Копировать фото (Ctrl+C) | media/view/media_view_overlay_widget.cpp:7900, :4003 | ui/frame.rs:322; media/viewer.rs:1085 | есть | – | – | повседневное |
 | Копировать кадр видео | media/view/media_view_overlay_widget.cpp:2420 | media/viewer.rs:1085; media/player.rs:154, :311; media/viewer_menu.rs:173 | есть | – | – | редкое |
@@ -48,8 +48,8 @@
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
 | Панель: пуск/пауза, полоса перемотки, текущее и полное время | media/view/media_view_playback_controls.cpp:39, :109, :141, :417 | media/viewer_film.rs:570, :177 | есть | – | – | повседневное |
-| Громкость ползунком | media/view/media_view_playback_controls.cpp:43, :252, media/view/media_view_overlay_widget.cpp:6058 | media/viewer_film.rs:529, :631, :678 | частично | ползунок и кнопка есть; громкость помнится до выхода из программы: в app/layout.rs для неё нет строки | S | повседневное |
-| Скорость видео 0,5–2,5× | media/view/media_view_playback_controls.cpp:44, media/player/media_player_dropdown.cpp:179, media/media_common.h:42 | media/viewer_film.rs:540, :696, :758 | частично | кнопка, меню и ползунок есть; скорость помнится до выхода из программы: в app/layout.rs для неё нет строки | S | повседневное |
+| Громкость ползунком | media/view/media_view_playback_controls.cpp:43, :252, media/view/media_view_overlay_widget.cpp:6058 | media/viewer_film.rs:47, :558, :601 | есть | – | – | повседневное |
+| Скорость видео 0,5–2,5× | media/view/media_view_playback_controls.cpp:44, media/player/media_player_dropdown.cpp:179, media/media_common.h:42 | media/viewer_film.rs:47, :570, :791 | есть | – | – | повседневное |
 | Выбор качества видео | media/view/media_view_overlay_widget.cpp:6103, :6153, media/player/media_player_dropdown.cpp:984 | – | нет | чтение alternative_videos и меню; в `Media` (telegram/model.rs:103) других качеств нет | M | редкое |
 | Полноэкранный режим видео: кнопка, двойной клик | media/view/media_view_playback_controls.cpp:47, :116, media/view/media_view_overlay_widget.cpp:8585 | media/viewer.rs:841, :1214; media/viewer_film.rs:722 | есть | – | – | вид |
 | Видео поверх окон (картинка в картинке) | media/view/media_view_pip.cpp:965, :1238, media/view/media_view_overlay_widget.cpp:6208 | – | нет | отдельное окно поверх всех, перетаскивание и размер, кнопки, возврат в просмотр | L | повседневное |
@@ -58,9 +58,9 @@
 | Покадровый шаг клавишами «,» и «.» | media/view/media_view_overlay_widget.cpp:5907 | media/viewer.rs:1054, :1007; app/keys.rs:365-366; media/player.rs:171 | частично | клавиши есть, удержанная шагает не чаще раза в 150 мс, как в эталоне; назад Media Foundation шагает не на каждое нажатие | S | редкое |
 | Главы (отметки времени) на полосе, Alt+←/→ | media/view/media_view_playback_controls.cpp:294, media/view/media_view_overlay_widget.cpp:4583, :7845 | media/viewer_film.rs:91, :435, :467, :643; app/keys.rs:367-368 | частично | разрывы на полосе, название главы под ней, плашка при переходе и Alt+←/→ есть; название меняется без сдвига; в примере нет видео с главами | S | редкое |
 | Переход по отметке времени из текста сообщения | history/view/media/history_view_media.cpp:75, history/history_item.cpp:5471 | media/playback.rs:72, messages/interact.rs:123 | есть | – | – | редкое |
-| Потоковое воспроизведение (играет во время загрузки) | media/streaming/media_streaming_loader_mtproto.cpp:24, media/streaming/media_streaming_reader.cpp:29, media/streaming/media_streaming_player.cpp:85 | – (telegram/td/files.rs:103: файл качается целиком, потом играет) | нет | чтение частично загруженного файла, перемотка в незагруженное место, полоса загруженного | L | повседневное |
+| Потоковое воспроизведение (играет во время загрузки) | media/streaming/media_streaming_loader_mtproto.cpp:24, media/streaming/media_streaming_reader.cpp:29, media/streaming/media_streaming_player.cpp:85 | media/stream.rs:202, :302; media/player.rs:375 | есть | – | – | повседневное |
 | Набор форматов видео и звука | media/streaming/media_streaming_file.cpp (свой ffmpeg) | media/player.rs:1, media/video.rs:41 | частично | играет только то, что умеет Media Foundation в Windows; свой декодер не встроен | L | повседневное |
-| Системная панель мультимедиа Windows (SMTC) | media/system_media_controls_manager.cpp:278, media/view/media_view_overlay_widget.cpp:6517 | – | нет | регистрация и кнопки; нужны возможности `Media` крейта windows в Cargo.toml | M | редкое |
+| Системная панель мультимедиа Windows (SMTC) | media/system_media_controls_manager.cpp:278, media/view/media_view_overlay_widget.cpp:6517 | media/system_media.rs:65, :113, :145 | есть | – | – | редкое |
 | Реклама в видео | media/view/media_view_playback_sponsored.cpp:8 | – | нет | запрос и показ | M | редкое |
 | Настройка аппаратного декодирования | settings/sections/settings_advanced.cpp:956 | – | не применимо | декодирует Media Foundation, выбор делает система | – | редкое |
 
@@ -71,9 +71,9 @@
 | GIF играют сами в ленте | history/view/media/history_view_gif.cpp:246, :216 | ui/pictures.rs:135, media/motion.rs:332 | есть | – | – | повседневное |
 | Кружки: играют без звука, клик включает звук, кольцо прогресса | history/view/media/history_view_gif.cpp:617, :898 | media/playback.rs:362, media/playback.rs:509, ui/bubble.rs:198 | есть | – | – | повседневное |
 | Перемотка кружка | history/view/media/history_view_video_message_seek.cpp:20 | media/playback.rs:509 | есть | – | – | редкое |
-| Плавающий кружок, когда сообщение ушло с экрана | media/player/media_player_float.cpp:87, mainwidget.cpp:348 | – | нет | плавающее окно в углу с перетаскиванием | M | вид |
+| Плавающий кружок, когда сообщение ушло с экрана | media/player/media_player_float.cpp:87, mainwidget.cpp:348 | media/round_float.rs:239, :310, :337 | есть | – | – | вид |
 | Голосовые и кружки играют подряд | media/player/media_player_instance.cpp:544, :599 | media/playback.rs:177, media/playback.rs:228 | есть | – | – | повседневное |
-| Обычное видео в ленте само играет без звука | data/data_auto_download.cpp:356, history/view/media/history_view_gif.cpp:674 | – (media/playback.rs:454: только кнопка) | нет | автопроигрывание и переключатель; сейчас видео играет в пузыре со звуком по кнопке | M | вид |
+| Обычное видео в ленте само играет без звука | data/data_auto_download.cpp:356, history/view/media/history_view_gif.cpp:674 | media/autoplay.rs:69, :127, :139 | есть | – | – | вид |
 | Голосовое: волна, пуск/пауза, перемотка по волне, точка «не прослушано» | history/view/media/history_view_document.cpp:36, :2231 | media/playback.rs:677, media/playback.rs:264, media/playback.rs:824, media/voice.rs:100 | есть | – | – | повседневное |
 | Расшифровка голосовых и кружков | history/view/history_view_transcribe_button.cpp:77 | media/speech.rs:47, ui/message_menu.rs:102 | частично | через меню и отдельное окошко; нет кнопки у сообщения и текста под ним | S | платное |
 | Одноразовые голосовые и кружки | chat_helpers/ttl_media_layer_widget.cpp:507 | media/playback.rs:123, telegram/td/content.rs:463 | частично | играют как обычные, без отдельного слоя и пояснения | M | редкое |
@@ -97,8 +97,8 @@
 | Повтор: один трек, все | media/player/media_player_widget.cpp:145, :616, media/player/media_player_instance.cpp:201 | media/player_bar.rs:373, media/playback.rs:177 | есть | – | – | повседневное |
 | Порядок: обратный, случайный | media/player/media_player_dropdown.cpp:700, media/player/media_player_instance.cpp:209, :666 | media/player_bar.rs:587, media/player_bar.rs:373 | есть | – | – | редкое |
 | Плейлист выпадающим списком | media/player/media_player_panel.cpp:41, media/player/media_player_widget.cpp:557 | media/player_bar.rs:641 | есть | – | – | повседневное |
-| Мультимедийные клавиши клавиатуры | media/player/media_player_instance.cpp:1533 | – | нет | пуск/пауза, следующий, предыдущий | S | повседневное |
-| Музыка в системной панели Windows (SMTC) | media/system_media_controls_manager.cpp:278 | – | нет | название, обложка, кнопки | M | редкое |
+| Мультимедийные клавиши клавиатуры | media/player/media_player_instance.cpp:1533 | media/system_media.rs:93; app/keys.rs:1169 | есть | – | – | повседневное |
+| Музыка в системной панели Windows (SMTC) | media/system_media_controls_manager.cpp:278 | media/system_media.rs:113, :187, :213 | есть | – | – | редкое |
 | Учёт прослушивания музыки | media/player/media_player_listen_tracker.cpp:23 | – | невозможно | нет в TDLib 1.8.61: в TDLib нет отчёта о прослушивании (ближайшее openMessageContent, api.tl:11978, без длительности); эталон: messages.reportMusicListen (media/player/media_player_listen_tracker.cpp:79) | – | редкое |
 
 ## Запись голосовых и кружков
@@ -164,20 +164,20 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Список загрузок | info/downloads/info_downloads_widget.cpp:139, info/downloads/info_downloads_provider.cpp:37 | media/downloads.rs:77, :171 | частично | страница настроек вместо раздела; первые 100 без подгрузки | S | повседневное |
+| Список загрузок | info/downloads/info_downloads_widget.cpp:139, info/downloads/info_downloads_provider.cpp:37 | media/downloads.rs:162, :316 | есть | – | – | повседневное |
 | Пункт «Загрузки» в меню и настройках | settings/sections/settings_advanced.cpp:180, dialogs/dialogs_widget.cpp:1484 | people/profile.rs:1216, settings/window/storage.rs:136 | есть | – | – | повседневное |
-| Поиск по загрузкам | info/downloads/info_downloads_inner_widget.cpp:58 | – (media/downloads.rs:94: запрос пустой) | нет | поле поиска | S | редкое |
+| Поиск по загрузкам | info/downloads/info_downloads_inner_widget.cpp:58 | media/downloads.rs:162, :316 | есть | – | – | редкое |
 | Отмена идущей загрузки | data/data_download_manager.cpp:1009 | media/playback.rs:64, media/downloads.rs:134, :261 | есть | – | – | повседневное |
 | Перейти к сообщению, показать в папке | info/media/info_media_list_widget.cpp:1555, :1609 | media/downloads.rs:232, :256 | есть | – | – | повседневное |
-| Удалить файлы с диска, очистить всё | data/data_download_manager.cpp:540, :592, info/downloads/info_downloads_widget.cpp:117 | media/downloads.rs:148, :298 | частично | убирает только из списка, файлы остаются на диске | S | редкое |
-| Полоса хода загрузок под списком чатов | ui/controls/download_bar.cpp:35, dialogs/dialogs_widget.cpp:678 | – | нет | полоса с прогрессом и переходом в список | M | вид |
-| Папка загрузок: по умолчанию, временная, своя | boxes/download_path_box.cpp:33, settings/sections/settings_advanced.cpp:156 | – | нет | настройка и использование пути | S | повседневное |
-| «Спрашивать путь для каждого файла» | settings/sections/settings_advanced.cpp:193 | – | нет | переключатель | S | редкое |
-| Автозагрузка отдельно для личных чатов, групп и каналов | settings/sections/settings_advanced.cpp:285, boxes/auto_download_box.cpp:229 | settings/window/storage.rs:108, telegram/td/loading.rs:188 | частично | один общий набор из трёх переключателей (фото; GIF и кружки; голосовые) без деления по видам чатов | M | повседневное |
-| Предел размера для автозагрузки файлов, видео, музыки | boxes/auto_download_box.cpp:153, :234, :250 | – (settings/window/storage.rs:124: только по нажатию) | нет | ползунок размера и типы «файлы», «видео», «музыка» | S | редкое |
-| Переключатели автовоспроизведения GIF и видео | boxes/auto_download_box.cpp:242, data/data_auto_download.cpp:356 | – | нет | настройка; сейчас GIF играют всегда | S | вид |
-| Управление кэшем: размер по видам, пределы размера и срока | settings/sections/settings_local_storage.cpp:148, :181 | settings/window/storage.rs:34, :51 | частично | только общий размер и «удалить всё» | M | редкое |
-| Энергосбережение: отключить анимации стикеров, эмодзи, автовоспроизведение | settings/settings_power_saving.cpp:36, :146 | – | нет | окно и учёт флажков в отрисовке | M | редкое |
+| Удалить файлы с диска, очистить всё | data/data_download_manager.cpp:540, :592, info/downloads/info_downloads_widget.cpp:117 | media/downloads.rs:252; media/save.rs:117, :265 | есть | – | – | редкое |
+| Полоса хода загрузок под списком чатов | ui/controls/download_bar.cpp:35, dialogs/dialogs_widget.cpp:678 | media/download_bar.rs:99, :127 | есть | – | – | вид |
+| Папка загрузок: по умолчанию, временная, своя | boxes/download_path_box.cpp:33, settings/sections/settings_advanced.cpp:156 | media/save.rs:127, :204; media/boxes.rs:341; settings/window/storage.rs:116 | есть | – | – | повседневное |
+| «Спрашивать путь для каждого файла» | settings/sections/settings_advanced.cpp:193 | media/save.rs:210; media/downloads.rs:94; settings/window/storage.rs:122 | есть | – | – | редкое |
+| Автозагрузка отдельно для личных чатов, групп и каналов | settings/sections/settings_advanced.cpp:285, boxes/auto_download_box.cpp:229 | media/options.rs:49, :85; media/boxes.rs:290; settings/window/storage.rs:147 | есть | – | – | повседневное |
+| Предел размера для автозагрузки файлов, видео, музыки | boxes/auto_download_box.cpp:153, :234, :250 | media/options.rs:63, :91; media/boxes.rs:290 | есть | – | – | редкое |
+| Переключатели автовоспроизведения GIF и видео | boxes/auto_download_box.cpp:242, data/data_auto_download.cpp:356 | media/autoplay.rs:127; media/boxes.rs:290 | есть | – | – | вид |
+| Управление кэшем: размер по видам, пределы размера и срока | settings/sections/settings_local_storage.cpp:148, :181 | media/cache.rs:439, :477, :509, :595; settings/window/storage.rs:130 | есть | – | – | редкое |
+| Энергосбережение: отключить анимации стикеров, эмодзи, автовоспроизведение | settings/settings_power_saving.cpp:36, :146 | media/power.rs:103, :115, :238; media/motion.rs:530; settings/window/storage.rs:134 | частично | «меню реакций» и «спойлер» сохраняются, но `power::saves` ещё не спрашивают messages/reactions.rs и kit/particles.rs; «звонков» и «фото профиля» нет: там ничего не движется | S | редкое |
 
 ## Истории: лента и просмотр
 

@@ -251,12 +251,12 @@
 | Пробовать IPv6 | boxes/connection_box.cpp:1366 | — | нет | Выключатель (опция prefer_ipv6) | S | редкое |
 | Использовать системные настройки прокси | boxes/connection_box.cpp:1384 | — | нет | Чтение прокси Windows | M | редкое |
 | Автопереключение между прокси | boxes/connection_box.cpp:1398 | — | нет | Выключатель и срок ожидания | M | редкое |
-| Путь сохранения: по умолчанию, временная или своя папка | settings/sections/settings_advanced.cpp:155; boxes/download_path_box.cpp:33 | — | нет | Настройки пути нет вовсе | M | повседневное |
-| Спрашивать путь для каждого файла | settings/sections/settings_advanced.cpp:192 | media/save.rs:68 | частично | Путь спрашивается всегда; нельзя выключить и сохранять сразу в папку | S | повседневное |
-| Память: размер загруженного и «очистить всё» | settings/sections/settings_local_storage.cpp:1478; settings/sections/settings_local_storage.cpp:1673 | settings/window/storage.rs:99; settings/window/storage.rs:51 | частично | Нет разбивки по видам (эталон :181–198), очистки выбранного (:1674), диаграммы диска (:1076) | M | повседневное |
-| Лимиты кэша: общий размер, медиа, срок хранения | settings/sections/settings_local_storage.cpp:2057; settings/sections/settings_local_storage.cpp:2085 | — | нет | Три ползунка и фоновая очистка (optimizeStorage с size и ttl) | M | редкое |
+| Путь сохранения: по умолчанию, временная или своя папка | settings/sections/settings_advanced.cpp:155; boxes/download_path_box.cpp:33 | media/save.rs:127, :204; media/boxes.rs:341; settings/window/storage.rs:116 | есть | – | – | повседневное |
+| Спрашивать путь для каждого файла | settings/sections/settings_advanced.cpp:192 | media/save.rs:210; media/downloads.rs:94; settings/window/storage.rs:122 | есть | – | – | повседневное |
+| Память: размер загруженного и «очистить всё» | settings/sections/settings_local_storage.cpp:1478; settings/sections/settings_local_storage.cpp:1673 | media/cache.rs:439, :509; settings/window/storage.rs:130 | есть | – | – | повседневное |
+| Лимиты кэша: общий размер, медиа, срок хранения | settings/sections/settings_local_storage.cpp:2057; settings/sections/settings_local_storage.cpp:2085 | media/cache.rs:145, :477, :595 | есть | – | – | редкое |
 | Загрузки: список скачанных файлов | settings/sections/settings_advanced.cpp:179 | media/downloads.rs:171; settings/window/storage.rs:136 | есть | – | – | повседневное |
-| Автозагрузка медиа | settings/sections/settings_advanced.cpp:222; boxes/auto_download_box.cpp:229 | settings/window/storage.rs:108 | частично | Три общих выключателя (фото, GIF и кружки, голосовые); нет деления на личные, группы и каналы (эталон settings_advanced.cpp:285–297), файлов и видео с порогом размера (auto_download_box.cpp:153), автопроигрывания (:242) | M | повседневное |
+| Автозагрузка медиа | settings/sections/settings_advanced.cpp:222; boxes/auto_download_box.cpp:229 | media/options.rs:49; media/boxes.rs:290; settings/window/storage.rs:147 | есть | – | – | повседневное |
 | Статистика трафика | settings/sections/settings_local_storage.cpp:1076 | — | не применимо | В эталоне такой функции нет (в lang.strings нет ключей), есть только диаграмма места на диске | – | редкое |
 
 ## 12. Система, окно, производительность, обновления
@@ -275,7 +275,7 @@
 | Восстанавливать открытые окна | settings/sections/settings_advanced.cpp:784 | — | нет | Отдельных окон чатов нет, восстанавливается только место главного окна (app/layout.rs:244) | S | редкое |
 | Пункт «Отправить» в проводнике Windows | settings/sections/settings_advanced.cpp:807 | — | нет | Ярлык в папке SendTo и приём файлов из командной строки | S | редкое |
 | Пункты только для macOS и Linux | settings/sections/settings_advanced.cpp:604; settings/sections/settings_advanced.cpp:643 | — | не применимо | Предупреждение перед выходом, круглый значок, системные замены текста собраны под Q_OS_MACOS | – | редкое |
-| Энергосбережение: что анимировать | settings/settings_power_saving.cpp:146; settings/sections/settings_main.cpp:448 | settings/window/main_page.rs:314; kit/anim.rs:41 | частично | Один выключатель «Анимации интерфейса»; нет отдельных флагов для стикеров, эмодзи, спойлеров, эффектов, звонков (эталон :146–181) | M | вид |
+| Энергосбережение: что анимировать | settings/settings_power_saving.cpp:146; settings/sections/settings_main.cpp:448 | media/power.rs:103, :115, :238; settings/window/storage.rs:134 | частично | «меню реакций» и «спойлер» сохраняются, но `power::saves` ещё не спрашивают messages/reactions.rs и kit/particles.rs; «звонков» и «фото профиля» нет: там ничего не движется | S | вид |
 | Экономить при низком заряде батареи | settings/settings_power_saving.cpp:77 | — | нет | Слежение за режимом экономии Windows | S | редкое |
 | Аппаратное декодирование видео | settings/sections/settings_advanced.cpp:952 | — | нет | Выключателя нет; видео декодирует Media Foundation (media/video.rs) | S | редкое |
 | Графический бэкенд ANGLE и OpenGL для медиа | settings/sections/settings_advanced.cpp:853; settings/sections/settings_advanced.cpp:904 | — | не применимо | Настройки Qt; GPUI рисует через свой бэкенд DirectX | – | редкое |
