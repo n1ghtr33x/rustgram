@@ -86,7 +86,7 @@ impl Rustgram {
             CustomEmoji { emoji: "🚀".into(), media: Some(model::demo_stickers()[2].media()) },
         );
         self.add_demo_transfer();
-        self.add_demo_effects();
+        self.add_demo_effects(cx);
         self.rebuild();
         self.load_pins(cx);
         self.typing.show(12, "Лена Соколова");
@@ -163,7 +163,7 @@ impl Rustgram {
 
     /// A chat for what moves in messages: reactions, spoilers, a poll and the
     /// button of a bot. `--demo=9200` opens it.
-    fn add_demo_effects(&mut self) {
+    fn add_demo_effects(&mut self, cx: &mut Context<Self>) {
         use crate::messages::rich::{Entity, Kind};
         use model::{Button, ButtonLook, Poll, PollChoice, Press, Reaction, ReactionKind};
         const CHAT: i64 = 9200;
@@ -277,6 +277,28 @@ impl Rustgram {
         way.last = way.messages.last().cloned();
         self.chats.push(way);
         Rc::make_mut(&mut self.progress).extend([(9202, (1 << 20, 4 << 20)), (9203, (3 << 20, 4 << 20))]);
+        // With `--alive` they arrive, and after a while they are on their way again.
+        if std::env::args().any(|arg| arg == "--alive") {
+            cx.spawn(async move |this, cx| {
+                for step in 0.. {
+                    cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                    let done = this.update(cx, |this, cx| {
+                        for file in [9202, 9203] {
+                            match step % 6 {
+                                part @ 0..4 => drop(Rc::make_mut(&mut this.progress).insert(file, (part << 20, 4 << 20))),
+                                4 => this.transfer_over(file, cx),
+                                _ => {}
+                            }
+                        }
+                        cx.notify();
+                    });
+                    if done.is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         self.add_demo_hidden();
         self.add_demo_pins();
     }

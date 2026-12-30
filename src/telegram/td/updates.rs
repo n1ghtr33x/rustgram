@@ -3,6 +3,7 @@
 use super::*;
 use crate::{
     chats::drafts::Draft,
+    kit::{anim, lang::t},
     telegram::model::{
         Card, CardKind, Chat, ChatKind,
     },
@@ -20,6 +21,29 @@ use tdlib_rs::{
 };
 
 impl Rustgram {
+    /// The whole file is there: its arc closes and fades (RadialAnimation),
+    /// and only then nothing is known of the transfer any more.
+    pub fn transfer_over(&mut self, file: i32, cx: &mut Context<Self>) {
+        let Some((done, total)) = self.progress.get(&file).copied() else { return };
+        // It may be told again meanwhile.
+        if total > 0 && done >= total {
+            return;
+        }
+        let total = total.max(1);
+        Rc::make_mut(&mut self.progress).insert(file, (total, total));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(anim::span(anim::RADIAL_DURATION)).await;
+            let _ = this.update(cx, |this, cx| {
+                // Unless it goes again
+                if this.progress.get(&file).is_some_and(|(done, total)| done >= total) {
+                    Rc::make_mut(&mut this.progress).remove(&file);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Applies one update. Returns whether the open chat has to be laid out again.
     pub fn on_update(&mut self, update: Update, cx: &mut Context<Self>) -> bool {
         let is_open = |this: &Self, id: i64| this.selected == Some(id);
@@ -177,10 +201,11 @@ impl Rustgram {
                 } else {
                     None
                 };
-                let progress = Rc::make_mut(&mut self.progress);
+                let whole = file.local.is_downloading_completed || file.remote.is_uploading_completed;
                 match done {
-                    Some(done) => drop(progress.insert(file.id, (done, total))),
-                    None => drop(progress.remove(&file.id)),
+                    Some(done) => drop(Rc::make_mut(&mut self.progress).insert(file.id, (done, total))),
+                    None if whole => self.transfer_over(file.id, cx),
+                    None => drop(Rc::make_mut(&mut self.progress).remove(&file.id)),
                 }
                 if file.local.is_downloading_completed {
                     self.file_ready(file.id, &file.local.path, cx);
