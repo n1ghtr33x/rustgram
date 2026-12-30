@@ -169,7 +169,8 @@ impl Rustgram {
 
     fn read_visible(&mut self, cx: &mut Context<Self>) {
         let Some(chat) = self.selected.and_then(|id| self.chat(id)) else { return };
-        if self.thread.is_some() || self.bar.pending {
+        // Under the log of its actions nobody sees the messages.
+        if self.thread.is_some() || self.bar.pending || self.log_shown().is_some() {
             return;
         }
         let (id, read) = (chat.id, self.bar.read.max(chat.read_inbox));

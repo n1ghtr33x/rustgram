@@ -173,9 +173,7 @@ impl Rustgram {
                 ))
                 .child(link("album-drop", "Удалить альбом", "attentionButtonFg").on_click(
                     cx.listener(move |this, _, window, cx| {
-                        let name = this.albums.name(open);
-                        let sure = Sure::DropAlbum { id: open, name };
-                        this.ask(Dialog::Sure(sure), window, cx)
+                        this.ask(Dialog::Sure(Sure::DropAlbum { id: open }), window, cx)
                     }),
                 ))
         });

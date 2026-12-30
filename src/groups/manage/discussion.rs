@@ -17,7 +17,7 @@ fn link_words(group: &str, channel: &str, open: (bool, bool), history: bool) -> 
     if !group_open {
         words.push(t("lng_manage_discussion_group_private").into());
         if !history {
-            words.push(t("lng_manage_discussion_group_warning").replace("**", ""));
+            words.push(t("lng_manage_discussion_group_warning").into());
         }
     }
     words.join("\n\n")

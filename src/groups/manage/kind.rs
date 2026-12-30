@@ -351,7 +351,7 @@ impl Rustgram {
             let own = known.and_then(|known| known.links.get(&self.me)).and_then(Links::primary);
             div()
                 .child(head(t("lng_create_permanent_link_title")))
-                .children(own.map(|link| self.link_block(chat, link, cx)))
+                .children(own.map(|link| self.link_block(link, cx)))
                 .child(note(t(invite)))
         };
         let set = |id, on: bool, change: fn(&mut Kind, bool)| {
@@ -480,6 +480,11 @@ impl Rustgram {
         request: impl Future<Output = Result<(), types::Error>> + 'static,
         cx: &mut Context<Self>,
     ) {
+        // What was asked for before the change does not tell of it.
+        let number = self.next_number();
+        if let Some(known) = self.known.get_mut(&chat) {
+            known.number = number;
+        }
         cx.spawn(async move |this, cx| {
             let Err(error) = request.await else { return };
             eprintln!("TDLib: {} {}", error.code, error.message);

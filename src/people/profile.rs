@@ -848,8 +848,7 @@ impl Rustgram {
             .children(shown.iter().map(|&id| {
                 self.peer_row(id, Some(self.role_of(peer, id)), cx)
                     .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                        this.member_menu = Some((peer, id, event.position));
-                        cx.notify();
+                        this.open_member_menu(peer, id, event.position, cx);
                     }))
             }))
             .when(searched && shown.is_empty() && !self.crowd_goes_on(profile), |el| {

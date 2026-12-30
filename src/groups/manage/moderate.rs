@@ -243,14 +243,19 @@ impl Rustgram {
     pub fn do_moderate(&mut self, manage: Manage, window: &mut Window, cx: &mut Context<Self>) {
         let chat = manage.chat;
         let Moderate { messages, gone, spam, erase, ban, limit, .. } = *manage.moderate;
-        let status = match limit {
-            true => self.limited_status(chat, manage.permissions, 0),
-            false => Status::Banned(Default::default()),
+        let statuses = self.known.get(&chat).map(|known| &known.statuses);
+        let status = |id: &i64| match limit {
+            true => {
+                let old = statuses.and_then(|statuses| statuses.get(id));
+                (*id, self.limited_status(chat, old, manage.permissions.clone(), 0))
+            }
+            false => (*id, Status::Banned(Default::default())),
         };
+        let ban: Vec<_> = ban.iter().map(status).collect();
         let deleted: Vec<i64> = messages.iter().map(|(id, _)| *id).collect();
         let Some(client) = self.client() else {
             if let Some(known) = self.known.get_mut(&chat) {
-                known.statuses.extend(ban.iter().map(|id| (*id, status.clone())));
+                known.statuses.extend(ban);
             }
             let all = self.chat(chat).map(|chat| chat.messages.iter());
             let all = all.into_iter().flatten().filter(|message| erase.contains(&message.sender_id));
@@ -274,8 +279,8 @@ impl Rustgram {
             if !told.is_empty() {
                 functions::report_supergroup_spam(CHANNELS - chat, told, client).await?;
             }
-            for id in ban {
-                functions::set_chat_member_status(chat, user(id), status.clone(), client).await?;
+            for (id, status) in ban {
+                functions::set_chat_member_status(chat, user(id), status, client).await?;
             }
             if !deleted.is_empty() {
                 functions::delete_messages(chat, deleted, true, client).await?;

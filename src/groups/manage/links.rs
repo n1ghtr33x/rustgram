@@ -6,11 +6,11 @@ use super::*;
 use crate::{
     kit::lang::{tf, tn},
     kit::emoji,
-    messages::later::small,
     settings::window::{Glyph, choice, gap, head, note, person_row, row, toggle},
     telegram::written::Written,
 };
-use gpui::{ClipboardItem, FontWeight, Stateful};
+use crate::ui::{menu_item, popup};
+use gpui::{AnyElement, ClipboardItem, FontWeight, MouseButton, MouseDownEvent, Stateful};
 use tdlib_rs::enums::{ChatInviteLinkCounts, ChatInviteLinks};
 
 type Invite = types::ChatInviteLink;
@@ -203,20 +203,100 @@ impl Rustgram {
         .detach();
     }
 
-    /// A link with what can be done with it
-    pub fn link_block(&self, chat: i64, link: &Invite, cx: &mut Context<Self>) -> Div {
-        let url = link.invite_link.clone();
-        let copy = |url: String| {
-            cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
-                crate::app::hidden::copy(cx, ClipboardItem::new_string(url.clone()));
-                this.notify_user(t("lng_group_invite_copied").into(), cx);
-            })
-        };
-        let (sent, shown, revoked) = (url.clone(), url.clone(), url.clone());
-        let share = cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-            this.ask(Dialog::SendText(Written::new(sent.clone(), &[])), window, cx)
-        });
+    /// The dots at the end of a link, which open its menu: inviteLinkThreeDots
+    fn link_dots(&self, url: &str, cx: &mut Context<Self>) -> Stateful<Div> {
+        let url = url.to_string();
+        div()
+            .id("link-dots")
+            .flex_none()
+            .w(px(36.))
+            .h(px(40.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .child(Glyph("info_edit_dotsmini", "dialogsMenuIconFg", 1.))
+            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                cx.stop_propagation();
+                this.open_link_menu(url.clone(), event.position(), cx);
+            }))
+    }
+
+    fn open_link_menu(&mut self, url: String, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if let Some(manage) = self.manage().filter(|manage| manage.quest.is_none()) {
+            manage.menu = Some((url, at));
+        }
+        cx.notify();
+    }
+
+    fn copy_link(&mut self, url: &str, cx: &mut Context<Self>) {
+        crate::app::hidden::copy(cx, ClipboardItem::new_string(url.into()));
+        self.notify_user(t("lng_group_invite_copied").into(), cx);
+    }
+
+    fn share_link(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.ask(Dialog::SendText(Written::new(url.to_string(), &[])), window, cx)
+    }
+
+    /// LinksController::createRowContextMenu
+    pub fn invite_menu(&self, manage: &Manage, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (chat, (url, at)) = (manage.chat, manage.menu.clone()?);
+        let links = self.known.get(&chat)?.links.values();
+        let link = links.flat_map(|links| links.list.iter().chain(&links.gone)).find(|link| link.invite_link == url)?;
         let (primary, maker) = (link.is_primary, link.creator_user_id);
+        type Press = fn(&mut Rustgram, i64, i64, bool, String, &mut Window, &mut Context<Rustgram>);
+        let gone: &[(_, _, _, Press)] = &[(
+            "row-forget",
+            "menu_delete",
+            "lng_group_invite_context_delete",
+            |this, chat, maker, _, url, _, cx| this.ask_forget_link(chat, maker, Some(url), cx),
+        )];
+        let works: &[(_, _, _, Press)] = &[
+            ("row-copy", "menu_copy", "lng_group_invite_context_copy", |this, _, _, _, url, _, cx| this.copy_link(&url, cx)),
+            ("row-share", "menu_share", "lng_group_invite_context_share", |this, _, _, _, url, window, cx| {
+                this.share_link(&url, window, cx)
+            }),
+            ("row-qr", "menu_qr_code", "lng_group_invite_context_qr", |this, _, _, _, url, window, cx| {
+                this.ask(Dialog::Qr(url), window, cx)
+            }),
+            ("row-edit", "menu_edit", "lng_group_invite_context_edit", |this, _, _, _, url, window, cx| {
+                this.edit_link(Some(url), window, cx)
+            }),
+            ("row-revoke", "menu_remove", "lng_group_invite_context_revoke", |this, chat, maker, primary, url, _, cx| {
+                this.ask_revoke(chat, maker, url, primary, cx)
+            }),
+        ];
+        let items = if link.is_revoked { gone } else { works }.iter().filter(|(id, ..)| !primary || *id != "row-edit");
+        let items = items.map(|&(id, icon, label, press)| {
+            let url = url.clone();
+            menu_item(id, icon, t(label), self.chat_list.scale).on_click(cx.listener(move |this, _, window, cx| {
+                if let Some(manage) = this.manage() {
+                    manage.menu = None;
+                }
+                press(this, chat, maker, primary, url.clone(), window, cx);
+                cx.notify();
+            }))
+        });
+        let items = items.collect();
+        Some(popup(
+            at,
+            items,
+            cx.listener(|this, _, _, cx| {
+                if let Some(manage) = this.manage() {
+                    manage.menu = None;
+                }
+                cx.notify();
+            }),
+        ))
+    }
+
+    /// AddPermanentLinkBlock: a link with what can be done with it
+    pub fn link_block(&self, link: &Invite, cx: &mut Context<Self>) -> Div {
+        let url = link.invite_link.clone();
+        let dots = self.link_dots(&url, cx);
+        let copy = |url: String| cx.listener(move |this, _: &gpui::ClickEvent, _, cx| this.copy_link(&url, cx));
+        let (sent, asked) = (url.clone(), url.clone());
+        let share = cx.listener(move |this, _: &gpui::ClickEvent, window, cx| this.share_link(&sent, window, cx));
         div()
             .px(px(22.))
             .pb(px(8.))
@@ -224,13 +304,17 @@ impl Rustgram {
                 div()
                     .id("link-field")
                     .h(px(40.))
-                    .px(px(12.))
+                    .pl(px(12.))
                     .rounded(px(4.))
                     .bg(c("filterInputInactiveBg"))
                     .flex()
                     .items_center()
                     .cursor_pointer()
-                    .child(div().min_w_0().truncate().child(url.trim_start_matches("https://").to_string()))
+                    .child(div().flex_1().min_w_0().truncate().child(url.trim_start_matches("https://").to_string()))
+                    .child(dots)
+                    .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        this.open_link_menu(asked.clone(), event.position, cx)
+                    }))
                     .on_click(copy(url.clone())),
             )
             .child(
@@ -240,18 +324,6 @@ impl Rustgram {
                     .gap(px(8.))
                     .child(wide("link-copy", "info_edit_links_copy", "lng_group_invite_context_copy").on_click(copy(url)))
                     .child(wide("link-share", "info_edit_links_share", "lng_group_invite_context_share").on_click(share)),
-            )
-            .child(
-                div()
-                    .mt(px(10.))
-                    .flex()
-                    .justify_between()
-                    .child(small("link-qr", t("lng_group_invite_context_qr"), "windowActiveTextFg").on_click(cx.listener(
-                        move |this, _, window, cx| this.ask(Dialog::Qr(shown.clone()), window, cx),
-                    )))
-                    .child(small("link-revoke", t("lng_group_invite_context_revoke"), "attentionButtonFg").on_click(
-                        cx.listener(move |this, _, _, cx| this.ask_revoke(chat, maker, revoked.clone(), primary, cx)),
-                    )),
             )
     }
 
@@ -325,15 +397,18 @@ impl Rustgram {
     fn invite_row(&self, link: &Invite, now: i64, cx: &mut Context<Self>) -> Stateful<Div> {
         let sign = div().flex_none().size(px(42.)).rounded_full().bg(c(link_color(link, now)));
         let sign = sign.flex().items_center().justify_center().child(Glyph("info_edit_links_link", "historyFileThumbIconFg", 1.));
-        let url = link.invite_link.clone();
-        person_row(format!("link-{url}"), sign, &link_name(link), link_status(link, now)).on_click(cx.listener(
-            move |this, _, _, cx| {
+        let (url, asked) = (link.invite_link.clone(), link.invite_link.clone());
+        person_row(format!("link-{url}"), sign, &link_name(link), link_status(link, now))
+            .child(self.link_dots(&url, cx))
+            .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                this.open_link_menu(asked.clone(), event.position, cx)
+            }))
+            .on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(manage) = this.manage() {
                     (manage.chosen, manage.from, manage.page) = (url.clone(), Some(manage.page), Page::Link);
                 }
                 cx.notify();
-            },
-        ))
+            }))
     }
 
     pub fn links_page(&self, manage: &Manage, maker: i64, cx: &mut Context<Self>) -> Div {
@@ -365,7 +440,7 @@ impl Rustgram {
         };
         let main = links.and_then(Links::primary).map(|link| {
             let title = head(t("lng_create_permanent_link_title"));
-            div().child(title).child(self.link_block(chat, link, cx)).child(note(t(about)))
+            div().child(title).child(self.link_block(link, cx)).child(note(t(about)))
         });
         let makers = (!known.makers.is_empty()).then(|| {
             let rows = known.makers.iter().map(|&(id, count)| {
@@ -413,7 +488,7 @@ impl Rustgram {
         let left = (!over && !link.is_revoked && link.member_limit > 0 && link.member_count == 0)
             .then(|| note(tn("lng_group_invite_can_join_via_link", left as i64, &[])).pt(px(10.)));
         let maker = link.creator_user_id;
-        let made = person_row("maker", self.speaker_face(maker, 42.), &self.name_seen(maker), model::date_time(link.date as i64))
+        let made = person_row("maker", self.speaker_face(maker, 42.), &self.name_seen(maker), crate::media::viewer::when(link.date as i64))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.close_boxes(window, cx);
                 this.open_profile(maker, cx);
@@ -425,7 +500,7 @@ impl Rustgram {
                     .text_color(c("attentionButtonFg"))
                     .on_click(cx.listener(move |this, _, _, cx| this.ask_forget_link(chat, maker, Some(url.clone()), cx))),
             ),
-            false => self.link_block(chat, link, cx),
+            false => self.link_block(link, cx),
         };
         let list = |id: &'static str, words: &'static str, count: i32, role: Role| {
             row(id, words, count.to_string())

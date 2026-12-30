@@ -99,11 +99,28 @@ pub struct Log {
     /// The number of the last message that was made up here. All of them are
     /// below zero, where no message of Telegram has its number.
     last: i64,
-    /// Tells an answer to this question from one to an earlier one
+    /// Tells an answer to this question from one to an earlier one, also in
+    /// the log of another chat
     number: u64,
     menu: Option<Menu>,
     _typed: Option<Task<()>>,
     _news: Option<Task<()>>,
+}
+
+/// What has come since `known`, the newest first. `ask` gives the next part
+/// from an action on. Nothing if a part could not be had: without it what is
+/// new would not meet what is known, and there would be no way to the rest.
+async fn newer(known: i64, mut ask: impl AsyncFnMut(i64) -> Option<Vec<ChatEvent>>) -> Option<Vec<ChatEvent>> {
+    let mut events = ask(0).await?;
+    while let Some(last) = events.last().map(|last| last.id).filter(|last| known != 0 && *last > known) {
+        let more = ask(last).await?;
+        if more.is_empty() {
+            break;
+        }
+        events.extend(more);
+    }
+    events.retain(|event| event.id > known);
+    Some(events)
 }
 
 impl Rustgram {
@@ -116,6 +133,11 @@ impl Rustgram {
 
     pub fn ask_journal(&mut self, chat: i64, window: &mut Window, cx: &mut Context<Self>) {
         self.close_boxes(window, cx);
+        // Nothing is recorded under the log.
+        if self.record_first(window, cx, move |this, window, cx| this.ask_journal(chat, window, cx)) {
+            return;
+        }
+        self.cancel_recording(cx);
         self.open_whole(chat, window, cx);
         // Something that is being recorded is asked about first.
         if self.selected != Some(chat) || self.thread.is_some() {
@@ -125,6 +147,11 @@ impl Rustgram {
             self.profile = None;
         }
         self.load_known(chat, cx);
+        // The chat keeps nothing that the keys could reach under the log.
+        self.save_draft(cx);
+        self.chosen = Default::default();
+        self.reset_finder(cx);
+        let number = self.next_number();
         let find = cx.new(|cx| TextInput::new(t("lng_dlg_filter"), cx));
         cx.subscribe(&find, |this, find, event, cx| match event {
             InputEvent::Submitted => this.log_search(cx),
@@ -183,7 +210,7 @@ impl Rustgram {
             busy: false,
             fresh: 0,
             last: 0,
-            number: 0,
+            number,
             menu: None,
             _typed: None,
             _news: Some(news),
@@ -193,10 +220,10 @@ impl Rustgram {
 
     /// Begins anew, when something else is looked for.
     fn log_again(&mut self, cx: &mut Context<Self>) {
+        let number = self.next_number();
         let Some(log) = &mut self.log else { return };
         (log.deeds, log.rows, log.menu) = (None, Rc::default(), None);
-        (log.end, log.busy, log.fresh) = (false, false, 0);
-        log.number += 1;
+        (log.end, log.busy, log.fresh, log.number) = (false, false, 0, number);
         log.list.reset(0);
         self.load_log(cx);
     }
@@ -275,21 +302,14 @@ impl Rustgram {
         let (Some(client), Some(deeds)) = (client, &log.deeds) else { return };
         let known = deeds.first().map_or(0, |deed| deed.id);
         let number = log.number;
-        let first = log.ask(0, client);
         cx.spawn(async move |this, cx| {
-            let Ok(mut events) = first.await else { return };
-            // More than one part may have come.
-            while events.len() % PART as usize == 0
-                && let Some(last) = events.last().filter(|last| last.id > known && known != 0)
-            {
-                let from = last.id;
-                let Ok(Some(next)) = this.update(cx, |this, _| Some(this.log.as_ref()?.ask(from, client))) else { return };
-                match next.await {
-                    Ok(more) if !more.is_empty() => events.extend(more),
-                    _ => break,
-                }
-            }
-            events.retain(|event| event.id > known);
+            let events = newer(known, async |from| {
+                let log = |this: &Self| Some(this.log.as_ref().filter(|log| log.number == number)?.ask(from, client));
+                let next = this.update(cx, |this, _| log(this)).ok()??;
+                next.await.ok()
+            });
+            // After a failure the next look begins from the same place.
+            let Some(events) = events.await else { return };
             let _ = this.update(cx, |this, cx| {
                 let same = this.log.as_ref().is_some_and(|log| {
                     // An answer for older ones may have come meanwhile, but not for newer.
@@ -485,5 +505,36 @@ impl Log {
                 functions::get_chat_event_log(chat, query, from, PART, asked, admins.unwrap_or_default(), client).await?;
             Ok(found.events)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_new_meets_what_is_known() {
+        // Telegram has these actions, tells of three at once, and may fail
+        // before one of them.
+        let told = |known: i64, fails: i64| {
+            let event = |id| {
+                let member_id = enums::MessageSender::User(Default::default());
+                ChatEvent { id, date: 0, member_id, action: Action::ChatEventMemberJoined }
+            };
+            let mut waker = std::task::Context::from_waker(std::task::Waker::noop());
+            let found = newer(known, async |from| {
+                let next = (1..=8).rev().filter(|id| from == 0 || *id < from).take(3);
+                (from == 0 || from != fails).then(|| next.map(event).collect())
+            });
+            match std::pin::pin!(found).poll(&mut waker) {
+                std::task::Poll::Ready(found) => found.map(|events| events.iter().map(|event| event.id).collect::<Vec<_>>()),
+                std::task::Poll::Pending => unreachable!(),
+            }
+        };
+        assert_eq!(told(8, 0), Some(vec![]));
+        assert_eq!(told(7, 0), Some(vec![8]));
+        assert_eq!(told(2, 0), Some(vec![8, 7, 6, 5, 4, 3]));
+        // Without the second part nothing is shown, so nothing is missing.
+        assert_eq!(told(2, 6), None);
     }
 }

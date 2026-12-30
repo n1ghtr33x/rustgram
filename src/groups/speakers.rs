@@ -2,7 +2,13 @@
 
 use crate::{
     groups::manage::mark,
-    kit::{boxes::Dialog, emoji, scroll::scrolled, theme::c},
+    kit::{
+        boxes::Dialog,
+        emoji,
+        lang::{t, tf},
+        scroll::scrolled,
+        theme::c,
+    },
     telegram::{model::ChatKind, td::CHANNELS},
     ui::{Rustgram, avatar},
 };
@@ -122,10 +128,10 @@ impl Rustgram {
             .iter()
             .map(|&(id, premium)| {
                 let about = match (id == self.me, premium) {
-                    (true, _) => "личный аккаунт",
-                    (_, true) => "нужен Telegram Premium",
-                    _ if id == chat => "анонимный админ",
-                    _ => "канал",
+                    (true, _) => t("lng_group_call_join_as_personal"),
+                    (_, true) => t("own_telegram_premium_is_needed"),
+                    _ if id == chat => t("lng_send_as_anonymous_admin"),
+                    _ => t("lng_channel_status"),
                 };
                 div()
                     .id(("speaker", id as u64))
@@ -152,8 +158,8 @@ impl Rustgram {
                     .when(id == now, |el| el.child(mark()))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if premium {
-                            let text = "Писать от имени этого канала можно только с Premium";
-                            return this.notify_user(text.into(), cx);
+                            let link = t("lng_send_as_premium_required_link");
+                            return this.notify_user(tf("lng_send_as_premium_required", &[("link", link)]), cx);
                         }
                         this.close_dialog(window, cx);
                         this.set_speaker(chat, id, cx);
@@ -177,7 +183,7 @@ impl Rustgram {
                     if let Some(speakers) = this.speakers.get_mut(&chat) {
                         speakers.now = old;
                     }
-                    this.notify_user(format!("Не получилось: {}", error.message), cx);
+                    this.notify_user(tf("own_did_not_work", &[("reason", &error.message)]), cx);
                 });
             }
         })

@@ -1102,12 +1102,12 @@ impl Rustgram {
             move |this, _, window, cx| this.share_sets(vec![link.clone()], window, cx),
         )));
         if own {
-            let (name, title) = set;
+            let (name, _) = set;
             items.push(
                 entry("set-drop", "menu_delete", "lng_stickers_context_delete_pack_everyone", scale)
                     .text_color(c("attentionButtonFg"))
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.ask_drop_set(name.clone(), title.clone(), window, cx)
+                        this.ask_drop_set(name.clone(), window, cx)
                     })),
             );
             return Some(items);

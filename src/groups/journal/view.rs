@@ -265,9 +265,11 @@ impl Rustgram {
     }
 
     /// Back to the chat
-    fn journal_leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn journal_leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.log = None;
         window.focus(&self.composer.focus_handle(cx), cx);
+        // What has come under the log is seen only now.
+        self.read_soon(cx);
         cx.notify();
     }
 
@@ -328,21 +330,9 @@ impl Rustgram {
         if let Some(log) = &mut self.log {
             log.menu = Some(Menu { at, message, who });
         }
-        if let (Some(who), Some(client)) = (who.filter(|id| *id > 0), self.client()) {
+        if let Some(who) = who.filter(|id| *id > 0) {
             // Whether there is something to lift is known only by asking.
-            cx.spawn(async move |this, cx| {
-                let member = crate::groups::speakers::sender(who);
-                let Ok(enums::ChatMember::ChatMember(found)) = functions::get_chat_member(chat, member, client).await else {
-                    return;
-                };
-                let _ = this.update(cx, |this, cx| {
-                    if let Some(known) = this.known.get_mut(&chat) {
-                        known.statuses.insert(who, found.status);
-                    }
-                    cx.notify();
-                });
-            })
-            .detach();
+            self.load_person(chat, who, cx);
         }
         cx.notify();
     }

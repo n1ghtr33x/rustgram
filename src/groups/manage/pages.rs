@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::{
-    kit::boxes::{Dialog, label},
+    kit::boxes::{Dialog, label_rich},
     kit::scroll::scrolled,
     messages::later::small,
     settings::window::{danger, gap, note, page_row, toggle_named},
@@ -19,6 +19,14 @@ const AROUND: f32 = 48. + 26. + 60. + 2. * 10.;
 // cuts it until the next page.
 pub fn high(window: &Window) -> f32 {
     (window.viewport_size().height.as_f32() - AROUND).clamp(120., HIGH)
+}
+
+impl Manage {
+    /// The field that filters the open list
+    pub fn find(&self) -> Option<&Entity<TextInput>> {
+        let list = matches!(self.page, Page::Crew(_) | Page::Choose(_));
+        Some(&self.first).filter(|_| list && self.quest.is_none() && self.menu.is_none())
+    }
 }
 
 impl Rustgram {
@@ -46,7 +54,10 @@ impl Rustgram {
             Page::Stickers => (t("lng_group_stickers"), ""),
             Page::Permissions => (t("lng_manage_peer_permissions"), save),
             Page::Admin(id) => {
-                (t("lng_rights_edit_admin"), if self.may_edit_admin(manage.chat, id) { save } else { "" })
+                let status = self.known.get(&manage.chat).and_then(|known| known.statuses.get(&id));
+                let old = matches!(status, Some(Status::Administrator(_) | Status::Creator(_)));
+                let title = if old { "lng_rights_edit_admin" } else { "lng_channel_add_admin" };
+                (t(title), if self.may_edit_admin(manage.chat, id) { save } else { "" })
             }
             Page::Limit(_) => (t("lng_rights_user_restrictions"), save),
             Page::Crew(role) => (role.title(channel, false), ""),
@@ -65,6 +76,7 @@ impl Rustgram {
     /// The page that the open one was opened from
     fn manage_up(&self, manage: &Manage) -> Option<Page> {
         match manage.page {
+            page if page == manage.root => None,
             Page::Main | Page::Moderate | Page::Topic(_) => None,
             Page::Admin(_) | Page::Limit(_) => manage.from,
             Page::TooMany => Some(Page::Kind),
@@ -79,6 +91,26 @@ impl Rustgram {
             Page::EditLink => Some(Page::Link),
             _ => Some(Page::Main),
         }
+    }
+
+    /// Goes back to the page that the open one was opened from. What was
+    /// changed there and not saved is lost, as with a box that is closed.
+    fn manage_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(manage) = self.manage().cloned() else { return false };
+        let Some(page) = self.manage_up(&manage) else { return false };
+        self.manage_open(manage.chat, page, manage.chosen, manage.from, window, cx);
+        true
+    }
+
+    /// Esc and the button for it close one box of a stack, and the pages are
+    /// one there. False if there is nothing to go back to.
+    pub fn manage_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(Dialog::Manage(manage)) = &mut self.dialog else { return false };
+        if manage.menu.take().is_some() {
+            cx.notify();
+            return true;
+        }
+        manage.quest.is_none() && self.manage_back(window, cx)
     }
 
     pub fn manage_box(&self, manage: &Manage, cx: &mut Context<Self>) -> Div {
@@ -97,18 +129,18 @@ impl Rustgram {
                     },
                 ))
             });
-            return div().child(label(&quest.words.replace("**", ""))).children(other);
+            return div().child(label_rich(&quest.words)).children(other);
         }
         let busy = manage.busy.then(|| {
             div().mt(px(12.)).text_color(c("windowSubTextFg")).child(t("lng_contacts_loading"))
         });
-        let back = self.manage_up(manage).map(|page| {
+        let back = self.manage_up(manage).map(|_| {
             let words: SharedString = format!("‹ {}", t("lng_go_back")).into();
             let link = div().id("manage-back").cursor_pointer().text_color(c("windowActiveTextFg")).child(words);
-            div().mb(px(8.)).flex().child(link.on_click(cx.listener(move |this, _, window, cx| {
-                let Some((chosen, from)) = this.manage().map(|manage| (manage.chosen.clone(), manage.from)) else { return };
-                this.manage_open(chat, page, chosen, from, window, cx)
-            })))
+            let back = |this: &mut Self, _: &gpui::ClickEvent, window: &mut Window, cx: &mut Context<Self>| {
+                this.manage_back(window, cx);
+            };
+            div().mb(px(8.)).flex().child(link.on_click(cx.listener(back)))
         });
         let ready = chat == 0 || self.known.get(&chat).is_some_and(|known| known.ready);
         let body = if ready || matches!(manage.page, Page::Topic(_) | Page::Moderate) {
@@ -120,7 +152,8 @@ impl Rustgram {
         // Every page begins at its top.
         let scroll: SharedString = format!("manage-{}-{:?}", manage.number, manage.page).into();
         let list = scrolled(scroll, list, |bar| bar.solid().edges());
-        div().children(back).child(div().mx(px(-24.)).child(list)).children(error).children(busy)
+        let menu = self.invite_menu(manage, cx);
+        div().children(back).child(div().mx(px(-24.)).child(list)).children(error).children(busy).children(menu)
     }
 
     fn manage_page(&self, manage: &Manage, cx: &mut Context<Self>) -> Div {
@@ -226,6 +259,7 @@ impl Rustgram {
         }
 
         let mut lists: Vec<Stateful<Div>> = Vec::new();
+        let admin = power != Power::default();
         if power.info {
             lists.push(open("lng_manage_peer_reactions", "menu_group_reactions", extra.reactions.word(), Page::Reactions));
         }
@@ -237,40 +271,31 @@ impl Rustgram {
             let all = known.links.get(&self.me).map_or(0, |links| links.list.len());
             lists.push(open("lng_manage_peer_invite_links", "menu_links_profile", count(all), Page::Links));
         }
-        let [admins, _, removed] = self.crew_counts(chat);
-        if power != Power::default() {
+        let [admins, _, removed, members] = self.crew_counts(chat);
+        if admin {
             let page = Page::Crew(Role::Admins);
             lists.push(open("lng_manage_peer_administrators", "menu_admin", count(admins), page));
+            let key = if channel { "lng_manage_peer_subscribers" } else { "lng_manage_peer_members" };
+            lists.push(open(key, "menu_groups", count(members), Page::Crew(Role::Members)));
         }
-        if power.invite {
-            let key = if channel { "lng_channel_add_users" } else { "lng_channel_add_members" };
-            lists.push(page_row("add-members", "menu_groups", t(key), String::new(), scale).on_click(cx.listener(
-                move |this, _, window, cx| this.ask_adding(chat, window, cx),
-            )));
-            if found.requests > 0 {
-                let key = if channel { "lng_manage_peer_requests_channel" } else { "lng_manage_peer_requests" };
-                lists.push(open(key, "menu_invite", found.requests.to_string(), Page::Crew(Role::Asking)));
-            }
+        if power.invite && found.requests > 0 {
+            let key = if channel { "lng_manage_peer_requests_channel" } else { "lng_manage_peer_requests" };
+            lists.push(open(key, "menu_invite", found.requests.to_string(), Page::Crew(Role::Asking)));
         }
         if power.ban && channel {
             let page = Page::Crew(Role::Removed);
             lists.push(open("lng_manage_peer_removed_users", "menu_removed_users", count(removed), page));
         }
-        if large && power != Power::default() {
+        if large && admin {
             let label = t("lng_manage_peer_recent_actions");
             lists.push(page_row("journal", "menu_group_log", label, String::new(), scale).on_click(cx.listener(
                 move |this, _, window, cx| this.ask_journal(chat, window, cx),
             )));
         }
-        if power.ban && !channel && (extra.may_hide || self.td.is_none()) {
-            lists.push(rare("extra-hidden", "menu_hide_members", "lng_profile_hide_participants", extra.hidden, Rare::Hidden));
-        }
-        if power.ban && !channel && (extra.may_spam || self.td.is_none()) {
-            lists.push(rare("extra-spam", "menu_antispam", "lng_manage_peer_antispam", extra.spam, Rare::Spam));
-        }
-        if power.info && !channel && (extra.may_stickers || self.td.is_none()) {
-            lists.push(open("lng_group_stickers", "menu_stickers", self.group_set_word(chat), Page::Stickers));
-        }
+        let stickers = (power.info && !channel && (extra.may_stickers || self.td.is_none())).then(|| {
+            let row = open("lng_group_stickers", "menu_stickers", self.group_set_word(chat), Page::Stickers);
+            div().child(gap()).child(row)
+        });
 
         let photo = power.info.then(|| {
             let label = t("lng_attach_photo");
@@ -294,6 +319,7 @@ impl Rustgram {
             .children(signs)
             .child(gap())
             .children(lists)
+            .children(stickers)
             .children(drop)
     }
 }

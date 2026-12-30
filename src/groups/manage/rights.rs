@@ -6,8 +6,9 @@ use crate::{
     kit::lang::{tf, tn},
     settings::{
         account::Step,
-        window::{Glyph, choice, danger, gap, head, note, plain_row, row, slider, switch_of, toggle},
+        window::{Glyph, choice, danger, gap, head, note, note_link, plain_row, row, slider, switch_of, toggle},
     },
+    media::viewer::full_date,
 };
 use gpui::{FontWeight, Stateful};
 
@@ -61,13 +62,16 @@ const STORIES: Entry<Rights> = Many(
     ],
 );
 
+const TOPICS: Flag<Rights> = ("lng_rights_group_topics", |r| &mut r.can_manage_topics);
+const INVITE: Flag<Rights> = ("lng_rights_group_invite", |r| &mut r.can_invite_users);
+
 /// AdminRightLabels
 const GROUP_RIGHTS: [Entry<Rights>; 10] = [
     One(("lng_rights_group_info", |r| &mut r.can_change_info)),
     One(("lng_rights_group_delete", |r| &mut r.can_delete_messages)),
     One(("lng_rights_group_ban", |r| &mut r.can_restrict_members)),
-    One(("lng_rights_group_invite", |r| &mut r.can_invite_users)),
-    One(("lng_rights_group_topics", |r| &mut r.can_manage_topics)),
+    One(INVITE),
+    One(TOPICS),
     One(("lng_rights_group_pin", |r| &mut r.can_pin_messages)),
     STORIES,
     One(("lng_rights_group_manage_calls", |r| &mut r.can_manage_video_chats)),
@@ -86,7 +90,7 @@ const CHANNEL_RIGHTS: [Entry<Rights>; 8] = [
         ],
     ),
     STORIES,
-    One(("lng_rights_group_invite", |r| &mut r.can_invite_users)),
+    One(INVITE),
     One(("lng_rights_channel_manage_calls", |r| &mut r.can_manage_video_chats)),
     One(("lng_rights_channel_manage_direct", |r| &mut r.can_manage_direct_messages)),
     One(("lng_rights_add_admins", |r| &mut r.can_promote_members)),
@@ -98,23 +102,60 @@ pub fn rights_of(channel: bool) -> &'static [Entry<Rights>] {
     if channel { &CHANNEL_RIGHTS } else { &GROUP_RIGHTS }
 }
 
-/// What a new admin may do: EditAdminBox::defaultRights
-pub fn first_rights(channel: bool) -> Rights {
+/// What a new admin may do: EditAdminBox::defaultRights, and those of a small
+/// group, which has no others, ChatData::defaultAdminRights
+pub fn first_rights(channel: bool, small: bool) -> Rights {
     Rights {
         can_manage_chat: true,
         can_change_info: true,
         can_delete_messages: true,
-        can_post_stories: true,
-        can_edit_stories: true,
-        can_delete_stories: true,
+        can_post_stories: !small,
+        can_edit_stories: !small,
+        can_delete_stories: !small,
         can_invite_users: true,
         can_manage_video_chats: true,
-        can_restrict_members: !channel,
+        can_restrict_members: true,
         can_pin_messages: !channel,
+        can_manage_topics: !channel && !small,
         can_post_messages: channel,
         can_edit_messages: channel,
         can_manage_direct_messages: channel,
         ..Default::default()
+    }
+}
+
+/// Whether a small group can give these rights without being raised
+pub fn small_rights(rights: &Rights) -> bool {
+    let (mut rights, mut usual) = (rights.clone(), first_rights(false, true));
+    flags(&GROUP_RIGHTS).filter(|(key, _)| *key != TOPICS.0).all(|(_, flag)| *flag(&mut rights) == *flag(&mut usual))
+}
+
+/// What an admin gets when `chosen` is saved. What the user cannot change
+/// stays as it was, and so does what the box does not show.
+fn given(
+    old: Option<&Rights>,
+    mut chosen: Rights,
+    list: &'static [Entry<Rights>],
+    forum: bool,
+    mut own: Rights,
+    lock: impl Fn(&'static str) -> Option<(&'static str, bool)>,
+) -> Rights {
+    let mut given = old.cloned().unwrap_or(Rights { can_manage_chat: true, ..Default::default() });
+    for (key, flag) in flags(list).filter(|(key, _)| forum || *key != TOPICS.0) {
+        match lock(key) {
+            None => *flag(&mut given) = *flag(&mut chosen),
+            Some((_, everybody)) => *flag(&mut given) |= everybody && *flag(&mut own),
+        }
+    }
+    given
+}
+
+/// What somebody becomes who is free again: who was removed, or has left,
+/// does not come back by that.
+pub fn freed(status: Option<&Status>) -> Status {
+    match status.is_none_or(is_member) {
+        true => Status::Member(Default::default()),
+        false => Status::Left,
     }
 }
 
@@ -168,7 +209,7 @@ pub fn end_of(until: i64) -> i32 {
 }
 
 /// What a flag looks like: rightsButton. The switch is red while it is off.
-fn flag_row(id: &'static str, on: bool, locked: bool, inside: bool) -> Stateful<Div> {
+fn flag_row(id: &'static str, label: &'static str, on: bool, locked: bool, inside: bool) -> Stateful<Div> {
     let lock = locked.then(|| {
         let knob = if on { 15. } else { 1. };
         let place = div().absolute().left(px(knob)).top(px(1.)).size(px(18.));
@@ -180,7 +221,7 @@ fn flag_row(id: &'static str, on: bool, locked: bool, inside: bool) -> Stateful<
         .min_h(px(36.))
         .py(px(8.))
         .when(inside, |el| el.pl(px(44.)))
-        .child(div().min_w_0().child(t(id)))
+        .child(div().min_w_0().child(label))
         .child(div().flex_none().relative().child(switch).children(lock))
 }
 
@@ -194,7 +235,7 @@ impl Rustgram {
         (mut now, unfolded): (T, &[&'static str]),
         lock: impl Fn(&'static str) -> Option<&'static str>,
         of: Shown<T>,
-        settle: fn(&mut T, &str),
+        (name, settle): (impl Fn(&'static str) -> &'static str, fn(&mut T, &str)),
         cx: &mut Context<Self>,
     ) -> Vec<Stateful<Div>> {
         let mut rows = Vec::new();
@@ -256,7 +297,7 @@ impl Rustgram {
             for (key, flag) in entry.flags() {
                 let (key, flag, why) = (*key, *flag, lock(key));
                 let on = *flag(&mut now);
-                rows.push(flag_row(key, on, why.is_some(), matches!(entry, Many(..))).on_click(cx.listener(
+                rows.push(flag_row(key, t(name(key)), on, why.is_some(), matches!(entry, Many(..))).on_click(cx.listener(
                     move |this, _, _, cx| {
                         if let Some(why) = why {
                             return this.notify_user(why.into(), cx);
@@ -274,9 +315,10 @@ impl Rustgram {
     }
 
     /// Why a permission cannot be changed, for the whole group or for one
-    /// person in it
-    fn permission_lock(&self, chat: i64, one: bool) -> impl Fn(&'static str) -> Option<&'static str> {
+    /// person in it, and whether it is off then whatever is chosen
+    fn permission_lock(&self, chat: i64, one: bool) -> impl Fn(&'static str) -> Option<(&'static str, bool)> {
         let known = self.known.get(&chat);
+        let own = self.own_rights(chat).unwrap_or_default();
         let usual = known.map(|known| known.permissions.clone()).unwrap_or_default();
         let public = !self.public_link(chat).is_empty();
         let linked = known.is_some_and(|known| known.extra.linked != 0);
@@ -284,10 +326,19 @@ impl Rustgram {
             let common = matches!(key, "lng_rights_group_pin" | "lng_rights_group_info");
             let mut usual = usual.clone();
             let allowed = flags(&PERMISSIONS).any(|(name, flag)| *name == key && *flag(&mut usual));
+            // DisabledByAdminRights
+            let mine = match key {
+                "lng_rights_group_add_topics" => own.can_manage_topics,
+                "lng_rights_group_pin" => own.can_pin_messages,
+                "lng_rights_chat_add_members" => own.can_invite_users,
+                "lng_rights_group_info" => own.can_change_info,
+                _ => true,
+            };
             match one {
-                true if !allowed || (public && common) => Some(t("lng_rights_restriction_for_all")),
-                false if public && common => Some(t("lng_rights_permission_unavailable")),
-                false if linked && common => Some(t("lng_rights_permission_in_discuss")),
+                true if !allowed || (public && common) => Some((t("lng_rights_restriction_for_all"), true)),
+                false if !mine => Some((t("lng_rights_permission_cant_edit"), false)),
+                false if public && common => Some((t("lng_rights_permission_unavailable"), true)),
+                false if linked && common => Some((t("lng_rights_permission_in_discuss"), false)),
                 _ => None,
             }
         }
@@ -298,8 +349,11 @@ impl Rustgram {
         let one = manage.page != Page::Permissions;
         let lock = self.permission_lock(manage.chat, one);
         let mut now = manage.permissions.clone();
-        flags(&PERMISSIONS).filter(|(key, _)| lock(key).is_some()).for_each(|(_, flag)| *flag(&mut now) = false);
-        let rows = self.flag_rows(&PERMISSIONS, (now, &manage.unfolded), lock, |this| this.manage().map(|m| (&mut m.permissions, &mut m.unfolded)), settle, cx);
+        flags(&PERMISSIONS)
+            .filter(|(key, _)| lock(key).is_some_and(|(_, off)| off))
+            .for_each(|(_, flag)| *flag(&mut now) = false);
+        let lock = move |key| lock(key).map(|(why, _)| why);
+        let rows = self.flag_rows(&PERMISSIONS, (now, &manage.unfolded), lock, |this| this.manage().map(|m| (&mut m.permissions, &mut m.unfolded)), (|key| key, settle), cx);
         // Only groups with topics have a use for this one.
         let forum = self.chat(manage.chat).is_some_and(|chat| chat.forum);
         let topics = 3 + rows.len() - PERMISSIONS.len();
@@ -431,11 +485,31 @@ impl Rustgram {
             )
     }
 
-    /// Who has made somebody what they are, and when
-    fn made_by(&self, manage: &Manage, key: &str) -> Option<Div> {
-        let (by, date) = manage.by.filter(|(by, _)| *by != 0)?;
-        let date = model::date_time(date);
-        Some(note(tf(key, &[("user", &self.name_seen(by)), ("date", &date)])).pt(px(10.)))
+    /// Who has made somebody what they are, and when: the words with the name,
+    /// that name and whose it is. Nothing for those who are what everybody is.
+    /// `mark` stands around the name and the date.
+    pub fn made_words(&self, chat: i64, id: i64, mark: &str) -> Option<(String, String, i64)> {
+        let known = self.known.get(&chat)?;
+        let key = match known.statuses.get(&id)? {
+            Status::Administrator(_) => "lng_rights_about_by",
+            Status::Restricted(_) => "lng_rights_chat_restricted_by",
+            Status::Banned(_) => "lng_rights_chat_banned_by",
+            _ => return None,
+        };
+        let made_up = self.td.is_none().then(|| (self.me, model::now() - id * 9000));
+        let (by, date) = known.made.get(&id).copied().or(made_up).filter(|(by, _)| *by != 0)?;
+        let name = self.name_seen(by);
+        let marked = |text: &str| format!("{mark}{text}{mark}");
+        Some((tf(key, &[("user", &marked(&name)), ("date", &marked(&full_date(date)))]), name, by))
+    }
+
+    fn made_by(&self, chat: i64, id: i64, cx: &mut Context<Self>) -> Option<Div> {
+        let (words, name, by) = self.made_words(chat, id, "")?;
+        let open = cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+            this.close_boxes(window, cx);
+            this.open_profile(by, cx);
+        });
+        Some(note_link("made-by", words, &name, open).pt(px(8.)).pb(px(8.)).bg(c("boxDividerBg")))
     }
 
     /// EditRestrictedBox
@@ -479,8 +553,14 @@ impl Rustgram {
             },
         )));
         let promote = row("promote", t("lng_rights_promote_member"), String::new()).on_click(cx.listener(
-            move |this, _, window, cx| this.ask_manage(chat, Page::Admin(id), window, cx),
+            move |this, _, window, cx| {
+                let from = this.manage().and_then(|manage| manage.from);
+                this.manage_open(chat, Page::Admin(id), String::new(), from, window, cx)
+            },
         ));
+        let known = self.known.get(&chat).and_then(|known| known.statuses.get(&id));
+        let admin = matches!(known, Some(Status::Administrator(_)));
+        let made = self.made_by(chat, id, cx).filter(|_| !admin);
         let remove = danger("remove", t("lng_rights_remove_member"))
             .on_click(cx.listener(move |this, _, _, cx| this.manage_kick(id, cx)));
         let rows = self.permission_rows(manage, cx);
@@ -489,53 +569,67 @@ impl Rustgram {
             .child(gap())
             .child(head(t("lng_rights_user_restrictions_header")))
             .children(rows)
-            .children(self.made_by(manage, "lng_rights_chat_restricted_by"))
             .child(gap())
             .child(head(t("lng_rights_chat_banned_until_header")))
             .children(times)
-            .child(gap())
+            .child(made.unwrap_or_else(gap))
             .when(power.promote, |el| el.child(promote))
             .child(remove)
     }
 
-    /// Whether the user may change the rights of somebody
-    pub fn may_edit_admin(&self, chat: i64, id: i64) -> bool {
-        let power = self.chat(chat).map(|chat| chat.power).unwrap_or_default();
-        let status = self.known.get(&chat).and_then(|known| known.statuses.get(&id));
-        id != self.me
-            && match status {
-                Some(Status::Creator(_)) => false,
-                Some(Status::Administrator(admin)) => admin.can_be_edited,
-                _ => power.promote,
-            }
+    /// What the user may do there. Nothing is known until Telegram has told
+    /// what they are.
+    fn own_rights(&self, chat: i64) -> Option<Rights> {
+        let status = self.known.get(&chat).and_then(|known| known.statuses.get(&self.me));
+        match status {
+            _ if self.chat(chat)?.power.owner => {}
+            Some(Status::Creator(_)) => {}
+            Some(Status::Administrator(admin)) => return Some(admin.rights.clone()),
+            _ => return None,
+        }
+        let mut all = Rights::default();
+        flags(&GROUP_RIGHTS).chain(flags(&CHANNEL_RIGHTS)).for_each(|(_, flag)| *flag(&mut all) = true);
+        Some(all)
     }
 
-    /// Why a right cannot be changed, and whether it is there all the same
+    /// Whether the user may change the rights of somebody
+    pub fn may_edit_admin(&self, chat: i64, id: i64) -> bool {
+        let status = self.known.get(&chat).and_then(|known| known.statuses.get(&id));
+        let Some(own) = self.own_rights(chat).filter(|_| id != self.me) else { return false };
+        match status {
+            Some(Status::Creator(_)) => false,
+            Some(Status::Administrator(admin)) => admin.can_be_edited,
+            _ => own.can_promote_members,
+        }
+    }
+
+    /// What somebody gets when `chosen` is saved for them. `old` is what they
+    /// may do as an admin already.
+    pub fn given_rights(&self, chat: i64, id: i64, old: Option<&Rights>, chosen: Rights) -> Rights {
+        let forum = self.chat(chat).is_some_and(|chat| chat.forum);
+        let own = self.own_rights(chat).unwrap_or_default();
+        given(old, chosen, rights_of(self.is_channel(chat)), forum, own, self.right_lock(chat, id))
+    }
+
+    /// Why a right cannot be changed, and whether everybody has it anyway
     pub fn right_lock(&self, chat: i64, id: i64) -> impl Fn(&'static str) -> Option<(&'static str, bool)> + use<> {
         let channel = self.is_channel(chat);
         let known = self.known.get(&chat);
         let usual = known.filter(|_| !channel).map(|known| known.permissions.clone()).unwrap_or_default();
-        let own = match known.and_then(|known| known.statuses.get(&self.me)) {
-            Some(Status::Administrator(admin)) => Some(admin.rights.clone()),
-            _ => None,
-        };
+        let own = self.own_rights(chat).unwrap_or_default();
         let may = self.may_edit_admin(chat, id);
         move |key| {
             // DisabledByDefaultRestrictions
             let everybody = match key {
                 "lng_rights_group_info" => usual.can_change_info,
-                "lng_rights_group_invite" => usual.can_invite_users,
                 "lng_rights_group_pin" => usual.can_pin_messages,
                 _ => false,
             };
-            let has = |own: &Rights| {
-                let list: &'static [Entry<Rights>] = if channel { &CHANNEL_RIGHTS } else { &GROUP_RIGHTS };
-                flags(list).any(|(name, flag)| *name == key && *flag(&mut own.clone()))
-            };
+            let mine = flags(rights_of(channel)).any(|(name, flag)| *name == key && *flag(&mut own.clone()));
             match may {
                 false => Some((t("lng_rights_about_admin_cant_edit"), false)),
                 _ if everybody => Some((t("lng_rights_permission_for_all"), true)),
-                _ if own.as_ref().is_some_and(|own| !has(own)) => Some((t("lng_rights_permission_cant_edit"), false)),
+                _ if !mine => Some((t("lng_rights_permission_cant_edit"), false)),
                 _ => None,
             }
         }
@@ -551,7 +645,10 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) -> Vec<Stateful<Div>> {
         let channel = self.is_channel(chat);
-        let rows = self.flag_rows(rights_of(channel), shown, lock, of, |_, _| {}, cx);
+        // Where everybody adds people, it is about the links.
+        let adds = !channel && self.known.get(&chat).is_some_and(|known| known.permissions.can_invite_users);
+        let name = |key| if adds && key == INVITE.0 { "lng_rights_group_invite_link" } else { key };
+        let rows = self.flag_rows(rights_of(channel), shown, lock, of, (name, |_, _| {}), cx);
         // Only groups with topics have a use for this one.
         let forum = channel || self.chat(chat).is_some_and(|chat| chat.forum);
         rows.into_iter().enumerate().filter(|(at, _)| forum || *at != 4).map(|(_, row)| row).collect()
@@ -563,23 +660,31 @@ impl Rustgram {
         let channel = self.is_channel(chat);
         let power = self.chat(chat).map(|chat| chat.power).unwrap_or_default();
         let may = self.may_edit_admin(chat, id);
+        let known = self.known.get(&chat);
+        let old = match known.and_then(|known| known.statuses.get(&id)) {
+            Some(Status::Administrator(admin)) => Some(&admin.rights),
+            _ => None,
+        };
         let list = rights_of(channel);
         let lock = self.right_lock(chat, id);
-        let mut now = manage.rights.clone();
+        let mut now = self.given_rights(chat, id, old, manage.rights.clone());
         flags(list)
-            .filter(|(key, _)| lock(key).is_some_and(|(_, on)| on))
+            .filter(|(key, _)| lock(key).is_some_and(|(_, everybody)| everybody))
             .for_each(|(_, flag)| *flag(&mut now) = true);
-        let all = flags(list).all(|(key, flag)| *key == "lng_rights_group_anonymous" || *flag(&mut now.clone()));
+        // AdminRightsForOwnershipTransfer
+        let forum = self.chat(chat).is_some_and(|chat| chat.forum);
+        let needed = |key: &str| key != "lng_rights_group_anonymous" && (forum || key != TOPICS.0);
+        let all = flags(list).all(|(key, flag)| !needed(key) || *flag(&mut now.clone()));
         let adds = now.can_promote_members;
         let why = move |key| lock(key).map(|(why, _)| why);
+        let made = self.made_by(chat, id, cx).filter(|_| old.is_some());
         let rows = self.right_rows(chat, (now, &manage.unfolded), why, |this| this.manage().map(|m| (&mut m.rights, &mut m.unfolded)), cx);
         let about = match (may, adds) {
             (false, _) => "lng_rights_about_admin_cant_edit",
             (_, true) => "lng_rights_about_add_admins_yes",
             _ => "lng_rights_about_add_admins_no",
         };
-        let known = self.known.get(&chat);
-        let admin = matches!(known.and_then(|known| known.statuses.get(&id)), Some(Status::Administrator(_)));
+        let admin = old.is_some();
         let person = self.people.get(&id).is_some_and(|person| !person.bot);
         let large = self.td.is_none() || chat < CHANNELS;
         let gives = power.owner && admin && person && large && all;
@@ -595,11 +700,10 @@ impl Rustgram {
         });
         div()
             .child(self.person_head(id))
-            .child(gap())
+            .child(made.unwrap_or_else(gap))
             .child(head(t("lng_rights_edit_admin_header")))
             .children(rows)
             .child(note(t(about)).pt(px(10.)))
-            .children(self.made_by(manage, "lng_rights_about_by"))
             .when(may && !channel, |el| {
                 let title = head(t("lng_rights_edit_admin_rank_name"));
                 el.child(gap()).child(title).child(div().px(px(22.)).pb(px(12.)).child(manage.first.clone()))
@@ -617,21 +721,25 @@ impl Rustgram {
         });
     }
 
+    /// The question before somebody is removed. Nothing for those who cannot be.
+    pub fn kick_words(&self, chat: i64, id: i64) -> Option<String> {
+        match self.known.get(&chat).and_then(|known| known.statuses.get(&id)) {
+            Some(Status::Creator(_)) => None,
+            Some(Status::Administrator(admin)) if !admin.can_be_edited => None,
+            Some(Status::Administrator(_)) => Some(t("lng_sure_ban_admin").into()),
+            _ => {
+                let key = if self.is_channel(chat) { "lng_profile_sure_kick_channel" } else { "lng_profile_sure_kick" };
+                Some(tf(key, &[("user", &self.name_seen(id))]))
+            }
+        }
+    }
+
     /// Asks whether somebody is not in the chat any more.
     pub fn manage_kick(&mut self, id: i64, cx: &mut Context<Self>) {
         let Some(manage) = self.manage() else { return };
         let (chat, page, from) = (manage.chat, manage.page, manage.from);
-        let status = self.known.get(&chat).and_then(|known| known.statuses.get(&id)).cloned();
-        let words = match &status {
-            Some(Status::Creator(_)) => return self.notify_user(t("lng_error_cant_ban_admin").into(), cx),
-            Some(Status::Administrator(admin)) if !admin.can_be_edited => {
-                return self.notify_user(t("lng_error_cant_ban_admin").into(), cx);
-            }
-            Some(Status::Administrator(_)) => t("lng_sure_ban_admin").to_string(),
-            _ => {
-                let key = if self.is_channel(chat) { "lng_profile_sure_kick_channel" } else { "lng_profile_sure_kick" };
-                tf(key, &[("user", &self.name_seen(id))])
-            }
+        let Some(words) = self.kick_words(chat, id) else {
+            return self.notify_user(t("lng_error_cant_ban_admin").into(), cx);
         };
         let next = match page {
             Page::Choose(role) => Some(Page::Crew(role)),
@@ -667,21 +775,27 @@ impl Rustgram {
         });
     }
 
-    /// What somebody becomes who may do only this. Nobody may do what the
-    /// others may not.
-    pub fn limited_status(&self, chat: i64, mut permissions: ChatPermissions, until: i64) -> Status {
+    /// What somebody who is `old` becomes when they may do only this. Nobody
+    /// may do what the others may not, and nobody comes back by that.
+    pub fn limited_status(&self, chat: i64, old: Option<&Status>, mut permissions: ChatPermissions, until: i64) -> Status {
         let lock = self.permission_lock(chat, true);
         let free = flags(&PERMISSIONS).all(|(key, flag)| lock(key).is_some() || *flag(&mut permissions));
         if free {
-            return Status::Member(Default::default());
+            return freed(old);
         }
         flags(&PERMISSIONS).filter(|(key, _)| lock(key).is_some()).for_each(|(_, flag)| *flag(&mut permissions) = false);
         let restricted_until_date = end_of(until);
-        Status::Restricted(types::ChatMemberStatusRestricted { is_member: true, restricted_until_date, permissions })
+        let is_member = old.is_none_or(is_member);
+        Status::Restricted(types::ChatMemberStatusRestricted { is_member, restricted_until_date, permissions })
     }
 
     pub fn save_limit(&mut self, manage: Manage, id: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let status = self.limited_status(manage.chat, manage.permissions, manage.until);
+        let old = self.known.get(&manage.chat).and_then(|known| known.statuses.get(&id));
+        let status = self.limited_status(manage.chat, old, manage.permissions, manage.until);
+        // Nothing was forbidden: an admin is still one.
+        if matches!((old, &status), (Some(Status::Administrator(_)), Status::Member(_))) {
+            return self.manage_next(manage.chat, manage.from, window, cx);
+        }
         self.set_member(manage.chat, id, status, manage.from, window, cx);
     }
 
@@ -697,23 +811,14 @@ impl Rustgram {
             return self.manage_failed(t("own_manage_title_long").into(), cx);
         }
         let channel = self.is_channel(chat);
-        let lock = self.right_lock(chat, id);
-        let mut rights = manage.rights;
-        // What the user has not cannot be given.
-        let refused = |key| lock(key).is_some_and(|(_, on)| !on);
-        let mut given = Rights { can_manage_chat: true, ..Default::default() };
-        for (key, flag) in flags(rights_of(channel)) {
-            *flag(&mut given) = !refused(key) && (lock(key).is_some() || *flag(&mut rights));
-        }
-        if !channel && !self.chat(chat).is_some_and(|chat| chat.forum) {
-            given.can_manage_topics = false;
-        }
-        let status = Status::Administrator(types::ChatMemberStatusAdministrator {
-            custom_title: title,
-            can_be_edited: true,
-            rights: given,
-        });
         let known = self.known.get(&chat).and_then(|known| known.statuses.get(&id));
+        let old = match known {
+            Some(Status::Administrator(admin)) => Some(&admin.rights),
+            _ => None,
+        };
+        let rights = self.given_rights(chat, id, old, manage.rights);
+        let status = types::ChatMemberStatusAdministrator { custom_title: title, can_be_edited: true, rights };
+        let status = Status::Administrator(status);
         let words = match known {
             Some(Status::Restricted(_) | Status::Banned(_)) => "lng_sure_add_admin_unremove",
             Some(status) if is_member(status) => "",
@@ -729,7 +834,7 @@ impl Rustgram {
     }
 
     /// Opens the rights of somebody who was chosen from a list.
-    pub fn manage_person(&mut self, page: Page, by: Option<(i64, i64)>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn manage_person(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         let Some(manage) = self.manage() else { return };
         let (chat, from) = (manage.chat, manage.page);
         self.ask_manage(chat, page, window, cx);
@@ -738,7 +843,6 @@ impl Rustgram {
                 Page::Choose(role) => Page::Crew(role),
                 page => page,
             });
-            manage.by = by;
         }
     }
 }
@@ -762,6 +866,52 @@ mod tests {
         distinct(&PERMISSIONS);
         distinct(&GROUP_RIGHTS);
         distinct(&CHANNEL_RIGHTS);
+    }
+
+    #[test]
+    fn what_cannot_be_changed_stays() {
+        let own = Rights { can_change_info: true, can_pin_messages: true, can_promote_members: true, ..Default::default() };
+        let lock = |key: &'static str| match key {
+            "lng_rights_group_pin" => Some(("for all", true)),
+            "lng_rights_group_info" => None,
+            _ => Some(("not mine", false)),
+        };
+        // An admin made by the owner, in a group where topics are off by now
+        let old = Rights {
+            can_manage_chat: true,
+            can_change_info: true,
+            can_delete_messages: true,
+            can_manage_topics: true,
+            can_manage_direct_messages: true,
+            ..Default::default()
+        };
+        let give = |old: Option<&Rights>, chosen: Rights| given(old, chosen, &GROUP_RIGHTS, false, own.clone(), lock);
+        // The only right that can be changed is taken away, and nothing else.
+        let kept = Rights { can_change_info: false, can_pin_messages: true, ..old.clone() };
+        assert_eq!(give(Some(&old), Rights::default()), kept);
+        // Somebody new gets only what is chosen and what the user has.
+        let new = Rights { can_manage_chat: true, can_change_info: true, can_pin_messages: true, ..Default::default() };
+        assert_eq!(give(None, first_rights(false, false)), new);
+        // Nothing is given while it is not known what the user may do.
+        let unknown = given(None, first_rights(false, false), &GROUP_RIGHTS, true, Rights::default(), |_| Some(("", false)));
+        assert_eq!(unknown, Rights { can_manage_chat: true, ..Default::default() });
+    }
+
+    #[test]
+    fn a_small_group_is_raised_only_for_other_rights() {
+        let usual = first_rights(false, true);
+        assert!(small_rights(&usual) && small_rights(&Rights { can_manage_topics: true, ..usual.clone() }));
+        assert!(!small_rights(&Rights { can_delete_messages: false, ..usual.clone() }));
+        assert!(!small_rights(&first_rights(false, false)) && !small_rights(&Rights { can_promote_members: true, ..usual }));
+    }
+
+    #[test]
+    fn who_has_left_does_not_come_back() {
+        let limited = |is_member| Status::Restricted(types::ChatMemberStatusRestricted { is_member, ..Default::default() });
+        let member = Status::Member(Default::default());
+        assert_eq!(freed(Some(&limited(true))), member);
+        assert_eq!(freed(Some(&limited(false))), Status::Left);
+        assert_eq!(freed(Some(&Status::Banned(Default::default()))), Status::Left);
     }
 
     #[test]

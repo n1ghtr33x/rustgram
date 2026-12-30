@@ -290,6 +290,9 @@ impl Rustgram {
 
     /// From the comments to their post, or from a chat to the list.
     pub fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.log_shown().is_some() {
+            return self.journal_leave(window, cx);
+        }
         if self.room_at_home() {
             return;
         }

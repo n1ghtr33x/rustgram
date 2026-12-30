@@ -2,7 +2,10 @@
 
 use super::*;
 use crate::{
-    kit::boxes::{checkbox, label},
+    kit::{
+        boxes::{checkbox, label, label_rich},
+        lang::tn,
+    },
     telegram::model::{ALL, ARCHIVE},
 };
 
@@ -10,13 +13,8 @@ impl Rustgram {
     /// The title, the question, its choice and the main button
     pub fn sure_words(&self, sure: &Sure) -> (&'static str, String, &'static str) {
         match sure {
-            Sure::Erase { chat, user } => {
-                let (name, place) = (self.chat_name(*user), self.chat_name(*chat));
-                let text = format!("{name}: удалить все сообщения из «{place}» у всех? Вернуть их не получится.");
-                ("Удаление сообщений", text, "Удалить")
-            }
-            Sure::Dismiss { user, .. } => {
-                let text = tf("lng_profile_sure_remove_admin", &[("user", &self.name_seen(*user))]);
+            Sure::Kick { chat, user } => {
+                let text = self.kick_words(*chat, *user).unwrap_or_else(|| t("lng_error_cant_ban_admin").into());
                 ("", text, t("lng_box_remove"))
             }
             Sure::Unban { user, .. } => {
@@ -30,12 +28,7 @@ impl Rustgram {
                 };
                 (t(name), t(text).to_string(), t("lng_box_delete"))
             }
-            Sure::DropTopic { chat, id } => {
-                let name = self.forums.topic(*chat, *id).map(|topic| topic.name.clone());
-                let name = name.unwrap_or_default();
-                let text = format!("Удалить тему «{name}» и все её сообщения у всех? Вернуть их не получится.");
-                ("Удаление темы", text, "Удалить")
-            }
+            Sure::DropTopic { .. } => ("", t("lng_forum_topic_delete_sure").into(), t("lng_box_delete")),
             Sure::Everybody { chat, approve } => {
                 let count = self.chat(*chat).map_or(0, |chat| chat.requests);
                 if *approve {
@@ -44,32 +37,20 @@ impl Rustgram {
                     ("", tf("own_manage_sure_dismiss_all", &[("count", &count.to_string())]), t("own_manage_dismiss_all"))
                 }
             }
-            Sure::UnpinAll { .. } => {
-                let text = "Открепить все сообщения в этом чате?".to_string();
-                ("Открепление", text, "Открепить")
+            Sure::UnpinAll { .. } | Sure::UnpinTopic { .. } => {
+                ("", t("lng_pinned_unpin_all_sure").into(), t("lng_pinned_unpin"))
             }
-            Sure::DropAlbum { name, .. } => {
-                let text = format!("Удалить альбом «{name}»? Сами истории останутся в профиле.");
-                ("Удаление альбома", text, "Удалить")
+            Sure::DropAlbum { .. } => {
+                ("", t("lng_stories_album_delete_sure").into(), t("lng_stories_album_delete_button"))
             }
-            Sure::UnpinTopic { .. } => {
-                ("Открепление", "Открепить все сообщения в этой теме?".into(), "Открепить")
-            }
-            Sure::DropSticker { .. } => {
-                let text = "Убрать стикер из набора у всех, кто его добавил?".into();
-                ("Удаление стикера", text, "Удалить")
-            }
+            Sure::DropSticker { .. } => ("", t("lng_stickers_context_delete_sure").into(), t("lng_box_delete")),
             Sure::Stickers(ask) => {
                 let (text, button) = crate::stickers::set_box::ask_words(ask);
                 ("", text, button)
             }
-            Sure::DropCalls { .. } => {
-                let text = "Удалить все записи о звонках? Вернуть их не получится.".into();
-                ("Очистка звонков", text, "Удалить")
-            }
-            Sure::DropSet { title, .. } => {
-                let text = format!("Удалить набор «{title}» у всех, кто его добавил? Вернуть его нельзя.");
-                ("Удаление набора", text, "Удалить")
+            Sure::DropCalls { .. } => ("", t("lng_call_box_clear_sure").into(), t("lng_call_box_clear_button")),
+            Sure::DropSet { .. } => {
+                ("", t("lng_stickers_delete_pack_sure").into(), t("lng_stickers_remove_pack_confirm"))
             }
             // ConfirmChatListText of menu_mark_as_read.cpp, whose box has no title
             Sure::HideSeen(_) => ("", t("lng_edit_privacy_lastseen_warning").into(), t("lng_continue")),
@@ -79,27 +60,26 @@ impl Rustgram {
                     ARCHIVE => t("lng_context_mark_read_archive_sure"),
                     _ => t("lng_context_mark_read_sure"),
                 };
-                ("Telegram", text.into(), t("lng_box_ok"))
+                ("", text.into(), t("lng_box_ok"))
             }
             Sure::Days { from, to, .. } => {
-                let name = crate::messages::dates::date_name;
-                let when = if from == to {
-                    format!("за {}", name(*from))
+                let text = if from == to {
+                    tf("lng_sure_delete_by_date_one", &[("date", &crate::messages::dates::date_name(*from))])
                 } else {
-                    format!("с {} по {}", name(*from), name(*to))
+                    let days = tn("lng_sure_delete_selected_days", to - from + 1, &[]);
+                    tf("lng_sure_delete_by_date_many", &[("days", &days)])
                 };
-                let text = format!("Удалить все сообщения {when}? Вернуть их не получится.");
-                ("Удаление сообщений", text, "Удалить")
+                ("", text, t("lng_box_delete"))
             }
         }
     }
 
     pub fn sure_box(&self, sure: &Sure, scale: f32, cx: &mut Context<Self>) -> Div {
         let text = self.sure_words(sure).1;
-        let body = label(&text);
+        let body = if matches!(sure, Sure::Days { .. }) { label_rich(&text) } else { label(&text) };
         match sure {
             Sure::DropCalls { revoke } => {
-                let label = "Удалить и у собеседников".to_string();
+                let label = t("lng_delete_for_everyone_check").to_string();
                 body.child(checkbox("revoke-calls", label, *revoke, scale).on_click(cx.listener(
                     |this, _, _, cx| {
                         if let Some(Dialog::Sure(Sure::DropCalls { revoke })) = &mut this.dialog {
@@ -112,7 +92,7 @@ impl Rustgram {
             Sure::Days { chat, revoke, .. }
                 if *chat != self.me && self.is_kind(*chat, ChatKind::Private) =>
             {
-                let label = "Удалить и у собеседника".to_string();
+                let label = tf("lng_delete_for_other_check", &[("user", &self.chat_name(*chat))]);
                 body.child(checkbox("revoke-days", label, *revoke, scale).on_click(cx.listener(
                     |this, _, _, cx| {
                         if let Some(Dialog::Sure(Sure::Days { revoke, .. })) = &mut this.dialog {
@@ -135,7 +115,7 @@ impl Rustgram {
                     let (start, end) = (start as i32, end as i32);
                     let request =
                         functions::delete_chat_messages_by_date(chat, start, end, revoke, client);
-                    self.attempt("Не удалось удалить", cx, request);
+                    self.attempt(t("own_manage_delete_failed"), cx, request);
                 } else if let Some(chat) = self.chat_mut(chat) {
                     chat.messages.retain(|message| !(start..=end).contains(&message.date));
                     self.rebuild();
@@ -150,7 +130,7 @@ impl Rustgram {
             Sure::UnpinAll { chat } => match client {
                 Some(client) => {
                     let request = functions::unpin_all_chat_messages(chat, client);
-                    self.attempt("Не удалось открепить", cx, request);
+                    self.attempt(t("own_manage_unpin_failed"), cx, request);
                 }
                 None => {
                     let all = self.chat(chat).map_or(Vec::new(), |chat| {
@@ -178,19 +158,12 @@ impl Rustgram {
                     }
                 }
             },
-            Sure::Dismiss { chat, user } => {
-                let status = Status::Member(Default::default());
-                self.set_member(chat, user, status, None, window, cx);
+            Sure::Kick { chat, user } => {
+                self.set_member(chat, user, Status::Banned(Default::default()), None, window, cx)
             }
             Sure::Unban { chat, user: id } => {
                 let known = self.known.get_mut(&chat).and_then(|known| known.statuses.get_mut(&id));
-                // Who was removed does not come back by that.
-                let left = match known.as_deref() {
-                    Some(Status::Banned(_)) => true,
-                    Some(Status::Restricted(limit)) => !limit.is_member,
-                    _ => false,
-                };
-                let status = if left { Status::Left } else { Status::Member(Default::default()) };
+                let status = freed(known.as_deref());
                 let Some(client) = client else {
                     if let Some(known) = known {
                         *known = status;
@@ -202,19 +175,10 @@ impl Rustgram {
                     Ok(chat)
                 });
             }
-            Sure::Erase { chat, user: id } => {
-                if let Some(client) = client {
-                    let request = functions::delete_chat_messages_by_sender(chat, user(id), client);
-                    self.attempt("Не удалось удалить", cx, request);
-                } else if let Some(chat) = self.chat_mut(chat) {
-                    chat.messages.retain(|message| message.sender_id != id);
-                    self.rebuild();
-                }
-            }
             Sure::DropChat { chat } => {
                 if let Some(client) = client {
                     let request = functions::delete_chat(chat, client);
-                    self.attempt("Не удалось удалить", cx, request);
+                    self.attempt(t("own_manage_delete_failed"), cx, request);
                 } else {
                     self.forget_chat(chat, cx);
                 }
@@ -223,7 +187,7 @@ impl Rustgram {
                 if let Some(client) = client {
                     let view = cx.weak_entity();
                     let mut app = cx.to_async();
-                    self.act("Тема удалена", None, window, cx, async move {
+                    self.act("", None, window, cx, async move {
                         functions::delete_forum_topic(chat, id, client).await?;
                         let _ = view.update(&mut app, |this, cx| this.forget_topic(chat, id, cx));
                         Ok(chat)

@@ -91,14 +91,12 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_found" = "Найдено";
 "own_manage_admin" = "Администратор";
 "own_manage_dismiss_all" = "Отклонить все";
-"own_manage_erase_all" = "Удалить все сообщения";
 "own_manage_everybody_in" = "Все заявки приняты.";
 "own_manage_everybody_out" = "Все заявки отклонены.";
 "own_manage_joined" = "Вступили по ссылке";
 "own_manage_let_all" = "Принять все";
 "own_manage_let_in_by" = "заявку принял(а) {user}";
 "own_manage_link_name_long" = "Название ссылки не длиннее 32 знаков.";
-"own_manage_remove_from_channel" = "Удалить из канала";
 "own_manage_title_long" = "Должность не длиннее 16 знаков.";
 "own_manage_uses_wrong" = "Введите число от 1 до {count}.";
 "own_manage_name_on_sale" = "Это имя продаётся на fragment.com.";
@@ -130,3 +128,8 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_bot_without_name" = "У бота нет имени пользователя";
 "own_name_first" = "Сделать первой";
 "own_prepared_told_by_bot" = "Показано то, что рассказал бот. Само сообщение может быть другим: увидеть его заранее нельзя.";
+"own_manage_delete_failed" = "Не удалось удалить";
+"own_manage_unpin_failed" = "Не удалось открепить";
+"own_telegram_premium_is_needed" = "нужен Telegram Premium";
+"own_nobody_has_written_to" = "Каналу пока никто не написал";
+"own_with_levels_come_stories" = "С уровнем открываются истории, обои и цвета для этого чата.";

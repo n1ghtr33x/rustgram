@@ -3,7 +3,7 @@
 
 use crate::{
     bots::asks::{Goal, Hand},
-    groups::manage::{Power, flags, high, rights_of},
+    groups::manage::{Power, flags, high, put_status, rights_of},
     kit::{
         lang::{t, tf},
         scroll,
@@ -46,12 +46,10 @@ pub struct Giving {
     pub chat: i64,
     start: String,
     pub channel: bool,
-    /// Whether the bot is no administrator there yet
-    fresh: bool,
+    /// What the bot may do there already, if it is an administrator
+    had: Option<Rights>,
     /// Whether it becomes one, or a member as anybody else
     admin: bool,
-    /// What the user may give there
-    power: Power,
     rights: Rights,
     unfolded: Vec<&'static str>,
     /// What the bot is called there
@@ -62,7 +60,7 @@ pub struct Giving {
 impl Giving {
     /// Whether the user is asked once more
     pub fn asks(&self) -> bool {
-        self.fresh && self.admin
+        self.had.is_none() && self.admin
     }
 }
 
@@ -104,13 +102,6 @@ const RIGHTS: [Right; 14] = [
 pub fn has(power: &Power, rights: &Rights) -> bool {
     let mut rights = rights.clone();
     power.owner || RIGHTS.iter().all(|right| !*(right.of)(&mut rights) || (right.had)(power))
-}
-
-/// Whether the user can give a right to somebody
-fn may(power: &Power, flag: fn(&mut Rights) -> &mut bool) -> bool {
-    let mut one = Rights::default();
-    *flag(&mut one) = true;
-    has(power, &one)
 }
 
 /// The rights as a part of a sentence: "one, two and three"
@@ -248,7 +239,9 @@ impl Rustgram {
             }
             return self.ask_goal(Goal::Invite { bot, chat, start }, window, cx);
         };
-        let mut giving = Giving { bot, chat, start, channel, fresh: true, admin: true, power, rights, unfolded: Vec::new(), title: String::new(), high: high(window) };
+        let mut giving = Giving { bot, chat, start, channel, had: None, admin: true, rights, unfolded: Vec::new(), title: String::new(), high: high(window) };
+        // What the user may give is among what is known of the chat.
+        self.load_known(chat, cx);
         let Some(client) = self.client() else { return self.ask_goal(Goal::Rights(giving), window, cx) };
         cx.spawn_in(window, async move |this, cx| {
             // What the bot can do there already stays.
@@ -256,12 +249,12 @@ impl Rustgram {
             if let Ok(enums::ChatMember::ChatMember(member)) = functions::get_chat_member(chat, member, client).await
                 && let Status::Administrator(admin) = member.status
             {
-                let mut had = admin.rights;
+                let mut had = admin.rights.clone();
                 for right in &RIGHTS {
                     *(right.of)(&mut giving.rights) |= *(right.of)(&mut had);
                 }
                 giving.rights.is_anonymous |= had.is_anonymous;
-                giving.fresh = false;
+                giving.had = Some(admin.rights);
                 giving.title = admin.custom_title;
             }
             let _ = this.update_in(cx, |this, window, cx| this.ask_goal(Goal::Rights(giving), window, cx));
@@ -271,14 +264,15 @@ impl Rustgram {
 
     /// EditAdminBox for a bot that is added
     pub(super) fn giving_box(&self, hand: &Hand, giving: &Giving, cx: &mut Context<Self>) -> (&'static str, Div, &'static str) {
-        let (chat, power) = (giving.chat, giving.power);
+        let chat = giving.chat;
         let known = self.right_lock(chat, giving.bot);
-        let lock = move |key| {
-            let theirs = known(key).map(|(why, _)| why);
-            let flag = flags(rights_of(giving.channel)).find(|(name, _)| *name == key);
-            theirs.or_else(|| flag.filter(|(_, flag)| !may(&power, *flag)).map(|_| t("lng_rights_permission_cant_edit")))
-        };
-        let shown = (giving.rights.clone(), &giving.unfolded[..]);
+        let mut rights = self.given_rights(chat, giving.bot, giving.had.as_ref(), giving.rights.clone());
+        flags(rights_of(giving.channel))
+            .filter(|(key, _)| known(key).is_some_and(|(_, everybody)| everybody))
+            .for_each(|(_, flag)| *flag(&mut rights) = true);
+        let lock = move |key| known(key).map(|(why, _)| why);
+        let adds = rights.can_promote_members;
+        let shown = (rights, &giving.unfolded[..]);
         fn of(this: &mut Rustgram) -> Option<(&mut Rights, &mut Vec<&'static str>)> {
             match this.goal() {
                 Some(Goal::Rights(giving)) => Some((&mut giving.rights, &mut giving.unfolded)),
@@ -286,7 +280,7 @@ impl Rustgram {
             }
         }
         // Not in a channel, where nobody else can write
-        let turn = (giving.fresh && !giving.channel).then(|| {
+        let turn = (giving.had.is_none() && !giving.channel).then(|| {
             let turn = toggle("bot-admin", t("lng_bot_as_admin_check"), giving.admin);
             div().child(gap()).child(turn.on_click(cx.listener(|this, _, _, cx| {
                 if let Some(Goal::Rights(giving)) = this.goal() {
@@ -295,7 +289,7 @@ impl Rustgram {
                 cx.notify();
             })))
         });
-        let about = if giving.rights.can_promote_members { "lng_rights_about_add_admins_yes" } else { "lng_rights_about_add_admins_no" };
+        let about = if adds { "lng_rights_about_add_admins_yes" } else { "lng_rights_about_add_admins_no" };
         let list = div()
             .id("bot-rights")
             .max_h(px(giving.high))
@@ -313,8 +307,8 @@ impl Rustgram {
                     })
             });
         let body = div().mx(px(-24.)).child(scroll::scrolled("bot-rights-scroll", list, |bar| bar.solid().edges()));
-        let title = if giving.fresh { "lng_bot_add_title" } else { "lng_rights_edit_admin" };
-        let action = match (giving.fresh, giving.admin) {
+        let title = if giving.had.is_none() { "lng_bot_add_title" } else { "lng_rights_edit_admin" };
+        let action = match (giving.had.is_none(), giving.admin) {
             (false, _) => "lng_settings_save",
             (_, true) => "lng_bot_add_as_admin",
             _ => "lng_bot_add_as_member",
@@ -323,31 +317,28 @@ impl Rustgram {
     }
 
     pub(super) fn give_rights(&mut self, giving: Giving, title: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Giving { bot, chat, start, channel, admin, power, rights: mut asked, .. } = giving;
+        let Giving { bot, chat, start, channel, admin, had, rights, .. } = giving;
         if !admin {
             return self.bring_bot(bot, chat, start, window, cx);
         }
-        // What the user could not see is not given behind their back.
-        let mut rights = Rights::default();
-        for (_, flag) in flags(rights_of(channel)) {
-            *flag(&mut rights) = *flag(&mut asked) && may(&power, *flag);
+        if !self.may_edit_admin(chat, bot) {
+            return self.notify_user(t("lng_rights_about_admin_cant_edit").into(), cx);
         }
-        rights.can_manage_chat = true;
-        let done = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+        let rights = self.given_rights(chat, bot, had.as_ref(), rights);
+        let done = move |this: &mut Self, chat: i64, window: &mut Window, cx: &mut Context<Self>| {
             this.notify_user(tf("own_bot_added", &[("chat", &this.chat_name(chat))]), cx);
             this.section_forward();
             this.open(chat, window, cx);
         };
-        let Some(client) = self.client() else { return done(self, window, cx) };
+        let Some(client) = self.client() else { return done(self, chat, window, cx) };
         cx.spawn_in(window, async move |this, cx| {
-            let member = MessageSender::User(types::MessageSenderUser { user_id: bot });
             let status = types::ChatMemberStatusAdministrator { custom_title: title, can_be_edited: true, rights };
-            let given = functions::set_chat_member_status(chat, member, Status::Administrator(status), client).await;
-            if given.is_ok() && !start.is_empty() && !channel {
+            let given = put_status(chat, bot, Status::Administrator(status), client).await;
+            if let Ok(chat) = given && !start.is_empty() && !channel {
                 let _ = functions::send_bot_start_message(bot, chat, start, client).await;
             }
             let _ = this.update_in(cx, |this, window, cx| match given {
-                Ok(_) => done(this, window, cx),
+                Ok(chat) => done(this, chat, window, cx),
                 Err(error) => this.notify_user(tf("own_did_not_work", &[("reason", &error.message)]), cx),
             });
         })

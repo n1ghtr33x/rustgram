@@ -514,6 +514,10 @@ impl Rustgram {
             Some(Dialog::Hand(hand)) => hand.find.clone(),
             Some(Dialog::Except(except)) => except.find.clone(),
             Some(Dialog::Font(fonts)) => fonts.find().clone(),
+            Some(Dialog::Manage(manage)) => match manage.find() {
+                Some(find) => find.clone(),
+                None => return false,
+            },
             Some(Dialog::Contacts(contacts)) => match contacts.find() {
                 Some(find) => find.clone(),
                 None => return false,
@@ -1079,17 +1083,6 @@ impl Rustgram {
             Dialog::Sure(sure) => {
                 let (title, _, action) = self.sure_words(sure);
                 use crate::groups::manage::Sure;
-                // The others are plain questions there, MakeConfirmBox and
-                // DeleteMessagesBox: they have no title.
-                let titled = matches!(
-                    sure,
-                    Sure::Erase { .. }
-                        | Sure::DropChat { .. }
-                        | Sure::DropTopic { .. }
-                        | Sure::DropSticker { .. }
-                        | Sure::Everybody { .. }
-                );
-                let title = if titled { title } else { "" };
                 // These are asked about with the usual button.
                 use crate::stickers::ask::{Ask, Change};
                 let usual = matches!(

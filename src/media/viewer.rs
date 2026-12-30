@@ -318,20 +318,22 @@ fn pictured(name: &str) -> bool {
     extension.is_some_and(|e| ["jpg", "jpeg", "png", "webp", "bmp"].contains(&e.as_str()))
 }
 
+/// langDateTimeFull
+pub fn full_date(date: i64) -> String {
+    let (year, month, day) = model::civil(model::day(date));
+    let month = tf(&format!("lng_month_day{month}"), &[]);
+    let (day, year) = (day.to_string(), year.to_string());
+    let words = tf("lng_month_day_year", &[("day", &day), ("month", &month), ("year", &year)]);
+    tf("lng_mediaview_date_time", &[("date", &words), ("time", &model::clock(date))])
+}
+
 /// A date with its time, as `today at 12:38` (Ui::FormatDateTime).
-fn when(date: i64) -> String {
+pub fn when(date: i64) -> String {
     let time = model::clock(date);
     match model::day(model::now()) - model::day(date) {
         0 => tf("lng_mediaview_today", &[("time", &time)]),
         1 => tf("lng_mediaview_yesterday", &[("time", &time)]),
-        _ => {
-            let (year, month, day) = model::civil(model::day(date));
-            let month = tf(&format!("lng_month_day{month}"), &[]);
-            let (day, year) = (day.to_string(), year.to_string());
-            let date =
-                tf("lng_month_day_year", &[("day", &day), ("month", &month), ("year", &year)]);
-            tf("lng_mediaview_date_time", &[("date", &date), ("time", &time)])
-        }
+        _ => full_date(date),
     }
 }
 

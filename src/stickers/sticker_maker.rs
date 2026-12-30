@@ -225,9 +225,9 @@ impl Rustgram {
         .detach();
     }
 
-    pub fn ask_drop_set(&mut self, name: String, title: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn ask_drop_set(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
         self.sets.menu = None;
-        self.ask(Dialog::Sure(Sure::DropSet { name, title }), window, cx);
+        self.ask(Dialog::Sure(Sure::DropSet { name }), window, cx);
     }
 
     pub fn drop_set(&mut self, name: String, cx: &mut Context<Self>) {

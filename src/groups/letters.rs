@@ -4,6 +4,7 @@
 use crate::{
     kit::boxes::Dialog,
     kit::emoji,
+    kit::lang::t,
     kit::scroll::scrolled,
     telegram::model::{self, ALL, Chat, ChatKind, Message},
     kit::theme::c,
@@ -163,7 +164,7 @@ impl Rustgram {
         let talks = self.letters.talks.get(&chat).map_or(&[][..], |talks| talks);
         if talks.is_empty() {
             let none = self.letters.loaded.contains(&chat) || self.td.is_none();
-            let note = if none { "Каналу пока никто не написал" } else { "Загрузка..." };
+            let note = if none { t("own_nobody_has_written_to") } else { t("lng_contacts_loading") };
             return div().text_color(dim).child(note);
         }
         let row = |(at, talk): (usize, &Talk)| {

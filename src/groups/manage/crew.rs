@@ -21,6 +21,7 @@ const ASKS: i32 = 100;
 /// What a list of people is about
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Role {
+    Members,
     Admins,
     /// Members who may do less than the others
     Exceptions,
@@ -75,6 +76,7 @@ fn fellow(member: types::ChatMember) -> Option<Fellow> {
 /// Whether somebody with this status is in a list
 fn belongs(role: Role, status: &Status) -> bool {
     match role {
+        Role::Members => is_member(status),
         Role::Admins => matches!(status, Status::Creator(_) | Status::Administrator(_)),
         Role::Exceptions => matches!(status, Status::Restricted(_)),
         Role::Removed => matches!(status, Status::Banned(_)),
@@ -123,8 +125,8 @@ async fn part(ask: Part, client: i32) -> Result<(Vec<Fellow>, i32), types::Error
     let members = if chat < CHANNELS {
         let words = query.clone();
         let filter = match role {
-            _ if choose && query.is_empty() => None,
-            _ if choose => Some(Filter::Search(types::SupergroupMembersFilterSearch { query: words })),
+            _ if (choose || role == Role::Members) && query.is_empty() => None,
+            _ if choose || role == Role::Members => Some(Filter::Search(types::SupergroupMembersFilterSearch { query: words })),
             Role::Admins => Some(Filter::Administrators),
             Role::Exceptions => Some(Filter::Restricted(types::SupergroupMembersFilterRestricted { query: words })),
             _ => Some(Filter::Banned(types::SupergroupMembersFilterBanned { query: words })),
@@ -193,9 +195,13 @@ fn asked_words(date: i64) -> String {
 impl Role {
     pub fn title(self, channel: bool, choose: bool) -> &'static str {
         t(match (self, channel) {
+            (Self::Members, false) if choose => "lng_channel_add_members",
+            (Self::Members, true) if choose => "lng_channel_add_users",
             (Self::Admins, _) if choose => "lng_channel_add_admin",
             (Self::Exceptions, _) if choose => "lng_channel_add_exception",
             (Self::Removed, _) if choose => "lng_channel_add_removed",
+            (Self::Members, false) => "lng_profile_participants_section",
+            (Self::Members, true) => "lng_profile_subscribers_section",
             (Self::Admins, _) => "lng_channel_admins",
             (Self::Exceptions, _) => "lng_exceptions_list_title",
             (Self::Removed, _) => "lng_removed_list_title",
@@ -224,13 +230,13 @@ impl Rustgram {
         }
     }
 
-    /// How many admins, restricted and removed people there are
-    pub fn crew_counts(&self, chat: i64) -> [usize; 3] {
-        let Some(known) = self.known.get(&chat) else { return [0; 3] };
+    /// How many admins, restricted people, removed ones and members there are
+    pub fn crew_counts(&self, chat: i64) -> [usize; 4] {
+        let Some(known) = self.known.get(&chat) else { return [0; 4] };
         if self.td.is_some() && chat < CHANNELS {
             return known.counts.map(|count| count.max(0) as usize);
         }
-        [Role::Admins, Role::Exceptions, Role::Removed]
+        [Role::Admins, Role::Exceptions, Role::Removed, Role::Members]
             .map(|role| known.statuses.values().filter(|status| belongs(role, status)).count())
     }
 
@@ -307,10 +313,11 @@ impl Rustgram {
                         (Vec::new(), 0)
                     }
                 };
-                // Telegram finds admins by no words.
-                if role == Role::Admins && !choose {
+                // Telegram finds admins by no words, and nobody in a small
+                // group. Those without a status were found elsewhere.
+                if chat >= CHANNELS || (role == Role::Admins && !choose) {
                     let words = query.to_lowercase();
-                    people.retain(|one| this.name_seen(one.id).to_lowercase().contains(&words));
+                    people.retain(|one| one.status.is_none() || this.name_seen(one.id).to_lowercase().contains(&words));
                 }
                 people.retain(|one| !choose || one.id != me);
                 let faces = people.iter().filter_map(|one| this.people.get(&one.id)).map(|person| person.photo);
@@ -319,6 +326,7 @@ impl Rustgram {
                 if let Some(known) = this.known.get_mut(&chat) {
                     let status = |one: &Fellow| Some((one.id, one.status.clone()?));
                     known.statuses.extend(people.iter().filter_map(status));
+                    known.made.extend(people.iter().filter(|one| one.status.is_some()).map(|one| (one.id, (one.by, one.date))));
                 }
                 let Some(manage) = this.manage() else { return };
                 let crew = &mut manage.crew;
@@ -381,12 +389,13 @@ impl Rustgram {
             Role::Admins => by("lng_channel_admin_status_promoted_by"),
             Role::Exceptions => by("lng_channel_banned_status_restricted_by"),
             Role::Removed => by("lng_channel_banned_status_removed_by"),
+            Role::Members => self.people.get(&one.id).map(last).unwrap_or_default(),
             Role::Asking | Role::Asked => asked_words(one.date),
             Role::Joined if one.by != 0 && chat < CHANNELS => {
                 let by = self.name_seen(one.by);
-                format!("{}, {}", model::date_time(one.date), tf("own_manage_let_in_by", &[("user", &by)]))
+                format!("{}, {}", crate::media::viewer::when(one.date), tf("own_manage_let_in_by", &[("user", &by)]))
             }
-            _ => model::date_time(one.date),
+            _ => crate::media::viewer::when(one.date),
         }
     }
 
@@ -404,10 +413,18 @@ impl Rustgram {
         let id = one.id;
         let Some(chat) = self.manage().map(|manage| manage.chat) else { return };
         let status = self.known.get(&chat).and_then(|known| known.statuses.get(&id)).cloned();
-        let by = (!choose).then_some((one.by, one.date));
+        let admin = matches!(status, Some(Status::Administrator(_)));
+        let power = self.chat(chat).map(|chat| chat.power).unwrap_or_default();
         match role {
             Role::Admins if !matches!(status, Some(Status::Creator(_))) => {
-                self.manage_person(Page::Admin(id), by, window, cx)
+                self.manage_person(Page::Admin(id), window, cx)
+            }
+            Role::Members if admin && power.promote && self.may_edit_admin(chat, id) => {
+                self.manage_person(Page::Admin(id), window, cx)
+            }
+            // In a channel there is nothing that a subscriber could be denied.
+            Role::Members if self.may_limit(chat, id) && !self.is_channel(chat) => {
+                self.manage_person(Page::Limit(id), window, cx)
             }
             Role::Exceptions => match status {
                 Some(Status::Creator(_)) => self.notify_user(t("lng_error_cant_ban_admin").into(), cx),
@@ -417,10 +434,10 @@ impl Rustgram {
                 Some(Status::Administrator(_)) => {
                     let words = t("lng_sure_ban_admin").into();
                     self.manage_quest("", words, t("lng_box_yes"), cx, move |this, _, window, cx| {
-                        this.manage_person(Page::Limit(id), None, window, cx)
+                        this.manage_person(Page::Limit(id), window, cx)
                     })
                 }
-                _ => self.manage_person(Page::Limit(id), by, window, cx),
+                _ => self.manage_person(Page::Limit(id), window, cx),
             },
             Role::Removed if choose => self.manage_kick(id, cx),
             _ => {
@@ -439,15 +456,20 @@ impl Rustgram {
         let find = (role != Role::Joined).then(|| div().px(px(22.)).pb(px(10.)).child(line(&manage.first)));
         let add = match role {
             _ if choose => None,
+            Role::Members if power.invite => Some(role.title(channel, true)),
             Role::Admins if power.promote => Some(role.title(channel, true)),
             Role::Exceptions | Role::Removed if power.ban => Some(role.title(channel, true)),
             _ => None,
         };
         let add = add.map(|label| {
             div().child(row("crew-add", label, String::new()).text_color(c("lightButtonFg")).on_click(cx.listener(
-                move |this, _, window, cx| this.ask_manage(chat, Page::Choose(role), window, cx),
+                move |this, _, window, cx| match role {
+                    Role::Members => this.ask_adding(chat, window, cx),
+                    _ => this.ask_manage(chat, Page::Choose(role), window, cx),
+                },
             )))
         });
+        let above = self.rare_above(chat, role, cx).filter(|_| !choose);
         let empty = crew.people.is_empty().then(|| {
             let words = match (role, channel) {
                 _ if !crew.ready => t("lng_contacts_loading"),
@@ -480,35 +502,37 @@ impl Rustgram {
                 div().pl(px(76.)).pr(px(22.)).pb(px(8.)).children(bio).child(answers)
             });
             let editable = match &one.status {
-                Some(Status::Administrator(admin)) => admin.can_be_edited && power.promote,
-                Some(Status::Creator(_)) => false,
-                _ => power.ban,
+                Some(Status::Administrator(admin)) if role == Role::Admins => admin.can_be_edited && power.promote,
+                _ => self.may_limit(chat, id),
             };
             let taken = match role {
-                Role::Admins => Some(t("lng_profile_kick")),
+                Role::Members | Role::Admins => Some(t("lng_profile_kick")),
                 Role::Exceptions | Role::Removed => Some(t("lng_profile_delete_removed")),
                 _ => None,
             };
             let taken = taken.filter(|_| !choose && editable).map(|label| {
-                let view = cx.weak_entity();
+                let (view, free) = (cx.weak_entity(), freed(one.status.as_ref()));
                 row_link(label, move |_, window, cx| {
                     let _ = view.update(cx, |this, cx| match role {
+                        Role::Members => this.manage_kick(id, cx),
                         Role::Admins => this.manage_dismiss(id, cx),
-                        _ => {
-                            let free = if role == Role::Removed { Status::Left } else { Status::Member(Default::default()) };
-                            this.set_member(chat, id, free, Some(Page::Crew(role)), window, cx)
-                        }
+                        _ => this.set_member(chat, id, free.clone(), Some(Page::Crew(role)), window, cx),
                     });
                 })
+            });
+            let rank = Some(self.role_of(chat, id)).filter(|rank| role == Role::Members && !choose && !rank.is_empty());
+            let rank = rank.map(|rank| {
+                let small = div().flex_none().text_size(px(12.)).text_color(c("windowSubTextFg"));
+                small.child(crate::kit::emoji::text(&rank))
             });
             let pressed = one.clone();
             let words = SharedString::from(words);
             let row = person_row(format!("fellow-{id}"), face, &self.name_seen(id), words)
+                .children(rank)
                 .children(taken)
                 .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    this.member_menu = Some((chat, id, event.position));
-                    cx.notify();
+                    this.open_member_menu(chat, id, event.position, cx);
                 }))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.crew_press(role, choose, pressed.clone(), window, cx)
@@ -537,6 +561,7 @@ impl Rustgram {
             div().child(note(t(key)).pt(px(10.))).child(gap())
         });
         div()
+            .children(above)
             .children(find)
             .children(add)
             .children(about)
