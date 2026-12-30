@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     app::keys::Keys,
-    app::layout::{folders_aside, is_single},
+    app::layout::{COLLAPSED, folders_aside, is_single},
     bots::webapp::{From, Launch},
     chats::choose::chooses,
     chats::list::{Menu, Slide},
@@ -479,9 +479,26 @@ impl Rustgram {
         let narrow = !single && self.layout.collapsed;
         // The search in a forum takes the place of its topics.
         let topics = self.forums.open.filter(|_| !self.searching(cx));
-        if let Some(list) = topics.and_then(|id| self.render_topics(id, width, narrow, scale, cx)) {
-            return list;
+        let beside = self.topics_beside(narrow, cx).is_some();
+        let room = if beside { width - COLLAPSED } else { width };
+        match topics.and_then(|id| self.render_topics(id, room, narrow, scale, cx)) {
+            Some(topics) if beside => {
+                let line = div().absolute().left(px(-1.)).top_0().bottom_0().w(px(1.)).bg(c("shadowFg"));
+                let topics = topics.relative().child(line);
+                let topics = anim::show("topics-beside", anim::USUAL, topics, move |el, t| {
+                    el.left(px(room * (1. - t)))
+                });
+                let chats = self.chats_list(COLLAPSED, true, single, scale, cx);
+                div().flex().w(px(width)).h_full().overflow_hidden().child(chats).child(topics)
+            }
+            Some(topics) => topics,
+            None => self.chats_list(width, narrow, single, scale, cx),
         }
+    }
+
+    fn chats_list(&self, width: f32, narrow: bool, single: bool, scale: f32, cx: &mut Context<Self>) -> Div {
+        // The topics take the rest of its width.
+        let shares = narrow && (single || !self.layout.collapsed);
         // The next frame may ask for more chats by what this one measures.
         self.chat_list.drawn.set(true);
         let searching = self.searching(cx);
@@ -623,7 +640,29 @@ impl Rustgram {
                         .children(small.map(|(strip, _)| strip))
                         .child(self.search_cross(crossed, cx)),
                     ))
-                    .when(!single, |el| {
+                    // _searchForNarrowLayout
+                    .when(shares, |el| {
+                        el.child(
+                            div()
+                                .id("search-narrow")
+                                .relative()
+                                .flex_none()
+                                .w_full()
+                                .h(px(35.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .child(anim::ripple_of("ripple", anim::Shape::Circle(20.), "windowBgOver"))
+                                .child(icon("top_bar_search", c("dialogsMenuIconFg"), scale))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.forums.open = None;
+                                    window.focus(&this.search.focus_handle(cx), cx);
+                                    cx.notify();
+                                })),
+                        )
+                    })
+                    .when(!single && !shares, |el| {
                         let name = if narrow { "chats_expand" } else { "chats_collapse" };
                         el.child(
                             div()
@@ -1111,7 +1150,9 @@ impl Rustgram {
     ) -> AnyElement {
         let narrow = !single && self.layout.collapsed;
         // One folder comes in place of another in its own way: `chats_slide`.
-        let key = format!("list-{}-{:?}-{narrow}", self.folder == ARCHIVE, self.forums.open);
+        // The topics beside the chats come by themselves.
+        let forum = self.forums.open.filter(|_| self.topics_beside(narrow, cx).is_none());
+        let key = format!("list-{}-{forum:?}-{narrow}", self.folder == ARCHIVE);
         let list = self.dialogs(end, single, scale, cx).relative();
         let list = self.watches_messages(list, cx);
         div()
@@ -1271,7 +1312,12 @@ impl Rustgram {
                 )
             });
         if narrow {
-            return row;
+            // PaintExpandedTopicsBar: the topics beside are those of this group.
+            let open = self.forums.open == Some(id) && !active;
+            return row.when(open, |el| {
+                let bar = div().absolute().left(px(-36.)).top(px(8.)).w(px(41.)).h(px(46.)).rounded(px(12.));
+                el.child(bar.bg(c("dialogsBgActive")))
+            });
         }
         let name = div()
             .absolute()

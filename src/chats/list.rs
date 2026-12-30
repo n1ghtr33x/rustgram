@@ -221,11 +221,12 @@ impl Rustgram {
     pub fn chats_follow_list(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.chat_list.scale = window.scale_factor();
         self.chat_list.focused = self.search.focus_handle(cx).is_focused(window);
-        self.chat_list.narrow = !crate::app::layout::is_single(window) && self.layout.collapsed;
+        let narrow = !crate::app::layout::is_single(window) && self.layout.collapsed;
+        self.chat_list.narrow = narrow || self.topics_beside(narrow, cx).is_some();
         self.forum_rows_preload(cx);
         self.shared_follow(cx);
-        let folder = self.folder;
         self.folders_let_go(cx);
+        let folder = self.folder;
         let account = self.client();
         if std::mem::replace(&mut self.chat_list.account, account) != account {
             self.chats_rest();

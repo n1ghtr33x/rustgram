@@ -852,7 +852,15 @@ impl Rustgram {
         .detach();
     }
 
-    /// The topics in the place of the list of chats.
+    /// openChildList: the topics stand beside the photos of the chats. Where
+    /// there is room for photos only, they take the place of the chats, and
+    /// a window of the topics has no chats.
+    pub fn topics_beside(&self, narrow: bool, cx: &Context<Self>) -> Option<i64> {
+        let forum = self.forums.open.filter(|_| !narrow && !self.searching(cx))?;
+        (!self.room_lists(Room::Forum(forum))).then_some(forum)
+    }
+
+    /// The topics in the place of the list of chats, or beside it.
     pub fn render_topics(
         &self,
         forum: i64,
