@@ -1,13 +1,14 @@
 //! The particles that hide a spoiler: lib_ui/ui/effects/spoiler_mess.cpp.
 //! Sixty frames of a square tile are drawn once for a colour, and any place
-//! is filled with them.
+//! is filled with them. That takes longer than a frame of the window, so it is
+//! done aside, and one colour covers the place until then.
 
 use crate::{app::hidden, kit::anim};
-use gpui::{App, Bounds, Corners, Hsla, Pixels, Point, RenderImage, Rgba, Window, WindowId, point, px, size};
+use gpui::{App, Bounds, Corners, Hsla, Pixels, Point, RenderImage, Rgba, Window, WindowId, fill, point, px, size};
 use image::{Frame, RgbaImage};
 use std::{
     cell::{Cell, RefCell},
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, hash_map::Entry},
     sync::{Arc, atomic::Ordering},
     time::{Duration, Instant},
 };
@@ -23,7 +24,8 @@ const DARK: f32 = 32. / 255.;
 type Key = ([u8; 3], bool, u32);
 
 thread_local! {
-    static TILES: RefCell<HashMap<Key, Arc<RenderImage>>> = RefCell::default();
+    /// Nothing stands for a tile that is being made
+    static TILES: RefCell<HashMap<Key, Option<Arc<RenderImage>>>> = RefCell::default();
     /// When the last frame was drawn, unless they stand still, and how long they have moved
     static CLOCK: Cell<(Option<Instant>, Duration)> = const { Cell::new((None, Duration::ZERO)) };
     /// The windows that will be drawn again for the next frame
@@ -119,6 +121,19 @@ fn tile((color, picture, side): Key) -> Arc<RenderImage> {
     Arc::new(RenderImage::new(frames.collect::<Vec<_>>()))
 }
 
+/// Makes a tile aside and draws the window again when it is there.
+fn make(key: Key, window: &mut Window, cx: &mut App) {
+    let view = window.current_view();
+    let window = window.window_handle();
+    let made = cx.background_executor().spawn(async move { tile(key) });
+    cx.spawn(async move |cx| {
+        let made = made.await;
+        TILES.with_borrow_mut(|tiles| tiles.insert(key, Some(made)));
+        let _ = window.update(cx, |_, _, cx| cx.notify(view));
+    })
+    .detach();
+}
+
 /// SpoilerAnimation::index: the frame of this moment. While nothing moves
 /// the time stands too.
 fn frame(moves: bool) -> usize {
@@ -175,10 +190,22 @@ pub fn cover(
         // megabytes. ponytail: all go at once, an order of use if more
         // colours than these are ever seen together.
         if tiles.len() > 8 && !tiles.contains_key(&key) {
-            tiles.drain().for_each(|(_, old)| drop(window.drop_image(old)));
+            tiles.drain().filter_map(|(_, old)| old).for_each(|old| drop(window.drop_image(old)));
         }
-        tiles.entry(key).or_insert_with(|| tile(key)).clone()
+        match tiles.entry(key) {
+            Entry::Occupied(known) => known.get().clone(),
+            Entry::Vacant(place) => {
+                place.insert(None);
+                make(key, window, cx);
+                None
+            }
+        }
     });
+    let Some(image) = image else {
+        // What the particles cover of a text, and what is behind those of a picture
+        let plain = color.map_or(gpui::black().opacity(DARK), |color| color.opacity(0.4));
+        return places.for_each(|place| window.paint_quad(fill(*place, plain).corner_radii(corners)));
+    };
     let still = anim::STILL.load(Ordering::Relaxed);
     let moves = !still && (window.is_window_active() || hidden::on());
     let frame = frame(moves);
