@@ -144,7 +144,7 @@ impl Rustgram {
                     scale,
                     &self.custom,
                     &self.files,
-                    &self.motions,
+                    &self.motions.of(crate::media::power::EMOJI_PANEL),
                 ))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.put_status(Some(id), window, cx)

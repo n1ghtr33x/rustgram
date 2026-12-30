@@ -28,6 +28,7 @@ impl Render for Rustgram {
         let scale = window.scale_factor();
         let now = Instant::now();
         self.dress_composer(cx);
+        self.autoplay_look(cx);
         if self.view_is_over() {
             cx.defer_in(window, |this, window, cx| this.close_viewer(window, cx));
         }
@@ -336,6 +337,7 @@ impl Render for Rustgram {
             .children(self.call_strip(scale, cx))
             .children(self.room_strip(scale, cx))
             .child(body)
+            .child(self.round_float(cx))
             .children(menu)
             .children(commands)
             .children(topic_menu)

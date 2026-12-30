@@ -115,7 +115,7 @@ impl Rustgram {
                         scale,
                         &self.custom,
                         &self.files,
-                        &self.motions,
+                        &self.motions.of(crate::media::power::EMOJI_CHAT),
                     );
                     let usual = self.custom.get(id).map_or("❔", |custom| custom.emoji.as_str());
                     match own {

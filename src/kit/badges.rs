@@ -86,7 +86,7 @@ impl Rustgram {
             );
         }
         let own = badge.emoji.and_then(|emoji| {
-            custom_picture(emoji, 18., scale, &self.custom, &self.files, &self.motions)
+            custom_picture(emoji, 18., scale, &self.custom, &self.files, &self.motions.of(crate::media::power::EMOJI_STATUS))
         });
         match own {
             Some(own) => Some(base().child(own)),

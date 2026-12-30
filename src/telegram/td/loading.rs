@@ -2,8 +2,9 @@
 
 use super::*;
 use crate::{
+    media::options::Kind,
     telegram::model::{
-        ALL, ARCHIVE, CardKind, Folder, MediaKind, Message, folder_icon,
+        ALL, ARCHIVE, CardKind, ChatKind, Folder, MediaKind, Message, folder_icon,
     },
     ui::{Menu, Rustgram},
 };
@@ -108,7 +109,8 @@ impl Rustgram {
             Ok(at) => chat.messages[at] = converted,
             Err(at) => chat.messages.insert(at, converted),
         }
-        self.fetch_content(&message.content, cx);
+        let kind = chat.kind;
+        self.fetch_content_in(kind, &message.content, cx);
         if let MessageSender::User(user) = &message.sender_id
             && !message.is_outgoing
             && let Some(photo) = self.people.get(&user.user_id).map(|person| person.photo)
@@ -172,13 +174,13 @@ impl Rustgram {
         .detach();
     }
 
-    pub fn fetch_content(&mut self, content: &MessageContent, cx: &mut Context<Self>) {
+    pub fn fetch_content_in(&mut self, chat: ChatKind, content: &MessageContent, cx: &mut Context<Self>) {
         self.want_map(content, cx);
         if let MessageContent::MessageStory(m) = content {
             self.want_shared_story(m.story_poster_chat_id, m.story_id, cx);
         }
         if let Some((_, Some(file))) = crate::messages::previews::page(content)
-            && (!self.layout.no_photos || file.local.is_downloading_completed)
+            && (self.comes_alone(chat, Kind::Photo, 0) || file.local.is_downloading_completed)
         {
             self.fetch(file, cx);
         }
@@ -187,16 +189,27 @@ impl Rustgram {
         }
         if let Some((media, files)) = content_media(content) {
             let film = media.clip.map(|clip| clip.file);
+            let moving = match content {
+                MessageContent::MessageVideo(m) => Some(&m.video.video),
+                MessageContent::MessageAnimation(m) => Some(&m.animation.animation),
+                MessageContent::MessageVideoNote(m) => Some(&m.video_note.video),
+                _ => None,
+            };
+            if let Some(file) = moving {
+                crate::media::autoplay::sized(cx.entity_id(), file.id, file.size, vanishes(content));
+                if media.kind == MediaKind::Video && file.local.is_downloading_completed {
+                    self.file_ready(file.id, &file.local.path, cx);
+                }
+            }
             for file in files {
-                let refused = match media.kind {
-                    MediaKind::Photo => self.layout.no_photos,
-                    MediaKind::Gif | MediaKind::Circle => {
-                        self.layout.no_films && film == Some(file.id)
-                    }
-                    _ => false,
+                let alone = match media.kind {
+                    MediaKind::Photo => self.comes_alone(chat, Kind::Photo, 0),
+                    MediaKind::Gif if film == Some(file.id) => self.comes_alone(chat, Kind::Gif, file.size),
+                    MediaKind::Circle if film == Some(file.id) => self.comes_alone(chat, Kind::Round, file.size),
+                    _ => true,
                 };
                 // What is here already is shown anyway.
-                if !refused || file.local.is_downloading_completed {
+                if alone || file.local.is_downloading_completed {
                     self.fetch(file, cx);
                 }
             }
@@ -226,6 +239,7 @@ impl Rustgram {
         }
         let Some(td) = &mut self.td else { return };
         let client = td.client;
+        let first = td.lists.is_empty();
         let ids = [ALL, ARCHIVE].into_iter().chain(self.folders.iter().map(|folder| folder.id));
         let new: Vec<i32> = ids.filter(|id| td.lists.insert(*id)).collect();
         cx.spawn(async move |_, _| {
@@ -240,6 +254,9 @@ impl Rustgram {
             }
         })
         .detach();
+        if first {
+            self.follow_downloads(cx);
+        }
     }
 
     /// Opens the context menu of a message once it is known what may be done with it.

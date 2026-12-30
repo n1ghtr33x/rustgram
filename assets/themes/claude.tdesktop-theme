@@ -26,6 +26,7 @@ radialBg: #141413b3;
 attentionButtonFg: #f07f7f;
 activeButtonBg: #c6613f;
 activeButtonBgOver: #d97757;
+activeButtonBgRipple: #ae5334;
 activeButtonFg: #ffffff;
 activeLineFg: #d97757;
 lightButtonFg: #e08a6d;

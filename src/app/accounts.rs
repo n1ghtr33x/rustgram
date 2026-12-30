@@ -510,6 +510,7 @@ impl Rustgram {
         self.close_viewer(window, cx);
         self.close_story(window, cx);
         self.stop_playing(cx);
+        self.play_nothing_later();
         self.dust_forget(cx);
         self.drawer = false;
         self.panel.open = false;

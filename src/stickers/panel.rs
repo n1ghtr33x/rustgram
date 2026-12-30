@@ -347,7 +347,7 @@ impl Rustgram {
             }
             Tab::Stickers => {
                 let (rows, files) = (panel.shown_stickers().clone(), self.files.clone());
-                let motions = self.motions.clone();
+                let motions = self.motions.of(crate::media::power::STICKERS_PANEL);
                 let rows = list(panel.stickers.clone(), move |ix, _, cx| {
                     // Only what has been scrolled to is downloaded.
                     panel_find::want(rows.get(ix), &files, &view, cx);

@@ -67,7 +67,7 @@ impl Marks {
     /// The sign after the name, in its colour but paler.
     pub fn sign(&self, sender: i64, color: Hsla, row: &RowContext) -> Option<Div> {
         let emoji = self.signs.get(&sender)?;
-        let own = emoji.and_then(|id| custom_picture(id, 18., row.scale, &row.custom, &row.files, &row.motions));
+        let own = emoji.and_then(|id| custom_picture(id, 18., row.scale, &row.custom, &row.files, &row.motions.of(crate::media::power::EMOJI_STATUS)));
         let star = || icon("dialogs_dialogs_premium", color.opacity(115. / 255.), row.scale).into_any_element();
         let sign = own.map_or_else(star, |own| own.into_any_element());
         Some(div().flex_none().ml(px(3.)).size(px(SIGN - 3.)).child(sign))

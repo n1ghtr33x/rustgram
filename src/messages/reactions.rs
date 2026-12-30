@@ -357,6 +357,9 @@ fn copies(
     place_side: f32,
     times: f32,
 ) -> Option<AnyElement> {
+    if crate::media::power::saves(crate::media::power::CHAT_EFFECTS) {
+        return None;
+    }
     let whole = wait as f32 + COPIES_LAST;
     let t = (anim::progress(start, whole as u64) * whole - wait as f32) / COPIES_LAST;
     if t >= 1. {
@@ -397,16 +400,17 @@ impl Rustgram {
     /// The picture of a reaction that can be chosen: Telegram's animation of
     /// its appearing, or the one for the mouse `over` it, and then the emoji.
     pub fn reaction_icon(&self, kind: &ReactionKind, side: f32, over: bool, scale: f32) -> Option<Img> {
+        let motions = self.motions.of(crate::media::power::EMOJI_REACTIONS);
         let symbol = match kind {
             ReactionKind::Custom(id) => {
-                return custom_picture(*id, side, scale, &self.custom, &self.files, &self.motions);
+                return custom_picture(*id, side, scale, &self.custom, &self.files, &motions);
             }
             ReactionKind::Paid => "⭐",
             ReactionKind::Emoji(emoji) => emoji,
         };
         let motion = self.effects.icons.get(symbol).and_then(|files| {
             let (file, large) = (files[usize::from(over)], FLYING * scale);
-            self.motions.once(file, self.files.get(&file)?, (large, large))
+            motions.once(file, self.files.get(&file)?, (large, large))
         });
         let picture = motion.or_else(|| Some(emoji::sprite(emoji::isolated(symbol)?[0], FLYING, scale)));
         Some(img(picture?).flex_none().size(px(side)))

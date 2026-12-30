@@ -1,7 +1,7 @@
 //! Files: asking for them, their progress and what to do once they have come.
 
 use super::*;
-use crate::ui::Rustgram;
+use crate::{media::download_bar, ui::Rustgram};
 use gpui::{Context};
 use std::rc::Rc;
 use tdlib_rs::{
@@ -77,23 +77,67 @@ impl Rustgram {
 
     /// Downloads a file on request, and then plays the message it belongs to, if any.
     pub fn download_and(&mut self, id: i32, play: Option<(i64, i64)>, cx: &mut Context<Self>) {
-        if let (Some(td), Some(message)) = (&mut self.td, play) {
-            td.to_play.insert(id, message);
-        }
+        self.play_later(id, play);
         self.download(id, cx);
     }
 
-    pub fn cancel_download(&mut self, id: i32, cx: &mut Context<Self>) {
+    /// The message that is played once this file is here
+    pub fn play_later(&mut self, id: i32, play: Option<(i64, i64)>) {
+        if let (Some(td), Some(message)) = (&mut self.td, play) {
+            td.to_play.insert(id, message);
+        }
+    }
+
+    /// The user has gone from what was to be played.
+    pub fn play_nothing_later(&mut self) {
+        if let Some(td) = &mut self.td {
+            td.to_play.clear();
+        }
+    }
+
+    /// Downloads a file of a message as one of the list of downloads. The list
+    /// alone does it: a `download_file` beside it would go on while the user
+    /// holds the file there.
+    pub fn download_to_list(&mut self, id: i32, (chat, message): (i64, i64), cx: &mut Context<Self>) {
+        let Some(client) = self.client() else { return };
+        cx.spawn(async move |this, cx| {
+            let mut result = functions::add_file_to_downloads(id, chat, message, 1, client).await;
+            if let Err(error) = &result {
+                // The list does not take the files of every message.
+                eprintln!("downloads: {} {}", error.code, error.message);
+                result = functions::download_file(id, 1, 0, 0, false, client).await;
+            }
+            let _ = this.update(cx, |this, cx| this.download_begun(id, result, cx));
+        })
+        .detach();
+    }
+
+    /// Stops a download, and forgets why the file was wanted.
+    pub fn stop_download(&mut self, id: i32, cx: &mut Context<Self>) {
+        download_bar::remove(cx.entity_id(), id);
+        Rc::make_mut(&mut self.progress).remove(&id);
+        cx.notify();
         let Some(td) = &mut self.td else { return };
         td.to_play.remove(&id);
         let client = td.client;
         self.request(cx, functions::cancel_download_file(id, false, client));
     }
 
+    pub fn cancel_download(&mut self, id: i32, cx: &mut Context<Self>) {
+        let asked = download_bar::asked(cx.entity_id(), id);
+        self.stop_download(id, cx);
+        // The list of downloads goes on by itself otherwise.
+        if let Some(client) = self.client().filter(|_| asked) {
+            self.request(cx, functions::remove_file_from_downloads(id, false, client));
+        }
+    }
+
     /// Downloads a file unless TDLib already has it.
     pub fn fetch(&mut self, file: &types::File, cx: &mut Context<Self>) {
         let id = file.id;
-        if file.local.is_downloading_completed {
+        if let Some(copy) = crate::media::save::copy_of(file) {
+            self.file_ready(id, &copy.to_string_lossy(), cx);
+        } else if file.local.is_downloading_completed {
             self.file_ready(id, &file.local.path, cx);
         } else {
             self.download(id, cx);
@@ -103,26 +147,31 @@ impl Rustgram {
     pub fn download(&mut self, id: i32, cx: &mut Context<Self>) {
         let Some(client) = self.td.as_ref().map(|td| td.client) else { return };
         cx.spawn(async move |this, cx| {
-            // The file may have been completed since the message was sent to us,
-            // and then there is no further update about it.
             let result = functions::download_file(id, 1, 0, 0, false, client).await;
-            let _ = this.update(cx, |this, cx| {
-                match result {
-                    Ok(File::File(file)) if file.local.is_downloading_completed => {
-                        this.file_ready(id, &file.local.path, cx);
-                    }
-                    Ok(_) => {}
-                    Err(error) => {
-                        eprintln!("TDLib: {} {}", error.code, error.message);
-                        if this.td.as_mut().and_then(|td| td.to_play.remove(&id)).is_some() {
-                            this.notify_user("Не удалось скачать файл".into(), cx);
-                        }
-                    }
-                }
-                cx.notify();
-            });
+            let _ = this.update(cx, |this, cx| this.download_begun(id, result, cx));
         })
         .detach();
+    }
+
+    fn download_begun(&mut self, id: i32, result: Result<File, types::Error>, cx: &mut Context<Self>) {
+        match result {
+            // The file may have been completed since the message was sent to us,
+            // and then there is no further update about it.
+            Ok(File::File(file)) if file.local.is_downloading_completed => {
+                self.file_ready(id, &file.local.path, cx);
+            }
+            Ok(_) => {}
+            Err(error) => {
+                eprintln!("TDLib: {} {}", error.code, error.message);
+                let asked = download_bar::asked(cx.entity_id(), id);
+                download_bar::remove(cx.entity_id(), id);
+                let played = self.td.as_mut().and_then(|td| td.to_play.remove(&id)).is_some();
+                if asked || played {
+                    self.notify_user("Не удалось скачать файл".into(), cx);
+                }
+            }
+        }
+        cx.notify();
     }
 
     pub fn file_ready(&mut self, id: i32, path: &str, cx: &mut Context<Self>) {
@@ -131,6 +180,8 @@ impl Rustgram {
             chat.photo = Some(path.into());
         }
         Rc::make_mut(&mut self.files).insert(id, path.into());
+        self.download_done(id, cx);
+        self.cache_grows(cx);
         if self.td.as_ref().is_some_and(|td| td.faces.contains(&id)) {
             self.refresh();
         }
@@ -141,7 +192,7 @@ impl Rustgram {
                 (None, Some(viewer)) => viewer.shows(chat, message),
                 (None, None) => self.selected == Some(chat),
             };
-            if wanted {
+            if wanted && self.shown && !crate::app::lock::on() {
                 self.start_playing(chat, message, id, cx);
             }
         }

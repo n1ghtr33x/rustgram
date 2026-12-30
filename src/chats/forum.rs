@@ -267,7 +267,7 @@ impl Rustgram {
                 scale,
                 &self.custom,
                 &self.files,
-                &self.motions,
+                &self.motions.of(crate::media::power::EMOJI_CHAT),
             );
             // dialogsTextPaletteArchive: unread ones are bold links, and the
             // colour of its links is dialogsArchiveFg.
@@ -791,7 +791,7 @@ impl Rustgram {
             scale,
             &self.custom,
             &self.files,
-            &self.motions,
+            &self.motions.of(crate::media::power::EMOJI_CHAT),
         );
         let picture = topic_icon(topic, own, &self.custom, active).absolute().top(px(7.));
         let mark = |name, color, top: f32| {

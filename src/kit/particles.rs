@@ -206,7 +206,7 @@ pub fn cover(
         let plain = color.map_or(gpui::black().opacity(DARK), |color| color.opacity(0.4));
         return places.for_each(|place| window.paint_quad(fill(*place, plain).corner_radii(corners)));
     };
-    let still = anim::STILL.load(Ordering::Relaxed);
+    let still = anim::STILL.load(Ordering::Relaxed) || crate::media::power::saves(crate::media::power::CHAT_SPOILER);
     let moves = !still && (window.is_window_active() || hidden::on());
     let frame = frame(moves);
     let side = px(key.2 as f32 / scale);

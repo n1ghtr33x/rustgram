@@ -2,18 +2,27 @@
 
 pub mod album;
 pub mod attach;
+pub mod autoplay;
 pub mod blobs;
+pub mod boxes;
+pub mod cache;
+pub mod download_bar;
 pub mod downloads;
 pub mod motion;
+pub mod options;
 pub mod playback;
 pub mod player;
 pub mod player_bar;
+pub mod power;
 pub mod record;
 pub mod record_bar;
 mod record_lock;
 mod record_trim;
 pub mod save;
 pub mod speech;
+pub mod stream;
+mod round_float;
+mod system_media;
 pub mod video;
 pub mod viewer;
 mod viewer_film;

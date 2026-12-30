@@ -725,6 +725,7 @@ impl Rustgram {
                     .child(self.connection_plate(narrow))
             })
             .children(between)
+            .child(self.download_bar(narrow, scale, cx))
             .children(self.archive_menu(scale, cx))
     }
 

@@ -282,7 +282,7 @@ impl Rustgram {
         let messages = self.chat(id).map_or(&[][..], |chat| &chat.messages);
         let (newest, sent) = messages.last().map_or((0, false), |message| (message.id, message.out));
         let own = messages.iter().filter(|message| message.out).count();
-        let turn = turned(SENT.get(), id, newest, sent, own);
+        let turn = turned(SENT.get(), id, newest, sent && !crate::media::power::saves(crate::media::power::CHAT_BACKGROUND), own);
         SENT.set((id, newest, own, turn));
         turn
     }

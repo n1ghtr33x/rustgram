@@ -1089,9 +1089,8 @@ impl Rustgram {
                 ("Уведомления", text(note.into()), "Сбросить", "attentionButtonFg")
             }
             Dialog::ClearStorage => {
-                let note = "Удалить с компьютера загруженные фото, видео, голосовые, музыку и файлы? \
-                            В Telegram они останутся. Сохранённое в «Загрузки» не пострадает.";
-                ("Очистка памяти", text(note.into()), "Удалить", "attentionButtonFg")
+                let note = crate::media::cache::question();
+                ("Очистка памяти", text(note), "Удалить", "attentionButtonFg")
             }
             Dialog::Form(form) => {
                 let (title, action, color) = crate::settings::account::form_words(form);

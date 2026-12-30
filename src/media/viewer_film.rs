@@ -28,7 +28,7 @@ use std::{
 
 thread_local! {
     /// How loud and how fast films are, for every account as in Telegram
-    /// Desktop. They last until the program ends: `layout.txt` has no lines for them.
+    /// Desktop (videoVolume and videoPlaybackSpeed)
     static VOLUME: Cell<f32> = const { Cell::new(1.) };
     /// The loudness to come back to from silence
     static LOUD: Cell<f32> = const { Cell::new(1.) };
@@ -41,6 +41,31 @@ pub fn volume() -> f64 {
 
 pub fn speed() -> f64 {
     SPEED.get() as f64
+}
+
+/// The lines of `layout.txt` about films
+pub(super) fn lines() -> String {
+    let line = |name: &str, value: f32| match value == 1. {
+        true => String::new(),
+        false => format!("{name} = {value:.2}\n"),
+    };
+    line("film_volume", VOLUME.get()) + &line("film_speed", SPEED.get())
+}
+
+/// Takes one of those lines. Returns whether it was one.
+pub(super) fn read(name: &str, value: &str) -> bool {
+    let (place, least, most) = match name {
+        "film_volume" => (&VOLUME, 0., 1.),
+        "film_speed" => (&SPEED, SLOWEST, FASTEST),
+        _ => return false,
+    };
+    if let Some(value) = value.parse().ok().filter(|value: &f32| (least..=most).contains(value)) {
+        place.set(value);
+        if name == "film_volume" && value > 0. {
+            LOUD.set(value);
+        }
+    }
+    true
 }
 
 /// kSpeedMin and kSpeedMax
@@ -144,16 +169,18 @@ fn badge(speed: f32) -> Option<String> {
 }
 
 /// How a slider looks: the played part, the same under the mouse, the rest,
-/// the width of the line and of the mark, and whether the mark is always there.
+/// what has been received of it and up to where, the width of the line and of
+/// the mark, and whether the mark is always there.
 #[derive(Clone, Copy)]
-struct Look {
-    active: Hsla,
-    over: Hsla,
-    rest: Hsla,
-    line: f32,
-    mark: f32,
-    always: bool,
-    seen: f32,
+pub(super) struct Look {
+    pub active: Hsla,
+    pub over: Hsla,
+    pub rest: Hsla,
+    pub got: (f32, Hsla),
+    pub line: f32,
+    pub mark: f32,
+    pub always: bool,
+    pub seen: f32,
 }
 
 /// What a slider remembers between two pictures of it.
@@ -174,7 +201,7 @@ fn between(a: Hsla, b: Hsla, t: f32) -> Hsla {
 /// A line with a mark that is pressed or dragged to a part of its length
 /// (MediaSlider). The line is cut at the `gaps`, which are parts of its
 /// length. `change` hears every new part, and whether it is the last one.
-fn slider(
+pub(super) fn slider(
     id: &'static str,
     value: f32,
     look: Look,
@@ -237,7 +264,9 @@ fn slider(
                 }
             };
             part_of(0., mid, active, window);
-            part_of(mid, length, look.rest.opacity(look.seen), window);
+            let got = (look.got.0 * length).round().max(mid);
+            part_of(mid, got, look.got.1.opacity(look.seen), window);
+            part_of(got, length, look.rest.opacity(look.seen), window);
             let wide = look.mark * if look.always { 1. } else { over };
             if wide >= 1. {
                 let origin = point(bounds.left() + px(mid - wide / 2.), middle - px(wide / 2.));
@@ -528,8 +557,9 @@ impl Rustgram {
     /// Sets how loud films are; `done` when the slider was let go.
     fn viewer_volume(&mut self, volume: f32, done: bool, cx: &mut Context<Self>) {
         VOLUME.set(volume);
-        if done && volume > 0. {
-            LOUD.set(volume);
+        if done {
+            LOUD.set(if volume > 0. { volume } else { LOUD.get() });
+            self.layout.save();
         }
         if let Some(player) = self.playing.borrow().as_ref().filter(|player| player.track.film) {
             player.volume(volume as f64);
@@ -539,6 +569,7 @@ impl Rustgram {
 
     fn viewer_speed(&mut self, speed: f32, cx: &mut Context<Self>) {
         SPEED.set(speed);
+        self.layout.save();
         if let Some(player) = self.playing.borrow().as_ref().filter(|player| player.track.film) {
             player.rate(speed as f64);
         }
@@ -622,6 +653,7 @@ impl Rustgram {
             active: c("mediaviewPlaybackActive"),
             over: c("mediaviewPlaybackActiveOver"),
             rest: c("mediaviewPlaybackInactive"),
+            got: (0., c("mediaviewPlaybackInactiveOver")),
             line: 3., // mediaviewPlayback
             mark: 12.,
             always: false,
@@ -634,13 +666,14 @@ impl Rustgram {
                 let _ = view.update(cx, |this, cx| this.viewer_volume(part, done, cx));
             }
         });
-        // The whole file is here, so all of the rest is drawn as received.
         let chapters = self.viewer_chapters(viewer);
         let gaps = chapters.iter().map(|chapter| chapter.part).filter(|part| *part > 0.).collect();
         let named = chapters.iter().any(|chapter| !chapter.label.is_empty());
         let chapter = chapters.iter().rev().find(|chapter| chapter.part <= progress);
         let chapter = chapter.map(|chapter| chapter.label.clone()).unwrap_or_default();
-        let seek = slider("seek", progress, Look { rest: c("mediaviewPlaybackInactiveOver"), ..line }, gaps, {
+        // Up to where the film is here (receivedTill)
+        let received = state.as_ref().map_or(0., |(state, _)| state.received.unwrap_or(1.));
+        let seek = slider("seek", progress, Look { got: (received, line.got.1), ..line }, gaps, {
             let playing = self.playing.clone();
             let (chat, message) = (viewer.shot().chat, viewer.shot().message);
             move |part, done, _, cx| {
@@ -778,6 +811,7 @@ impl Rustgram {
             active: c("mediaviewTextLinkFg"),
             over: c("mediaviewTextLinkFg"),
             rest: c("mediaviewMenuBgOver"),
+            got: (0., c("mediaviewMenuBgOver")),
             line: 6.,
             mark: 6.,
             always: true,

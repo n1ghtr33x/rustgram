@@ -276,7 +276,7 @@ fn sound(m: &Message, songs: bool) -> Option<(i64, i32)> {
 }
 
 /// FormatVoiceName: when a voice message was sent
-fn voice_date(date: i64) -> String {
+pub(super) fn voice_date(date: i64) -> String {
     let time = model::clock(date);
     match model::day(model::now()) - model::day(date) {
         0 => tf("lng_player_message_today", &[("time", &time)]),
