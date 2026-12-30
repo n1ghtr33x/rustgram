@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     app::keys::Keys,
-    app::layout::is_single,
+    app::layout::{folders_aside, is_single},
     bots::webapp::{From, Launch},
     chats::list::Slide,
     chats::moving::{Drawn, stack, within},
@@ -218,6 +218,30 @@ impl Rustgram {
             )
     }
 
+    /// The icon of the main menu, with a dot while something is unread in
+    /// another account: setupMainMenuIcon. `dots` are its colours, the second
+    /// one for chats that are all muted.
+    fn menu_sign(&self, fg: &str, dots: [&str; 2], scale: f32, cx: &App) -> Div {
+        let peers = self.peers.borrow();
+        let others = peers.iter().filter(|(number, _)| *number != self.number);
+        let unread: Vec<bool> = others
+            .filter_map(|(_, view)| view.upgrade())
+            .flat_map(|view| {
+                let chats = view.read(cx).chats.iter();
+                let unread = chats.filter(|chat| chat.is_unread() && chat.lists.contains_key(&ALL));
+                unread.map(|chat| chat.muted).collect::<Vec<_>>()
+            })
+            .collect();
+        if unread.is_empty() {
+            return div().child(icon("dialogs_dialogs_menu", c(fg), scale));
+        }
+        let dot = c(dots[usize::from(unread.iter().all(|muted| *muted))]);
+        div()
+            .relative()
+            .child(icon("dialogs_dialogs_menu_unread", c(fg), scale))
+            .child(icon("dialogs_dialogs_menu_unread_dot", dot, scale).absolute().top_0().left_0())
+    }
+
     pub fn folders(&self, scale: f32, cx: &mut Context<Self>) -> Div {
         let buttons: Vec<_> =
             self.folders.iter().map(|folder| self.folder_button(folder, scale, cx)).collect();
@@ -266,7 +290,7 @@ impl Rustgram {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .child(icon("dialogs_dialogs_menu", c("sideBarIconFg"), scale))
+                    .child(self.menu_sign("sideBarIconFg", ["sideBarBadgeBg", "sideBarBadgeBgMuted"], scale, cx))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.drawer = true;
                         cx.notify();
@@ -492,17 +516,18 @@ impl Rustgram {
         let large = (stories && unfolded >= 1.).then(|| self.story_strip(scale, cx)).flatten();
         let locks = self.layout.lock.is_some() && !crossed;
         let beside = if stories { self.stories_small_width() * (1. - unfolded) } else { 0. };
-        let (left, right) = match (single, narrow) {
-            (true, _) => (7., 11.),
-            (false, false) => (11., 7.),
-            (false, true) => (7., 7.),
-        };
+        // Without a column of their own the folders are tabs, and the button
+        // of the main menu is here.
+        let aside = folders_aside();
+        let tabs = !aside && self.folders.len() > 1;
+        let left = if aside && !narrow { 11. } else { 7. };
+        let right = if single { 11. } else { 7. };
         let between = (stories && unfolded > 0. && unfolded < 1.).then(|| {
             // The button beside the field is 30 wide and 4 from it.
             let edge = width - right - if single { 0. } else { 34. };
             let small = (edge - self.stories_small_width() + 8., 16.);
             // chatsFiltersTabs and the line under them
-            let large = TOP_BAR + if single && self.folders.len() > 1 { 34. } else { 0. };
+            let large = TOP_BAR + if tabs { 34. } else { 0. };
             self.stories_between(unfolded, (small, large), width, field_bg, scale)
         });
         div()
@@ -520,7 +545,7 @@ impl Rustgram {
                     .pr(px(right))
                     .pt(px(9.)) // the field of 35 in the middle
                     .flex()
-                    .when(single, |el| {
+                    .when(!aside, |el| {
                         // dialogsMenuToggle at dialogsFilterPadding
                         el.child(
                             div()
@@ -537,7 +562,7 @@ impl Rustgram {
                                 .cursor_pointer()
                                 // dialogsMenuToggle: nothing but its ripple answers the pointer.
                                 .child(anim::ripple_of("ripple", anim::Shape::Circle(20.), "windowBgOver"))
-                                .child(icon("dialogs_dialogs_menu", c("dialogsMenuIconFg"), scale))
+                                .child(self.menu_sign("dialogsMenuIconFg", ["dialogsUnreadBg", "dialogsMenuIconFg"], scale, cx))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.drawer = true;
                                     cx.notify();
@@ -599,7 +624,7 @@ impl Rustgram {
                     }),
             )
             .when(searching && !narrow, |el| el.child(self.global_filters(scale, cx)))
-            .when(single && self.folders.len() > 1, |el| el.child(self.folder_tabs(cx)))
+            .when(tabs, |el| el.child(self.folder_tabs(cx)))
             .when(unfolded > 0., |el| {
                 el.child(div().flex_none().w_full().h(px(FULL * unfolded)).overflow_hidden().children(large))
             })
