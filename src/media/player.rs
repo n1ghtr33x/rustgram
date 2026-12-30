@@ -8,8 +8,10 @@ use anyhow::{Context as _, Result};
 use gpui::RenderImage;
 use image::RgbaImage;
 use std::{
+    any::Any,
     fs,
     path::{Path, PathBuf},
+    rc::{Rc, Weak},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
@@ -96,6 +98,8 @@ pub struct Player {
     /// The part of the whole that the pointer drags the playing to, until it
     /// lets go (startSeeking and finishSeeking)
     pub seeking: Option<f32>,
+    /// What holds it for the pointer: it goes with the element that is dragged along
+    holder: Option<Weak<dyn Any>>,
     /// The part where the pointer rests over the shape of a voice message
     pub hover: Option<f32>,
     size: (u32, u32),
@@ -127,6 +131,7 @@ impl Player {
             state: State::default(),
             shown: None,
             seeking: None,
+            holder: None,
             hover: None,
             size: (0, 0),
             turns: 0,
@@ -196,6 +201,29 @@ impl Player {
     pub fn seek(&self, part: f64) {
         if self.state.duration > 0. {
             let _ = self.commands.send(Command::Seek(part.clamp(0., 1.) * self.state.duration));
+        }
+    }
+
+    /// The pointer drags the playing to a part; `held` is the state of the
+    /// element that it drags along.
+    pub fn drag<T: 'static>(&mut self, part: f32, held: &Rc<T>) {
+        let held: Weak<dyn Any> = Rc::downgrade(held) as Weak<dyn Any>;
+        (self.seeking, self.holder) = (Some(part), Some(held));
+    }
+
+    /// Ends a drag whose element is no longer drawn: nobody else would hear
+    /// that the button is let go. Returns whether there was one.
+    pub fn let_go(&mut self) -> bool {
+        let lost = self.holder.as_ref().is_some_and(|held| held.strong_count() == 0);
+        if lost {
+            self.holder = None;
+        }
+        match self.seeking.take_if(|_| lost) {
+            Some(part) => {
+                self.seek(part as f64);
+                true
+            }
+            None => false,
         }
     }
 
@@ -439,6 +467,17 @@ pub fn turned(picture: RgbaImage, turns: u8) -> RgbaImage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drag_ends_with_what_was_dragged_along() {
+        let mut player = Player::start(Track::default(), PathBuf::from("no such file"));
+        let held = Rc::new(());
+        player.drag(0.5, &held);
+        assert!(!player.let_go() && player.progress() == 0.5);
+        drop(held);
+        assert!(player.let_go() && player.seeking.is_none());
+        assert!(!player.let_go());
+    }
 
     fn wait(player: &mut Player, what: &str, done: impl Fn(&Player) -> bool) {
         let start = Instant::now();

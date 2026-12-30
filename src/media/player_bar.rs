@@ -91,8 +91,9 @@ type Place = (Option<i32>, i64);
 struct Bar {
     repeat: Repeat,
     order: Order,
-    /// songVolume
+    /// songVolume, and the last one that was heard (rememberedSongVolume)
     volume: f32,
+    heard: f32,
     /// The speeds of voice messages and of long songs, and those that the
     /// button comes back to from the usual one (lastNonDefault)
     speed: [f32; 2],
@@ -121,6 +122,7 @@ thread_local! {
             repeat: Repeat::None,
             order: Order::Default,
             volume: 1.,
+            heard: 1.,
             speed: [1.; 2],
             fast: [FAST; 2],
             open: None,
@@ -139,6 +141,26 @@ thread_local! {
 /// How loud music and voice messages are, from 0 to 1.
 pub fn volume() -> f64 {
     BAR.with_borrow(|bar| bar.volume as f64)
+}
+
+/// Brings back the last volume that was heard. False if there is a volume.
+pub fn volume_back() -> bool {
+    BAR.with_borrow_mut(|bar| {
+        let silent = bar.volume <= 0.;
+        if silent {
+            bar.volume = bar.heard;
+        }
+        silent
+    })
+}
+
+/// Deleted messages are no longer tracks.
+pub fn forget(place: Place, gone: &[i64]) {
+    BAR.with_borrow_mut(|bar| {
+        if let Some((_, _, found)) = bar.found.as_mut().filter(|(of, ..)| *of == place) {
+            found.retain(|message| !gone.contains(&message.id));
+        }
+    });
 }
 
 pub fn repeat() -> Repeat {
@@ -188,6 +210,7 @@ pub fn read(name: &str, value: &str) -> bool {
             "song_volume" => {
                 let volume = value.parse().ok().filter(|volume| (0. ..=1.).contains(volume));
                 bar.volume = volume.unwrap_or(bar.volume);
+                bar.heard = if bar.volume > 0. { bar.volume } else { bar.heard };
             }
             "voice_speed" | "song_speed" => {
                 let speeds = value.split_whitespace().map(|speed| speed.parse().ok());
@@ -363,7 +386,7 @@ impl Rustgram {
     /// The message that goes with a track, wherever it is known.
     fn player_message(&self, chat: i64, message: i64) -> Option<Message> {
         let loaded = self.chat(chat).into_iter().flat_map(|chat| &chat.messages);
-        let shared = self.profile.iter().flat_map(|profile| &profile.shared);
+        let shared = self.profile.iter().filter(|profile| profile.peer == chat).flat_map(|profile| &profile.shared);
         loaded.chain(shared).find(|m| m.id == message).cloned().or_else(|| found_track((self.client(), chat), message))
     }
 
@@ -412,7 +435,8 @@ impl Rustgram {
         let step = if order == Order::Reverse { -step } else { step };
         let to = at as isize + step;
         let to = if repeat == Repeat::All { to.rem_euclid(all.len() as isize) } else { to };
-        all.get(usize::try_from(to).ok()?).copied().filter(|(id, _)| *id != track.message)
+        // With one song in the list, repeating the list repeats it.
+        all.get(usize::try_from(to).ok()?).copied()
     }
 
     /// Asks Telegram for the tracks around the one that plays, once for each.
@@ -466,8 +490,15 @@ impl Rustgram {
         speed_of(&playing.as_ref()?.track).map(|speed| speed as f32)
     }
 
-    fn player_set_volume(&mut self, volume: f32, cx: &mut Context<Self>) {
-        BAR.with_borrow_mut(|bar| bar.volume = volume.clamp(0., 1.));
+    /// `done` tells that it stays so: the way of the mark down to nothing is
+    /// not remembered.
+    fn player_set_volume(&mut self, volume: f32, done: bool, cx: &mut Context<Self>) {
+        BAR.with_borrow_mut(|bar| {
+            bar.volume = volume.clamp(0., 1.);
+            if done && bar.volume > 0. {
+                bar.heard = bar.volume;
+            }
+        });
         // A loudness that is set is to be heard.
         self.muted = volume <= 0.;
         if let Some(player) = self.playing.borrow().as_ref().filter(|player| !player.track.film) {
@@ -626,7 +657,7 @@ impl Rustgram {
         let colors = (c("mediaPlayerActiveFg"), c("mediaPlayerInactiveFg"));
         let slide = slider("player-volume-slider", value, true, colors, move |part, done, _, cx| {
             let _ = view.update(cx, |this, cx| {
-                this.player_set_volume(part, cx);
+                this.player_set_volume(part, done, cx);
                 if done {
                     this.layout.save();
                 }
@@ -715,7 +746,20 @@ impl Rustgram {
     /// The strip above the chat while music, a voice message or a round one plays.
     pub fn player_bar(&self, width: f32, scale: f32, cx: &mut Context<Self>) -> Option<Div> {
         let playing = self.playing.borrow();
-        let player = playing.as_ref().filter(|player| !player.track.film)?;
+        let player = playing.as_ref().filter(|player| !player.track.film);
+        // What hangs from a button goes with it: the pointer does not leave
+        // what is no longer drawn.
+        BAR.with_borrow_mut(|bar| {
+            let there = |open: &Open| match open {
+                Open::Volume => player.is_some(),
+                Open::Order | Open::List => player.is_some_and(|player| player.track.song),
+                Open::Speed => player.is_some_and(|player| has_speed(&player.track)),
+            };
+            if !bar.open.as_ref().is_none_or(there) {
+                (bar.open, bar.over) = (None, [false; 2]);
+            }
+        });
+        let player = player?;
         let track = player.track.clone();
         let (open, order, repeating) = BAR.with_borrow(|bar| (bar.open, bar.order, bar.repeat));
         let steps = [self.player_step(&track, -1, false).is_some(), self.player_step(&track, 1, false).is_some()];
@@ -806,7 +850,7 @@ impl Rustgram {
                         let turned = event.delta.pixel_delta(px(20.)).y.as_f32();
                         let now = if this.muted { 0. } else { volume() as f32 };
                         if turned != 0. {
-                            this.player_set_volume(now + turned.signum() * 0.1, cx);
+                            this.player_set_volume(now + turned.signum() * 0.1, true, cx);
                             this.layout.save();
                         }
                     })),
@@ -997,6 +1041,24 @@ mod tests {
         BAR.with_borrow_mut(|bar| bar.found = Some(((Some(1), 70), false, found)));
         assert!(found_track((Some(1), 70), 6).is_some());
         assert!(found_track((Some(2), 70), 6).is_none() && found_track((Some(1), 71), 6).is_none());
+    }
+
+    #[test]
+    fn what_is_deleted_is_no_track() {
+        let found = [6, 7].map(|id| Message { id, ..Message::default() }).to_vec();
+        BAR.with_borrow_mut(|bar| bar.found = Some(((Some(1), 70), true, found)));
+        forget((Some(1), 71), &[6]);
+        assert!(found_track((Some(1), 70), 6).is_some());
+        forget((Some(1), 70), &[6]);
+        assert!(found_track((Some(1), 70), 6).is_none() && found_track((Some(1), 70), 7).is_some());
+    }
+
+    #[test]
+    fn the_last_volume_that_was_heard_comes_back() {
+        assert!(read("song_volume", "0.4") && !volume_back());
+        assert!(read("song_volume", "0") && volume_back());
+        assert_eq!(volume() as f32, 0.4);
+        read("song_volume", "1");
     }
 
     #[test]
