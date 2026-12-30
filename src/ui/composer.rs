@@ -85,6 +85,7 @@ impl Rustgram {
             && !self.topic_closed()
             && !self.part_closed()
             && !self.talk_missing()
+            && !self.pins_open()
             && self.selected.and_then(|id| self.chat(id)).is_none_or(|chat| self.secret_ready(chat))
     }
 

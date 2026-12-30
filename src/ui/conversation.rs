@@ -6,6 +6,7 @@ use crate::{
     kit::emoji,
     kit::icons::icon,
     kit::input::{self},
+    kit::lang::tn,
     media::record_bar::Face,
     messages::interact::{self},
     app::layout::is_single,
@@ -87,6 +88,10 @@ impl Rustgram {
         };
         let (id, kind, muted) = (chat.id, chat.kind, chat.muted);
         let (title, status) = match &self.thread {
+            // setCustomTitle: it stands alone.
+            Some(thread) if self.pins_open() => {
+                (tn("lng_pinned_messages_title", thread.count as i64, &[]), String::new())
+            }
             Some(thread) if thread.topic.is_some() => (
                 self.open_topic_info().map(|topic| topic.name.clone()).unwrap_or_default(),
                 chat.title.clone(),
@@ -121,7 +126,18 @@ impl Rustgram {
         let busy = doing.is_some();
         let status = doing.map_or(status, |doing| doing.trim_end_matches("...").to_string());
         // A button in place of the composer
-        let foot: Option<(&str, fn(&mut Self, i64, &mut Context<Self>))> = if self.may_join() {
+        let clear_pins = self.pins_open().then(|| self.pins_foot());
+        if clear_pins.is_some() && self.pin_count(id) == 0 {
+            // The last of them is not pinned any more.
+            cx.defer_in(window, |this, window, cx| {
+                if this.pins_open() {
+                    this.go_back(window, cx)
+                }
+            });
+        }
+        let foot: Option<(&str, fn(&mut Self, i64, &mut Context<Self>))> = if let Some(label) = &clear_pins {
+            Some((label, |_, _, _| {}))
+        } else if self.may_join() {
             let label = if kind == ChatKind::Channel { "ПОДПИСАТЬСЯ" } else { "ВСТУПИТЬ В ГРУППУ" };
             Some((label, |this, id, cx| this.join(id, cx)))
         } else if self.topic_closed() {
@@ -362,7 +378,7 @@ impl Rustgram {
                                 .absolute()
                                 .left(px(if single || inside { 8. } else { 17. })) // topBarArrowPadding.right
                                 .right(px(3.))
-                                .top(px(8.))
+                                .top(px(if status.is_empty() { (TOP_BAR - LINE) / 2. } else { 8. }))
                                 .h(px(LINE))
                                 .flex()
                                 .font_weight(FontWeight::SEMIBOLD)
@@ -389,10 +405,12 @@ impl Rustgram {
                                 .child(div().min_w_0().truncate().child(emoji::text(&status))),
                         ),
                 )
-                .child(top_button("top_bar_search").id("find").on_click(
-                    cx.listener(|this, _, window, cx| this.open_finder(window, cx)),
-                ))
-                .when(kind == ChatKind::Private, |el| {
+                .when(clear_pins.is_none(), |el| {
+                    el.child(top_button("top_bar_search").id("find").on_click(
+                        cx.listener(|this, _, window, cx| this.open_finder(window, cx)),
+                    ))
+                })
+                .when(kind == ChatKind::Private && clear_pins.is_none(), |el| {
                     el.when(!is_bot && id != me, |el| {
                         el.child(top_button("top_bar_call").ml(px(-1.)).id("call").on_click(
                             cx.listener(move |this, _, _, cx| this.open_call(user, cx)),
@@ -582,14 +600,15 @@ impl Rustgram {
                                         this.open_peer(chat, window, cx)
                                     }
                                     None if this.talk_missing() => this.ask_talks(id, window, cx),
+                                    None if this.pins_open() => this.pins_clear(id, window, cx),
                                     None => action(this, id, cx),
                                 }
                             }))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(c("windowActiveTextFg"))
-                            .child(label),
+                            .child(label.to_string()),
                     )
-                    .when(talk, |el| {
+                    .when(talk && clear_pins.is_none(), |el| {
                         el.justify_around().child(
                             div()
                                 .id("foot-talk")
@@ -751,6 +770,7 @@ impl Rustgram {
             anim::show(("keys-in", id as u64), anim::USUAL, keys, |el, t| el.max_h(px(224. * t)))
         }))
         .children(self.passing_menu(scale, cx))
+        .children(self.pins_menu(scale, cx))
         .child(self.dropping_layer(scale, window, cx))
     }
 }
