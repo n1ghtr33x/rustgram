@@ -6,7 +6,7 @@ use crate::{
     people::profile::Person,
     kit::{anim, emoji, icons::icon, lang::t, theme::c},
     stories::story::{Watching, demo_story},
-    telegram::{model::Media, requests::{entities, story_media}, written::Written},
+    telegram::{model::Media, requests::story_media},
     ui::{Rustgram, avatar, measure},
 };
 use gpui::{
@@ -51,7 +51,6 @@ pub enum Over {
 #[derive(Clone)]
 pub struct Near {
     pub media: Option<Media>,
-    pub caption: Written,
     /// How many bytes of its film are loaded before it is shown
     pub head: i64,
 }
@@ -168,8 +167,7 @@ impl Rustgram {
             }
             let Some(client) = self.td.as_ref().map(|td| td.client) else {
                 let story = demo_story(key.0, key.1, self.me);
-                let caption = crate::stories::caption::demo(key.1);
-                self.story_found(number, key, film, Near { media: story.media, caption, head: 0 }, cx);
+                self.story_found(number, key, film, Near { media: story.media, head: 0 }, cx);
                 continue;
             };
             cx.spawn(async move |this, cx| {
@@ -178,8 +176,6 @@ impl Rustgram {
                     Ok(story) => story,
                     Err(error) => return eprintln!("TDLib: {} {}", error.code, error.message),
                 };
-                let caption =
-                    Written { text: story.caption.text.clone(), entities: entities(&story.caption) };
                 // ChoosePreloadPrefix
                 let head = match &story.content {
                     StoryContent::Video(content) if content.video.preload_prefix_size > 0 => {
@@ -187,7 +183,7 @@ impl Rustgram {
                     }
                     _ => HEAD,
                 };
-                let near = Near { media: story_media(&story.content), caption, head };
+                let near = Near { media: story_media(&story.content), head };
                 let _ = this.update(cx, |this, cx| this.story_found(number, key, film, near, cx));
             })
             .detach();
@@ -195,12 +191,10 @@ impl Rustgram {
     }
 
     fn story_found(&mut self, number: u64, key: (i64, i32), film: bool, near: Near, cx: &mut Context<Self>) {
-        let caption = near.caption.clone();
         if !self.story.as_mut().is_some_and(|watching| watching.found(number, key, near)) {
             return;
         }
         self.story_load(key, film, cx);
-        self.story_emoji(&caption, cx);
         cx.notify();
     }
 
@@ -382,7 +376,7 @@ mod tests {
     fn answers_to_an_earlier_watching_are_dropped() {
         let all = vec![Stories { chat: 3, order: 1, read: 0, ids: vec![1, 2] }];
         let mut watching = Watching::new(7, all, 0, 0);
-        let near = || Near { media: None, caption: Written::default(), head: HEAD };
+        let near = || Near { media: None, head: HEAD };
         assert!(!watching.found(6, (3, 1), near()));
         assert!(watching.near.is_empty());
         assert!(watching.found(7, (3, 2), near()));

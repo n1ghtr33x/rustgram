@@ -228,7 +228,7 @@
 | Отдельные окна для архива, форума, «Избранного», общих медиа | window/window_separate_id.h:32 | – | нет | То же | L | редкое |
 | Восстановление открытых окон при запуске | settings/sections/settings_advanced.cpp:785; window/window_saved_windows.cpp:533 | – | нет | Зависит от отдельных окон | M | редкое |
 | Закрыть другие окна, вернуть закрытое (Ctrl+Shift+W, Ctrl+Shift+T) | core/shortcuts.cpp:567 | – | нет | Зависит от отдельных окон | S | редкое |
-| Клавиши окна: Ctrl+W закрыть, Ctrl+M свернуть, Ctrl+Q выйти | core/shortcuts.cpp:562 | app/keys.rs:18 | нет | Таких клавиш нет | S | вид |
+| Клавиши окна: Ctrl+W закрыть, Ctrl+M свернуть, Ctrl+Q выйти | core/shortcuts.cpp:562 | app/keys.rs:302-306, 988-1006 | есть | – | S | вид |
 | Просмотр медиа отдельным окном | media/view/media_view_overlay_widget.cpp:662 | media/viewer.rs:146 | частично | Слой в главном окне, которое уходит в полный экран (подробности у агента 3) | L | вид |
 | Видео поверх всех окон (картинка в картинке) | media/view/media_view_pip.cpp:910 | – | нет | Нет (подробности у агента 3) | L | повседневное |
 | Индикатор «Соединение…» с отсчётом, «Повторить сейчас» и входом в прокси | window/window_connecting_widget.cpp:462; window/window_connecting_widget.cpp:483 | ui/chat_list.rs:534; ui/chat_list.rs:555 | частично | Только слова о состоянии; нет отсчёта, повтора и перехода в прокси | S | повседневное |
@@ -256,7 +256,7 @@
 | Автообновление программы | core/update_checker.cpp:2050; core/update_checker.cpp:2378; settings/sections/settings_advanced.cpp:1178 | settings/window/main_page.rs:213 | нет | Только номер версии; нет проверки, загрузки и установки | L | повседневное |
 | «Проверить обновления», бета-версии, кнопка «Обновить» в списке чатов | settings/sections/settings_advanced.cpp:1230; settings/sections/settings_advanced.cpp:1222; dialogs/dialogs_widget.cpp:2677 | – | нет | Зависит от автообновления | S | редкое |
 | Тёмный системный заголовок окна | platform/win/main_window_win.cpp:685 | ui/frame.rs:374 | не применимо | Системного заголовка у главного окна нет, он рисуется самой программой; у окна мини-приложений тёмный заголовок есть (bots/webview.rs:181) | – | вид |
-| Следовать тёмной теме Windows | platform/win/specific_win.cpp:380; core/application.cpp:588; settings/sections/settings_chat.cpp:779 | settings/window/main_page.rs:292 | нет | Тема выбирается только вручную | S | вид |
+| Следовать тёмной теме Windows | platform/win/specific_win.cpp:380; core/application.cpp:588; settings/sections/settings_chat.cpp:779 | main.rs:128-130; settings/window/themes.rs:209, 274-277; kit/theme.rs:228-231 (режим «Авто-ночной») | есть | – | S | вид |
 | Высокое DPI и смена масштаба между мониторами | core/launcher.cpp:361; core/sandbox.cpp:319 | kit/icons.rs:1; app/notify.rs:166 (WM_DPICHANGED ведёт GPUI: gpui_platform_windows-0.3.0/src/events.rs:107) | есть | – | – | вид |
 | Свой масштаб интерфейса | settings/sections/settings_main.cpp:1068 | settings/window/main_page.rs:241 | нет | Меняется только размер текста сообщений | M | вид |
 | Ввод через IME | platform/win/main_window_win.cpp:570 | kit/input.rs:533 | есть | – | – | повседневное |
@@ -291,7 +291,7 @@
 | Включить, сменить, выключить код-пароль | settings/sections/settings_local_passcode.cpp:458; settings/sections/settings_local_passcode.cpp:1322 | app/lock.rs:350; app/lock.rs:372 | есть | – | – | повседневное |
 | Страница блокировки с полем кода | window/window_lock_widgets.cpp:120 | app/lock.rs:252 | есть | – | – | повседневное |
 | Заблокировать сейчас: Ctrl+L | core/shortcuts.cpp:564 | app/keys.rs:25; app/lock.rs:337 | есть | – | – | повседневное |
-| Значок замка над списком чатов | dialogs/dialogs_widget.cpp:250; dialogs/dialogs_widget.cpp:540 | people/profile.rs:1208 | частично | Вместо значка пункт в главном меню | S | вид |
+| Значок замка над списком чатов | dialogs/dialogs_widget.cpp:250; dialogs/dialogs_widget.cpp:540 | ui/chat_list.rs:529, 605 | есть | – | S | вид |
 | Автоблокировка при простое: 1 и 5 минут, 1 и 5 часов | boxes/auto_lock_box.cpp:22; core/application.cpp:1558 | app/lock.rs:27; app/lock.rs:108 | есть | – | – | повседневное |
 | Своё время автоблокировки | boxes/auto_lock_box.cpp:21 | app/lock.rs:27 | нет | Только готовые сроки (зато есть «Никогда») | S | редкое |
 | Заблокировано с самого запуска | window/window_controller.cpp:396 | app/lock.rs:99 | есть | – | – | повседневное |

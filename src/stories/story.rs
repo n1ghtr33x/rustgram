@@ -61,7 +61,7 @@ pub struct Story {
     pub date: i64,
     /// Nothing when this kind is not supported
     pub media: Option<Media>,
-    pub caption: String,
+    pub caption: Written,
     pub liked: bool,
     pub can_reply: bool,
     /// Who may see it, if the user may change that
@@ -139,17 +139,14 @@ impl Watching {
     }
 
     pub fn caption(&self) -> Option<String> {
-        self.story.as_ref().map(|story| story.caption.clone())
+        self.story.as_ref().map(|story| story.caption.text.clone())
     }
 
-    /// The caption with its formatting, once that is known. As in Telegram
-    /// Desktop quotes are plain text here (StripQuoteEntities).
+    /// The caption with its formatting. As in Telegram Desktop quotes are
+    /// plain text here (StripQuoteEntities).
     pub fn words(&self) -> Written {
         let Some(story) = &self.story else { return Written::default() };
-        let mut words = match self.near.get(&self.now()) {
-            Some(near) if near.caption.text == story.caption => near.caption.clone(),
-            _ => Written::from(story.caption.clone()),
-        };
+        let mut words = story.caption.clone();
         words.entities.retain(|entity| !matches!(entity.kind, Kind::Quote(_)));
         words
     }
@@ -191,7 +188,7 @@ pub fn demo_story(chat: i64, id: i32, me: i64) -> Story {
     Story {
         date: model::now() - 60 * id as i64,
         media: Some(model::demo_media(kind)),
-        caption: crate::stories::caption::demo(id).text,
+        caption: crate::stories::caption::demo(id),
         liked: false,
         can_reply: true,
         audience: own.then(|| crate::stories::post::audience(crate::stories::post::Who::Contacts, None)),
@@ -203,13 +200,13 @@ pub fn demo_story(chat: i64, id: i32, me: i64) -> Story {
 /// What a message with a story shows of it: a still picture, opened by a click.
 pub struct Shared {
     media: Option<Media>,
-    text: String,
+    text: Written,
 }
 
 impl Shared {
     fn new(story: Option<&tdlib_rs::types::Story>) -> Self {
         let Some(story) = story else {
-            return Self { media: None, text: "История больше недоступна".into() };
+            return Self { media: None, text: String::from("История больше недоступна").into() };
         };
         let media = crate::telegram::requests::story_media(&story.content).map(|media| Media {
             kind: MediaKind::Photo,
@@ -218,8 +215,8 @@ impl Shared {
             ..media
         });
         let text = match media.is_some() {
-            true => story.caption.text.clone(),
-            false => "Пересланная история".into(),
+            true => Written::read(&story.caption),
+            false => String::from("Пересланная история").into(),
         };
         Self { media, text }
     }
@@ -245,6 +242,7 @@ impl Rustgram {
             };
             let shared = Shared::new(story);
             let _ = this.update(cx, |this, cx| {
+                this.story_emoji(&shared.text, cx);
                 this.shared.insert(key, shared);
                 this.put_shared_story(key, cx);
                 this.refresh();
@@ -261,7 +259,7 @@ impl Rustgram {
         for chat in &mut self.chats {
             for message in chat.messages.iter_mut().chain(chat.last.as_mut()) {
                 if message.story == Some(key) {
-                    (message.media, message.text) = (media.clone(), text.clone());
+                    (message.media, message.text, message.entities) = (media.clone(), text.text.clone(), text.entities.clone());
                     if let Some(name) = owner.clone() {
                         message.origin = Some(model::Origin { id: key.0, name });
                     }
@@ -385,7 +383,7 @@ impl Rustgram {
         if watching.now() != (chat, id) {
             return;
         }
-        let media = story.media.clone();
+        let (media, caption) = (story.media.clone(), story.caption.clone());
         watching.story = Some(story);
         // Watched from now on.
         if let Some(stories) = self.stories.iter_mut().find(|s| s.chat == chat) {
@@ -400,6 +398,7 @@ impl Rustgram {
                 None => self.want_files(&[media.file], cx),
             }
         }
+        self.story_emoji(&caption, cx);
         cx.notify();
     }
 

@@ -312,8 +312,12 @@ impl Shell {
             this.set_active(window.is_window_active(), cx);
             let boxes = this.settings.is_some() || this.dialog.is_some();
             let field = this.login.is_none() && this.selected.is_some() && !boxes;
-            let focus =
-                if field { this.composer.focus_handle(cx) } else { this.root_focus.clone() };
+            let field = field.then(|| match this.photos.is_empty() {
+                true => this.composer.focus_handle(cx),
+                false => this.caption.focus_handle(cx),
+            });
+            // What is over the chat hears the keys, and not the field under it.
+            let focus = this.editor_focus(cx).or(field).unwrap_or(this.root_focus.clone());
             window.focus(&focus, cx);
             cx.notify();
         });

@@ -1,23 +1,28 @@
 //! Sending photos, videos and files: picking, preparing and the box with a caption.
 
 use crate::{
+    editor::{Edits, Scene, can_edit},
     kit::icons::icon,
+    kit::lang::t,
     telegram::model::{self, fit},
     kit::theme::c,
     ui::{PLAY, Rustgram, length_plate, play_circle},
-    media::video,
+    media::{video, voice},
 };
 use anyhow::{Result, ensure};
 use gpui::{
-    ClipboardEntry, Context, Div, Focusable, FontWeight, ObjectFit, PathPromptOptions, Stateful,
-    Window, div, img, prelude::*, px,
+    ClipboardEntry, Context, Div, Focusable, FontWeight, MouseButton, MouseDownEvent, ObjectFit, PathPromptOptions,
+    Stateful, Window, div, img, prelude::*, px,
 };
 use image::{DynamicImage, ImageDecoder, ImageReader, Rgb, RgbImage, codecs::jpeg::JpegEncoder};
 use std::{
     fs,
-    io::Cursor,
+    io::{Cursor, Read},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU32, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
     time::{Duration, SystemTime},
 };
 
@@ -43,6 +48,12 @@ pub struct Attachment {
     pub size: i64,
     /// Can only be sent as a file.
     pub plain: bool,
+    /// Ogg with Opus inside, which may go as a voice message
+    pub voice: bool,
+    /// It goes as one: how long it is, and its shape
+    pub spoken: Option<(i32, Vec<u8>)>,
+    /// What the editor did to it, to which file, and the steps back from there
+    pub edits: Option<Arc<(PathBuf, Edits, Scene)>>,
 }
 
 #[derive(Clone, Debug)]
@@ -70,6 +81,9 @@ impl Attachment {
             still: None,
             size: 0,
             plain: true,
+            voice: false,
+            spoken: None,
+            edits: None,
         }
     }
 
@@ -115,9 +129,35 @@ fn is_picture(path: &Path) -> bool {
     ["jpg", "jpeg", "png", "webp", "bmp"].contains(&extension.as_str())
 }
 
+/// canSendAsVoice: nothing else goes as a voice message in Telegram Desktop
+/// either, so there is nothing to encode anew.
+fn is_opus(path: &Path) -> bool {
+    let mut start = Vec::new();
+    let read = fs::File::open(path).and_then(|file| file.take(64).read_to_end(&mut start));
+    read.is_ok() && start.starts_with(b"OggS") && start.windows(8).any(|part| part == b"OpusHead")
+}
+
+/// How long a voice message is, and its shape
+fn listen(path: &Path) -> Result<(i32, Vec<u8>)> {
+    let wav = voice::to_wav(&fs::read(path)?)?;
+    let rate = u32::from_le_bytes(wav[24..28].try_into()?);
+    let peaks = wav[44..].as_chunks().0.iter().map(|part| i16::from_le_bytes(*part).unsigned_abs());
+    let peaks: Vec<u16> = peaks.collect();
+    Ok(((peaks.len() as u32).div_ceil(rate) as i32, shape(&peaks)))
+}
+
+/// ReduceWaveform: up to a hundred numbers from 0 to 31. One loud click does
+/// not make the rest flat, and silence stays flat.
+fn shape(peaks: &[u16]) -> Vec<u8> {
+    let bars = peaks.chunks(peaks.len().div_ceil(100).max(1)).map(|part| part.iter().copied().max().unwrap_or(0) as u32);
+    let bars: Vec<u32> = bars.collect();
+    let most = (bars.iter().sum::<u32>() as f32 * 1.8 / bars.len().max(1) as f32).max(2500.) as u32;
+    bars.into_iter().map(|bar| (bar.min(most) * 31 / most) as u8).collect()
+}
+
 /// Looks at a file and prepares it the way Telegram sends its kind. What is
 /// neither a photo nor a playable video goes as a plain file.
-fn prepare(source: &Source, dir: &Path) -> Result<Attachment> {
+pub fn prepare(source: &Source, dir: &Path) -> Result<Attachment> {
     let path = match source {
         Source::Bytes(bytes) => return prepare_photo(bytes.clone(), dir),
         // TDLib needs the whole path.
@@ -131,7 +171,7 @@ fn prepare(source: &Source, dir: &Path) -> Result<Attachment> {
     } else if video::can_send(&path) {
         prepare_video(&path, dir)
     } else {
-        Ok(Attachment::plain(path.clone()))
+        Ok(Attachment { voice: is_opus(&path), ..Attachment::plain(path.clone()) })
     };
     let ready = ready.unwrap_or_else(|error| {
         eprintln!("attachment sent as a file: {error:#}");
@@ -162,10 +202,30 @@ pub fn upright(bytes: Vec<u8>, fit: impl Fn(u32, u32) -> (u32, u32)) -> Result<R
 /// metadata such as the place where it was taken.
 fn prepare_photo(bytes: Vec<u8>, dir: &Path) -> Result<Attachment> {
     let flat = upright(bytes, |w, h| (w.min(SIDE), h.min(SIDE)))?;
-    let path = store(&flat, dir)?;
+    prepare_flat(&flat, dir)
+}
+
+fn prepare_flat(flat: &RgbImage, dir: &Path) -> Result<Attachment> {
+    let path = store(flat, dir)?;
     let size = fs::metadata(&path)?.len() as i64;
     let (width, height) = flat.dimensions();
     Ok(Attachment { width, height, size, plain: false, ..Attachment::plain(path) })
+}
+
+/// The picture that the editor has made: as it is for sending as a file, and
+/// shrunk for sending as a photo.
+pub fn prepare_picture(mut picture: RgbImage, dir: &Path) -> Result<Attachment> {
+    // JPEG has no longer sides.
+    let most = u16::MAX as u32;
+    if picture.width().max(picture.height()) > most {
+        picture = DynamicImage::ImageRgb8(picture).thumbnail(most, most).to_rgb8();
+    }
+    let whole = prepare_flat(&picture, dir)?;
+    if whole.width <= SIDE && whole.height <= SIDE {
+        return Ok(whole);
+    }
+    let small = DynamicImage::ImageRgb8(picture).thumbnail(SIDE, SIDE).to_rgb8();
+    Ok(Attachment { original: whole.original, size: whole.size, ..prepare_flat(&small, dir)? })
 }
 
 /// Videos are sent as they are, together with a small picture.
@@ -237,7 +297,8 @@ impl Rustgram {
 
     /// Prepares pictures in the background and shows them in the box.
     pub fn attach(&mut self, mut sources: Vec<Source>, window: &mut Window, cx: &mut Context<Self>) {
-        if sources.is_empty() || !self.can_write() {
+        // Nothing gets under the editor.
+        if sources.is_empty() || !self.can_write() || self.editor_focus(cx).is_some() {
             return;
         }
         let swap = self.editing.as_ref().is_some_and(crate::telegram::model::Message::may_swap);
@@ -275,8 +336,38 @@ impl Rustgram {
                         }
                     }
                 }
-                if !this.photos.is_empty() {
+                if !this.photos.is_empty() && this.editor_focus(cx).is_none() {
                     window.focus(&this.caption.focus_handle(cx), cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// sendAsVoice: a file of the box goes as a voice message, or as a file again.
+    pub fn mark_voice(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(photo) = self.photos.get_mut(index) else { return };
+        cx.notify();
+        if photo.spoken.take().is_some() {
+            return;
+        }
+        let path = photo.original.clone();
+        let file = path.clone();
+        let heard = cx.background_executor().spawn(async move { listen(&file) });
+        cx.spawn(async move |this, cx| {
+            let heard = heard.await;
+            let _ = this.update(cx, |this, cx| {
+                match heard {
+                    Ok(heard) => {
+                        if let Some(photo) = this.photos.iter_mut().find(|photo| photo.original == path) {
+                            photo.spoken = Some(heard);
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("voice: {error:#}");
+                        this.notify_user(t("own_voice_failed").into(), cx);
+                    }
                 }
                 cx.notify();
             });
@@ -286,6 +377,7 @@ impl Rustgram {
 
     pub fn cancel_photos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.photos.clear();
+        self.editor_forget();
         (self.as_files, self.veil) = (false, false);
         self.caption.update(cx, |input, cx| input.take(cx));
         window.focus(&self.composer.focus_handle(cx), cx);
@@ -324,7 +416,17 @@ impl Rustgram {
             (n, _) => format!("Отправить фото и видео: {n}"),
         };
         let preview = |photo: &Attachment, w: f32, h: f32| {
+            let index = self.photos.iter().position(|other| std::ptr::eq(other, photo)).unwrap_or(0);
             div()
+                .id(("attachment", index))
+                // A photo opens in the editor: canEditPhoto.
+                .when(can_edit(photo), |el| {
+                    el.cursor_pointer()
+                        .on_click(cx.listener(move |this, _, window, cx| this.editor_open(index, window, cx)))
+                        .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            this.editor_offer(index, event.position, cx)
+                        }))
+                })
                 .relative()
                 .flex_none()
                 .w(px(w))
@@ -351,7 +453,14 @@ impl Rustgram {
             [photo] => {
                 // sendMediaPreviewSize 308
                 let (w, h) = fit(photo.width as f32, photo.height as f32, 308., 360.);
-                div().flex().justify_center().child(preview(photo, w, h))
+                // editMediaHintLabel
+                let hint = (swap && can_edit(photo)).then(|| {
+                    let hint = div().pt(px(11.)).text_color(c("windowSubTextFg"));
+                    hint.child(t("lng_edit_photo_editor_hint"))
+                });
+                div()
+                    .child(div().flex().justify_center().child(preview(photo, w, h)))
+                    .children(hint)
             }
             photos => div()
                 .flex()
@@ -361,7 +470,13 @@ impl Rustgram {
         };
         let file_row = |photo: &Attachment| {
             let line = || div().h(px(18.)).truncate();
+            let index = self.photos.iter().position(|other| std::ptr::eq(other, photo)).unwrap_or(0);
             div()
+                .when(photo.voice && !swap, |el| {
+                    el.on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        this.editor_offer(index, event.position, cx)
+                    }))
+                })
                 .flex()
                 .items_center()
                 .gap(px(11.))
@@ -385,7 +500,10 @@ impl Rustgram {
                         .child(
                             line()
                                 .text_color(c("windowSubTextFg"))
-                                .child(model::file_size(photo.size)),
+                                .child(match photo.spoken {
+                                    Some(_) => t("lng_in_dlg_audio").into(),
+                                    None => model::file_size(photo.size),
+                                }),
                         ),
                 )
         };
@@ -445,11 +563,16 @@ impl Rustgram {
             .child(
                 div()
                     .w(px(364.)) // boxWideWidth
+                    // In a low window only the previews get smaller and scroll.
+                    .max_h_full()
+                    .flex()
+                    .flex_col()
                     .rounded(px(8.)) // boxRadius
                     .bg(c("boxBg"))
                     .shadow(crate::kit::shadow::layer())
                     .child(
                         div()
+                            .flex_none()
                             .h(px(48.)) // boxTitleHeight
                             .pl(px(24.)) // boxTitlePosition
                             .pt(px(13.))
@@ -471,6 +594,7 @@ impl Rustgram {
                     .children(choice)
                     .child(
                         div()
+                            .flex_none()
                             .mx(px(28.))
                             .mt(px(16.))
                             .pb(px(6.))
@@ -491,11 +615,13 @@ impl Rustgram {
                             ))
                             .child(button("send-photos", if swap { "Заменить" } else { "Отправить" }).on_click(
                                 cx.listener(|this, _, window, cx| this.send_photos(window, cx)),
-                            ).on_mouse_down(gpui::MouseButton::Right, cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                            ).on_mouse_down(MouseButton::Right, cx.listener(|this, event: &MouseDownEvent, _, cx| {
                                 this.open_send_menu(event.position, cx)
                             }))),
                     ),
             )
+            .children(self.editor_menu(scale, cx))
+            .children(self.editor_layer())
     }
 }
 
@@ -536,6 +662,20 @@ mod tests {
             assert!(sent.plain && sent.original == path && sent.size == 4, "{name}");
             assert_eq!(sent.name(), name);
         }
+        // A side that JPEG cannot hold
+        let long = prepare_picture(RgbImage::new(70_000, 40), &dir).unwrap();
+        assert!(long.width == SIDE && image::image_dimensions(&long.original).unwrap().0 <= u16::MAX as u32);
+        // Ogg with Opus inside may be a voice message.
+        let opus = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/demo/voice.ogg"));
+        let sent = prepare(&Source::File(opus.clone()), &dir).unwrap();
+        assert!(sent.plain && sent.voice);
+        // It is seven seconds of silence.
+        assert_eq!(listen(&opus).unwrap(), (7, vec![0; 100]));
+        let mut peaks = vec![1000u16; 20_000];
+        peaks[10_000..].fill(4000);
+        peaks[0] = 32_000;
+        let shape = shape(&peaks);
+        assert_eq!((shape.len(), shape[0], shape[1], shape[99]), (100, 31, 6, 24));
         assert!(prepare(&Source::File(dir.join("missing.txt")), &dir).is_err());
         assert!(prepare(&Source::File(dir.clone()), &dir).is_err());
         fs::write(dir.join("empty.txt"), b"").unwrap();

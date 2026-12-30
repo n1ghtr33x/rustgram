@@ -56,7 +56,10 @@ impl Rustgram {
             link_preview_options: None,
             clear_draft: false,
         });
+        // The quote that is chosen in the open chat is not a part of this answer.
+        let quoted = self.quoted.take();
         self.post_to(chat, topic, vec![content], reply_to, true, cx);
+        self.quoted = quoted;
     }
 
     pub fn post_sticker(
@@ -89,6 +92,7 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) {
         let mut caption = Some(caption).filter(|caption| !caption.text.is_empty());
+        let (spoken, photos): (Vec<_>, Vec<_>) = photos.into_iter().partition(|photo| photo.spoken.is_some());
         let (files, photos): (Vec<_>, Vec<_>) =
             photos.into_iter().partition(|photo| as_files || photo.plain);
         let mut content = |photo: Attachment, as_file: bool| {
@@ -97,7 +101,9 @@ impl Rustgram {
         };
         let media: Vec<_> = photos.into_iter().map(|photo| content(photo, false)).collect();
         let files: Vec<_> = files.into_iter().map(|photo| content(photo, true)).collect();
-        for contents in [media, files] {
+        // A voice message is never in an album.
+        let spoken: Vec<_> = spoken.into_iter().map(|photo| vec![content(photo, true)]).collect();
+        for contents in [media, files].into_iter().chain(spoken) {
             if !contents.is_empty() {
                 self.post_marked(chat, contents, reply_to.take(), true, cx);
             }

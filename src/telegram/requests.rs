@@ -910,7 +910,7 @@ impl Rustgram {
                             .then_some(story.is_posted_to_chat_page),
                         edit: story.can_be_edited.then_some(story.caption.entities.is_empty()),
                         media: story_media(&story.content),
-                        caption: story.caption.text,
+                        caption: crate::telegram::written::Written::read(&story.caption),
                         liked: story.chosen_reaction_type.is_some(),
                         can_reply: story.can_be_replied,
                     }
@@ -920,7 +920,7 @@ impl Rustgram {
                     Story {
                         date: crate::telegram::model::now(),
                         media: None,
-                        caption: String::new(),
+                        caption: Default::default(),
                         liked: false,
                         can_reply: false,
                         audience: None,

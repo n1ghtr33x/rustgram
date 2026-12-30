@@ -702,6 +702,12 @@ impl Rustgram {
         cx: &mut Context<Self>,
         then: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> bool {
+        // The frame with the question in it takes the way to what is opened next.
+        let way = self.sections.next;
+        let then = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            this.sections.next = way;
+            then(this, window, cx);
+        };
         self.ask_discard(Some(Rc::new(then)), window, cx)
     }
 

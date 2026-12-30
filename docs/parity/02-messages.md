@@ -204,7 +204,7 @@
 |---|---|---|---|---|---|---|
 | Правка текста и подписи с сохранением оформления | history/history_widget.cpp:11289, api/api_editing.cpp:510 | ui/composer.rs:94, telegram/td/sending.rs:200 | есть | – | – | повседневное |
 | Замена фото, видео или файла при правке | boxes/edit_caption_box.cpp:238 | media/attach.rs:243, ui/composer.rs:46 | частично | нет редактора фото при замене (edit_caption_box.cpp:730) | M | редкое |
-| Стрелка вверх в пустом поле открывает правку последнего своего сообщения | history/history_widget.cpp:9938 | — | нет | – | S | повседневное |
+| Стрелка вверх в пустом поле открывает правку последнего своего сообщения | history/history_widget.cpp:9938 | app/keys.rs:1224; telegram/td/loading.rs:367 | есть | – | S | повседневное |
 | Правка или отключение превью ссылки при правке сообщения | history/view/controls/history_view_webpage_processor.cpp:135 | messages/link_bar.rs:42 | нет | при правке панель превью нарочно выключена | S | редкое |
 | Вопрос «отменить правку?», если текст изменён | history/history_widget.cpp:11769 | ui/composer.rs:111 | нет | правка отменяется без вопроса | S | редкое |
 | Счётчик превышения длины сообщения или подписи | history/view/controls/history_view_characters_limit.cpp:27, history/history_widget.cpp:11042 | — | нет | длина не проверяется до ответа сервера | S | редкое |
@@ -271,7 +271,7 @@
 | Поле растёт по тексту до предела высоты | history/history_widget.cpp:9756 | ui/conversation.rs:492 | есть | – | – | вид |
 | Вставка картинки или файлов из буфера обмена | history/history_widget.cpp:687 | media/attach.rs:223, ui/mod.rs:490 | есть | – | – | повседневное |
 | Перетаскивание файлов в окно | history/history_drag_area.cpp:111, :240, :278 | messages/dropping.rs:47, 72, 90, ui/conversation.rs:81, ui/frame.rs:325 | частично | папки и архивы не предлагаются отдельно; перенос из Проводника проверен только в примере (`--drag`) | S | повседневное |
-| Скрепка: выбор файлов (и Ctrl+O) | history/history_widget.cpp:6943, :9987 | ui/conversation.rs:484, media/attach.rs:206 | частично | Ctrl+O не привязан | S | повседневное |
+| Скрепка: выбор файлов (и Ctrl+O) | history/history_widget.cpp:6943, :9987 | app/keys.rs:354, 1153; ui/conversation.rs:601-602 | есть | – | S | повседневное |
 | Меню скрепки: фото или видео, файл, опрос, чек-лист, геопозиция, музыка, боты | inline_bots/bot_attach_web_view.cpp:3146 | chats/chat_menu.rs:177, chats/chat_menu.rs:183 | частично | у скрепки меню нет; опрос и геопозиция лежат в меню чата, чек-листа и музыки нет | M | повседневное |
 | Окно отправки файлов: превью, подпись с оформлением, отправить или отменить | boxes/send_files_box.cpp:714, :2400 | media/attach.rs:295, ui/mod.rs:508 | есть | – | – | повседневное |
 | Сжать или отправить как файл | boxes/send_files_box.cpp:1019 | media/attach.rs:423, telegram/td/content.rs:115 | есть | – | – | повседневное |
