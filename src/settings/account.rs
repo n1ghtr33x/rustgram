@@ -16,8 +16,8 @@ use crate::{
 };
 use anyhow::{Context as _, Result, ensure};
 use gpui::{
-    AnyElement, Context, Div, Entity, Focusable, MouseButton, MouseDownEvent, MouseMoveEvent,
-    PathPromptOptions, ScrollEvent, Window, canvas, div, img, prelude::*, px,
+    AnyElement, App, Context, Div, Entity, Focusable, MouseButton, MouseDownEvent, MouseMoveEvent,
+    PathPromptOptions, RenderOnce, ScrollEvent, Window, canvas, div, img, prelude::*, px,
 };
 use image::{RgbImage, imageops};
 use std::{
@@ -1591,39 +1591,69 @@ impl Rustgram {
             .collect()
     }
 
-    /// The face at the top of the account page, with what can be done to it.
+    /// The face at the top of the account page, with what can be done to it:
+    /// SetupPhoto of settings_information.cpp.
     pub fn picture_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let me = self.people.get(&self.me).cloned().unwrap_or_default();
-        let link = |id: &'static str, label: &'static str, color: &str| {
-            div().id(id).cursor_pointer().text_color(c(color)).child(label)
+        // uploadUserpicButton and its border, at an edge of the photo
+        let button = |id: &'static str, sign: &'static str, tip: &'static str| {
+            let button = div()
+                .id(id)
+                .absolute()
+                .bottom(px(-2.))
+                .size(px(36.))
+                .rounded_full()
+                .border_2()
+                .border_color(c("boxBg"))
+                .bg(c("activeButtonBg"))
+                .hover(|s| s.bg(c("activeButtonBgOver")))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .child(Sign(sign));
+            crate::kit::tooltip::tip(button, tip)
         };
+        let line = |top: f32| div().absolute().left(px(22.)).right(px(22.)).top(px(top)).truncate().text_center();
         let phone = if me.phone.is_empty() { String::new() } else { format!("+{}", me.phone) };
         vec![
             div()
+                .relative()
                 .flex_none()
-                .p(px(20.))
+                .h(px(162.)) // settingsInfoPhotoHeight
                 .flex()
-                .items_center()
-                .gap(px(18.))
-                .child(avatar(self.me, &me.name, self.files.get(&me.photo), 80.))
+                .justify_center()
+                .pt(px(2.))
                 .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.))
+                    avatar(self.me, &me.name, self.files.get(&me.photo), 100.)
+                        .relative()
                         .child(
-                            link("picture-new", "Выбрать фото", "windowActiveTextFg")
+                            button("picture-new", "settings_photo", "Выбрать фото")
+                                .right(px(-8.))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.pick_picture(0, window, cx)
                                 })),
                         )
+                        // Telegram Desktop has this in the menu of the viewer.
                         .when(me.photo != 0, |el| {
-                            el.child(link("picture-drop", "Удалить фото", "attentionButtonFg").on_click(
+                            el.child(button("picture-drop", "menu_delete", "Удалить фото").left(px(-8.)).on_click(
                                 cx.listener(|this, _, window, cx| {
                                     this.ask_form(Step::DropPicture, window, cx)
                                 }),
                             ))
                         }),
+                )
+                .child(
+                    line(109.)
+                        .text_size(px(17.))
+                        .line_height(px(23.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(emoji::text(&me.name)),
+                )
+                .child(
+                    line(131.)
+                        .text_color(c(if me.online { "windowActiveTextFg" } else { "windowSubTextFg" }))
+                        .child(me.status.clone()),
                 )
                 .into_any_element(),
             gap().into_any_element(),
@@ -1632,6 +1662,17 @@ impl Rustgram {
                 .into_any_element(),
             gap().into_any_element(),
         ]
+    }
+}
+
+/// An icon on a button of the main colour, where the scale of the screen is
+/// not at hand
+#[derive(IntoElement)]
+struct Sign(&'static str);
+
+impl RenderOnce for Sign {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        icon(self.0, c("activeButtonFg"), window.scale_factor())
     }
 }
 

@@ -441,6 +441,7 @@ impl Rustgram {
             chat.lists.clear();
         }
         self.drop_draft(id, cx);
+        self.sections.forget_chat(id);
         if self.selected == Some(id) {
             self.leave_chat(cx);
         }

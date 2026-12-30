@@ -255,6 +255,7 @@ impl Rustgram {
                             )
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.close_settings(window, cx);
+                                this.section_forward();
                                 this.show_message(chat, message, window, cx);
                             })),
                     )

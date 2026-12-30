@@ -98,6 +98,7 @@ historyComposeIconFg: #a6a49b;
 historySendIconFg: #d97757;
 historyReplyBg: #30302e;
 historyReplyIconFg: #d97757;
+msgInReplyBarColor: #d97757;
 historyReplyCancelFg: #a6a49b;
 historyScrollBarBg: #dedcd133;
 msgServiceBg: #141413cc;

@@ -155,12 +155,18 @@ impl Rustgram {
             Place::Boosts(chat) => self.ask_boosts(chat, window, cx),
             Place::Letters(chat) => match self.letters.to(chat) {
                 Some(_) => self.write_channel(chat, window, cx),
-                None => self.open(chat, window, cx),
+                None => {
+                    self.section_forward();
+                    self.open(chat, window, cx)
+                }
             },
             Place::Text(text) => self.ask(Dialog::SendText(text), window, cx),
             Place::Article(url) => self.open_article(url, window, cx),
             Place::Settings => self.open_settings(window, cx),
-            Place::Saved => self.write_to(self.me, window, cx),
+            Place::Saved => {
+                self.section_forward();
+                self.write_to(self.me, window, cx)
+            }
             Place::Contacts => self.ask_contacts(window, cx),
             Place::Calls => self.ask_calls(window, cx),
             Place::Group { channel } => {
@@ -208,6 +214,7 @@ impl Rustgram {
         {
             return;
         }
+        self.section_forward();
         self.open(chat, window, cx);
         let free = self.selected == Some(chat)
             && self.can_write()

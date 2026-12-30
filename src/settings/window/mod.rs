@@ -6,9 +6,9 @@ use crate::{
     ui::Rustgram,
 };
 use gpui::{
-    Context, Entity, Window, prelude::*,
+    Context, Entity, ScrollHandle, Window, prelude::*,
 };
-use std::collections::HashMap;
+use std::{cell::Cell, collections::HashMap, rc::Rc};
 use tdlib_rs::{
     enums::{
         UserPrivacySetting, UserPrivacySettingRule as Rule,
@@ -35,7 +35,7 @@ const FOREVER: i32 = i32::MAX;
 /// Sizes of the text in messages
 pub const SIZES: std::ops::RangeInclusive<u32> = 12..=20;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Page {
     #[default]
     Main,
@@ -59,6 +59,19 @@ pub enum Page {
     System,
     /// The key combinations
     Shortcuts,
+}
+
+impl Page {
+    /// The page that one step back leads to
+    pub fn up(self) -> Option<Self> {
+        match self {
+            Self::Main => None,
+            Self::Rule(_) | Self::Blocked | Self::Sessions | Self::Sites | Self::Password | Self::Code => Some(Self::Privacy),
+            Self::Apart => Some(Self::Notifications),
+            Self::Downloads => Some(Self::Data),
+            _ => Some(Self::Main),
+        }
+    }
 }
 
 /// What others may see or do.
@@ -204,11 +217,24 @@ struct Fields {
     old_bio: Option<String>,
 }
 
+/// How high the layer is, as it was drawn last: Info::LayerWidget
+#[derive(Default)]
+struct Layer {
+    /// Everything that the page has
+    content: Cell<f32>,
+    shown: Cell<f32>,
+    /// With the page before this one
+    before: Cell<f32>,
+}
+
 #[derive(Clone, Default)]
 pub struct Settings {
     /// Windows starts the program
     pub autostart: bool,
     page: Page,
+    /// How far the pages on the way here are scrolled
+    scrolls: HashMap<Page, ScrollHandle>,
+    layer: Rc<Layer>,
     fields: Option<Fields>,
     pub downloads: Option<Vec<crate::media::downloads::Loaded>>,
     /// Chats with notifications of their own
@@ -294,7 +320,8 @@ fn idle_name(days: i32) -> String {
 impl Rustgram {
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.drawer = false;
-        self.settings = Some(Settings::default());
+        let scrolls = [(Page::Main, ScrollHandle::new())].into();
+        self.settings = Some(Settings { scrolls, ..Settings::default() });
         if self.td.is_none() {
             self.reaction_alerts.get_or_insert_with(crate::chats::greet::demo_alerts);
         }
@@ -312,17 +339,20 @@ impl Rustgram {
     /// One page back, or out of the settings.
     pub fn settings_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(page) = self.settings.as_ref().map(|settings| settings.page) else { return };
-        match page {
-            Page::Main => self.close_settings(window, cx),
-            Page::Rule(_) | Page::Blocked | Page::Sessions | Page::Sites | Page::Password | Page::Code => self.turn_to(Page::Privacy, window, cx),
-            Page::Apart => self.turn_to(Page::Notifications, window, cx),
-            Page::Downloads => self.turn_to(Page::Data, window, cx),
-            _ => self.turn_to(Page::Main, window, cx),
+        match page.up() {
+            Some(page) => self.turn_to(page, window, cx),
+            None => self.close_settings(window, cx),
         }
     }
 
     pub fn turn_to(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         let Some(settings) = &mut self.settings else { return };
+        // A page starts at its top, and is found where it was on the way back.
+        if settings.page.up() != Some(page) {
+            settings.scrolls.remove(&page);
+        }
+        settings.scrolls.entry(page).or_default();
+        settings.layer.before.set(settings.layer.shown.get());
         settings.page = page;
         window.focus(&self.root_focus, cx);
         match page {

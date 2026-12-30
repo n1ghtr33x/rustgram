@@ -7,9 +7,9 @@ use gpui::{
     Animation, AnimationElement, AnimationExt, AnyElement, App, AvailableSpace, Bounds,
     Canvas, ContentMask, Corners, Div, Element, ElementId, GlobalElementId, HitboxBehavior, Hsla,
     InspectorElementId, IntoElement, LayoutId, LineCap, LineJoin, MouseButton, MouseDownEvent,
-    MouseUpEvent, PathBuilder, PathStyle, Pixels, Point, Rgba, SpringAnimation, SpringConfig,
+    MouseUpEvent, PathBuilder, PathStyle, Pixels, Point, RenderImage, Rgba, SpringAnimation, SpringConfig,
     StrokeOptions, Style, Window, canvas, div, fill, linear_color_stop, linear_gradient, point,
-    prelude::*, px, size,
+    prelude::*, px, relative, size,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -17,7 +17,7 @@ use std::{
     f32::consts::{PI, TAU},
     rc::Rc,
     sync::{
-        OnceLock,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -123,7 +123,6 @@ pub fn ease_out_back(t: f32) -> f32 {
 }
 
 /// anim::easeInCirc
-#[allow(dead_code)]
 pub fn ease_in_circ(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
     1. - (1. - t * t).sqrt()
@@ -1236,6 +1235,105 @@ impl Element for Grow {
     }
 }
 
+/// slideShift: how far the section that lies below gives way
+const SLIDE_SHIFT: f32 = 100.;
+
+/// One section in the place of another: window_slide_animation.cpp. The new
+/// one is alive from the start, and the old one is only a picture. The mouse
+/// reaches neither before the end: hideChildWidgets.
+#[derive(Clone)]
+pub struct Slide {
+    /// The whole window as it was
+    pub picture: Arc<RenderImage>,
+    /// Whether the new section was here before: it comes from the left
+    back: bool,
+    pub start: Instant,
+}
+
+impl Slide {
+    pub fn new(picture: Arc<RenderImage>, back: bool) -> Self {
+        Self { picture, back, start: Instant::now() }
+    }
+
+    pub fn is_over(&self) -> bool {
+        progress(self.start, SLIDE_DURATION) >= 1.
+    }
+
+    /// Draws the new section and the old one, in as much room as there is.
+    /// A layer fades both (`_withFade`) and has round corners; how high it was
+    /// tells how much of the picture is the layer.
+    pub fn draw(&self, layer: Option<f32>, body: impl IntoElement) -> Div {
+        let look = slide_look(ease_out_circ(progress(self.start, SLIDE_DURATION)), self.back, layer.is_some());
+        let (picture, start) = (self.picture.clone(), self.start);
+        let old = canvas(
+            |_, _, _| (),
+            move |area, _, window, _| {
+                if progress(start, SLIDE_DURATION) < 1. {
+                    window.request_animation_frame();
+                }
+                let shift = point(area.size.width * look.old.0 + px(look.old.1), px(0.));
+                let (scale, whole) = (window.scale_factor(), picture.size(0));
+                let whole = whole.map(|side| px(side.0 as f32 / scale));
+                let seen = size(area.size.width, layer.map_or(area.size.height, px));
+                let place = Bounds::new(area.origin + shift, seen);
+                let corners = Corners::all(px(if layer.is_some() { 8. } else { 0. })); // boxRadius
+                let _ = window.paint_image(place, Bounds::new(shift, whole), corners, picture.clone(), 0, false);
+            },
+        );
+        let old = div().absolute().inset_0().opacity(look.old_seen).child(old.size_full());
+        let left = |el: Div| el.left(relative(look.new.0)).ml(px(look.new.1));
+        let new = left(div().absolute().top_0().size_full()).opacity(look.new_seen).child(body);
+        // slideFadeOutBg lies on the section below, slideShadow beside the one above.
+        let shade = |edge: f32| {
+            let half = |from: f32, to: f32, at: f32| {
+                let stop = |alpha: f32, at| linear_color_stop(c("slideFadeOutShadowFg").opacity(alpha), at);
+                div().absolute().h_full().w(px(24.)).left(px(at)).bg(linear_gradient(90., stop(from, 0.), stop(to, 1.)))
+            };
+            let shadow = div().absolute().top_0().h_full().left(relative(edge)).ml(px(-48.));
+            div()
+                .absolute()
+                .inset_0()
+                .opacity(look.shade)
+                .child(div().absolute().top_0().left_0().h_full().w(relative(edge)).bg(c("slideFadeOutBg")))
+                // The two halves of the curve of slide_shadow.png
+                .child(shadow.child(half(0., 0.067, 0.)).child(half(0.067, 0.247, 24.)))
+        };
+        let area = div().relative().size_full().overflow_hidden();
+        let area = match (layer, self.back) {
+            (Some(_), _) => area.child(old).child(new),
+            (None, false) => area.child(old).child(shade(look.new.0)).child(new),
+            (None, true) => area.child(new).child(shade(look.old.0)).child(old),
+        };
+        area.child(div().absolute().inset_0().occlude())
+    }
+}
+
+/// Where two sections are while one takes the place of the other: shares of
+/// the width and pixels.
+#[derive(Debug, PartialEq)]
+struct SlideLook {
+    old: (f32, f32),
+    new: (f32, f32),
+    old_seen: f32,
+    new_seen: f32,
+    /// How dark it is around the section above
+    shade: f32,
+}
+
+/// SlideAnimation::paintContents, `t` along easeOutCirc already
+fn slide_look(t: f32, back: bool, fade: bool) -> SlideLook {
+    if fade {
+        let (out, into) = (ease_out_circ(t), ease_in_circ(t));
+        let side = if back { -1. } else { 1. };
+        let (old, new) = ((-side * into, 0.), (side * (1. - out), 0.));
+        return SlideLook { old, new, old_seen: 1. - out, new_seen: into, shade: 0. };
+    }
+    let shown = if back { 1. - t } else { t };
+    let (below, above) = ((0., -SLIDE_SHIFT * shown), (1. - shown, 0.));
+    let (old, new) = if back { (above, below) } else { (below, above) };
+    SlideLook { old, new, old_seen: 1., new_seen: 1., shade: shown }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1324,6 +1422,21 @@ mod tests {
         assert!(near(infinite_arc(0.).1, 0.0625) && near(infinite_arc(1750.).1, 0.75));
         let (from, length) = infinite_arc(3000.);
         assert!(near(length, 0.0625) && near(from, 0.375 - 0.0625), "{from}");
+    }
+
+    #[test]
+    fn a_section_slides_over_the_one_before() {
+        let look = |old, new, old_seen, new_seen, shade| SlideLook { old, new, old_seen, new_seen, shade };
+        // The old one gives way by slideShift while the new one covers it, and
+        // on the way back it uncovers the new one, which comes from there.
+        assert_eq!(slide_look(0., false, false), look((0., -0.), (1., 0.), 1., 1., 0.));
+        assert_eq!(slide_look(1., false, false), look((0., -100.), (0., 0.), 1., 1., 1.));
+        assert_eq!(slide_look(0., true, false), look((0., 0.), (0., -100.), 1., 1., 1.));
+        assert_eq!(slide_look(1., true, false), look((1., 0.), (0., -0.), 1., 1., 0.));
+        // In a layer both go the whole way and fade.
+        let (forward, back) = (slide_look(0.5, false, true), slide_look(0.5, true, true));
+        assert!(forward.old.0 < 0. && forward.new.0 > 0. && back.old.0 == -forward.old.0 && back.new.0 == -forward.new.0);
+        assert_eq!(slide_look(1., true, true), look((1., 0.), (-0., 0.), 0., 1., 0.));
     }
 
     #[test]

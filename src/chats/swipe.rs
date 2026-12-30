@@ -1,5 +1,6 @@
 //! Swipes with two fingers over the list of chats: over a row for its quick
-//! action, and back out of the archive or the topics.
+//! action, and back out of the archive or the topics. And over any other
+//! place that leads somewhere: `swipe_area`.
 //! swipe_handler.cpp and setupSwipeBack of dialogs_widget.cpp.
 //!
 //! GPUI tells a touchpad from a wheel by the phases of its events: only the
@@ -17,8 +18,8 @@ use crate::{
     ui::Rustgram,
 };
 use gpui::{
-    Canvas, Context, Focusable, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, ScrollDelta, ScrollEvent, TouchPhase, Window, canvas, prelude::*, px,
+    Canvas, Context, Div, Focusable, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    Point, ScrollDelta, ScrollEvent, TouchPhase, Window, canvas, div, prelude::*, px,
 };
 use std::{
     collections::VecDeque,
@@ -57,7 +58,18 @@ pub enum Goal {
     Menu,
     /// To another folder, on the right of this one or on its left
     Folder { to: i32, next: bool },
+    /// One step back in the settings or in a profile, or out of them
+    Back,
+    /// Out of the main menu
+    Shut,
 }
+
+/// What listens to the fingers: its name, and where they lead from there and
+/// whether that is to the right. The list finds that out for itself.
+#[derive(Clone, Copy)]
+struct Place(&'static str, Option<(Goal, bool)>);
+
+const LIST: Place = Place("", None);
 
 impl Goal {
     fn is_back(self) -> bool {
@@ -194,8 +206,15 @@ pub struct Swipe {
     /// Where the pointer is
     at: Point<Pixels>,
     shown: Option<Shown>,
+    /// The name of the place that the fingers came down over last
+    place: &'static str,
     /// When a wheel that stands for a touchpad has moved last
     played: Option<Instant>,
+}
+
+/// Where a swipe leads in a place that has one goal
+fn one_way((goal, to_right): (Goal, bool), right: bool) -> Option<Goal> {
+    (to_right == right).then_some(goal)
 }
 
 /// DampedOverswipe: what goes beyond the end goes ever slower.
@@ -292,8 +311,8 @@ impl Swipe {
     /// swipe leads if it was far enough and the fingers have ended it.
     pub fn finish(&mut self, done: bool) -> Option<Goal> {
         let aside = self.aside == Some(true);
-        let (at, played, shown, round) = (self.at, self.played, self.shown, self.round);
-        *self = Self { at, played, shown, round, ..Self::default() };
+        let (at, played, shown, round, place) = (self.at, self.played, self.shown, self.round, self.place);
+        *self = Self { at, played, shown, round, place, ..Self::default() };
         // What goes back already is over.
         let shown = self.shown.as_mut().filter(|shown| aside && shown.end.is_none())?;
         // kMaxRatio
@@ -369,6 +388,11 @@ impl Rustgram {
                 (self.folder, self.chat_list.by_swipe) = (to, true);
             }
             Goal::LeaveArchive | Goal::Folder { .. } => {}
+            // setupSwipeHandler of info_content_widget.cpp: as the button
+            // does, and with no way back it closes what it is in.
+            Goal::Back if self.settings.is_some() => self.settings_back(window, cx),
+            Goal::Back => drop(self.profile_back()),
+            Goal::Shut => self.drawer = false,
         }
         cx.notify();
     }
@@ -435,15 +459,30 @@ impl Rustgram {
         .detach();
     }
 
-    /// Something is about to be scrolled, `over` the list or what stands in
-    /// its place, or elsewhere. Returns whether it must not be.
-    fn swipe_scrolls(&mut self, event: &ScrollEvent, over: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    /// Something is about to be scrolled, `over` the place or elsewhere.
+    /// Returns whether it must not be.
+    fn swipe_scrolls(
+        &mut self,
+        event: &ScrollEvent,
+        place: Place,
+        over: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        // Every place hears of the fingers, and only one has them.
+        let mine = self.chat_list.swipe.place == place.0;
+        if !mine && !over {
+            return false;
+        }
         let delta = event.delta.pixel_delta(px(crate::ui::LINE));
         let delta = (delta.x.as_f32(), delta.y.as_f32());
         let mut phase = event.touch_phase;
         if self.chat_list.touchpad {
             // The fingers of the example go where the wheel turns elsewhere.
             phase = if over { self.swipe_played(window, cx) } else { TouchPhase::Ended };
+        }
+        if !mine && phase != TouchPhase::Started {
+            return false;
         }
         // The end is heard wherever the pointer is by then.
         if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
@@ -462,9 +501,10 @@ impl Rustgram {
         match phase {
             TouchPhase::Started => {
                 self.swipe_interrupt(window, cx);
-                let at_top = self.chat_list.scroll.offset().y >= px(-0.5);
+                let at_top = place.1.is_none() && self.chat_list.scroll.offset().y >= px(-0.5);
                 let swipe = &mut self.chat_list.swipe;
                 (swipe.down, swipe.at_top, swipe.at) = (true, at_top, event.position);
+                swipe.place = place.0;
                 self.swipe_watch(window, cx);
             }
             TouchPhase::Moved | TouchPhase::Ended | TouchPhase::Cancelled => {}
@@ -476,14 +516,17 @@ impl Rustgram {
         let at = event.position;
         // `find` needs the whole state, so the swipe is taken out for a moment.
         let mut swipe = std::mem::take(&mut self.chat_list.swipe);
-        let stops = swipe.feed(delta, Instant::now(), |right| self.swipe_goal(right, at, cx));
+        let stops = swipe.feed(delta, Instant::now(), |right| match place.1 {
+            Some(goal) => one_way(goal, right),
+            None => self.swipe_goal(right, at, cx),
+        });
         let (aside, at_top) = (swipe.aside == Some(true), swipe.at_top);
         self.chat_list.swipe = swipe;
         if stops {
             cx.notify();
         }
-        // The topics would scroll by what goes aside alone.
-        let sideways = self.forums.open.is_some() && delta.1 == 0.;
+        // The topics and any page would scroll by what goes aside alone.
+        let sideways = (place.1.is_some() || self.forums.open.is_some()) && delta.1 == 0.;
         stops || sideways || (!aside && at_top && self.stories_pull(delta.1, cx))
     }
 
@@ -532,9 +575,22 @@ impl Rustgram {
         }
     }
 
-    /// Listens to the mouse over the list, before the rows do. It lies over
-    /// the list and takes nothing of what it does not need.
+    /// Lets a swipe to the right, or else to the left, lead from a place to
+    /// `goal`. It lies over the place, as the last thing in it, and shows the
+    /// arrow there. `name` is its own.
+    pub fn swipe_area(&self, name: &'static str, goal: Goal, to_right: bool, cx: &Context<Self>) -> Div {
+        let gestures = self.gestures(Place(name, Some((goal, to_right))), cx);
+        div().absolute().inset_0().overflow_hidden().child(gestures).children(self.arrow_over(name, 0.))
+    }
+
     pub fn list_gestures(&self, cx: &Context<Self>) -> Canvas<gpui::Hitbox> {
+        self.gestures(LIST, cx)
+    }
+
+    /// Listens to the mouse over a place, before what is in it does. It lies
+    /// over the place and takes nothing of what it does not need.
+    fn gestures(&self, place: Place, cx: &Context<Self>) -> Canvas<gpui::Hitbox> {
+        let list = place.1.is_none();
         let view = cx.weak_entity();
         canvas(
             |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
@@ -546,7 +602,7 @@ impl Rustgram {
                             return;
                         }
                         let over = hitbox.should_handle_scroll(window);
-                        let stops = view.update(cx, |this, cx| this.swipe_scrolls(event, over, window, cx));
+                        let stops = view.update(cx, |this, cx| this.swipe_scrolls(event, place, over, window, cx));
                         if stops.unwrap_or(false) {
                             cx.stop_propagation();
                         }
@@ -564,8 +620,10 @@ impl Rustgram {
                             if this.chat_list.swipe.touches() && far {
                                 this.swipe_interrupt(window, cx);
                             }
-                            let held = event.pressed_button == Some(MouseButton::Left);
-                            this.pins_move(event.position.y, held, cx);
+                            if list {
+                                let held = event.pressed_button == Some(MouseButton::Left);
+                                this.pins_move(event.position.y, held, cx);
+                            }
                         });
                     }
                 });
@@ -575,14 +633,16 @@ impl Rustgram {
                         if phase.capture() {
                             let _ = view.update(cx, |this, cx| {
                                 this.swipe_interrupt(window, cx);
-                                this.pins_forget();
-                                this.chat_list.pressed = None;
+                                if list {
+                                    this.pins_forget();
+                                    this.chat_list.pressed = None;
+                                }
                             });
                         }
                     }
                 });
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-                    if phase.capture() {
+                    if list && phase.capture() {
                         let _ = view.update(cx, |this, cx| match event.button {
                             MouseButton::Left => this.pins_release(cx),
                             MouseButton::Middle => this.quick_fade(cx),
@@ -596,10 +656,15 @@ impl Rustgram {
         .inset_0()
     }
 
+    pub fn swipe_arrow(&self, width: f32) -> Option<Canvas<()>> {
+        self.arrow_over(LIST.0, width)
+    }
+
     /// SetupSwipeBack: the arrow in a circle that comes from the side while
     /// the fingers go back. `width` is that of the list.
-    pub fn swipe_arrow(&self, width: f32) -> Option<Canvas<()>> {
-        let shown = self.chat_list.swipe.shown.filter(|shown| shown.goal.is_back())?;
+    fn arrow_over(&self, place: &str, width: f32) -> Option<Canvas<()>> {
+        let swipe = Some(&self.chat_list.swipe).filter(|swipe| swipe.place == place)?;
+        let shown = swipe.shown.filter(|shown| shown.goal.is_back())?;
         let (ratio, reach) = (shown.ratio().min(1.), shown.reach());
         // It comes from the right for the next folder, and shows to the
         // right for the main menu.
@@ -859,6 +924,31 @@ mod tests {
         let mut swipe = play(Goal::LeaveArchive, &[(48., 0.); 4]);
         hold(&mut swipe);
         assert_eq!(swipe.finish(true), Some(Goal::LeaveArchive));
+    }
+
+    /// The same as `play` over a place with one goal
+    fn play_over(place: (Goal, bool), steps: &[(f32, f32)]) -> Option<Goal> {
+        let mut swipe = Swipe { down: true, ..Swipe::default() };
+        let start = Instant::now();
+        for (at, step) in steps.iter().enumerate() {
+            swipe.feed(*step, start + FRAME * at as u32, |right| one_way(place, right));
+        }
+        hold(&mut swipe);
+        swipe.finish(true)
+    }
+
+    #[test]
+    fn a_page_leads_back_to_the_right_only() {
+        assert_eq!(play_over((Goal::Back, true), &drag(10., 60)), Some(Goal::Back));
+        assert_eq!(play_over((Goal::Back, true), &drag(-10., 60)), None);
+        // A page that scrolls does not go back.
+        assert_eq!(play_over((Goal::Back, true), &[(3., -20.); 20]), None);
+    }
+
+    #[test]
+    fn the_menu_shuts_to_the_left_only() {
+        assert_eq!(play_over((Goal::Shut, false), &drag(-10., 60)), Some(Goal::Shut));
+        assert_eq!(play_over((Goal::Shut, false), &drag(10., 60)), None);
     }
 
     #[test]
