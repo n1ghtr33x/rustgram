@@ -274,6 +274,41 @@ impl Rustgram {
         self.chats.push(way);
         Rc::make_mut(&mut self.progress).extend([(9202, (1 << 20, 4 << 20)), (9203, (3 << 20, 4 << 20))]);
         self.add_demo_hidden();
+        self.add_demo_pins();
+    }
+
+    /// A chat with words, a photo and a hidden photo that are pinned:
+    /// `--demo=9210` opens it.
+    fn add_demo_pins(&mut self) {
+        const CHAT: i64 = 9210;
+        let mut chat = model::Chat::new(CHAT, ChatKind::Private, "Закреплённое");
+        (chat.loaded, chat.complete, chat.start) = (true, true, 0);
+        chat.status = "был(а) недавно".into();
+        chat.place(model::ALL, 1, false);
+        let photo = model::demo_media(MediaKind::Photo);
+        let hidden = Media { veiled: true, ..photo.clone() };
+        let pinned = [("Встреча в семь", None), ("Вот карта", Some(photo)), ("А это сюрприз", Some(hidden)), ("Ключ у охраны", None)];
+        chat.messages = (1..)
+            .zip(pinned)
+            .map(|(id, (text, media))| Message {
+                id,
+                sender_id: CHAT,
+                sender: chat.title.clone(),
+                text: text.into(),
+                media,
+                pinned: true,
+                date: model::now() - 7200 + id * 60,
+                ..Message::default()
+            })
+            .collect();
+        chat.last = chat.messages.last().cloned();
+        self.chats.push(chat);
+        // Somebody who has deleted the account
+        let mut gone = model::Chat::new(9211, ChatKind::Private, crate::kit::lang::t("lng_deleted"));
+        (gone.loaded, gone.complete, gone.start) = (true, true, 0);
+        gone.status = "аккаунт удалён".into();
+        gone.place(model::ALL, 1, false);
+        self.chats.push(gone);
     }
 
     /// Where a hidden text is told of in one line, and emoji that are hidden:

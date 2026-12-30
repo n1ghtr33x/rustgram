@@ -7,14 +7,15 @@ use crate::{
     kit::emoji,
     kit::icons::icon,
     kit::lang::{t, tn},
+    kit::particles,
     kit::theme::c,
     messages::rich::Kind,
     telegram::model::{self, Chat, ChatKind, Mark, MediaKind, Message, Promo},
     ui::{LINE, Rustgram},
 };
 use gpui::{
-    AnyElement, App, Context, Div, FontWeight, HighlightStyle, Hsla, ObjectFit, PathBuilder,
-    StyledText, Window, canvas, div, fill, img, linear_color_stop, linear_gradient, point,
+    AnyElement, App, Context, Div, FontWeight, HighlightStyle, Hsla, PathBuilder,
+    StyledText, Window, canvas, div, fill, linear_color_stop, linear_gradient, point,
     prelude::*, px, size,
 };
 use std::{ops::Range, time::Duration};
@@ -371,38 +372,23 @@ impl Rustgram {
 
     /// The small pictures of the last message of a chat, up to three for an
     /// album (kMaxPreviewImages), and its words.
-    pub fn chat_row_last(&self, chat: &Chat, active: bool, scale: f32) -> (Vec<Div>, Words) {
+    pub fn chat_row_last(&self, chat: &Chat, scale: f32) -> (Vec<Div>, Words) {
         let Some(last) = chat.last.as_ref() else { return Default::default() };
         let mut shown = vec![last];
         if last.album != 0 && chat.messages.last().is_some_and(|m| m.id == last.id) {
             shown = chat.messages.iter().rev().take_while(|m| m.album == last.album).collect();
             shown.reverse();
         }
-        let veil = c(if active { "dialogsTextFgActive" } else { "dialogsTextFg" }).opacity(0.45);
         let picture = |message: &&Message| {
             let media = message.media.as_ref().filter(|_| !message.vanishes && message.service.is_none())?;
-            let round = match media.kind {
-                MediaKind::Photo | MediaKind::Video | MediaKind::Gif => 2., // dialogsMiniPreviewRadius
-                MediaKind::Circle => 8.,
-                MediaKind::Sticker => return None,
-            };
-            let file = [media.thumb, media.file].into_iter().find_map(|file| self.files.get(&file));
-            let source = match (file, &media.preview) {
-                (Some(path), _) => img(path.clone()),
-                (None, Some(preview)) => img(preview.clone()),
-                (None, None) => return None,
-            };
-            let source = source.size_full().rounded(px(round)).object_fit(ObjectFit::Cover);
             let film = media.clip.is_some() && media.kind != MediaKind::Gif;
+            // dialogsMiniPreview, and its corners are dialogsMiniPreviewRadius
+            let square = crate::messages::thumb::square(media, media.veiled, &self.files, 16.);
             Some(
-                div()
-                    .relative()
-                    .flex_none()
-                    .size(px(16.)) // dialogsMiniPreview
+                square
+                    .filter(|_| media.kind != MediaKind::Sticker)?
                     .mt(px(1.)) // dialogsMiniPreviewTop
                     .mr(px(2.)) // dialogsMiniPreviewSkip
-                    .rounded(px(round))
-                    .map(|el| if media.veiled { el.bg(veil) } else { el.child(source) })
                     .when(film && !media.veiled, |el| {
                         let play = icon("dialogs_dialogs_mini_play", c("videoPlayIconFg"), scale);
                         el.child(play.absolute().left_0().top_0())
@@ -429,7 +415,7 @@ fn merged(mut parts: Vec<Range<usize>>) -> Vec<Range<usize>> {
     parts
 }
 
-/// The words of a row. What is hidden has no letters, and a plate of their
+/// The words of a row. What is hidden has no letters, and particles of their
 /// colour in their place, as inside a chat.
 pub fn covered_text(
     content: &str,
@@ -449,9 +435,10 @@ pub fn covered_text(
         return emoji::text_with(content, own);
     }
     let covers = |at: usize| hidden.iter().any(|range| range.contains(&at));
-    // Emoji under a plate are not drawn at all.
+    // Emoji under the particles are not drawn at all.
     let emoji: Vec<_> = emoji.into_iter().filter(|(range, _)| !covers(range.start)).collect();
-    let clear = HighlightStyle { color: Some(gpui::transparent_black()), ..Default::default() };
+    // A clear colour would be mixed with that of the text and leave it as it is.
+    let clear = HighlightStyle { fade_out: Some(1.), ..Default::default() };
     let mut styles: Vec<_> = hidden.iter().map(|range| (range.clone(), clear)).collect();
     styles.extend(emoji.iter().map(|(range, _)| (range.clone(), HighlightStyle::default())));
     styles.sort_by_key(|(range, _)| range.start);
@@ -461,7 +448,7 @@ pub fn covered_text(
     let layout = styled.layout().clone();
     let over = canvas(
         |_, _, _| (),
-        move |_, _, window: &mut Window, _: &mut App| {
+        move |bounds, _, window: &mut Window, cx: &mut App| {
             let style = window.text_style();
             let font_size = style.font_size.to_pixels(window.rem_size());
             let shown = layout.text();
@@ -481,18 +468,15 @@ pub fn covered_text(
                     }
                 }
             }
-            for range in &hidden {
-                // Three dots of the cut text are still inside the plate.
+            let place = |range: &Range<usize>| {
+                // Three dots of the cut text are still covered.
                 let end = range.end.min(shown.len());
                 let ends = (layout.position_for_index(range.start), layout.position_for_index(end));
-                if let (true, (Some(from), Some(to))) = (range.start < end, ends) {
-                    let plate = gpui::Bounds::new(
-                        from + point(px(0.), px(2.)),
-                        size(to.x - from.x, height - px(4.)),
-                    );
-                    window.paint_quad(fill(plate, color.opacity(0.45)).corner_radii(px(3.)));
-                }
-            }
+                let (true, (Some(from), Some(to))) = (range.start < end, ends) else { return None };
+                Some(gpui::Bounds::new(from, size(to.x - from.x, height)))
+            };
+            let places: Vec<_> = hidden.iter().filter_map(place).collect();
+            particles::cover(&places, bounds.origin, Default::default(), Some(color), window, cx);
         },
     );
     div().relative().child(styled).child(over.absolute().size_0()).into_any_element()

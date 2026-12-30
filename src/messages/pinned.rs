@@ -5,7 +5,8 @@ use crate::{
     kit::emoji,
     kit::icons::icon,
     kit::lang::t,
-    telegram::model::{ChatKind, Mark, Message},
+    messages::thumb,
+    telegram::model::{ChatKind, Mark, Media, Message},
     kit::theme::c,
     ui::Rustgram,
 };
@@ -24,6 +25,8 @@ pub const HEIGHT: f32 = 49.; // historyReplyHeight
 const DURATION: u64 = 160;
 /// msgReplyBarSkip: how far the words go while they change
 const SHIFT: f32 = 10.;
+/// historyReplyPreview
+const PICTURE: f32 = 32.;
 /// msgReplyBarSize, and how far above and below the bar is still seen
 const BAR: (f32, f32) = (2., 36.);
 const AROUND: f32 = 6.;
@@ -35,6 +38,8 @@ pub struct Pins {
     items: Vec<(i64, String)>,
     /// Custom emoji in these texts
     custom: HashMap<i64, Vec<Mark>>,
+    /// The pictures of those that show something, and whether they are hidden
+    media: HashMap<i64, (Media, bool)>,
     /// The one that a click opens
     at: usize,
     /// The newest pinned message of the chats whose bar was closed
@@ -158,6 +163,12 @@ impl Pins {
         self.note(was);
     }
 
+    fn describe(&mut self, messages: &[Message]) {
+        self.custom = messages.iter().map(|m| (m.id, m.marks())).collect();
+        let media = |m: &Message| thumb::of(m).map(|(media, hidden)| (m.id, (media.clone(), hidden)));
+        self.media = messages.iter().filter_map(media).collect();
+    }
+
     fn shown(&self, chat: i64) -> Option<&(i64, String)> {
         let newest = self.items.first().filter(|_| self.chat == chat)?;
         (self.closed.get(&chat) != Some(&newest.0)).then(|| &self.items[self.at])
@@ -184,7 +195,7 @@ impl Rustgram {
             let pinned: Vec<Message> = self.chat(id).map_or(Vec::new(), |chat| {
                 chat.messages.iter().rev().filter(|m| m.pinned).cloned().collect()
             });
-            self.pins.custom = pinned.iter().map(|m| (m.id, m.marks())).collect();
+            self.pins.describe(&pinned);
             self.pins.set(id, pinned.iter().map(|m| (m.id, m.covered())).collect());
             return;
         };
@@ -211,7 +222,9 @@ impl Rustgram {
                     .iter()
                     .map(|m| crate::telegram::td::convert(m, &this.chats, &this.people))
                     .collect();
-                this.pins.custom = messages.iter().map(|m| (m.id, m.marks())).collect();
+                this.pins.describe(&messages);
+                let pictures: Vec<i32> = this.pins.media.values().map(|(media, _)| media.thumb).collect();
+                this.want_files(&pictures, cx);
                 let all: Vec<Mark> = messages.iter().flat_map(Message::marks).collect();
                 this.want_marks(&all, cx);
                 this.pins.set(id, messages.iter().map(|m| (m.id, m.covered())).collect());
@@ -310,6 +323,28 @@ impl Rustgram {
                 old.map(|old| line().child(old[start..].to_string())),
             ));
         let text_line = two(words(&now), was.map(words));
+        // The picture goes the same way as the words. It takes its place, or
+        // leaves it, as long as only one of the two messages has one.
+        let picture = |place: &Place| {
+            let (media, hidden) = self.pins.media.get(&place.id)?;
+            thumb::square(media, *hidden, &self.files, PICTURE)
+        };
+        let (new, old_picture) = (picture(&now), was.map(picture));
+        let part = match (new.is_some(), old_picture.as_ref().map(Option::is_some)) {
+            (true, Some(false)) => progress,
+            (false, Some(true)) => 1. - progress,
+            (some, _) => f32::from(some),
+        };
+        let pictures = (part > 0.).then(|| {
+            let grown = |el: Div| div().absolute().left_0().w_full().h_full().child(el.size_full());
+            div()
+                .flex_none()
+                .relative()
+                .size(px(PICTURE * part))
+                .mr(px(SHIFT * part))
+                .children(new.map(|el| came(grown(el))))
+                .children(old_picture.flatten().map(|el| left(grown(el))))
+        });
         let moves = before.is_some();
         Some(
             div()
@@ -331,7 +366,15 @@ impl Rustgram {
                         .gap(px(10.)) // msgReplyBarSkip
                         .cursor_pointer()
                         .child(left_bar(now.count, scroll, active).flex_none().w(px(BAR.0)).h_full())
-                        .child(div().flex_1().min_w_0().child(title_line).child(text_line))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .children(pictures)
+                                .child(div().flex_1().min_w_0().child(title_line).child(text_line)),
+                        )
                         .child(canvas(
                             |_, _, _| (),
                             move |_, _, window, _| {

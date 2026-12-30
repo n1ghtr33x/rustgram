@@ -547,7 +547,11 @@ impl Rustgram {
                 .or(answered.as_ref())
                 .or(self.reply_to.as_ref())
                 .map(|message| {
-                    reply_bar(message, self.own_emoji(Some(message)), editing, scale, cx)
+                    let media = crate::messages::thumb::of(message);
+                    let picture = media.and_then(|(media, hidden)| {
+                        crate::messages::thumb::square(media, hidden, &self.files, 32.)
+                    });
+                    reply_bar(message, self.own_emoji(Some(message)), picture, editing, scale, cx)
                 }),
         ))
         .child(anim::fold(

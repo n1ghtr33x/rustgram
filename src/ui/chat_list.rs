@@ -1114,7 +1114,7 @@ impl Rustgram {
         };
         let preview_fg = pick(if doing.is_some() { "dialogsTextFgService" } else { "dialogsTextFg" });
         let typing = doing.is_some();
-        let (mut pictures, mut said) = self.chat_row_last(chat, active, scale);
+        let (mut pictures, mut said) = self.chat_row_last(chat, scale);
         if let Some(text) = doing.as_ref().map(|doing| doing.trim_end_matches("...").to_string()) {
             (pictures, said) = (Vec::new(), Words { text, ..Words::default() });
         } else if let Some(draft) = draft {
