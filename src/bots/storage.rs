@@ -2,7 +2,7 @@
 //! like. Every bot has a file of its own beside the data of its pages.
 
 use serde_json::{Map, Value};
-use std::{fs, path::{Path, PathBuf}};
+use std::{fs, io, path::{Path, PathBuf}, sync::Mutex};
 
 /// Telegram Desktop gives every bot 5 MB.
 const ROOM: usize = 5 << 20;
@@ -11,18 +11,26 @@ fn file(folder: &Path, bot: i64) -> PathBuf {
     folder.join("rustgram-storage").join(format!("{bot}.json"))
 }
 
-fn load(folder: &Path, bot: i64) -> Map<String, Value> {
-    let text = fs::read(file(folder, bot)).unwrap_or_default();
-    serde_json::from_slice(&text).unwrap_or_default()
+/// The app may be open in two windows, and one of them writes at a time.
+static ONE: Mutex<()> = Mutex::new(());
+
+fn load(folder: &Path, bot: i64) -> io::Result<Map<String, Value>> {
+    match fs::read(file(folder, bot)) {
+        Ok(text) => Ok(serde_json::from_slice(&text).unwrap_or_default()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Map::new()),
+        Err(error) => Err(error),
+    }
 }
 
 pub fn get(folder: &Path, bot: i64, key: &str) -> Value {
-    load(folder, bot).remove(key).unwrap_or_default()
+    load(folder, bot).unwrap_or_default().remove(key).unwrap_or_default()
 }
 
 /// Puts a value there, or takes it away without one.
 pub fn set(folder: &Path, bot: i64, key: &str, value: Option<&str>) -> Result<(), &'static str> {
-    let mut all = load(folder, bot);
+    let _one = ONE.lock();
+    // What cannot be read now is not written over.
+    let mut all = load(folder, bot).map_err(|_| "UNKNOWN_ERROR")?;
     match value {
         Some(value) => drop(all.insert(key.into(), value.into())),
         None => drop(all.remove(key)),

@@ -196,10 +196,7 @@ impl Rustgram {
                     self.forget_topic(chat, id, cx);
                 }
             }
-            Sure::Everybody { chat, approve } => {
-                self.ask_manage(chat, Page::Crew(Role::Asking), window, cx);
-                self.answer_asks(chat, None, approve, cx);
-            }
+            Sure::Everybody { chat, approve } => self.answer_asks(chat, None, approve, cx),
         }
     }
 }

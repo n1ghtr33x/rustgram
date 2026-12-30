@@ -401,10 +401,10 @@ fn file_name(name: &str, message: Option<i64>, today: i64) -> String {
 
 impl Rustgram {
     fn stats(&mut self, number: u64) -> Option<&mut Stats> {
-        match &mut self.dialog {
-            Some(Dialog::Stats(stats)) if stats.number == number => Some(stats),
+        self.open_box(|dialog| match dialog {
+            Dialog::Stats(stats) if stats.number == number => Some(stats),
             _ => None,
-        }
+        })
     }
 
     /// Whether Telegram tells the user about a chat.

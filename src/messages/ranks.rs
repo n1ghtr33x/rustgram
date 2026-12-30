@@ -116,6 +116,14 @@ impl Rustgram {
         Marks { signs, ranks: self.bar.shown.ranks.known.borrow().clone() }
     }
 
+    /// Those who run the open large group, or nothing while that is not known:
+    /// there is always an owner at least.
+    pub fn chat_admins(&self, chat: i64) -> Option<Vec<i64>> {
+        let known = self.bar.shown.ranks.known.borrow();
+        let admins = known.keys().copied().collect();
+        (self.td.is_none() || self.selected == Some(chat) && !known.is_empty()).then_some(admins)
+    }
+
     fn ask_ranks(&self, chat: i64, cx: &mut Context<Self>) {
         let Some(client) = self.client() else {
             self.bar.shown.ranks.known.replace(demo_ranks(chat));

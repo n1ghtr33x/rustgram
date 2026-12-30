@@ -736,8 +736,10 @@ impl Rustgram {
         // An answer ends what the boxes were about, so those under this one
         // are closed with it. A box that only tells something closes alone,
         // and what a mini app waits for under it goes on waiting. So does the
-        // box of a story, when it is chosen who may see it.
+        // box of a story, when it is chosen who may see it, and the list of
+        // those who ask to be let in.
         let tells = matches!(dialog, Dialog::Alert(_) | Dialog::Notice(_) | Dialog::Giveaway(_) | Dialog::Qr(_) | Dialog::Open(_))
+            || matches!(dialog, Dialog::Sure(crate::groups::manage::Sure::Everybody { .. }))
             || self.boxes.under.iter().any(|(under, _)| matches!(under, Dialog::Story(_)));
         if !tells {
             self.web_pending = None;

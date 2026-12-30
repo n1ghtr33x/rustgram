@@ -113,10 +113,10 @@ pub fn company(info: &types::BusinessInfo) -> Vec<(String, &'static str)> {
 
 impl Rustgram {
     fn boosts(&mut self, chat: i64) -> Option<&mut Boosts> {
-        match &mut self.dialog {
-            Some(Dialog::Boosts(boosts)) if boosts.chat == chat => Some(boosts),
+        self.open_box(|dialog| match dialog {
+            Dialog::Boosts(boosts) if boosts.chat == chat => Some(boosts),
             _ => None,
-        }
+        })
     }
 
     pub fn ask_boosts(&mut self, chat: i64, window: &mut Window, cx: &mut Context<Self>) {
