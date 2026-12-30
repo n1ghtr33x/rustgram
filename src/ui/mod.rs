@@ -305,6 +305,7 @@ pub struct Rustgram {
     pub story_reply: Entity<TextInput>,
     /// Search inside the open chat
     pub finder: Finder,
+    pub tg_links: crate::app::protocol::Links,
     pub toaster: crate::app::notify::Toaster,
     /// Whether the window is in front
     pub active: bool,
@@ -588,6 +589,7 @@ impl Rustgram {
             story_number: 0,
             story_reply,
             finder: Finder::default(),
+            tg_links: Default::default(),
             toaster: crate::app::notify::Toaster::new(window, cx),
             active: window.is_window_active(),
             unseen: None,

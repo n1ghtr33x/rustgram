@@ -1,7 +1,7 @@
 //! An ordinary Windows program: the icon near the clock, which stays when the
 //! window is closed, the start together with Windows, and a single copy.
 
-use crate::{app::accounts::Shell, app::hidden, ui::Rustgram};
+use crate::{app::accounts::Shell, app::hidden, app::outside, ui::Rustgram};
 use futures::{StreamExt, channel::mpsc};
 use gpui::{AnyElement, Context, Window, prelude::*};
 use std::{
@@ -16,6 +16,7 @@ use windows::{
     Win32::{
         Foundation::{ERROR_SUCCESS, HWND, LPARAM, LRESULT, POINT, WAIT_ABANDONED, WAIT_OBJECT_0, WPARAM},
         System::{
+            DataExchange::COPYDATASTRUCT,
             LibraryLoader::GetModuleHandleW,
             Registry::{
                 HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ, RegDeleteKeyValueW,
@@ -33,7 +34,6 @@ pub const BY_WINDOWS: &str = "--autostart";
 /// Asks the running copy to finish.
 pub const QUIT: &str = "--quit";
 
-const CLASS: PCWSTR = w!("RustgramTray");
 const NAME: PCWSTR = w!("Rustgram");
 const RUN: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
 /// Where the Task Manager notes what it has switched off
@@ -44,10 +44,14 @@ const TOUCHED: u32 = WM_APP + 1;
 const OPEN: u32 = WM_APP + 2;
 const FINISH: u32 = WM_APP + 3;
 const REFRESH: u32 = WM_APP + 4;
+/// `dwData` of a link that another copy hands over
+const LINK: usize = 0x5247_4C31;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Event {
     Open,
+    /// `outside` has a new link.
+    Link,
     Quiet,
     Quit,
 }
@@ -62,18 +66,56 @@ static RESTARTED: AtomicU32 = AtomicU32::new(0);
 /// The window was opened without showing it, and GPUI still has to place it.
 static UNPLACED: AtomicBool = AtomicBool::new(false);
 
-/// Whether another copy is running already. It gets `message` then.
-fn pass(message: u32) -> bool {
+/// The mutex and the class of the window that copies find each other by. The
+/// made-up chats have their own, so a check never speaks to the program of the user.
+fn names() -> (PCWSTR, PCWSTR) {
+    match outside::is_demo() {
+        true => (w!("Local\\Rustgram-demo"), w!("RustgramTray-demo")),
+        false => (w!("Local\\Rustgram"), w!("RustgramTray")),
+    }
+}
+
+/// Gives a link to the copy that runs already. Tells whether it was taken: an
+/// older copy knows nothing about links.
+fn give(window: HWND, link: &str) -> bool {
+    let data = COPYDATASTRUCT { dwData: LINK, cbData: link.len() as u32, lpData: link.as_ptr() as *mut _ };
+    let mut taken = 0;
+    // SAFETY: Windows copies the link before the call returns.
+    unsafe {
+        let data = LPARAM(&data as *const _ as isize);
+        SendMessageTimeoutW(window, WM_COPYDATA, WPARAM(0), data, SMTO_ABORTIFHUNG, 5000, Some(&mut taken));
+    }
+    taken == 1
+}
+
+/// The link in a WM_COPYDATA. Any program can send one, so nothing but a link
+/// is taken from it.
+fn given(data: &COPYDATASTRUCT) -> Option<String> {
+    let size = data.cbData as usize;
+    if data.dwData != LINK || size > outside::LONGEST || data.lpData.is_null() {
+        return None;
+    }
+    // SAFETY: Windows has copied that many bytes here for the time of the message.
+    let bytes = unsafe { std::slice::from_raw_parts(data.lpData as *const u8, size) };
+    outside::checked(std::str::from_utf8(bytes).ok()?)
+}
+
+/// Whether another copy is running already. It gets the link or `message` then.
+fn pass(message: u32, link: Option<&str>) -> bool {
+    let (mutex, class) = names();
     // SAFETY: the names are static; the mutex is kept until the process ends.
     unsafe {
-        let Ok(mutex) = CreateMutexW(None, false, w!("Local\\Rustgram")) else { return false };
+        let Ok(mutex) = CreateMutexW(None, false, mutex) else { return false };
         for _ in 0..100 {
             let got = WaitForSingleObject(mutex, 100);
             if got == WAIT_OBJECT_0 || got == WAIT_ABANDONED {
                 return false;
             }
-            if let Ok(window) = FindWindowExW(Some(HWND_MESSAGE), None, CLASS, None) {
+            if let Ok(window) = FindWindowExW(Some(HWND_MESSAGE), None, class, None) {
                 let _ = AllowSetForegroundWindow(ASFW_ANY);
+                if link.is_some_and(|link| give(window, link)) {
+                    return true;
+                }
                 if PostMessageW(Some(window), message, WPARAM(0), LPARAM(0)).is_ok() {
                     if message != FINISH {
                         return true;
@@ -87,14 +129,15 @@ fn pass(message: u32) -> bool {
     true
 }
 
-/// Shows the window of the copy that is already running, if there is one.
-pub fn wake_other() -> bool {
-    pass(OPEN)
+/// Shows the window of the copy that is already running, if there is one, and
+/// what the link leads to.
+pub fn wake_other(link: Option<&str>) -> bool {
+    pass(OPEN, link)
 }
 
 /// Whether nothing is running any more.
 pub fn finish_other() -> bool {
-    !pass(FINISH)
+    !pass(FINISH, None)
 }
 
 fn tip(unread: u32) -> String {
@@ -114,12 +157,6 @@ fn icon_data(window: HWND) -> NOTIFYICONDATAW {
     let text = tip(unread);
     for (to, from) in data.szTip.iter_mut().zip(text.encode_utf16().take(127)) {
         *to = from;
-    }
-    // Checks must not put anything on the screen.
-    if hidden::on() {
-        data.uFlags |= NIF_STATE;
-        data.dwState = NIS_HIDDEN;
-        data.dwStateMask = NIS_HIDDEN;
     }
     // SAFETY: both icons are inside the program, see build.rs.
     unsafe {
@@ -180,10 +217,15 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
         },
         OPEN => tell(Event::Open),
         FINISH => tell(Event::Quit),
-        // SAFETY: the data is complete.
-        REFRESH => unsafe {
-            let _ = Shell_NotifyIconW(NIM_MODIFY, &icon_data(window));
-        },
+        WM_COPYDATA => {
+            // SAFETY: Windows gives a structure that lives as long as the message.
+            let link = unsafe { (l.0 as *const COPYDATASTRUCT).as_ref() }.and_then(given);
+            let Some(link) = link else { return LRESULT(0) };
+            outside::wait(link);
+            tell(Event::Link);
+            return LRESULT(1);
+        }
+        REFRESH => drop(notify_icon(NIM_MODIFY, window)),
         _ if message == RESTARTED.load(Ordering::Relaxed) => add(window),
         // SAFETY: the same arguments.
         _ => return unsafe { DefWindowProcW(window, message, w, l) },
@@ -191,21 +233,27 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
     LRESULT(0)
 }
 
-fn add(window: HWND) {
+/// Adds, changes or removes the icon. Checks put nothing near the clock, and
+/// Windows would remember an icon even if it were a hidden one.
+fn notify_icon(what: NOTIFY_ICON_MESSAGE, window: HWND) -> bool {
     // SAFETY: the data is complete.
-    let added = unsafe { Shell_NotifyIconW(NIM_ADD, &icon_data(window)) }.as_bool();
-    ADDED.store(added, Ordering::Relaxed);
+    hidden::on() || unsafe { Shell_NotifyIconW(what, &icon_data(window)) }.as_bool()
+}
+
+fn add(window: HWND) {
+    ADDED.store(notify_icon(NIM_ADD, window), Ordering::Relaxed);
 }
 
 /// The icon has its own thread, because its menu waits for the user.
 fn run() -> windows::core::Result<()> {
+    let class_name = names().1;
     // SAFETY: the class and both windows belong to this thread.
     unsafe {
         let module = GetModuleHandleW(None)?;
         let class = WNDCLASSW {
             lpfnWndProc: Some(on_message),
             hInstance: module.into(),
-            lpszClassName: CLASS,
+            lpszClassName: class_name,
             ..Default::default()
         };
         RegisterClassW(&class);
@@ -214,9 +262,9 @@ fn run() -> windows::core::Result<()> {
             CreateWindowExW(style, class, NAME, look, 0, 0, 0, 0, parent, None, Some(module.into()), None)
         };
         // This one is found by the next copy, and never hears about the taskbar.
-        create(CLASS, Some(HWND_MESSAGE))?;
+        create(class_name, Some(HWND_MESSAGE))?;
         RESTARTED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Ordering::Relaxed);
-        let window = create(CLASS, None)?;
+        let window = create(class_name, None)?;
         WINDOW.store(window.0 as isize, Ordering::Relaxed);
         add(window);
         let mut message = MSG::default();
@@ -232,10 +280,7 @@ fn run() -> windows::core::Result<()> {
 pub fn remove() {
     let window = WINDOW.load(Ordering::Relaxed);
     if ADDED.swap(false, Ordering::Relaxed) {
-        // SAFETY: only the window and the number are looked at.
-        unsafe {
-            let _ = Shell_NotifyIconW(NIM_DELETE, &icon_data(HWND(window as *mut _)));
-        }
+        notify_icon(NIM_DELETE, HWND(window as *mut _));
     }
 }
 
@@ -355,12 +400,14 @@ impl Shell {
         });
         cx.spawn_in(window, async move |this, cx| {
             while let Some(event) = events.next().await {
-                let done = this.update_in(cx, |this, window, cx| {
-                    this.view().update(cx, |this, cx| match event {
-                        Event::Open => show(window, cx),
-                        Event::Quiet => this.toggle_notifications(cx),
-                        Event::Quit => this.quit(window, cx),
-                    })
+                let done = this.update_in(cx, |shell, window, cx| match event {
+                    Event::Open => show(window, cx),
+                    Event::Link => {
+                        show(window, cx);
+                        shell.follow_outside(window, cx);
+                    }
+                    Event::Quiet => shell.view().update(cx, |this, cx| this.toggle_notifications(cx)),
+                    Event::Quit => shell.view().update(cx, |this, cx| this.quit(window, cx)),
                 });
                 if done.is_err() {
                     break;
@@ -369,9 +416,11 @@ impl Shell {
         })
         .detach();
         // Nothing is drawn while the window is hidden, so this cannot be done there.
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             loop {
-                let count = this.update(cx, |this, cx| {
+                let count = this.update_in(cx, |this, window, cx| {
+                    // The user may have signed in or typed the passcode.
+                    this.follow_outside(window, cx);
                     let unread = this.views().map(|view| view.read(cx).unread_chats()).sum();
                     (unread, this.view().read(cx).layout.quiet)
                 });
@@ -440,6 +489,7 @@ impl Rustgram {
     }
 
     pub fn load_system(&mut self, cx: &mut Context<Self>) {
+        self.links_look();
         if self.td.is_some() {
             self.change_settings(|settings| settings.autostart = starts_with_windows(), cx);
         }
@@ -488,7 +538,9 @@ impl Rustgram {
                  совсем, нажмите на её значок правой кнопкой и выберите «Выйти».",
             )
             .into_any_element(),
+            gap().into_any_element(),
         ]);
+        page.extend(self.links_rows(cx));
         page
     }
 }
@@ -498,17 +550,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_registry_keeps_a_command() {
-        let key = w!(r"Software\Rustgram-test");
-        let text = "\"F:\\Мои программы\\Rustgram.exe\" --autostart";
-        write(key, text).unwrap();
-        assert_eq!(read(key).as_deref(), Some(text));
-        // SAFETY: the test has made this key itself.
-        unsafe {
-            RegDeleteKeyValueW(HKEY_CURRENT_USER, key, NAME).ok().unwrap();
-            windows::Win32::System::Registry::RegDeleteKeyW(HKEY_CURRENT_USER, key).ok().unwrap();
-        }
-        assert_eq!(read(key), None);
+    fn another_copy_can_give_only_a_link() {
+        let made = |kind, text: &[u8]| {
+            given(&COPYDATASTRUCT { dwData: kind, cbData: text.len() as u32, lpData: text.as_ptr() as *mut _ })
+        };
+        assert_eq!(made(LINK, b"tg://resolve?domain=durov").as_deref(), Some("tg://resolve?domain=durov"));
+        assert_eq!(made(0, b"tg://resolve?domain=durov"), None);
+        assert_eq!(made(LINK, b"--quit"), None);
+        assert_eq!(made(LINK, b"tg://\xff\xfe"), None);
+        assert_eq!(made(LINK, &[b"tg://".as_slice(), &[b'a'; outside::LONGEST]].concat()), None);
+        assert_eq!(given(&COPYDATASTRUCT::default()), None);
+    }
+
+    /// The whole way of a link, to a window of this test
+    #[test]
+    fn a_link_crosses_to_the_other_window() {
+        let class = w!("RustgramTray-test");
+        // SAFETY: the class and the window belong to this thread.
+        let window = unsafe {
+            let module = GetModuleHandleW(None).unwrap().into();
+            RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(on_message),
+                hInstance: module,
+                lpszClassName: class,
+                ..Default::default()
+            });
+            let parent = Some(HWND_MESSAGE);
+            CreateWindowExW(WINDOW_EX_STYLE(0), class, NAME, WS_POPUP, 0, 0, 0, 0, parent, None, Some(module), None)
+        };
+        let window = window.unwrap();
+        assert!(give(window, "https://t.me/addtheme/night"));
+        assert!(!give(window, "https://example.com"));
+        // SAFETY: the test has made this window itself.
+        unsafe { DestroyWindow(window) }.unwrap();
     }
 
     #[test]

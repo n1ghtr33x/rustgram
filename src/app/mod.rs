@@ -9,5 +9,7 @@ pub mod legend;
 pub mod lock;
 pub mod login;
 pub mod notify;
+pub mod outside;
+pub mod protocol;
 pub mod switcher;
 pub mod tray;

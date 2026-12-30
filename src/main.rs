@@ -18,7 +18,7 @@ mod telegram;
 mod ui;
 
 use crate::{
-    app::{accounts, hidden, layout, login, tray},
+    app::{accounts, hidden, layout, login, outside, tray},
     calls::call_helper,
     kit::{emoji, input},
     media::attach,
@@ -53,7 +53,7 @@ fn main() {
     if std::env::args().nth(1).is_some_and(|arg| arg == call_helper::FLAG) {
         return call_helper::run();
     }
-    let said = |word: &str| std::env::args().any(|arg| arg == word);
+    let said = |word: &str| outside::words().any(|arg| arg == word);
     if said(tray::QUIT) {
         std::process::exit(if tray::finish_other() { 0 } else { 1 });
     }
@@ -61,15 +61,18 @@ fn main() {
         log::set_max_level(log::LevelFilter::Warn);
     }
     // `--demo` or `--demo=<chat id>` shows made-up chats and never touches the network.
-    let demo = std::env::args().find_map(|arg| {
+    let demo = outside::words().find_map(|arg| {
         let rest = arg.strip_prefix("--demo")?;
         Some(rest.strip_prefix('=').and_then(|id| id.parse().ok()))
     });
     // `--tray` lets the made-up chats have an icon near the clock too.
     let with_tray = demo.is_none() || said("--tray");
-    if with_tray && tray::wake_other() {
+    // `-- <link>` opens a link, in the copy that runs already if there is one.
+    let link = outside::given(std::env::args());
+    if with_tray && tray::wake_other(link.as_deref()) {
         return;
     }
+    link.into_iter().for_each(outside::wait);
     #[cfg(not(debug_assertions))]
     if demo.is_none() {
         tray::keep_errors();
@@ -200,6 +203,7 @@ fn main() {
                     shell.start_tray(window, cx);
                 }
                 shell.start_lock(window, cx);
+                shell.follow_outside(window, cx);
                 shell
             })
         });

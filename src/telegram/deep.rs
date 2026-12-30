@@ -3,6 +3,7 @@
 
 use crate::{
     kit::boxes::Dialog,
+    kit::lang::t,
     telegram::requests::wait_for_chat,
     ui::Rustgram,
     telegram::written::Written,
@@ -29,6 +30,10 @@ enum Place {
     Contacts,
     Calls,
     Group { channel: bool },
+    Me,
+    Language(String),
+    /// What Telegram, or nobody here, can do with it
+    Told(String),
     /// Nothing that can be shown here
     Unknown,
 }
@@ -97,6 +102,15 @@ async fn place(kind: Kind, client: i32) -> Result<Place, types::Error> {
         Kind::CallsPage(_) => Place::Calls,
         Kind::NewGroupChat => Place::Group { channel: false },
         Kind::NewChannelChat => Place::Group { channel: true },
+        Kind::MyProfilePage(_) => Place::Me,
+        Kind::LanguagePack(link) => Place::Language(link.language_pack_id),
+        // internalLinkTypeTheme: «TDLib has no theme support yet»
+        Kind::Theme(_) => Place::Told(t("own_link_theme").into()),
+        // HandleUnknown: Telegram knows what to say about links that came later.
+        Kind::UnknownDeepLink(link) => match functions::get_deep_link_info(link.link, client).await {
+            Ok(enums::DeepLinkInfo::DeepLinkInfo(info)) => Place::Told(info.text.text),
+            Err(_) => Place::Unknown,
+        },
         _ => Place::Unknown,
     })
 }
@@ -172,12 +186,55 @@ impl Rustgram {
             Place::Group { channel } => {
                 self.ask_manage(0, crate::groups::manage::Page::Create { channel }, window, cx)
             }
+            Place::Me => self.open_profile(self.me, cx),
+            Place::Language(pack) => {
+                // Lang::CloudManager::switchWithWarning
+                let english = match pack.as_str() {
+                    "ru" => false,
+                    "en" => true,
+                    _ => return self.ask(Dialog::Notice(t("lng_language_not_found").into()), window, cx),
+                };
+                match english == self.layout.english {
+                    true => self.ask(Dialog::Notice(t("lng_language_already").into()), window, cx),
+                    false => self.notify_user("Такие ссылки пока не поддерживаются".into(), cx),
+                }
+            }
+            Place::Told(text) => self.ask(Dialog::Notice(text), window, cx),
             Place::Unknown => match crate::messages::interact::web_address(&url) {
                 // Pages of Telegram's site and what is not supported here
                 Some(url) => self.ask(Dialog::Open(url), window, cx),
                 None => self.notify_user("Такие ссылки пока не поддерживаются".into(), cx),
             },
         }
+    }
+
+    /// Made-up chats have no Telegram that would tell what a link means, so
+    /// they know a few kinds: those that ask the user something.
+    pub fn open_demo_link(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        let (path, query) = crate::app::outside::parts(&url);
+        let said = |name: &str| {
+            let found = query.split('&').filter_map(|pair| pair.split_once('=')).find(|(key, _)| *key == name);
+            found.map_or("", |(_, value)| value).to_string()
+        };
+        let (path, last) = path.split_once('/').unwrap_or((path, ""));
+        let either = |value: String| if last.is_empty() { value } else { last.into() };
+        let kind = match path {
+            "proxy" | "socks" => {
+                let r#type = enums::ProxyType::Mtproto(types::ProxyTypeMtproto { secret: said("secret") });
+                let proxy = types::Proxy { server: said("server"), port: said("port").parse().unwrap_or(0), r#type };
+                return self.ask(Dialog::UseProxy(proxy), window, cx);
+            }
+            "join" | "joinchat" => {
+                let link = either(said("invite"));
+                let dialog = Dialog::Join { link, title: "Походы по выходным".into(), members: 128, request: false };
+                return self.ask(dialog, window, cx);
+            }
+            "setlanguage" => Kind::LanguagePack(types::InternalLinkTypeLanguagePack { language_pack_id: either(said("lang")) }),
+            "addtheme" => Kind::Theme(types::InternalLinkTypeTheme { theme_name: either(said("slug")) }),
+            _ => return self.notify_user("В примере ссылки на чаты не открываются".into(), cx),
+        };
+        // None of these kinds asks Telegram.
+        cx.spawn_in(window, async move |this, cx| follow(&this, kind, url, 0, cx).await).detach();
     }
 
     fn write_person(
@@ -246,5 +303,9 @@ mod tests {
         assert!(matches!(now(Kind::SavedMessages), Place::Saved));
         assert!(matches!(now(Kind::NewChannelChat), Place::Group { channel: true }));
         assert!(matches!(now(Kind::RestorePurchases), Place::Unknown));
+        let link = types::InternalLinkTypeTheme { theme_name: "night".into() };
+        assert!(matches!(now(Kind::Theme(link)), Place::Told(text) if !text.is_empty()));
+        let link = types::InternalLinkTypeLanguagePack { language_pack_id: "en".into() };
+        assert!(matches!(now(Kind::LanguagePack(link)), Place::Language(pack) if pack == "en"));
     }
 }
