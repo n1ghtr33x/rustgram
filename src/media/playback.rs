@@ -427,7 +427,9 @@ fn presser(
         cx.stop_propagation();
         let _ = view.update(cx, |this, cx| {
             // A picture that was sent as a file is looked at, not looked for in its folder.
-            if action != Action::Reveal || !this.view_file(chat, message, window, cx) {
+            let shown = action == Action::Reveal
+                && (this.view_file(chat, message, window, cx) || this.theme_file_view(chat, message, window, cx));
+            if !shown {
                 this.press(chat, message, file, action, cx);
             }
         });

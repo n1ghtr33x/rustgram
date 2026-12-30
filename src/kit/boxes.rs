@@ -166,6 +166,9 @@ pub enum Dialog {
     /// Windows decides whether it is night, and the user wants another theme
     /// (or, with none, the other time of day): the main button ends that.
     AutoNight(Option<crate::kit::theme::Theme>),
+    /// What a theme from a file looks like, and whether to keep it once it is on
+    ThemeFile(crate::settings::window::ThemeFile),
+    ThemeKeep(crate::settings::window::ThemeKeep),
     /// An accent colour of the user's own for the theme that is on
     Accent(crate::kit::theme::editor::Editor),
     /// The family that everything is written in
@@ -565,6 +568,9 @@ impl Rustgram {
         if let Some(Dialog::Contacts(crate::people::contacts::Contacts::Making(page))) = &closed {
             self.making_closed(page, window, cx);
         }
+        if let Some(Dialog::ThemeKeep(keep)) = &closed {
+            self.theme_file_back(keep, cx);
+        }
         cx.notify();
     }
 
@@ -725,6 +731,8 @@ impl Rustgram {
             }
             Dialog::Stickers(set) => self.keep_set(set, cx),
             Dialog::AutoNight(theme) => self.theme_auto_off(theme, cx),
+            Dialog::ThemeFile(file) => self.theme_file_try(file, window, cx),
+            Dialog::ThemeKeep(keep) => self.theme_file_keep(keep, cx),
             Dialog::Accent(editor) => self.theme_accent_choose(editor.color(), cx),
             Dialog::Font(fonts) => self.font_save(fonts.family(), cx),
             Dialog::Wallpaper(_) => {}
@@ -1285,6 +1293,12 @@ impl Rustgram {
                 let words = text(t("lng_settings_auto_night_warning").into());
                 ("", words, t("lng_settings_auto_night_disable"), "lightButtonFg")
             }
+            Dialog::ThemeFile(file) => {
+                (t("lng_theme_preview_title"), self.theme_file_box(file), t("lng_theme_preview_apply"), "lightButtonFg")
+            }
+            Dialog::ThemeKeep(keep) => {
+                (t("lng_theme_sure_keep"), self.theme_keep_box(keep), t("lng_theme_keep_changes"), "lightButtonFg")
+            }
             // ColorsPalette::selectCustom
             Dialog::Accent(editor) => {
                 use crate::kit::lang::t;
@@ -1378,7 +1392,11 @@ impl Rustgram {
                 ("", text(t(asked.words).into()), t("lng_record_lock_discard"), "attentionButtonFg")
             }
         };
-        let cancel = if action.is_empty() { t("lng_close") } else { t("lng_cancel") };
+        let cancel = match dialog {
+            Dialog::ThemeKeep(_) => t("lng_theme_revert"),
+            _ if action.is_empty() => t("lng_close"),
+            _ => t("lng_cancel"),
+        };
         // boxWideWidth, and nothing around what it shows
         let wallpaper = matches!(dialog, Dialog::Wallpaper(_));
         let passing = matches!(dialog, Dialog::Forward { .. });
@@ -1388,7 +1406,7 @@ impl Rustgram {
                 Dialog::Stats(_) => crate::groups::stats::WIDTH,
                 Dialog::Wallpaper(_) => 364.,
                 // colorEditWidth
-                Dialog::Accent(_) => 390.,
+                Dialog::Accent(_) | Dialog::ThemeFile(_) => 390.,
                 _ => 320.,
             }))
             .rounded(px(8.)) // boxRadius
@@ -1411,6 +1429,8 @@ impl Rustgram {
             })
             .child(
                 buttons()
+                    // addLeftButton
+                    .children(self.wallpaper_share(cx).map(|share| share.mr_auto()))
                     .child(
                         button("box-cancel", cancel, "lightButtonFg")
                             .on_click(cx.listener(|this, _, window, cx| this.close_dialog(window, cx))),
@@ -1437,7 +1457,8 @@ impl Rustgram {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 // Paying takes a click on the button. A button that the
                 // keys have come to is pressed by Enter itself.
-                let paying = matches!(this.dialog, Some(Dialog::Pay(_)));
+                // Nor is a theme kept by a key that is still held.
+                let paying = matches!(this.dialog, Some(Dialog::Pay(_) | Dialog::ThemeKeep(_)));
                 let own = this.dialog_focus.is_focused(window);
                 if event.keystroke.key == "enter" && !paying && own {
                     cx.stop_propagation();

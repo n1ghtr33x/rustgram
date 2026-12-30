@@ -36,6 +36,8 @@ pub struct Wall {
     pub dim: i32,
     /// The wallpaper of this theme is meant
     theme: String,
+    /// What a link to it calls it, if there can be one
+    pub name: String,
     /// It is made for the night, and it is one of those that everybody has
     pub night: bool,
     pub offered: bool,
@@ -126,6 +128,8 @@ impl Wall {
             ready: [document.and_then(|document| here(&document.document)), thumb.and_then(|thumb| here(&thumb.file))],
             dim,
             theme,
+            // WallPaper::hasShareUrl: colours alone have no link.
+            name: document.map_or_else(String::new, |_| background.name.clone()),
             night: background.is_dark,
             offered: background.is_default,
         }
