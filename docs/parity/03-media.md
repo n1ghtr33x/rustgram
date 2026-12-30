@@ -177,7 +177,7 @@
 | Предел размера для автозагрузки файлов, видео, музыки | boxes/auto_download_box.cpp:153, :234, :250 | media/options.rs:63, :91; media/boxes.rs:290 | есть | – | – | редкое |
 | Переключатели автовоспроизведения GIF и видео | boxes/auto_download_box.cpp:242, data/data_auto_download.cpp:356 | media/autoplay.rs:127; media/boxes.rs:290 | есть | – | – | вид |
 | Управление кэшем: размер по видам, пределы размера и срока | settings/sections/settings_local_storage.cpp:148, :181 | media/cache.rs:439, :477, :509, :595; settings/window/storage.rs:130 | есть | – | – | редкое |
-| Энергосбережение: отключить анимации стикеров, эмодзи, автовоспроизведение | settings/settings_power_saving.cpp:36, :146 | media/power.rs:103, :115, :238; media/motion.rs:530; settings/window/storage.rs:134 | частично | «меню реакций» и «спойлер» сохраняются, но `power::saves` ещё не спрашивают messages/reactions.rs и kit/particles.rs; «звонков» и «фото профиля» нет: там ничего не движется | S | редкое |
+| Энергосбережение: отключить анимации стикеров, эмодзи, автовоспроизведение | settings/settings_power_saving.cpp:36, :146 | media/power.rs:103, :115, :238; media/motion.rs:530; settings/window/storage.rs:134 | есть | пунктов «звонки» и «фото профиля» нет: там ничего не движется | – | редкое |
 
 ## Истории: лента и просмотр
 
