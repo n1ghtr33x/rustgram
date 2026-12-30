@@ -14,7 +14,7 @@ use crate::{
     ui::Rustgram,
 };
 use futures::{FutureExt as _, StreamExt as _, channel::mpsc};
-use gpui::{App, Bounds, Context, Entity, Window, WindowHandle, px, size};
+use gpui::{App, AsyncApp, Bounds, Context, Entity, Window, WindowHandle, px, size};
 use serde_json::{Value, json};
 use std::{collections::HashSet, path::PathBuf, rc::Rc, time::{Duration, Instant}};
 use tdlib_rs::{enums, functions, types};
@@ -118,6 +118,10 @@ pub struct Gate {
     pub write: Option<bool>,
     /// The bot is not in the menu yet that it is opened from.
     pub menu: Option<Join>,
+    /// Whether the user has ticked the terms of `Join::Warned`, or has
+    /// pressed the button without that
+    pub agreed: bool,
+    pub missed: bool,
 }
 
 /// How a bot asks for its place in a menu
@@ -126,7 +130,8 @@ pub enum Join {
     Attach,
     Side,
     /// Telegram wants its own words there about apps that are not from it.
-    Warned,
+    /// The bot may be in the menu already.
+    Warned { added: bool },
 }
 
 pub fn theme() -> types::ThemeParameters {
@@ -297,7 +302,9 @@ impl Rustgram {
             match launch.from {
                 From::Link { .. } => gate.write = Some(true),
                 From::Attach { .. } if !self.trusted_bots.contains(&launch.bot) => gate.menu = Some(Join::Attach),
-                From::Side if !self.trusted_bots.contains(&launch.bot) => gate.menu = Some(Join::Warned),
+                From::Side if !self.trusted_bots.contains(&launch.bot) => {
+                    gate.menu = Some(Join::Warned { added: false })
+                }
                 _ => {}
             }
             return self.ask_launch(launch, gate, window, cx);
@@ -363,9 +370,14 @@ impl Rustgram {
 
     /// The user has agreed.
     pub fn launch_agreed(&mut self, launch: Launch, gate: Gate, window: &mut Window, cx: &mut Context<Self>) {
-        let write = gate.write == Some(true);
+        // The terms allow the bot to write.
+        let write = gate.write == Some(true) || matches!(gate.menu, Some(Join::Warned { .. }));
         self.trust(launch.bot, cx);
-        let Some(join) = gate.menu else { return self.run_app(launch, write, window, cx) };
+        let join = match gate.menu {
+            None => return self.run_app(launch, write, window, cx),
+            Some(Join::Warned { added: true }) => return self.run_app(launch, false, window, cx),
+            Some(join) => join,
+        };
         let done = if join == Join::Attach { "lng_bot_add_to_menu_done" } else { "lng_bot_add_to_side_menu_done" };
         let Some(client) = self.client_id() else {
             self.notify_user(t(done).into(), cx);
@@ -388,6 +400,17 @@ impl Rustgram {
         if !self.trusted_bots.insert(bot) {
             return;
         }
+        // Each window writes down all that it knows.
+        let (number, others) = (self.number, self.room_others(cx));
+        cx.defer(move |cx| {
+            for view in others {
+                view.update(cx, |other, _| {
+                    if other.number == number {
+                        other.trusted_bots.insert(bot);
+                    }
+                });
+            }
+        });
         if let Some(client) = self.client_id().filter(|_| self.bots.known) {
             let all: Vec<String> = self.trusted_bots.iter().map(i64::to_string).collect();
             let value = enums::OptionValue::String(types::OptionValueString { value: all.join(",") });
@@ -468,7 +491,7 @@ impl Rustgram {
                 match WebPage::open(handle, back, page, &folder, sender) {
                     Ok((page, end)) => Ok((window, panel, Rc::new(page), end)),
                     Err(error) => {
-                        let _ = cx.update(|_, cx| panel::close(window, cx));
+                        AsyncApp::update(cx, |cx| panel::close(window, cx));
                         Err(error)
                     }
                 }
@@ -533,7 +556,8 @@ impl Rustgram {
                     }
                 }
             }
-            let _ = cx.update(|_, cx| panel::close(panel_window, cx));
+            // The window that it was opened from may be gone already.
+            AsyncApp::update(cx, |cx| panel::close(panel_window, cx));
         })
         .detach();
     }
@@ -620,10 +644,12 @@ impl Rustgram {
         }
     }
 
-    /// Brings the main window to the front with the account of the page,
-    /// because a box has opened there.
+    /// Brings the window to the front that the page was opened from, because a
+    /// box has opened there. The main one shows the account of the page then.
     pub(super) fn come_forward(&self, window: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(Ask::Show(self.number));
+        if self.windows.kind.is_none() {
+            cx.emit(Ask::Show(self.number));
+        }
         crate::app::keys::Keys::guard_enter(cx);
         if !hidden::on() {
             window.activate_window();
@@ -707,7 +733,7 @@ pub(super) async fn named_user(name: String, client: i32) -> Option<i64> {
 /// Whether the user has to be asked about the place of a bot in a menu
 fn join(bot: &types::AttachmentMenuBot, side: bool) -> Option<Join> {
     match (bot.is_added, side) {
-        (_, true) if bot.show_disclaimer_in_side_menu => Some(Join::Warned),
+        (added, true) if bot.show_disclaimer_in_side_menu => Some(Join::Warned { added }),
         (true, _) => None,
         (false, true) => Some(Join::Side),
         (false, false) => Some(Join::Attach),
@@ -784,6 +810,6 @@ mod tests {
         assert_eq!((join(&bot, false), join(&bot, true)), (None, None));
         // Telegram wants its words to be read even about a bot that is there.
         bot.show_disclaimer_in_side_menu = true;
-        assert_eq!((join(&bot, false), join(&bot, true)), (None, Some(Join::Warned)));
+        assert_eq!((join(&bot, false), join(&bot, true)), (None, Some(Join::Warned { added: true })));
     }
 }

@@ -280,6 +280,7 @@ impl Room {
                 this.windows.first = message;
                 this.room_show(window, cx);
             }
+            this.put_carried(cx);
         });
         if !hidden::on() {
             window.activate_window();
@@ -704,6 +705,7 @@ impl Shell {
                     0 => this.open(chat, window, cx),
                     _ => this.show_message(chat, message, window, cx),
                 }
+                this.put_carried(cx);
             });
             if !hidden::on() {
                 window.activate_window();
@@ -985,9 +987,11 @@ impl Rustgram {
         !self.record_first(window, cx, |_, window, _| window.remove_window())
     }
 
-    /// The window is gone: the draft is saved, the chat is closed, and nothing is heard.
+    /// The window is gone: the draft is saved, the chat is closed, and nothing
+    /// is heard. The pages that bots have opened from it go with it.
     fn room_end(&mut self, cx: &mut Context<Self>) {
         self.viewer_window_close(cx);
+        self.close_all_web(cx);
         self.stop_playing(cx);
         self.play_nothing_later();
         (self.shown, self.active) = (false, false);

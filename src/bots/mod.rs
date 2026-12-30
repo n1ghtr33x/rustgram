@@ -27,6 +27,8 @@ pub struct Bots {
     asked: u64,
     /// The app that opens now fills the screen.
     full: bool,
+    /// Whether something was in the composer when it changed last
+    filled: bool,
     /// What the apps have put on the disk since the start
     files: Vec<files::Taken>,
     /// What bots say about themselves, by their chats

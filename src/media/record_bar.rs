@@ -28,8 +28,8 @@ use crate::{
     ui::{Rustgram, Thread},
 };
 use gpui::{
-    AnyElement, App, Bounds, BoxShadow, Context, Div, FocusHandle, Focusable, FontWeight, HighlightStyle, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, PathBuilder, Pixels, Point, RenderImage, Stateful, StyledText, Window, canvas, div, img,
+    AnyElement, App, Bounds, BoxShadow, Context, Div, FocusHandle, Focusable, FontWeight, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, PathBuilder, Pixels, Point, RenderImage, Stateful, Window, canvas, div, img,
     point, prelude::*, px,
 };
 use std::{
@@ -93,19 +93,6 @@ fn glide(run: &Cell<Run>, to: f32, ms: u64) -> (f32, bool) {
     let shown = now.step(to, ms, Instant::now());
     run.set(now);
     shown
-}
-
-/// A text without the pairs of stars around its bold words, and where those are
-fn marked(text: &str) -> (String, Vec<std::ops::Range<usize>>) {
-    let (mut plain, mut strong) = (String::new(), Vec::new());
-    for (i, part) in text.split("**").enumerate() {
-        let from = plain.len();
-        plain.push_str(part);
-        if i % 2 == 1 {
-            strong.push(from..plain.len());
-        }
-    }
-    (plain, strong)
 }
 
 /// The recording in progress and the button that controls it.
@@ -1254,10 +1241,8 @@ impl Rustgram {
             let (bg, fg) = (c("importantTooltipBg"), c("importantTooltipFg"));
             // No wider than the chat beside the button
             let most = (self.recordings.place.get().size.width.as_f32() - side - 40.).clamp(80., 280.);
-            let (words, strong) = marked(t(words));
-            let (wide, _, _) = crate::ui::measure(&words, most, FontWeight::SEMIBOLD, window);
-            let bold = HighlightStyle { font_weight: Some(FontWeight::SEMIBOLD), ..HighlightStyle::default() };
-            let words = StyledText::new(words).with_highlights(strong.into_iter().map(|range| (range, bold)));
+            let (wide, _, _) = crate::ui::measure(&t(words).replace("**", ""), most, FontWeight::SEMIBOLD, window);
+            let words = crate::kit::emoji::rich(t(words));
             let arrow = canvas(
                 |_, _, _| {},
                 move |bounds, _, window, _| {
@@ -1538,12 +1523,6 @@ impl Rustgram {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn stars_make_words_bold() {
-        assert_eq!(marked("Так **исчезло** оно"), ("Так исчезло оно".into(), vec![7..21]));
-        assert_eq!(marked("Просто"), ("Просто".into(), vec![]));
-    }
 
     /// checkTipRequired: 120 ms until the bar comes and 200 ms of sound
     #[test]

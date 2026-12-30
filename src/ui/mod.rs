@@ -513,7 +513,9 @@ impl Rustgram {
             InputEvent::PastedFiles => this.paste_photos(window, cx),
             InputEvent::Changed => {
                 // A draft that was put there is not typing.
-                if this.composer.read(cx).text() != this.drafts.restored {
+                let typed = this.composer.read(cx).text() != this.drafts.restored;
+                this.fold_bot_keyboard(typed, cx);
+                if typed {
                     this.tell_typing(cx);
                     this.update_hints(cx);
                     this.update_inline(cx);

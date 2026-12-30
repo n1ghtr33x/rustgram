@@ -10,7 +10,8 @@ use crate::{
         webapp::{Gate, Join, Launch, Pending},
     },
     kit::{
-        boxes::{Dialog, checkbox, label},
+        boxes::{Dialog, checkbox_of, label, label_rich},
+        emoji::rich,
         input::TextInput,
         lang::{t, tf},
         theme::c,
@@ -89,6 +90,8 @@ pub enum Goal {
     Add(Adding),
     /// The rights of a bot in the chat
     Rights(Giving),
+    /// Whether it really becomes an administrator, over the box with its rights
+    Certain(Giving),
     /// The bot becomes a member.
     Invite { bot: i64, chat: i64, start: String },
     Own(Own),
@@ -118,6 +121,18 @@ impl Hand {
     /// boxWideWidth for EditAdminBox, and boxWidth
     pub fn width(&self) -> f32 {
         if matches!(self.goal, Goal::Rights(_)) { 364. } else { 320. }
+    }
+
+    /// Whether the main button has nothing to do yet: nobody is chosen, or the
+    /// terms are not agreed to, which is told then.
+    pub fn misses(&mut self) -> bool {
+        match &mut self.goal {
+            Goal::Launch(_, gate @ Gate { menu: Some(Join::Warned { .. }), agreed: false, .. }) => {
+                gate.missed = true;
+                true
+            }
+            _ => self.to.is_empty(),
+        }
     }
 
     /// The colour of the main button
@@ -473,7 +488,7 @@ impl Rustgram {
                         None => {}
                     }
                 }
-                ("", label(&words.replace("**", "")), t("lng_request_peer_confirm_send"))
+                ("", label_rich(&words), t("lng_request_peer_confirm_send"))
             }
             Goal::Make(_, want) => {
                 let channel = matches!(want, Want::Chat { channel: true, .. });
@@ -507,13 +522,17 @@ impl Rustgram {
             Goal::Score { .. } => (t("lng_forward_choose"), self.hand_list(hand, cx), send("lng_send_button")),
             Goal::Drop { bot, side } => {
                 let words = if *side { "lng_bot_remove_from_side_menu_sure" } else { "lng_bot_remove_from_menu_sure" };
-                ("", label(&tf(words, &[("bot", &self.chat_name(*bot))]).replace("**", "")), t("lng_box_remove"))
+                ("", label_rich(&tf(words, &[("bot", &self.chat_name(*bot))])), t("lng_box_remove"))
             }
             Goal::Add(adding) => {
                 let title = if adding.channel.is_some() { "lng_bot_choose_chat" } else { "lng_bot_choose_group" };
                 (t(title), self.hand_list(hand, cx), "")
             }
             Goal::Rights(giving) => self.giving_box(giving, hand.scale, cx),
+            Goal::Certain(giving) => {
+                let words = if giving.channel { "lng_bot_sure_add_text_channel" } else { "lng_bot_sure_add_text_group" };
+                ("", label_rich(&tf(words, &[("group", &format!("**{}**", self.chat_name(giving.chat)))])), t("lng_box_ok"))
+            }
             Goal::Invite { chat, .. } => {
                 let words = tf("lng_bot_sure_invite", &[("group", &self.chat_name(*chat))]);
                 ("", label(&words), t("lng_box_ok"))
@@ -531,15 +550,16 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) -> (&'static str, Div, &'static str) {
         let name = self.chat_name(launch.bot);
+        if let Some(Join::Warned { added }) = gate.menu {
+            return self.terms_box(&name, gate, added, scale, cx);
+        }
         let photo = self.chat(launch.bot).and_then(|chat| chat.photo.as_ref());
         let photo = photo.or_else(|| self.files.get(&self.people.get(&launch.bot)?.photo));
         let about = match gate.menu {
             None => tf("lng_profile_open_app_about", &[("terms", t("lng_profile_open_app_terms"))]),
-            Some(Join::Attach) => tf("lng_bot_add_to_menu", &[("bot", &name)]),
-            Some(Join::Side) => tf("lng_bot_add_to_side_menu", &[("bot", &name)]),
-            Some(Join::Warned) => t("lng_mini_apps_disclaimer_text").into(),
+            Some(Join::Attach) => tf("lng_bot_add_to_menu", &[("bot", &format!("**{name}**"))]),
+            Some(_) => tf("lng_bot_add_to_side_menu", &[("bot", &format!("**{name}**"))]),
         };
-        let terms = matches!(gate.menu, None | Some(Join::Warned));
         let face = div()
             .flex()
             .flex_col()
@@ -558,8 +578,8 @@ impl Rustgram {
             )
             .child(small(t("own_app_learns").into()).text_center());
         let write = gate.write.map(|on| {
-            let words = tf("lng_url_auth_allow_messages", &[("bot", &name)]).replace("**", "");
-            checkbox("app-write", words, on, scale).on_click(cx.listener(|this, _, _, cx| {
+            let words = tf("lng_url_auth_allow_messages", &[("bot", &format!("**{name}**"))]);
+            checkbox_of("app-write", rich(&words), on, scale).on_click(cx.listener(|this, _, _, cx| {
                 if let Some(Goal::Launch(_, gate)) = this.goal() {
                     gate.write = gate.write.map(|on| !on);
                 }
@@ -568,8 +588,8 @@ impl Rustgram {
         });
         let body = div()
             .child(face)
-            .child(label(&about.replace("**", "")))
-            .when(terms, |el| {
+            .child(label_rich(&about))
+            .when(gate.menu.is_none(), |el| {
                 el.child(
                     div()
                         .id("app-terms")
@@ -582,13 +602,44 @@ impl Rustgram {
                 )
             })
             .children(write);
-        let action = match gate.menu {
-            None => "lng_view_button_bot_app",
-            Some(Join::Warned) => "lng_continue",
-            Some(_) => "lng_contact_add",
-        };
-        let title = if gate.menu == Some(Join::Warned) { t("lng_mini_apps_disclaimer_title") } else { "" };
-        (title, body, t(action))
+        let action = if gate.menu.is_none() { "lng_view_button_bot_app" } else { "lng_contact_add" };
+        ("", body, t(action))
+    }
+
+    /// FillDisclaimerBox: what is said about apps that are not from Telegram,
+    /// and nothing goes on without a tick under it.
+    fn terms_box(
+        &self,
+        bot: &str,
+        gate: Gate,
+        added: bool,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> (&'static str, Div, &'static str) {
+        let (before, after) = t("lng_mini_apps_disclaimer_button").split_once("{link}").unwrap_or_default();
+        let link = div()
+            .id("app-terms")
+            .text_color(c("windowActiveTextFg"))
+            .hover(|el| el.underline())
+            .child(t("lng_mini_apps_disclaimer_link"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.open_address(t("lng_mini_apps_tos_url"), cx)
+            }));
+        let words = div().flex().flex_wrap().child(before.to_string()).child(link).child(after.to_string());
+        let words = words.when(gate.missed, |el| el.text_color(c("boxTextFgError")));
+        let agree = checkbox_of("app-agree", words, gate.agreed, scale).on_click(cx.listener(|this, _, _, cx| {
+            if let Some(Goal::Launch(_, gate)) = this.goal() {
+                (gate.agreed, gate.missed) = (!gate.agreed, false);
+            }
+            cx.notify();
+        }));
+        let place = tf("lng_bot_will_be_added", &[("bot", &format!("**{bot}**"))]);
+        let body = div()
+            .child(label_rich(t("lng_mini_apps_disclaimer_text")))
+            .child(agree)
+            .when(!added, |el| el.child(label_rich(&place).mt(px(24.))));
+        (t("lng_mini_apps_disclaimer_title"), body, t("lng_box_ok"))
     }
 
     pub fn hand_over(&mut self, hand: Hand, cx: &mut Context<Self>) {
@@ -609,6 +660,13 @@ impl Rustgram {
         if !hand.goal.has_list() && hand.since.elapsed() < super::panel::GRACE {
             hand.since = Instant::now();
             return self.ask(Dialog::Hand(hand), window, cx);
+        }
+        if let Goal::Rights(giving) = &hand.goal
+            && giving.asks()
+        {
+            let giving = giving.clone();
+            self.ask(Dialog::Hand(hand), window, cx);
+            return self.ask_goal(Goal::Certain(giving), window, cx);
         }
         let Hand { goal, to, find, .. } = hand;
         let first = to.first().copied().unwrap_or_default();
@@ -651,7 +709,7 @@ impl Rustgram {
             }
             Goal::Drop { bot, .. } => self.drop_menu_bot(bot, cx),
             Goal::Add(adding) => self.add_bot_to(adding, first, window, cx),
-            Goal::Rights(giving) => self.give_rights(giving, window, cx),
+            Goal::Rights(giving) | Goal::Certain(giving) => self.give_rights(giving, window, cx),
             Goal::Invite { bot, chat, start } => self.bring_bot(bot, chat, start, window, cx),
             Goal::Own(own) => self.save_own(own, cx),
         }

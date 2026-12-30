@@ -42,13 +42,24 @@ pub struct Adding {
 /// The rights of a bot in a chat, while the user looks at them
 #[derive(Clone, Debug)]
 pub struct Giving {
-    bot: i64,
-    chat: i64,
+    pub bot: i64,
+    pub chat: i64,
     start: String,
-    channel: bool,
+    pub channel: bool,
+    /// Whether the bot is no administrator there yet
+    fresh: bool,
+    /// Whether it becomes one, or a member as anybody else
+    admin: bool,
     /// What the user may give there
     power: Power,
     rights: Rights,
+}
+
+impl Giving {
+    /// Whether the user is asked once more
+    pub fn asks(&self) -> bool {
+        self.fresh && self.admin
+    }
 }
 
 /// One right: its words in a group, in a channel, and as a part of a sentence
@@ -235,7 +246,7 @@ impl Rustgram {
             }
             return self.ask_goal(Goal::Invite { bot, chat, start }, window, cx);
         };
-        let mut giving = Giving { bot, chat, start, channel, power, rights };
+        let mut giving = Giving { bot, chat, start, channel, fresh: true, admin: true, power, rights };
         let Some(client) = self.client() else { return self.ask_goal(Goal::Rights(giving), window, cx) };
         cx.spawn_in(window, async move |this, cx| {
             // What the bot can do there already stays.
@@ -248,6 +259,7 @@ impl Rustgram {
                     *(right.of)(&mut giving.rights) |= *(right.of)(&mut had);
                 }
                 giving.rights.is_anonymous |= had.is_anonymous;
+                giving.fresh = false;
             }
             let _ = this.update_in(cx, |this, window, cx| this.ask_goal(Goal::Rights(giving), window, cx));
         })
@@ -285,7 +297,10 @@ impl Rustgram {
     }
 
     pub(super) fn give_rights(&mut self, giving: Giving, window: &mut Window, cx: &mut Context<Self>) {
-        let Giving { bot, chat, start, channel, power, mut rights } = giving;
+        let Giving { bot, chat, start, channel, admin, power, mut rights, .. } = giving;
+        if !admin {
+            return self.bring_bot(bot, chat, start, window, cx);
+        }
         // What the user could not see is not given behind their back.
         for right in &RIGHTS {
             let shown = !(if channel { right.channel } else { right.group }).is_empty();

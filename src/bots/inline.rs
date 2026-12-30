@@ -12,7 +12,7 @@ use gpui::{
     AnyElement, Context, Div, Focusable, FontWeight, ScrollHandle, Stateful, Window, div, img,
     prelude::*, px,
 };
-use std::{collections::HashMap, time::Duration};
+use std::{cell::RefCell, collections::HashMap, time::Duration};
 use tdlib_rs::{
     enums::{
         self, InlineQueryResult as Answer, InlineQueryResults, InlineQueryResultsButtonType,
@@ -51,8 +51,12 @@ pub struct Inline {
     number: u64,
     /// Bots that were used, the latest first
     pub recent: Option<Vec<i64>>,
-    /// Goes into the field of the chat that is opened next
-    pub carry: Option<String>,
+}
+
+thread_local! {
+    /// A question for a bot on its way into the field of a chat, by the
+    /// account and the chat: that one may open in another window.
+    static CARRY: RefCell<Option<(u32, i64, String)>> = const { RefCell::new(None) };
 }
 
 struct Found {
@@ -478,13 +482,21 @@ impl Rustgram {
             return self.notify_user(t("own_bot_without_name").into(), cx);
         }
         let text = format!("@{name} {question}");
+        CARRY.set(Some((self.number, chat, text)));
         if self.selected != Some(chat) {
-            self.inline.carry = Some(text);
             self.section_forward();
             return self.open(chat, window, cx);
         }
-        self.composer.update(cx, |field, cx| field.set(&text, cx));
+        self.put_carried(cx);
         window.focus(&self.composer.focus_handle(cx), cx);
+    }
+
+    /// The question for a bot has come into its chat.
+    pub fn put_carried(&mut self, cx: &mut Context<Self>) {
+        let here = |(number, chat, _): &mut (u32, i64, String)| (*number, Some(*chat)) == (self.number, self.selected);
+        if let Some((.., text)) = CARRY.with_borrow_mut(|carried| carried.take_if(here)) {
+            self.composer.update(cx, |field, cx| field.set(&text, cx));
+        }
     }
 
     /// What an answer of the list plays, for the player and the viewer

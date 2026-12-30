@@ -2,16 +2,17 @@
 //! one's own picture for a contact.
 
 use crate::{
-    kit::boxes::{Dialog, checkbox, label},
+    kit::boxes::{Dialog, button, checkbox, label_rich},
     kit::emoji,
+    kit::icons::icon,
     kit::lang::{t, tf},
     telegram::model::ReactionKind,
     messages::rich::Link,
-    settings::window::row,
+    settings::window::{row, toggle},
     kit::theme::c,
-    ui::Rustgram,
+    ui::{Rustgram, rounded_avatar},
 };
-use gpui::{Context, Div, Window, div, prelude::*, px};
+use gpui::{Context, Div, FontWeight, Stateful, Window, div, prelude::*, px};
 use std::time::{Duration, Instant};
 use tdlib_rs::{
     enums::{HttpUrl, LoginUrlInfo},
@@ -46,10 +47,17 @@ pub struct Login {
     sure: bool,
     /// The link that was followed, unless it is a button under a message
     link: Option<String>,
-    /// The program and the system, the address and the place of who signs in
-    from: [String; 2],
+    /// The system and the program, the address and the place of who signs in
+    from: [[String; 2]; 2],
     /// Since when it can be read
     since: Instant,
+}
+
+impl Login {
+    /// Whether the box is `login_details`
+    pub fn has_details(&self) -> bool {
+        self.link.is_some() && !self.sure
+    }
 }
 
 /// A page can bring the box where the user is about to press: that long a
@@ -181,27 +189,21 @@ impl Rustgram {
             return;
         }
         let link = Some(url.clone());
-        let login = move |info: types::LoginUrlInfoRequestConfirmation| {
-            let both = |one: String, other: String| match (one.is_empty(), other.is_empty()) {
-                (false, false) => format!("{one}, {other}"),
-                _ => one + &other,
-            };
-            Login {
-                chat: 0,
-                message: 0,
-                button: 0,
-                url: info.url,
-                domain: info.domain,
-                bot: info.bot_user_id,
-                asks: info.request_write_access,
-                enter: true,
-                write: false,
-                phone: info.request_phone_number_access,
-                sure: false,
-                link,
-                from: [both(info.browser, info.platform), both(info.ip_address, info.location)],
-                since: Instant::now(),
-            }
+        let login = move |info: types::LoginUrlInfoRequestConfirmation| Login {
+            chat: 0,
+            message: 0,
+            button: 0,
+            url: info.url,
+            domain: info.domain,
+            bot: info.bot_user_id,
+            asks: info.request_write_access,
+            enter: true,
+            write: false,
+            phone: info.request_phone_number_access,
+            sure: false,
+            link,
+            from: [[info.platform, info.browser], [info.ip_address, info.location]],
+            since: Instant::now(),
         };
         let Some(client) = self.client() else {
             let info = types::LoginUrlInfoRequestConfirmation {
@@ -242,7 +244,7 @@ impl Rustgram {
         if login.sure {
             let phone = self.people.get(&self.me).map(|me| format!("+{}", me.phone)).unwrap_or_default();
             let words = tf("lng_url_auth_phone_sure_text", &[("domain", &login.domain), ("phone", &phone)]);
-            return (t("lng_url_auth_phone_sure_title"), label(&words.replace("**", "")), t("lng_allow_bot"));
+            return (t("lng_url_auth_phone_sure_title"), label_rich(&words), t("lng_allow_bot"));
         }
         let me = self.people.get(&self.me).map(|me| me.name.clone()).unwrap_or_default();
         let bot = self.people.get(&login.bot).map(|bot| bot.name.clone());
@@ -266,41 +268,106 @@ impl Rustgram {
             let label = format!("Разрешить «{bot}» писать мне");
             turn("login-write", label, login.write, |login| &mut login.write)
         });
-        // AddAuthInfoRow: from where somebody signs in
-        let rows = ["lng_url_auth_device_label", "lng_url_auth_ip_label"].into_iter().zip(&login.from);
-        let rows: Vec<Div> = rows
-            .filter(|(_, value)| !value.is_empty())
-            .map(|(name, value)| {
-                div()
-                    .mt(px(8.))
-                    .flex()
-                    .gap(px(12.))
-                    .child(div().flex_none().w(px(90.)).text_color(c("windowSubTextFg")).child(t(name)))
-                    .child(div().min_w_0().child(value.clone()))
-            })
-            .collect();
-        let seen = !rows.is_empty();
-        let small = |words: &'static str| div().mt(px(12.)).text_color(c("windowSubTextFg")).child(words);
-        // Nothing opens here then: it is that device which gets in.
-        let elsewhere = login.link.is_some();
-        let words = match elsewhere {
-            true => tf("own_login_elsewhere", &[("domain", &login.domain), ("user", &me)]),
-            false => format!("Открыть {} в браузере?", login.domain),
-        };
         let body = div()
-            .child(words)
-            .when(!elsewhere, |el| el.child(enter))
+            .child(format!("Открыть {} в браузере?", login.domain))
+            .child(enter)
             .children(write)
-            .children(rows)
-            .when(seen, |el| el.child(small(t("lng_url_auth_login_attempt"))))
-            .when(login.enter && !login.phone, |el| {
-                el.child(small("Сайт узнает ваше имя, имя пользователя и фото, но не номер телефона."))
-            })
-            .when(login.enter && login.phone, |el| {
-                let words = t("lng_url_auth_site_access").replace("**", "");
+            .when(login.enter, |el| {
+                let words = "Сайт узнает ваше имя, имя пользователя и фото, но не номер телефона.";
                 el.child(div().mt(px(12.)).text_color(c("windowSubTextFg")).child(words))
             });
-        ("Вход на сайт", body, if elsewhere { t("lng_url_auth_login_button") } else { "Открыть" })
+        ("Вход на сайт", body, "Открыть")
+    }
+
+    /// Nothing opens here when a link asks: it is another device that gets
+    /// in, so the box is about that one. UrlAuthBox::ShowDetails, the whole
+    /// box with its buttons.
+    pub fn login_details(&self, login: &Login, scale: f32, cx: &mut Context<Self>) -> Div {
+        let bot = self.chat_name(login.bot);
+        let face = |id: i64, name: &str, side: f32, round: f32| {
+            let photo = self.chat(id).and_then(|chat| chat.photo.as_ref());
+            let photo = photo.or_else(|| self.files.get(&self.people.get(&id)?.photo));
+            rounded_avatar(id, name, photo, side, side * round)
+        };
+        // SwitchableUserpicButton: whose account it is
+        let me = self.people.get(&self.me).map(|me| me.name.clone()).unwrap_or_default();
+        let account = div().absolute().right(px(18.)).top(px(12.)).child(face(self.me, &me, 22., 0.5));
+        let (before, after) = t("lng_url_auth_login_title").split_once("{domain}").unwrap_or_default();
+        let site = format!("https://{}", login.domain);
+        let domain = div()
+            .id("login-domain")
+            .cursor_pointer()
+            .text_color(c("windowActiveTextFg"))
+            .hover(|el| el.underline())
+            .child(login.domain.clone())
+            .on_click(cx.listener(move |this, _, _, cx| this.open_address(&site, cx)));
+        let title = div()
+            .flex()
+            .flex_wrap()
+            .justify_center()
+            .text_size(px(16.))
+            .line_height(px(22.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(c("boxTitleFg"))
+            .child(before.to_string())
+            .child(domain)
+            .child(after.to_string());
+        let about = div().mt(px(8.)).mb(px(16.)).text_center().text_size(px(12.)).line_height(px(22.));
+        let about = about.text_color(c("membersAboutLimitFg")).child(emoji::rich(t("lng_url_auth_site_access")));
+        // AddAuthInfoRow
+        let rows = [("lng_url_auth_device_label", "menu_devices"), ("lng_url_auth_ip_label", "menu_ip_address")];
+        let rows = rows.into_iter().zip(&login.from).filter(|(_, [top, under])| !top.is_empty() || !under.is_empty());
+        let rows = rows.map(|((name, sign), [top, under])| {
+            let line = || div().max_w_full().truncate();
+            div()
+                .mb(px(16.))
+                .flex()
+                .items_center()
+                .child(div().flex_none().w(px(37.)).child(icon(sign, c("menuIconFg"), scale)))
+                .child(div().flex_none().child(t(name)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .pl(px(8.))
+                        .flex()
+                        .flex_col()
+                        .items_end()
+                        .child(line().line_height(px(22.)).child(top.clone()))
+                        .child(line().text_size(px(13.)).text_color(c("windowSubTextFg")).child(under.clone())),
+                )
+        });
+        // AddDividerText
+        let told = |words: String| {
+            let place = div().px(px(22.)).pt(px(8.)).pb(px(16.)).mb(px(8.)).bg(c("boxDividerBg"));
+            place.text_size(px(13.)).text_color(c("windowSubTextFg")).child(emoji::text(&words))
+        };
+        let write = login.asks.then(|| {
+            let turn = toggle("login-write", t("lng_url_auth_allow_messages_label"), login.write);
+            let turn = turn.on_click(cx.listener(|this, _, _, cx| {
+                if let Some(Dialog::Login(login)) = &mut this.dialog {
+                    login.write = !login.write;
+                }
+                cx.notify();
+            }));
+            div().child(turn.mb(px(8.))).child(told(tf("lng_url_auth_allow_messages_about", &[("bot", &bot)])))
+        });
+        // StackedBoxActions
+        let wide = |button: Stateful<Div>| button.w_full().rounded_full().justify_center();
+        let enter = wide(button("box-ok", t("lng_url_auth_login_button"), "lightButtonFg"))
+            .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx)));
+        let refuse = wide(button("box-cancel", t("lng_suggest_action_decline"), "attentionButtonFg"))
+            .on_click(cx.listener(|this, _, window, cx| this.refuse_box(window, cx)));
+        div()
+            .relative()
+            .pt(px(24.))
+            .pb(px(12.))
+            .child(account)
+            .child(div().flex().justify_center().mb(px(16.)).child(face(login.bot, &bot, 72., 0.3)))
+            .child(div().px(px(24.)).child(title).child(about).children(rows))
+            .child(told(t("lng_url_auth_login_attempt").into()))
+            .children(write)
+            .child(div().px(px(24.)).pt(px(8.)).child(enter).child(refuse.mt(px(8.))))
     }
 
     /// The main button of the box

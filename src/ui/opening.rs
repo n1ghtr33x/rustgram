@@ -254,11 +254,7 @@ impl Rustgram {
         self.quoted = None;
         self.close_hints();
         self.close_inline();
-        if to.is_some()
-            && let Some(text) = self.inline.carry.take()
-        {
-            self.composer.update(cx, |field, cx| field.set(&text, cx));
-        }
+        self.put_carried(cx);
         self.dust_forget(cx);
         self.bar = Default::default();
         self.send_menu = None;

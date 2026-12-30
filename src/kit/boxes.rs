@@ -221,13 +221,18 @@ pub struct Boxes {
 
 impl Boxes {
     /// What makes two boxes the same one. The steps of a new group, and what
-    /// the list of contacts asks, lie over one another.
+    /// the list of contacts asks, lie over one another, and so does what is
+    /// asked about a bot.
     fn kind(dialog: &Dialog) -> impl PartialEq + use<> {
         let step = match dialog {
             Dialog::Contacts(contacts) => Some(contacts.step()),
             _ => None,
         };
-        (std::mem::discriminant(dialog), step)
+        let goal = match dialog {
+            Dialog::Hand(hand) => Some(std::mem::discriminant(&hand.goal)),
+            _ => None,
+        };
+        (std::mem::discriminant(dialog), step, goal)
     }
 
     /// showBox with LayerOption::KeepOther: `new` lies over the open box,
@@ -321,10 +326,20 @@ pub fn label(text: &str) -> Div {
     div().text_size(px(14.)).line_height(px(22.)).child(emoji::text(text))
 }
 
+/// The same for words of a language with bold ones among them
+pub fn label_rich(text: &str) -> Div {
+    div().text_size(px(14.)).line_height(px(22.)).child(emoji::rich(text))
+}
+
 /// defaultBoxCheckbox: the square of 22, and the text of a box 12 from it and
 /// 1 lower. A press on the square spreads a ripple in a circle that is 8
 /// wider on every side.
 pub fn checkbox(id: &'static str, label: String, checked: bool, scale: f32) -> Stateful<Div> {
+    checkbox_of(id, emoji::text(&label), checked, scale)
+}
+
+/// The same with words that are more than words
+pub fn checkbox_of(id: &'static str, label: impl IntoElement, checked: bool, scale: f32) -> Stateful<Div> {
     // rippleBg and rippleBgActive
     let wave = if checked { "lightButtonBgOver" } else { "windowBgOver" };
     let square = div()
@@ -337,7 +352,7 @@ pub fn checkbox(id: &'static str, label: String, checked: bool, scale: f32) -> S
     let row = div().id(id).mt(px(20.)).rounded(px(4.)).flex().items_start().gap(px(12.)).cursor_pointer();
     key_stop(row, "windowBgOver")
         .child(square)
-        .child(div().min_w_0().pt(px(1.)).text_size(px(14.)).line_height(px(20.)).child(emoji::text(&label)))
+        .child(div().min_w_0().pt(px(1.)).text_size(px(14.)).line_height(px(20.)).child(label))
 }
 
 impl Rustgram {
@@ -565,7 +580,12 @@ impl Rustgram {
     }
 
     /// The main button of the open box was pressed.
-    fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Dialog::Hand(hand)) = &mut self.dialog
+            && hand.misses()
+        {
+            return cx.notify();
+        }
         match &self.dialog {
             None
             | Some(Dialog::Pick { .. } | Dialog::Topic { .. } | Dialog::SendText(_) | Dialog::ToFolder { .. }) => return,
@@ -617,7 +637,6 @@ impl Rustgram {
                 return;
             }
             Some(Dialog::Rate(rating)) if rating.stars == 0 => return,
-            Some(Dialog::Hand(hand)) if hand.to.is_empty() => return,
             Some(Dialog::Boosts(boosts)) => {
                 let chat = boosts.chat;
                 self.boost(chat, cx);
@@ -1386,11 +1405,18 @@ impl Rustgram {
         // boxWideWidth, and nothing around what it shows
         let wallpaper = matches!(dialog, Dialog::Wallpaper(_));
         let passing = matches!(dialog, Dialog::Forward { .. });
+        // Such a box brings its buttons.
+        let details = match dialog {
+            Dialog::Login(login) if login.has_details() => Some(self.login_details(login, scale, cx)),
+            _ => None,
+        };
+        let has_details = details.is_some();
         let frame = div()
             // boxWidth
             .w(px(match dialog {
                 Dialog::Stats(_) => crate::groups::stats::WIDTH,
                 Dialog::Wallpaper(_) => 364.,
+                _ if has_details => 364.,
                 // colorEditWidth
                 Dialog::Accent(_) => 390.,
                 Dialog::Hand(hand) => hand.width(),
@@ -1402,19 +1428,20 @@ impl Rustgram {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             // The gallery is as high as boxMaxListHeight where the window has the room.
             .when(wallpaper, |el| el.max_h_full().flex().flex_col())
-            .when(!title.is_empty(), |el| {
+            .when(!title.is_empty() && !has_details, |el| {
                 el.child(heading(title))
             })
             // boxPadding under a title: nothing above, 8 below. Without one
             // it has 14 above, and boxTopMargin over that.
-            .child(match wallpaper {
-                true => body,
-                false => {
+            .child(match details {
+                Some(details) => details,
+                None if wallpaper => body,
+                None => {
                     let body = div().px(px(24.)).pb(px(8.)).child(body);
                     body.when(title.is_empty(), |el| el.pt(px(14. + 8.)))
                 }
             })
-            .child(
+            .when(!has_details, |el| el.child(
                 buttons()
                     .child(
                         button("box-cancel", cancel, "lightButtonFg")
@@ -1433,7 +1460,7 @@ impl Rustgram {
                                 }),
                         )
                     }),
-            );
+            ));
         // LayerStackWidget shows a box by its picture, which only becomes
         // solid in its place, linearly in boxDuration, and goes the same way.
         let frame = anim::show_as("box-in", anim::BOX_DURATION, anim::linear, frame, |el, t| el.opacity(t));

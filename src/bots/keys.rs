@@ -76,6 +76,18 @@ impl Rustgram {
         cx.notify();
     }
 
+    /// The field was empty and is not any more: the buttons give their place
+    /// to what is written, unless the bot waits for an answer. The end of
+    /// HistoryWidget::fieldChanged
+    pub fn fold_bot_keyboard(&mut self, typed: bool, cx: &mut Context<Self>) {
+        let filled = !self.composer.read(cx).text().trim().is_empty();
+        let was = std::mem::replace(&mut self.bots.filled, filled);
+        let shown = self.bot_keyboard().is_some_and(|keys| !keys.hidden && !keys.force && !keys.rows.is_empty());
+        if typed && filled && !was && shown {
+            self.toggle_bot_keyboard(cx);
+        }
+    }
+
     /// `_kbReplyTo`: what is written in the open chat answers the message
     /// that brought the keyboard, if others are there too or the bot asked
     /// for it. `found` is that message when it is not in the chat.
@@ -88,8 +100,10 @@ impl Rustgram {
         if chat.kind == ChatKind::Private && !keyboard.force {
             return;
         }
+        // What was said in one topic is not answered in another.
+        let root = self.thread.as_ref().map(|thread| thread.root);
         let known = chat.messages.iter().find(|message| message.id == keyboard.message).cloned();
-        self.reply_to = known.or(found);
+        self.reply_to = known.or(found).filter(|message| root.is_none_or(|root| message.thread == root));
         cx.notify();
     }
 
