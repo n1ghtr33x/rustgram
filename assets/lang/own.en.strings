@@ -1352,3 +1352,9 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_name_first" = "Make it the first";
 "own_could_not_share_the_game" = "Could not share the game";
 "own_could_not_send_the_command" = "Could not send the command";
+"own_palette_about" = "A new color is seen at once, and together with the others it becomes a theme from a file. The tile of a theme brings the old colors back, so save yours to a file first.";
+"own_palette_more#one" = "And {count} more color: use the search.";
+"own_palette_more#few" = "And {count} more colors: use the search.";
+"own_palette_more#many" = "And {count} more colors: use the search.";
+"own_palette_more#other" = "And {count} more colors: use the search.";
+"own_palette_demo" = "No file is saved in the example";

@@ -545,7 +545,7 @@ impl Rustgram {
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             if let Some(proxies) = this.proxies() {
-                                proxies.open = Some(id).filter(|_| !open);
+                                proxies.open = (!open).then_some(id);
                             }
                             cx.notify();
                         })),

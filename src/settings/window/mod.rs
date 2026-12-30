@@ -22,6 +22,7 @@ mod language;
 mod links;
 mod main_page;
 mod notifications;
+mod palette;
 mod privacy;
 mod quick;
 mod rows;
@@ -90,6 +91,8 @@ pub enum Page {
     TranslateSkip,
     /// The reaction of a double click
     Quick,
+    /// All the colours
+    Palette,
     /// The key combinations
     Shortcuts,
     /// The search over all the others
@@ -124,6 +127,7 @@ impl Page {
             Self::Folders => t("lng_filters_title"),
             Self::System => t("own_system"),
             Self::Quick => t("lng_settings_chat_reactions_title"),
+            Self::Palette => t("lng_theme_editor_title"),
             Self::Language => t("lng_settings_language"),
             Self::Interface => t("own_interface_language"),
             Self::TranslateTo => t("own_translate_to"),
@@ -135,7 +139,7 @@ impl Page {
 
     /// The page that a row with this name leads to
     fn titled(label: &str) -> Option<Self> {
-        const NAMED: [Page; 26] = [
+        const NAMED: [Page; 27] = [
             Page::Account,
             Page::Notifications,
             Page::Apart,
@@ -157,6 +161,7 @@ impl Page {
             Page::Folders,
             Page::System,
             Page::Quick,
+            Page::Palette,
             Page::Language,
             Page::Interface,
             Page::TranslateTo,
@@ -178,7 +183,7 @@ impl Page {
             Self::Apart | Self::Kind(_) => Some(Self::Notifications),
             Self::Downloads => Some(Self::Data),
             Self::Interface | Self::TranslateTo | Self::TranslateSkip => Some(Self::Language),
-            Self::Quick => Some(Self::Chats),
+            Self::Quick | Self::Palette => Some(Self::Chats),
             _ => Some(Self::Main),
         }
     }
@@ -418,6 +423,7 @@ impl Rustgram {
             Page::Search => self.load_settings_search(window, cx),
             Page::Quick => self.load_quick(cx),
             Page::Language => self.load_spelling(cx),
+            Page::Palette => self.load_narrow(window, cx),
             Page::Interface => {
                 self.load_interface(cx);
                 self.load_narrow(window, cx);

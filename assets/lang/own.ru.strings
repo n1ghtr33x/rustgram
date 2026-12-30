@@ -1346,3 +1346,9 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_name_first" = "Сделать первой";
 "own_could_not_share_the_game" = "Не удалось поделиться игрой";
 "own_could_not_send_the_command" = "Не удалось отправить команду";
+"own_palette_about" = "Новый цвет виден сразу и вместе с остальными становится темой из файла. Плитка темы вернёт прежние цвета, поэтому свои сначала сохраните в файл.";
+"own_palette_more#one" = "И ещё {count} цвет: его найдёт поиск.";
+"own_palette_more#few" = "И ещё {count} цвета: их найдёт поиск.";
+"own_palette_more#many" = "И ещё {count} цветов: их найдёт поиск.";
+"own_palette_more#other" = "И ещё {count} цвета: их найдёт поиск.";
+"own_palette_demo" = "В примере файл не сохраняется";

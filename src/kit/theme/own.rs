@@ -6,10 +6,10 @@
 //! plain numbers, so that a copy of one's own holds nothing else.
 //! window/themes/window_theme.cpp
 
-use super::{BASE, Raw, Rgba, Themes, parse, plain, resolve};
+use super::{BASE, COLORS, Raw, Rgba, Themes, parse, plain, resolve};
 use std::{
     borrow::Cow,
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fs,
     io::{self, Read as _},
     path::{Path, PathBuf},
@@ -221,8 +221,39 @@ pub(super) fn colors(themes: Themes) -> Option<HashMap<String, Rgba>> {
     Some(plain(&[colors]))
 }
 
-fn file(folder: &Path, night: bool) -> PathBuf {
+pub fn file(folder: &Path, night: bool) -> PathBuf {
     folder.join(if night { "theme-night.tdesktop-palette" } else { "theme-day.tdesktop-palette" })
+}
+
+/// All the colours that are on, whatever theme they come from
+pub fn now() -> BTreeMap<String, Rgba> {
+    let part = |part: f32| (part * 255.).round() as u8;
+    let color = |color: gpui::Hsla| {
+        let color = gpui::Rgba::from(color);
+        [part(color.r), part(color.g), part(color.b), part(color.a)]
+    };
+    COLORS.read().unwrap().iter().map(|(name, seen)| (name.clone(), color(*seen))).collect()
+}
+
+/// The colours as a theme keeps them
+pub fn text(colors: &BTreeMap<String, Rgba>) -> String {
+    colors.iter().map(|(name, [r, g, b, a])| format!("{name}: #{r:02x}{g:02x}{b:02x}{a:02x};\n")).collect()
+}
+
+/// Gives a name another colour. The names that take theirs from it in the
+/// palette go with it, as long as they look the same.
+pub fn change(colors: &mut BTreeMap<String, Rgba>, name: &str, to: Rgba) {
+    fn takes(base: &Raw, from: &str, name: &str, depth: usize) -> bool {
+        let values = base.get(from).filter(|_| depth < 32).into_iter().flat_map(|value| value.split('|'));
+        values.map(str::trim).any(|value| value == name || takes(base, value, name, depth + 1))
+    }
+    let Some(was) = colors.insert(name.into(), to) else { return };
+    let base = parse(BASE);
+    for (other, color) in colors.iter_mut().filter(|(_, color)| **color == was) {
+        if takes(&base, other, name, 0) {
+            *color = to;
+        }
+    }
 }
 
 /// Writes a theme down beside the settings, for the next start.
@@ -337,6 +368,21 @@ mod tests {
         }
         assert_eq!(opened("large", &vec![b' '; WHOLE as usize + 1]), None);
         assert!(!fits(b"GIF89a\x01\x00\x01\x00") && fits(&picture));
+    }
+
+    #[test]
+    fn a_colour_changes_with_those_that_take_it() {
+        let mut colors: BTreeMap<String, Rgba> = plain(&[]).into_iter().collect();
+        let before = colors.clone();
+        assert_eq!(cleaned(&text(&colors)).unwrap().lines().count(), colors.len() + 1, "chatBg is added");
+        let to = [1, 2, 3, 255];
+        change(&mut colors, "windowBg", to);
+        assert_eq!((colors["windowBg"], colors["boxBg"]), (to, to));
+        assert_eq!(colors["windowFg"], before["windowFg"]);
+        // What had another colour already keeps it.
+        colors.insert("boxBg".into(), [9; 4]);
+        change(&mut colors, "windowBg", [4, 5, 6, 255]);
+        assert_eq!(colors["boxBg"], [9; 4]);
     }
 
     #[test]

@@ -167,6 +167,7 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("settings-ask", "поддержка написать contact feedback support ask question"),
     ("auto-night", "тёмная ночь auto night dark mode"),
     ("font-family", "font шрифт"),
+    ("theme-editor", "цвета палитра редактор тема colors palette theme editor edit"),
     ("theme-file", "тема палитра файл theme palette tdesktop-theme custom"),
     ("wallpaper-tile", "обои фон wallpaper background tile"),
     ("send-enter", "без звука колокольчик enter send silent sound bell"),

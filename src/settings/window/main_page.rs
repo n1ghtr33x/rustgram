@@ -37,7 +37,7 @@ impl Rustgram {
         let body = self.settings_body(page, settings, scale, cx);
         let field = match page {
             Page::Search => settings.find.clone(),
-            Page::Interface | Page::TranslateTo | Page::TranslateSkip => settings.narrow.clone(),
+            Page::Interface | Page::TranslateTo | Page::TranslateSkip | Page::Palette => settings.narrow.clone(),
             _ => None,
         };
         let field = field.map(|field| self.search_field(field, scale, cx));
@@ -228,8 +228,9 @@ impl Rustgram {
             Page::Folders => self.folders_page(scale, cx),
             Page::System => self.system_page(settings.autostart, cx),
             Page::Quick => self.quick_page(scale, cx),
+            Page::Palette => self.palette_page(scale, cx),
             Page::Language => self.language_page(cx),
-            Page::Interface => self.interface_page(cx),
+            Page::Interface => self.interface_page(scale, cx),
             Page::TranslateTo => self.tongues_page(false, cx),
             Page::TranslateSkip => self.tongues_page(true, cx),
             Page::Shortcuts => self.shortcuts_page(scale, cx),
@@ -494,7 +495,7 @@ impl Rustgram {
         let (tiles, accents, auto_night) = (self.theme_tiles(cx), self.theme_accents(cx), self.theme_auto_row(scale, cx));
         let (system_accent, font) = (self.theme_system_accent_row(scale, cx), self.font_row(scale, cx));
         let quick_action = self.quick_action_rows(scale, cx);
-        let theme_file = self.theme_file_row(scale, cx);
+        let (theme_file, palette) = (self.theme_file_row(scale, cx), self.palette_row(scale, cx));
         let layout = &self.layout;
         let size = layout.text_size();
         let step = |id: &'static str, label: &'static str, to: u32| {
@@ -602,6 +603,7 @@ impl Rustgram {
             head(t("lng_settings_theme_settings")).into_any_element(),
             auto_night.into_any_element(),
             theme_file.into_any_element(),
+            palette.into_any_element(),
             font.into_any_element(),
             gap().into_any_element(),
             head(t("lng_settings_section_background")).into_any_element(),

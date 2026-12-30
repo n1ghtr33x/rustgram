@@ -154,7 +154,7 @@ impl Rustgram {
                 .on_click(cx.listener(move |this, _, _, cx| this.theme_accent_choose(accent, cx)))
         });
         let custom = accent_custom(&list).on_click(cx.listener(move |this, _, window, cx| {
-            this.accent_ask(now, theme.accent_limits(), window, cx)
+            this.accent_ask(now, theme.accent_limits(), None, window, cx)
         }));
         // defaultVerticalListSkip twice above and once below, the sides of settingsButtonNoIcon
         let row = div().flex_none().px(px(22.)).pt(px(12.)).pb(px(6.)).flex().justify_between();
