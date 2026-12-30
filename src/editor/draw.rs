@@ -3,6 +3,7 @@
 //! has a painter for that. It runs outside of the thread of the window.
 
 use super::{
+    enhance::enhance,
     frame::{Pt, Rect, Turn},
     scene::{Body, Edits, Face, Item, Line, Seg, Shape, Text, Thing, Tool, curve},
     words::{self, Laid, Row, Run},
@@ -448,6 +449,7 @@ pub fn bake(photo: &RgbImage, edits: &Edits) -> RgbImage {
     let region = edits.crop.unwrap_or(whole);
     let (w, h) = (region.w.max(1.) as u32, region.h.max(1.) as u32);
     let [top, bottom] = dominant(photo);
+    let photo = &enhance(photo, edits.enhance);
     let half = (w as f32 / 2., h as f32 / 2.);
     let high = edits.turn.size((w as f32, h as f32)).1;
     let mut picture = RgbImage::from_fn(w, h, |x, y| {

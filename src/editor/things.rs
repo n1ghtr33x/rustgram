@@ -479,17 +479,17 @@ impl Editor {
 }
 
 /// The line that parts the entries of a menu, under one of them
-fn divider() -> Div {
+pub(super) fn divider() -> Div {
     div().absolute().left_0().right_0().bottom(px(-6.)).h(px(1.)).bg(c("groupCallMenuBgOver"))
 }
 
 fn keys(keys: &'static str) -> Div {
-    div().absolute().right(px(17.)).top(px(8.)).text_color(c("groupCallMemberNotJoinedStatus")).child(keys)
+    div().ml(px(24.)).text_color(c("groupCallMemberNotJoinedStatus")).child(keys)
 }
 
 /// The arrow of an entry that leads to more of them
 fn more() -> Div {
-    div().absolute().right(px(17.)).top(px(8.)).child("\u{203a}")
+    div().ml(px(24.)).child("\u{203a}")
 }
 
 /// AlignAction: four lines that go to the side of the words

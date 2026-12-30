@@ -4,9 +4,12 @@
 
 mod crop;
 mod draw;
+mod enhance;
 mod frame;
+mod legend;
 mod paint;
 mod scene;
+mod stickers;
 mod things;
 mod typing;
 mod words;
@@ -15,7 +18,7 @@ pub use scene::Edits;
 
 use crate::{
     app::{hidden, keys},
-    kit::{anim, grab, icons::icon, lang::t, theme::c},
+    kit::{anim, grab, icons::icon, lang::t, theme::c, tooltip::tip},
     media::attach::{self, Attachment, Source, outgoing},
     ui::{Rustgram, TITLE, key_stop, menu_item, popup, step_focus},
 };
@@ -37,6 +40,7 @@ use std::{
     sync::Arc,
     time::Instant,
 };
+use stickers::Picker;
 use things::Grip;
 use typing::Typing;
 
@@ -72,6 +76,8 @@ struct Want {
     region: Rect,
     size: (u32, u32),
     version: u64,
+    /// How much the photo is improved
+    enhance: u8,
 }
 
 /// A picture that is made in the background. The one before it stays until
@@ -109,8 +115,24 @@ enum Menu {
     Ratio,
     Color,
     Shapes,
+    Stickers,
+    Legend,
     Thing,
     Font,
+}
+
+impl Menu {
+    /// The button that opens it
+    fn button(self) -> &'static str {
+        match self {
+            Self::Ratio => "editor-ratio",
+            Self::Color => "editor-more",
+            Self::Shapes => "editor-shapes",
+            Self::Stickers => "editor-stickers",
+            Self::Legend => "editor-keys",
+            Self::Thing | Self::Font => "",
+        }
+    }
 }
 
 pub struct Editor {
@@ -122,6 +144,12 @@ pub struct Editor {
     /// What had been done to the photo before
     before: Edits,
     photo: Option<Arc<RgbImage>>,
+    /// How much it is improved, the photo after that, and when it was changed
+    enhance: u8,
+    enhanced: Option<(u8, Arc<RgbImage>)>,
+    enhancing: bool,
+    enhanced_at: Option<Instant>,
+    enhance_seen: anim::Run,
     size: Pt,
     /// The colours of a canvas that is larger than the photo
     fill: [Hsla; 2],
@@ -134,6 +162,7 @@ pub struct Editor {
     /// The entry of the menu of ratios that was chosen
     ratio: usize,
     scene: Scene,
+    picker: Picker,
     /// The scene as it was when the painting began
     kept: Option<Scene>,
     view: Option<View>,
@@ -292,6 +321,11 @@ impl Editor {
             index,
             source,
             photo: None,
+            enhance: before.enhance,
+            enhanced: None,
+            enhancing: false,
+            enhanced_at: None,
+            enhance_seen: anim::Run::at(0.),
             size: (1., 1.),
             fill: [gpui::black(); 2],
             back: None,
@@ -302,6 +336,7 @@ impl Editor {
             ratio: crop::FREE,
             scene: Scene::new(before.items.clone()),
             before,
+            picker: Picker::default(),
             kept: None,
             view: None,
             place: Rect::default(),
@@ -381,7 +416,7 @@ impl Editor {
 
     fn edits(&self) -> Edits {
         let crop = Some(self.crop.rounded()).filter(|crop| *crop != self.whole());
-        Edits { crop, turn: self.turn, items: self.scene.items.clone() }
+        Edits { crop, turn: self.turn, enhance: self.enhance, items: self.scene.items.clone() }
     }
 
     fn leave(&mut self, tell: Option<&'static str>, window: &mut Window, cx: &mut Context<Self>) {
@@ -467,6 +502,59 @@ impl Editor {
         self.zoomed(View::fit(self.place, self.canvas(), self.turn, held && !self.paints))
     }
 
+    /// adjustEnhance: a notch of the wheel over the photo is worth five.
+    fn enhance_by(&mut self, notches: f32, at: Pt, cx: &mut Context<Self>) {
+        let inside = self.view.is_some_and(|view| view.map_rect(self.canvas()).has(at));
+        let amount = (self.enhance as f32 + (notches * 5.).round()).clamp(0., 100.) as u8;
+        if inside && !self.saving && amount != self.enhance {
+            (self.enhance, self.enhanced_at) = (amount, Some(Instant::now()));
+            cx.notify();
+        }
+    }
+
+    /// Improves the photo in the background. The one before stays until then.
+    fn improve(&mut self, cx: &mut Context<Self>) {
+        let amount = self.enhance;
+        if self.enhancing || self.enhanced.as_ref().map_or(0, |(amount, _)| *amount) == amount {
+            return;
+        }
+        if amount == 0 {
+            self.enhanced = None;
+            return;
+        }
+        let Some(photo) = self.photo.clone() else { return };
+        self.enhancing = true;
+        let work = cx.background_executor().spawn(async move { enhance::enhance(&photo, amount) });
+        cx.spawn(async move |this, cx| {
+            let ready = work.await;
+            let _ = this.update(cx, |this, cx| {
+                (this.enhancing, this.enhanced) = (false, Some((amount, Arc::new(ready))));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// EnhanceIndicator: how much the photo is improved, while it changes
+    fn enhance_over(&mut self, height: f32, now: Instant, window: &mut Window) -> Option<Div> {
+        let shown = self.enhanced_at.is_some_and(|at| anim::since(at) < 600.);
+        let (seen, moves) = self.enhance_seen.step(f32::from(shown), 350, now);
+        if !shown && !moves {
+            return None;
+        }
+        window.request_animation_frame();
+        let line = |text: String, size: f32, middle: f32| {
+            [("mediaviewControlBg", 2.), ("windowFgActive", 0.)].map(|(color, shift)| {
+                let line = div().absolute().w_full().top(px(height * middle - size * 0.7 + shift)).text_center();
+                let line = line.text_size(px(size)).line_height(px(size * 1.4)).font_weight(FontWeight::SEMIBOLD);
+                line.text_color(c(color)).child(text.clone())
+            })
+        };
+        let title = line(t("lng_photo_editor_enhance").into(), (height * 0.05).clamp(16., 36.), 0.22);
+        let value = line(self.enhance.to_string(), (height * 0.09).clamp(30., 60.), 0.32);
+        Some(div().absolute().size_full().opacity(anim::ease_out_quint(seen)).children(title).children(value))
+    }
+
     /// Asks for the pictures of the layers as they are needed for a view.
     fn ask(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
         let sharp = view.scale * window.scale_factor();
@@ -485,12 +573,13 @@ impl Editor {
         for (at, region, sharp) in asked.into_iter().flatten() {
             let side = |length: f32| (length * sharp).round().max(1.) as u32;
             let version = if at == ITEMS { self.scene.version } else { 0 };
-            let want = Want { region, size: (side(region.w), side(region.h)), version };
+            let Some(photo) = self.photo.clone() else { return };
+            let (enhance, photo) = self.enhanced.clone().unwrap_or((0, photo));
+            let want = Want { region, size: (side(region.w), side(region.h)), version, enhance };
             let layer = &mut self.layers[at];
             if layer.busy || layer.has == Some(want) {
                 continue;
             }
-            let Some(photo) = self.photo.clone() else { return };
             layer.busy = true;
             let items = (at == ITEMS).then(|| self.scene.items.clone());
             let work = cx.background_executor().spawn(async move {
@@ -555,6 +644,13 @@ impl Editor {
         if self.hold.is_some() {
             return;
         }
+        // The sign itself: every layout has it on another key.
+        if event.keystroke.key_char.as_deref() == Some("?") {
+            if !event.is_held {
+                self.open_menu(Menu::Legend, window, cx);
+            }
+            return;
+        }
         let chosen = self.paints && self.scene.thing().is_some();
         match place.as_deref() {
             Some("escape") if self.menu.is_some() => self.menu = None,
@@ -563,6 +659,7 @@ impl Editor {
             Some("escape") if chosen => self.scene.chosen = None,
             Some("ctrl-z") if self.paints => self.step(true, cx),
             Some("ctrl-shift-z" | "ctrl-y") if self.paints => self.step(false, cx),
+            Some("ctrl-v") if self.paints => self.paste(cx),
             Some("delete" | "backspace") if chosen => self.scene.delete(),
             Some("ctrl-d") if chosen => self.scene.double(),
             Some("ctrl-s") if chosen => self.scene.flip(),
@@ -855,11 +952,30 @@ impl Editor {
     }
 
     /// A press on a button that has a menu: it opens over the button, with
-    /// its lower right corner at the upper right one of the button.
-    fn open_menu(&mut self, menu: Menu, button: &'static str, cx: &mut Context<Self>) {
+    /// its lower right corner at the upper right one of the button, or closes.
+    fn open_menu(&mut self, menu: Menu, window: &Window, cx: &mut Context<Self>) {
+        let button = menu.button();
         let slot = self.slots.borrow().get(button).copied().unwrap_or_default();
-        self.menu = Some((menu, slot.top_right()));
+        let at = match menu {
+            // In the middle of the window, with the margin of emojiPanMargins
+            Menu::Stickers => point((window.viewport_size().width + px(stickers::WIDTH)) / 2., slot.top() - px(10.)),
+            // photoEditorKeysMenuSkip
+            Menu::Legend => point(slot.left(), slot.top() - px(6.)),
+            _ => slot.top_right(),
+        };
+        let open = self.menu.is_some_and(|(menu, _)| menu.button() == button);
+        self.menu = if open { None } else { Some((menu, at)) };
         cx.notify();
+    }
+
+    /// KeysLegendButton at the left of the lower bar, if there is room for it
+    fn keys_button(&self, scale: f32, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        let bar = (window.viewport_size().width.as_f32() - BAR_WIDTH) / 2.;
+        let button = self.icon_button(Menu::Legend.button(), "photo_editor_keyboard", false, scale);
+        let button = tip(button, t("lng_photo_editor_keys_tooltip"));
+        let button = button.on_click(cx.listener(|this, _, window, cx| this.open_menu(Menu::Legend, window, cx)));
+        // photoEditorKeysButtonLeft
+        (bar >= 16. + BAR).then(|| div().absolute().left(px(16.)).bottom(px(SKIP)).child(button))
     }
 
     fn render_menu(&mut self, scale: f32, now: Instant, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -874,14 +990,23 @@ impl Editor {
                 Menu::Ratio => self.ratio_rows(scale, cx),
                 Menu::Color => self.color_rows(cx),
                 Menu::Shapes => self.shape_rows(scale, cx),
+                Menu::Stickers => self.picker_rows(scale, at.y.as_f32() - TITLE - 10., cx),
+                Menu::Legend => self.legend_rows(window),
                 Menu::Thing => self.thing_rows(scale, cx),
                 Menu::Font => self.font_rows(scale, cx),
             };
             // The menu of a thing opens at the mouse, the others over their buttons.
-            let anchor = if let Menu::Thing | Menu::Font = menu { Anchor::TopLeft } else { Anchor::BottomRight };
-            panel(at, anchor, rows, cx.listener(|this, _, _, cx| {
-                this.menu = None;
-                cx.notify();
+            let anchor = match menu {
+                Menu::Thing | Menu::Font => Anchor::TopLeft,
+                Menu::Legend => Anchor::BottomLeft,
+                _ => Anchor::BottomRight,
+            };
+            panel(at, anchor, rows, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                // Its own button closes it with the click.
+                if this.slots.borrow().get(menu.button()).is_none_or(|slot| !slot.contains(&event.position)) {
+                    this.menu = None;
+                    cx.notify();
+                }
             }))
         }))
     }
@@ -895,6 +1020,8 @@ fn row(id: &'static str, label: impl Into<gpui::SharedString>, picture: Option<g
         .pl(px(54.)) // itemPadding
         .pr(px(17.))
         .py(px(8.))
+        .flex()
+        .justify_between()
         .cursor_pointer()
         .hover(|s| s.bg(c("groupCallMenuBgOver")))
         .child(anim::ripple_of("ripple", anim::Shape::Rect, "groupCallMenuBgRipple"))
@@ -916,7 +1043,8 @@ fn panel(
         .relative()
         .occlude()
         .min_w(px(108.)) // widthMin
-        .py(px(8.))
+        // A single row is a panel with its own edges.
+        .when(rows.len() > 1, |el| el.py(px(8.)))
         .text_color(c("groupCallMembersFg"))
         .whitespace_nowrap()
         .on_mouse_down_out(close)
@@ -957,6 +1085,7 @@ impl Render for Editor {
             _ => target,
         };
         self.view = self.photo.is_some().then_some(view);
+        self.improve(cx);
         self.ask(target, window, cx);
         let stage = self.stage(view, window, cx);
         // A click on a button of the bars leaves the words where they are.
@@ -973,6 +1102,8 @@ impl Render for Editor {
             true => self.paint_bars(scale, window, cx),
             false => self.crop_bar(scale, window, cx),
         };
+        let keys = self.keys_button(scale, window, cx);
+        let told = self.enhance_over(height, now, window);
         let menu = self.render_menu(scale, now, window, cx);
         // The dark veil over the blurred window: half at night, more by day
         let veil = gpui::black().opacity(if c("windowBg").l < 0.5 { 0.5 } else { 0.75 });
@@ -999,7 +1130,8 @@ impl Render for Editor {
             .on_modifiers_changed(|_, window, _| window.refresh())
             .child(behind.absolute().size_full())
             .child(stage)
-            .child(div().absolute().size_full().top(px(away)).child(bars))
+            .children(told)
+            .child(div().absolute().size_full().top(px(away)).child(bars).children(keys))
             .children(menu)
     }
 }

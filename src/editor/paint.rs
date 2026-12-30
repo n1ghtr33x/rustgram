@@ -188,7 +188,7 @@ impl Editor {
 
     pub(super) fn wheel(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        if !self.paints || !event.modifiers.control || self.hold.is_some() || self.photo.is_none() {
+        if self.paints != event.modifiers.control || self.hold.is_some() || self.photo.is_none() {
             return;
         }
         let notches = match event.delta {
@@ -198,6 +198,9 @@ impl Editor {
             ScrollDelta::Pixels(far) => far.y.as_f32() / 120.,
         };
         let cursor = super::at(event.position);
+        if !self.paints {
+            return self.enhance_by(notches, cursor, cx);
+        }
         let before = self.target(false);
         let under = before.back(cursor);
         self.zoom = (self.zoom * NOTCH.powf(notches)).clamp(1., LARGEST);
@@ -466,9 +469,9 @@ impl Editor {
         let plus = self.remembered("editor-more").size(px(TOOL)).rounded_full().cursor_pointer();
         let plus = plus.child(line().left(px(2.5)).right(px(2.5)).top(px(9.)).h(px(2.)));
         let plus = plus.child(line().top(px(2.5)).bottom(px(2.5)).left(px(9.)).w(px(2.)));
-        let plus = crate::ui::key_stop(plus, "shadowFg").on_click(cx.listener(move |this, _, _, cx| {
+        let plus = crate::ui::key_stop(plus, "shadowFg").on_click(cx.listener(move |this, _, window, cx| {
             this.shade = rgb(current).into();
-            this.open_menu(Menu::Color, "editor-more", cx);
+            this.open_menu(Menu::Color, window, cx);
         }));
         // photoEditorColorPaletteGap
         div().flex().items_center().gap(px(6.)).children(samples).child(plus)
@@ -485,11 +488,17 @@ impl Editor {
         let words = self.plain_button("editor-words").text_color(typed).child(glyph);
         let words = words.on_click(cx.listener(|this, _, window, cx| this.words_new(window, cx)));
         let shapes = self.icon_button("editor-shapes", "photo_editor_shapes", self.armed.is_some(), scale);
-        let shapes = shapes.on_click(cx.listener(|this, _, _, cx| {
+        let shapes = shapes.on_click(cx.listener(|this, _, window, cx| {
             this.words_done(true, cx);
-            this.open_menu(Menu::Shapes, "editor-shapes", cx);
+            this.open_menu(Menu::Shapes, window, cx);
         }));
-        let middle = [brush, words, shapes].map(|button| button.into_any_element()).into();
+        let picks = matches!(self.menu, Some((Menu::Stickers, _)));
+        let stickers = self.icon_button("editor-stickers", "photo_editor_stickers", picks, scale);
+        let stickers = stickers.on_click(cx.listener(|this, _, window, cx| {
+            this.stickers_ask(cx);
+            this.open_menu(Menu::Stickers, window, cx);
+        }));
+        let middle = [brush, stickers, words, shapes].map(|button| button.into_any_element()).into();
         let lower = self.bar(self.cancel_button(cx), middle, self.done_button(cx), window);
         div().size_full().child(tools).child(lower)
     }

@@ -238,13 +238,6 @@ impl Editor {
         });
     }
 
-    pub(super) fn words_insert(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(typing) = &self.typing {
-            typing.input.update(cx, |input, cx| input.insert(text, window, cx));
-            typing.focus(window, cx);
-        }
-    }
-
     /// The cursor and what is chosen, over the words of the layer
     pub(super) fn words_over(&self, view: View, window: &mut Window, cx: &mut Context<Self>) -> impl FnOnce(&mut Window) + use<> {
         let found = self.typing.as_ref().zip(self.scene.thing()).and_then(|(typing, thing)| {

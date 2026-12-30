@@ -11,6 +11,8 @@ pub struct Edits {
     /// In whole points of the photo; past its edges when the canvas has grown
     pub crop: Option<Rect>,
     pub turn: Turn,
+    /// From 0 to 100
+    pub enhance: u8,
     pub items: Vec<Item>,
 }
 
