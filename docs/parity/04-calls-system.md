@@ -29,10 +29,10 @@
 | Пометка «у собеседника выключен микрофон» | calls/calls_panel.cpp:898 | calls/call_helper.rs:313; calls/call.rs:1162; calls/call_view.rs:389 | есть | – | – | повседневное |
 | Пометка «у собеседника садится батарея» | calls/calls_panel.cpp:935 | – | нет | Невозможно с ntgcalls 4.0.0-rc02: библиотека сообщает состояние только микрофона, динамика, камеры и экрана (src/enums.rs:251), батареи в ней нет | S | редкое |
 | Полоски качества связи | calls/calls_signal_bars.cpp:17; calls/calls_call.cpp:1387 | – | нет | Нет индикатора | S | вид |
-| Отдельное окно звонка (720×540, двигается и меняет размер само по себе) | calls/calls_window.cpp:88; calls/calls_panel.cpp:275; calls/calls.style:42 | calls/call_view.rs:383 | частично | Звонок рисуется слоем внутри главного окна; отдельного окна нет | L | вид |
-| Запоминание места и размера окна звонка | calls/calls_panel.cpp:239 | – | нет | Зависит от отдельного окна | S | вид |
+| Отдельное окно звонка (720×540, двигается и меняет размер само по себе) | calls/calls_window.cpp:88; calls/calls_panel.cpp:275; calls/calls.style:42 | calls/window.rs:135 | есть | – | – | вид |
+| Запоминание места и размера окна звонка | calls/calls_panel.cpp:239 | calls/window.rs:229; app/layout.rs:404 | есть | – | – | вид |
 | Звонок на весь экран | calls/calls_panel.cpp:230; calls/calls_panel.cpp:1310 | – | нет | Нет полноэкранного режима | M | вид |
-| Закрепить окно звонка поверх всех окон | calls/calls_panel.cpp:1249 | – | нет | Зависит от отдельного окна | S | вид |
+| Закрепить окно звонка поверх всех окон | calls/calls_panel.cpp:1249 | calls/window.rs:220 | есть | – | – | вид |
 | Автоскрытие кнопок поверх видео | calls/calls_panel.cpp:1328 | – | нет | Кнопки видны всегда | S | вид |
 | Выбор устройств прямо из звонка | calls/calls_panel.cpp:1099; calls/ui/calls_device_menu.cpp:218 | calls/call_view.rs:366; calls/call.rs:460 | есть | – (окошко вместо выпадающего меню) | – | повседневное |
 | Свернуть звонок в полоску над чатами (микрофон, имя, время, завершить) | calls/calls_top_bar.cpp:228 | calls/call.rs:1065; calls/call_view.rs:371 | есть | – | – | повседневное |
@@ -92,7 +92,7 @@
 | Широкий и узкий вид панели | calls/group/calls_group_panel.cpp:1995 | calls/group_view.rs:355 | есть | – | – | вид |
 | Скрыть и показать колонку участников в широком виде | calls/group/calls_group_panel.cpp:1577 | calls/group_view.rs:674 | есть | – | – | вид |
 | Видеочат на весь экран | calls/group/calls_group_panel.cpp:680 | – | нет | Нет полноэкранного режима | M | вид |
-| Закрепить окно видеочата поверх всех окон | calls/group/calls_group_panel.cpp:1471 | – | нет | Зависит от отдельного окна | S | вид |
+| Закрепить окно видеочата поверх всех окон | calls/group/calls_group_panel.cpp:1471 | calls/window.rs:220 | есть | – | – | вид |
 | Подсказки у кнопок (камера выключена, вы без звука) | calls/group/calls_group_panel.cpp:2349 | – | нет | Нет подсказок | S | вид |
 | Название видеочата | calls/group/calls_group_menu.cpp:494; calls/group/ui/calls_group_recording_box.cpp:262 | calls/group_view.rs:667; settings/account.rs:510 | есть | – | – | редкое |
 | Запись видеочата (звук или видео, ориентация, название записи) | calls/group/calls_group_menu.cpp:515; calls/group/calls_group_call.cpp:2911; calls/group/ui/calls_group_recording_box.cpp:290 | – | нет | Нет начала и остановки записи | M | редкое |
@@ -224,13 +224,13 @@
 | Две колонки, ширина списка чатов тянется мышью | mainwidget.cpp:3089 | app/layout.rs:401; app/layout.rs:272 | есть | – | – | вид |
 | Узкий список чатов из одних аватаров | window/window_session_controller.cpp:2906 | app/layout.rs:12; app/layout.rs:273 | есть | – | – | вид |
 | Третья колонка: профиль рядом с чатом | window/window_session_controller.cpp:3012; window/window_session_controller.cpp:3028; mainwidget.cpp:2665 | ui/frame.rs:42 | частично | Ширина третьей колонки не тянется, окно не расширяется при её открытии | S | вид |
-| Чат в отдельном окне | core/application.cpp:1646; dialogs/dialogs_inner_widget.cpp:4475; window/window_separate_id.h:32 | – | нет | Одно главное окно на все аккаунты; нужна поддержка нескольких окон | L | повседневное |
-| Отдельные окна для архива, форума, «Избранного», общих медиа | window/window_separate_id.h:32 | – | нет | То же | L | редкое |
+| Чат в отдельном окне | core/application.cpp:1646; dialogs/dialogs_inner_widget.cpp:4475; window/window_separate_id.h:32 | app/rooms.rs:314; ui/chat_list.rs:894 | есть | – | – | повседневное |
+| Отдельные окна для архива, форума, «Избранного», общих медиа | window/window_separate_id.h:32 | app/rooms.rs:45 | частично | Архив, тема и раздел «Избранного» открываются по правке wave7-rooms-2-menus.patch. Нет окна общих медиа (SeparateType::SharedMedia) | S | редкое |
 | Восстановление открытых окон при запуске | settings/sections/settings_advanced.cpp:785; window/window_saved_windows.cpp:533 | – | нет | Зависит от отдельных окон | M | редкое |
-| Закрыть другие окна, вернуть закрытое (Ctrl+Shift+W, Ctrl+Shift+T) | core/shortcuts.cpp:567 | – | нет | Зависит от отдельных окон | S | редкое |
+| Закрыть другие окна, вернуть закрытое (Ctrl+Shift+W, Ctrl+Shift+T) | core/shortcuts.cpp:567 | app/keys.rs:1051; app/rooms.rs:708; app/rooms.rs:729 | есть | – | – | редкое |
 | Клавиши окна: Ctrl+W закрыть, Ctrl+M свернуть, Ctrl+Q выйти | core/shortcuts.cpp:562 | app/keys.rs:302-306, 988-1006 | есть | – | S | вид |
-| Просмотр медиа отдельным окном | media/view/media_view_overlay_widget.cpp:662 | media/viewer.rs:146 | частично | Слой в главном окне, которое уходит в полный экран (подробности у агента 3) | L | вид |
-| Видео поверх всех окон (картинка в картинке) | media/view/media_view_pip.cpp:910 | – | нет | Нет (подробности у агента 3) | L | повседневное |
+| Просмотр медиа отдельным окном | media/view/media_view_overlay_widget.cpp:662 | media/viewer_window.rs:165 | частично | Окно двигается только за заголовок, а в эталоне за любое место без кнопок; остальное есть: место и размер помнятся, кнопка заголовка переводит на весь экран и обратно | S | вид |
+| Видео поверх всех окон (картинка в картинке) | media/view/media_view_pip.cpp:910 | media/pip.rs:267 | есть | – | – | повседневное |
 | Индикатор «Соединение…» с отсчётом, «Повторить сейчас» и входом в прокси | window/window_connecting_widget.cpp:462; window/window_connecting_widget.cpp:483 | ui/chat_list.rs:534; ui/chat_list.rs:555 | частично | Только слова о состоянии; нет отсчёта, повтора и перехода в прокси | S | повседневное |
 | Вопрос перед выходом, если идёт отправка, загрузка или экспорт | core/application.cpp:1237 | app/tray.rs:640 | нет | Выход сразу | S | редкое |
 | Сообщения читаются, только когда окно на виду и активно | mainwindow.cpp:609 | app/notify.rs:633 | есть | – | – | повседневное |

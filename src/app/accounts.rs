@@ -27,8 +27,16 @@ pub enum Ask {
     /// The session is over.
     Gone,
     Show(u32),
-    /// A notification was clicked.
+    /// A notification was clicked, or a chat belongs to another window. Without
+    /// a message it is zero.
     Open { chat: i64, message: i64 },
+    /// Something of an account in a window of its own, and the message to go
+    /// to there, or zero
+    Window(u32, crate::app::rooms::Kind, i64),
+    /// The window that was closed last comes back.
+    Reopen,
+    /// Only the main window stays.
+    CloseOthers,
     Add,
     /// Away from the page for signing in
     Leave,
@@ -93,12 +101,13 @@ struct Account {
 }
 
 /// How an account looks in the list.
+#[derive(Clone, PartialEq)]
 pub struct Brief {
-    number: u32,
+    pub number: u32,
     id: i64,
     name: String,
     photo: Option<PathBuf>,
-    unread: u32,
+    pub unread: u32,
     calls: bool,
 }
 
@@ -116,6 +125,8 @@ pub struct Shell {
     last: u32,
     toasts: Toasts,
     peers: Peers,
+    /// The windows beside this one
+    pub rooms: crate::app::rooms::Rooms,
     demo: bool,
     /// In front of everything while it is there
     pub lock: Option<crate::app::lock::Lock>,
@@ -134,6 +145,7 @@ impl Shell {
             last: 1,
             toasts: Toasts::default(),
             peers: Peers::default(),
+            rooms: Default::default(),
             demo,
             lock: None,
         };
@@ -150,6 +162,13 @@ impl Shell {
             let view = weak.read_with(cx, |shell, _| shell.view());
             view.map_or(true, |view| view.update(cx, |this, cx| this.on_cross(window, cx)))
         });
+        cx.on_app_quit(|shell, cx| {
+            shell.rooms_quit(cx);
+            async {}
+        })
+        .detach();
+        // The passcode closes the other windows at once, drawn or not.
+        cx.observe_in(&cx.entity(), window, |shell, _, window, cx| shell.rooms_lock(window, cx)).detach();
         shell
     }
 
@@ -176,11 +195,12 @@ impl Shell {
     fn insert(&mut self, number: u32, kept: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.last = self.last.max(number);
         let layout = self.accounts.first().map(|_| self.view().read(cx).layout.clone());
-        let (peers, toasts) = (self.peers.clone(), self.toasts.clone());
+        let (peers, toasts, rooms) = (self.peers.clone(), self.toasts.clone(), self.rooms.all.clone());
         let view = cx.new(|cx| {
             let mut this = Rustgram::new(window, cx);
             (this.number, this.peers) = (number, peers);
             this.toaster.all = toasts;
+            this.windows.all = rooms;
             this.active = false;
             if let Some(layout) = layout {
                 this.layout = layout;
@@ -193,12 +213,18 @@ impl Shell {
         .detach();
         // The settings of this computer are the same for all of them.
         let mut unread = (0, false);
-        cx.observe(&view, move |shell, view, cx| {
+        cx.observe_in(&view, window, move |shell, view, window, cx| {
+            shell.call_window(&view, window, cx);
             // The button of the main menu tells of the other accounts.
             let now = view.read(cx).unread_sign();
             if std::mem::replace(&mut unread, now) != now && shell.shown != number {
                 shell.view().update(cx, |_, cx| cx.notify());
             }
+            if shell.shown == number {
+                shell.rooms_follow(cx);
+            }
+            shell.rooms_tell(cx);
+            shell.rooms_back(window, cx);
             if shell.shown != number || shell.accounts.len() < 2 {
                 return;
             }
@@ -227,7 +253,7 @@ impl Shell {
         }
     }
 
-    fn on_ask(&mut self, number: u32, ask: Ask, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn on_ask(&mut self, number: u32, ask: Ask, window: &mut Window, cx: &mut Context<Self>) {
         // It may have been removed meanwhile.
         let Some(at) = self.accounts.iter().position(|account| account.number == number) else {
             return;
@@ -236,6 +262,7 @@ impl Shell {
             match ask {
                 Ask::Open { .. } => return crate::app::tray::show(window, cx),
                 Ask::Show(_) | Ask::Add | Ask::Call | Ask::Lock => return,
+                Ask::Window(..) | Ask::Reopen | Ask::CloseOthers => return,
                 Ask::Ready | Ask::Gone | Ask::Leave => {}
             }
         }
@@ -244,6 +271,7 @@ impl Shell {
             Ask::Ready => self.signed_in(at, window, cx),
             Ask::Gone => self.gone(at, window, cx),
             Ask::Show(number) => drop(self.may_show(number, window, cx)),
+            Ask::Open { chat, message } if self.room_shows(number, chat, message, cx) => {}
             Ask::Open { chat, message } => {
                 crate::app::tray::show(window, cx);
                 if self.may_show(number, window, cx) {
@@ -251,18 +279,30 @@ impl Shell {
                         this.close_viewer(window, cx);
                         this.close_story(window, cx);
                         this.section_forward();
-                        this.show_message(chat, message, window, cx);
+                        match message {
+                            0 => this.open(chat, window, cx),
+                            _ => this.show_message(chat, message, window, cx),
+                        }
                     });
                 }
             }
+            Ask::Window(number, kind, message) => self.room_open(number, (kind, message), None, window, cx),
+            Ask::Reopen => self.room_reopen(window, cx),
+            Ask::CloseOthers => self.rooms_close(|_| true, cx),
             Ask::Add => self.add(window, cx),
             Ask::Leave => self.leave(at, window, cx),
+            // A call has a window of its own, whatever account it is for.
+            Ask::Call if self.accounts[at].view.read(cx).call.is_some() => {}
             Ask::Call => drop(self.may_show(number, window, cx)),
         }
     }
 
     /// Shows an account unless something would be lost.
     fn may_show(&mut self, number: u32, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // showAccount: one that has a window of its own is shown there.
+        if number != self.shown && self.room_raise_account(number, cx) {
+            return false;
+        }
         if number != self.shown {
             let name = self.accounts.iter().find(|account| account.number == number);
             let name = name.map(|account| account.view.read(cx).brief_name()).unwrap_or_default();
@@ -291,6 +331,7 @@ impl Shell {
                 this.step_back(window, cx);
                 this.layout.clone()
             });
+            self.rooms_leave(self.shown, false, cx);
             self.before = self.shown;
             self.shown = number;
             self.view().update(cx, |this, _| this.layout = layout);
@@ -338,6 +379,7 @@ impl Shell {
 
     fn remove(&mut self, number: u32, cx: &mut Context<Self>) {
         self.toasts.forget(number, cx);
+        self.rooms_leave(number, true, cx);
         self.peers.borrow_mut().retain(|(other, _)| *other != number);
         self.accounts.retain(|account| account.number != number);
         self.save();
@@ -407,6 +449,7 @@ impl Shell {
         }
         // The last one makes room for the next user.
         let old = self.accounts.remove(at);
+        self.rooms_leave(number, true, cx);
         self.peers.borrow_mut().clear();
         self.toasts.forget(number, cx);
         self.insert(number, true, window, cx);
@@ -482,7 +525,7 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         match self.lock_page(window, cx) {
             Some(page) => page,
-            None => div().size_full().child(self.view()),
+            None => div().size_full().relative().child(self.view()).children(self.rooms_offer(window.scale_factor(), cx)),
         }
     }
 }
@@ -555,6 +598,8 @@ impl Rustgram {
     pub fn account_rows(&self, scale: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut briefs: Vec<Brief> =
             self.other_accounts().iter().map(|view| view.read(cx).brief()).collect();
+        // A window beside the main one has been told of them.
+        briefs.extend(self.windows.briefs.iter().filter(|brief| brief.number != self.number).cloned());
         let room = briefs.len() + 1 < MOST;
         if !briefs.is_empty() {
             briefs.push(self.brief());
@@ -605,9 +650,11 @@ impl Rustgram {
                     .when(own, |el| {
                         el.child(icon("poll_select_check", c("windowActiveTextFg"), scale))
                     })
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                         this.drawer = false;
-                        if !own {
+                        if event.modifiers().control {
+                            cx.emit(Ask::Window(number, crate::app::rooms::Kind::Account, 0));
+                        } else if !own {
                             cx.emit(Ask::Show(number));
                         }
                         cx.notify();

@@ -14,3 +14,4 @@ pub mod group_view;
 pub mod link_call;
 pub mod loudness;
 pub mod room_chat;
+pub mod window;

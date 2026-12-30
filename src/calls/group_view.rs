@@ -15,7 +15,7 @@ use crate::{
     ui::{Rustgram, avatar, menu_item, popup},
 };
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton,
+    Animation, AnimationExt as _, AnyElement, ClickEvent, Context, Div, FontWeight,
     Focusable as _, ObjectFit, RenderImage, Stateful, Window, div, img, prelude::*, px,
 };
 use std::{sync::Arc, time::Duration};
@@ -98,7 +98,7 @@ impl Rustgram {
         }
     }
 
-    fn room_name(&self, group: &Group) -> String {
+    pub fn room_name(&self, group: &Group) -> String {
         match (self.rooms.get(&group.room), group.chat) {
             (Some(info), _) if !info.title.is_empty() => info.title.clone(),
             (_, 0) => self.room_word(0).into(),
@@ -173,7 +173,7 @@ impl Rustgram {
 
     /// The strip over the chats while the panel is put away
     pub fn room_strip(&self, scale: f32, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let group = self.group.as_ref().filter(|group| group.small)?;
+        let group = self.group.as_ref()?;
         let small = |id, name, cx: &mut Context<Self>, action: fn(&mut Self, &mut Context<Self>)| {
             div()
                 .id(id)
@@ -220,23 +220,18 @@ impl Rustgram {
                 .child(small("room-strip-end", "calls_call_discard", cx, |this, cx| {
                     this.leave_room(None, cx)
                 }))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(group) = &mut this.group {
-                        group.small = false;
-                    }
-                    cx.notify();
-                })),
+                .on_click(cx.listener(|this, _, _, cx| this.call_large(cx))),
         )
     }
 
     /// The waves that hang from that strip over what is `top` below the upper
     /// edge of the window. The mouse goes through them.
     pub fn room_waves(&self, top: f32, cx: &mut Context<Self>) -> Option<Div> {
-        let group = self.group.as_ref().filter(|group| group.small)?;
+        let group = self.group.as_ref()?;
         let level = room_level(group);
         let shown = group.connected && (self.active || crate::app::hidden::on());
         let waves = loudness::waves(&group.own, room_bar_state(group), shown, level)?;
-        if level == 0. && group.own.borrow_mut().rests() {
+        if group.small && level == 0. && group.own.borrow_mut().rests() {
             // What comes in while the call is small draws nothing, so the
             // waves look for a voice themselves: kBlobUpdateInterval.
             let own = group.own.clone();
@@ -557,24 +552,6 @@ impl Rustgram {
                         }
                         cx.notify();
                     })),
-            )
-            .child(
-                div()
-                    .id("room-shrink")
-                    .flex_none()
-                    .px(px(10.))
-                    .py(px(6.))
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(c("windowBgOver")))
-                    .text_color(c("windowActiveTextFg"))
-                    .child("Свернуть")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(group) = &mut this.group {
-                            group.small = true;
-                        }
-                        cx.notify();
-                    })),
             );
         let rows: Vec<_> = group
             .members
@@ -645,6 +622,16 @@ impl Rustgram {
         )
         .absolute()
         .size_0();
+        let base = div()
+            .absolute()
+            .top(px(TITLE))
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .bg(c("boxBg"))
+            .flex()
+            .flex_col()
+            .child(keys);
         let panel = if filmed {
             let list_width = if wide && group.column { LIST } else { 0. };
             let room = (
@@ -702,18 +689,6 @@ impl Rustgram {
                         .child(picture(image))
                 }))
                 .child(above);
-            let base = div()
-                .absolute()
-                .top(px(TITLE))
-                .left_0()
-                .right_0()
-                .bottom_0()
-                .occlude()
-                .bg(c("boxBg"))
-                .flex()
-                .flex_col()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(keys);
             if wide {
                 // toggleMembersColumn: easeOutCirc on the way in is easeInCirc on the way out.
                 let side = side.flex_none().w(px(LIST)).h_full();
@@ -733,37 +708,10 @@ impl Rustgram {
             } else {
                 base.child(film).child(side.flex_1()).child(buttons)
             }
-            .into_any_element()
         } else {
-            let card = div()
-                .w(px(380.).min(size.width))
-                .h(px(560.).min(size.height - px(TITLE + 16.)))
-                .rounded(px(12.))
-                .overflow_hidden()
-                .bg(c("boxBg"))
-                .shadow(crate::kit::shadow::layer())
-                .flex()
-                .flex_col()
-                .child(side.flex_1())
-                .child(buttons);
-            let shade = div()
-                .absolute()
-                .top(px(TITLE))
-                .left_0()
-                .right_0()
-                .bottom_0()
-                .occlude()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(c("layerBg"))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(keys)
-                .child(card);
-            anim::show_as(("room-in", group.room as u64), anim::QUICK, anim::linear, shade, |el, t| el.opacity(t))
-                .into_any_element()
+            base.child(side.flex_1()).child(buttons)
         };
-        Some(panel)
+        Some(panel.into_any_element())
     }
 
     /// The menu of a member or of the whole call
@@ -813,9 +761,8 @@ impl Rustgram {
             let owned = self.rooms.get(&group.room).is_some_and(|info| info.owned);
             let (me, room) = (member.me, group.room);
             add("room-profile", "menu_profile", "Показать профиль", Box::new(move |this, cx| {
-                if let Some(group) = &mut this.group {
-                    (group.menu, group.small) = (None, true);
-                }
+                this.close_room_menus();
+                this.call_forward(cx);
                 this.open_profile(id, cx)
             }));
             if owned && !me {

@@ -555,7 +555,7 @@ impl Rustgram {
     }
 
     /// Sets how loud films are; `done` when the slider was let go.
-    fn viewer_volume(&mut self, volume: f32, done: bool, cx: &mut Context<Self>) {
+    pub(super) fn viewer_volume(&mut self, volume: f32, done: bool, cx: &mut Context<Self>) {
         VOLUME.set(volume);
         if done {
             LOUD.set(if volume > 0. { volume } else { LOUD.get() });
@@ -565,6 +565,11 @@ impl Rustgram {
             player.volume(volume as f64);
         }
         self.viewer_slid(done, cx);
+    }
+
+    /// Silences films, or brings back how loud they were.
+    pub(super) fn viewer_silence(&mut self, cx: &mut Context<Self>) {
+        self.viewer_volume(if VOLUME.get() <= 0. { LOUD.get() } else { 0. }, true, cx);
     }
 
     fn viewer_speed(&mut self, speed: f32, cx: &mut Context<Self>) {
@@ -708,10 +713,10 @@ impl Rustgram {
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .child(
                 // mediaviewVolumeToggle
-                knob("sound", sound, 32.).left(px(6.)).top(px(6.)).on_click(cx.listener(|this, _, _, cx| {
-                    let silent = VOLUME.get() <= 0.;
-                    this.viewer_volume(if silent { LOUD.get() } else { 0. }, true, cx);
-                })),
+                knob("sound", sound, 32.)
+                    .left(px(6.))
+                    .top(px(6.))
+                    .on_click(cx.listener(|this, _, _, cx| this.viewer_silence(cx))),
             )
             .child(
                 // mediaviewVolumeWidth, in the middle of the height of its button
@@ -751,9 +756,16 @@ impl Rustgram {
                     .on_click(cx.listener(|this, _, _, cx| this.viewer_speeds_hover(true, cx))),
             )
             .child(
-                // mediaviewFullScreenButton, where the picture-in-picture button would be
-                knob("fullscreen", if viewer.full { "player_player_minimize" } else { "player_player_fullscreen" }, 32.)
+                // mediaviewPipButton
+                knob("pip", "player_player_pip", 32.)
                     .left(px(width - 8. - 32. - 4. - 32.))
+                    .top(px(6.))
+                    .on_click(cx.listener(|this, _, window, cx| this.pip_from_viewer(window, cx))),
+            )
+            .child(
+                // mediaviewFullScreenButton
+                knob("fullscreen", if viewer.full { "player_player_minimize" } else { "player_player_fullscreen" }, 32.)
+                    .left(px(width - 8. - 32. - 2. * (4. + 32.)))
                     .top(px(6.))
                     .on_click(cx.listener(|this, _, window, cx| this.viewer_full(window, cx))),
             )

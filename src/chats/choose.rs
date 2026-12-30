@@ -664,10 +664,10 @@ impl Rustgram {
     }
 }
 
-/// Whether a click with these keys held begins to choose chats. Telegram
-/// Desktop has Shift for it, and Ctrl opens a window that is not here.
+/// Whether a click with these keys held begins to choose chats. Ctrl opens a
+/// window for the chat.
 pub fn chooses(held: Modifiers) -> bool {
-    held.shift || held.control
+    held.shift
 }
 
 #[cfg(test)]

@@ -183,6 +183,7 @@ impl Rustgram {
             None => return,
         };
         self.stop_playing(cx);
+        self.room_quiet_others(cx);
         self.mark_opened(chat, message, cx);
         // What is around it, for the list and for the track that comes next
         self.player_load(&track, cx);
@@ -261,7 +262,8 @@ impl Rustgram {
         // A film that the viewer shows stays at its last picture, to be played again.
         let kept = state.ended && self.playing.borrow().as_ref().is_some_and(|player| {
             let track = &player.track;
-            track.film && self.viewer.as_ref().is_some_and(|v| v.shows(track.chat, track.message))
+            let viewed = self.viewer.as_ref().is_some_and(|v| v.shows(track.chat, track.message));
+            track.film && (viewed || self.pip_plays())
         });
         if state.failed || (state.ended && !kept) {
             let track = self.playing.borrow().as_ref().map(|player| player.track.clone());
@@ -322,13 +324,15 @@ impl Rustgram {
 
     /// Stops an ordinary video, but not what is only listened to.
     pub fn stop_film(&mut self, cx: &mut Context<Self>) {
-        if self.playing.borrow().as_ref().is_some_and(|player| player.track.film) {
+        // The one in the small window goes on, whatever the others show.
+        if self.playing.borrow().as_ref().is_some_and(|player| player.track.film) && !self.pip_plays() {
             self.stop_playing(cx);
         }
     }
 
     pub fn stop_playing(&mut self, cx: &mut Context<Self>) {
         self.play_number += 1;
+        self.pip_close(cx);
         let player = self.playing.borrow_mut().take();
         if let Some(player) = player {
             if let Some(frame) = &player.shown {

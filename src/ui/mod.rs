@@ -319,6 +319,8 @@ pub struct Rustgram {
     /// The chat and message of the sound that waits for the end of a call
     pub held_by_call: Option<(i64, i64)>,
     pub toaster: crate::app::notify::Toaster,
+    /// What this window is for, and the others beside the main one
+    pub windows: crate::app::rooms::State,
     /// Whether the window is in front
     pub active: bool,
     /// Messages that appeared while it was not
@@ -607,6 +609,7 @@ impl Rustgram {
             tg_links: Default::default(),
             held_by_call: None,
             toaster: crate::app::notify::Toaster::new(window, cx),
+            windows: Default::default(),
             active: window.is_window_active(),
             unseen: None,
             bar: Default::default(),

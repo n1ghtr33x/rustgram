@@ -4,6 +4,7 @@
 use crate::{
     app::accounts::{Ask, Shell},
     app::layout::is_single,
+    app::rooms::Room,
     kit::boxes::Dialog,
     kit::input,
     kit::lang::{t, tf},
@@ -14,11 +15,12 @@ use crate::{
 };
 use gpui::{
     Action, App, Context, FocusHandle, Focusable, Global, KeyBinding, KeyBindingContextPredicate,
-    Keystroke, KeystrokeEvent, Pixels, PlatformKeyboardMapper, Point, ScrollHandle, Window, point, px,
+    Keystroke, KeystrokeEvent, Pixels, PlatformKeyboardMapper, Point, ScrollHandle, Window, WindowId, point, px,
 };
 use std::{
     collections::HashMap,
     fs,
+    mem::swap,
     path::PathBuf,
     rc::Rc,
     time::{Duration, Instant},
@@ -774,11 +776,38 @@ pub struct Keys {
     pub picker: Picker,
     /// What was put aside with its answer, by account, chat and thread
     stash: HashMap<(u32, i64, i64), (Written, Option<Message>)>,
+    /// The window that this is about, and what belongs to the other ones
+    window: Option<WindowId>,
+    others: HashMap<WindowId, Keys>,
 }
 
 impl Global for Keys {}
 
 impl Keys {
+    /// From now on the chosen chat, the switcher and the like are those of
+    /// this window: it is drawn next, or the user does something in it.
+    pub fn turn_to(window: &Window, cx: &mut App) {
+        let id = window.window_handle().window_id();
+        if cx.global::<Self>().window == Some(id) {
+            return;
+        }
+        let keys = cx.global_mut::<Self>();
+        let mut other = keys.others.remove(&id).unwrap_or_default();
+        swap(&mut keys.opened, &mut other.opened);
+        swap(&mut keys.recording, &mut other.recording);
+        swap(&mut keys.shortcut_menu, &mut other.shortcut_menu);
+        swap(&mut keys.cursor, &mut other.cursor);
+        swap(&mut keys.reveal, &mut other.reveal);
+        swap(&mut keys.switcher, &mut other.switcher);
+        swap(&mut keys.legend, &mut other.legend);
+        swap(&mut keys.before_menu, &mut other.before_menu);
+        swap(&mut keys.menu_entry, &mut other.menu_entry);
+        swap(&mut keys.picker, &mut other.picker);
+        if let Some(before) = keys.window.replace(id) {
+            keys.others.insert(before, other);
+        }
+    }
+
     /// Remembers the user's keys and makes the table of them.
     /// As Telegram Desktop does it, the whole file is written anew: what the
     /// user wrote there by hand and nobody understood is gone.
@@ -861,10 +890,14 @@ fn load(cx: &mut App) {
     cx.bind_keys(bindings);
 }
 
-/// Sees every key of the main window before the table does.
+/// Sees every key of a window with chats before the table does.
 fn first(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     // Notifications have windows of their own, and the passcode has its page.
-    let Some(Some(shell)) = window.root::<Shell>() else { return };
+    let (shell, room) = (window.root::<Shell>().flatten(), window.root::<Room>().flatten());
+    if shell.is_none() && room.is_none() {
+        return;
+    }
+    Keys::turn_to(window, cx);
     let now = Instant::now();
     let keys = cx.global_mut::<Keys>();
     let again = |(key, at): &(Keystroke, Instant)| *key == event.keystroke && now - *at < REPEAT;
@@ -874,10 +907,11 @@ fn first(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     if keys.spent {
         return cx.stop_propagation();
     }
-    if shell.read(cx).lock.is_some() {
-        return;
-    }
-    let view = shell.read(cx).view();
+    let view = match (shell, room) {
+        (Some(shell), _) if shell.read(cx).lock.is_none() => shell.read(cx).view(),
+        (None, Some(room)) => room.read(cx).view.clone(),
+        _ => return,
+    };
     if view.update(cx, |this, cx| this.key_first(&event.keystroke, window, cx)) {
         cx.stop_propagation();
     }
@@ -914,6 +948,7 @@ impl Rustgram {
     /// Keeps what the keys remember in step with the window. Called with
     /// every frame.
     pub fn follow_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        Keys::turn_to(window, cx);
         // Every menu is drawn with this focus, so it has to be there first.
         crate::ui::menu_focus(cx);
         crate::ui::begin_menus();
@@ -970,15 +1005,9 @@ impl Rustgram {
         asked.any(|command| (again && !command.repeats()) || self.run_one(command, window, cx))
     }
 
-    /// Whether the panel of a call lies over the window.
-    pub fn call_covers(&self) -> bool {
-        self.call.as_ref().is_some_and(|call| !call.small) || self.group.as_ref().is_some_and(|group| !group.small)
-    }
-
     /// Something lies over the chats and takes their commands: isLayerShown.
     pub fn keys_covered(&self, cx: &App) -> bool {
         self.dialog.is_some()
-            || self.call_covers()
             || self.settings.is_some()
             || !self.photos.is_empty()
             || !self.articles.is_empty()
@@ -1004,22 +1033,32 @@ impl Rustgram {
                 window.minimize_window();
                 return true;
             }
+            Close if self.viewer_is_here(window) => {
+                self.close_viewer(window, cx);
+                return true;
+            }
             Close => {
                 // As the cross of the window: to the tray, if there is one.
-                if self.on_cross(window, cx) {
+                let closes = match self.windows.kind {
+                    Some(_) => self.room_cross(window, cx),
+                    None => self.on_cross(window, cx),
+                };
+                if closes {
                     window.remove_window();
                 }
                 return true;
             }
-            // There are no windows besides this one.
-            ReopenClosedWindow | CloseOtherWindows => return false,
+            ReopenClosedWindow | CloseOtherWindows => {
+                cx.emit(if command == CloseOtherWindows { Ask::CloseOthers } else { Ask::Reopen });
+                return true;
+            }
             MediaPlay | MediaPause | MediaPlayPause | MediaStop | MediaPrevious | MediaNext => {
                 return self.run_player(command, cx);
             }
             _ => {}
         }
         // Stories and the viewer take every other key themselves.
-        if self.viewer.is_some() || self.story.is_some() {
+        if self.viewer_is_here(window) || self.story.is_some() {
             return match command {
                 Viewer(key) if self.story.is_none() => self.viewer_command(key, window, cx),
                 // The same as its keys Ctrl+Enter and Alt+Enter
@@ -1056,6 +1095,12 @@ impl Rustgram {
             ChatFirst => return self.key_edge_chat(true, window, cx),
             ChatLast => return self.key_edge_chat(false, window, cx),
             ChatSelf => self.open_peer(self.me, window, cx),
+            // A window for one chat has no list for these.
+            ChatPinned(_) | ShowAllChats | ShowFolder(_) | ShowFolderLast | FolderNext | FolderPrevious | ShowArchive
+                if self.windows.is_alone() =>
+            {
+                return false;
+            }
             ChatPinned(n) => {
                 let Some(id) = self.key_pinned_chats().get(n as usize - 1).copied() else { return false };
                 self.open(id, window, cx);
