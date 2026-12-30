@@ -180,6 +180,8 @@ pub enum Dialog {
     UseProxy(tdlib_rs::types::Proxy),
     /// Whether to take the language of a link, English or Russian
     Language(crate::settings::window::interface::Tongue),
+    /// The program has to start anew for a language: lng_sure_save_language
+    Restart(crate::settings::window::interface::Switch),
     /// The set of a sticker
     Stickers(crate::stickers::set_box::Set),
     /// The microphone and the speakers
@@ -438,8 +440,29 @@ impl Rustgram {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<TextInput> {
-        let field =
-            cx.new(|cx| TextInput::new(hint, cx));
+        self.box_input(TextInput::new, hint, text, window, cx)
+    }
+
+    /// The same for what nobody may read over the shoulder: Ui::PasswordInput
+    pub fn box_secret(
+        &self,
+        hint: &'static str,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<TextInput> {
+        self.box_input(|hint, cx| TextInput::new(hint, cx).masked(), hint, text, window, cx)
+    }
+
+    fn box_input(
+        &self,
+        new: impl FnOnce(&'static str, &mut Context<TextInput>) -> TextInput,
+        hint: &'static str,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<TextInput> {
+        let field = cx.new(|cx| new(hint, cx));
         field.update(cx, |field, cx| field.set(text, cx));
         cx.subscribe_in(&field, window, |this, _, event, window, cx| {
             if matches!(event, InputEvent::Submitted) {
@@ -598,7 +621,7 @@ impl Rustgram {
             self.making_closed(page, window, cx);
         }
         if let Some(Dialog::ThemeKeep(keep)) = &closed {
-            self.theme_file_back(keep, cx);
+            keep.back(cx);
         }
         cx.notify();
     }
@@ -786,7 +809,8 @@ impl Rustgram {
             Dialog::Login(login) => self.do_login(login, window, cx),
             Dialog::Crowd(_) | Dialog::Report(_) | Dialog::Proxies(_) => {}
             Dialog::UseProxy(proxy) => self.use_proxy(proxy, cx),
-            Dialog::Language(tongue) => self.interface_choose(tongue, cx),
+            Dialog::Language(tongue) => self.interface_choose(tongue, true, window, cx),
+            Dialog::Restart(switch) => self.interface_restart(switch, window, cx),
             Dialog::Contacts(_) | Dialog::Idle(_) => {}
             Dialog::Saved | Dialog::Tune(_) => {}
             Dialog::Journal(_) | Dialog::Speaker { .. } => {}
@@ -1191,7 +1215,7 @@ impl Rustgram {
             }
             Dialog::ResetNotifications => {
                 let note = t("own_turn_on_notifications_for");
-                (t("lng_chart_title_mute"), text(note.into()), t("lng_background_reset_default"), "attentionButtonFg")
+                (t("own_notifications"), text(note.into()), t("lng_background_reset_default"), "attentionButtonFg")
             }
             Dialog::ClearStorage => {
                 let note = crate::media::cache::question();
@@ -1359,6 +1383,10 @@ impl Rustgram {
                 use crate::kit::lang::t;
                 let words = self.interface_box(tongue);
                 (t("lng_language_switch_title"), words, t("lng_language_switch_apply"), "lightButtonFg")
+            }
+            Dialog::Restart(switch) => {
+                use crate::kit::lang::t;
+                ("", text(switch.question()), t("lng_box_ok"), "lightButtonFg")
             }
             Dialog::Report(report) => {
                 let (body, action) = self.report_box(report, cx);

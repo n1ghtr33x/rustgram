@@ -601,7 +601,8 @@ impl Rustgram {
         };
         let tiles: Vec<_> = list.iter().enumerate().map(|(at, wall)| tile(at, wall)).collect();
         // boxMaxListHeight
-        div().min_h_0().flex().flex_col().child(
+        div().min_h_0().flex().flex_col().child(crate::kit::scroll::scrolled(
+            "wallpapers-scroll",
             div()
                 .id("wallpapers")
                 .min_h_0()
@@ -610,7 +611,8 @@ impl Rustgram {
                 .child(div().pt(px(8.)).pb(px(8.)).child(from_file))
                 .child(gap())
                 .child(div().p(px(10.)).flex().flex_wrap().gap(px(10.)).children(tiles)),
-        )
+            |bar| bar.solid().edges(),
+        ))
     }
 
     /// BackgroundPreviewBox: the wallpaper under two messages, and what can be changed about it

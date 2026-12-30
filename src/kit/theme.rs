@@ -9,7 +9,7 @@
 use colorize::{Colorizer, Rgba, Scheme, hex, rgb};
 use gpui::{Hsla, WindowAppearance, rgba};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     sync::{
         LazyLock, RwLock,
         atomic::{AtomicBool, AtomicU32, Ordering},
@@ -296,10 +296,21 @@ impl Themes {
 static COLORS: LazyLock<RwLock<Colors>> =
     LazyLock::new(|| RwLock::new(Themes::default().theme().colors()));
 
+/// What the settings said the last time
+static SET: RwLock<Themes> = RwLock::new(Themes::NEW);
+
 /// Everything that is drawn from now on has the colours of the theme that is
 /// on, with its accent.
 pub fn set(themes: Themes) {
+    *SET.write().unwrap() = themes;
     *COLORS.write().unwrap() = themes.colors();
+}
+
+/// The same after a theme was tried on or taken off, in every window
+pub fn again(cx: &mut gpui::App) {
+    let themes = *SET.read().unwrap();
+    set(themes);
+    cx.refresh_windows();
 }
 
 /// The colours as GPUI draws them
@@ -393,6 +404,18 @@ pub fn paint(id: i64, color: i32) {
     } else {
         painted.insert(id, color);
     }
+}
+
+/// People who have deleted their accounts, and the chats with them. None of
+/// them comes back.
+static GONE: RwLock<BTreeSet<i64>> = RwLock::new(BTreeSet::new());
+
+pub fn note_gone(id: i64) {
+    GONE.write().unwrap().insert(id);
+}
+
+pub fn is_gone(id: i64) -> bool {
+    GONE.read().unwrap().contains(&id)
 }
 
 pub fn learn_accents(colors: impl Iterator<Item = (i32, i32)>) {

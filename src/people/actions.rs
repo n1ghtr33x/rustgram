@@ -123,7 +123,7 @@ impl Rustgram {
             own: profile.user == self.me,
             person: self.is_person(profile.peer),
             bot: self.people.get(&profile.user).is_some_and(|person| person.bot),
-            gone: self.peer(profile.peer).0 == t("lng_deleted"),
+            gone: crate::kit::theme::is_gone(profile.peer),
             known: chat.is_some(),
             muted: chat.is_some_and(|chat| chat.muted),
             joined: chat.is_some_and(|chat| chat.joined),

@@ -6,6 +6,7 @@ use crate::{
     app::accounts::Ask,
     kit::input::{InputEvent, TextInput},
     app::login::Login,
+    settings::window::interface,
     ui::Rustgram,
 };
 use gpui::{Context};
@@ -49,13 +50,14 @@ impl Rustgram {
                         true,
                         config.api_id,
                         config.api_hash,
-                        "ru".into(),
+                        interface::cloud().into(),
                         self.layout.device.clone().unwrap_or_else(|| "Desktop".into()),
                         String::new(),
                         env!("CARGO_PKG_VERSION").into(),
                         client,
                     ),
                 );
+                cx.spawn(async move |_, _| interface::aim(client).await).detach();
             }
             AuthorizationState::WaitPhoneNumber => {
                 self.drop_web_data();

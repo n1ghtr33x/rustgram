@@ -945,7 +945,7 @@ impl Rustgram {
     }
 
     /// The main menu behind the button at the top left.
-    pub fn render_drawer(&self, scale: f32, cx: &mut Context<Self>) -> Div {
+    pub fn render_drawer(&self, too_large: bool, scale: f32, cx: &mut Context<Self>) -> Div {
         let me = self.me;
         let person = self.people.get(&me).cloned().unwrap_or_default();
         let photo = self.files.get(&person.photo);
@@ -1006,7 +1006,8 @@ impl Rustgram {
                                     .text_color(c("windowBoldFg"))
                                     .child(emoji::text(&person.name)),
                             )
-                            .child(line(103.).text_color(c("windowSubTextFg")).child(phone)),
+                            .child(line(103.).text_color(c("windowSubTextFg")).child(phone))
+                            .children(too_large.then(|| self.scale_reset(scale, cx))),
                     )
                     .child(crate::kit::scroll::scrolled(
                         "menu-scroll",

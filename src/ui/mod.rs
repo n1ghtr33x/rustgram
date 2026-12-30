@@ -1,7 +1,6 @@
 //! The main window. Numbers are Telegram Desktop's own, named in comments
 //! after the `.style` entries they come from.
 
-use crate::kit::lang::t;
 use crate::{
     kit::anim,
     media::attach::Attachment,
@@ -482,11 +481,12 @@ impl Rustgram {
                 .multiline()
                 .rich()
         });
+        // What these fields say comes from `interface_fields`.
         let search = cx.new(|cx| {
-            TextInput::new(crate::kit::lang::t("lng_dlg_filter"), cx)
+            TextInput::new("", cx)
         });
         let caption = cx.new(|cx| {
-            TextInput::new(t("lng_story_caption_ph"), cx)
+            TextInput::new("", cx)
                 .multiline()
                 .rich()
         });
@@ -502,11 +502,11 @@ impl Rustgram {
             }
         });
         let find_input = cx.new(|cx| {
-            TextInput::new(t("own_search_in_the_chat"), cx)
+            TextInput::new("", cx)
         });
         cx.subscribe(&find_input, |this, _, _, cx| this.find(cx)).detach();
         let story_reply = cx.new(|cx| {
-            TextInput::new(t("lng_story_reply_ph"), cx).multiline().rich()
+            TextInput::new("", cx).multiline().rich()
         });
         cx.subscribe_in(&story_reply, window, |this, _, event, window, cx| match event {
             InputEvent::PastedFiles => this.paste_photos(window, cx),
@@ -546,7 +546,7 @@ impl Rustgram {
         })
         .detach();
         cx.subscribe(&search, |this, _, _, cx| this.find_everywhere(cx)).detach();
-        let panel_find = cx.new(|cx| TextInput::new(crate::kit::lang::t("lng_dlg_filter"), cx));
+        let panel_find = cx.new(|cx| TextInput::new("", cx));
         cx.subscribe(&panel_find, |this, _, _, cx| this.find_in_panel(cx)).detach();
         cx.observe_window_activation(window, |this, window, cx| {
             // The button may come up over another window.
@@ -559,7 +559,7 @@ impl Rustgram {
         cx.on_app_quit(|this, _| this.hang_up_at_exit()).detach();
         cx.on_app_quit(|this, _| this.leave_room_at_exit()).detach();
         Self::animate(cx);
-        Self {
+        let this = Self {
             number: 1,
             peers: Default::default(),
             shown: false,
@@ -717,7 +717,9 @@ impl Rustgram {
             notice: None,
             composer,
             search,
-        }
+        };
+        this.interface_fields(cx);
+        this
     }
 
     /// Keeps the visible animated stickers moving.

@@ -410,31 +410,18 @@ impl Rustgram {
 
     pub fn account_page(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(fields) = &settings.fields else { return Vec::new() };
-        let field = |label: &'static str, input: &Entity<TextInput>, left: Option<i64>| {
+        let field = |input: &Entity<TextInput>, left: Option<i64>| {
             // settingsBioCountdown
             let left = left.map(|left| {
                 let color = c(if left < 0 { "boxTextFgError" } else { "windowSubTextFg" });
-                div().text_color(color).child(left.to_string())
+                div().absolute().top(px(8.)).right(px(22.)).text_color(color).child(left.to_string())
             });
             div()
                 .flex_none()
+                .relative()
                 .px(px(22.))
-                .pt(px(14.))
-                .child(
-                    div()
-                        .flex()
-                        .justify_between()
-                        .child(div().text_color(c("windowActiveTextFg")).child(label))
-                        .children(left),
-                )
-                .child(
-                    div()
-                        .pt(px(4.))
-                        .pb(px(6.))
-                        .border_b_1()
-                        .border_color(c("inputBorderFg"))
-                        .child(input.clone()),
-                )
+                .child(crate::kit::field::field(input))
+                .children(left)
                 .into_any_element()
         };
         let may_save = self.account_changes(cx).is_some() && self.may_save_account(cx);
@@ -480,14 +467,14 @@ impl Rustgram {
         let who = note_link("birthday-who", tf(who, &[("link", link_word)]), link_word, cx.listener(to_rule));
         let mut body = self.picture_rows(cx);
         body.extend([
-            field(t("lng_passport_first_name"), &fields.first, None),
-            field(t("lng_passport_last_name"), &fields.last, None),
-            field(t("lng_bio_placeholder"), &fields.bio, Some(self.bio_left(cx))),
+            field(&fields.first, None),
+            field(&fields.last, None),
+            field(&fields.bio, Some(self.bio_left(cx))),
             note(t("lng_settings_about_bio")).pt(px(8.)).pb_0().into_any_element(),
-            field(t("lng_username_title"), &fields.username, None),
+            field(&fields.username, None),
         ]);
         body.extend(check);
-        body.push(note(about.replace("**", "")).pt(px(8.)).into_any_element());
+        body.push(note(crate::kit::emoji::rich(&about)).pt(px(8.)).into_any_element());
         body.extend(link);
         body.extend([
             div().flex_none().px(px(22.)).pb(px(16.)).child(save).into_any_element(),

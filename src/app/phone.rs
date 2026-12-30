@@ -5,7 +5,7 @@ use crate::{
     app::login::Login,
     kit::boxes::Dialog,
     kit::input::{InputEvent, TextInput},
-    kit::lang::t,
+    kit::lang::{self, t},
     kit::theme::c,
     ui::Rustgram,
 };
@@ -58,13 +58,22 @@ const EXAMPLE: [(&str, &str, &str, &str, &str); 12] = [
 ];
 
 fn example() -> Vec<Country> {
+    let russian = lang::code() == "ru";
     let country = |(iso, name, english, code, _): (&str, &str, &str, &str, &str)| Country {
         iso: iso.into(),
-        name: name.into(),
+        name: if russian { name } else { english }.into(),
         english: english.into(),
         code: code.into(),
     };
     EXAMPLE.into_iter().map(country).collect()
+}
+
+/// The chosen country under its name in another list
+fn renamed(chosen: &mut Option<Country>, countries: &[Country]) {
+    let same = |old: &Country| countries.iter().find(|new| (&new.iso, &new.code) == (&old.iso, &old.code)).cloned();
+    if let Some(new) = chosen.as_ref().and_then(same) {
+        *chosen = Some(new);
+    }
 }
 
 /// CountryCodeInput::correctValue: the code of a country, and the digits
@@ -145,12 +154,24 @@ impl Rustgram {
         })
         .detach();
         let mut phone = Phone { code, country: None, countries: Rc::default(), rest: String::new(), on: false };
-        let Some(client) = self.client() else {
+        if self.client().is_none() {
             phone.countries = Rc::new(example());
             phone.country = phone.countries.first().cloned();
             phone.code.update(cx, |field, cx| field.set("+7", cx));
-            return phone;
-        };
+        }
+        // Once the fields are there
+        cx.spawn(async move |this, cx| this.update(cx, |this, cx| this.phone_countries(cx))).detach();
+        phone
+    }
+
+    /// The names of the countries in the language that is on, for the page that
+    /// asks for a number. A country that was chosen stays.
+    pub fn phone_countries(&mut self, cx: &mut Context<Self>) {
+        if self.phone_mut().is_none() {
+            return;
+        }
+        let Some(client) = self.client() else { return self.phone_named(example(), cx) };
+        let asked = lang::code();
         cx.spawn(async move |this, cx| {
             let Ok(enums::Countries::Countries(list)) = functions::get_countries(client).await else { return };
             let mut countries: Vec<Country> = Vec::new();
@@ -168,19 +189,28 @@ impl Rustgram {
                 Err(_) => String::new(),
             };
             let _ = this.update(cx, |this, cx| {
+                // They are asked for once more with every language.
+                if lang::code() != asked {
+                    return;
+                }
                 let own = countries.iter().find(|country| country.iso == here).cloned();
+                this.phone_named(countries, cx);
                 let Some(phone) = this.phone_mut() else { return };
-                phone.countries = Rc::new(countries);
                 // Something may have been typed meanwhile.
                 let untouched = digits(phone.code.read(cx).text()).is_empty();
-                match own.filter(|_| untouched) {
-                    Some(own) => this.phone_choose(own, cx),
-                    None => cx.notify(),
+                if let Some(own) = own.filter(|_| untouched) {
+                    this.phone_choose(own, cx);
                 }
             });
         })
         .detach();
-        phone
+    }
+
+    fn phone_named(&mut self, countries: Vec<Country>, cx: &mut Context<Self>) {
+        let Some(phone) = self.phone_mut() else { return };
+        renamed(&mut phone.country, &countries);
+        phone.countries = Rc::new(countries);
+        cx.notify();
     }
 
     fn phone_mut(&mut self) -> Option<&mut Phone> {
@@ -309,7 +339,7 @@ impl Rustgram {
             this.phone_choose(country, cx);
             this.phone_focus_number(cx);
         };
-        let field = div().pb(px(6.)).mb(px(8.)).border_b_2().border_color(c("activeLineFg")).child(find.clone());
+        let field = div().mx(px(-24.)).child(crate::kit::field::search(find));
         let list = self.picker_of(targets, t("lng_country_none"), cx, pick, |at, row| {
             let country = &rows[at as usize];
             // countryRowHeight and countryRowPadding

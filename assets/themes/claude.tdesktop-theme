@@ -249,6 +249,7 @@ filterInputActiveBg: windowBg;
 dialogsRippleBgActive: #4a4a46;
 // The switch of the night mode in the main menu
 mainMenuCoverBg: windowBgActive;
+mainMenuCloudBg: activeButtonBgRipple;
 
 // The menu of a text field
 menuFgDisabled: #75746d;

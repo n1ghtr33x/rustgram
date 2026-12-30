@@ -349,10 +349,22 @@ impl Rustgram {
             gap().into_any_element(),
             head(t("lng_settings_themes")).into_any_element(),
             self.theme_tiles(cx).into_any_element(),
+        ]);
+        // SetupAnimations: only while they are turned off
+        if crate::kit::anim::STILL.load(std::sync::atomic::Ordering::Relaxed) {
+            body.extend([
+                gap().into_any_element(),
+                row("moving", t("lng_settings_power_menu"), String::new())
+                    .on_click(cx.listener(|this, _, window, cx| this.open_power_box(window, cx)))
+                    .into_any_element(),
+            ]);
+        }
+        body.extend([
             gap().into_any_element(),
             page_row("settings-faq", "menu_faq", faq, String::new(), scale)
                 .on_click(cx.listener(|this, _, window, cx| this.open_faq(window, cx)))
                 .into_any_element(),
+            div().children(self.media_box(cx)).into_any_element(),
         ]);
         body
     }
@@ -446,7 +458,7 @@ impl Rustgram {
                 .on_click(cx.listener(move |this, _, window, cx| this.turn_to(page, window, cx)))
                 .into_any_element()
         };
-        let quiet = if self.layout.quiet { t("lng_manage_monoforum_off") } else { "" };
+        let quiet = if self.layout.quiet { t("own_off_2") } else { "" };
         let folders = self.folders.iter().filter(|folder| folder.id != model::ALL).count();
         let folders = if folders > 0 { folders.to_string() } else { String::new() };
         let mut body = vec![face.into_any_element(), gap().into_any_element()];

@@ -11,7 +11,8 @@ use gpui::{
     Stateful, Window, WindowBounds, WindowId, WindowOptions, div, point, prelude::*, px, size,
 };
 use std::{
-    cell::{Cell, RefCell}, collections::HashMap, fs, path::PathBuf, rc::Rc, sync::atomic::Ordering, time::Duration,
+    cell::{Cell, RefCell}, collections::HashMap, fs, io, path::{Path, PathBuf}, rc::Rc, sync::atomic::Ordering,
+    time::Duration,
 };
 
 /// A photo of 46 with 10 on both sides
@@ -21,9 +22,20 @@ const LEAST: f32 = 260.;
 const MOST: f32 = 540.;
 const MAIN: f32 = 380.;
 /// windowMinWidth, windowMinHeight
-const SMALLEST: (f32, f32) = (380., 480.);
+pub const SMALLEST: (f32, f32) = (380., 480.);
 /// Another file for checks, which is used by the made-up chats too
 const FILE: &str = "RUSTGRAM_LAYOUT";
+
+/// Writes a file in one go: if the program or the disk stops in the middle,
+/// what was there before is still whole.
+pub fn write_whole(path: &Path, bytes: impl AsRef<[u8]>) -> io::Result<()> {
+    let fresh = path.with_extension("new");
+    let mut file = fs::File::create(&fresh)?;
+    io::Write::write_all(&mut file, bytes.as_ref())?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(fresh, path)
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Layout {
@@ -265,6 +277,7 @@ impl Layout {
         if std::env::var_os(FILE).is_some() {
             return Self::load();
         }
+        crate::kit::scale::start(None);
         let mut layout = Self::parse("");
         layout.themes.follow_system();
         layout.apply();
@@ -276,8 +289,10 @@ impl Layout {
         let mut layout = Self { kept: true, ..Self::parse(&text) };
         // Copies of wallpapers that the settings no longer name. A file that
         // could not be read names none, and then none is removed.
+        // Every window reads the settings, and a wallpaper may be tried on by then.
+        static TIDY: std::sync::Once = std::sync::Once::new();
         if !text.trim().is_empty() {
-            crate::kit::backdrop::tidy(&layout.folder(), &layout.backdrop);
+            TIDY.call_once(|| crate::kit::backdrop::tidy(&layout.folder(), &layout.backdrop));
         }
         // The words have to be known before the first of them.
         crate::kit::lang_pack::start(&layout.language, &layout.folder());
@@ -293,6 +308,12 @@ impl Layout {
     /// ChatBackground::tile: whether a picture behind the messages is repeated
     pub fn backdrop_tiled(&self) -> bool {
         if self.themes.dark { !self.no_tile_night } else { self.tile_day }
+    }
+
+    /// Whether the messages have a wallpaper that the theme does not have itself
+    pub fn has_backdrop(&self) -> bool {
+        let night = self.themes.dark;
+        self.backdrop[night as usize].is_some() || crate::kit::theme::own::tried_paper(night).is_some()
     }
 
     pub fn tile_backdrop(&mut self, night: bool, tiled: bool) {
@@ -602,7 +623,7 @@ impl Layout {
     pub fn save(&self) {
         if self.kept
             && !self.second
-            && let Err(error) = fs::write(Self::path(), self.text())
+            && let Err(error) = write_whole(&Self::path(), self.text())
         {
             eprintln!("layout.txt: {error}");
         }
@@ -616,7 +637,7 @@ impl Layout {
         let areas = displays.iter().zip(&by).map(|(d, by)| numbers(&d.visible_bounds()).map(|n| n / by));
         let areas: Vec<[f32; 4]> = areas.collect();
         // The very first window is larger with a larger scale too.
-        let usual = options.window_bounds.filter(|_| self.scale.is_some()).map(|bounds| {
+        let usual = options.window_bounds.filter(|_| crate::kit::scale::percent().is_some()).map(|bounds| {
             let size = bounds.get_bounds().size;
             [f32::MIN, 0., size.width.as_f32(), size.height.as_f32()]
         });
@@ -973,6 +994,44 @@ mod tests {
         assert_eq!(Layout::parse("nothing"), Layout::default());
         assert_eq!(Layout::parse("chats_width = 9999\nchats_collapsed = no").width, Some(MOST));
         assert_eq!(Layout::parse("chats_width = NaN\nnonsense"), Layout::default());
+    }
+
+    #[test]
+    fn a_file_is_written_whole_or_not_at_all() {
+        let folder = std::env::temp_dir().join(format!("rustgram-whole-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("accounts.txt");
+        write_whole(&path, "a longer text").unwrap();
+        write_whole(&path, "short").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "short");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        // Where nothing can be written the old one stays.
+        fs::create_dir(folder.join("accounts.new")).unwrap();
+        assert!(write_whole(&path, "lost").is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "short");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// A theme that is tried is seen, and nothing of it is written down.
+    #[test]
+    fn what_is_tried_is_not_written_down() {
+        use crate::kit::{backdrop::{Paper, common}, theme::own::{self, Own, Trial}};
+        for night in [false, true] {
+            let old = Paper::parse("colors:17212b,0e1621 angle:45");
+            let mut layout = Layout { backdrop: [old.clone(), old.clone()], ..Layout::default() };
+            layout.themes.dark = night;
+            let before = (layout.text(), common(&layout), layout.has_backdrop());
+            let of = Rc::new(Own::of("a", "windowBg: #010203;").unwrap());
+            let paper = Paper { tile: true, ..Paper::usual() };
+            own::try_on(Trial { own: of.clone(), night, paper: Some(paper.clone()) });
+            assert_eq!((layout.text(), common(&layout)), (before.0.clone(), Some(paper)));
+            // The other time of day has nothing to do with it.
+            let other = Layout { themes: Themes { dark: !night, ..layout.themes }, ..layout.clone() };
+            assert_eq!(common(&other).map(|paper| paper.colors), old.map(|paper| paper.colors));
+            assert!(own::take_off(Some(&Rc::new(Own::default()))).is_none() && own::is_tried(&of));
+            assert!(own::take_off(Some(&of)).is_some() && !own::is_tried(&of));
+            assert_eq!((layout.text(), common(&layout), layout.has_backdrop()), before);
+        }
     }
 
     #[test]

@@ -30,6 +30,7 @@ static ENGLISH: LazyLock<Strings> = LazyLock::new(|| parse(EN));
 static RUSSIAN: LazyLock<Strings> = LazyLock::new(|| parse(RU));
 
 /// The words of a language that is neither Russian nor English
+#[derive(Clone)]
 pub struct Pack {
     /// The code of its rule for numbers
     pub plural: String,
@@ -85,6 +86,13 @@ pub fn code() -> &'static str {
 /// The English words of a key, by which others are checked
 pub fn english(key: &str) -> Option<&'static str> {
     ENGLISH.get(key).map(String::as_str)
+}
+
+/// The words of a key in a language that is not chosen yet
+pub fn of(code: &str, pack: Option<&Pack>, key: &str) -> String {
+    let russian = code == "ru" || pack.is_some_and(|pack| pack.base == "ru");
+    let own = pack.and_then(|pack| pack.words.get(key)).or_else(|| RUSSIAN.get(key).filter(|_| russian));
+    own.map(String::as_str).or_else(|| english(key)).unwrap_or_default().into()
 }
 
 /// Reads `"key" = "value";` the way Telegram Desktop does. Comments are left
@@ -268,6 +276,20 @@ pub fn tn(key: &str, count: i64, values: &[(&str, &str)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_language_speaks_before_it_is_chosen() {
+        let key = "lng_sure_save_language";
+        assert_ne!(of("ru", None, key), of("en", None, key));
+        let pack = |base: &str, words: &[(&str, &str)]| Pack {
+            plural: "de".into(),
+            base: base.into(),
+            words: words.iter().map(|(key, value)| (key.to_string(), value.to_string())).collect(),
+        };
+        assert_eq!(of("de", Some(&pack("", &[(key, "Neustart")])), key), "Neustart");
+        assert_eq!(of("de", Some(&pack("", &[])), key), of("en", None, key));
+        assert_eq!(of("uk", Some(&pack("ru", &[])), key), of("ru", None, key));
+    }
 
     #[test]
     fn strings_are_read_as_telegram_desktop_reads_them() {

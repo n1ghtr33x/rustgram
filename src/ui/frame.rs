@@ -202,7 +202,8 @@ impl Render for Rustgram {
         }
         let drawer = ((self.drawer || drawer_seen.is_some()) && self.login.is_none()).then(|| {
             anim::with_seen(drawer_seen, || {
-                let drawer = self.render_drawer(scale, cx).children(anim::shield());
+                let too_large = crate::kit::scale::too_large(window, cx);
+                let drawer = self.render_drawer(too_large, scale, cx).children(anim::shield());
                 anim::show("drawer-in", anim::USUAL, drawer, |el, t| {
                     // The menu slides in from the left while the shade darkens.
                     el.bg(c("layerBg").opacity(t)).left(px(-274. * (1. - t)))

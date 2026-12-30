@@ -86,9 +86,7 @@ pub fn keep(folder: &Path, pack: &Pack) -> std::io::Result<()> {
     let words = pack.words.iter().map(|(key, value)| (key.as_str(), value.as_str()));
     let lines: String =
         own.into_iter().chain(words).map(|(key, value)| format!("\"{key}\" = \"{}\";\n", quoted(value))).collect();
-    let fresh = folder.join("language.new");
-    fs::write(&fresh, lines)?;
-    fs::rename(fresh, folder.join(FILE))
+    crate::app::layout::write_whole(&folder.join(FILE), lines)
 }
 
 /// The words that were kept

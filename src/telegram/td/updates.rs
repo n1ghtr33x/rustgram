@@ -82,6 +82,9 @@ impl Rustgram {
                     self.own_pattern = user.background_custom_emoji_id;
                     self.own_backdrop = user.profile_background_custom_emoji_id;
                 }
+                if matches!(user.r#type, UserType::Deleted) {
+                    crate::kit::theme::note_gone(user.id);
+                }
                 let name = match user.r#type {
                     UserType::Deleted => t("lng_deleted").into(),
                     _ => format!("{} {}", user.first_name, user.last_name).trim().to_string(),
@@ -197,6 +200,9 @@ impl Rustgram {
             Update::ChatTitle(u) => {
                 if let Some(chat) = self.chat_mut(u.chat_id) {
                     // Somebody who has deleted the account has no name any more.
+                    if u.title.is_empty() {
+                        crate::kit::theme::note_gone(u.chat_id);
+                    }
                     chat.title = if u.title.is_empty() { t("lng_deleted").into() } else { u.title };
                 }
             }
@@ -719,6 +725,10 @@ impl Rustgram {
             chat.status = user.status.clone();
             if chat.title.is_empty() {
                 chat.title = user.name.clone();
+            }
+            // A secret chat has a number of its own.
+            if crate::kit::theme::is_gone(chat.peer) {
+                crate::kit::theme::note_gone(chat.id);
             }
         }
         if let Some(group) = self.td.as_ref().and_then(|td| td.groups.get(&raw.id)) {

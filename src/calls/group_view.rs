@@ -83,7 +83,7 @@ fn state(member: &Member) -> (String, &'static str) {
         m if m.hand => (t("own_wants_to_speak"), "windowActiveTextFg"),
         m if m.speaks() => (t("lng_group_call_active"), "windowActiveTextFg"),
         m if !m.about.is_empty() => (m.about.as_str(), "windowSubTextFg"),
-        _ => (t("lng_group_call_blockchain_only_status"), "windowSubTextFg"),
+        _ => (t("lng_group_call_inactive"), "windowSubTextFg"),
     };
     match member.volume {
         0 | 10_000 => (text.into(), color),

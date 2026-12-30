@@ -6,7 +6,7 @@ use crate::{
     kit::{boxes::Dialog, icons::icon},
     app::login::Login,
     app::notify::Toasts,
-    telegram::td,
+    telegram::{model::ALL, td},
     kit::theme::c,
     ui::{Rustgram, avatar, badge, menu_item, popup},
 };
@@ -43,10 +43,15 @@ pub enum Ask {
     Add,
     /// Away from the page for signing in
     Leave,
+    /// The questions about an account that is not shown
+    LogOut(u32),
+    ReadAll(u32),
     /// Somebody calls.
     Call,
     /// The page that asks for the passcode
     Lock,
+    /// The program starts anew, for a language that is written down already
+    Restart,
 }
 
 impl EventEmitter<Ask> for Rustgram {}
@@ -280,7 +285,7 @@ impl Shell {
         let kept = self.accounts.iter().filter(|account| account.kept);
         let list = List { numbers: kept.map(|account| account.number).collect(), shown: self.shown };
         if !list.numbers.is_empty()
-            && let Err(error) = fs::write(List::path(), list.text())
+            && let Err(error) = crate::app::layout::write_whole(&List::path(), list.text())
         {
             eprintln!("accounts.txt: {error}");
         }
@@ -294,13 +299,18 @@ impl Shell {
         if self.lock.is_some() {
             match ask {
                 Ask::Open { .. } => return crate::app::tray::show(window, cx),
-                Ask::Show(_) | Ask::Move(..) | Ask::Add | Ask::Call | Ask::Lock => return,
+                Ask::Show(_) | Ask::Move(..) | Ask::Add | Ask::Call | Ask::Lock | Ask::Restart => return,
+                Ask::LogOut(_) | Ask::ReadAll(_) => return,
                 Ask::Window(..) | Ask::Reopen | Ask::CloseOthers => return,
                 Ask::Ready | Ask::Gone | Ask::Leave => {}
             }
         }
         match ask {
             Ask::Lock => self.lock(window, cx),
+            Ask::Restart => self.view().update(cx, |this, cx| match crate::app::restart::start() {
+                Ok(()) => this.quit(window, cx),
+                Err(error) => this.notify_user(say("own_restart_failed", &[("error", &error)]), cx),
+            }),
             Ask::Ready => self.signed_in(at, window, cx),
             Ask::Gone => self.gone(at, window, cx),
             Ask::Show(number) => drop(self.may_show(number, window, cx)),
@@ -333,10 +343,32 @@ impl Shell {
             Ask::Reopen => self.room_reopen(window, cx),
             Ask::CloseOthers => self.rooms_close_asking(cx),
             Ask::Add => self.add(window, cx),
+            Ask::LogOut(number) => {
+                self.ask_within(number, |this, window, cx| this.ask(Dialog::LogOut, window, cx), window, cx)
+            }
+            Ask::ReadAll(number) => {
+                self.ask_within(number, |this, window, cx| this.ask_read_all(ALL, window, cx), window, cx)
+            }
             Ask::Leave => self.leave(at, window, cx),
             // A call has a window of its own, whatever account it is for.
             Ask::Call if self.accounts[at].view.read(cx).call.is_some() => {}
             Ask::Call => drop(self.may_show(number, window, cx)),
+        }
+    }
+
+    /// Asks about an account where the question is seen: in the window that it
+    /// has of its own, or here once it is shown. Otherwise it is not asked.
+    fn ask_within(
+        &mut self,
+        number: u32,
+        ask: impl FnOnce(&mut Rustgram, &mut Window, &mut Context<Rustgram>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if number != self.shown && self.room_raise_account(number, cx) {
+            self.room_within(number, ask, cx);
+        } else if self.may_show(number, window, cx) {
+            self.view().update(cx, |this, cx| ask(this, window, cx));
         }
     }
 
@@ -605,6 +637,7 @@ impl Rustgram {
 
     /// Another account comes in front.
     pub fn step_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.theme_trial_over(window, cx);
         self.close_viewer(window, cx);
         // The boxes over a story go with it.
         if self.story.is_some() {
@@ -715,26 +748,21 @@ impl Rustgram {
             items.push(menu_item("account-read", "menu_read", label, scale).on_click(cx.listener(
                 move |this, _, window, cx| {
                     shut(this);
-                    let Some(view) = &view else { return this.ask_read_all(crate::telegram::model::ALL, window, cx) };
-                    let asks = view.update(cx, |that, cx| {
-                        that.ask_read_all(crate::telegram::model::ALL, window, cx);
-                        that.dialog.is_some()
-                    });
-                    // The question has to be seen.
-                    if asks {
-                        cx.emit(Ask::Show(number));
+                    match &view {
+                        None => this.ask_read_all(ALL, window, cx),
+                        Some(view) if view.read(cx).asks_to_read_all(ALL) => cx.emit(Ask::ReadAll(number)),
+                        Some(view) => view.update(cx, |that, cx| that.ask_read_all(ALL, window, cx)),
                     }
                     cx.notify();
                 },
             )));
         }
-        if let Some(view) = view {
+        if view.is_some() {
             let label = t("lng_settings_logout");
             let item = menu_item("account-leave", "menu_leave", label, scale).text_color(c("attentionButtonFg"));
-            items.push(item.on_click(cx.listener(move |this, _, window, cx| {
+            items.push(item.on_click(cx.listener(move |this, _, _, cx| {
                 shut(this);
-                view.update(cx, |that, cx| that.ask(Dialog::LogOut, window, cx));
-                cx.emit(Ask::Show(number));
+                cx.emit(Ask::LogOut(number));
                 cx.notify();
             })));
         }

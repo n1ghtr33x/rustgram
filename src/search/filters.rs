@@ -259,10 +259,10 @@ impl Rustgram {
             Which::Period => "filter-period",
         };
         let label = match choice {
-            Choice::Kind(Kind::Any) => t("lng_sr_chat_column_type"),
+            Choice::Kind(Kind::Any) => t("own_kind"),
             Choice::Place(None) if unarchived => t("lng_search_filter_non_archived"),
             Choice::Place(None) => t("lng_export_state_chats"),
-            Choice::Period(Period::Any) => t("lng_sr_chat_column_time"),
+            Choice::Period(Period::Any) => t("own_time"),
             choice => choice.label(),
         };
         chip(id, label.into(), on, true, scale).on_click(cx.listener(

@@ -7,12 +7,15 @@
 //! window/themes/window_theme.cpp
 
 use super::{BASE, COLORS, Raw, Rgba, Themes, parse, plain, resolve};
+use crate::kit::backdrop::Paper;
 use std::{
     borrow::Cow,
+    cell::RefCell,
     collections::{BTreeMap, HashMap},
     fs,
     io::{self, Read as _},
     path::{Path, PathBuf},
+    rc::Rc,
     sync::RwLock,
 };
 
@@ -30,6 +33,21 @@ const NAME: usize = 64;
 /// The colours of the themes from files that lie over that of the day and
 /// over that of the night
 static OVER: RwLock<[Option<String>; 2]> = RwLock::new([None, None]);
+
+thread_local! {
+    /// The theme that is tried. There is one for the whole program, as there
+    /// is one set of colours. It lies over what the settings say, and they know
+    /// nothing of it until the user keeps it.
+    static TRIAL: RefCell<Option<Trial>> = const { RefCell::new(None) };
+}
+
+#[derive(Clone)]
+pub struct Trial {
+    pub own: Rc<Own>,
+    pub night: bool,
+    /// The wallpaper that came with it, by its whole path
+    pub paper: Option<Paper>,
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Own {
@@ -210,12 +228,42 @@ impl Own {
 // What is on
 
 /// Puts a theme over the one of the day or of the night, or takes it away.
-pub fn put(night: bool, colors: Option<String>) -> Option<String> {
-    std::mem::replace(&mut OVER.write().unwrap()[night as usize], colors)
+pub fn put(night: bool, colors: Option<String>) {
+    OVER.write().unwrap()[night as usize] = colors;
+}
+
+/// Tries a theme in place of the one that was tried before.
+pub fn try_on(trial: Trial) {
+    TRIAL.set(Some(trial));
+}
+
+/// Whether this theme is the one that is tried now
+pub fn is_tried(own: &Rc<Own>) -> bool {
+    TRIAL.with_borrow(|trial| trial.as_ref().is_some_and(|trial| Rc::ptr_eq(&trial.own, own)))
+}
+
+/// What was before is there again: whatever is tried goes, or only that theme.
+pub fn take_off(own: Option<&Rc<Own>>) -> Option<Trial> {
+    if own.is_some_and(|own| !is_tried(own)) {
+        return None;
+    }
+    TRIAL.take()
+}
+
+/// The wallpaper that is tried by day or by night
+pub fn tried_paper(night: bool) -> Option<Paper> {
+    TRIAL.with_borrow(|trial| trial.as_ref().filter(|trial| trial.night == night)?.paper.clone())
 }
 
 /// The colours that are on now, if they come from a file
 pub(super) fn colors(themes: Themes) -> Option<HashMap<String, Rgba>> {
+    let tried = TRIAL.with_borrow(|trial| {
+        let trial = trial.as_ref().filter(|trial| trial.night == themes.dark);
+        trial.map(|trial| trial.own.palette())
+    });
+    if tried.is_some() {
+        return tried;
+    }
     let over = OVER.read().unwrap();
     let colors = over[themes.dark as usize].as_ref().filter(|_| themes.own())?;
     Some(plain(&[colors]))
@@ -258,7 +306,7 @@ pub fn change(colors: &mut BTreeMap<String, Rgba>, name: &str, to: Rgba) {
 
 /// Writes a theme down beside the settings, for the next start.
 pub fn keep(folder: &Path, night: bool, colors: &str) -> io::Result<()> {
-    fs::write(file(folder, night), colors)
+    crate::app::layout::write_whole(&file(folder, night), colors)
 }
 
 /// Reads the themes from files that the settings name, with the same care as

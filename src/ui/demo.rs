@@ -127,7 +127,7 @@ impl Rustgram {
                 chat.last = chat.messages.last().cloned();
             }
             self.refresh();
-            self.link = Some((crate::kit::lang::t("lng_connecting"), Instant::now()));
+            self.link = Some(("lng_connecting", Instant::now()));
         }
         // `--touchpad` takes the wheel for two fingers.
         self.chat_list.touchpad = std::env::args().any(|arg| arg == "--touchpad");
@@ -342,6 +342,7 @@ impl Rustgram {
         let mut gone = model::Chat::new(9211, ChatKind::Private, crate::kit::lang::t("lng_deleted"));
         (gone.loaded, gone.complete, gone.start) = (true, true, 0);
         gone.status = "аккаунт удалён".into();
+        crate::kit::theme::note_gone(gone.id);
         gone.place(model::ALL, 1, false);
         self.chats.push(gone);
     }

@@ -7,6 +7,7 @@ use crate::{
     media::attach,
     kit::boxes::Dialog,
     kit::emoji,
+    kit::field::{field, search},
     kit::icons::icon,
     kit::input::{InputEvent, TextInput},
     telegram::model::{self, ChatKind},
@@ -1309,14 +1310,7 @@ impl Rustgram {
             .children(marks)
             .children(card)
             .children(about)
-            .children(form.fields.iter().map(|field| {
-                div()
-                    .mt(px(10.))
-                    .pb(px(6.))
-                    .border_b_2()
-                    .border_color(c("activeLineFg"))
-                    .child(field.clone())
-            }))
+            .children(form.fields.iter().map(|input| field(input).wrong(form.error.is_some())))
             .children(map)
             .when(coded, |el| {
                 el.child(
@@ -1845,18 +1839,11 @@ impl Rustgram {
             div().px(px(24.)).pt(px(8.)).pb(px(4.)).text_color(c("windowSubTextFg")).text_size(px(12.)).child(t(key))
         };
         div()
-            .child(
-                div()
-                    .pb(px(6.))
-                    .border_b_2()
-                    .border_color(c("activeLineFg"))
-                    .child(except.find.clone()),
-            )
-            .child(
+            .child(div().mx(px(-24.)).child(search(&except.find)))
+            .child(div().mx(px(-24.)).child(crate::kit::scroll::scrolled(
+                "except-scroll",
                 div()
                     .id("except-list")
-                    .mt(px(8.))
-                    .mx(px(-24.))
                     .h(px(300.))
                     .overflow_y_scroll()
                     .when(!kinds.is_empty(), |el| {
@@ -1865,7 +1852,8 @@ impl Rustgram {
                             .child(title("lng_edit_privacy_users_and_groups"))
                     })
                     .children(rows),
-            )
+                |bar| bar.solid().edges(),
+            )))
     }
 
     /// The rows below the choice of a privacy setting: only those that change

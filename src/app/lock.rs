@@ -138,7 +138,7 @@ impl Shell {
                 }
             });
         }
-        let field = cx.new(|cx| TextInput::new(t("lng_wallet_protection_title"), cx).masked());
+        let field = cx.new(|cx| TextInput::new(t("lng_passcode_ph"), cx).masked());
         cx.subscribe_in(&field, window, |shell, _, event, window, cx| match event {
             InputEvent::Submitted => shell.try_code(window, cx),
             InputEvent::Changed => {
@@ -330,11 +330,16 @@ impl Rustgram {
         self.in_call() || self.recordings.current.is_some() || self.bill.is_some()
     }
 
-    pub fn ask_lock(&mut self, cx: &mut Context<Self>) {
-        self.drawer = false;
+    /// Whether something is recorded in any window, and whether there is a call
+    pub fn what_goes_on(&self, cx: &Context<Self>) -> (bool, bool) {
         let others = self.room_others(cx);
         let any = |so: fn(&Self) -> bool| so(self) || others.iter().any(|view| so(view.read(cx)));
-        let (records, calls) = (any(|this| this.recordings.current.is_some()), any(Self::in_call));
+        (any(|this| this.recordings.current.is_some()), any(Self::in_call))
+    }
+
+    pub fn ask_lock(&mut self, cx: &mut Context<Self>) {
+        self.drawer = false;
+        let (records, calls) = self.what_goes_on(cx);
         if records {
             self.notify_user(t("own_finish_the_recording_first_2").into(), cx);
         } else if calls {

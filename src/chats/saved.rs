@@ -9,7 +9,7 @@ use crate::{
     kit::lang::t,
     telegram::model::{self, ALL, Chat, ChatKind, Message, Origin},
     kit::theme::c,
-    ui::{Rustgram, Thread, avatar},
+    ui::{Rustgram, Sign, Thread, avatar, sign_avatar},
 };
 use gpui::{Context, Div, FontWeight, Window, div, prelude::*, px};
 use tdlib_rs::{enums::SavedMessagesTopicType, functions, types};
@@ -214,14 +214,16 @@ impl Rustgram {
         for (at, part) in self.saved.iter().enumerate() {
             let id = part.id;
             let name = self.part_name(part.source);
-            let peer = match part.source {
-                Source::Chat(id) => id,
-                Source::Notes | Source::Hidden => self.me,
+            let face = match part.source {
+                Source::Hidden => sign_avatar(Sign::Hidden, 42., 21.),
+                Source::Chat(peer) if peer != self.me => {
+                    let photo = self.chat(peer).and_then(|chat| chat.photo.as_ref()).or_else(|| {
+                        self.people.get(&peer).and_then(|person| self.files.get(&person.photo))
+                    });
+                    avatar(peer, &name, photo, 42.)
+                }
+                _ => sign_avatar(Sign::Notes, 42., 21.),
             };
-            let photo = self.chat(peer).and_then(|chat| chat.photo.as_ref()).or_else(|| {
-                self.people.get(&peer).and_then(|person| self.files.get(&person.photo))
-            });
-            let photo = photo.filter(|_| matches!(part.source, Source::Chat(_)));
             let last = part.last.as_ref().map(Message::preview).unwrap_or_default();
             let color = c(if part.pinned { "windowActiveTextFg" } else { "windowSubTextFg" });
             let button = |id: &'static str, name, color| {
@@ -254,7 +256,7 @@ impl Rustgram {
                     .py(px(6.))
                     .cursor_pointer()
                     .hover(|s| s.bg(c("windowBgOver")))
-                    .child(avatar(peer, &name, photo, 42.).flex_none())
+                    .child(face)
                     .child(
                         div()
                             .flex_1()

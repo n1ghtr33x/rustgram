@@ -473,7 +473,7 @@ impl Rustgram {
         );
         let code = if self.layout.lock.is_some() { t("own_on") } else { t("own_off_2") };
         body.push(
-            row("privacy-code", t("lng_wallet_protection_title"), code.into())
+            row("privacy-code", t("lng_settings_passcode_title"), code.into())
                 .on_click(cx.listener(|this, _, window, cx| this.turn_to(Page::Code, window, cx)))
                 .into_any_element(),
         );

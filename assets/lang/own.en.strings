@@ -1318,7 +1318,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_show_in_folder" = "Show in folder";
 "own_write_a_message" = "Write a message...";
 "own_search_in_the_chat" = "Search in the chat";
-"own_reply" = "Reply...";
 "own_press_to_view" = "Press to view";
 "own_word_videos#one" = "video";
 "own_word_videos#few" = "videos";
@@ -1409,3 +1408,10 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_the_sticker_is_removed_from" = "The sticker is removed from the recent ones";
 "own_the_story_is_no" = "The story is no longer available";
 "own_this_story_cant_be" = "This story can't be shown yet";
+"own_proxy_system_unknown" = "The proxy settings of Windows are not understood: the connection stays as it was";
+"own_restart_failed" = "Could not start the program again: {error}. The language changes at the next start";
+"own_finish_the_call_first" = "Finish the call first";
+"own_send_to_menu" = "Place Rustgram in the \"Send to\" menu";
+"own_time" = "Time";
+"own_kind" = "Type";
+"own_notifications" = "Notifications";

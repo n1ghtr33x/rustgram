@@ -539,7 +539,6 @@ fn write(key: PCWSTR, value: &str) -> windows::core::Result<()> {
     .ok()
 }
 
-/// Whether Windows starts this very program.
 /// The entry of the program in «Send to» of Explorer
 fn send_to_place() -> Option<std::path::PathBuf> {
     let own = std::env::var_os("APPDATA")?;
@@ -562,6 +561,7 @@ fn keep_send_to(on: bool) -> windows::core::Result<()> {
     }
 }
 
+/// Whether Windows starts this very program.
 fn starts_with_windows() -> bool {
     let mut switched = [0u8; 12];
     let mut size = 12;
@@ -874,12 +874,6 @@ impl Rustgram {
                 }))
                 .into_any_element(),
         ]);
-        let send_to = self.settings.as_ref().is_some_and(|settings| settings.send_to);
-        page.push(
-            toggle("send-to", t("lng_settings_add_sendto"), send_to)
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_send_to(cx)))
-                .into_any_element(),
-        );
         if !layout.no_tray_icon {
             let row = toggle("plain-icon", t("lng_settings_monochrome_icon"), layout.plain_icon);
             page.push(
@@ -889,6 +883,13 @@ impl Rustgram {
                 .into_any_element(),
             );
         }
+        let send_to = self.settings.as_ref().is_some_and(|settings| settings.send_to);
+        page.push(
+            toggle("send-to", t("own_send_to_menu"), send_to)
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_send_to(cx)))
+                .into_any_element(),
+        );
+        page.extend(self.system_notes_rows(cx));
         page.extend([
             gap().into_any_element(),
             head(t("lng_settings_window_system")).into_any_element(),
@@ -914,10 +915,7 @@ impl Rustgram {
                 }))
                 .into_any_element(),
             gap().into_any_element(),
-            head(t("lng_settings_native_title")).into_any_element(),
         ]);
-        page.extend(self.system_notes_rows(cx));
-        page.push(gap().into_any_element());
         page.extend(self.links_rows(cx));
         page
     }
