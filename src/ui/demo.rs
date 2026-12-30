@@ -96,6 +96,7 @@ impl Rustgram {
         self.add_demo_transfer(cx);
         self.add_demo_effects(cx);
         self.add_demo_bots(cx);
+        self.add_demo_stars();
         self.rebuild();
         self.load_pins(cx);
         self.typing.show(12, "Лена Соколова");
