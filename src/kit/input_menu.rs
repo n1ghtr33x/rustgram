@@ -280,15 +280,7 @@ impl TextInput {
     /// popup_menu.cpp: a list opens from its corner at `at`, as `ui::popup`
     /// does. The plate brings neither a background nor a shadow.
     fn menu_opening(id: impl Into<ElementId>, plate: Div, at: Point<Pixels>) -> anim::Unfold {
-        let seen = Rc::new(Cell::new((0., 1.)));
-        let body = anim::show_as(id, 200, anim::linear, plate, {
-            let seen = seen.clone();
-            move |el, t| {
-                seen.set((t, 1.));
-                el.opacity(anim::unfolded_alpha(t))
-            }
-        });
-        anim::unfold(body, at, seen, c("boxBg"))
+        anim::unfold(id, plate, at, c("boxBg"))
     }
 
     /// The rows of a list of defaultPopupMenu.

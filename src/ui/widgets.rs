@@ -18,7 +18,6 @@ use gpui::{
 use std::{
     cell::{Cell, RefCell},
     path::PathBuf,
-    rc::Rc,
 };
 
 thread_local! {
@@ -200,6 +199,26 @@ pub fn menu_stop(entry: Stateful<Div>) -> Stateful<Div> {
     if anim::shield().is_some() { entry } else { key_stop(entry, "windowBgOver") }
 }
 
+/// A tab of chatsFiltersTabs, with its ripple and the line under the chosen
+/// one, which stands `margin` inside
+pub fn strip_tab(strip: &'static str, number: u64, chosen: bool, margin: f32) -> Stateful<Div> {
+    let line = anim::tab_line(strip, number, chosen, "lightButtonFg");
+    div()
+        .id((strip, number))
+        .relative()
+        .flex_none()
+        .h(px(33.))
+        .px(px(9.))
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .whitespace_nowrap()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(c(if chosen { "lightButtonFg" } else { "windowSubTextFg" }))
+        .child(anim::ripple_of("ripple", anim::Shape::Rect, if chosen { "lightButtonBgOver" } else { "windowBgOver" }))
+        .child(line.absolute().left(px(margin)).right(px(margin)).bottom_0().h(px(3.)))
+}
+
 /// A menu whose entries are not what it is given: they lie in a list that
 /// scrolls, and each of them is a `menu_stop` already.
 pub fn popup_of(
@@ -212,39 +231,24 @@ pub fn popup_of(
         MENU_DRAWN.set(true);
     }
     let focus = MENU_FOCUS.with_borrow(|focus| focus.clone()).filter(|_| !leaving);
-    // defaultPopupMenu: it opens from the corner at the pointer in showDuration
-    // and fades away in duration, which is what a ghost takes.
-    let seen = Rc::new(Cell::new((1., 1.)));
-    let body = anim::show_as(
-        SharedString::from(format!("popup-{}-{}", at.x.as_f32(), at.y.as_f32())),
-        200,
-        anim::linear,
-        div()
-            // The focus is for the arrows; a click must not bring it here,
-            // where it would stay after the menu is gone.
-            .when_some(focus, |el, focus| el.track_focus(&focus))
-            .on_any_mouse_down(|_, window, _| window.prevent_default())
-            .relative()
-            .occlude()
-            .min_w(px(156.)) // widthMin
-            .py(px(5.)) // scrollPadding
-            .text_color(c("windowFg"))
-            .whitespace_nowrap()
-            .on_mouse_down_out(close)
-            .children(items)
-            .children(anim::shield()),
-        {
-            let seen = seen.clone();
-            move |el, t| {
-                let (time, fade) = if leaving { (1., t) } else { (t, 1.) };
-                seen.set((time, fade));
-                el.opacity(anim::unfolded_alpha(time) * fade)
-            }
-        },
-    );
+    let body = div()
+        // The focus is for the arrows; a click must not bring it here,
+        // where it would stay after the menu is gone.
+        .when_some(focus, |el, focus| el.track_focus(&focus))
+        .on_any_mouse_down(|_, window, _| window.prevent_default())
+        .relative()
+        .occlude()
+        .min_w(px(156.)) // widthMin
+        .py(px(5.)) // scrollPadding
+        .text_color(c("windowFg"))
+        .whitespace_nowrap()
+        .on_mouse_down_out(close)
+        .children(items)
+        .children(anim::shield());
+    let id = SharedString::from(format!("popup-{}-{}", at.x.as_f32(), at.y.as_f32()));
     // popup_menu.cpp puts a menu that has no room on the other side of the
     // pointer, which is what `anchored` does unless told to snap.
-    deferred(anchored().position(at).child(anim::unfold(body, at, seen, c("boxBg"))))
+    deferred(anchored().position(at).child(anim::unfold(id, body, at, c("boxBg"))))
         .with_priority(1)
         .into_any_element()
 }

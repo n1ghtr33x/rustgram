@@ -850,21 +850,12 @@ impl Rustgram {
             .children(anim::shield());
         // It unfolds from the corner at the button in emojiPanShowDuration, and
         // fades as a picture in emojiPanDuration.
-        let (leaving, seen) = (anim::shield().is_some(), Rc::new(Cell::new((1., 1.))));
-        let shown = anim::show_as("panel-in", anim::FADE_WRAP_DURATION, anim::linear, whole, {
-            let seen = seen.clone();
-            move |el, t| {
-                let (time, fade) = if leaving { (1., t) } else { (t, 1.) };
-                seen.set((time, fade));
-                el.opacity(anim::unfolded_alpha(time) * fade)
-            }
-        });
         let corner = gpui::point(px(f32::MAX), px(f32::MAX));
         div()
             .absolute()
             .right(px(2.))
             .bottom(px(2.))
-            .child(anim::unfold(shown, corner, seen, c("emojiPanBg")))
+            .child(anim::unfold("panel-in", whole, corner, c("emojiPanBg")))
             .children(self.panel_above(scale, window, cx))
     }
 

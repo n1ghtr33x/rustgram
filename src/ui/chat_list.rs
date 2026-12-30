@@ -374,20 +374,8 @@ impl Rustgram {
                 let fg = if active { "lightButtonFg" } else { "windowSubTextFg" };
                 let bg = if muted { "dialogsUnreadBgMuted" } else { "dialogsUnreadBg" };
                 let name = if id == ALL { "Все" } else { &folder.name };
-                let tab = div()
-                    .id(("tab", id as u64))
-                    .relative()
-                    .flex_none()
-                    .h(px(33.))
-                    .px(px(9.))
-                    .flex()
-                    .items_center()
+                let tab = strip_tab("folder-tabs", id as u64, active, 6.)
                     .gap(px(5.))
-                    .cursor_pointer()
-                    .whitespace_nowrap()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(c(fg))
-                    .child(anim::ripple_of("ripple", anim::Shape::Rect, if active { "lightButtonBgOver" } else { "windowBgOver" }))
                     .when(icons, |el| {
                         let picture = icon(folder.icon, c(fg), scale * 2. / 3.);
                         el.child(picture.flex_none().size(px(24.)))
@@ -397,14 +385,6 @@ impl Rustgram {
                         let count = unread.to_string();
                         el.child(badge(count, c(bg), c("dialogsUnreadFg"), 19.).px(px(6.)))
                     })
-                    .child(
-                        anim::tab_line("folder-tabs", id as u64, active, "lightButtonFg")
-                            .absolute()
-                            .left(px(6.))
-                            .right(px(6.))
-                            .bottom_0()
-                            .h(px(3.)),
-                    )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.chat_list.spent {
                             return;
