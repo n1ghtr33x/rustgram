@@ -1424,6 +1424,8 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_stop_encrypting" = "Отключение шифрования";
 "own_stop_encrypting_sure" = "Чаты на этом диске можно будет прочитать без кода.";
 "own_the_chats_are_encrypted" = "Чаты зашифрованы";
+"own_could_not_read_the_settings" = "Не удалось прочитать настройки, поэтому неизвестно, есть ли код. Закройте программу и запустите её снова.";
+"own_could_not_write_the_chats" = "Не получилось переписать чаты на диске";
 "own_the_rest_is_encrypted_later" = "Не все аккаунты удалось зашифровать сейчас. Программа попробует ещё раз при следующем запуске.";
 "own_some_chats_are_still_encrypted" = "Часть чатов на этом диске ещё зашифрована. Введите последний код.";
 "own_the_chats_are_not_encrypted" = "Чаты на этом диске больше не шифруются";

@@ -1430,6 +1430,8 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_stop_encrypting" = "Stop encrypting";
 "own_stop_encrypting_sure" = "The chats on this disk will be readable without the passcode.";
 "own_the_chats_are_encrypted" = "The chats are encrypted";
+"own_could_not_read_the_settings" = "Could not read the settings, so it is not known whether there is a passcode. Close the program and start it again.";
+"own_could_not_write_the_chats" = "Could not write the chats anew on the disk";
 "own_the_rest_is_encrypted_later" = "Not all accounts could be encrypted now. The program will try again at the next start.";
 "own_some_chats_are_still_encrypted" = "Some chats on this disk are still encrypted. Enter the last passcode.";
 "own_the_chats_are_not_encrypted" = "The chats on this disk are no longer encrypted";

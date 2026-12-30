@@ -120,13 +120,18 @@ impl Rustgram {
     /// The base is open, with the key or without it.
     fn opened(&mut self, plain: bool, cx: &mut Context<Self>) {
         self.safety.plain = plain;
-        let others = self.peers.borrow().iter().filter(|(number, _)| *number != self.number).all(|(_, view)| {
-            view.upgrade().is_none_or(|view| view.read(cx).safety.plain)
-        });
-        if plain && others {
-            vault::forget();
+        if let Some(numbers) = self.all_plain(cx) {
+            vault::forget(&numbers);
         }
         self.give_key(cx);
+    }
+
+    /// All accounts, if the base of each one has opened without the key
+    pub fn all_plain(&self, cx: &Context<Self>) -> Option<Vec<u32>> {
+        let others = self.room_others(cx);
+        let all = others.iter().map(|view| view.read(cx)).chain([self]);
+        let mains = all.filter(|view| view.windows.kind.is_none());
+        mains.map(|view| view.safety.plain.then_some(view.number)).collect()
     }
 
     /// A base that has opened without the key gets it, if there is one. TDLib
@@ -135,7 +140,7 @@ impl Rustgram {
     pub fn give_key(&mut self, cx: &mut Context<Self>) {
         let ready = self.safety.plain && self.login.is_none();
         let (Some(client), Door::With(key)) = (self.client().filter(|_| ready), door()) else { return };
-        let given = functions::set_database_encryption_key(key.word(), client);
+        let given = vault::rekey(key.word(), client, self.number);
         cx.spawn(async move |this, cx| match given.await {
             Ok(()) => drop(this.update(cx, |this, _| this.safety.plain = false)),
             Err(error) => eprintln!("TDLib: {} {}", error.code, error.message),
