@@ -482,8 +482,13 @@ impl Rustgram {
     ) {
         self.close_boxes(window, cx);
         let Some(client) = self.client() else {
-            self.demo_members(chat, people);
-            return self.notify_user("Участники добавлены".into(), cx);
+            // One of the example does not let himself be added.
+            let (failed, people): (Vec<_>, Vec<_>) = people.into_iter().partition(|id| *id == 13);
+            if !people.is_empty() {
+                self.demo_members(chat, people);
+                self.notify_user("Участники добавлены".into(), cx);
+            }
+            return self.offer_link(chat, failed, window, cx);
         };
         cx.spawn_in(window, async move |this, cx| {
             let count = people.len();
