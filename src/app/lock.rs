@@ -166,6 +166,9 @@ impl Shell {
         self.lock = None;
         LOCKED.store(false, Ordering::Relaxed);
         self.bring(window, cx);
+        for view in self.views().cloned().collect::<Vec<_>>() {
+            view.update(cx, |this, cx| this.star_unlocked(window, cx));
+        }
         cx.notify();
     }
 
@@ -327,7 +330,7 @@ impl Shell {
 impl Rustgram {
     /// Whether locking now would interrupt something.
     fn is_busy(&self) -> bool {
-        self.in_call() || self.recordings.current.is_some() || self.bill.is_some()
+        self.in_call() || self.recordings.current.is_some() || self.web_card.is_some()
     }
 
     pub fn ask_lock(&mut self, cx: &mut Context<Self>) {

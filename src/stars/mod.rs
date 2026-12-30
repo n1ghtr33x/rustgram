@@ -33,8 +33,6 @@ pub const GEM: &str = "💎";
 /// All of it belongs to one account and goes with it.
 #[derive(Default)]
 pub struct State {
-    /// The number of the last box
-    pub serial: u64,
     /// Nothing until Telegram has told
     pub own: Option<Amount>,
     pub ton: Option<Amount>,
@@ -46,8 +44,8 @@ pub struct State {
     pub subs: Option<Vec<ledger::Subscription>>,
     /// The list of transactions in the settings
     pub way: ledger::Way,
-    /// Stars that are given to a message and can still be taken back
-    pub sent: HashMap<(i64, i64), react::Sent>,
+    /// Where a bank wants to make sure of a payment, until its page is closed
+    pub verify: Option<String>,
     /// As whom the user gave them last
     pub shown_as: Option<PaidReactionType>,
     /// What a message costs in a chat for everybody, as TDLib tells of it,

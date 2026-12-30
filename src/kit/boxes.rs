@@ -586,6 +586,14 @@ impl Rustgram {
     fn close_top(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.global_mut::<Keys>().picker = Default::default();
         let (closed, focus) = self.boxes.close(&mut self.dialog);
+        // Nobody knows yet how a payment ends that has been sent.
+        if let Some(Dialog::Pay(bill)) = &closed
+            && bill.is_asked_by_app()
+            && bill.busy.is_some()
+            && let Some(crate::bots::webapp::Pending::Invoice(_, status)) = &mut self.web_pending
+        {
+            *status = "pending";
+        }
         // What a mini app waits for ends with its own box, or with the last one.
         if self.dialog.is_none() || matches!(&closed, Some(Dialog::Pay(bill)) if bill.is_asked_by_app()) {
             self.cancel_pending();
@@ -695,6 +703,13 @@ impl Rustgram {
                 self.load_journal(cx);
                 return;
             }
+            // Enter in a field never pays, it only keeps a price that was typed.
+            Some(Dialog::Pay(bill)) => {
+                if let (crate::stars::sheet::Page::Price(_), serial) = (&bill.page, bill.serial) {
+                    self.star_press(serial, window, cx);
+                }
+                return;
+            }
             Some(Dialog::NewStickers(_)) => {
                 self.submit_stickers(window, cx);
                 return;
@@ -745,7 +760,6 @@ impl Rustgram {
             Dialog::Open(url) => self.open_address(&url, cx),
             Dialog::Phone { bot } => self.share_contact(self.me, bot, cx),
             Dialog::App(launch) => self.start_app(launch, window, cx),
-            Dialog::Pay(bill) => self.pay(*bill, window, cx),
             Dialog::Hand(hand) => self.hand_over(hand, cx),
             Dialog::Pin { chat, message, more } => self.pin(chat, message, more, cx),
             Dialog::Unpin { chat, message } => self.unpin(chat, message, cx),
@@ -822,7 +836,7 @@ impl Rustgram {
             Dialog::ClearStorage => self.clear_storage(cx),
             Dialog::ResetNotifications => self.reset_notifications(cx),
             Dialog::Except(except) => self.save_except(except, window, cx),
-            Dialog::Form(_) | Dialog::Country(_) => {}
+            Dialog::Form(_) | Dialog::Country(_) | Dialog::Pay(_) => {}
             Dialog::ResetKeys => self.reset_shortcuts(cx),
             Dialog::CancelEdit => self.cancel_edit(cx),
             Dialog::Discard(asked) => self.discard_recording(asked, window, cx),

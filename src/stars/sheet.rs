@@ -22,10 +22,16 @@ use gpui::{
     prelude::*, px,
 };
 use std::{
+    cell::RefCell,
+    collections::HashSet,
     future::Future,
+    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
-use tdlib_rs::{enums::PaymentResult, types::Error};
+use tdlib_rs::{
+    enums::{InputInvoice, PaymentResult},
+    types::Error,
+};
 
 /// How long Telegram may think before the box says that nothing is known yet
 const PATIENCE: Duration = Duration::from_secs(12);
@@ -33,6 +39,32 @@ const PATIENCE: Duration = Duration::from_secs(12);
 const GRACE: Duration = Duration::from_millis(500);
 /// boxWideWidth
 pub const WIDE: f32 = 364.;
+
+/// The number of the last box in all the windows: the answer to one that is
+/// closed may be told in another
+static SERIAL: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    /// What is being paid for right now, with the client of the account
+    static PAYING: RefCell<HashSet<(i32, String)>> = RefCell::default();
+}
+
+/// Held until a payment is answered. The same invoice may be open in another
+/// window, or once more in this one, and it is not paid there meanwhile.
+pub struct Paying((i32, String));
+
+impl Paying {
+    pub fn begin(client: i32, invoice: &InputInvoice) -> Option<Self> {
+        let key = (client, format!("{invoice:?}"));
+        PAYING.with_borrow_mut(|all| all.insert(key.clone())).then_some(Self(key))
+    }
+}
+
+impl Drop for Paying {
+    fn drop(&mut self) {
+        PAYING.with_borrow_mut(|all| all.remove(&self.0));
+    }
+}
 
 #[derive(Clone)]
 pub struct Bill {
@@ -179,8 +211,7 @@ impl Rustgram {
         if crate::app::lock::on() {
             return 0;
         }
-        self.stars.serial += 1;
-        let serial = self.stars.serial;
+        let serial = SERIAL.fetch_add(1, Ordering::Relaxed) + 1;
         let bill = Bill { serial, page, since: Instant::now(), busy: None, told: None, slug };
         self.ask(Dialog::Pay(Box::new(bill)), window, cx);
         serial
@@ -216,9 +247,33 @@ impl Rustgram {
             self.cancel_pending();
             self.drop_boxes();
         }
+        // The page where a bank makes sure stays: a payment waits for it.
         self.close_web(crate::bots::webapp::Kind::Card, cx);
         self.bill = None;
         cx.notify();
+    }
+
+    /// The bank wants to make sure of a payment. Its page belongs to the main
+    /// window: others are closed by the user and by the passcode.
+    pub fn star_verify(&mut self, url: String, cx: &mut Context<Self>) {
+        let open = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            this.stars.verify = Some(url);
+            this.star_unlocked(window, cx);
+        };
+        match self.windows.main_of(self.number) {
+            Some(main) => cx.defer(move |cx| {
+                let _ = main.update(cx, |main, cx| main.star_with_window(cx, open));
+            }),
+            None => self.star_with_window(cx, open),
+        }
+    }
+
+    /// Opens the page of the bank, also once more after the passcode, which
+    /// has closed it.
+    pub fn star_unlocked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(url) = self.stars.verify.clone().filter(|_| !crate::app::lock::on()) else { return };
+        let page = crate::bots::webview::Page::Url(url);
+        self.show_page(crate::bots::webapp::Kind::Check, t("own_confirmation").into(), page, None, 0, window, cx);
     }
 
     /// Something is told in the box, or in a toast when it is closed.
@@ -280,6 +335,7 @@ impl Rustgram {
         cx: &mut Context<Self>,
         done: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
     ) {
+        let main = self.windows.main_of(self.number);
         let began = Instant::now();
         if let Some(bill) = self.star_bill(serial) {
             bill.busy = Some(began);
@@ -296,14 +352,22 @@ impl Rustgram {
         })
         .detach();
         cx.spawn_in(window, async move |this, cx| {
-            let answer = request.await;
+            let mut left = Some((request.await, done));
             let _ = this.update_in(cx, |this, window, cx| {
                 if let Some(bill) = this.star_bill(serial) {
                     (bill.busy, bill.told) = (None, None);
                 }
-                done(this, answer, window, cx);
+                if let Some((answer, done)) = left.take() {
+                    done(this, answer, window, cx);
+                }
                 cx.notify();
             });
+            // The window is closed. The main one tells how it ended.
+            if let (Some((answer, done)), Some(main)) = (left, main) {
+                let _ = main.update(cx, |main, cx| {
+                    main.star_with_window(cx, move |main, window, cx| done(main, answer, window, cx));
+                });
+            }
         })
         .detach();
     }
@@ -328,7 +392,10 @@ impl Rustgram {
                 self.star_reread(cx);
                 self.star_tell(serial, t("own_star_unknown").into(), cx);
             }
-            (Verdict::Refused(text), _) => self.star_tell(serial, text, cx),
+            (Verdict::Refused(text), _) => {
+                self.app_payment(serial, "failed");
+                self.star_tell(serial, text, cx)
+            }
         }
     }
 
@@ -370,16 +437,15 @@ impl Rustgram {
             }
             What::Form { invoice, form, then } => {
                 let Some(client) = self.client() else { return };
-                // PLACE OF PAYMENT: stars for an invoice, media, a channel or a bot
-                let request = tdlib_rs::functions::send_payment_form(
-                    invoice,
-                    form,
-                    String::new(),
-                    String::new(),
-                    None,
-                    0,
-                    client,
-                );
+                let Some(paying) = Paying::begin(client, &invoice) else {
+                    return self.star_tell(serial, t("own_star_no_answer").into(), cx);
+                };
+                let request = async move {
+                    let _paying = paying;
+                    // PLACE OF PAYMENT: stars for an invoice, media, a channel or a bot
+                    let none = String::new;
+                    tdlib_rs::functions::send_payment_form(invoice, form, none(), none(), None, 0, client).await
+                };
                 self.star_wait(serial, request, window, cx, move |this, answer, window, cx| match answer {
                     Ok(PaymentResult::PaymentResult(answer)) if answer.success => {
                         this.star_spent(serial, &spend, &then, window, cx)
@@ -582,6 +648,19 @@ pub fn password_words(message: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_invoice_is_not_paid_twice_at_once() {
+        let invoice = |name: &str| {
+            InputInvoice::Name(tdlib_rs::types::InputInvoiceName { name: name.into() })
+        };
+        let first = Paying::begin(1, &invoice("a"));
+        assert!(first.is_some() && Paying::begin(1, &invoice("a")).is_none());
+        // Another invoice, and the same one for another account
+        assert!(Paying::begin(1, &invoice("b")).is_some() && Paying::begin(2, &invoice("a")).is_some());
+        drop(first);
+        assert!(Paying::begin(1, &invoice("a")).is_some());
+    }
 
     #[test]
     fn a_lost_answer_is_not_a_refusal() {

@@ -215,6 +215,7 @@ impl Rustgram {
             paid.open = true;
             for media in &mut paid.parts {
                 (media.file, media.full, media.thumb) = (media.thumb, media.thumb, media.thumb);
+                media.veiled = false;
             }
             found.media = paid.parts.first().cloned();
         }

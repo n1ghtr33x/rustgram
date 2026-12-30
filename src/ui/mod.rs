@@ -306,7 +306,7 @@ pub struct Rustgram {
     pub trusted_bots: std::collections::HashSet<i64>,
     pub bots: crate::bots::Bots,
     /// What is paid when the card is known
-    pub bill: Option<crate::bots::pay::Bill>,
+    pub bill: Option<u64>,
     pub stars: crate::stars::State,
     /// What a link asked to start a bot with
     pub start_param: Option<(i64, String)>,

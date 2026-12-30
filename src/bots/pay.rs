@@ -427,7 +427,7 @@ impl Rustgram {
         let slug = self.web_app.as_ref().filter(|_| app).map(|web| (web.serial, name.clone()));
         if slug.is_some() {
             // One at a time, from the first request on
-            self.web_pending = Some(Pending::Invoice(name.clone()));
+            self.web_pending = Some(Pending::Invoice(name.clone(), "cancelled"));
         }
         let invoice = InputInvoice::Name(types::InputInvoiceName { name });
         self.load_bill(invoice, slug, window, cx);
@@ -564,7 +564,7 @@ impl Rustgram {
         }
         if let Some((_, name)) = &slug {
             self.come_forward(window, cx);
-            self.web_pending = Some(Pending::Invoice(name.clone()));
+            self.web_pending = Some(Pending::Invoice(name.clone(), "cancelled"));
         }
         self.star_open_for(page, slug, window, cx);
     }
@@ -575,9 +575,12 @@ impl Rustgram {
         }
     }
 
-    /// The box has buttons of its own, so it stays where it was.
-    pub fn pay(&mut self, bill: Bill, window: &mut Window, cx: &mut Context<Self>) {
-        self.ask(Dialog::Pay(Box::new(bill)), window, cx);
+    /// What the app hears when this box is closed: `CheckoutProcess::panelCloseSure`
+    pub fn app_payment(&mut self, serial: u64, now: &'static str) {
+        let asked = self.star_bill(serial).is_some_and(|bill| bill.slug.is_some());
+        if let Some(Pending::Invoice(_, status)) = self.web_pending.as_mut().filter(|_| asked) {
+            *status = now;
+        }
     }
 
     /// What was paid once: the receipt of a message that says so
@@ -631,6 +634,13 @@ impl Rustgram {
             Page::Invoice(check) => Some(check),
             _ => None,
         }
+    }
+
+    /// The same for what the user changes in it. What is on its way to
+    /// Telegram does not change any more.
+    fn checkout_idle(&mut self, serial: u64) -> Option<&mut Checkout> {
+        self.star_bill(serial).filter(|bill| bill.busy.is_none())?;
+        self.checkout(serial)
     }
 
     /// Shows another part of the form.
@@ -724,7 +734,7 @@ impl Rustgram {
 
     /// One of the ways to pay was chosen.
     fn choose_way(&mut self, serial: u64, at: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(check) = self.checkout(serial) else { return };
+        let Some(check) = self.checkout_idle(serial) else { return };
         let Some(way) = check.ways.get(at).cloned() else { return };
         (check.way, check.card) = (Some(at), None);
         match way {
@@ -732,7 +742,7 @@ impl Rustgram {
             Way::Own(taker) => self.ask_card(serial, &taker, window, cx),
             Way::Site { url, .. } => {
                 self.checkout_step(serial, Step::Bill, window, cx);
-                self.bill = self.star_bill(serial).cloned();
+                self.bill = Some(serial);
                 self.show_page(Kind::Card, t("own_payment").into(), webview::Page::Url(url), None, 0, window, cx);
             }
         }
@@ -1005,33 +1015,29 @@ impl Rustgram {
             _ => return,
         };
         let ship = check.ship().map(|option| option.id.clone()).unwrap_or_default();
-        // PLACE OF PAYMENT: money from a card
-        let request = functions::send_payment_form(
-            check.invoice.clone(),
-            check.form,
-            check.info_id.clone().unwrap_or_default(),
-            ship,
-            Some(credentials),
-            check.tip,
-            client,
-        );
+        let Some(paying) = sheet::Paying::begin(client, &check.invoice) else {
+            return self.star_tell(serial, t("own_star_no_answer").into(), cx);
+        };
+        let (invoice, form, tip) = (check.invoice.clone(), check.form, check.tip);
+        let info = check.info_id.clone().unwrap_or_default();
+        let request = async move {
+            let _paying = paying;
+            // PLACE OF PAYMENT: money from a card
+            functions::send_payment_form(invoice, form, info, ship, Some(credentials), tip, client).await
+        };
         self.star_wait(serial, request, window, cx, move |this, answer, window, cx| match answer {
             Ok(PaymentResult::PaymentResult(paid)) if paid.success => this.payment_done(serial, &check, window, cx),
             Ok(PaymentResult::PaymentResult(paid)) => {
                 let slug = this.star_bill(serial).and_then(|bill| bill.slug.take());
                 this.tell_app(&slug, "pending");
-                this.star_close(serial, window, cx);
-                let page = webview::Page::Url(paid.verification_url);
-                this.notify_user(t("own_the_bank_asks_you").into(), cx);
-                this.show_page(Kind::Check, t("own_confirmation").into(), page, None, 0, window, cx);
-            }
-            Err(error) => {
-                if matches!(sheet::verdict(&error, false), sheet::Verdict::Refused(_)) {
-                    let slug = this.star_bill(serial).and_then(|bill| bill.slug.clone());
-                    this.tell_app(&slug, "failed");
+                if slug.is_some() {
+                    this.web_pending = None;
                 }
-                this.star_wrong(serial, &error, window, cx);
+                this.star_close(serial, window, cx);
+                this.notify_user(t("own_the_bank_asks_you").into(), cx);
+                this.star_verify(paid.verification_url, cx);
             }
+            Err(error) => this.star_wrong(serial, &error, window, cx),
         });
     }
 
@@ -1056,7 +1062,7 @@ impl Rustgram {
     /// The provider's page has taken a card. Nothing is paid yet.
     pub fn on_card(&mut self, title: String, data: String, window: &mut Window, cx: &mut Context<Self>) {
         self.close_web(Kind::Card, cx);
-        let Some(serial) = self.bill.take().map(|bill| bill.serial) else { return };
+        let Some(serial) = self.bill.take() else { return };
         let title = if title.is_empty() { t("own_the_card_is_added").into() } else { title };
         // Whoever has closed the box meanwhile does not want to pay.
         let Some(check) = self.checkout(serial) else { return };
@@ -1102,7 +1108,7 @@ impl Rustgram {
                 }
                 let keep = checkbox("pay-keep-info", t("lng_payments_save_information").into(), check.keep_info, pixels());
                 let body = body.child(keep.on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(check) = this.checkout(serial) {
+                    if let Some(check) = this.checkout_idle(serial) {
                         check.keep_info = !check.keep_info;
                     }
                     cx.notify();
@@ -1115,7 +1121,7 @@ impl Rustgram {
                     let sum = price(sum.unwrap_or_default(), &check.currency);
                     choice(("pay-ship", at), &option.title, Some(sum), check.sent == Some(at)).on_click(cx.listener(
                         move |this, _, window, cx| {
-                            if let Some(check) = this.checkout(serial) {
+                            if let Some(check) = this.checkout_idle(serial) {
                                 check.sent = Some(at);
                             }
                             this.checkout_step(serial, Step::Bill, window, cx);
@@ -1147,7 +1153,7 @@ impl Rustgram {
                 } else if check.may_keep {
                     let keep = checkbox("pay-keep", t("lng_payments_save_information").into(), check.keep, pixels());
                     body = body.child(keep.on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(check) = this.checkout(serial) {
+                        if let Some(check) = this.checkout_idle(serial) {
                             check.keep = !check.keep;
                         }
                         cx.notify();
@@ -1253,7 +1259,7 @@ impl Rustgram {
                     .child(price(tip, &check.currency))
                     // A second press takes the tip back.
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(check) = this.checkout(serial) {
+                        if let Some(check) = this.checkout_idle(serial) {
                             check.tip = if check.tip == tip { 0 } else { tip };
                         }
                         cx.notify();

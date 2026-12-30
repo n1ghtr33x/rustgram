@@ -25,7 +25,11 @@ use crate::{
 use gpui::{
     AnyElement, Context, Div, FontWeight, Window, div, linear_color_stop, linear_gradient, prelude::*, px,
 };
-use std::time::{Duration, Instant};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 use tdlib_rs::{
     enums::{self, MessageSender, OptionValue, PaidReactionType},
     functions, types,
@@ -56,6 +60,8 @@ pub struct React {
     most: i64,
     givers: Vec<Giver>,
     kind: PaidReactionType,
+    /// The user has chosen the name in this box.
+    chosen: bool,
     /// The channels under whose names it can be given besides the own one
     others: Vec<i64>,
 }
@@ -67,10 +73,30 @@ impl React {
 }
 
 /// Stars that a message has got but that can still be taken back
-pub struct Sent {
+#[derive(Clone, Copy)]
+struct Sent {
     count: i64,
     until: Instant,
     hidden: bool,
+}
+
+thread_local! {
+    /// TDLib keeps them for a message, not for the window they were given in.
+    /// The key is the client of the account, the chat and the message.
+    static SENT: RefCell<HashMap<(i32, i64, i64), Sent>> = RefCell::default();
+}
+
+/// Adds stars to what waits. All of it has the time of the last ones.
+fn put_off(key: (i32, i64, i64), count: i64, hidden: bool, until: Instant) {
+    SENT.with_borrow_mut(|all| {
+        let had = all.get(&key).map_or(0, |sent| sent.count);
+        all.insert(key, Sent { count: had.saturating_add(count), until, hidden });
+    });
+}
+
+/// Takes what waits, unless more was given after `until` was set
+fn take_due(key: (i32, i64, i64), until: Instant) -> Option<Sent> {
+    SENT.with_borrow_mut(|all| if all.get(&key)?.until == until { all.remove(&key) } else { None })
 }
 
 /// StarSelectDiscreterForMax: small counts have more room on the line. Pairs
@@ -138,7 +164,7 @@ impl Rustgram {
     pub fn star_ask_react(&mut self, chat: i64, message: i64, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
         let kind = self.stars.shown_as.clone().unwrap_or(PaidReactionType::Regular);
-        let react = React { chat, message, count: USUAL, most: MOST, givers: Vec::new(), kind, others: Vec::new() };
+        let react = React { chat, message, count: USUAL, most: MOST, givers: Vec::new(), kind, chosen: false, others: Vec::new() };
         let serial = self.star_open(Page::React(react), window, cx);
         self.star_reread(cx);
         let Some(client) = self.client() else {
@@ -161,7 +187,8 @@ impl Rustgram {
                 if let Ok(enums::Message::Message(found)) = found {
                     let info = found.interaction_info.and_then(|info| info.reactions);
                     react.givers = info.into_iter().flat_map(|info| info.paid_reactors).map(giver).collect();
-                    if let Some(own) = react.givers.iter().find(|giver| giver.mine) {
+                    // What was chosen meanwhile stays.
+                    if let Some(own) = react.givers.iter().find(|giver| giver.mine && !react.chosen) {
                         react.kind = match own.id {
                             0 => PaidReactionType::Anonymous,
                             id if id == me => PaidReactionType::Regular,
@@ -195,6 +222,7 @@ impl Rustgram {
     fn star_show_as(&mut self, serial: u64, kind: PaidReactionType, cx: &mut Context<Self>) {
         let Some(react) = self.star_reacting(serial) else { return };
         let before = std::mem::replace(&mut react.kind, kind.clone());
+        react.chosen = true;
         let (chat, message) = (react.chat, react.message);
         let given = react.givers.iter().any(|giver| giver.mine);
         self.stars.shown_as = Some(kind.clone());
@@ -239,28 +267,21 @@ impl Rustgram {
     }
 
     fn star_pend(&mut self, key: (i64, i64), count: i64, hidden: bool, cx: &mut Context<Self>) {
-        let until = Instant::now() + UNDO;
-        let sent = self.stars.sent.entry(key).or_insert(Sent { count: 0, until, hidden });
-        (sent.count, sent.until, sent.hidden) = (sent.count.saturating_add(count), until, hidden);
-        self.burst = Some(Burst::new(key.0, key.1, ReactionKind::Paid, None));
+        let (chat, message) = key;
+        let (until, client) = (Instant::now() + UNDO, self.client());
+        let key = (client.unwrap_or(0), chat, message);
+        put_off(key, count, hidden, until);
+        self.burst = Some(Burst::new(chat, message, ReactionKind::Paid, None));
+        cx.notify();
+        // The window may be closed before the time is over. The stars go all the
+        // same: TDLib would keep them and add them to the next reaction.
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(UNDO).await;
-            let _ = this.update(cx, |this, cx| {
-                // More may have been given meanwhile, and that has its own time.
-                if this.stars.sent.get(&key).is_some_and(|sent| sent.until == until) {
-                    this.stars.sent.remove(&key);
-                    this.star_commit(key, cx);
-                }
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
-    fn star_commit(&mut self, (chat, message): (i64, i64), cx: &mut Context<Self>) {
-        cx.notify();
-        let Some(client) = self.client() else { return };
-        cx.spawn(async move |this, cx| {
+            if take_due(key, until).is_none() {
+                return;
+            }
+            let _ = this.update(cx, |_, cx| cx.notify());
+            let Some(client) = client else { return };
             // PLACE OF PAYMENT: a paid reaction, after the time to take it back
             let sent = functions::commit_pending_paid_message_reactions(chat, message, client).await;
             let Err(error) = sent else { return };
@@ -279,9 +300,10 @@ impl Rustgram {
 
     /// Takes back what the toast is about.
     fn star_undo(&mut self, key: (i64, i64), cx: &mut Context<Self>) {
-        let Some(sent) = self.stars.sent.remove(&key) else { return };
         cx.notify();
         let (chat, message) = key;
+        let taken = SENT.with_borrow_mut(|all| all.remove(&(self.client().unwrap_or(0), chat, message)));
+        let Some(sent) = taken else { return };
         let Some(client) = self.client() else { return self.star_demo_reacted(chat, message, -sent.count) };
         cx.spawn(async move |this, cx| {
             if let Err(error) = functions::remove_pending_paid_message_reactions(chat, message, client).await {
@@ -313,10 +335,13 @@ impl Rustgram {
 
     /// PaidReactionToast: what was given last, and the way back
     pub fn star_undo_toast(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let (key, sent) = self.stars.sent.iter().max_by_key(|(_, sent)| sent.until)?;
+        let own = self.client().unwrap_or(0);
+        let (key, sent) = SENT.with_borrow(|all| {
+            let own = all.iter().filter(|((client, ..), _)| *client == own);
+            own.max_by_key(|(_, sent)| sent.until).map(|((_, chat, message), sent)| ((*chat, *message), *sent))
+        })?;
         let left = sent.until.saturating_duration_since(Instant::now());
         let name = if sent.hidden { "lng_paid_react_toast_anonymous" } else { "lng_paid_react_toast" };
-        let key = *key;
         let ring = radial::radial("star-undo-ring", left.as_secs_f32() / UNDO.as_secs_f32(), c("toastFg"));
         let ring = div()
             .relative()
@@ -557,6 +582,19 @@ fn giver(found: types::PaidReactor) -> Giver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_waits_goes_once_and_as_a_whole() {
+        let (key, first) = ((1, 2, 3), Instant::now());
+        let second = first + Duration::from_secs(3);
+        put_off(key, 50, false, first);
+        put_off(key, 100, true, second);
+        // The time of the first stars is over, but more were given since.
+        assert!(take_due(key, first).is_none());
+        assert!(take_due((2, 2, 3), second).is_none());
+        assert!(take_due(key, second).is_some_and(|sent| sent.count == 150 && sent.hidden));
+        assert!(take_due(key, second).is_none());
+    }
 
     #[test]
     fn the_line_gives_whole_counts_from_one_to_the_most() {

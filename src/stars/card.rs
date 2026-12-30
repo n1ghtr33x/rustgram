@@ -128,8 +128,13 @@ pub fn expiry(text: &str, now: (u32, u32)) -> Option<(u32, u32)> {
 /// The number as it stands on the card, or the date with its line, and where
 /// the cursor is then. Only digits count: CardNumberFormat.
 pub fn written(text: &str, cursor: usize, date: bool) -> (String, usize) {
-    let before = text.get(..cursor).map_or(0, |part| digits(part).len());
+    let mut before = text.get(..cursor).map_or(0, |part| digits(part).len());
     let mut digits = digits(text);
+    // PostprocessExpireDateValidateResult: no month begins so
+    if date && digits.starts_with(|first: char| first > '1') {
+        digits.insert(0, '0');
+        before += 1;
+    }
     let groups: &[usize] = match length(&digits) {
         _ if date => &[2, 2],
         Some(14) => &[4, 6, 4],
@@ -433,6 +438,9 @@ mod tests {
         assert_eq!(written("378282246310005", 15, false).0, "3782 822463 10005");
         assert_eq!(written("1230", 4, true), ("12/30".into(), 5));
         assert_eq!(written("12/", 3, true), ("12".into(), 2));
+        assert_eq!(written("3", 1, true), ("03".into(), 2));
+        assert_eq!(written("0329", 4, true), ("03/29".into(), 5));
+        assert_eq!(written("329", 3, true), ("03/29".into(), 5));
     }
 
     #[test]

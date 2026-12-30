@@ -120,6 +120,10 @@ impl Rustgram {
         }
         let paid: Vec<_> = chats.iter().map(|chat| (*chat, self.stars.fee(*chat).unwrap_or(0))).collect();
         let paid: Vec<_> = paid.into_iter().filter(|(_, price)| *price > 0).collect();
+        // The balance may be below zero, and that is nothing to these chats.
+        if paid.is_empty() {
+            return true;
+        }
         let stars = &self.stars;
         if unasked(&paid, |chat| stars.agreed(chat)).is_empty() {
             let once = count <= stars.once_of && paid.iter().all(|(chat, _)| stars.once.contains_key(chat));

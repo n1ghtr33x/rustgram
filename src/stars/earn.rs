@@ -434,6 +434,11 @@ impl Rustgram {
         self.star_wait(serial, request, window, cx, move |this, answer: Result<String, String>, window, cx| {
             match answer {
                 Ok(url) => {
+                    // Whoever has closed the box does not want it any more, and
+                    // nothing opens from behind the passcode.
+                    if this.star_bill(serial).is_none() {
+                        return;
+                    }
                     this.star_close(serial, window, cx);
                     this.open_address(&url, cx);
                 }
