@@ -225,11 +225,15 @@ impl Rustgram {
 
     fn copy_message_link(&mut self, message: i64, cx: &mut Context<Self>) {
         let Some(chat) = self.selected else { return };
+        self.copy_link_of(chat, message, self.thread.is_some(), cx)
+    }
+
+    /// The link of a message of any chat; `inside` a topic or the comments
+    pub fn copy_link_of(&mut self, chat: i64, message: i64, inside: bool, cx: &mut Context<Self>) {
         let Some(client) = self.td.as_ref().map(|td| td.client) else {
             self.notify_user(t("own_in_the_example_messages").into(), cx);
             return;
         };
-        let inside = self.thread.is_some();
         cx.spawn(async move |this, cx| {
             let found = functions::get_message_link(chat, message, 0, false, inside, client).await;
             let _ = this.update(cx, |this, cx| match found {

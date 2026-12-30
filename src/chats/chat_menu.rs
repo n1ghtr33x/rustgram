@@ -40,6 +40,7 @@ impl Rustgram {
         let (id, at) = self.chat_menu?;
         let chat = self.chat(id)?;
         let inner = self.mute_menu((id, None), at, scale, cx).or_else(|| self.tabs_look_menu(id, at, scale, cx));
+        let inner = inner.or_else(|| self.found_menu(at, scale, cx));
         if inner.is_some() {
             return inner;
         }

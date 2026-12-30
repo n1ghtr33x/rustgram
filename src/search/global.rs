@@ -14,7 +14,9 @@ use crate::{
     kit::theme::c,
     ui::{Rustgram, avatar},
 };
-use gpui::{AnyElement, Context, Div, FontWeight, Stateful, canvas, div, prelude::*, px};
+use gpui::{
+    AnyElement, Context, Div, FontWeight, MouseButton, MouseDownEvent, Stateful, canvas, div, prelude::*, px,
+};
 use std::{cell::Cell, rc::Rc, time::Duration};
 use tdlib_rs::{
     enums::{self, Chats, FoundMessages, Users},
@@ -37,13 +39,14 @@ const SPARE: usize = 5;
 /// searchedBarHeight
 const HEADER: f32 = 28.;
 
-struct Hit {
-    chat: i64,
-    id: i64,
+pub struct Hit {
+    pub chat: i64,
+    pub id: i64,
     author: Option<String>,
     text: String,
     custom: Vec<Mark>,
-    date: i64,
+    pub date: i64,
+    pub message: Message,
 }
 
 impl Hit {
@@ -56,6 +59,7 @@ impl Hit {
             text: message.covered(),
             custom: message.marks(),
             date: message.date,
+            message: message.clone(),
         }
     }
 }
@@ -68,6 +72,12 @@ pub struct Global {
     pub posts: bool,
     /// Only channels: a tab without messages
     pub channels: bool,
+    /// The same for the mini apps, and what is known about them
+    pub apps: bool,
+    pub mini: Option<super::apps::Apps>,
+    /// The moving picture where nothing is found
+    picture: super::picture::Once,
+    pub menu: Option<super::found::Menu>,
     /// The only chat whose messages are looked for
     pub inside: Option<i64>,
     /// Channels that Telegram suggests, once it was asked
@@ -97,6 +107,22 @@ pub struct Global {
     top: Rc<Cell<f32>>,
 }
 
+impl Global {
+    /// The messages that were found, the newest first
+    pub fn hits(&self) -> &[Hit] {
+        &self.messages
+    }
+
+    pub fn message(&self, chat: i64, id: i64) -> Option<&Message> {
+        self.messages.iter().find(|hit| (hit.chat, hit.id) == (chat, id)).map(|hit| &hit.message)
+    }
+
+    /// The chats that were found by their names
+    pub fn names(&self) -> impl Iterator<Item = i64> {
+        self.known.iter().chain(&self.public).copied()
+    }
+}
+
 impl Rustgram {
     fn global_query(&self, cx: &Context<Self>) -> String {
         self.search.read(cx).text().trim().to_string()
@@ -114,10 +140,10 @@ impl Rustgram {
         let query = self.global_query(cx);
         let number = self.global.number + 1;
         let filters = std::mem::take(&mut self.global.filters);
-        let Global { posts, channels, inside, .. } = self.global;
-        let advised = self.global.advised.take();
+        let Global { posts, channels, apps, inside, .. } = self.global;
+        let (advised, mini) = (self.global.advised.take(), self.global.mini.take());
         let costly = posts && hashtag(&query).is_none();
-        self.global = Global { query, number, posts, channels, inside, advised, ..Global::default() };
+        self.global = Global { query, number, posts, channels, apps, inside, advised, mini, ..Global::default() };
         // The media of all chats are there without a word.
         let kind = filters.kind;
         if self.global.query.is_empty() && (kind == Kind::Any && inside.is_none() || posts) {
@@ -127,7 +153,9 @@ impl Rustgram {
             return;
         }
         self.global.filters = filters;
-        self.find_tags(cx);
+        if !apps {
+            self.find_tags(cx);
+        }
         if costly {
             return self.load_post_limits(number, cx);
         }
@@ -137,7 +165,7 @@ impl Rustgram {
         }
         // The names of chats are looked for only among all of them.
         let names = !posts && inside.is_none() && !self.global.query.is_empty();
-        self.global.waiting = if names { 2 } else { 1 };
+        self.global.waiting = if names && !apps { 2 } else { 1 };
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PAUSE).await;
             let _ = this.update(cx, |this, cx| {
@@ -149,7 +177,9 @@ impl Rustgram {
                     if names {
                         this.find_chats(cx);
                     }
-                    this.find_messages(cx);
+                    if !apps {
+                        this.find_messages(cx);
+                    }
                 }
             });
         })
@@ -363,6 +393,8 @@ impl Rustgram {
                                 Hit::new(m.chat_id, &message)
                             })
                             .collect();
+                        let media = hits.iter().filter_map(|hit| Some(hit.message.media.as_ref()?.thumb));
+                        this.want_files(&media.collect::<Vec<_>>(), cx);
                         let custom: Vec<Mark> =
                             hits.iter().flat_map(|hit| hit.custom.clone()).collect();
                         this.want_marks(&custom, cx);
@@ -388,8 +420,11 @@ impl Rustgram {
     }
 
     /// Everything below the chats of the user. `shown` are those chats.
-    pub fn global_rows(&self, shown: &[i64], scale: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub fn global_rows(&self, shown: &[i64], width: f32, scale: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let global = &self.global;
+        if global.apps {
+            return self.app_rows(cx);
+        }
         let mut rows = self.tag_rows(scale, cx);
         if self.posts_wait() {
             return vec![self.posts_button(cx)];
@@ -419,7 +454,9 @@ impl Rustgram {
             let row = found_row(("public", id as u64), None, &chat.title, None, emoji::text(&status));
             let photo = avatar(id, &chat.title, chat.photo.as_ref(), 46.);
             rows.push(
-                self.found_menu(id, row, cx)
+                row.on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    this.open_chat_menu(id, event.position, cx)
+                }))
                     .child(photo.absolute().left(px(10.)).top(px(8.)))
                     .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                         if event.modifiers().control {
@@ -441,7 +478,11 @@ impl Rustgram {
             rows.push(header(label).into_any_element());
         }
         // There may be hundreds of them: only those in sight are made.
-        let count = global.messages.len();
+        let grid = matches!(global.filters.kind, Kind::Photo | Kind::Video);
+        if grid {
+            rows.extend(self.found_grid(width, cx));
+        }
+        let count = if grid { 0 } else { global.messages.len() };
         let scroll = &self.chat_list.scroll;
         let view = Some(scroll.bounds().size.height.as_f32()).filter(|view| *view > 0.).unwrap_or(1200.);
         let first = ((-scroll.offset().y.as_f32() - global.top.get()) / ROW).floor().max(0.) as usize;
@@ -457,7 +498,9 @@ impl Rustgram {
             let photo = avatar(chat.id, &chat.title, chat.photo.as_ref(), 46.);
             let (chat, id) = (hit.chat, hit.id);
             hits.push(
-                self.found_menu(chat, row, cx)
+                row.on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    this.found_ask(chat, id, event.position, cx)
+                }))
                     .absolute()
                     .top(px(at as f32 * ROW))
                     .child(photo.absolute().left(px(10.)).top(px(8.)))
@@ -501,21 +544,16 @@ impl Rustgram {
         rows
     }
 
-    /// fillFoundMessageMenu: what is found has the menu of its chat.
-    fn found_menu(&self, chat: i64, row: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
-        row.on_mouse_down(
-            gpui::MouseButton::Right,
-            cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| this.open_chat_menu(chat, event.position, cx)),
-        )
-    }
-
     /// What to say when there is nothing to show: MakeSearchEmpty.
-    // ponytail: the picture does not move, there is no player here for the
-    // pictures of the program itself.
     pub fn search_empty(&self, scale: f32, cx: &mut Context<Self>) -> Div {
         let global = &self.global;
         let look = |words: String| {
-            let picture = icon("menu_search", c("windowSubTextFg"), scale * 2.).size(px(48.)).mb(px(10.));
+            let name = if global.waiting > 0 { "search" } else { "noresults" };
+            // recentPeersEmptySize and recentPeersEmptySkip
+            let picture = self.own_picture(&global.picture, name, 100., scale);
+            let picture = picture.unwrap_or_else(|| {
+                div().size(px(48.)).child(icon("menu_search", c("windowSubTextFg"), scale * 2.).size(px(48.)))
+            });
             div()
                 .p(px(20.))
                 .flex()
@@ -523,7 +561,7 @@ impl Rustgram {
                 .items_center()
                 .text_center()
                 .text_color(c("windowSubTextFg"))
-                .child(picture)
+                .child(picture.mb(px(10.)))
                 .child(words)
         };
         if global.waiting > 0 {
@@ -604,7 +642,7 @@ pub fn header(text: String) -> Div {
 }
 
 /// Looks like a chat; the photo is added by the caller.
-fn found_row(
+pub fn found_row(
     id: (&'static str, u64),
     date: Option<i64>,
     title: &str,

@@ -509,7 +509,7 @@ impl Rustgram {
         let after = match searching {
             true => {
                 let shown: Vec<i64> = chats.iter().map(|chat| chat.id).collect();
-                self.global_rows(&shown, scale, cx)
+                self.global_rows(&shown, width, scale, cx)
             }
             false => Vec::new(),
         };
@@ -712,7 +712,7 @@ impl Rustgram {
                             .when(empty && searching && !narrow, |el| el.child(self.search_empty(scale, cx)))
                             .when(empty && !searching, |el| match self.chats_skeleton(narrow) {
                                 Some(skeleton) => el.child(skeleton),
-                                None => el.when(!narrow, |el| el.child(self.chats_empty(cx))),
+                                None => el.when(!narrow, |el| el.child(self.chats_empty(scale, cx))),
                             })
                             .child(crate::kit::scroll::bar(&state.scroll).long());
                 let area = div().relative().flex_1().min_h_0().overflow_hidden();
