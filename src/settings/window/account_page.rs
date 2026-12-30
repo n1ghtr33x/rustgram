@@ -487,7 +487,7 @@ impl Rustgram {
             field(t("lng_username_title"), &fields.username, None),
         ]);
         body.extend(check);
-        body.push(note(about.replace("**", "")).pt(px(8.)).into_any_element());
+        body.push(note(crate::kit::emoji::rich(&about)).pt(px(8.)).into_any_element());
         body.extend(link);
         body.extend([
             div().flex_none().px(px(22.)).pb(px(16.)).child(save).into_any_element(),

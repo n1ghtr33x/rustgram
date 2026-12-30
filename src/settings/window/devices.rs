@@ -105,13 +105,12 @@ fn cross(press: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Statef
 
 /// SessionInfoBox and InfoBox: what is said of a device or a site. `window` is
 /// the height of the whole window, less of which is left for a box.
-fn card(window: f32, face: Div, name: String, about: String, facts: impl IntoIterator<Item = Div>) -> Stateful<Div> {
+fn card(window: f32, face: Div, name: String, about: String, facts: impl IntoIterator<Item = Div>) -> Div {
     /// The title and the buttons, with a little room around the box
     const AROUND: f32 = 136.;
     let line = || div().flex_none().w_full().truncate().text_center();
-    div()
+    let list = div()
         .id("card")
-        .mx(px(-24.))
         .px(px(24.))
         .max_h(px((window - AROUND).max(100.)))
         .overflow_y_scroll()
@@ -128,7 +127,8 @@ fn card(window: f32, face: Div, name: String, about: String, facts: impl IntoIte
                 .child(name),
         )
         .child(line().mb(px(19.)).text_color(c("windowSubTextFg")).child(about))
-        .children(facts)
+        .children(facts);
+    div().mx(px(-24.)).child(crate::kit::scroll::scrolled("card-scroll", list, |bar| bar.solid().edges()))
 }
 
 /// AddSessionInfoRow
@@ -250,7 +250,7 @@ impl Rustgram {
         sessions.iter().filter(|session| which(session)).map(row).collect()
     }
 
-    pub fn session_card(&self, id: i64, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    pub fn session_card(&self, id: i64, cx: &mut Context<Self>) -> Option<Div> {
         let settings = self.settings.as_ref()?;
         let session = settings.sessions.iter().flatten().find(|session| session.id == id)?;
         // The reference has no such choice, the apps for phones do.
@@ -338,7 +338,7 @@ impl Rustgram {
         self.settings.as_ref()?.sites.as_ref()?.iter().find(|site| site.id == id)
     }
 
-    pub fn site_card(&self, id: i64) -> Option<Stateful<Div>> {
+    pub fn site_card(&self, id: i64) -> Option<Div> {
         let window = self.settings.as_ref()?.layer.window.get();
         let site = self.site(id)?;
         let (face, name) = self.site_look(site, BIG);

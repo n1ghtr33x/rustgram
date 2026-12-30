@@ -1852,11 +1852,10 @@ impl Rustgram {
                     .border_color(c("activeLineFg"))
                     .child(except.find.clone()),
             )
-            .child(
+            .child(div().mt(px(8.)).mx(px(-24.)).child(crate::kit::scroll::scrolled(
+                "except-scroll",
                 div()
                     .id("except-list")
-                    .mt(px(8.))
-                    .mx(px(-24.))
                     .h(px(300.))
                     .overflow_y_scroll()
                     .when(!kinds.is_empty(), |el| {
@@ -1865,7 +1864,8 @@ impl Rustgram {
                             .child(title("lng_edit_privacy_users_and_groups"))
                     })
                     .children(rows),
-            )
+                |bar| bar.solid().edges(),
+            )))
     }
 
     /// The rows below the choice of a privacy setting: only those that change
