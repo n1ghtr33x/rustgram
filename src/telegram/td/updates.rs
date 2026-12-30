@@ -448,8 +448,8 @@ impl Rustgram {
                 self.put_group_commands(-u.basic_group_id, u.basic_group_full_info.bot_commands, cx)
             }
             Update::MessageSendFailed(u) => {
-                self.not_sent(&u.error, cx);
                 let id = u.message.chat_id;
+                self.tell_not_sent(id, &u.error, cx);
                 if let Some(chat) = self.chat_mut(id) {
                     chat.messages.retain(|m| m.id != u.old_message_id);
                 }

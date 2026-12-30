@@ -2,9 +2,9 @@
 //! MakeAttachBotsMenu.
 
 use crate::{
-    kit::lang::t,
+    kit::lang::{say, t, tf},
     settings::account::Step,
-    telegram::model::ChatKind,
+    telegram::model::{ChatKind, clock, exact},
     ui::{Rustgram, menu_item, menu_stop, popup_of},
 };
 use gpui::{AnyElement, Context, Window, div, point, prelude::*, px};
@@ -65,6 +65,50 @@ fn left(group: ChatPermissions, status: &Status) -> ChatPermissions {
     }
 }
 
+/// What TDLib and Telegram say of a message that the user has no right to
+/// send ("Not enough rights to send stickers to the chat" and
+/// CHAT_SEND_STICKERS_FORBIDDEN), the words for it (`lng_restricted_send_`),
+/// and the right itself
+type Refusal = (&'static str, &'static str, &'static str, fn(&ChatPermissions) -> bool);
+const REFUSALS: [Refusal; 16] = [
+    ("text messages", "PLAIN", "message", |all| all.can_send_basic_messages),
+    ("contacts", "MEDIA", "message", |all| all.can_send_basic_messages),
+    ("locations", "MEDIA", "message", |all| all.can_send_basic_messages),
+    ("venues", "MEDIA", "message", |all| all.can_send_basic_messages),
+    ("photos", "PHOTOS", "photos", |all| all.can_send_photos),
+    ("videos", "VIDEOS", "videos", |all| all.can_send_videos),
+    ("music", "AUDIOS", "music", |all| all.can_send_audios),
+    ("documents", "DOCS", "files", |all| all.can_send_documents),
+    ("voice notes", "VOICES", "voice_messages", |all| all.can_send_voice_notes),
+    ("video notes", "ROUNDVIDEOS", "video_messages", |all| all.can_send_video_notes),
+    ("stickers", "STICKERS", "stickers", |all| all.can_send_other_messages),
+    ("animations", "GIFS", "gifs", |all| all.can_send_other_messages),
+    ("games", "GAME", "inline", |all| all.can_send_other_messages),
+    ("dice", "INLINE", "inline", |all| all.can_send_other_messages),
+    ("polls", "POLL", "polls", |all| all.can_send_polls),
+    ("checklists", "POLL", "polls", |all| all.can_send_polls),
+];
+
+fn refusal(error: &str) -> Option<&'static Refusal> {
+    let right = error.strip_prefix("Not enough rights to send ").and_then(|rest| rest.strip_suffix(" to the chat"));
+    let code = error.strip_prefix("CHAT_SEND_").and_then(|rest| rest.strip_suffix("_FORBIDDEN"));
+    REFUSALS.iter().find(|(words, name, ..)| right == Some(words) || code == Some(name))
+}
+
+/// RestrictionError: whether nobody may send it, or the user alone and until
+/// when
+fn refused(what: &str, all: bool, until: i64) -> String {
+    let end = match what {
+        _ if all => "_all",
+        _ if until > 0 => "_until",
+        "voice_messages" | "video_messages" => "_group",
+        _ => "",
+    };
+    let (date, time) = (exact(until), clock(until));
+    let date = date.split(' ').next().unwrap_or_default();
+    tf(&format!("lng_restricted_send_{what}{end}"), &[("date", date), ("time", &time)])
+}
+
 /// What the user may send to a chat. Without an answer the server decides
 /// about what is sent.
 pub async fn allowed(chat: i64, me: i64, private: bool, client: i32) -> ChatPermissions {
@@ -86,6 +130,27 @@ pub async fn allowed(chat: i64, me: i64, private: bool, client: i32) -> ChatPerm
 }
 
 impl Rustgram {
+    /// Why a message has not gone. What an admin has forbidden is said in the
+    /// words of Telegram Desktop.
+    pub fn tell_not_sent(&mut self, chat: i64, error: &types::Error, cx: &mut Context<Self>) {
+        eprintln!("TDLib: {} {}", error.code, error.message);
+        let Some((client, &(_, _, what, right))) = self.client().zip(refusal(&error.message)) else {
+            return self.notify_user(say("own_could_not_send", &[("message", &error.message)]), cx);
+        };
+        let sender = MessageSender::User(types::MessageSenderUser { user_id: self.me });
+        cx.spawn(async move |this, cx| {
+            let group = functions::get_chat(chat, client).await;
+            let all = group.is_ok_and(|Chat::Chat(group)| !right(&group.permissions));
+            let member = functions::get_chat_member(chat, sender, client).await;
+            let until = match member.map(|ChatMember::ChatMember(member)| member.status) {
+                Ok(Status::Restricted(limit)) => limit.restricted_until_date as i64,
+                _ => 0,
+            };
+            let _ = this.update(cx, |this, cx| this.notify_user(refused(what, all, until), cx));
+        })
+        .detach();
+    }
+
     /// The bots of the menu that work in a chat: PeerMatchesTypes.
     fn attach_bots(&self, chat: i64, kind: ChatKind) -> Vec<(i64, String)> {
         if self.td.is_none() {
@@ -223,6 +288,20 @@ impl Rustgram {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refusal_is_told_in_words() {
+        let what = |error| refusal(error).map(|(_, _, what, _)| *what);
+        assert_eq!(what("Not enough rights to send animations to the chat"), Some("gifs"));
+        assert_eq!(what("CHAT_SEND_VOICES_FORBIDDEN"), Some("voice_messages"));
+        assert_eq!(what("Chat not found"), None);
+        for (_, _, what, _) in REFUSALS {
+            for (all, until) in [(true, 0), (false, 0), (false, 1_800_000_000)] {
+                let words = refused(what, all, until);
+                assert!(!words.contains("lng_") && !words.contains('{'), "{words}");
+            }
+        }
+    }
 
     #[test]
     fn the_rules_of_a_group_and_of_the_user_come_together() {
