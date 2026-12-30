@@ -293,9 +293,9 @@ pub fn groups() -> Vec<Vec<Command>> {
 }
 
 /// The keys that Telegram Desktop gives its commands: fillDefaults of
-/// core/shortcuts.cpp, the first keys of a command first. The media keys and
-/// the keys Search and Find are left out, because GPUI never tells about them;
-/// so are the keys of its support mode.
+/// core/shortcuts.cpp, the first keys of a command first. The keys Search and
+/// Find are left out, because GPUI never tells about them; so are the keys of
+/// its support mode. The media keys come from Windows (`media/system_media.rs`).
 fn defaults() -> Vec<(String, Command)> {
     use Command::*;
     let mut keys: Vec<(String, Command)> = [
@@ -1166,13 +1166,18 @@ impl Rustgram {
     }
 
     /// The media keys: Instance::setupShortcuts.
-    fn run_player(&mut self, command: Command, cx: &mut Context<Self>) -> bool {
+    pub fn run_player(&mut self, command: Command, cx: &mut Context<Self>) -> bool {
         let playing = self.playing.clone();
         let now = playing.borrow().as_ref().map(|player| (player.state.paused, player.track.clone()));
         let Some((paused, track)) = now else { return false };
         match command {
             Command::MediaStop => self.stop_playing(cx),
             Command::MediaPause if paused => {}
+            Command::MediaPlay if !paused => {}
+            // The viewer leafs through its films itself (smtcNext).
+            Command::MediaPrevious | Command::MediaNext if track.film => {
+                self.leaf(if command == Command::MediaNext { 1 } else { -1 }, cx);
+            }
             Command::MediaPrevious => self.play_neighbour(&track, -1, cx),
             Command::MediaNext => self.play_neighbour(&track, 1, cx),
             _ => {

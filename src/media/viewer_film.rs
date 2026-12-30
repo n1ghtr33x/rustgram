@@ -28,7 +28,7 @@ use std::{
 
 thread_local! {
     /// How loud and how fast films are, for every account as in Telegram
-    /// Desktop. They last until the program ends: `layout.txt` has no lines for them.
+    /// Desktop (videoVolume and videoPlaybackSpeed)
     static VOLUME: Cell<f32> = const { Cell::new(1.) };
     /// The loudness to come back to from silence
     static LOUD: Cell<f32> = const { Cell::new(1.) };
@@ -41,6 +41,31 @@ pub fn volume() -> f64 {
 
 pub fn speed() -> f64 {
     SPEED.get() as f64
+}
+
+/// The lines of `layout.txt` about films
+pub(super) fn lines() -> String {
+    let line = |name: &str, value: f32| match value == 1. {
+        true => String::new(),
+        false => format!("{name} = {value:.2}\n"),
+    };
+    line("film_volume", VOLUME.get()) + &line("film_speed", SPEED.get())
+}
+
+/// Takes one of those lines. Returns whether it was one.
+pub(super) fn read(name: &str, value: &str) -> bool {
+    let (place, least, most) = match name {
+        "film_volume" => (&VOLUME, 0., 1.),
+        "film_speed" => (&SPEED, SLOWEST, FASTEST),
+        _ => return false,
+    };
+    if let Some(value) = value.parse().ok().filter(|value: &f32| (least..=most).contains(value)) {
+        place.set(value);
+        if name == "film_volume" && value > 0. {
+            LOUD.set(value);
+        }
+    }
+    true
 }
 
 /// kSpeedMin and kSpeedMax
@@ -532,8 +557,9 @@ impl Rustgram {
     /// Sets how loud films are; `done` when the slider was let go.
     fn viewer_volume(&mut self, volume: f32, done: bool, cx: &mut Context<Self>) {
         VOLUME.set(volume);
-        if done && volume > 0. {
-            LOUD.set(volume);
+        if done {
+            LOUD.set(if volume > 0. { volume } else { LOUD.get() });
+            self.layout.save();
         }
         if let Some(player) = self.playing.borrow().as_ref().filter(|player| player.track.film) {
             player.volume(volume as f64);
@@ -543,6 +569,7 @@ impl Rustgram {
 
     fn viewer_speed(&mut self, speed: f32, cx: &mut Context<Self>) {
         SPEED.set(speed);
+        self.layout.save();
         if let Some(player) = self.playing.borrow().as_ref().filter(|player| player.track.film) {
             player.rate(speed as f64);
         }

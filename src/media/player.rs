@@ -291,6 +291,13 @@ impl Player {
         }
     }
 
+    /// The same for what has not been told of yet
+    pub fn first_size(&mut self, size: (f32, f32)) {
+        if self.size == (0, 0) {
+            self.resize(size);
+        }
+    }
+
     /// The part that has been played, from 0 to 1, or the part that it is
     /// being dragged to.
     pub fn progress(&self) -> f32 {

@@ -12,6 +12,7 @@ use crate::{
     media::options,
     media::player::{Player, Source, Track},
     media::player_bar::{self, Repeat},
+    media::round_float,
     media::stream::Remote,
     kit::theme::c,
     ui::{PLAY, Progress, RowContext, Rustgram, length_plate, play_circle},
@@ -191,6 +192,7 @@ impl Rustgram {
             player.go_to(seconds);
         }
         *self.playing.borrow_mut() = Some(player);
+        self.system_media(true, cx);
         let number = self.play_number;
         cx.spawn(async move |this, cx| {
             loop {
@@ -209,7 +211,7 @@ impl Rustgram {
 
     /// Draws what the player has made since the last time. False when it is over.
     fn follow_player(&mut self, cx: &mut Context<Self>) -> bool {
-        let (changed, over, old, state) = {
+        let (changed, over, old, state, turned) = {
             let mut playing = self.playing.borrow_mut();
             let Some(player) = playing.as_mut() else { return false };
             let picture = |player: &Player| player.shown.as_ref().map(Arc::as_ptr);
@@ -226,8 +228,10 @@ impl Rustgram {
                 || before.waits != state.waits
                 || before.received != state.received
                 || (before.position * 30.) as i64 != (state.position * 30.) as i64;
-            (moved, state.ended && !before.ended, old, state)
+            let turned = before.paused != state.paused || before.ended != state.ended;
+            (moved, state.ended && !before.ended, old, state, turned)
         };
+        self.system_media(turned, cx);
         if let Some(old) = old {
             cx.drop_image(old, None);
         }
@@ -317,6 +321,9 @@ impl Rustgram {
             if let Some(frame) = &player.shown {
                 cx.drop_image(frame.clone(), None);
             }
+            // The next track may begin at once.
+            let view = cx.entity().downgrade();
+            cx.defer(move |cx| drop(view.update(cx, |this, cx| this.system_media(true, cx))));
             cx.notify();
         }
     }
@@ -511,7 +518,7 @@ pub fn overlay(
                     .child(icon("volume_mute", c("historyFileThumbIconFg"), scale)),
             )
         })
-        .when(circle && player.is_some(), |el| el.child(round_seek(message, &context.playing)))
+        .when(circle && player.is_some(), |el| el.child(round_seek((context.chat, message), &context.playing)))
         .when_some(player.filter(|_| !circle), |el, player| {
             // The picture itself opens the viewer, so pausing has its own button.
             let width = w - 50.;
@@ -654,10 +661,13 @@ struct RoundSeek {
 /// history_view_video_message_seek.cpp: the played part of a round message
 /// along its edge. Under the pointer the line comes inside, gets thicker and
 /// has a mark, and pressing near the edge drags the playing round with it.
-fn round_seek(id: i64, playing: &Playing) -> impl IntoElement {
+fn round_seek((chat, id): (i64, i64), playing: &Playing) -> impl IntoElement {
     let playing = playing.clone();
     canvas(
-        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |bounds, window, _| {
+            round_float::in_sight((chat, id), bounds, window);
+            window.insert_hitbox(bounds, HitboxBehavior::Normal)
+        },
         move |bounds: Bounds<Pixels>, hitbox, window, _| {
             let state = window.with_global_id(("round-seek", id as u64).into(), |id, window| {
                 window.with_element_state(id, |state: Option<Rc<RefCell<RoundSeek>>>, _| {

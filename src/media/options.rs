@@ -1,7 +1,7 @@
 //! What comes and plays by itself in each kind of chats
 //! (data_auto_download.cpp of Telegram Desktop), kept in `layout.txt`.
 
-use crate::{app::layout::Layout, telegram::model::ChatKind, ui::Rustgram};
+use crate::{app::layout::Layout, media::{round_float, viewer_film}, telegram::model::ChatKind, ui::Rustgram};
 use gpui::{App, WeakEntity};
 use std::{
     cell::{Cell, RefCell},
@@ -109,12 +109,14 @@ pub fn lines() -> String {
             lines += &format!("{name} = {limits}\n");
         }
     }
-    lines
+    lines + &viewer_film::lines() + &round_float::lines()
 }
 
 /// Takes one of those lines. Returns whether it was one.
 pub fn read(name: &str, value: &str) -> bool {
-    let Some(source) = NAMES.iter().position(|known| *known == name) else { return false };
+    let Some(source) = NAMES.iter().position(|known| *known == name) else {
+        return viewer_film::read(name, value) || round_float::read(name, value);
+    };
     let numbers: Vec<u32> = value.split_whitespace().filter_map(|n| n.parse().ok()).collect();
     if let Ok(limits) = Limits::try_from(numbers) {
         let mut all = LIMITS.get();
@@ -139,6 +141,11 @@ mod tests {
         layout.no_films = true;
         assert_eq!(limits(&layout)[source(ChatKind::Channel)], [8, 0, 0, 50, 0]);
         LIMITS.set(USUAL);
+        // How films sound and how fast they are is there too.
+        assert!(read("film_volume", "0.35") && read("film_speed", "1.5") && read("film_speed", "9"));
+        assert_eq!((viewer_film::volume() as f32, viewer_film::speed()), (0.35, 1.5));
+        assert_eq!(lines(), "film_volume = 0.35\nfilm_speed = 1.50\n");
+        assert!(read("film_volume", "1") && read("film_speed", "1") && lines().is_empty());
     }
 
     #[test]

@@ -242,6 +242,11 @@ impl Viewer {
         self.shots.get(self.at).is_some_and(|s| s.chat == chat && s.message == message)
     }
 
+    /// Whether there is something to leaf to, back and on
+    pub(super) fn neighbours(&self) -> [bool; 2] {
+        [self.at > 0, self.at + 1 < self.shots.len()]
+    }
+
     pub(super) fn shot(&self) -> &Shot {
         &self.shots[self.at]
     }
@@ -719,7 +724,7 @@ impl Rustgram {
     }
 
     /// Returns whether there was a picture to go to.
-    pub(super) fn leaf(&mut self, step: isize, cx: &mut Context<Self>) -> bool {
+    pub fn leaf(&mut self, step: isize, cx: &mut Context<Self>) -> bool {
         let Some(viewer) = &mut self.viewer else { return false };
         let Some(at) = viewer.at.checked_add_signed(step).filter(|at| *at < viewer.shots.len())
         else {
