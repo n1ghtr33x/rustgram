@@ -5,7 +5,7 @@
 use super::{
     BAR, BETWEEN, Editor, Hold, Menu, SKIP,
     frame::{Pt, Rect, View},
-    scene::{Item, Line, Seg, Tool, curve, draw_to},
+    scene::{Align, Body, Face, Item, Line, Look, Seg, Text, Thing, Tool, curve, draw_to},
     shown,
 };
 use crate::kit::{anim, icons::icon, theme::c};
@@ -47,12 +47,24 @@ pub struct Brush {
 pub struct Brushes {
     pub tool: Tool,
     kinds: [Brush; 5],
+    /// The shapes are filled.
+    pub filled: bool,
+    /// How new words look; their size is a share of the short side.
+    pub words: Text,
 }
 
 impl Default for Brushes {
     fn default() -> Self {
         let kinds = [0xea2739, 0xfc964d, 0xfcde65, 0, 0].map(|color| Brush { color, ratio: 0.9 });
-        Self { tool: Tool::Pen, kinds }
+        let words = Text {
+            text: String::new(),
+            color: 0xffffff,
+            size: 1. / 15.,
+            look: Look::Plain,
+            face: Face::Default,
+            align: Align::Center,
+        };
+        Self { tool: Tool::Pen, kinds, filled: false, words }
     }
 }
 
@@ -225,7 +237,10 @@ impl Editor {
 
     pub(super) fn size_to(&mut self, at: Pt) {
         let ratio = ratio_at(at.1 - self.size_top());
-        self.brushes.now_mut().ratio = ratio;
+        // A chosen shape takes the size, and otherwise the brush does.
+        if !self.tint(None, Some(width(ratio))) {
+            self.brushes.now_mut().ratio = ratio;
+        }
         self.size_at = anim::Run::at(ratio);
     }
 
@@ -234,7 +249,7 @@ impl Editor {
     pub(super) fn size_over_canvas(&mut self, now: Instant, window: &mut Window) -> impl FnOnce(&mut Window) + use<> {
         let open = self.size_over || matches!(self.hold, Some(Hold::Size));
         let (t, opens) = self.size_open.step(f32::from(open), 200, now);
-        let (ratio, moves) = self.size_at.step(self.brushes.now().ratio, 140, now);
+        let (ratio, moves) = self.size_at.step(self.shown_ratio(), 140, now);
         if opens || moves {
             window.request_animation_frame();
         }
@@ -289,6 +304,7 @@ impl Editor {
     }
 
     pub(super) fn step(&mut self, back: bool, cx: &mut Context<Self>) {
+        self.words_done(true, cx);
         let moved = if back { self.scene.undo() } else { self.scene.redo() };
         if moved {
             self.fresh.clear();
@@ -297,6 +313,9 @@ impl Editor {
     }
 
     fn set_color(&mut self, color: u32) {
+        if self.tint(Some(color), None) {
+            return;
+        }
         // The blur and the eraser have no colour of their own.
         if !matches!(self.brushes.tool, Tool::Blur | Tool::Eraser) {
             self.brushes.now_mut().color = color;
@@ -387,6 +406,8 @@ impl Editor {
         let tools: [_; 5] = std::array::from_fn(|at| self.tool_button(at, place(at), scale, cx));
         let mark = div().absolute().top(px((BAR - TOOL) / 2. - EXTRA + 3.)).size(px(30.)).rounded_full();
         let mark = mark.bg(c("mediaviewCaptionFg").opacity(0.35));
+        // setToolSelectionVisible: words have no brush.
+        let mark = if self.typing.is_some() { mark.invisible() } else { mark };
         let mark = anim::follow("editor-tool", [place(self.brushes.tool as usize) + 3.], 120, mark, |el, [x]| el.left(px(x)));
         let row = COLOR + (TOOL + GAP) * 5.;
         div().relative().flex_none().w(px(row)).h(px(BAR)).child(mark).child(color).children(tools)
@@ -408,7 +429,9 @@ impl Editor {
             .justify_center()
             .child(icon(NAMES[at], gpui::white(), scale));
         crate::ui::key_stop(button, "shadowFg").on_click(cx.listener(move |this, _, _, cx| {
-            this.brushes.tool = Tool::ALL[at];
+            this.words_done(true, cx);
+            (this.brushes.tool, this.armed) = (Tool::ALL[at], None);
+            this.scene.chosen = None;
             cx.notify();
         }))
     }
@@ -431,6 +454,9 @@ impl Editor {
             crate::ui::key_stop(sample, "shadowFg").on_click(cx.listener(move |this, _, _, cx| {
                 this.palette = false;
                 this.set_color(color);
+                if this.typing.is_none() {
+                    this.scene.settle();
+                }
                 cx.notify();
             }))
         });
@@ -452,14 +478,35 @@ impl Editor {
     pub(super) fn paint_bars(&mut self, scale: f32, window: &Window, cx: &mut Context<Self>) -> Div {
         let tools = self.tools_bar(scale, cx);
         let brush = self.icon_button("editor-brush", "photo_editor_paint", true, scale);
-        let middle = vec![brush.into_any_element()];
+        // TextToolButton: a letter, half as high as its place of 42
+        let glyph = div().absolute().inset_0().pt(px(3.)).flex().items_center().justify_center();
+        let glyph = glyph.text_size(px(21.)).line_height(px(27.)).font_weight(gpui::FontWeight::SEMIBOLD).child("A");
+        let typed = c(if self.typing.is_some() { "lightButtonFg" } else { "mediaviewPipControlsFg" });
+        let words = self.plain_button("editor-words").text_color(typed).child(glyph);
+        let words = words.on_click(cx.listener(|this, _, window, cx| this.words_new(window, cx)));
+        let shapes = self.icon_button("editor-shapes", "photo_editor_shapes", self.armed.is_some(), scale);
+        let shapes = shapes.on_click(cx.listener(|this, _, _, cx| {
+            this.words_done(true, cx);
+            this.open_menu(Menu::Shapes, "editor-shapes", cx);
+        }));
+        let middle = [brush, words, shapes].map(|button| button.into_any_element()).into();
         let lower = self.bar(self.cancel_button(cx), middle, self.done_button(cx), window);
         div().size_full().child(tools).child(lower)
     }
 
-    /// The colour of the brush
+    /// The colour of what is chosen, or that of the brush
     fn shown_color(&self) -> u32 {
-        self.brushes.now().color
+        match self.scene.thing() {
+            Some(Thing { body: Body::Shape { color, .. } | Body::Text(Text { color, .. }), .. }) => *color,
+            _ => self.brushes.now().color,
+        }
+    }
+
+    fn shown_ratio(&self) -> f32 {
+        match self.scene.thing() {
+            Some(Thing { body: Body::Shape { line, .. }, .. }) => ((line - 1.) / 24.).clamp(LEAST, 1.),
+            _ => self.brushes.now().ratio,
+        }
     }
 }
 

@@ -113,6 +113,8 @@ pub struct Thing {
     /// Degrees clockwise
     pub angle: f32,
     pub flip: bool,
+    /// Words that ask for words, or a shape that is still too small
+    pub faint: bool,
     pub body: Body,
 }
 
@@ -307,10 +309,10 @@ impl Scene {
         self.settle();
     }
 
-    pub fn delete(&mut self) -> bool {
-        let Some(at) = self.chosen.take() else { return false };
-        self.change(|items| items.remove(at));
-        true
+    pub fn delete(&mut self) {
+        if let Some(at) = self.chosen.take() {
+            self.change(|items| items.remove(at));
+        }
     }
 }
 
@@ -395,7 +397,7 @@ mod tests {
 
     fn thing(center: Pt, size: Pt) -> Thing {
         let body = Body::Shape { shape: Shape::Circle, color: 0, line: 2., filled: false, bend: 0. };
-        Thing { center, size, angle: 0., flip: false, body }
+        Thing { center, size, angle: 0., flip: false, faint: false, body }
     }
 
     #[test]
@@ -456,7 +458,8 @@ mod tests {
         assert_eq!(scene.chosen, Some(0));
         scene.double();
         assert_eq!(scene.items[2].thing().unwrap().center, (30., 10.));
-        assert!(scene.delete() && !scene.delete());
+        scene.delete();
+        scene.delete();
         assert_eq!(scene.items.len(), 2);
         // A turned thing is found where it is seen.
         let turned = Thing { angle: 90., ..thing((0., 0.), (90., 30.)) };

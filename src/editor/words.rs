@@ -14,11 +14,17 @@ pub enum Run {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
+pub struct Row {
+    pub top: f32,
+    pub left: f32,
+    pub runs: Vec<Run>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Laid {
     /// With the room that the plate takes
     pub size: Pt,
-    /// The top of every line and its parts
-    pub lines: Vec<(f32, Vec<Run>)>,
+    pub lines: Vec<Row>,
     /// The outline of the plate, as SVG writes it
     pub plate: String,
 }
@@ -89,53 +95,114 @@ pub fn padding(size: f32, look: Look) -> f32 {
     if look == Look::Plain { 0. } else { (size * 0.4).floor() }
 }
 
-/// PrepareLayout and BuildConnectedBackground: no line is wrapped.
-pub fn lay(text: &Text, wide: &dyn Fn(&str, Face) -> f32) -> Laid {
+/// How wide words are in a font of one point
+type Wide<'a> = &'a dyn Fn(&str, Face) -> f32;
+
+/// The parts of a line and how wide it is
+fn runs(words: &str, size: f32, face: Face, wide: Wide) -> (f32, Vec<Run>) {
+    let (mut x, mut at, mut runs) = (0., 0, Vec::new());
+    let found = emoji::prepare(words).emoji.into_iter().map(|(range, index)| (range, Some(index)));
+    for (range, index) in found.chain([(words.len()..words.len(), None)]) {
+        let part = &words[at..range.start];
+        if !part.is_empty() {
+            runs.push(Run::Words(x, part.to_string()));
+            x += wide(part, face) * size * face.stretch();
+        }
+        // An emoji takes a square as high as the line.
+        if let Some(index) = index {
+            runs.push(Run::Emoji(x, index));
+            x += face.line() * size;
+        }
+        at = range.end;
+    }
+    (x, runs)
+}
+
+/// PrepareLayout and BuildConnectedBackground: no line is wrapped here.
+pub fn lay(text: &Text, wide: Wide) -> Laid {
     let (size, face) = (text.size, text.face);
     let (line, pad) = (face.line() * size, padding(size, text.look));
-    let mut lines: Vec<(f32, Vec<Run>)> = text
-        .text
-        .split('\n')
-        .map(|words| {
-            let (mut x, mut at, mut runs) = (0., 0, Vec::new());
-            let found = emoji::prepare(words).emoji.into_iter().map(|(range, index)| (range, Some(index)));
-            for (range, index) in found.chain([(words.len()..words.len(), None)]) {
-                let part = &words[at..range.start];
-                if !part.is_empty() {
-                    runs.push(Run::Words(x, part.to_string()));
-                    x += wide(part, face) * size * face.stretch();
-                }
-                // An emoji takes a square as high as the line.
-                if let Some(index) = index {
-                    runs.push(Run::Emoji(x, index));
-                    x += line;
-                }
-                at = range.end;
-            }
-            (x, runs)
-        })
-        .collect();
+    let lines: Vec<_> = text.text.split('\n').map(|words| runs(words, size, face, wide)).collect();
     // kMinContentWidth
     let content = lines.iter().map(|(width, _)| width.ceil()).fold(20., f32::max);
     let mut boxes = Vec::new();
-    for (at, (width, runs)) in lines.iter_mut().enumerate() {
+    let lines = lines.into_iter().enumerate().map(|(at, (width, mut runs))| {
         let left = pad
             + match text.align {
                 Align::Left => 0.,
-                Align::Center => (content - *width) / 2.,
-                Align::Right => content - *width,
+                Align::Center => (content - width) / 2.,
+                Align::Right => content - width,
             };
         let top = pad + line * at as f32;
-        for run in runs {
+        for run in &mut runs {
             let (Run::Words(x, _) | Run::Emoji(x, _)) = run;
             *x += left;
         }
-        boxes.push([left, top, left + *width, top + line]);
-        *width = top;
-    }
+        boxes.push([left, top, left + width, top + line]);
+        Row { top, left, runs }
+    });
+    let lines: Vec<Row> = lines.collect();
     let plate = if text.look == Look::Plain { String::new() } else { plates(&boxes, size) };
     let height = (line * lines.len() as f32).ceil();
     Laid { size: (content + pad * 2., height + pad * 2.), lines, plate }
+}
+
+/// Breaks the lines that are longer than `most`: a space makes room for the
+/// end of its line, and a word that is too long is cut. Returns also where
+/// signs were put in, as places in the old text.
+pub fn wrapped(text: &str, size: f32, face: Face, most: f32, wide: Wide) -> (String, Vec<usize>) {
+    let mut shown = text.to_string();
+    let mut cuts = Vec::new();
+    let emoji = emoji::prepare(text).emoji;
+    let (mut start, mut space) = (0, None);
+    for (at, sign) in text.char_indices() {
+        if sign == '\n' {
+            (start, space) = (at + 1, None);
+        } else if sign == ' ' {
+            space = Some(at);
+        } else if at > start
+            && !emoji.iter().any(|(range, _)| range.start < at && at < range.end)
+            && {
+                let end = emoji.iter().find(|(range, _)| range.start == at).map_or(at + sign.len_utf8(), |(range, _)| range.end);
+                runs(&text[start..end], size, face, wide).0 > most
+            }
+        {
+            match space.take() {
+                Some(space) => {
+                    let place = space + cuts.len();
+                    shown.replace_range(place..place + 1, "\n");
+                    start = space + 1;
+                }
+                None => {
+                    shown.insert(at + cuts.len(), '\n');
+                    cuts.push(at);
+                    start = at;
+                }
+            }
+        }
+    }
+    (shown, cuts)
+}
+
+/// Where the caret stands before a sign: its line, and how far to the right
+pub fn caret(text: &Text, laid: &Laid, offset: usize, wide: Wide) -> (usize, f32) {
+    let before = &text.text[..offset];
+    let line = before.matches('\n').count();
+    let words = before.rsplit('\n').next().unwrap_or_default();
+    (line, laid.lines[line].left + runs(words, text.size, text.face, wide).0)
+}
+
+/// The place in the text that is the nearest to a point
+pub fn offset(text: &Text, laid: &Laid, (x, y): Pt, wide: Wide) -> usize {
+    let line = ((y - laid.lines[0].top) / (text.face.line() * text.size)).max(0.) as usize;
+    let line = line.min(laid.lines.len() - 1);
+    let start: usize = text.text.split('\n').take(line).map(|words| words.len() + 1).sum();
+    let words = text.text[start..].split('\n').next().unwrap_or_default();
+    let emoji = emoji::prepare(words).emoji;
+    let places = words.char_indices().map(|(at, _)| at).chain([words.len()]);
+    let places = places.filter(|at| !emoji.iter().any(|(range, _)| range.start < *at && *at < range.end));
+    let far = |at: &usize| (laid.lines[line].left + runs(&words[..*at], text.size, text.face, wide).0 - x).abs();
+    start + places.min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or_default()
 }
 
 /// BuildTextBackgroundPath: neighbouring lines have one plate, and an empty
@@ -224,16 +291,35 @@ mod tests {
         let line = Face::Monospace.line() * 30.;
         let laid = lay(&text("ab\nabcd😀", Look::Plain, Align::Right), &wide);
         assert_eq!(laid.size, ((48. + line).ceil(), (line * 2.).ceil()));
-        assert_eq!(laid.lines[0], (0., vec![Run::Words(laid.size.0 - 24., "ab".into())]));
-        let [Run::Words(left, _), Run::Emoji(after, _)] = laid.lines[1].1[..] else { panic!() };
+        let left = laid.size.0 - 24.;
+        assert_eq!(laid.lines[0], Row { top: 0., left, runs: vec![Run::Words(left, "ab".into())] });
+        let [Run::Words(left, _), Run::Emoji(after, _)] = laid.lines[1].runs[..] else { panic!() };
         assert!((after - left - 48.).abs() < 0.01 && laid.plate.is_empty());
         // The plate adds room around: 0.4 of the font on every side.
         let framed = lay(&text("ab", Look::Framed, Align::Center), &wide);
-        assert_eq!((framed.size, framed.lines[0].0), ((24. + 24., line.ceil() + 24.), 12.));
+        assert_eq!((framed.size, framed.lines[0].top), ((24. + 24., line.ceil() + 24.), 12.));
         assert_eq!(framed.plate.matches('Q').count(), 4);
         // Lines of other widths have one outline, an empty line parts it.
         let corners = |words: &str| lay(&text(words, Look::Opaque, Align::Left), &wide).plate.matches('Q').count();
         assert_eq!((corners("a\naaaaaa"), corners("aaaaaa\naaaaaaa"), corners("a\n\na")), (6, 4, 8));
+    }
+
+    #[test]
+    fn long_lines_are_broken_and_the_caret_finds_its_place() {
+        // Every sign is 12 wide.
+        let wide = |words: &str, _: Face| words.chars().count() as f32 * 0.4;
+        let broken = |text: &str| wrapped(text, 30., Face::Monospace, 60., &wide);
+        assert_eq!(broken("ab cde f\ngh"), ("ab\ncde f\ngh".into(), vec![]));
+        assert_eq!(broken("abcdefg hi"), ("abcde\nfg hi".into(), vec![5]));
+        assert_eq!(broken("a bcdefghijkl"), ("a\nbcdef\nghijk\nl".into(), vec![7, 12]));
+        let text = text("ab\nabcd😀", Look::Plain, Align::Right);
+        let laid = lay(&text, &wide);
+        for offset_ in [0, 1, 2, 3, 5, 7, 11] {
+            let (line, x) = caret(&text, &laid, offset_, &wide);
+            assert_eq!(offset(&text, &laid, (x + 1., laid.lines[line].top + 5.), &wide), offset_);
+        }
+        assert_eq!(caret(&text, &laid, 11, &wide).0, 1);
+        assert_eq!(offset(&text, &laid, (-50., 900.), &wide), 3);
     }
 
     #[test]

@@ -7,6 +7,8 @@ mod draw;
 mod frame;
 mod paint;
 mod scene;
+mod things;
+mod typing;
 mod words;
 
 pub use scene::Edits;
@@ -35,6 +37,8 @@ use std::{
     sync::Arc,
     time::Instant,
 };
+use things::Grip;
+use typing::Typing;
 
 /// photoEditorControlsBottomSkip and photoEditorControlsHeight
 const SKIP: f32 = 20.;
@@ -92,6 +96,10 @@ enum Hold {
     Pan(Pt),
     /// The size of the brush
     Size,
+    /// A thing on the photo, from a place in the window
+    Thing { from: Pt, grip: Grip, drags: bool },
+    /// The words that are typed, from the place where the mouse went down
+    Words(usize),
     /// The field of colours, or the slider of the lightness under it
     Shade { area: Bounds<Pixels>, light: bool },
 }
@@ -100,6 +108,9 @@ enum Hold {
 enum Menu {
     Ratio,
     Color,
+    Shapes,
+    Thing,
+    Font,
 }
 
 pub struct Editor {
@@ -146,6 +157,12 @@ pub struct Editor {
     pan: Pt,
     /// Strokes that the layer does not have yet, by the state it needs
     fresh: Vec<(u64, scene::Line)>,
+    /// The shape that the next press draws
+    armed: Option<scene::Shape>,
+    /// The words that are typed now: those of the chosen thing
+    typing: Option<Typing>,
+    /// The lines of the canvas that a thing sticks to
+    guides: [Option<f32>; 2],
     hold: Option<Hold>,
     cursor: CursorStyle,
     /// How much of the grid in the crop is seen
@@ -300,6 +317,9 @@ impl Editor {
             zoom: 1.,
             pan: (0., 0.),
             fresh: Vec::new(),
+            armed: None,
+            typing: None,
+            guides: [None; 2],
             hold: None,
             cursor: CursorStyle::Arrow,
             grid: anim::Run::at(0.),
@@ -383,6 +403,7 @@ impl Editor {
             return;
         }
         if self.paints {
+            self.words_done(true, cx);
             return self.switch(false, cx);
         }
         let edits = self.edits();
@@ -420,6 +441,7 @@ impl Editor {
         if self.saving {
             return;
         }
+        self.words_done(false, cx);
         match self.kept.take() {
             Some(kept) => {
                 let version = self.scene.version + 1;
@@ -434,7 +456,7 @@ impl Editor {
     fn switch(&mut self, paints: bool, cx: &mut Context<Self>) {
         self.kept = paints.then(|| self.scene.clone());
         (self.paints, self.switched, self.hold, self.menu) = (paints, Some(Instant::now()), None, None);
-        self.scene.chosen = None;
+        (self.scene.chosen, self.armed) = (None, None);
         (self.zoom, self.palette) = (1., false);
         self.fresh.clear();
         cx.notify();
@@ -517,18 +539,35 @@ impl Editor {
     }
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let place = keys::place(&event.keystroke, cx);
+        if self.typing.as_ref().is_some_and(|typing| typing.is_focused(window, cx)) {
+            // The other keys are letters for the field.
+            if place.as_deref() == Some("escape") {
+                cx.stop_propagation();
+                self.words_done(false, cx);
+                window.focus(&self.focus, cx);
+            }
+            return;
+        }
         // Nothing below the editor hears a key.
         cx.stop_propagation();
-        let place = keys::place(&event.keystroke, cx);
         // Nothing is done under a hand that is drawing: preventHandleKeyPress.
         if self.hold.is_some() {
             return;
         }
+        let chosen = self.paints && self.scene.thing().is_some();
         match place.as_deref() {
+            Some("escape") if self.menu.is_some() => self.menu = None,
             Some("escape") if self.palette => self.palette = false,
+            Some("escape") if self.armed.is_some() => self.armed = None,
+            Some("escape") if chosen => self.scene.chosen = None,
             Some("ctrl-z") if self.paints => self.step(true, cx),
             Some("ctrl-shift-z" | "ctrl-y") if self.paints => self.step(false, cx),
-            Some("escape") if self.menu.is_some() => self.menu = None,
+            Some("delete" | "backspace") if chosen => self.scene.delete(),
+            Some("ctrl-d") if chosen => self.scene.double(),
+            Some("ctrl-s") if chosen => self.scene.flip(),
+            Some("ctrl-]") if chosen => self.scene.shift(true),
+            Some("ctrl-[") if chosen => self.scene.shift(false),
             Some("escape") => self.cancel(window, cx),
             Some("tab") => step_focus(true, &self.focus.clone(), window, cx),
             Some("shift-tab") => step_focus(false, &self.focus.clone(), window, cx),
@@ -540,31 +579,49 @@ impl Editor {
     }
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.focus, cx);
         if self.photo.is_none() || self.saving || self.hold.is_some() {
             return;
         }
-        let (at, held) = (at(event.position), event.modifiers.control);
+        let (place, held) = (at(event.position), event.modifiers.control);
         match event.button {
-            MouseButton::Left if !self.paints => self.crop_press(at, held),
-            MouseButton::Left if self.size_press(at) => {}
-            MouseButton::Left => self.press(at),
-            MouseButton::Middle if self.zoom > 1. => self.hold = Some(Hold::Pan(at)),
-            _ => {}
+            MouseButton::Left if !self.paints => self.crop_press(place, held),
+            // The size is changed under the words that are typed.
+            MouseButton::Left if self.size_press(place) => return cx.notify(),
+            MouseButton::Left => self.press(place, event.click_count, window, cx),
+            MouseButton::Middle if self.zoom > 1. => self.hold = Some(Hold::Pan(place)),
+            MouseButton::Right if self.armed.is_some() => self.armed = None,
+            MouseButton::Right if self.paints && self.typing.is_none() => self.thing_menu(event.position, cx),
+            _ => return,
+        }
+        if self.typing.is_none() {
+            window.focus(&self.focus, cx);
         }
         cx.notify();
     }
 
     /// A press on the photo while it is painted
-    fn press(&mut self, at: Pt) {
+    fn press(&mut self, at: Pt, clicks: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.palette = false;
         let Some(view) = self.view else { return };
-        if view.map_rect(self.canvas()).has(at) {
+        let typed = self.typing.is_some();
+        if self.words_press(at, clicks, window, cx) {
+            return;
+        }
+        if self.thing_press(at, view) {
+            if clicks == 2 && self.armed.is_none() {
+                self.hold = None;
+                self.words_edit(window, cx);
+            }
+            return;
+        }
+        self.scene.chosen = None;
+        // The press that ends the typing does not draw.
+        if !typed && view.map_rect(self.canvas()).has(at) {
             self.hold = Some(Hold::Stroke { from: at, path: vec![view.back(at)], drags: false });
         }
     }
 
-    fn mouse_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+    fn mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         let at = at(event.position);
         match &self.hold {
             Some(Hold::Crop(drag)) => {
@@ -572,6 +629,11 @@ impl Editor {
                 self.crop_to(seen);
             }
             Some(Hold::Stroke { .. }) => self.stroke_to(at),
+            Some(Hold::Thing { .. }) => self.thing_move(at, event.modifiers),
+            Some(Hold::Words(from)) => {
+                let from = *from;
+                self.words_drag(from, at, window, cx);
+            }
             Some(Hold::Size) => self.size_to(at),
             Some(Hold::Shade { area, light }) => {
                 let (area, light) = (*area, *light);
@@ -584,7 +646,7 @@ impl Editor {
             }
             None => {
                 let before = (self.cursor, self.size_over);
-                self.cursor = if self.paints { CursorStyle::Arrow } else { self.crop_cursor(at) };
+                self.cursor = if self.paints { self.thing_cursor(at) } else { self.crop_cursor(at) };
                 self.size_over = self.paints && self.over_size(at);
                 if before == (self.cursor, self.size_over) {
                     return;
@@ -598,6 +660,9 @@ impl Editor {
         match self.hold.take() {
             None => return,
             Some(Hold::Stroke { path, .. }) => self.stroke_end(&path),
+            Some(Hold::Thing { grip, drags, .. }) => self.thing_drop(grip, drags),
+            // One step back for the whole drag
+            Some(Hold::Size | Hold::Shade { .. }) if self.typing.is_none() => self.scene.settle(),
             Some(_) => {}
         }
         cx.notify();
@@ -617,6 +682,9 @@ impl Editor {
         if let Some(Hold::Stroke { path, .. }) = &self.hold {
             strokes.push((self.stroke(path), false));
         }
+        let things = self.paints.then(|| self.thing_over(view));
+        let words = self.paints.then(|| self.words_over(view, window, cx));
+        let field = self.words_field(view);
         let edge = view.map_rect(self.canvas());
         let this = cx.weak_entity();
         let drawing = canvas(
@@ -639,6 +707,12 @@ impl Editor {
                             paint::paint_stroke(line, *finished, view, window);
                         }
                     });
+                    if let Some(things) = things {
+                        things(window);
+                    }
+                    if let Some(words) = words {
+                        words(window);
+                    }
                 });
                 if let Some(over) = over {
                     over(window);
@@ -647,9 +721,9 @@ impl Editor {
                     size(window);
                 }
                 let view = this.clone();
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                     if phase.capture() {
-                        let _ = view.update(cx, |this, cx| this.mouse_move(event, cx));
+                        let _ = view.update(cx, |this, cx| this.mouse_move(event, window, cx));
                     }
                 });
                 window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
@@ -666,8 +740,10 @@ impl Editor {
             .cursor(self.cursor)
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::mouse_down))
             .on_scroll(cx.listener(Self::wheel))
             .child(drawing.absolute().size_full())
+            .children(field)
     }
 
     /// EdgeButton: Cancel and Done at the ends of a bar
@@ -706,6 +782,18 @@ impl Editor {
     fn icon_button_as(&self, id: &'static str, name: &'static str, color: Option<&'static str>, scale: f32) -> Stateful<Div> {
         let middle = || div().absolute().inset_0().flex().items_center().justify_center();
         let usual = middle().child(icon(name, c(color.unwrap_or("mediaviewPipControlsFg")), scale));
+        self.plain_button(id).map(|el| match color.is_some() {
+            true => el.child(usual),
+            false => el.child(usual.group_hover(id, |s| s.invisible())).child(
+                middle()
+                    .invisible()
+                    .group_hover(id, |s| s.visible())
+                    .child(icon(name, c("mediaviewPipControlsFgOver"), scale)),
+            ),
+        })
+    }
+
+    fn plain_button(&self, id: &'static str) -> Stateful<Div> {
         let button = self
             .remembered(id)
             .group(id)
@@ -713,16 +801,7 @@ impl Editor {
             .size(px(BAR))
             .rounded_full()
             .cursor_pointer()
-            .child(anim::ripple_of("ripple", anim::Shape::Circle(20.), "shadowFg"))
-            .map(|el| match color.is_some() {
-                true => el.child(usual),
-                false => el.child(usual.group_hover(id, |s| s.invisible())).child(
-                    middle()
-                        .invisible()
-                        .group_hover(id, |s| s.visible())
-                        .child(icon(name, c("mediaviewPipControlsFgOver"), scale)),
-                ),
-            });
+            .child(anim::ripple_of("ripple", anim::Shape::Circle(20.), "shadowFg"));
         key_stop(button, "shadowFg")
     }
 
@@ -794,8 +873,13 @@ impl Editor {
             let rows = match menu {
                 Menu::Ratio => self.ratio_rows(scale, cx),
                 Menu::Color => self.color_rows(cx),
+                Menu::Shapes => self.shape_rows(scale, cx),
+                Menu::Thing => self.thing_rows(scale, cx),
+                Menu::Font => self.font_rows(scale, cx),
             };
-            panel(at, rows, cx.listener(|this, _, _, cx| {
+            // The menu of a thing opens at the mouse, the others over their buttons.
+            let anchor = if let Menu::Thing | Menu::Font = menu { Anchor::TopLeft } else { Anchor::BottomRight };
+            panel(at, anchor, rows, cx.listener(|this, _, _, cx| {
                 this.menu = None;
                 cx.notify();
             }))
@@ -819,8 +903,13 @@ fn row(id: &'static str, label: impl Into<gpui::SharedString>, picture: Option<g
     key_stop(entry, "groupCallMenuBgOver")
 }
 
-/// photoEditorCropRatioMenu, with its lower right corner at a point
-fn panel(at: Point<Pixels>, rows: Vec<Stateful<Div>>, close: impl Fn(&MouseDownEvent, &mut Window, &mut gpui::App) + 'static) -> AnyElement {
+/// photoEditorCropRatioMenu, with one of its corners at a point
+fn panel(
+    at: Point<Pixels>,
+    anchor: Anchor,
+    rows: Vec<Stateful<Div>>,
+    close: impl Fn(&MouseDownEvent, &mut Window, &mut gpui::App) + 'static,
+) -> AnyElement {
     let leaving = anim::shield().is_some();
     let seen = Rc::new(Cell::new((1., 1.)));
     let body = div()
@@ -843,7 +932,7 @@ fn panel(at: Point<Pixels>, rows: Vec<Stateful<Div>>, close: impl Fn(&MouseDownE
         }
     });
     let grown = anim::unfold(body, at, seen, c("groupCallMenuBg"));
-    deferred(anchored().anchor(Anchor::BottomRight).position(at).child(grown)).with_priority(1).into_any_element()
+    deferred(anchored().anchor(anchor).position(at).snap_to_window_with_margin(px(8.)).child(grown)).with_priority(1).into_any_element()
 }
 
 impl Render for Editor {
@@ -870,6 +959,10 @@ impl Render for Editor {
         self.view = self.photo.is_some().then_some(view);
         self.ask(target, window, cx);
         let stage = self.stage(view, window, cx);
+        // A click on a button of the bars leaves the words where they are.
+        if let Some(typing) = self.typing.as_ref().filter(|typing| !typing.is_focused(window, cx)) {
+            typing.focus(window, cx);
+        }
         // The bar that is there goes down, and then the other one comes up.
         let since = self.switched.map_or(f32::MAX, anim::since) / SWITCH as f32;
         if since < 2. {

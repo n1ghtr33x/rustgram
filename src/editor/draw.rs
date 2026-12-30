@@ -5,7 +5,7 @@
 use super::{
     frame::{Pt, Rect, Turn},
     scene::{Body, Edits, Face, Item, Line, Seg, Shape, Text, Thing, Tool, curve},
-    words::{self, Laid, Run},
+    words::{self, Laid, Row, Run},
 };
 use crate::kit::emoji;
 use base64::Engine;
@@ -228,7 +228,7 @@ pub fn arrow_height(w: f32, line: f32, bend: f32) -> f32 {
 }
 
 fn write_thing(thing: &Thing, svg: &mut String) {
-    let Thing { center: (x, y), size, angle, flip, .. } = thing;
+    let Thing { center: (x, y), size, angle, flip, faint, .. } = thing;
     let mirror = if *flip { -1 } else { 1 };
     let _ = write!(svg, r#"<g transform="translate({x:.2} {y:.2}) rotate({angle:.2}) scale({mirror} 1)">"#);
     let (w, h) = *size;
@@ -237,7 +237,9 @@ fn write_thing(thing: &Thing, svg: &mut String) {
             let ink = hex(*color);
             let look = stroke(*line, &ink);
             let look = if *filled && *kind != Shape::Arrow { look.replacen("none", &ink, 1) } else { look };
-            let _ = write!(svg, r#"<path d="{}" {look}/>"#, shape(*kind, *size, *line, *bend));
+            // kDraftShapeOpacity
+            let solid = if *faint { 0.5 } else { 1. };
+            let _ = write!(svg, r#"<g opacity="{solid}"><path d="{}" {look}/>"#, shape(*kind, *size, *line, *bend));
             if *kind == Shape::Arrow {
                 let Arrow { control, end, side, .. } = arrow((w - line).max(1.), *line, *bend);
                 let angle = (end.1 - control.1).atan2(end.0 - control.0);
@@ -250,9 +252,10 @@ fn write_thing(thing: &Thing, svg: &mut String) {
                 let head = path(&[Seg::Move(tip), back(30.), back(-30.)]) + "Z";
                 let _ = write!(svg, r#"<path d="{head}" {}/>"#, stroke(*line, &ink).replacen("none", &ink, 1));
             }
+            svg.push_str("</g>");
         }
         Body::Picture(png) => write_picture(png, Rect::new(-w / 2., -h / 2., w, h), svg),
-        Body::Text(text) => write_text(text, *size, svg),
+        Body::Text(text) => write_text(text, *size, *faint, svg),
     }
     svg.push_str("</g>");
 }
@@ -265,7 +268,7 @@ fn write_picture(png: &[u8], Rect { x, y, w, h }: Rect, svg: &mut String) {
     );
 }
 
-fn write_text(text: &Text, (w, h): Pt, svg: &mut String) {
+fn write_text(text: &Text, (w, h): Pt, faint: bool, svg: &mut String) {
     let laid = lay(text);
     let _ = write!(svg, r#"<g transform="translate({:.2} {:.2})">"#, -w / 2., -h / 2.);
     if let Some((color, solid)) = words::plate_color(text.color, text.look) {
@@ -273,7 +276,9 @@ fn write_text(text: &Text, (w, h): Pt, svg: &mut String) {
     }
     let (face, size) = (text.face, text.size);
     let line = face.line() * size;
-    for (top, runs) in &laid.lines {
+    // kPlaceholderOpacity
+    let _ = write!(svg, r#"<g opacity="{}">"#, if faint { 0.38 } else { 1. });
+    for Row { top, runs, .. } in &laid.lines {
         for run in runs {
             match run {
                 Run::Words(x, words) => {
@@ -296,7 +301,7 @@ fn write_text(text: &Text, (w, h): Pt, svg: &mut String) {
             }
         }
     }
-    svg.push_str("</g>");
+    svg.push_str("</g></g>");
 }
 
 /// An emoji as large as the sheets have it
@@ -527,7 +532,7 @@ mod tests {
     #[test]
     fn things_and_words_are_drawn() {
         let photo = RgbImage::from_pixel(200, 200, Rgb([255, 255, 255]));
-        let thing = |body: Body, size: Pt, flip: bool| Thing { center: (100., 100.), size, angle: 0., flip, body };
+        let thing = |body: Body, size: Pt, flip: bool| Thing { center: (100., 100.), size, angle: 0., flip, faint: false, body };
         let baked = |thing: Thing| bake(&photo, &Edits { items: vec![Item::Thing(thing)], ..Default::default() });
         let form = |shape, filled| Body::Shape { shape, color: 0x3051e3, line: 4., filled, bend: 0. };
         let (blue, white) = ([0x30, 0x51, 0xe3], [255; 3]);
