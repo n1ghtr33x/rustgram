@@ -33,7 +33,7 @@ pub struct Passing {
     /// By chat and topic or post, like the texts of `chats/drafts.rs`
     waiting: HashMap<(i64, i64), Waiting>,
     /// Where the menu of the bar is open
-    menu: Option<Point<Pixels>>,
+    pub menu: Option<Point<Pixels>>,
     /// In the box: the folder whose chats are shown, what is written to go
     /// before the messages, and whether they lose their captions
     pub folder: i32,
@@ -151,7 +151,7 @@ impl Rustgram {
 
     /// Esc takes the menu away, then what waits: HistoryWidget::escape.
     pub fn passing_escape(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.passing.menu.take().is_none() {
+        if !self.close_corner_menu() {
             let free = self.editing.is_none()
                 && self.chosen.ids.is_empty()
                 && self.menu.is_none()

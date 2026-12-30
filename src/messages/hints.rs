@@ -1,20 +1,41 @@
-//! Suggestions while writing: people after `@`, commands of a bot after `/`,
-//! emoji after `:` and hashtags that were used before after `#`.
+//! Suggestions while writing: people after `@`, commands of bots after `/`,
+//! emoji after `:`, hashtags that were used before after `#`, and stickers for
+//! an emoji that stands alone.
 
 use crate::{
     kit::{anim, emoji},
-    telegram::model::ChatKind,
+    telegram::{model::{ChatKind, StickerItem, fit}, td::CHANNELS},
     kit::theme::c,
     ui::{Rustgram, avatar},
 };
-use gpui::{AnyElement, Context, Focusable, FontWeight, ScrollHandle, Window, div, prelude::*, px};
-use std::{cell::RefCell, ops::Range, time::Instant};
+use gpui::{
+    AnyElement, Context, Div, Focusable, FontWeight, ScrollHandle, Stateful, Window, div, img, prelude::*, px,
+};
+use std::{cell::RefCell, collections::HashMap, ops::Range, time::Instant};
 use tdlib_rs::{
-    enums::{ChatMembers, ChatMembersFilter, EmojiKeywords, Hashtags, MessageSender},
+    enums::{
+        BasicGroupFullInfo, ChatMembers, ChatMembersFilter, EmojiKeywords, Hashtags, MessageSender, StickerType,
+        Stickers, SupergroupFullInfo,
+    },
     functions, types,
 };
 
 const ROW: f32 = 40.; // mentionHeight
+/// stickerPanSize and stickerPanPadding
+const STICKER: f32 = 64.;
+const PADDING: f32 = 11.;
+/// What `Hints::pick` is while nothing is picked. Enter sends the emoji then.
+const NONE: usize = usize::MAX;
+
+/// Inner::moveSel for stickers: past an end nothing is picked.
+fn moved(pick: usize, step: isize, count: usize, row: usize) -> usize {
+    match (pick < count, step) {
+        (true, _) => pick.checked_add_signed(step).filter(|next| *next < count).unwrap_or(NONE),
+        (false, step) if step < -1 => (count - 1) / row * row,
+        (false, -1) => count - 1,
+        _ => 0,
+    }
+}
 
 #[derive(Default)]
 pub struct Hints {
@@ -28,14 +49,32 @@ pub struct Hints {
     number: u64,
     /// What was offered a moment ago and still fades, and what was picked of it
     left: RefCell<anim::Ghost<(Vec<Hint>, usize)>>,
+    /// The commands of the bots of groups: whose, the name and what it does.
+    /// ponytail: asked for once; a bot that comes later is seen after a new start.
+    bots: HashMap<i64, Vec<(i64, String, String)>>,
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 enum Hint {
     Person(i64),
-    Command { name: String, about: String },
+    /// In a group it has a bot, whose name goes along.
+    Command { bot: Option<i64>, name: String, about: String },
     Emoji { symbol: String, word: String },
     Tag(String),
+    Sticker(StickerItem),
+}
+
+impl PartialEq for Hint {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Person(a), Self::Person(b)) => a == b,
+            (Self::Command { bot: a, name: b, .. }, Self::Command { bot: c, name: d, .. }) => (a, b) == (c, d),
+            (Self::Emoji { symbol: a, .. }, Self::Emoji { symbol: b, .. }) => a == b,
+            (Self::Tag(a), Self::Tag(b)) => a == b,
+            (Self::Sticker(a), Self::Sticker(b)) => a.file == b.file,
+            _ => false,
+        }
+    }
 }
 
 /// The word before the cursor, if it asks for suggestions: where it begins,
@@ -80,14 +119,18 @@ impl Rustgram {
         });
         let chat = self.selected.and_then(|id| self.chat(id));
         let (Some((part, sign, query)), Some(chat)) = (asked, chat) else {
-            return self.close_hints();
+            return self.look_stickers(cx);
         };
         let (id, kind) = (chat.id, chat.kind);
+        if sign == '/' && kind == ChatKind::Group && self.editing.is_none() {
+            return self.look_commands(id, part, query, cx);
+        }
         if sign == '/' {
             let mut found = Vec::new();
             if self.editing.is_none() {
                 let fitting = chat.commands.iter().filter(|(name, _)| name.starts_with(&query));
                 found.extend(fitting.map(|(name, about)| Hint::Command {
+                    bot: None,
                     name: name.clone(),
                     about: about.clone(),
                 }));
@@ -149,6 +192,89 @@ impl Rustgram {
                 let part = this.hints.part.clone();
                 this.set_hints(part, query, found);
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The commands of all the bots of a group.
+    fn look_commands(&mut self, chat: i64, part: Range<usize>, query: String, cx: &mut Context<Self>) {
+        if let Some(known) = self.hints.bots.get(&chat) {
+            let word = query.to_lowercase();
+            let fitting = known.iter().filter(|(_, name, _)| name.starts_with(&word));
+            let found = fitting.map(|(bot, name, about)| Hint::Command {
+                bot: Some(*bot),
+                name: name.clone(),
+                about: about.clone(),
+            });
+            let found = found.collect();
+            return self.set_hints(part, query, found);
+        }
+        self.set_hints(part, query, Vec::new());
+        let Some(client) = self.client() else {
+            // Two of those who write there are bots.
+            let mut bots: Vec<i64> =
+                self.chat(chat).iter().flat_map(|chat| &chat.messages).filter(|m| !m.out).map(|m| m.sender_id).collect();
+            bots.sort();
+            bots.dedup();
+            let known = std::iter::zip(bots, [("weather", "Погода сейчас"), ("dice", "Бросить кубик")]);
+            let known = known.map(|(bot, (name, about))| (bot, name.into(), about.into())).collect();
+            self.hints.bots.insert(chat, known);
+            return self.update_hints(cx);
+        };
+        cx.spawn(async move |this, cx| {
+            let found = if chat < CHANNELS {
+                let found = functions::get_supergroup_full_info(CHANNELS - chat, client).await;
+                found.map(|SupergroupFullInfo::SupergroupFullInfo(info)| info.bot_commands)
+            } else {
+                let found = functions::get_basic_group_full_info(-chat, client).await;
+                found.map(|BasicGroupFullInfo::BasicGroupFullInfo(info)| info.bot_commands)
+            };
+            let Ok(found) = found else { return };
+            let known = found.into_iter().flat_map(|types::BotCommands { bot_user_id, commands }| {
+                commands.into_iter().map(move |known| (bot_user_id, known.command, known.description))
+            });
+            let known = known.collect();
+            let _ = this.update(cx, |this, cx| {
+                this.hints.bots.insert(chat, known);
+                if this.selected == Some(chat) {
+                    this.update_hints(cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Stickers for an emoji that is all there is in the field:
+    /// updateStickersByEmoji.
+    fn look_stickers(&mut self, cx: &mut Context<Self>) {
+        let text = self.composer.read(cx).text().to_string();
+        let one = emoji::isolated(&text).is_some_and(|found| found.len() == 1);
+        let Some(chat) = self.selected.filter(|_| one && self.editing.is_none()) else {
+            return self.close_hints();
+        };
+        if self.hints.query == text {
+            return;
+        }
+        self.set_hints(0..text.len(), text.clone(), Vec::new());
+        self.hints.number += 1;
+        let number = self.hints.number;
+        let Some(client) = self.client() else {
+            let found = crate::telegram::model::demo_stickers().into_iter().map(Hint::Sticker).collect();
+            return self.set_hints(0..text.len(), text, found);
+        };
+        cx.spawn(async move |this, cx| {
+            let found = functions::get_stickers(StickerType::Regular, text.clone(), 50, chat, client).await;
+            let Ok(Stickers::Stickers(found)) = found else { return };
+            let found = crate::telegram::td::sticker_items(&found.stickers);
+            let _ = this.update(cx, |this, cx| {
+                if this.hints.number == number {
+                    let files: Vec<i32> = found.iter().flat_map(|item| [item.thumbnail, item.file]).collect();
+                    this.want_files(&files, cx);
+                    this.set_hints(0..text.len(), text, found.into_iter().map(Hint::Sticker).collect());
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -235,7 +361,7 @@ impl Rustgram {
         self.hints.pick = picked
             .filter(|_| same)
             .and_then(|picked| found.iter().position(|hint| *hint == picked))
-            .unwrap_or(0);
+            .unwrap_or(if matches!(found.first(), Some(Hint::Sticker(_))) { NONE } else { 0 });
         self.hints.scroll.scroll_to_item(self.hints.pick);
         (self.hints.part, self.hints.query, self.hints.found) = (part, query, found);
     }
@@ -247,7 +373,8 @@ impl Rustgram {
     pub fn close_hints(&mut self) {
         // An answer that is on its way is not wanted any more.
         let left = std::mem::take(&mut self.hints.left);
-        self.hints = Hints { number: self.hints.number + 1, left, ..Hints::default() };
+        let bots = std::mem::take(&mut self.hints.bots);
+        self.hints = Hints { number: self.hints.number + 1, left, bots, ..Hints::default() };
     }
 
     /// Returns whether there was something to close.
@@ -263,8 +390,38 @@ impl Rustgram {
         if count == 0 {
             return false;
         }
+        if self.hints_stickers() {
+            let row = self.hints_row();
+            let step = step * row as isize;
+            // `edit_last_message` only wants to know whether they are there.
+            if step != 0 {
+                self.hints.pick = moved(self.hints.pick, step, count as usize, row);
+            }
+            cx.notify();
+            return true;
+        }
         self.hints.pick = (self.hints.pick as isize + step).rem_euclid(count) as usize;
         self.hints.scroll.scroll_to_item(self.hints.pick);
+        cx.notify();
+        true
+    }
+
+    fn hints_stickers(&self) -> bool {
+        matches!(self.hints.found.first(), Some(Hint::Sticker(_)))
+    }
+
+    /// How many stickers stand in a row
+    fn hints_row(&self) -> usize {
+        let width = self.list.viewport_bounds().size.width.as_f32();
+        (((width - 2. * PADDING) / STICKER) as usize).max(1)
+    }
+
+    /// The left and the right arrow, which only stickers want
+    pub fn move_hint_beside(&mut self, step: isize, cx: &mut Context<Self>) -> bool {
+        if !self.hints_stickers() {
+            return false;
+        }
+        self.hints.pick = moved(self.hints.pick, step, self.hints.found.len(), self.hints_row());
         cx.notify();
         true
     }
@@ -272,6 +429,12 @@ impl Rustgram {
     /// Takes the chosen suggestion. With `write` a command is only written down.
     pub fn take_hint(&mut self, write: bool, cx: &mut Context<Self>) -> bool {
         let Some(hint) = self.hints.found.get(self.hints.pick).cloned() else { return false };
+        if let Hint::Sticker(sticker) = hint {
+            self.close_hints();
+            self.composer.update(cx, |field, cx| field.take(cx));
+            self.send_sticker(&sticker, cx);
+            return true;
+        }
         // The cursor may have been moved since.
         let field = self.composer.read(cx);
         let there = field.cursor_alone().and_then(|cursor| {
@@ -285,13 +448,14 @@ impl Rustgram {
             return false;
         }
         let (text, user) = match hint {
-            Hint::Command { name, .. } if !write => {
+            Hint::Command { bot, name, .. } if !write => {
                 self.composer.update(cx, |field, cx| field.take(cx));
-                self.send_plain(format!("/{name}"), cx);
+                self.send_plain(self.command_of(bot, &name), cx);
                 cx.notify();
                 return true;
             }
-            Hint::Command { name, .. } => (format!("/{name}"), None),
+            Hint::Command { bot, name, .. } => (self.command_of(bot, &name), None),
+            Hint::Sticker(_) => return false,
             Hint::Emoji { symbol, .. } => (symbol, None),
             Hint::Tag(tag) => (format!("#{tag}"), None),
             Hint::Person(id) => {
@@ -309,6 +473,39 @@ impl Rustgram {
         true
     }
 
+    /// A command as it is sent: several bots may have the same one.
+    fn command_of(&self, bot: Option<i64>, name: &str) -> String {
+        let person = bot.and_then(|bot| self.people.get(&bot)).filter(|person| !person.username.is_empty());
+        person.map_or_else(|| format!("/{name}"), |person| format!("/{name}@{}", person.username))
+    }
+
+    fn sticker_hint(&self, at: usize, picked: bool, item: &StickerItem, scale: f32, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (w, h) = fit(item.width, item.height, STICKER - 8., STICKER - 8.);
+        let whole = self.files.get(&item.file);
+        let motions = self.motions.of(crate::media::power::STICKERS_PANEL);
+        let frame = whole.filter(|_| item.animated).and_then(|path| motions.show(item.file, path, (w * scale, h * scale)));
+        let picture = match frame {
+            Some(frame) => Some(img(frame)),
+            None => self.files.get(&item.thumbnail).or(whole.filter(|_| !item.animated)).map(|path| img(path.clone())),
+        };
+        div()
+            .id(("hint", at))
+            .size(px(STICKER))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(8.)) // emojiPanRadius
+            .cursor_pointer()
+            .when(picked, |el| el.bg(c("windowBgOver")))
+            .hover(|s| s.bg(c("windowBgOver")))
+            .children(picture.map(|picture| picture.w(px(w)).h(px(h))))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.hints.pick = at;
+                this.take_hint(false, cx);
+                window.focus(&this.composer.focus_handle(cx), cx);
+            }))
+    }
+
     /// The list above the field.
     pub fn render_hints(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let hints = &self.hints;
@@ -319,23 +516,32 @@ impl Rustgram {
             window.request_animation_frame();
         }
         let (found, pick) = current.or(last.map(|(last, _)| last))?;
-        let rows = found.iter().enumerate().map(|(at, hint)| {
+        let mut rows = Vec::new();
+        for (at, hint) in found.iter().enumerate() {
+            let face_of = |id: i64| {
+                let person = self.people.get(&id).cloned().unwrap_or_default();
+                avatar(id, &person.name, self.files.get(&person.photo), 33.) // mentionPhotoSize
+            };
             let (face, name, about) = match hint {
-                Hint::Command { name, about } => (None, format!("/{name}"), about.clone()),
+                Hint::Sticker(item) => {
+                    rows.push(self.sticker_hint(at, at == pick, item, window.scale_factor(), cx));
+                    continue;
+                }
+                Hint::Command { bot, name, about } => {
+                    (bot.map(face_of), self.command_of(*bot, name), about.clone())
+                }
                 Hint::Emoji { symbol, word } => (None, symbol.clone(), word.clone()),
                 Hint::Tag(tag) => (None, format!("#{tag}"), String::new()),
                 Hint::Person(id) => {
                     let person = self.people.get(id).cloned().unwrap_or_default();
-                    let photo = self.files.get(&person.photo);
-                    let face = avatar(*id, &person.name, photo, 33.); // mentionPhotoSize
                     let about = match person.username.as_str() {
                         "" => String::new(),
                         username => format!("@{username}"),
                     };
-                    (Some(face), person.name, about)
+                    (Some(face_of(*id)), person.name, about)
                 }
             };
-            div()
+            let row = div()
                 .id(("hint", at))
                 .flex_none()
                 .h(px(ROW))
@@ -367,8 +573,10 @@ impl Rustgram {
                     this.hints.pick = at;
                     this.take_hint(false, cx);
                     window.focus(&this.composer.focus_handle(cx), cx);
-                }))
-        });
+                }));
+            rows.push(row);
+        }
+        let grid = matches!(found.first(), Some(Hint::Sticker(_)));
         let list = div()
             .id("hints")
             .absolute()
@@ -380,7 +588,7 @@ impl Rustgram {
             .track_scroll(&self.hints.scroll)
             .occlude()
             .flex()
-            .flex_col()
+            .map(|el| if grid { el.flex_wrap().p(px(PADDING)) } else { el.flex_col() })
             .bg(c("windowBg"))
             .text_color(c("windowFg"))
             .border_t_1()
@@ -397,7 +605,16 @@ impl Rustgram {
 
 #[cfg(test)]
 mod tests {
-    use super::{asked, fits};
+    use super::{NONE, asked, fits, moved};
+
+    #[test]
+    fn the_arrows_go_through_the_stickers_in_rows() {
+        // Seven of them, three in a row
+        assert_eq!([moved(NONE, 1, 7, 3), moved(NONE, 3, 7, 3)], [0, 0]);
+        assert_eq!([moved(NONE, -1, 7, 3), moved(NONE, -3, 7, 3)], [6, 6]);
+        assert_eq!([moved(0, 3, 7, 3), moved(4, -3, 7, 3), moved(2, 1, 7, 3)], [3, 1, 3]);
+        assert_eq!([moved(0, -1, 7, 3), moved(6, 1, 7, 3), moved(5, 3, 7, 3)], [NONE; 3]);
+    }
 
     fn end(text: &str) -> Option<(usize, char, &str)> {
         asked(text, text.len())

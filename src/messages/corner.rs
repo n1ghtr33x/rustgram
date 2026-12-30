@@ -554,12 +554,18 @@ impl Rustgram {
         layer.absolute().inset_0()
     }
 
+    /// Whether a small menu of the open chat is there: of the button, of the
+    /// pinned bar or of a bar above the composer.
     pub fn has_corner_menu(&self) -> bool {
-        self.bar.shown.corner.borrow().menu.is_some()
+        let others = [self.passing.menu, self.pins.menu, self.link_bar.menu];
+        self.bar.shown.corner.borrow().menu.is_some() || others.iter().any(Option::is_some)
     }
 
-    pub fn close_corner_menu(&self) -> bool {
-        self.bar.shown.corner.borrow_mut().menu.take().is_some()
+    pub fn close_corner_menu(&mut self) -> bool {
+        let had = self.has_corner_menu();
+        self.bar.shown.corner.borrow_mut().menu = None;
+        (self.passing.menu, self.pins.menu, self.link_bar.menu) = (None, None, None);
+        had
     }
 
     /// The menu of a reaction in the button.

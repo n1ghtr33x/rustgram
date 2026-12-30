@@ -50,7 +50,7 @@ pub struct Pins {
     /// The only button of those that have just one
     buttons: HashMap<i64, Button>,
     /// Where the menu of the bar is open
-    menu: Option<Point<Pixels>>,
+    pub menu: Option<Point<Pixels>>,
     /// The one that a click opens
     at: usize,
     /// The newest pinned message of the chats whose bar was closed

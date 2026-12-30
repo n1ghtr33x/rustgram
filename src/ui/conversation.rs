@@ -662,6 +662,16 @@ impl Rustgram {
                                         cx.stop_propagation();
                                     }
                                 }))
+                                .capture_action(cx.listener(|this, _: &input::Left, _, cx| {
+                                    if this.move_hint_beside(-1, cx) {
+                                        cx.stop_propagation();
+                                    }
+                                }))
+                                .capture_action(cx.listener(|this, _: &input::Right, _, cx| {
+                                    if this.move_hint_beside(1, cx) {
+                                        cx.stop_propagation();
+                                    }
+                                }))
                                 .capture_action(cx.listener(|this, _: &input::Submit, _, cx| {
                                     if this.take_hint(false, cx) {
                                         cx.stop_propagation();
@@ -784,6 +794,7 @@ impl Rustgram {
         }))
         .children(self.passing_menu(scale, cx))
         .children(self.pins_menu(scale, cx))
+        .children(self.link_menu(scale, cx))
         .children(self.attach_menu(scale, window, cx))
         .child(self.dropping_layer(Some(window), scale, cx))
     }
