@@ -403,7 +403,9 @@ impl Rustgram {
         } else if !self.articles.is_empty() {
             self.leave_article(window, cx);
         } else if !self.photos.is_empty() {
-            self.cancel_photos(window, cx);
+            if !self.editor_back(window, cx) {
+                self.cancel_photos(window, cx);
+            }
         } else if self.login.is_some() {
             // intro_widget.cpp: a step back, from every step.
             self.intro_back(cx);

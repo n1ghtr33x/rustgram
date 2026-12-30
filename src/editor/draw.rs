@@ -9,6 +9,7 @@ use super::{
     words::{self, Laid, Row, Run},
 };
 use crate::kit::emoji;
+use anyhow::{Context, Result};
 use base64::Engine;
 use gpui::{AssetSource, DevicePixels, SharedString, SvgRenderer, SvgSize, SvgTextFont, size};
 use image::{ImageBuffer, Pixel, Rgb, RgbImage, Rgba, RgbaImage, imageops};
@@ -335,7 +336,7 @@ fn escaped(words: &str, svg: &mut String) {
 
 /// Draws items as they are seen in `region` of the photo, in the byte order
 /// of GPUI: blue, green, red.
-fn raster(items: &[Item], region: Rect, (w, h): (u32, u32)) -> Option<RgbaImage> {
+fn raster(items: &[Item], region: Rect, (w, h): (u32, u32)) -> Result<RgbaImage> {
     let Rect { x, y, w: wide, h: high } = region;
     let mut svg = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="{x} {y} {wide} {high}" preserveAspectRatio="none">"#
@@ -347,13 +348,14 @@ fn raster(items: &[Item], region: Rect, (w, h): (u32, u32)) -> Option<RgbaImage>
         }
     }
     svg.push_str("</svg>");
-    let parsed = painter().parse_svg(svg.as_bytes()).inspect_err(|error| eprintln!("photo editor: {error}")).ok()?;
+    let parsed = painter().parse_svg(svg.as_bytes())?;
     let place = SvgSize::ExactSize(size(DevicePixels(w as i32), DevicePixels(h as i32)));
-    let drawn = painter().render_parsed(&parsed, place).ok()?;
+    let drawn = painter().render_parsed(&parsed, place)?;
     let side = drawn.size(0);
-    let picture = RgbaImage::from_raw(side.width.0 as u32, side.height.0 as u32, drawn.as_bytes(0)?.to_vec())?;
+    let bytes = drawn.as_bytes(0).unwrap_or_default().to_vec();
+    let picture = RgbaImage::from_raw(side.width.0 as u32, side.height.0 as u32, bytes).context("no picture")?;
     // The painter makes nothing larger than 8192.
-    Some(if picture.dimensions() == (w, h) { picture } else { imageops::resize(&picture, w, h, imageops::FilterType::Triangle) })
+    Ok(if picture.dimensions() == (w, h) { picture } else { imageops::resize(&picture, w, h, imageops::FilterType::Triangle) })
 }
 
 /// A part of the photo in the size of the screen, blue first
@@ -382,7 +384,9 @@ fn over(under: &mut Rgba<u8>, top: Rgba<u8>) {
 
 /// The items of a scene as they are seen in `region`, over nothing. What lies
 /// under a stroke of the blur is taken from the photo and from the items below.
-pub fn layer(items: &[Item], photo: &RgbImage, region: Rect, size: (u32, u32)) -> Option<RgbaImage> {
+/// None is for no items: what could not be drawn is an error, or something
+/// that was painted over would be sent as it is.
+pub fn layer(items: &[Item], photo: &RgbImage, region: Rect, size: (u32, u32)) -> Result<Option<RgbaImage>> {
     let blurs = |item: &Item| matches!(item, Item::Line(line) if line.tool == Tool::Blur);
     let mut layer: Option<RgbaImage> = None;
     for run in items.chunk_by(|a, b| !blurs(a) && !blurs(b)) {
@@ -397,7 +401,7 @@ pub fn layer(items: &[Item], photo: &RgbImage, region: Rect, size: (u32, u32)) -
             None => layer = Some(drawn),
         }
     }
-    layer
+    Ok(layer)
 }
 
 fn blur(layer: &mut RgbaImage, mask: &RgbaImage, photo: &RgbImage, region: Rect) {
@@ -444,7 +448,7 @@ pub fn turned<P: Pixel + 'static>(picture: ImageBuffer<P, Vec<P::Subpixel>>, tur
 }
 
 /// ImageModified: the photo with everything that was done to it
-pub fn bake(photo: &RgbImage, edits: &Edits) -> RgbImage {
+pub fn bake(photo: &RgbImage, edits: &Edits) -> Result<RgbImage> {
     let whole = Rect::new(0., 0., photo.width() as f32, photo.height() as f32);
     let region = edits.crop.unwrap_or(whole);
     let (w, h) = (region.w.max(1.) as u32, region.h.max(1.) as u32);
@@ -464,7 +468,7 @@ pub fn bake(photo: &RgbImage, edits: &Edits) -> RgbImage {
         let part = y / high + 0.5;
         Rgb(std::array::from_fn(|at| (top[at] + (bottom[at] - top[at]) * part).round() as u8))
     });
-    if let Some(layer) = layer(&edits.items, photo, region, (w, h)) {
+    if let Some(layer) = layer(&edits.items, photo, region, (w, h))? {
         for (under, top) in picture.pixels_mut().zip(layer.pixels()) {
             let [b, g, r, a] = top.0;
             let mut point = Rgba([under[0], under[1], under[2], 255]);
@@ -472,7 +476,7 @@ pub fn bake(photo: &RgbImage, edits: &Edits) -> RgbImage {
             *under = Rgb([point[0], point[1], point[2]]);
         }
     }
-    turned(picture, edits.turn)
+    Ok(turned(picture, edits.turn))
 }
 
 #[cfg(test)]
@@ -489,20 +493,29 @@ mod tests {
     }
 
     #[test]
+    fn a_photo_is_not_saved_without_what_was_painted_over_it() {
+        // The painter makes nothing longer than 8192, and then this is lower than a point.
+        let photo = RgbImage::new(20_000, 2);
+        let items = vec![Item::Line(line(Tool::Pen, 0, 10., (0., 1.), (20_000., 1.)))];
+        assert!(bake(&photo, &Edits { items, ..Default::default() }).is_err());
+        assert!(bake(&photo, &Edits::default()).is_ok());
+    }
+
+    #[test]
     fn a_photo_is_cropped_and_turned() {
         // Red to the left, blue to the right
         let photo = RgbImage::from_fn(40, 20, |x, _| if x < 20 { Rgb([255, 0, 0]) } else { Rgb([0, 0, 255]) });
-        assert_eq!(bake(&photo, &Edits::default()), photo);
+        assert_eq!(bake(&photo, &Edits::default()).unwrap(), photo);
         let crop = Some(Rect::new(10., 0., 30., 10.));
         let turn = Turn { quarters: 1, flip: false };
-        let baked = bake(&photo, &Edits { crop, turn, ..Default::default() });
+        let baked = bake(&photo, &Edits { crop, turn, ..Default::default() }).unwrap();
         // The left side is at the top now: 10 red and 20 blue.
         assert_eq!(baked.dimensions(), (10, 30));
         assert_eq!((baked.get_pixel(5, 9).0, baked.get_pixel(5, 10).0), ([255, 0, 0], [0, 0, 255]));
-        let mirrored = bake(&photo, &Edits { turn: Turn { quarters: 0, flip: true }, ..Default::default() });
+        let mirrored = bake(&photo, &Edits { turn: Turn { quarters: 0, flip: true }, ..Default::default() }).unwrap();
         assert_eq!(mirrored.get_pixel(0, 0).0, [0, 0, 255]);
         // A larger canvas is filled around the photo.
-        let grown = bake(&photo, &Edits { crop: Some(Rect::new(-10., -10., 60., 40.)), ..Default::default() });
+        let grown = bake(&photo, &Edits { crop: Some(Rect::new(-10., -10., 60., 40.)), ..Default::default() }).unwrap();
         assert_eq!((grown.dimensions(), grown.get_pixel(10, 10).0), ((60, 40), [255, 0, 0]));
         assert!(near(*grown.get_pixel(0, 0), [0, 0, 217]), "{:?}", grown.get_pixel(0, 0));
     }
@@ -510,7 +523,7 @@ mod tests {
     #[test]
     fn strokes_are_drawn_and_rubbed_out() {
         let photo = RgbImage::from_pixel(100, 60, Rgb([255, 255, 255]));
-        let baked = |items: Vec<Item>| bake(&photo, &Edits { items, ..Default::default() });
+        let baked = |items: Vec<Item>| bake(&photo, &Edits { items, ..Default::default() }).unwrap();
         let mut pen = line(Tool::Pen, 0xea2739, 10., (10., 30.), (90., 30.));
         let drawn = baked(vec![Item::Line(pen.clone())]);
         assert!(near(*drawn.get_pixel(50, 30), [0xea, 0x27, 0x39]) && near(*drawn.get_pixel(50, 40), [255; 3]));
@@ -525,7 +538,7 @@ mod tests {
     #[test]
     fn the_blur_mixes_what_is_under_it() {
         let photo = RgbImage::from_fn(120, 60, |x, _| if x < 60 { Rgb([0; 3]) } else { Rgb([255; 3]) });
-        let blurred = bake(&photo, &Edits { items: vec![Item::Line(line(Tool::Blur, 0, 10., (10., 30.), (110., 30.)))], ..Default::default() });
+        let blurred = bake(&photo, &Edits { items: vec![Item::Line(line(Tool::Blur, 0, 10., (10., 30.), (110., 30.)))], ..Default::default() }).unwrap();
         let at = |x, y| blurred.get_pixel(x, y).0[0];
         assert!((60..200).contains(&at(59, 30)), "{}", at(59, 30));
         assert_eq!((at(59, 5), at(61, 5)), (0, 255));
@@ -535,7 +548,7 @@ mod tests {
     fn things_and_words_are_drawn() {
         let photo = RgbImage::from_pixel(200, 200, Rgb([255, 255, 255]));
         let thing = |body: Body, size: Pt, flip: bool| Thing { center: (100., 100.), size, angle: 0., flip, faint: false, body };
-        let baked = |thing: Thing| bake(&photo, &Edits { items: vec![Item::Thing(thing)], ..Default::default() });
+        let baked = |thing: Thing| bake(&photo, &Edits { items: vec![Item::Thing(thing)], ..Default::default() }).unwrap();
         let form = |shape, filled| Body::Shape { shape, color: 0x3051e3, line: 4., filled, bend: 0. };
         let (blue, white) = ([0x30, 0x51, 0xe3], [255; 3]);
         for shape in [Shape::Circle, Shape::Rectangle, Shape::Star, Shape::Bubble] {

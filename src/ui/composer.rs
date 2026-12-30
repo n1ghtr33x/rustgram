@@ -35,6 +35,10 @@ impl Rustgram {
     }
 
     pub fn send_photos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // What is being edited would go as it was before.
+        if self.editor_focus(cx).is_some() {
+            return;
+        }
         let photos = std::mem::take(&mut self.photos);
         let as_files = std::mem::take(&mut self.as_files);
         let veil = std::mem::take(&mut self.veil);
@@ -57,7 +61,7 @@ impl Rustgram {
         }
         let mut first = Some((caption, reply_to));
         let known = self.chat(id).map_or(0, |chat| chat.messages.len());
-        let together = photos.len() > 1;
+        let together = photos.len() > 1 && photos.iter().all(|photo| photo.spoken.is_none());
         for photo in photos {
             let (media, card) = self.make_up_media(photo, as_files, veil);
             let (caption, reply_to) = first.take().unwrap_or_default();

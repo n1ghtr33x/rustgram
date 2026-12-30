@@ -108,6 +108,7 @@ fn draft(thing: &mut Thing, from: Pt, to: Pt, turned: f32, shift: bool) {
         let side = w.abs().max(h.abs() / aspect);
         (w, h) = (side.copysign(w), (side * aspect).copysign(h));
     }
+    thing.angle = turned;
     thing.center = (from.0 + (cos * w - sin * h) / 2., from.1 + (sin * w + cos * h) / 2.);
     thing.size = (w.abs().max(1.), h.abs().max(1.));
 }
@@ -534,6 +535,7 @@ mod tests {
         draft(&mut circle, (0., 0.), (40., 80.), -90., false);
         assert!((circle.size.0 - 80.).abs() < 0.01 && (circle.size.1 - 40.).abs() < 0.01);
         assert!((circle.center.0 - 20.).abs() < 0.01 && (circle.center.1 - 40.).abs() < 0.01);
+        assert_eq!(circle.angle, -90.);
         let mut arrow = shape(Shape::Arrow, false);
         draft(&mut arrow, (0., 0.), (100., 90.), 0., true);
         assert_eq!(arrow.angle, 45.);

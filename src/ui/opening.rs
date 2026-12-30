@@ -243,6 +243,7 @@ impl Rustgram {
         self.chat_menu = None;
         self.panel.open = false;
         self.photos.clear();
+        self.editor_forget();
         (self.as_files, self.veil) = (false, false);
         self.commands_open = None;
         self.quoted = None;

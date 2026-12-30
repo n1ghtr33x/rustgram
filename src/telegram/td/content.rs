@@ -108,6 +108,15 @@ pub fn attachment_content(
         let path = path.to_string_lossy().into_owned();
         InputFile::Local(types::InputFileLocal { path })
     };
+    if let Some((duration, shape)) = &photo.spoken {
+        return InputMessageContent::InputMessageVoiceNote(types::InputMessageVoiceNote {
+            voice_note: local(&photo.original),
+            duration: *duration,
+            waveform: BASE64_STANDARD.encode(crate::media::voice::pack(shape)),
+            caption,
+            self_destruct_type: None,
+        });
+    }
     let thumbnail = photo.still.as_ref().map(|still| types::InputThumbnail {
         thumbnail: local(&still.path),
         width: still.width as i32,

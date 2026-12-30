@@ -138,8 +138,9 @@ impl Menu {
 pub struct Editor {
     owner: WeakEntity<Rustgram>,
     focus: FocusHandle,
-    /// Which of the photos of the box it is, and the file that the user gave
-    index: usize,
+    /// Which of the photos of the box it is, by the file made for it: its place
+    /// may change. And the file that the user gave
+    which: PathBuf,
     source: PathBuf,
     /// What had been done to the photo before
     before: Edits,
@@ -212,9 +213,10 @@ impl Rustgram {
             Some(edited) => (edited.0.clone(), edited.1.clone()),
             None => (photo.original.clone(), Edits::default()),
         };
+        let which = photo.path.clone();
         let seen = hidden::handle(window).and_then(grab::grab);
         let (owner, brushes) = (cx.weak_entity(), self.editor.brushes.clone());
-        let editor = cx.new(|cx| Editor::new(owner, index, source, before, brushes, cx));
+        let editor = cx.new(|cx| Editor::new(owner, which, source, before, brushes, cx));
         editor.update(cx, |editor, cx| editor.load(seen, window, cx));
         window.focus(&editor.focus_handle(cx), cx);
         self.editor.open = Some(editor);
@@ -231,10 +233,13 @@ impl Rustgram {
     pub fn editor_menu(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (index, at) = self.editor.offer?;
         let (draw, voice) = (t("lng_context_draw"), t("lng_send_as_voice_message"));
-        let entry = match self.photos.get(index)?.voice {
-            true => menu_item("editor-voice", "menu_sound_enable", voice, scale).on_click(cx.listener(move |this, _, window, cx| {
+        let photo = self.photos.get(index)?;
+        let check = photo.spoken.is_some().then(|| icon("player_player_check", c("windowActiveTextFg"), scale));
+        let check = check.map(|check| check.absolute().right(px(12.)).top(px(5.)));
+        let entry = match photo.voice {
+            true => menu_item("editor-voice", "menu_sound_enable", voice, scale).children(check).on_click(cx.listener(move |this, _, _, cx| {
                 this.editor.offer = None;
-                this.send_voice(index, window, cx);
+                this.mark_voice(index, cx);
             })),
             false => menu_item("editor-draw", "menu_edit", draw, scale).on_click(cx.listener(move |this, _, window, cx| {
                 this.editor.offer = None;
@@ -253,6 +258,25 @@ impl Rustgram {
         }
         window.focus(&self.caption.focus_handle(cx), cx);
         cx.notify();
+    }
+
+    /// Esc and the back button of the mouse, which come past the editor. False
+    /// when it is not open.
+    pub fn editor_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(editor) = self.editor.open.clone() else { return false };
+        editor.update(cx, |editor, cx| editor.cancel(window, cx));
+        true
+    }
+
+    /// The box is gone, and the editor goes with it.
+    pub fn editor_forget(&mut self) {
+        (self.editor.open, self.editor.offer) = (None, None);
+        self.editor.ghost.take();
+    }
+
+    /// Where the keys go while the editor is open
+    pub fn editor_focus(&self, cx: &gpui::App) -> Option<FocusHandle> {
+        self.editor.open.as_ref().map(|editor| editor.focus_handle(cx))
     }
 
     /// The editor over the box, also while it fades away
@@ -289,7 +313,7 @@ fn finished(photo: &RgbImage, source: PathBuf, edits: Edits) -> anyhow::Result<A
     if edits.is_none() {
         return attach::prepare(&Source::File(source), &dir);
     }
-    let ready = attach::prepare_picture(draw::bake(photo, &edits), &dir)?;
+    let ready = attach::prepare_picture(draw::bake(photo, &edits)?, &dir)?;
     Ok(Attachment { edits: Some(Arc::new((source, edits))), ..ready })
 }
 
@@ -315,7 +339,7 @@ impl Focusable for Editor {
 impl Editor {
     fn new(
         owner: WeakEntity<Rustgram>,
-        index: usize,
+        which: PathBuf,
         source: PathBuf,
         before: Edits,
         brushes: Brushes,
@@ -324,7 +348,7 @@ impl Editor {
         Self {
             owner,
             focus: cx.focus_handle(),
-            index,
+            which,
             source,
             photo: None,
             enhance: before.enhance,
@@ -455,13 +479,13 @@ impl Editor {
         cx.notify();
         let source = self.source.clone();
         let work = cx.background_executor().spawn(async move { finished(&photo, source, edits) });
-        let (owner, index) = (self.owner.clone(), self.index);
+        let (owner, which) = (self.owner.clone(), self.which.clone());
         cx.spawn_in(window, async move |this, cx| {
             let ready = work.await;
             let _ = this.update_in(cx, |this, window, cx| match ready {
                 Ok(ready) => {
                     let _ = owner.update(cx, |app, _| {
-                        if let Some(photo) = app.photos.get_mut(index) {
+                        if let Some(photo) = app.photos.iter_mut().find(|photo| photo.path == which) {
                             *photo = ready;
                         }
                     });
@@ -590,7 +614,11 @@ impl Editor {
             let items = (at == ITEMS).then(|| self.scene.items.clone());
             let work = cx.background_executor().spawn(async move {
                 match items {
-                    Some(items) => draw::layer(&items, &photo, want.region, want.size),
+                    Some(items) => draw::layer(&items, &photo, want.region, want.size)
+                        .unwrap_or_else(|error| {
+                            eprintln!("photo editor: {error:#}");
+                            None
+                        }),
                     None => Some(draw::part(&photo, want.region, want.size)),
                 }
             });
@@ -647,7 +675,7 @@ impl Editor {
         // Nothing below the editor hears a key.
         cx.stop_propagation();
         // Nothing is done under a hand that is drawing: preventHandleKeyPress.
-        if self.hold.is_some() {
+        if self.hold.is_some() || self.saving {
             return;
         }
         // The sign itself: every layout has it on another key.
@@ -1139,5 +1167,7 @@ impl Render for Editor {
             .children(told)
             .child(div().absolute().size_full().top(px(away)).child(bars).children(keys))
             .children(menu)
+            // What is changed now would not be in the picture that is being made.
+            .when(self.saving, |el| el.child(div().absolute().size_full().occlude()))
     }
 }
