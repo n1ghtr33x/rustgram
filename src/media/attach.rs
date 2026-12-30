@@ -1,7 +1,9 @@
 //! Sending photos, videos and files: picking, preparing and the box with a caption.
 
 use crate::{
+    editor::{Edits, can_edit},
     kit::icons::icon,
+    kit::lang::t,
     telegram::model::{self, fit},
     kit::theme::c,
     ui::{PLAY, Rustgram, length_plate, play_circle},
@@ -9,15 +11,18 @@ use crate::{
 };
 use anyhow::{Result, ensure};
 use gpui::{
-    ClipboardEntry, Context, Div, Focusable, FontWeight, ObjectFit, PathPromptOptions, Stateful,
-    Window, div, img, prelude::*, px,
+    ClipboardEntry, Context, Div, Focusable, FontWeight, MouseButton, MouseDownEvent, ObjectFit, PathPromptOptions,
+    Stateful, Window, div, img, prelude::*, px,
 };
 use image::{DynamicImage, ImageDecoder, ImageReader, Rgb, RgbImage, codecs::jpeg::JpegEncoder};
 use std::{
     fs,
     io::Cursor,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU32, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
     time::{Duration, SystemTime},
 };
 
@@ -43,6 +48,8 @@ pub struct Attachment {
     pub size: i64,
     /// Can only be sent as a file.
     pub plain: bool,
+    /// What the editor did to it, and to which file
+    pub edits: Option<Arc<(PathBuf, Edits)>>,
 }
 
 #[derive(Clone, Debug)]
@@ -70,6 +77,7 @@ impl Attachment {
             still: None,
             size: 0,
             plain: true,
+            edits: None,
         }
     }
 
@@ -117,7 +125,7 @@ fn is_picture(path: &Path) -> bool {
 
 /// Looks at a file and prepares it the way Telegram sends its kind. What is
 /// neither a photo nor a playable video goes as a plain file.
-fn prepare(source: &Source, dir: &Path) -> Result<Attachment> {
+pub fn prepare(source: &Source, dir: &Path) -> Result<Attachment> {
     let path = match source {
         Source::Bytes(bytes) => return prepare_photo(bytes.clone(), dir),
         // TDLib needs the whole path.
@@ -162,10 +170,25 @@ pub fn upright(bytes: Vec<u8>, fit: impl Fn(u32, u32) -> (u32, u32)) -> Result<R
 /// metadata such as the place where it was taken.
 fn prepare_photo(bytes: Vec<u8>, dir: &Path) -> Result<Attachment> {
     let flat = upright(bytes, |w, h| (w.min(SIDE), h.min(SIDE)))?;
-    let path = store(&flat, dir)?;
+    prepare_flat(&flat, dir)
+}
+
+fn prepare_flat(flat: &RgbImage, dir: &Path) -> Result<Attachment> {
+    let path = store(flat, dir)?;
     let size = fs::metadata(&path)?.len() as i64;
     let (width, height) = flat.dimensions();
     Ok(Attachment { width, height, size, plain: false, ..Attachment::plain(path) })
+}
+
+/// The picture that the editor has made: as it is for sending as a file, and
+/// shrunk for sending as a photo.
+pub fn prepare_picture(picture: RgbImage, dir: &Path) -> Result<Attachment> {
+    let whole = prepare_flat(&picture, dir)?;
+    if whole.width <= SIDE && whole.height <= SIDE {
+        return Ok(whole);
+    }
+    let small = DynamicImage::ImageRgb8(picture).thumbnail(SIDE, SIDE).to_rgb8();
+    Ok(Attachment { original: whole.original, size: whole.size, ..prepare_flat(&small, dir)? })
 }
 
 /// Videos are sent as they are, together with a small picture.
@@ -324,7 +347,17 @@ impl Rustgram {
             (n, _) => format!("Отправить фото и видео: {n}"),
         };
         let preview = |photo: &Attachment, w: f32, h: f32| {
+            let index = self.photos.iter().position(|other| std::ptr::eq(other, photo)).unwrap_or(0);
             div()
+                .id(("attachment", index))
+                // A photo opens in the editor: canEditPhoto.
+                .when(can_edit(photo), |el| {
+                    el.cursor_pointer()
+                        .on_click(cx.listener(move |this, _, window, cx| this.editor_open(index, window, cx)))
+                        .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            this.editor_offer(index, event.position, cx)
+                        }))
+                })
                 .relative()
                 .flex_none()
                 .w(px(w))
@@ -351,7 +384,14 @@ impl Rustgram {
             [photo] => {
                 // sendMediaPreviewSize 308
                 let (w, h) = fit(photo.width as f32, photo.height as f32, 308., 360.);
-                div().flex().justify_center().child(preview(photo, w, h))
+                // editMediaHintLabel
+                let hint = (swap && can_edit(photo)).then(|| {
+                    let hint = div().pt(px(11.)).text_color(c("windowSubTextFg"));
+                    hint.child(t("lng_edit_photo_editor_hint"))
+                });
+                div()
+                    .child(div().flex().justify_center().child(preview(photo, w, h)))
+                    .children(hint)
             }
             photos => div()
                 .flex()
@@ -491,11 +531,13 @@ impl Rustgram {
                             ))
                             .child(button("send-photos", if swap { "Заменить" } else { "Отправить" }).on_click(
                                 cx.listener(|this, _, window, cx| this.send_photos(window, cx)),
-                            ).on_mouse_down(gpui::MouseButton::Right, cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                            ).on_mouse_down(MouseButton::Right, cx.listener(|this, event: &MouseDownEvent, _, cx| {
                                 this.open_send_menu(event.position, cx)
                             }))),
                     ),
             )
+            .children(self.editor_menu(scale, cx))
+            .children(self.editor_layer())
     }
 }
 
