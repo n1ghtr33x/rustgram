@@ -70,7 +70,7 @@ const PAGES: [Page; 19] = [
 /// Other words for the rows, in both languages: the keywords of the entries
 /// in Telegram Desktop, which has English ones only.
 const KEYWORDS: &[(&str, &str)] = &[
-    ("settings-account", "профиль имя profile account edit name"),
+    ("settings-account", "профиль имя пользователя себе profile account edit name username bio"),
     ("settings-notifications", "оповещения звуки значок notifications alerts sounds badge"),
     ("settings-privacy", "безопасность приватность privacy security passcode password 2fa"),
     ("settings-chats", "оформление темы внешний вид themes appearance chat"),
@@ -101,6 +101,7 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("event-joined", "contacts joined signup"),
     ("event-pinned", "pinned messages"),
     ("unread-muted", "значок badge counter unread muted"),
+    ("unread-folders", "значок папки badge counter unread muted folders"),
     ("unread-messages", "значок badge counter unread messages count"),
     ("react-sender", "reactions sender name"),
     ("kind-on", "показывать enable show notifications mute"),
@@ -157,7 +158,7 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("auto-night", "тёмная ночь auto night dark mode"),
     ("font-family", "font шрифт"),
     ("wallpaper-tile", "обои фон wallpaper background tile"),
-    ("send-enter", "enter send"),
+    ("send-enter", "без звука колокольчик enter send silent sound bell"),
     ("send-ctrl", "ctrl enter send"),
     ("double-reply", "double click reply"),
     ("double-react", "double click reaction"),

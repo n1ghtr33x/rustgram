@@ -9,7 +9,7 @@ use crate::{
     kit::theme::c,
     settings::account::{Purpose, Step},
     settings::tunes,
-    telegram::model::{Chat, ChatKind},
+    telegram::model::{self, Chat, ChatKind},
     ui::{Rustgram, avatar},
 };
 use gpui::{
@@ -227,6 +227,15 @@ impl Rustgram {
                     this.change_layout(|layout| layout.count_muted = !layout.count_muted, cx)
                 }))
                 .into_any_element(),
+        ]);
+        if self.folders.iter().any(|folder| folder.id != model::ALL) {
+            let row = toggle("unread-folders", t("lng_settings_include_muted_folders"), !layout.folders_no_muted);
+            let turn = cx.listener(|this, _, _, cx| {
+                this.change_layout(|layout| layout.folders_no_muted = !layout.folders_no_muted, cx)
+            });
+            body.push(row.on_click(turn).into_any_element());
+        }
+        body.extend([
             toggle("unread-messages", t("lng_settings_count_unread"), layout.count_messages)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.change_layout(|layout| layout.count_messages = !layout.count_messages, cx)

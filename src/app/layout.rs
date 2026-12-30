@@ -53,6 +53,8 @@ pub struct Layout {
     /// and messages instead of chats.
     pub count_muted: bool,
     pub count_messages: bool,
+    /// The numbers of the folders are without them.
+    pub folders_no_muted: bool,
     /// How loud notifications are, in percent: all of them, then those of
     /// private chats, groups and channels. Zero stands for the usual.
     pub loud: [u32; 4],
@@ -66,6 +68,8 @@ pub struct Layout {
     pub text: Option<u32>,
     /// Enter starts a new line
     pub ctrl_enter: bool,
+    /// Messages go without a sound: Core::Settings::sendSilentByDefault
+    pub silent: bool,
     /// A double click reacts instead of answering
     pub quick: bool,
     /// What the middle button and a swipe do with a chat of the list
@@ -205,7 +209,7 @@ impl Layout {
     }
 
     /// The settings that are only written down when they are on
-    fn flags(&mut self) -> [(&'static str, &mut bool); 25] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 27] {
         [
             ("wallpaper_tile", &mut self.tile_day),
             ("wallpaper_night_tile_off", &mut self.no_tile_night),
@@ -220,7 +224,9 @@ impl Layout {
             ("notification_focus_assist", &mut self.focus_assist),
             ("unread_with_muted", &mut self.count_muted),
             ("unread_messages", &mut self.count_messages),
+            ("unread_folders_without_muted", &mut self.folders_no_muted),
             ("send_with_ctrl_enter", &mut self.ctrl_enter),
+            ("send_silently", &mut self.silent),
             ("double_click_reacts", &mut self.quick),
             ("animations_off", &mut self.still),
             ("echo_cancellation", &mut self.echo_goes),
@@ -296,7 +302,7 @@ impl Layout {
                     let numbers: Option<Vec<f32>> = numbers.collect();
                     layout.window = numbers
                         .and_then(|numbers| <[f32; 4]>::try_from(numbers).ok())
-                        .filter(|numbers| usable(numbers));
+                        .filter(usable);
                 }
                 ("window_maximized", value) => layout.maximized = value == "true",
                 ("text_size", value) => {

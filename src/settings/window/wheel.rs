@@ -196,10 +196,13 @@ impl Rustgram {
 
     fn turn_wheel(&mut self, which: usize, cx: &mut Context<Self>, change: impl FnOnce(&mut Wheel)) {
         let Some(step) = self.form_step() else { return };
-        if let Step::Period { wheel } = step
-            && which == 0
-        {
-            change(wheel);
+        match step {
+            Step::Period { wheel } => change(wheel),
+            Step::Birthday { wheels } => {
+                change(&mut wheels[which]);
+                Self::birthday_turned(wheels);
+            }
+            _ => {}
         }
         cx.notify();
     }

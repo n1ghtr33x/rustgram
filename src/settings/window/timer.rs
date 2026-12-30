@@ -38,9 +38,9 @@ fn units(seconds: i32) -> (&'static str, i64) {
     let whole = |unit: i32| (seconds / unit) as i64;
     match seconds {
         ..82801 => ("hours", whole(3600)),
-        ..518401 => ("days", whole(DAY)),
-        ..1814401 => ("weeks", whole(WEEK)),
-        ..29462401 => ("months", whole(MONTH)),
+        82801..518401 => ("days", whole(DAY)),
+        518401..1814401 => ("weeks", whole(WEEK)),
+        1814401..29462401 => ("months", whole(MONTH)),
         _ => ("years", (seconds as f64 / (365 * DAY) as f64).round() as i64),
     }
 }

@@ -97,6 +97,8 @@ pub enum Step {
     Timer { seconds: i32 },
     /// After how long they do
     Period { wheel: Wheel },
+    /// The day, the month and the year of one's birth
+    Birthday { wheels: [Wheel; 3] },
     /// A kind of chats is turned on or off, though some do not follow it.
     Scope { kind: ChatKind, count: i64 },
     /// All chats of a kind notify as usual again.
@@ -524,7 +526,11 @@ async fn send(step: Step, texts: Vec<String>, me: i64, client: i32) -> Result<Ou
         }
         // It is sent by the window itself.
         Step::Place { .. } | Step::Code { .. } | Step::DropCode => Outcome::Done(""),
-        Step::Timer { .. } | Step::Period { .. } | Step::Scope { .. } | Step::ClearAlerts { .. } => {
+        Step::Timer { .. }
+        | Step::Period { .. }
+        | Step::Birthday { .. }
+        | Step::Scope { .. }
+        | Step::ClearAlerts { .. } => {
             Outcome::Done("")
         }
         Step::Session { .. } | Step::Device | Step::Site { .. } | Step::LeaveSite { .. } => Outcome::Done(""),
@@ -574,6 +580,7 @@ fn pretend(
         | Step::Code { .. }
         | Step::Timer { .. }
         | Step::Period { .. }
+        | Step::Birthday { .. }
         | Step::Scope { .. }
         | Step::ClearAlerts { .. }
         | Step::Session { .. }
@@ -637,6 +644,7 @@ pub fn form_words(form: &Form) -> (&'static str, &'static str, &'static str) {
         Step::DropPublic => (t("lng_edit_privacy_profile_photo_public_remove"), "Удалить", "attentionButtonFg"),
         Step::Timer { .. } => (t("lng_settings_ttl_title"), t("lng_sure_enable"), "lightButtonFg"),
         Step::Period { .. } => (t("lng_manage_messages_ttl_title"), t("lng_settings_save"), "lightButtonFg"),
+        Step::Birthday { .. } => (t("lng_settings_birthday_title"), t("lng_settings_save"), "lightButtonFg"),
         Step::Scope { .. } => (t("lng_notification_exceptions_title"), t("lng_box_ok"), "lightButtonFg"),
         Step::ClearAlerts { .. } => {
             let button = t("lng_notification_exceptions_clear_button");
@@ -739,7 +747,7 @@ impl Rustgram {
         };
         match &step {
             Step::Picture { .. } | Step::DropPicture | Step::DropPublic => {}
-            Step::Timer { .. } | Step::Period { .. } | Step::Forget { .. } => {}
+            Step::Timer { .. } | Step::Period { .. } | Step::Birthday { .. } | Step::Forget { .. } => {}
             Step::Scope { .. } | Step::ClearAlerts { .. } => {}
             Step::Session { .. } | Step::Site { .. } | Step::LeaveSite { .. } => {}
             Step::Device => field(t("lng_settings_device_name"), false),
@@ -876,6 +884,10 @@ impl Rustgram {
             Step::Period { wheel } => {
                 self.close_dialog(window, cx);
                 return self.ask_timer(PERIODS[wheel.index()], window, cx);
+            }
+            Step::Birthday { wheels } => {
+                self.close_dialog(window, cx);
+                return self.set_birthday(Some(Self::birthday_chosen(wheels)), cx);
             }
             Step::Scope { kind, .. } => {
                 self.close_dialog(window, cx);
@@ -1147,7 +1159,7 @@ impl Rustgram {
             Step::Code { .. } => "Можно цифры и буквы. Если забыть код, придётся выйти из \
                                   аккаунтов и войти заново."
                 .into(),
-            Step::DropCode | Step::Period { .. } => String::new(),
+            Step::DropCode | Step::Period { .. } | Step::Birthday { .. } => String::new(),
             Step::Session { .. } | Step::Device | Step::Site { .. } => String::new(),
             Step::LeaveSite { domain, .. } => tf("lng_settings_disconnect_sure", &[("domain", domain)]),
             Step::DropPublic => t("lng_edit_privacy_profile_photo_public_about").into(),
@@ -1188,6 +1200,7 @@ impl Rustgram {
             Step::Period { wheel } => {
                 Some(wheels(vec![self.wheel(0, 1., wheel, |i| period(PERIODS[i]), cx)]))
             }
+            Step::Birthday { wheels } => Some(self.birthday_box(wheels, cx)),
             _ => None,
         };
         let view = match form.step {

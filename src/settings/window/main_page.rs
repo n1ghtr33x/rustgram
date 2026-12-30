@@ -512,12 +512,33 @@ impl Rustgram {
             _ => emoji::text("⭐"),
         };
         let send = |id: &'static str, label, ctrl: bool| {
-            choice(id, label, layout.ctrl_enter == ctrl)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.change_layout(|layout| layout.ctrl_enter = ctrl, cx)
-                }))
-                .into_any_element()
+            choice(id, label, layout.ctrl_enter == ctrl).on_click(cx.listener(move |this, _, _, cx| {
+                this.change_layout(|layout| layout.ctrl_enter = ctrl, cx)
+            }))
         };
+        // SetupSilentSendToggle: between both rows, so a part of it is above
+        // the second one.
+        // ponytail: the reference says on hover what the bell does, here a click does.
+        let silent = layout.silent;
+        let bell = div()
+            .id("send-silent")
+            .absolute()
+            .right(px(16.))
+            .top(px(-20.))
+            .size(px(40.))
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .hover(|s| s.bg(c("windowBgOver")))
+            .child(icon(if silent { "chat_input_silent_on" } else { "chat_input_silent" }, c("boxTitleCloseFg"), scale))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.change_layout(|layout| layout.silent = !silent, cx);
+                let words = if silent { "lng_settings_send_silent_off" } else { "lng_settings_send_silent_on" };
+                this.notify_user(t(words).into(), cx)
+            }));
+        let bell = crate::ui::key_stop(bell, "windowBgOver");
         let mut body = vec![
             head(t("lng_settings_themes")).into_any_element(),
             tiles.into_any_element(),
@@ -541,8 +562,8 @@ impl Rustgram {
             sample.into_any_element(),
             gap().into_any_element(),
             head("Отправка сообщений").into_any_element(),
-            send("send-enter", "Enter, новая строка – Shift+Enter", false),
-            send("send-ctrl", "Ctrl+Enter, новая строка – Enter", true),
+            send("send-enter", "Enter, новая строка – Shift+Enter", false).into_any_element(),
+            send("send-ctrl", "Ctrl+Enter, новая строка – Enter", true).child(bell).into_any_element(),
             gap().into_any_element(),
             head("Двойной клик по сообщению").into_any_element(),
             double("double-reply", "Ответить", false),

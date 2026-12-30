@@ -37,6 +37,7 @@ const LINKS: &[(&str, Page, &str)] = &[
     ("notifications/channels/delete-exceptions", Page::Kind(2), "kind-clear"),
     ("notifications/accounts", Page::Notifications, "notify-accounts"),
     ("notifications/include-muted-chats", Page::Notifications, "unread-muted"),
+    ("notifications/badge/muted_folders", Page::Notifications, "unread-folders"),
     ("notifications/count-unread-messages", Page::Notifications, "unread-messages"),
     ("notifications/new-contacts", Page::Notifications, "event-joined"),
     ("notifications/pinned-messages", Page::Notifications, "event-pinned"),

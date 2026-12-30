@@ -163,6 +163,8 @@ struct Fields {
     bio: Entity<TextInput>,
     /// What Telegram has, or nothing before it has answered
     old_bio: Option<String>,
+    /// Whether the username can be had
+    check: account_page::NameCheck,
 }
 
 /// How high the layer is, as it was drawn last: Info::LayerWidget
