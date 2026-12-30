@@ -27,8 +27,9 @@ pub struct Tasks {
     /// Whether the user may tick them, and whether others may
     pub mine: bool,
     pub shared: bool,
-    /// Whether the user may add tasks
+    /// Whether the user may add tasks, and whether others may
     pub grows: bool,
+    pub open: bool,
 }
 
 impl Tasks {
@@ -44,6 +45,7 @@ impl Tasks {
             mine: list.can_mark_tasks_as_done,
             shared: list.others_can_mark_tasks_as_done,
             grows: list.can_add_tasks,
+            open: list.others_can_add_tasks,
         }
     }
 
@@ -199,7 +201,7 @@ mod tests {
     fn tasks_are_ticked_and_counted() {
         let task = |id, done| Task { id, text: "a".into(), done };
         let list = vec![task(1, true), task(4, false)];
-        let mut tasks = Tasks { title: "b".into(), list, mine: true, shared: false, grows: true };
+        let mut tasks = Tasks { title: "b".into(), list, mine: true, shared: false, grows: true, open: true };
         assert_eq!(tasks.progress(), "Выполнено 1 из 2");
         assert_eq!(tasks.turn(4), Some(true));
         assert_eq!(tasks.progress(), "Выполнено 2 из 2");

@@ -6,6 +6,7 @@ use crate::{
     kit::emoji,
     kit::lang::t,
     kit::scroll::scrolled,
+    messages::passing::Waiting,
     telegram::model::{self, ALL, Chat, ChatKind, Message},
     kit::theme::c,
     ui::{Rustgram, Thread, avatar},
@@ -131,8 +132,10 @@ impl Rustgram {
         .detach();
     }
 
-    fn enter_talk(&mut self, chat: i64, id: i64, window: &mut Window, cx: &mut Context<Self>) {
-        if self.record_first(window, cx, move |this, window, cx| this.enter_talk(chat, id, window, cx)) {
+    /// `passed` is what is passed on to the one who was chosen.
+    fn enter_talk(&mut self, chat: i64, id: i64, passed: Option<Waiting>, window: &mut Window, cx: &mut Context<Self>) {
+        let again = passed.clone();
+        if self.record_first(window, cx, move |this, window, cx| this.enter_talk(chat, id, again.clone(), window, cx)) {
             return;
         }
         let demo = self.td.is_none();
@@ -154,6 +157,13 @@ impl Rustgram {
         };
         self.enter_thread(thread, window, cx);
         self.load_thread(0, cx);
+        if let Some(passed) = passed {
+            let put = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+                this.passing.waiting.insert((chat, id), passed);
+                cx.notify();
+            };
+            self.room_then(put, window, cx);
+        }
         if demo && let Some(talks) = self.letters.talks.get_mut(&chat) {
             talks.iter_mut().filter(|talk| talk.id == id).for_each(|talk| talk.unread = 0);
         }
@@ -203,8 +213,9 @@ impl Rustgram {
                     )
                 })
                 .on_click(cx.listener(move |this, _, window, cx| {
+                    let passed = this.passing.waiting.remove(&(chat, 0));
                     this.close_boxes(window, cx);
-                    this.enter_talk(chat, id, window, cx);
+                    this.enter_talk(chat, id, passed, window, cx);
                 }))
         };
         let rows = talks.iter().enumerate().map(row);

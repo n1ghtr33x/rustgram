@@ -169,6 +169,7 @@ pub fn chips(
     let sizes = laid.widths.iter().zip(&laid.faces);
     let items = message.reactions.iter().zip(sizes).enumerate().map(|(i, (reaction, (width, faces)))| {
         let (kind, view) = (reaction.kind.clone(), context.view.clone());
+        let (tag, menu) = (kind.clone(), view.clone());
         let burst = context.burst.as_ref().filter(|burst| {
             (burst.chat, burst.message) == (chat, id) && burst.kind == reaction.kind
         });
@@ -236,6 +237,11 @@ pub fn chips(
             )
             .when(reaction.count >= 1000, |el| crate::kit::tooltip::tip_at_rest(el, reaction.count.to_string()))
             .children(sparks)
+            .on_mouse_down(gpui::MouseButton::Right, move |event, _, cx| {
+                if menu.update(cx, |this, cx| this.tag_ask(event.position, id, tag.clone(), cx)).unwrap_or(false) {
+                    cx.stop_propagation();
+                }
+            })
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 let kind = kind.clone();

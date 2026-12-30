@@ -5,10 +5,10 @@ use crate::{
     kit::boxes::Dialog,
     telegram::model::{ALL, ARCHIVE, Chat, ChatKind},
     chats::secret::{Ask, State},
-    kit::lang::t,
+    kit::{lang::t, theme::c},
     ui::{Rustgram, TITLE, TOP_BAR, menu_item, popup},
 };
-use gpui::{AnyElement, Context, Pixels, Point, prelude::*, px};
+use gpui::{AnyElement, Context, Pixels, Point, div, prelude::*, px};
 use tdlib_rs::functions;
 
 /// The chat with messages from Telegram itself; it cannot be archived.
@@ -26,11 +26,21 @@ fn erasure(private: bool, own: bool, (alone, all): (bool, bool)) -> Option<(bool
     }
 }
 
+/// Filler::addInfo: the entry that shows a chat of this kind
+pub fn info_words(kind: ChatKind) -> (&'static str, &'static str) {
+    match kind {
+        ChatKind::Private => ("menu_profile", t("lng_context_view_profile")),
+        ChatKind::Group => ("menu_info", t("lng_context_view_group")),
+        ChatKind::Channel => ("menu_info", t("lng_context_view_channel")),
+    }
+}
+
 impl Rustgram {
     pub fn open_chat_menu(&mut self, chat: i64, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.menu = None;
         self.profile_menu = None;
         self.folder_menu = None;
+        self.global.menu = None;
         self.mute_forget();
         self.chat_menu = Some((chat, at));
         cx.notify();
@@ -39,8 +49,10 @@ impl Rustgram {
     pub fn render_chat_menu(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (id, at) = self.chat_menu?;
         let chat = self.chat(id)?;
-        if let Some(menu) = self.mute_menu((id, None), at, scale, cx) {
-            return Some(menu);
+        let inner = self.mute_menu((id, None), at, scale, cx).or_else(|| self.tabs_look_menu(id, at, scale, cx));
+        let inner = inner.or_else(|| self.found_menu(at, scale, cx));
+        if inner.is_some() {
+            return inner;
         }
         let (own, private) = (id == self.me, chat.kind == ChatKind::Private);
         let listed = !chat.lists.is_empty();
@@ -49,6 +61,17 @@ impl Rustgram {
         if at.y > px(TITLE + TOP_BAR) {
             items.push(room_item("chat-window", scale).on_click(cx.listener(move |this, _, window, cx| {
                 this.room_ask_chat(id, window, cx)
+            })));
+        }
+        // addCreateTopic: not in the menu of a row of the list or of a tab
+        let above = at.y <= px(TITLE + TOP_BAR);
+        if above && chat.forum && chat.joined && !private {
+            let line = div().absolute().left_0().right_0().bottom(px(-6.)).h(px(1.)).bg(c("menuSeparatorFg"));
+            let words = t("lng_forum_create_topic");
+            let item = menu_item("chat-new-topic", "menu_discussion", words, scale);
+            items.push(item.mb(px(11.)).child(line).on_click(cx.listener(move |this, _, window, cx| {
+                this.chat_menu = None;
+                this.topic_ask(id, None, window, cx)
             })));
         }
         if own {
@@ -65,16 +88,18 @@ impl Rustgram {
                 this.search_in_chat(id, window, cx);
             })));
         }
-        if chat.forum {
+        // addViewAsMessages and addViewAsTopics. Tabs are both at once.
+        if chat.forum && !self.forums.tabs.chats.contains(&id) {
             let listed = self.forums.open == Some(id);
             let (key, icon, label) = if listed {
-                ("chat-whole", "menu_chat_bubble", t("own_show_as_a_chat"))
+                ("chat-whole", "menu_mode_messages", t("lng_forum_view_as_messages"))
             } else {
-                ("chat-topics", "menu_topics", t("own_show_topics"))
+                ("chat-topics", "menu_mode_topics", t("lng_forum_view_as_topics"))
             };
             items.push(menu_item(key, icon, label, scale).on_click(cx.listener(
                 move |this, _, window, cx| {
                     this.chat_menu = None;
+                    this.view_as_topics(id, !listed, cx);
                     if listed {
                         this.open_whole(id, window, cx);
                     } else {
@@ -280,7 +305,8 @@ impl Rustgram {
                 },
             )));
         };
-        add("chat-profile", "menu_profile", t("lng_context_view_profile"), |this, id, cx| {
+        let (look, words) = info_words(chat.kind);
+        add("chat-profile", look, words, |this, id, cx| {
             this.open_profile(id, cx)
         });
         let mut offer = |key, icon, label, ask: Ask| {
@@ -336,6 +362,7 @@ impl Rustgram {
                 move |this, _, window, cx| this.ask(Dialog::Leave { chat: id }, window, cx),
             )));
         }
+        items.extend(self.tabs_look_item(id, at, scale, cx));
         Some(popup(
             at,
             items,

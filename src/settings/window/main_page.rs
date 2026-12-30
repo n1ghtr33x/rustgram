@@ -1,6 +1,5 @@
 //! The first page, chats, folders, and the frame around every page.
 
-use crate::kit::lang::word;
 use super::*;
 use crate::{
     chats::{archive, swipe::Goal},
@@ -8,11 +7,11 @@ use crate::{
     kit::boxes::Dialog,
     kit::emoji,
     kit::icons::icon,
-    kit::lang::t,
+    kit::lang::{t, tn},
     media::viewer::Shot,
     telegram::model,
     kit::theme::c,
-    ui::{Rustgram, TITLE, avatar, menu_item, popup},
+    ui::{Rustgram, TITLE, active_button, avatar, menu_item, popup},
 };
 use gpui::{
     AnyElement, ClickEvent, ClipboardItem, Context, Div, FontWeight, MouseButton, MouseDownEvent, SharedString,
@@ -674,26 +673,73 @@ impl Rustgram {
         for folder in self.folders.iter().filter(|folder| folder.id != model::ALL) {
             let id = folder.id;
             let count = self.chats.iter().filter(|chat| chat.lists.contains_key(&id)).count();
-            let count = format!("{count} {}", word(count as i32, "own_word_chats"));
+            // ComputeCountString
+            let count = match count {
+                0 => t("lng_filters_no_chats").to_string(),
+                count => tn("lng_filters_chats_count", count as i64, &[]),
+            };
+            // FilterRowButton: a folder is there until the page is left, and
+            // can be brought back so long.
+            let removed = self.chat_list.shared.dropped.iter().any(|(other, _)| *other == id);
+            let end = match removed {
+                true => active_button("folder-restore", t("lng_filters_restore"))
+                    .flex_none()
+                    .h(px(26.)) // settingsFilterAddRecommended
+                    .px(px(16.))
+                    .rounded_full()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.chat_list.shared.dropped.retain(|(other, _)| *other != id);
+                        cx.notify();
+                    })),
+                false => div()
+                    .id("folder-remove")
+                    .relative()
+                    .flex_none()
+                    .size(px(40.)) // stickersRemove
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(anim::ripple_of("ripple", anim::Shape::Circle(20.), "windowBgRipple"))
+                    .child(icon("info_media_delete", c("menuIconFg"), scale))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.folder_drop_ask(id, window, cx);
+                    })),
+            };
             body.push(
                 plain_row(format!("settings-folder-{id}"))
+                    .h(px(58.)) // defaultPeerListItem
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap(px(14.))
                             .min_w_0()
+                            .when(removed, |el| el.opacity(0.4)) // stickersRowDisabledOpacity
                             .child(icon(folder.icon, c("menuIconFg"), scale))
-                            .child(div().min_w_0().truncate().child(emoji::text(&folder.name))),
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(emoji::text(&folder.name)),
+                                    )
+                                    .child(div().text_color(c("windowSubTextFg")).child(count)),
+                            ),
                     )
-                    .child(div().flex_none().text_color(c("windowSubTextFg")).child(count))
-                    .on_click(cx.listener(move |this, _, window, cx| this.edit_folder(id, window, cx)))
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                            this.open_folder_menu(id, event.position, cx)
-                        }),
-                    )
+                    .child(end)
+                    .when(!removed, |el| {
+                        el.on_click(cx.listener(move |this, _, window, cx| this.edit_folder(id, window, cx)))
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                                    this.open_folder_menu(id, event.position, cx)
+                                }),
+                            )
+                    })
                     .into_any_element(),
             );
         }

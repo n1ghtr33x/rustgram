@@ -19,10 +19,7 @@ use crate::{
 };
 use gpui::{AnyElement, Context, Div, Entity, Pixels, Point, Window, div, prelude::*, px};
 use std::collections::HashMap;
-use tdlib_rs::{
-    enums::{InputMessageReplyTo, MessageContent},
-    types,
-};
+use tdlib_rs::{enums::MessageContent, types};
 
 /// What waits above the composer of a chat
 #[derive(Clone)]
@@ -35,7 +32,7 @@ pub struct Waiting {
 #[derive(Default)]
 pub struct Passing {
     /// By chat and topic or post, like the texts of `chats/drafts.rs`
-    waiting: HashMap<(i64, i64), Waiting>,
+    pub waiting: HashMap<(i64, i64), Waiting>,
     /// Where the menu of the bar is open
     pub menu: Option<Point<Pixels>>,
     /// In the box: the folder whose chats are shown, what is written to go
@@ -324,6 +321,12 @@ impl Rustgram {
         self.passing.ways = None;
     }
 
+    /// Whether a part of the chat has to be chosen for what is passed on: a
+    /// topic, or somebody who writes to the user's channel.
+    pub fn passing_parts(&self, chat: i64) -> bool {
+        self.letters.is_ours(chat) || self.chat(chat).is_some_and(|chat| chat.forum)
+    }
+
     /// A chat in the box was clicked while none was marked: it opens and the
     /// messages wait there. The user's own notes get them at once.
     pub fn passing_choose(&mut self, to: i64, window: &mut Window, cx: &mut Context<Self>) {
@@ -345,7 +348,7 @@ impl Rustgram {
         self.passing_put(chat, topic, window, cx)
     }
 
-    fn passing_put(&mut self, to: i64, topic: i32, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn passing_put(&mut self, to: i64, topic: i32, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Dialog::Forward { parcel, .. }) = &self.dialog else { return };
         let (parcel, bare) = (parcel.clone(), self.passing.bare);
         self.close_boxes(window, cx);
@@ -360,12 +363,16 @@ impl Rustgram {
         }
         self.section_forward();
         match topic {
-            0 => self.open(to, window, cx),
+            0 => self.open_at(to, true, window, cx),
             topic => self.open_topic(to, topic, 0, window, cx),
         }
         let bare = bare && parcel.nameless;
         let put = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             this.passing.waiting.insert((to, topic as i64), Waiting { parcel, bare });
+            if this.letters.is_ours(to) {
+                // chooseMonoforumSublist: they wait for whom they go to.
+                return this.ask_talks(to, window, cx);
+            }
             window.focus(&gpui::Focusable::focus_handle(this.composer.read(cx), cx), cx);
             cx.notify();
         };
@@ -396,7 +403,7 @@ impl Rustgram {
 
     /// The right button marks a chat, so that more of them can follow.
     pub fn passing_mark(&mut self, id: i64, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let forum = self.chat(id).is_some_and(|chat| chat.forum);
+        let forum = self.passing_parts(id);
         if matches!(&self.dialog, Some(Dialog::Forward { to, .. }) if !forum && !to.contains(&id)) {
             self.passing.mark = Some((id, at));
             cx.notify();
@@ -423,16 +430,18 @@ impl Rustgram {
     /// Below the list: the comment, once a chat is marked, and the menu of a row.
     pub fn passing_below(&self, marked: bool, scale: f32, cx: &mut Context<Self>) -> Div {
         let comment = self.passing.comment.as_ref().filter(|_| marked).map(|comment| {
-            div()
+            // shareComment with shareCommentPadding
+            let text = div()
                 .id("passing-comment")
-                .max_h(px(96.))
+                .min_h(px(36.))
+                .max_h(px(72.))
                 .overflow_y_scroll()
                 .track_scroll(comment.read(cx).scroll())
-                .mt(px(10.))
+                .px(px(8.))
+                .pt(px(8.))
                 .pb(px(6.))
-                .border_b_2()
-                .border_color(c("activeLineFg"))
-                .child(comment.clone())
+                .child(comment.clone());
+            div().mx(px(-24.)).p(px(5.)).border_t_1().border_color(c("shadowFg")).child(text)
         });
         let menu = self.passing.mark.map(|(id, at)| {
             let choose = t("lng_bot_choose_chat");
@@ -511,19 +520,8 @@ impl Rustgram {
         reply_to: Option<Message>,
         cx: &mut Context<Self>,
     ) {
-        let content = (!text.text.is_empty()).then(|| types::InputMessageText {
-            link_preview_options: self.link_options(&text.text),
-            text: text.write(),
-            clear_draft: false,
-        });
-        let reply_to = reply_to.map(|message| {
-            InputMessageReplyTo::Message(types::InputMessageReplyToMessage {
-                message_id: message.id,
-                quote: self.take_quote(message.id),
-                checklist_task_id: 0,
-            })
-        });
-        self.forward_to(waiting, chat, self.topic(chat), content.map(|content| (content, reply_to)), None, cx);
+        let first = self.composed(text, reply_to.map(|message| message.id));
+        self.forward_to(waiting, chat, self.topic(chat), Some(first), None, cx);
     }
 }
 

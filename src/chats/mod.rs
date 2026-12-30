@@ -23,6 +23,7 @@ pub mod saved;
 pub mod secret;
 pub mod shared;
 pub mod swipe;
+pub mod tabs;
 pub mod tags;
 pub mod tidy;
 pub mod topic_box;

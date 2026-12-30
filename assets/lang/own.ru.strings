@@ -188,7 +188,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_main_page" = "Заглавная";
 "own_a_short_description_of" = "Короткое описание того, что нашлось";
 "own_set_up_the_bot" = "Настроить бота";
-"own_the_message_was_not" = "Сообщение не отправлено";
 "own_the_bot_has_no" = "У бота нет имени пользователя";
 "own_open_the_chat_to" = "Откройте чат, куда это отправить";
 "own_the_bot_is_searching" = "Бот ищет...";
@@ -368,8 +367,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_not_sent" = "Не отправлено: {message}";
 "own_could_not_move_the" = "Не удалось переместить папку";
 "own_topics" = "Разделы";
-"own_show_as_a_chat" = "Показать как чат";
-"own_show_topics" = "Показать темы";
 "own_folders" = "Папки...";
 "own_mute_notifications" = "Отключить уведомления...";
 "own_message_the_channel" = "Написать каналу";

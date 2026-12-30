@@ -111,6 +111,7 @@ impl Rustgram {
             || chat == self.me
             || self.editing.is_some()
             || !self.can_write()
+            || self.thread.as_ref().is_some_and(|thread| thread.topic == Some(crate::chats::forum::DRAFT))
             || self.composer.read(cx).text().trim().is_empty()
         {
             return;

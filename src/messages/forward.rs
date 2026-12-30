@@ -1,20 +1,21 @@
 //! Forwarding messages, and choosing a chat for them.
 
-use crate::kit::lang::{say, t};
+use crate::kit::lang::{say, t, tf};
 use crate::{
     kit::boxes::Dialog,
     kit::emoji,
     kit::input::{InputEvent, TextInput},
     messages::passing::{Request, Waiting, request},
-    telegram::model::{self, ALL, ChatKind, Message, Origin},
-    telegram::written::{Written, markdown},
+    telegram::model::{self, ALL, Chat, ChatKind, Message, Origin},
+    messages::long::Letter,
+    telegram::written::Written,
     telegram::requests::thread_of,
     kit::theme::c,
     ui::{Rustgram, avatar},
 };
 use gpui::{Context, Div, Entity, FontWeight, MouseButton, Stateful, Window, div, prelude::*, px};
 use tdlib_rs::{
-    enums::{InputMessageContent, InputMessageReplyTo, MessageOrigin, MessageTopic, Messages},
+    enums::{InputMessageContent, MessageOrigin, MessageTopic, Messages},
     functions, types,
 };
 
@@ -34,14 +35,23 @@ pub fn origin(
     info: &types::MessageForwardInfo,
     name_of: impl Fn(i64) -> Option<String>,
 ) -> Origin {
-    let (id, name) = match &info.origin {
-        MessageOrigin::User(o) => (o.sender_user_id, name_of(o.sender_user_id)),
-        MessageOrigin::HiddenUser(o) => (0, Some(o.sender_name.clone())),
-        MessageOrigin::Chat(o) => (o.sender_chat_id, name_of(o.sender_chat_id)),
-        MessageOrigin::Channel(o) => (o.chat_id, name_of(o.chat_id)),
+    let (id, name, author) = match &info.origin {
+        MessageOrigin::User(o) => (o.sender_user_id, name_of(o.sender_user_id), ""),
+        MessageOrigin::HiddenUser(o) => (0, Some(o.sender_name.clone()), ""),
+        MessageOrigin::Chat(o) => (o.sender_chat_id, name_of(o.sender_chat_id), &*o.author_signature),
+        MessageOrigin::Channel(o) => (o.chat_id, name_of(o.chat_id), &*o.author_signature),
     };
     let name = name.filter(|name| !name.is_empty()).unwrap_or_else(|| t("own_an_unknown_one").into());
-    Origin { id, name }
+    Origin { id, name: signed(&name, author) }
+}
+
+/// HistoryMessageForwarded::phrase: a post may tell who of the channel wrote it.
+/// ponytail: a part of the name, so the strip over the field shows it too.
+pub fn signed(name: &str, author: &str) -> String {
+    match author {
+        "" => name.into(),
+        author => tf("lng_forwarded_signed", &[("channel", name), ("user", author)]),
+    }
 }
 
 /// The field over a list that it filters
@@ -81,16 +91,19 @@ impl Rustgram {
         self.ask(Dialog::Forward { parcel, find, to: Vec::new() }, window, cx);
     }
 
+    /// Whether messages can be passed on to a chat.
+    pub fn is_target(&self, chat: &Chat) -> bool {
+        let posts = chat.kind != ChatKind::Channel || chat.power.post;
+        posts && (chat.joined || chat.kind == ChatKind::Private) && chat.secret.is_none()
+    }
+
     /// The chats of a folder that can be written to, the user's own notes first.
     fn targets(&self, query: &str, folder: i32) -> Vec<i64> {
         let query = query.trim().to_lowercase();
         let mut chats: Vec<(i64, i64)> = self
             .chats
             .iter()
-            .filter(|chat| chat.kind != ChatKind::Channel || chat.power.post)
-            .filter(|chat| chat.id != self.me)
-            .filter(|chat| chat.joined || chat.kind == ChatKind::Private)
-            .filter(|chat| chat.secret.is_none())
+            .filter(|chat| chat.id != self.me && self.is_target(chat))
             .filter(|chat| folder == ALL || chat.lists.contains_key(&folder))
             .filter_map(|chat| {
                 let place = chat.lists.get(&ALL).or(chat.lists.get(&model::ARCHIVE))?;
@@ -123,8 +136,7 @@ impl Rustgram {
         let targets = self.targets(query, if looking { ALL } else { self.passing.folder });
         let marked = !chosen.is_empty();
         let list = self.picker(targets, chosen, cx, move |this, id, window, cx| match marked {
-            // One of its topics would have to be chosen.
-            true if this.chat(id).is_some_and(|chat| chat.forum) => {}
+            true if this.passing_parts(id) => {}
             true => pick(this, id, window, cx),
             false => this.passing_choose(id, window, cx),
         });
@@ -236,16 +248,12 @@ impl Rustgram {
         // The mark in the box may have brought the names back.
         let bare = std::mem::take(&mut self.passing.bare) && parcel.nameless;
         for to in to {
-            let first = (!comment.text.is_empty()).then(|| types::InputMessageText {
-                text: comment.write(),
-                link_preview_options: None,
-                clear_draft: false,
-            });
-            if first.is_some() && self.td.is_none() {
-                self.add_demo_message(to, comment.clone(), None, None, None);
+            let first = self.letter(comment.clone());
+            if self.td.is_none() {
+                first.words().for_each(|part| self.add_demo_message(to, part, None, None, None));
             }
             let waiting = Waiting { parcel: parcel.clone(), bare };
-            self.forward_to(waiting, to, None, first.map(|text| (text, None)), Some(sent.clone()), cx);
+            self.forward_to(waiting, to, None, Some(first), Some(sent.clone()), cx);
         }
     }
 
@@ -257,7 +265,7 @@ impl Rustgram {
         waiting: Waiting,
         to: i64,
         topic: Option<MessageTopic>,
-        first: Option<(types::InputMessageText, Option<InputMessageReplyTo>)>,
+        mut first: Option<Letter>,
         sent: Option<String>,
         cx: &mut Context<Self>,
     ) {
@@ -279,20 +287,15 @@ impl Rustgram {
         let own = to == self.me;
         let one = ids.len() == 1;
         let root = thread_of(&topic);
-        let mut written = first.as_ref().map(|(text, _)| Written::read(&text.text));
         cx.spawn(async move |this, cx| {
             let result = async {
                 if own {
                     // The notes may never have been opened here.
                     functions::create_private_chat(to, false, client).await?;
                 }
-                if let Some((mut text, reply_to)) = first {
+                if let Some(first) = &mut first {
                     // One after the other: the text has to stand above them.
-                    markdown(&mut text.text, client).await;
-                    let content = InputMessageContent::InputMessageText(text);
-                    let options = how.options();
-                    functions::send_message(to, topic.clone(), reply_to, options, content, client).await?;
-                    written = None;
+                    first.send(to, &topic, &how.options(), client).await?;
                 }
                 if let Some((story_poster_chat_id, story_id)) = story {
                     let story = types::InputMessageStory { story_poster_chat_id, story_id };
@@ -321,8 +324,8 @@ impl Rustgram {
             let _ = this.update(cx, |this, cx| {
                 if let Some(back) = back {
                     this.passing_back(to, root, back);
-                    if let Some(written) = written {
-                        this.give_back(to, root, &written, 0, cx);
+                    if let Some(first) = first {
+                        this.letter_back(to, root, first, cx);
                     }
                 }
                 if let Some(text) = text {
@@ -395,6 +398,8 @@ mod tests {
         let names = |id| (id == 5).then(|| "Лена".to_string());
         assert_eq!(origin(&info(user(5)), names), Origin { id: 5, name: "Лена".into() });
         assert_eq!(origin(&info(user(6)), names).name, "неизвестного");
+        let post = types::MessageOriginChannel { chat_id: 5, message_id: 1, author_signature: "Ира".into() };
+        assert_eq!(origin(&info(MessageOrigin::Channel(post)), names).name, "Лена (Ира)");
         let hidden = types::MessageOriginHiddenUser { sender_name: "Кто-то".into() };
         assert_eq!(
             origin(&info(MessageOrigin::HiddenUser(hidden)), names),

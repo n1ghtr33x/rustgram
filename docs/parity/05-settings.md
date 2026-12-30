@@ -233,7 +233,7 @@
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
 | Список папок: создать, изменить, удалить | settings/sections/settings_folders.cpp:607; settings/sections/settings_folders.cpp:495 | settings/window/main_page.rs:328; settings/window/main_page.rs:356 | есть | – | – | повседневное |
-| Порядок папок перетаскиванием | settings/sections/settings_folders.cpp:198 | settings/window/main_page.rs:347 | частично | Порядок меняется через меню правой кнопки и перетаскиванием в самой колонке папок (chats/carry.rs), на странице настроек перетаскивания нет | S | вид |
+| Порядок папок перетаскиванием | settings/sections/settings_folders.cpp:198 | chats/carry.rs:245 | есть | – | – | вид |
 | Рекомендованные папки | settings/sections/settings_folders.cpp:873 | settings/window/main_page.rs:373 | есть | – | – | редкое |
 | Метки папок в списке чатов | settings/sections/settings_folders.cpp:1092 | settings/window/main_page.rs:368 | есть | – | – | платное |
 | Расположение вкладок папок: слева или сверху | settings/sections/settings_folders.cpp:1156 | chats/folder_look.rs:61; ui/chat_list.rs:364 | есть | – | – | вид |

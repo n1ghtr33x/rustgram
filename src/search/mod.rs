@@ -1,8 +1,11 @@
 //! Search in one chat and everywhere.
 
+pub mod apps;
 pub mod filters;
 pub mod finder;
+pub mod found;
 pub mod global;
+pub mod picture;
 pub mod tabs;
 pub mod words;
 

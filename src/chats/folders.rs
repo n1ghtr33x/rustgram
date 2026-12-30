@@ -5,6 +5,7 @@ use crate::{
     chats::{rows::photo_of, secret::Ask},
     kit::boxes::{Dialog, checkbox},
     kit::emoji,
+    kit::field::{field, search},
     kit::icons::icon,
     kit::input::{InputEvent, TextInput},
     kit::lang::{t, tf, tn},
@@ -416,6 +417,14 @@ impl Rustgram {
 
     /// Deletes a folder, and leaves these chats of it.
     pub fn drop_folder(&mut self, id: i32, leave: Vec<i64>, cx: &mut Context<Self>) {
+        if self.folders_shown() {
+            self.chat_list.shared.dropped.push((id, leave));
+            return cx.notify();
+        }
+        self.drop_folder_now(id, leave, cx)
+    }
+
+    pub fn drop_folder_now(&mut self, id: i32, leave: Vec<i64>, cx: &mut Context<Self>) {
         if let Some(client) = self.td.as_ref().map(|td| td.client) {
             let request = functions::delete_chat_folder(id, leave, client);
             self.attempt(t("own_could_not_delete_the_folder"), cx, request);
@@ -658,7 +667,7 @@ impl Rustgram {
         });
         let colors: Vec<_> = colors.collect();
         div()
-            .child(line(&editing.name))
+            .child(field(&editing.name))
             .child(
                 crate::kit::scroll::scrolled(
                     "folder-page-scroll",
@@ -726,12 +735,11 @@ impl Rustgram {
                 }))
         });
         let rows: Vec<_> = rows.collect();
-        div().child(line(&editing.find)).child(
+        div().child(div().mx(px(-24.)).child(search(&editing.find))).child(
             crate::kit::scroll::scrolled(
                 "folder-chats-scroll",
                 div()
                     .id("folder-chats")
-                    .mt(px(8.))
                     .mx(px(-24.))
                     .h(px(360.))
                     .overflow_y_scroll()
@@ -740,16 +748,6 @@ impl Rustgram {
             ),
         )
     }
-}
-
-/// A field of a box.
-fn line(input: &Entity<TextInput>) -> Div {
-    div()
-        .mt(px(10.))
-        .pb(px(6.))
-        .border_b_2()
-        .border_color(c("activeLineFg"))
-        .child(input.clone())
 }
 
 /// A row with a photo, a chat or a kind of them, that is chosen from a list

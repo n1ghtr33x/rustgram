@@ -17,7 +17,7 @@ use crate::{
     kit::theme::c,
     ui::{Rustgram, avatar},
 };
-use gpui::{AnyElement, Context, Entity, EntityId, FontWeight, Window, canvas, div, prelude::*, px};
+use gpui::{AnyElement, ClickEvent, Context, Entity, EntityId, FontWeight, Window, canvas, div, prelude::*, px};
 use std::{cell::RefCell, collections::{HashMap, HashSet}};
 use tdlib_rs::{enums, functions, types};
 
@@ -636,6 +636,14 @@ impl Rustgram {
             let about = if chat.muted { t("own_notifications_are_off") } else { t("own_notifications_are_on") };
             body.push(
                 div()
+                    .id(("apart", id as u64))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(c("windowBgOver")))
+                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                        let at = event.position();
+                        this.open_chat_menu(id, at, cx);
+                        this.mute_open((id, None), at, cx);
+                    }))
                     .flex_none()
                     .h(px(56.))
                     .px(px(22.))
@@ -664,7 +672,10 @@ impl Rustgram {
                             .cursor_pointer()
                             .text_color(c("windowActiveTextFg"))
                             .child(t("lng_background_reset_default"))
-                            .on_click(cx.listener(move |this, _, _, cx| this.follow_scope(id, cx))),
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.follow_scope(id, cx)
+                            })),
                     )
                     .into_any_element(),
             );

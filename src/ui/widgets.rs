@@ -25,6 +25,8 @@ thread_local! {
     static MENU_FOCUS: RefCell<Option<FocusHandle>> = const { RefCell::new(None) };
     /// Whether the frame that is being made has a menu in it
     static MENU_DRAWN: Cell<bool> = const { Cell::new(false) };
+    /// How high the window of that frame is
+    static MENU_ROOM: Cell<f32> = const { Cell::new(0.) };
     /// The focus around the rows of the settings, so that Tab and the arrows
     /// stay among them
     static PAGE_FOCUS: RefCell<Option<FocusHandle>> = const { RefCell::new(None) };
@@ -41,8 +43,9 @@ pub fn page_focus(cx: &App) -> FocusHandle {
 }
 
 /// A new frame begins, and no menu has been drawn into it yet.
-pub fn begin_menus() {
+pub fn begin_menus(window: &Window) {
     MENU_DRAWN.set(false);
+    MENU_ROOM.set(window.viewport_size().height.as_f32());
 }
 
 /// Whether a menu is in the window, so that the keys are its own. Every menu
@@ -247,6 +250,10 @@ pub fn popup_of(
         MENU_DRAWN.set(true);
     }
     let focus = MENU_FOCUS.with_borrow(|focus| focus.clone()).filter(|_| !leaving);
+    // A menu of the original is a window of its own and may be higher than
+    // this one; here it scrolls.
+    // ponytail: the arrows do not scroll it, the wheel does.
+    let list = div().id("menu-list").max_h(px(MENU_ROOM.get() - 10.)).overflow_y_scroll().children(items);
     let body = div()
         // The focus is for the arrows; a click must not bring it here,
         // where it would stay after the menu is gone.
@@ -259,7 +266,7 @@ pub fn popup_of(
         .text_color(c("windowFg"))
         .whitespace_nowrap()
         .on_mouse_down_out(close)
-        .children(items)
+        .child(crate::kit::scroll::scrolled("menu-scroll", list, |bar| bar.solid()))
         .children(anim::shield());
     let id = SharedString::from(format!("popup-{}-{}", at.x.as_f32(), at.y.as_f32()));
     // popup_menu.cpp puts a menu that has no room on the other side of the

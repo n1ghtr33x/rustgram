@@ -50,7 +50,10 @@ impl Rustgram {
         let is_open = |this: &Self, id: i64| this.selected == Some(id);
         match update {
             Update::AuthorizationState(u) => self.on_auth(u.authorization_state, cx),
-            Update::NewChat(u) => self.on_new_chat(u.chat, cx),
+            Update::NewChat(u) => {
+                self.attaching.note_chat(u.chat.id, &u.chat.permissions);
+                self.on_new_chat(u.chat, cx)
+            }
             Update::ChatDefaultDisableNotification(u) => {
                 self.note_hushed(u.chat_id, u.default_disable_notification)
             }
@@ -61,6 +64,7 @@ impl Rustgram {
                 }
             }
             Update::ChatPermissions(u) => {
+                self.attaching.note_chat(u.chat_id, &u.permissions);
                 if let Some(known) = self.known.get_mut(&u.chat_id) {
                     known.permissions = u.permissions;
                 }
@@ -75,6 +79,7 @@ impl Rustgram {
             }
             Update::User(u) => {
                 let user = u.user;
+                self.attaching.note_price(user.id, user.paid_message_star_count);
                 crate::kit::theme::paint(user.id, user.accent_color_id);
                 crate::people::tints::wear(user.id, user.profile_accent_color_id);
                 if user.id == self.me {
@@ -105,6 +110,13 @@ impl Rustgram {
                 let app = matches!(&user.r#type, UserType::Bot(bot) if bot.has_main_web_app);
                 let joins = matches!(&user.r#type, UserType::Bot(bot) if bot.can_join_groups);
                 let edited = matches!(&user.r#type, UserType::Bot(bot) if bot.can_be_edited);
+                if let UserType::Bot(bot) = &user.r#type {
+                    self.on_tabs(user.id, bot.has_topics);
+                    match bot.has_topics && !bot.allows_users_to_create_topics {
+                        true => self.forums.tabs.strict.insert(user.id),
+                        false => self.forums.tabs.strict.remove(&user.id),
+                    };
+                }
                 self.chat_rows_note_bot(user.id, matches!(user.r#type, UserType::Bot(_)), app);
                 let person = Person {
                     name,
@@ -145,6 +157,11 @@ impl Rustgram {
                     self.me = v.value;
                 }
             }
+            Update::Option(u) if ["message_text_length_max", "message_caption_length_max"].contains(&&*u.name) => {
+                if let tdlib_rs::enums::OptionValue::Integer(v) = u.value {
+                    self.attaching.limits[usize::from(u.name.contains("caption"))] = v.value as usize;
+                }
+            }
             Update::Supergroup(u) => {
                 let group = u.supergroup;
                 let id = requests::supergroup(group.id);
@@ -158,12 +175,17 @@ impl Rustgram {
                 if let (Some(td), Some(name)) = (&mut self.td, name) {
                     td.usernames.insert(id, name);
                 }
+                self.attaching.note_price(id, group.paid_message_star_count);
+                self.attaching.note_status(id, &group.status);
+                self.on_tabs(id, group.is_forum && group.has_forum_tabs);
                 self.on_group(id, group.member_count, &group.status, group.is_channel, group.is_forum);
             }
             Update::BasicGroup(u) => {
                 let group = u.basic_group;
+                self.attaching.note_status(-group.id, &group.status);
                 self.on_group(-group.id, group.member_count, &group.status, false, false);
             }
+            Update::ChatViewAsTopics(u) => self.on_view_as_topics(u.chat_id, u.view_as_topics),
             Update::SecretChat(u) => self.on_secret(&u.secret_chat),
             Update::ChatMessageAutoDeleteTime(u) => {
                 if let Some(chat) = self.chat_mut(u.chat_id) {
@@ -445,8 +467,8 @@ impl Rustgram {
                 self.put_group_commands(-u.basic_group_id, u.basic_group_full_info.bot_commands, cx)
             }
             Update::MessageSendFailed(u) => {
-                self.not_sent(&u.error, cx);
                 let id = u.message.chat_id;
+                self.tell_not_sent(id, &u.error, cx);
                 if let Some(chat) = self.chat_mut(id) {
                     chat.messages.retain(|m| m.id != u.old_message_id);
                 }
@@ -678,6 +700,7 @@ impl Rustgram {
             ChatType::Supergroup(_) => ChatKind::Group,
         };
         self.note_hushed(raw.id, raw.default_disable_notification);
+        self.on_view_as_topics(raw.id, raw.view_as_topics);
         let mut chat = Chat::new(raw.id, kind, raw.title.clone());
         chat.room = raw.video_chat.group_call_id;
         chat.calling = raw.video_chat.has_participants;

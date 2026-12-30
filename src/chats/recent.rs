@@ -350,12 +350,15 @@ impl Rustgram {
         (!left.is_zero()).then(|| clock(left))
     }
 
+    /// Whether the user may send only one message at a time
+    pub fn slow_mode(&self, chat: i64) -> bool {
+        self.known.get(&chat).is_some_and(|known| known.slow > 0) && !self.chat(chat).is_some_and(|chat| chat.manages)
+    }
+
     /// GetErrorForSending: why slow mode keeps the messages back, if it does.
     /// `words` go before those that are passed on.
     pub fn slow_refusal(&self, chat: i64, words: bool, passed: &[&Message]) -> Option<String> {
-        let slow = self.known.get(&chat).is_some_and(|known| known.slow > 0);
-        let free = self.chat(chat).is_some_and(|chat| chat.manages);
-        if slow && !free && too_many(words, passed) {
+        if self.slow_mode(chat) && too_many(words, passed) {
             return Some(t("lng_slowmode_no_many").into());
         }
         // ignoreSlowmodeCountdown
