@@ -280,7 +280,7 @@ impl Shell {
         let kept = self.accounts.iter().filter(|account| account.kept);
         let list = List { numbers: kept.map(|account| account.number).collect(), shown: self.shown };
         if !list.numbers.is_empty()
-            && let Err(error) = fs::write(List::path(), list.text())
+            && let Err(error) = crate::app::layout::write_whole(&List::path(), list.text())
         {
             eprintln!("accounts.txt: {error}");
         }

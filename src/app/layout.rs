@@ -11,7 +11,8 @@ use gpui::{
     Stateful, Window, WindowBounds, WindowId, WindowOptions, div, point, prelude::*, px, size,
 };
 use std::{
-    cell::{Cell, RefCell}, collections::HashMap, fs, path::PathBuf, rc::Rc, sync::atomic::Ordering, time::Duration,
+    cell::{Cell, RefCell}, collections::HashMap, fs, io, path::{Path, PathBuf}, rc::Rc, sync::atomic::Ordering,
+    time::Duration,
 };
 
 /// A photo of 46 with 10 on both sides
@@ -24,6 +25,17 @@ const MAIN: f32 = 380.;
 const SMALLEST: (f32, f32) = (380., 480.);
 /// Another file for checks, which is used by the made-up chats too
 const FILE: &str = "RUSTGRAM_LAYOUT";
+
+/// Writes a file in one go: if the program or the disk stops in the middle,
+/// what was there before is still whole.
+pub fn write_whole(path: &Path, bytes: impl AsRef<[u8]>) -> io::Result<()> {
+    let fresh = path.with_extension("new");
+    let mut file = fs::File::create(&fresh)?;
+    io::Write::write_all(&mut file, bytes.as_ref())?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(fresh, path)
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Layout {
@@ -610,7 +622,7 @@ impl Layout {
     pub fn save(&self) {
         if self.kept
             && !self.second
-            && let Err(error) = fs::write(Self::path(), self.text())
+            && let Err(error) = write_whole(&Self::path(), self.text())
         {
             eprintln!("layout.txt: {error}");
         }
@@ -624,7 +636,7 @@ impl Layout {
         let areas = displays.iter().zip(&by).map(|(d, by)| numbers(&d.visible_bounds()).map(|n| n / by));
         let areas: Vec<[f32; 4]> = areas.collect();
         // The very first window is larger with a larger scale too.
-        let usual = options.window_bounds.filter(|_| self.scale.is_some()).map(|bounds| {
+        let usual = options.window_bounds.filter(|_| crate::kit::scale::percent().is_some()).map(|bounds| {
             let size = bounds.get_bounds().size;
             [f32::MIN, 0., size.width.as_f32(), size.height.as_f32()]
         });

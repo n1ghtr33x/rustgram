@@ -306,7 +306,7 @@ pub fn change(colors: &mut BTreeMap<String, Rgba>, name: &str, to: Rgba) {
 
 /// Writes a theme down beside the settings, for the next start.
 pub fn keep(folder: &Path, night: bool, colors: &str) -> io::Result<()> {
-    fs::write(file(folder, night), colors)
+    crate::app::layout::write_whole(&file(folder, night), colors)
 }
 
 /// Reads the themes from files that the settings name, with the same care as
