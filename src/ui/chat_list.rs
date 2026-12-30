@@ -1002,8 +1002,12 @@ impl Rustgram {
         if matches!(state, State::Ready | State::ConnectingToProxy) {
             self.note_proxy(cx);
         }
-        let since = self.link.map_or_else(Instant::now, |(_, since)| since);
+        let before = self.link;
+        let since = before.map_or_else(Instant::now, |(_, since)| since);
         self.link = words.map(|words| (words, since));
+        if before.is_none() && words.is_some() {
+            self.proxy_broken(since, cx);
+        }
         if self.link.is_some() {
             // Short breaks are not worth a word.
             cx.spawn(async move |this, cx| {

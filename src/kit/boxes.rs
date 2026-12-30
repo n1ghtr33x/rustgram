@@ -1329,7 +1329,7 @@ impl Rustgram {
                 (t("own_signing_in_to_a_site"), text(note), t("own_log_out"), "attentionButtonFg")
             }
             Dialog::Proxies(proxies) => {
-                let (body, action) = self.proxies_box(proxies, cx);
+                let (body, action) = self.proxies_box(proxies, scale, cx);
                 (t("own_proxy"), body, action, "lightButtonFg")
             }
             Dialog::UseProxy(proxy) => {
