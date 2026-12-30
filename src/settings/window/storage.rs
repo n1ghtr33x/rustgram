@@ -2,11 +2,10 @@
 
 use super::*;
 use crate::{
-    kit::boxes::Dialog,
     kit::lang::t,
     media::{
         boxes::About,
-        options,
+        cache, options,
         save::{self, Place},
     },
     telegram::model::{self},
@@ -17,30 +16,18 @@ use gpui::{
     AnyElement, Context, div, px,
 };
 use tdlib_rs::{
-    enums::{
-        self, FileType,
-    },
+    enums,
     functions,
 };
 
-/// Files that Telegram keeps and that can be downloaded again.
-pub fn heavy() -> Vec<FileType> {
-    vec![
-        FileType::Animation,
-        FileType::Audio,
-        FileType::Document,
-        FileType::Photo,
-        FileType::Video,
-        FileType::VideoNote,
-        FileType::VoiceNote,
-    ]
-}
+#[cfg(test)]
+pub use crate::media::cache::heavy;
 
 impl Rustgram {
     pub fn load_storage(&mut self, cx: &mut Context<Self>) {
         crate::media::boxes::forget();
         let Some(client) = self.td.as_ref().map(|td| td.client) else {
-            self.change_settings(|settings| settings.storage = Some(734_003_200), cx);
+            self.change_settings(|settings| settings.storage = Some(cache::made_up()), cx);
             return;
         };
         cx.spawn(async move |this, cx| {
@@ -56,28 +43,15 @@ impl Rustgram {
     }
 
     pub fn clear_storage(&mut self, cx: &mut Context<Self>) {
-        let Some(client) = self.td.as_ref().map(|td| td.client) else {
-            self.change_settings(|settings| settings.storage = Some(0), cx);
-            return;
-        };
         self.change_settings(|settings| settings.clearing = true, cx);
-        cx.spawn(async move |this, cx| {
-            let none = Vec::new;
-            let result = functions::optimize_storage(
-                0, 0, 0, 0, heavy(), none(), none(), false, 0, client,
-            )
-            .await;
-            let _ = this.update(cx, |this, cx| {
-                this.change_settings(|settings| settings.clearing = false, cx);
-                match result {
-                    Ok(_) => this.notify_user("Загруженные файлы удалены".into(), cx),
-                    Err(error) => this.settings_failed(error, cx),
-                }
-                this.forget_missing_files(cx);
-                this.load_storage(cx);
-            });
-        })
-        .detach();
+        self.clear_cache(cx);
+    }
+
+    /// What was chosen in `media/cache.rs` is gone.
+    pub fn storage_cleared(&mut self, cx: &mut Context<Self>) {
+        self.change_settings(|settings| settings.clearing = false, cx);
+        self.forget_missing_files(cx);
+        self.load_storage(cx);
     }
 
     /// Pictures of the open chat are downloaded again, the rest when needed.
@@ -100,6 +74,14 @@ impl Rustgram {
                 .collect();
             self.want_files(&shown, cx);
         }
+        // Everything else comes with the messages when their chat is opened next.
+        if !gone.is_empty() {
+            self.chats.iter_mut().for_each(|chat| chat.loaded = false);
+            // Old messages stay where they are read: the newest would take their place.
+            if let Some(open) = self.selected.filter(|id| self.chat(*id).is_some_and(|chat| chat.end == i64::MAX)) {
+                self.load_history(open, cx);
+            }
+        }
         cx.notify();
     }
 
@@ -115,7 +97,6 @@ impl Rustgram {
             Place::Cache => t("lng_download_path_temp").to_string(),
             Place::Own(folder) => folder.to_string_lossy().into_owned(),
         };
-        let may_clear = !settings.clearing && settings.storage.is_some_and(|size| size > 0);
         vec![
             head(t("lng_media_auto_settings")).into_any_element(),
             self.auto_row(0, "lng_media_auto_in_private", cx),
@@ -144,26 +125,11 @@ impl Rustgram {
             row("downloads", t("lng_downloads_section"), String::new())
                 .on_click(cx.listener(|this, _, window, cx| this.turn_to(Page::Downloads, window, cx)))
                 .into_any_element(),
-            gap().into_any_element(),
-            head("Память").into_any_element(),
-            div()
-                .flex_none()
-                .px(px(22.))
-                .py(px(8.))
-                .flex()
-                .justify_between()
-                .child("Загруженные файлы")
-                .child(div().text_color(c("windowSubTextFg")).child(size))
-                .into_any_element(),
-            danger("clear-storage", "Удалить загруженные файлы")
-                .when(!may_clear, |el| el.opacity(0.5))
-                .when(may_clear, |el| {
-                    el.on_click(cx.listener(|this, _, window, cx| {
-                        this.ask(Dialog::ClearStorage, window, cx)
-                    }))
+            row("cache", t("lng_local_storage_title"), size)
+                .when(!settings.clearing, |el| {
+                    el.on_click(cx.listener(|this, _, window, cx| this.open_cache_box(window, cx)))
                 })
                 .into_any_element(),
-            note("Они останутся в Telegram, их можно загрузить снова.").into_any_element(),
             gap().into_any_element(),
             head("Соединение").into_any_element(),
             row("proxies", "Прокси", String::new())

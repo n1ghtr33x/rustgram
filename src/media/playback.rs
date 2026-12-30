@@ -643,6 +643,10 @@ pub fn paint_arc(window: &mut Window, bounds: Bounds<Pixels>, turn: f32, part: f
         let at = point(center.x + radius * angle.sin(), center.y - radius * angle.cos());
         if step == 0 { path.move_to(at) } else { path.line_to(at) }
     }
+    if part >= 1. {
+        // Otherwise a hair is seen where it ends.
+        path.close();
+    }
     if part > 0.
         && let Ok(path) = path.build()
     {

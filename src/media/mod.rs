@@ -5,6 +5,7 @@ pub mod attach;
 pub mod autoplay;
 mod blobs;
 pub mod boxes;
+pub mod cache;
 pub mod download_bar;
 pub mod downloads;
 pub mod motion;

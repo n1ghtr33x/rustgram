@@ -140,6 +140,7 @@ impl Rustgram {
         }
         Rc::make_mut(&mut self.files).insert(id, path.into());
         self.download_done(id, cx);
+        self.cache_grows(cx);
         if self.td.as_ref().is_some_and(|td| td.faces.contains(&id)) {
             self.refresh();
         }

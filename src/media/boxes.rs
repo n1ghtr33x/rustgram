@@ -29,6 +29,8 @@ pub enum About {
     /// Files of the list of downloads that are to be deleted from the disk,
     /// and whether these are all of them
     Erase(Vec<i32>, bool),
+    /// What TDLib keeps (`cache.rs`)
+    Cache,
 }
 
 #[derive(Default)]
@@ -128,6 +130,7 @@ pub fn named(name: &'static str, value: String) -> Div {
         .pt(px(10.))
         .flex()
         .justify_between()
+        .gap(px(8.))
         .text_size(px(14.))
         .child(name)
         .child(div().text_color(c("windowActiveTextFg")).child(value))
@@ -146,7 +149,7 @@ impl Rustgram {
         cx.notify();
     }
 
-    fn close_media_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn close_media_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         BOXES.with_borrow_mut(|boxes| boxes.open = None);
         window.focus(&self.root_focus, cx);
         cx.notify();
@@ -169,7 +172,7 @@ impl Rustgram {
             Some(About::Auto(source, limits)) => self.set_limits(source, limits, cx),
             Some(About::Folder(place)) => self.set_place(place, cx),
             Some(About::Erase(files, all)) => self.erase_downloads(files, all, cx),
-            None => {}
+            Some(About::Cache) | None => {}
         }
     }
 
@@ -204,9 +207,11 @@ impl Rustgram {
                 let words = div().child(label(sure)).child(label(cloud).pt(px(22.)));
                 ("Telegram", padded(words), "lng_box_delete", "attentionButtonFg")
             }
+            About::Cache => (t("lng_local_storage_title"), self.cache_box(cx), "lng_close", "lightButtonFg"),
         };
         let frame = div()
-            .w(px(320.)) // boxWidth
+            // boxWidth and boxWideWidth
+            .w(px(if matches!(about, About::Cache) { 364. } else { 320. }))
             .max_h_full()
             .rounded(px(8.)) // boxRadius
             .bg(c("boxBg"))
@@ -234,10 +239,10 @@ impl Rustgram {
                     .justify_end()
                     .gap(px(6.))
                     .p(px(10.))
-                    .child(
+                    .children((!matches!(about, About::Cache)).then(|| {
                         button("media-box-cancel", t("lng_cancel"), "lightButtonFg")
-                            .on_click(cx.listener(|this, _, window, cx| this.close_media_box(window, cx))),
-                    )
+                            .on_click(cx.listener(|this, _, window, cx| this.close_media_box(window, cx)))
+                    }))
                     .child(
                         button("media-box-ok", t(action), color)
                             .on_click(cx.listener(|this, _, window, cx| this.take_media_box(window, cx))),
