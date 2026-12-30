@@ -105,9 +105,10 @@ impl Rustgram {
         if self.story.as_ref().is_some_and(|story| story.shows(chat, message)) {
             return Track { chat, message, film: true, ..Track::default() };
         }
-        let shared = self.profile.iter().flat_map(|profile| &profile.shared);
+        // Channels number their messages alike: only what is of this chat.
+        let shared = self.profile.iter().filter(|profile| profile.peer == chat).flat_map(|profile| &profile.shared);
         // What the viewer has found beyond the loaded part of the chat
-        let viewed = self.viewer.iter().flat_map(|viewer| viewer.list.found.iter());
+        let viewed = self.viewer.iter().filter(|viewer| viewer.shows(chat, message)).flat_map(|viewer| viewer.list.found.iter());
         let found = self.chat(chat).into_iter().flat_map(|chat| &chat.messages).chain(shared);
         let found = found.chain(viewed).find(|m| m.id == message).cloned();
         // And what the player has found for its list
@@ -175,19 +176,22 @@ impl Rustgram {
 
     /// Draws what the player has made since the last time. False when it is over.
     fn follow_player(&mut self, cx: &mut Context<Self>) -> bool {
-        let (changed, old, state) = {
+        let (changed, over, old, state) = {
             let mut playing = self.playing.borrow_mut();
             let Some(player) = playing.as_mut() else { return false };
             let picture = |player: &Player| player.shown.as_ref().map(Arc::as_ptr);
             let (before, frame) = (player.state.clone(), picture(player));
             let old = player.poll();
+            // What has come to its end stands, for the buttons too.
+            player.state.paused |= player.state.ended && !player.track.film;
             let state = player.state.clone();
-            let moved = frame != picture(player)
+            let moved = player.let_go()
+                || frame != picture(player)
                 || before.paused != state.paused
                 || before.ended != state.ended
                 || before.duration != state.duration
                 || (before.position * 30.) as i64 != (state.position * 30.) as i64;
-            (moved, old, state)
+            (moved, state.ended && !before.ended, old, state)
         };
         if let Some(old) = old {
             cx.drop_image(old, None);
@@ -202,13 +206,20 @@ impl Rustgram {
         });
         if state.failed || (state.ended && !kept) {
             let track = self.playing.borrow().as_ref().map(|player| player.track.clone());
-            // RepeatMode::One: the same song once more
-            let again = track.as_ref().is_some_and(|track| track.song) && player_bar::repeat() == Repeat::One;
-            if state.ended && again {
-                if let Some(player) = self.playing.borrow().as_ref() {
+            if let Some(song) = track.as_ref().filter(|track| track.song && !state.failed) {
+                // RepeatMode::One: the same song once more
+                let again = over && player_bar::repeat() == Repeat::One;
+                if let Some(player) = self.playing.borrow().as_ref().filter(|_| again) {
                     player.again();
                 }
-                return true;
+                // The strip stays with the last song, to be played again: only
+                // voice messages close it (tracksFinished in mainwidget.cpp).
+                if again || !over || self.player_step(song, 1, false).is_none() {
+                    if changed {
+                        cx.notify();
+                    }
+                    return true;
+                }
             }
             self.stop_playing(cx);
             // Voice messages play one after another, and so does music.
@@ -227,13 +238,24 @@ impl Rustgram {
     /// keys for it are «Previous track» and «Next track».
     pub fn play_neighbour(&mut self, track: &Track, step: isize, cx: &mut Context<Self>) {
         if let Some((message, file)) = self.player_step(track, step, true) {
+            if message == track.message {
+                // The only song of the list comes round again.
+                self.stop_playing(cx);
+            }
             self.press(track.chat, message, file, Action::Play, cx);
         }
     }
 
     pub fn toggle_mute_player(&mut self, cx: &mut Context<Self>) {
-        self.muted = !self.muted;
+        // Pulled down to nothing it is as good as muted, and comes back too.
+        self.muted = !self.muted && player_bar::volume() > 0.;
+        if !self.muted && player_bar::volume_back() {
+            self.layout.save();
+        }
         if let Some(player) = self.playing.borrow().as_ref() {
+            if !player.track.film {
+                player.volume(player_bar::volume());
+            }
             player.mute(self.muted);
         }
         cx.notify();
@@ -281,7 +303,7 @@ pub fn seek_area(id: i64, playing: &Playing, hover: bool) -> Stateful<Div> {
                         cx.stop_propagation();
                         if let Some(player) = playing.borrow_mut().as_mut() {
                             held.set(true);
-                            player.seeking = Some(part(event.position));
+                            player.drag(part(event.position), &held);
                         }
                         window.refresh();
                     }
@@ -298,7 +320,7 @@ pub fn seek_area(id: i64, playing: &Playing, hover: bool) -> Stateful<Div> {
                     if held.get() {
                         // The button may have been released outside the window.
                         if event.pressed_button == Some(MouseButton::Left) {
-                            player.seeking = Some(part(event.position));
+                            player.drag(part(event.position), &held);
                         } else if let Some(to) = player.seeking.take() {
                             held.set(false);
                             player.seek(to as f64);
@@ -586,7 +608,7 @@ fn round_seek(id: i64, playing: &Playing) -> impl IntoElement {
                         cx.stop_propagation();
                         if let Some(player) = playing.borrow_mut().as_mut() {
                             state.borrow_mut().held = true;
-                            player.seeking = Some(part(event.position));
+                            player.drag(part(event.position), &state);
                         }
                         window.refresh();
                     }
@@ -602,7 +624,7 @@ fn round_seek(id: i64, playing: &Playing) -> impl IntoElement {
                     let Some(player) = playing.as_mut() else { return };
                     // The button may have been released outside the window.
                     if event.pressed_button == Some(MouseButton::Left) {
-                        player.seeking = Some(part(event.position));
+                        player.drag(part(event.position), &state);
                     } else if let Some(to) = player.seeking.take() {
                         state.borrow_mut().held = false;
                         player.seek(to as f64);
@@ -611,8 +633,8 @@ fn round_seek(id: i64, playing: &Playing) -> impl IntoElement {
                 }
             });
             window.on_mouse_event(move |event: &MouseUpEvent, phase, window, _| {
-                let held = std::mem::take(&mut state.borrow_mut().held);
-                if phase.capture() && event.button == MouseButton::Left && held {
+                // Another button does not end it.
+                if phase.capture() && event.button == MouseButton::Left && std::mem::take(&mut state.borrow_mut().held) {
                     if let Some(player) = playing.borrow_mut().as_mut() {
                         player.seeking = None;
                         player.seek(part(event.position) as f64);

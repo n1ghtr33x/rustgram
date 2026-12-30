@@ -524,6 +524,7 @@ impl Rustgram {
                 self.on_topic_deletion(u.chat_id, &u.message_ids, cx);
                 self.depart(u.chat_id, &u.message_ids, cx);
                 self.unchoose_deleted(u.chat_id, &u.message_ids);
+                crate::media::player_bar::forget((self.client(), u.chat_id), &u.message_ids);
                 if let Some(chat) = self.chat_mut(u.chat_id) {
                     chat.messages.retain(|m| !u.message_ids.contains(&m.id));
                 }
