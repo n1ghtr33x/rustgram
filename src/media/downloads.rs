@@ -212,7 +212,7 @@ impl Rustgram {
 
     /// The page has been opened: the list from its beginning, all of it.
     pub fn load_downloads(&mut self, cx: &mut Context<Self>) {
-        crate::media::boxes::forget();
+        self.forget_media_box();
         let field = cx.new(|cx| TextInput::new(t("lng_dlg_filter"), cx));
         cx.subscribe(&field, |this, field, event, cx| {
             if matches!(event, InputEvent::Changed) {

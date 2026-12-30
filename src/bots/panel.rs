@@ -320,7 +320,10 @@ impl Panel {
             let _ = this.update(cx, |this, cx| {
                 if this.covered {
                     this.tell(Job::Show(false));
-                    this.seen_now();
+                    // Only now, also for what was asked while the page was still there
+                    if let Some((_, _, since)) = &mut this.question {
+                        *since = Some(Instant::now());
+                    }
                     cx.notify();
                 }
             });

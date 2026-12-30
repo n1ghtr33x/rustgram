@@ -57,13 +57,6 @@ pub(super) struct Taken {
     end: Option<bool>,
 }
 
-impl Drop for Taken {
-    /// It goes with the account.
-    fn drop(&mut self) {
-        self.state.stop.store(true, Relaxed);
-    }
-}
-
 impl Taken {
     pub fn stage(&self) -> Stage {
         match self.end {
@@ -146,8 +139,10 @@ impl IBindStatusCallback_Impl for Watch_Impl {
 fn fetch(url: &str, to: &Path, state: Arc<State>) -> Result<()> {
     ensure!(super::webview::is_safe(url), "not a safe address");
     // It is written beside its place, so that a half of it never looks whole.
+    // The same file may still be on its way from before.
+    static NUMBER: AtomicU32 = AtomicU32::new(0);
     let mut part = to.as_os_str().to_os_string();
-    part.push(".part");
+    part.push(format!(".{}.part", NUMBER.fetch_add(1, Relaxed)));
     let part = PathBuf::from(part);
     let watch: IBindStatusCallback = Watch(state).into();
     // SAFETY: COM is started and ended on this thread, and what the function
@@ -266,7 +261,11 @@ impl Rustgram {
         self.notify_user(t("lng_bot_download_starting").into(), cx);
         let state = Arc::new(State::default());
         let (from, to, seen) = (url.clone(), path.clone(), state.clone());
-        self.bots.files.retain(|file| file.path != path);
+        self.bots.files.retain(|file| {
+            let other = file.path != path;
+            file.state.stop.fetch_or(!other, Relaxed);
+            other
+        });
         self.bots.files.push(Taken { bot, name, url, path, state: state.clone(), end: None });
         // A thread of its own: the function of Windows waits for the net.
         let (sender, end) = futures::channel::oneshot::channel();

@@ -183,6 +183,13 @@ impl Shell {
                 cx.observe(&own, |_, _, cx| cx.notify()).detach();
                 cx.observe_release_in(&own, window, |_, _, window, _| window.remove_window()).detach();
                 cx.observe_window_bounds(window, |this: &mut CallWindow, window, cx| this.stands(window, cx)).detach();
+                // Another window is in front now.
+                cx.observe_window_activation(window, |this: &mut CallWindow, window, cx| {
+                    if !window.is_window_active() {
+                        let _ = this.view.update(cx, |view, _| view.windows.asks &= view.dialog.is_some());
+                    }
+                })
+                .detach();
                 CallWindow { view: own.downgrade(), main, title: String::new(), pinned: false }
             })
         });

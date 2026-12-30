@@ -365,6 +365,17 @@ impl Rustgram {
     }
 
     /// Prepares pictures in the background and shows them in the box.
+    /// For a chat that was just told to open, maybe in another window
+    pub fn attach_there(&mut self, chat: i64, sources: Vec<Source>, window: &mut Window, cx: &mut Context<Self>) {
+        let attach = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            // A group with topics shows them, and one of them has to be opened.
+            if this.selected == Some(chat) {
+                this.attach(sources, window, cx);
+            }
+        };
+        self.room_then(attach, window, cx);
+    }
+
     pub fn attach(&mut self, sources: Vec<Source>, window: &mut Window, cx: &mut Context<Self>) {
         self.attach_to(sources, false, window, cx)
     }

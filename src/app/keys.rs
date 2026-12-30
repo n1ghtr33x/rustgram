@@ -735,6 +735,8 @@ pub struct Picker {
     pub at: Option<usize>,
     pub scroll: ScrollHandle,
     pub pick: Option<Pick>,
+    /// The height of the window that the box is in
+    pub window: f32,
 }
 
 /// How soon a key that is held comes again at the latest. Windows waits up

@@ -345,7 +345,7 @@ impl Rustgram {
                     Err(_) => return,
                 }
             } else {
-                let langs = vec!["ru".to_string(), "en".to_string()];
+                let langs = crate::stickers::panel_find::langs();
                 let Ok(EmojiKeywords::EmojiKeywords(all)) =
                     functions::search_emojis(query.clone(), langs, client).await
                 else {

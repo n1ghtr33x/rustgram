@@ -203,11 +203,17 @@ fn cleaned(text: &str) -> Option<String> {
 fn uncommented(text: &str) -> String {
     let mut left = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(at) = rest.find("//").into_iter().chain(rest.find("/*")).min() {
+    while let Some(at) = rest.find('/') {
         left.push_str(&rest[..at]);
-        let end = if rest[at..].starts_with("//") { "\n" } else { "*/" };
-        let after = &rest[at + 2..];
-        rest = after.find(end).map_or("", |to| &after[to + if end == "\n" { 0 } else { 2 }..]);
+        let after = &rest[at + 1..];
+        rest = match after.as_bytes().first() {
+            Some(b'/') => after.find('\n').map_or("", |to| &after[to..]),
+            Some(b'*') => after[1..].find("*/").map_or("", |to| &after[to + 3..]),
+            _ => {
+                left.push('/');
+                after
+            }
+        };
     }
     left + rest
 }
@@ -325,6 +331,20 @@ pub fn start(folder: &Path, themes: &mut Themes) {
 mod tests {
     use super::*;
     use std::io::Write as _;
+
+    #[test]
+    fn comments_are_left_out() {
+        for (text, left) in [
+            ("a: b; // c: d;\ne: f;", "a: b; \ne: f;"),
+            ("a/* b\n*/c /*/ d */ e/f/", "ac  e/f/"),
+            ("a // b", "a "),
+            ("a /* b", "a "),
+            ("/", "/"),
+            ("*/ a", "*/ a"),
+        ] {
+            assert_eq!(uncommented(text), left, "{text}");
+        }
+    }
 
     /// An archive as others make it, with a lie about the unpacked size
     fn archive(files: &[(&str, &[u8], bool)]) -> Vec<u8> {

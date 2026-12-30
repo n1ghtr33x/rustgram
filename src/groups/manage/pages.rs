@@ -113,8 +113,13 @@ impl Rustgram {
         manage.quest.is_none() && self.manage_back(window, cx)
     }
 
+    /// Whether what the page shows has come from Telegram
+    pub fn manage_ready(&self, manage: &Manage) -> bool {
+        let known = self.known.get(&manage.chat);
+        manage.chat == 0 || known.is_some_and(|known| known.ready) || matches!(manage.page, Page::Topic(_) | Page::Moderate)
+    }
+
     pub fn manage_box(&self, manage: &Manage, cx: &mut Context<Self>) -> Div {
-        let chat = manage.chat;
         let error = manage.error.as_ref().map(|text| {
             div().mt(px(12.)).text_color(c("attentionButtonFg")).child(text.clone())
         });
@@ -142,8 +147,7 @@ impl Rustgram {
             };
             div().mb(px(8.)).flex().child(link.on_click(cx.listener(back)))
         });
-        let ready = chat == 0 || self.known.get(&chat).is_some_and(|known| known.ready);
-        let body = if ready || matches!(manage.page, Page::Topic(_) | Page::Moderate) {
+        let body = if self.manage_ready(manage) {
             self.manage_page(manage, cx)
         } else {
             note(t("lng_contacts_loading"))

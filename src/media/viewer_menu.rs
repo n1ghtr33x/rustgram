@@ -347,6 +347,7 @@ impl Rustgram {
                 self.ask_forward(parcel, window, cx);
             }
             Act::Delete => {
+                self.viewer_make_way(window, cx);
                 self.close_viewer(window, cx);
                 let choice = rights.for_self && rights.for_all;
                 let dialog =

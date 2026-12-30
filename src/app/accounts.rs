@@ -8,6 +8,7 @@ use crate::{
     app::notify::Toasts,
     telegram::{model::ALL, td},
     kit::theme::c,
+    stories::post,
     ui::{Rustgram, avatar, badge, menu_item, popup},
 };
 use gpui::{
@@ -335,7 +336,7 @@ impl Shell {
                             0 => this.open(chat, window, cx),
                             _ => this.show_message(chat, message, window, cx),
                         }
-                        this.put_carried(cx);
+                        this.room_does(window, cx);
                     });
                 }
             }
@@ -639,8 +640,13 @@ impl Rustgram {
     pub fn step_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.theme_trial_over(window, cx);
         self.close_viewer(window, cx);
-        // The boxes over a story go with it.
-        if self.story.is_some() {
+        // The boxes over a story go with it, unless something is written there.
+        let written = match &self.dialog {
+            Some(Dialog::Story(post)) => matches!(post.task, post::Task::New(_) | post::Task::Edit { .. }),
+            Some(Dialog::Forward { .. }) => true,
+            _ => false,
+        };
+        if self.story.is_some() && !written {
             self.editor_forget();
             self.drop_boxes();
         }

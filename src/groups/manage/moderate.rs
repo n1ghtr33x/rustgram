@@ -61,10 +61,12 @@ impl Rustgram {
         if !self.moderates(chat) {
             return false;
         }
+        // Until it is known who runs the group, nobody is offered to be removed.
+        let Some(admins) = self.chat_admins(chat) else { return false };
         let known = self.known.get(&chat);
         let safe = |id: i64| {
             let status = known.and_then(|known| known.statuses.get(&id));
-            id == self.me || matches!(status, Some(Status::Creator(_) | Status::Administrator(_)))
+            id == self.me || admins.contains(&id) || matches!(status, Some(Status::Creator(_) | Status::Administrator(_)))
         };
         let found = messages.iter().filter_map(|id| self.message(chat, *id));
         let wrote: Vec<_> = found.filter(|message| message.service.is_none()).map(|message| (message.id, message.sender_id)).collect();

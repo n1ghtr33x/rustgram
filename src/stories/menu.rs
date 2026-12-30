@@ -183,7 +183,7 @@ impl Rustgram {
             Which::Viewer(who) => act(&mut add, who),
             Which::Author(chat) if chat == self.me => {
                 ways(&mut add);
-                if !self.tales.drafts.is_empty() {
+                if self.tales.waiting().next().is_some() {
                     add("menu_edit", t("lng_story_drafts_button").into(), 0, |this, _, window, cx| {
                         this.story_ask_plain(Task::Drafts, window, cx)
                     });

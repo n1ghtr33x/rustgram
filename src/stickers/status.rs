@@ -166,6 +166,17 @@ impl Rustgram {
     /// Puts an emoji after the user's name, or takes it away. It goes by itself
     /// at `until`, a Unix time, or stays if that is zero.
     pub fn put_status(&mut self, id: Option<i64>, until: i64, cx: &mut Context<Self>) {
+        self.put_status_then(id, until, |_, _| {}, cx);
+    }
+
+    /// The same, and says what has gone wrong, if anything.
+    pub fn put_status_then(
+        &mut self,
+        id: Option<i64>,
+        until: i64,
+        then: impl FnOnce(&mut Self, Option<String>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let status = id.map(|custom_emoji_id| types::EmojiStatus {
             r#type: EmojiStatusType::CustomEmoji(types::EmojiStatusTypeCustomEmoji { custom_emoji_id }),
             expiration_date: until as i32,
@@ -173,10 +184,19 @@ impl Rustgram {
         let words = if id.is_some() { "lng_emoji_status_set_done" } else { "lng_emoji_status_remove_done" };
         let Some(client) = self.client() else {
             self.set_status_emoji(self.me, status.as_ref(), cx);
+            then(self, None);
             return self.notify_user(tf(words, &[("link", "")]).trim_end().into(), cx);
         };
-        let request = functions::set_emoji_status(status, client);
-        self.attempt(t("own_could_not_set_the"), cx, request);
+        cx.spawn(async move |this, cx| {
+            let error = functions::set_emoji_status(status, client).await.err().map(|error| error.message);
+            let _ = this.update(cx, |this, cx| {
+                if let Some(error) = &error {
+                    this.notify_user(format!("{}: {error}", t("own_could_not_set_the")), cx);
+                }
+                then(this, error);
+            });
+        })
+        .detach();
     }
 
     /// fillEmojiStatusMenu: for how long

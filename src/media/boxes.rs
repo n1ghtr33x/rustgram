@@ -20,7 +20,7 @@ use gpui::{
     AnyElement, App, Context, Div, FocusHandle, KeyDownEvent, MouseButton, Point, SharedString, Window,
     anchored, deferred, div, prelude::*, px,
 };
-use std::{cell::RefCell, time::Instant};
+use std::time::Instant;
 
 /// What a box is about, with what has been chosen in it but not saved yet
 #[derive(Clone)]
@@ -37,14 +37,11 @@ pub enum About {
     Power(Choice),
 }
 
+/// What a window has of them
 #[derive(Default)]
-struct Boxes {
+pub struct Boxes {
     open: Option<(About, FocusHandle)>,
     gone: Ghost<(About, FocusHandle)>,
-}
-
-thread_local! {
-    static BOXES: RefCell<Boxes> = RefCell::default();
 }
 
 /// Fills the window over everything, wherever it stands in the page. `leaves`
@@ -140,42 +137,35 @@ pub fn named(name: &'static str, value: String) -> Div {
         .child(div().text_color(c("windowActiveTextFg")).child(value))
 }
 
-/// Forgets the box: another page of the settings has come.
-pub fn forget() {
-    BOXES.set(Boxes::default());
-}
-
 impl Rustgram {
     pub fn open_media_box(&mut self, about: About, window: &mut Window, cx: &mut Context<Self>) {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        BOXES.with_borrow_mut(|boxes| boxes.open = Some((about, focus)));
+        self.media_boxes.get_mut().open = Some((about, focus));
         cx.notify();
     }
 
     pub(super) fn close_media_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        BOXES.with_borrow_mut(|boxes| boxes.open = None);
+        self.media_boxes.get_mut().open = None;
         window.focus(&self.root_focus, cx);
         cx.notify();
     }
 
-    /// The box is of the account in front, and it does not wait for its return.
+    /// Another page of the settings has come, or another account.
     pub fn forget_media_box(&mut self) {
-        BOXES.take();
+        self.media_boxes.take();
     }
 
     /// Changes what is chosen in the open box.
     pub(super) fn media_box_choose(&mut self, change: impl FnOnce(&mut About), cx: &mut Context<Self>) {
-        BOXES.with_borrow_mut(|boxes| {
-            if let Some((about, _)) = &mut boxes.open {
-                change(about);
-            }
-        });
+        if let Some((about, _)) = &mut self.media_boxes.get_mut().open {
+            change(about);
+        }
         cx.notify();
     }
 
     fn take_media_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let about = BOXES.with_borrow(|boxes| boxes.open.as_ref().map(|(about, _)| about.clone()));
+        let about = self.media_boxes.get_mut().open.as_ref().map(|(about, _)| about.clone());
         self.close_media_box(window, cx);
         match about {
             Some(About::Auto(source, limits)) => self.set_limits(source, limits, cx),
@@ -192,13 +182,11 @@ impl Rustgram {
         if matches!(self.dialog, Some(crate::kit::boxes::Dialog::Except(_))) {
             return None;
         }
-        let (shown, seen) = BOXES.with_borrow_mut(|boxes| {
-            let Boxes { open, gone } = boxes;
-            match gone.step_for(open.as_ref(), Instant::now(), anim::BOX_DURATION) {
-                Some((last, seen)) => (Some(last), Some(seen)),
-                None => (open.clone(), None),
-            }
-        });
+        let Boxes { open, gone } = &mut *self.media_boxes.borrow_mut();
+        let (shown, seen) = match gone.step_for(open.as_ref(), Instant::now(), anim::BOX_DURATION) {
+            Some((last, seen)) => (Some(last), Some(seen)),
+            None => (open.clone(), None),
+        };
         let (about, focus) = shown?;
         let child = anim::with_seen(seen, || self.media_box_frame(&about, &focus, cx));
         Some(Over { child, leaves: seen.is_some() }.into_any_element())

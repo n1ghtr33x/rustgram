@@ -329,10 +329,7 @@ impl Rustgram {
                 cx.stop_propagation();
                 this.chat_list.carry.over = None;
                 this.open(id, window, cx);
-                // A group with topics shows them, and one of them has to be opened.
-                if this.selected == Some(id) {
-                    this.attach(paths.paths().iter().cloned().map(Source::File).collect(), window, cx);
-                }
+                this.attach_there(id, paths.paths().iter().cloned().map(Source::File).collect(), window, cx);
                 cx.notify();
             }))
     }

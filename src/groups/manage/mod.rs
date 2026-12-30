@@ -936,6 +936,10 @@ impl Rustgram {
             return (quest.then)(self, true, window, cx);
         }
         let manage = manage.clone();
+        // Nothing is saved over what has not come yet.
+        if !self.manage_ready(&manage) {
+            return;
+        }
         let chat = manage.chat;
         let first = manage.first.read(cx).text().trim().to_string();
         let second = manage.second.read(cx).text().trim().to_string();

@@ -3,7 +3,7 @@
 use crate::kit::lang::say;
 use crate::{
     kit::emoji,
-    kit::lang::t,
+    kit::lang::{self, t},
     telegram::model::{Media, StickerItem},
     stickers::{
         ask::Ask,
@@ -25,6 +25,10 @@ use tdlib_rs::{
         TrendingStickerSets,
     },
     functions, types,
+};
+use windows::Win32::{
+    Globalization::LCIDToLocaleName,
+    UI::Input::KeyboardAndMouse::{GetKeyboardLayoutList, HKL},
 };
 
 /// How many recent emoji are kept: five rows
@@ -60,9 +64,32 @@ fn index(emoji: &str) -> Option<u16> {
     emoji::isolated(emoji).filter(|found| found.len() == 1).map(|found| found[0])
 }
 
-/// The languages of the words that are looked for
+/// The languages of the words that are looked for: that of the interface and
+/// those of the keyboard, EmojiKeywords::languages
 pub fn langs() -> Vec<String> {
-    vec!["ru".into(), "en".into()]
+    let mut layouts = [HKL::default(); 16];
+    // SAFETY: Windows is told how long the list is.
+    let count = unsafe { GetKeyboardLayoutList(Some(&mut layouts)) }.clamp(0, 16) as usize;
+    let typed = layouts[..count].iter().map(|layout| {
+        let mut name = [0; 85]; // LOCALE_NAME_MAX_LENGTH
+        // SAFETY: and here how long the name may be. The low word is the language.
+        let long = unsafe { LCIDToLocaleName(layout.0 as usize as u32 & 0xffff, Some(&mut name), 0) };
+        // The last letter is a zero.
+        String::from_utf16_lossy(&name[..(long.max(1) - 1) as usize])
+    });
+    let mut all = vec!["ru".to_string(), "en".into()];
+    for code in std::iter::once(lang::code().to_string()).chain(typed) {
+        if let Some(code) = short(&code).filter(|code| !all.contains(code)) {
+            all.push(code);
+        }
+    }
+    all
+}
+
+/// `uk` for `uk-UA`; a language from a file of the user has no such code.
+fn short(code: &str) -> Option<String> {
+    let code = code.split('-').next()?.to_lowercase();
+    (2..=3).contains(&code.len()).then_some(code).filter(|code| code.bytes().all(|b| b.is_ascii_lowercase()))
 }
 
 /// The custom emoji of the made-up chats
@@ -795,6 +822,14 @@ pub fn nothing(text: &'static str) -> Div {
 mod tests {
     use super::*;
     use crate::telegram::model::{MediaKind, demo_media};
+
+    #[test]
+    fn words_are_looked_for_in_the_languages_of_the_user() {
+        assert_eq!(["uk-UA", "pt-br", "ru", "#custom", ""].map(short), ["uk", "pt", "ru", "", ""].map(|code| {
+            (!code.is_empty()).then(|| code.to_string())
+        }));
+        assert_eq!(langs()[..2], ["ru", "en"]);
+    }
 
     #[test]
     fn recent_emoji_do_not_repeat() {

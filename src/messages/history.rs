@@ -455,6 +455,10 @@ impl Rustgram {
     /// Loads the newest part of the open topic or comments and then goes to
     /// the message `jump`, unless it is zero.
     pub fn load_thread(&mut self, jump: i64, cx: &mut Context<Self>) {
+        // It opens in another window, which loads it itself.
+        if self.room_jumps(jump) {
+            return;
+        }
         let Some(place) = self.thread.as_ref().map(Place::of) else { return };
         let Some(client) = self.td.as_ref().map(|td| td.client) else {
             if jump != 0 {

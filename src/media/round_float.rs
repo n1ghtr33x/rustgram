@@ -11,10 +11,11 @@ use crate::{
 };
 use gpui::{
     AnyElement, BoxShadow, Bounds, Context, CursorStyle, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ObjectFit, Pixels, Point, Window, canvas, div, img, point, prelude::*, px, size,
+    MouseUpEvent, ObjectFit, Pixels, Point, Window, WindowId, canvas, div, img, point, prelude::*, px, size,
 };
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     time::Instant,
 };
 
@@ -64,9 +65,10 @@ struct Round {
 }
 
 thread_local! {
-    static ROUND: RefCell<Option<Round>> = const { RefCell::new(None) };
-    /// The round message that this frame has drawn in its chat
-    static SIGHT: Cell<Option<Id>> = const { Cell::new(None) };
+    /// Every window has its own.
+    static ROUND: RefCell<HashMap<WindowId, Round>> = RefCell::default();
+    /// The round message that this frame of the window has drawn in its chat
+    static SIGHT: Cell<Option<(WindowId, Id)>> = const { Cell::new(None) };
     /// The column, from 1, and its corner: the first bit is the right one and
     /// the second the bottom one (floatPlayerColumn and floatPlayerCorner)
     static CORNER: Cell<(u8, u8)> = const { Cell::new(USUAL) };
@@ -95,7 +97,7 @@ pub(super) fn read(name: &str, value: &str) -> bool {
 pub(super) fn in_sight(message: Id, bounds: Bounds<Pixels>, window: &Window) {
     let seen = bounds.intersect(&window.content_mask().bounds);
     if seen.size.width > px(0.) && seen.size.height > px(0.) {
-        SIGHT.set(Some(message));
+        SIGHT.set(Some((window.window_handle().window_id(), message)));
     }
 }
 
@@ -244,6 +246,7 @@ impl Rustgram {
             },
             move |_, drawn, window, cx| {
                 let Some((mut circle, hitbox)) = drawn else { return };
+                let own = window.window_handle().window_id();
                 circle.paint(window, cx);
                 window.set_cursor_style(CursorStyle::PointingHand, &hitbox);
                 window.on_mouse_event({
@@ -256,7 +259,7 @@ impl Rustgram {
                         let twice = event.click_count == 2;
                         let hold = if twice { Hold::None } else { Hold::Down(numbers(event.position)) };
                         let message = ROUND.with_borrow_mut(|round| {
-                            round.as_mut().map(|round| {
+                            round.get_mut(&own).map(|round| {
                                 round.hold = hold;
                                 round.message
                             })
@@ -274,7 +277,7 @@ impl Rustgram {
                     let at = numbers(event.position);
                     let moved = phase.capture()
                         && ROUND.with_borrow_mut(|round| {
-                            let Some(round) = round.as_mut() else { return false };
+                            let Some(round) = round.get_mut(&own) else { return false };
                             match round.hold {
                                 Hold::Down(from) if (at.x - from.x).abs() + (at.y - from.y).abs() > DRAG => {
                                     round.hold = Hold::Drag(point(at.x - round.at.x, at.y - round.at.y));
@@ -307,8 +310,9 @@ impl Rustgram {
 
     /// The mouse lets the circle go (mouseReleaseEvent and finishDrag).
     fn drop_round(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let own = window.window_handle().window_id();
         let held = ROUND.with_borrow_mut(|round| {
-            round.as_mut().map(|round| (std::mem::replace(&mut round.hold, Hold::None), round.at))
+            round.get_mut(&own).map(|round| (std::mem::replace(&mut round.hold, Hold::None), round.at))
         });
         let at = match held {
             Some((Hold::Down(_), _)) => return self.toggle_round(),
@@ -320,7 +324,7 @@ impl Rustgram {
         CORNER.set(nearest(&self.round_columns(window), at));
         self.layout.save();
         ROUND.with_borrow_mut(|round| {
-            let Some(round) = round.as_mut() else { return };
+            let Some(round) = round.get_mut(&own) else { return };
             round.dropped = Some((at, Instant::now()));
             if closed {
                 (round.thrown, round.side) = (true, side(at, whole));
@@ -334,7 +338,8 @@ impl Rustgram {
 
     /// Says where the circle is in this frame and draws it there.
     fn place_round(&mut self, window: &mut Window, cx: &mut gpui::App) -> Option<(AnyElement, gpui::Hitbox)> {
-        let sight = SIGHT.take();
+        let own = window.window_handle().window_id();
+        let sight = SIGHT.take().filter(|(window, _)| *window == own).map(|(_, message)| message);
         let mut playing = self.playing.borrow_mut();
         let player = playing.as_mut().filter(|player| !player.track.song && !player.track.film);
         let id = player.as_ref().map(|player| (player.track.chat, player.track.message));
@@ -349,22 +354,22 @@ impl Rustgram {
         let area = columns.iter().find(|(known, _)| *known == column).or(columns.last()).map(|(_, area)| *area)?;
         let (corner, whole) = (in_corner(area, corner), numbers(window.viewport_size().into()));
         let now = Instant::now();
-        let (at, seen, moves) = ROUND.with_borrow_mut(|place| {
-            match (&mut *place, id.filter(|_| frame.is_some())) {
+        let (at, seen, moves) = ROUND.with_borrow_mut(|all| {
+            match (all.get_mut(&own), id.filter(|_| frame.is_some())) {
                 (Some(round), Some(id)) if round.message == id => {}
                 // The next one comes in the place of the last.
                 (Some(round), Some(id)) if !round.thrown => (round.message, round.over) = (id, false),
-                (_, Some(id)) => *place = Some(Round::new(id)),
+                (_, Some(id)) => drop(all.insert(own, Round::new(id))),
                 (Some(round), None) => round.over = true,
                 (None, None) => return None,
             }
-            let round = place.as_mut()?;
+            let round = all.get_mut(&own)?;
             let visible = !round.over && sight != Some(round.message);
             match round.step(visible, corner, whole, now) {
                 Some((seen, moves)) => Some((round.at, seen, moves)),
                 None => {
                     if round.over {
-                        *place = None;
+                        all.remove(&own);
                     }
                     None
                 }

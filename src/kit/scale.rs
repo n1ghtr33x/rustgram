@@ -59,8 +59,9 @@ pub fn start(percent: Option<u32>) {
 }
 
 /// Launcher::processArguments: `-scale 125`
-fn told(words: impl Iterator<Item = String>) -> Option<u32> {
-    words.skip_while(|word| word != "-scale").nth(1).map(|percent| percent.parse().unwrap_or(0))
+pub const SCALE: &str = "-scale";
+pub fn told(words: impl Iterator<Item = String>) -> Option<u32> {
+    words.skip_while(|word| word != SCALE).nth(1).map(|percent| percent.parse().unwrap_or(0))
 }
 
 fn choose(percent: Option<u32>) {

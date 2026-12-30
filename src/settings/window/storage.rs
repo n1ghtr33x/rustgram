@@ -25,7 +25,7 @@ pub use crate::media::cache::heavy;
 
 impl Rustgram {
     pub fn load_storage(&mut self, cx: &mut Context<Self>) {
-        crate::media::boxes::forget();
+        self.forget_media_box();
         let Some(client) = self.td.as_ref().map(|td| td.client) else {
             self.change_settings(|settings| settings.storage = Some(cache::made_up()), cx);
             return;

@@ -35,6 +35,9 @@ impl Upload {
 impl Tales {
     pub fn begin(&mut self, draft: Draft) -> u64 {
         self.count += 1;
+        // This is the other try.
+        let again = |upload: &Upload| upload.draft.number == draft.number && upload.state == State::Failed;
+        self.uploads.retain(|upload| draft.number == 0 || !again(upload));
         self.uploads.push(Upload { id: self.count, draft, state: State::Going(None) });
         self.count
     }
@@ -43,6 +46,32 @@ impl Tales {
     pub fn goes(&mut self, id: u64, story: i32, file: Option<i32>) -> bool {
         let upload = self.uploads.iter_mut().find(|upload| upload.id == id);
         upload.map(|upload| upload.state = State::Going(Some((story, file)))).is_some()
+    }
+
+    /// The drafts that do not go to Telegram right now
+    pub fn waiting(&self) -> impl Iterator<Item = &Draft> {
+        let goes = |number| self.uploads.iter().any(|upload| upload.draft.number == number && upload.state != State::Failed);
+        self.drafts.iter().filter(move |draft| !goes(draft.number))
+    }
+
+    /// A window of the account is closed: what is not published yet stays.
+    pub fn inherit(&mut self, mut other: Tales) {
+        // Each window has counted from one.
+        let before = self.count;
+        self.count += other.count;
+        for upload in &mut other.uploads {
+            upload.id += before;
+            // Nobody is left there who makes it ready.
+            if upload.state == State::Going(None) {
+                upload.state = State::Failed;
+            }
+        }
+        for draft in other.uploads.iter_mut().map(|upload| &mut upload.draft).chain(&mut other.drafts) {
+            draft.number += if draft.number == 0 { 0 } else { before };
+        }
+        self.uploads.append(&mut other.uploads);
+        self.drafts.splice(..0, other.drafts);
+        self.replies.extend(other.replies);
     }
 
     pub fn has(&self, id: u64) -> bool {
@@ -150,7 +179,7 @@ impl Rustgram {
     /// The author whose menu the button for a new story has: somebody whose
     /// story goes or waits, but who is not in the strip yet
     pub fn story_uploader(&self) -> Option<Which> {
-        let waits = (!self.tales.drafts.is_empty()).then_some(self.me);
+        let waits = self.tales.waiting().next().map(|_| self.me);
         let mut chats = self.tales.uploads.iter().map(|upload| upload.draft.chat).chain(waits);
         chats.find(|chat| self.story_state(*chat).is_none()).map(Which::Author)
     }
@@ -161,9 +190,12 @@ mod tests {
     use super::*;
     use crate::{stories::post::Made, telegram::model::{MediaKind, demo_media}};
 
+    fn draft(chat: i64) -> Draft {
+        Draft::new(Made::Repost { from: (5, 1), media: demo_media(MediaKind::Photo) }, chat)
+    }
+
     #[test]
     fn an_upload_goes_fails_and_goes_again() {
-        let draft = |chat| Draft::new(Made::Repost { from: (5, 1), media: demo_media(MediaKind::Photo) }, chat);
         let mut tales = Tales::default();
         let (first, second) = (tales.begin(draft(1)), tales.begin(draft(2)));
         let mut files = HashMap::from([(7, (50, 200))]);
@@ -182,5 +214,30 @@ mod tests {
         assert!(tales.goes(second, 31, None) && tales.done((2, 31)));
         files.clear();
         assert!(tales.take(first).is_some() && !tales.goes(second, 31, None));
+    }
+
+    #[test]
+    fn a_draft_that_goes_is_not_offered_again() {
+        let kept = |number| {
+            let mut draft = draft(1);
+            draft.number = number;
+            draft
+        };
+        let numbers = |tales: &Tales| tales.waiting().map(|draft| draft.number).collect::<Vec<_>>();
+        let mut tales = Tales { drafts: vec![kept(2), kept(1)], count: 2, ..Tales::default() };
+        let id = tales.begin(kept(1));
+        assert_eq!(numbers(&tales), [2]);
+        assert!(tales.failed(|upload| upload.id == id));
+        assert_eq!(numbers(&tales), [2, 1]);
+        // Another try takes the place of the one that has failed.
+        tales.begin(kept(1));
+        assert_eq!((tales.uploads.len(), numbers(&tales)), (1, vec![2]));
+        // Another window has counted from one too.
+        let mut other = Tales { drafts: vec![kept(1)], count: 1, ..Tales::default() };
+        other.begin(kept(1));
+        tales.inherit(other);
+        assert_eq!(tales.drafts.iter().map(|draft| draft.number).collect::<Vec<_>>(), [5, 2, 1]);
+        assert_eq!((tales.uploads[1].draft.number, tales.uploads[1].id, tales.count), (5, 6, 6));
+        assert!(tales.uploads[1].state == State::Failed);
     }
 }

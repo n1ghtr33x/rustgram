@@ -736,8 +736,10 @@ impl Rustgram {
         // An answer ends what the boxes were about, so those under this one
         // are closed with it. A box that only tells something closes alone,
         // and what a mini app waits for under it goes on waiting. So does the
-        // box of a story, when it is chosen who may see it.
+        // box of a story, when it is chosen who may see it, and the list of
+        // those who ask to be let in.
         let tells = matches!(dialog, Dialog::Alert(_) | Dialog::Notice(_) | Dialog::Giveaway(_) | Dialog::Qr(_) | Dialog::Open(_))
+            || matches!(dialog, Dialog::Sure(crate::groups::manage::Sure::Everybody { .. }))
             || self.boxes.under.iter().any(|(under, _)| matches!(under, Dialog::Story(_)));
         if !tells {
             self.web_pending = None;
@@ -868,6 +870,7 @@ impl Rustgram {
             window.request_animation_frame();
             self.dialog = Some(last);
         }
+        cx.global_mut::<crate::app::keys::Keys>().picker.window = window.viewport_size().height.as_f32();
         let drawn = anim::with_seen(seen, || self.render_dialog(scale, cx));
         if seen.is_some() {
             self.dialog = None;
@@ -1013,10 +1016,8 @@ impl Rustgram {
                 let list = self.chat_picker("", &[], cx, move |this, to, window, cx| {
                     this.close_dialog(window, cx);
                     this.open(to, window, cx);
-                    // A group with topics shows them, and one of them has to be opened.
-                    if this.selected == Some(to) {
-                        this.attach(sent.iter().cloned().map(crate::media::attach::Source::File).collect(), window, cx);
-                    }
+                    let files = sent.iter().cloned().map(crate::media::attach::Source::File).collect();
+                    this.attach_there(to, files, window, cx);
                 });
                 let names: Vec<_> = files.iter().filter_map(|file| file.file_name()).map(|name| name.to_string_lossy()).collect();
                 let preview = text(names.join(", ")).line_clamp(3);

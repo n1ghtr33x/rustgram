@@ -266,16 +266,20 @@ impl Rustgram {
         }
         self.section_forward();
         self.open(chat, window, cx);
-        let free = self.selected == Some(chat)
-            && self.can_write()
-            && self.composer.read(cx).text().trim().is_empty();
         if text.text.is_empty() {
             return;
         }
-        if !free {
-            return self.notify_user(t("own_the_field_already_has").into(), cx);
-        }
-        self.composer.update(cx, |field, cx| field.put(text, cx));
+        let text = text.clone();
+        let put = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+            let free = this.selected == Some(chat)
+                && this.can_write()
+                && this.composer.read(cx).text().trim().is_empty();
+            if !free {
+                return this.notify_user(t("own_the_field_already_has").into(), cx);
+            }
+            this.composer.update(cx, |field, cx| field.put(&text, cx));
+        };
+        self.room_then(put, window, cx);
     }
 }
 
