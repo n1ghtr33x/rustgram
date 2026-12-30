@@ -51,8 +51,15 @@ const LAYERS: usize = 8;
 /// How many shapes of one pattern may be drawn apart at all, one after
 /// another: each of them is such a picture again.
 const APART: usize = 256;
+/// The words with which an element is drawn apart from the rest
+const APARTS: [&str; 3] = ["opacity", "blend", "isolat"];
+/// How many stops the gradients of a pattern may have in all
+const STOPS: usize = 1000;
 /// What a pattern is made of. The usual one has only `svg` and `path`.
-const SHAPES: [&str; 10] = ["g", "path", "rect", "circle", "ellipse", "line", "polygon", "polyline", "title", "desc"];
+const SHAPES: [&str; 16] = [
+    "g", "path", "rect", "circle", "ellipse", "line", "polygon", "polyline", "title", "desc", "defs", "style",
+    "linearGradient", "radialGradient", "stop", "clipPath",
+];
 /// The stack of the thread that draws patterns
 const STACK: usize = 8 * 1024 * 1024;
 /// How much is kept of what was made and of the files that were read, in bytes
@@ -497,18 +504,31 @@ fn remember(picture: &Picture, pattern: bool, blurred: bool, new: Loaded) -> Arc
 /// A pattern may only draw, and not much. SanitizeSvg of Telegram Desktop
 /// lets more through; this leaves what the parser and the rasterizer that
 /// GPUI has can bear: no entities of its own, nothing from elsewhere, nothing
-/// that is drawn through something else, and neither too many shapes nor
-/// too many in each other.
+/// that is drawn through something else but the shapes that cut it, and
+/// neither too many shapes nor too many in each other.
 fn only_draws(svg: &str) -> bool {
     let lower = svg.to_ascii_lowercase();
-    let refused = ["<!doctype", "<!entity", "<![cdata[", "href", "url("];
+    let refused = ["<!doctype", "<!entity", "<![cdata[", "href"];
+    // Only what is in the same file: IsAllowedReference
+    let own = |rest: &str| rest.trim_start().trim_start_matches(['"', '\'']).trim_start().starts_with('#');
+    if lower.split("url").skip(1).any(|rest| rest.trim_start().strip_prefix('(').is_some_and(|rest| !own(rest))) {
+        return false;
+    }
+    // What the rules of a style may lead to, wherever they stand
+    let rules = || lower.split("<style").skip(1).map(|rest| rest.split_once("</style").map_or(rest, |(rules, _)| rules));
+    if rules().any(|rules| ["filter", "mask", "clip-path", "@", "\\", "&"].iter().any(|word| rules.contains(word))) {
+        return false;
+    }
+    let ruled = rules().any(|rules| APARTS.iter().any(|word| rules.contains(word)));
     // Of the entities only those of XML itself, and numbers of characters
     let known = |rest: &str| ["amp;", "lt;", "gt;", "quot;", "apos;", "#"].iter().any(|name| rest.starts_with(name));
     if refused.iter().any(|word| lower.contains(word)) || !svg.split('&').skip(1).all(known) {
         return false;
     }
-    // Whether each open element is drawn apart from the rest, and how many are
-    let (mut open, mut elements, mut apart_all) = (Vec::<bool>::new(), 0, 0);
+    // Whether each open element is drawn apart from the rest and whether it
+    // cuts others, and how many there are
+    let (mut open, mut elements, mut apart_all) = (Vec::<(bool, bool)>::new(), 0, 0);
+    let (mut stops, mut cutters, mut cuts) = (0, 0, 0);
     let mut rest = svg;
     while let Some(at) = rest.find('<') {
         rest = &rest[at + 1..];
@@ -544,22 +564,28 @@ fn only_draws(svg: &str) -> bool {
         }
         let name = tag.split(|ch: char| ch.is_whitespace() || ch == '/').next().unwrap_or_default();
         let words = tag.to_ascii_lowercase();
-        let through = ["filter", "mask", "clip-path"].iter().any(|word| words.contains(word));
+        let through = ["filter", "mask", "&"].iter().any(|word| words.contains(word));
+        let (cut, cutter) = (words.contains("clip-path"), open.iter().any(|(_, cutter)| *cutter));
         // A drawing inside a drawing is cut to its frame, which is a mask as well.
         let fits = if name == "svg" { open.is_empty() } else { SHAPES.contains(&name) };
-        let apart = ["opacity", "blend", "isolat"].iter().any(|word| words.contains(word));
-        let layers = open.iter().filter(|apart| **apart).count() + apart as usize;
+        let apart = ruled || cut || APARTS.iter().any(|word| words.contains(word));
+        let layers = open.iter().filter(|(apart, _)| *apart).count() + apart as usize;
         elements += 1;
         apart_all += apart as usize;
+        stops += (name == "stop") as usize;
+        cutters += cutter as usize;
+        cuts += cut as usize;
         let many = elements > ELEMENTS || apart_all > APART || open.len() >= NESTING || layers > LAYERS;
-        if !fits || through || many {
+        // What cuts is not cut itself: each step of that takes many times longer.
+        if !fits || through || many || cut && (cutter || name == "clipPath") || stops > STOPS {
             return false;
         }
         if !tag.ends_with('/') {
-            open.push(apart);
+            open.push((apart, name == "clipPath"));
         }
     }
-    true
+    // The shapes that cut are drawn anew for each that they cut.
+    cutters * cuts <= ELEMENTS
 }
 
 /// How opaque the lines of a pattern are, once `only_draws` has let it through
@@ -1210,16 +1236,28 @@ mod tests {
             "<image href=\"C:/secret.png\"/>",
             "<script>1</script>",
             "<text>a</text>",
-            "<style>path{opacity:.5}</style>",
+            "<style>path{mask:url(#a)}</style>",
+            "<style>path{clip-path:url(#a)}</style>",
+            "<style>path{fill:url(a.svg#a)}</style>",
+            "<style>path{o\\70 acity:.5}</style>",
+            "<path style=\"&#111;pacity:.5\" d=\"M0 0h9v9z\"/>",
             "<path filter=\"blur(40px)\" d=\"M0 0h9v9z\"/>",
             "<path style=\"mask:none\" d=\"M0 0h9v9z\"/>",
-            "<path fill=\"URL(#a)\" d=\"M0 0h9v9z\"/>",
+            "<path fill=\"URL (https://example.com/#a)\" d=\"M0 0h9v9z\"/>",
             "<![CDATA[<g>]]>",
             "</g>",
         ] {
             assert!(refused(&svg(inside)), "{inside}");
         }
         assert!(refused(&"<path/>".repeat(ELEMENTS + 1)));
+        // Rules, gradients and shapes that cut are drawn as any other shape.
+        let gradient = "<defs><style>.a{fill:url(#b);stroke:none}</style><linearGradient id=\"b\"><stop offset=\"0\"/><stop offset=\"1\"/>\
+            </linearGradient><clipPath id=\"c\"><rect width=\"720\" height=\"2960\"/></clipPath></defs>";
+        let shape = "<g clip-path=\"url(#c)\"><rect class=\"a\" width=\"1440\" height=\"2960\"/></g>";
+        let fine = svg(&format!("{gradient}{shape}"));
+        // A rule may set every shape apart, so few of them are let through.
+        let ruled = |many: usize| svg(&format!("<style>path{{opacity:.5}}</style>{}", "<path d=\"M0 0h9v9z\"/>".repeat(many)));
+        assert!(!refused(&ruled(9)) && refused(&ruled(APART)));
         // The whole way: the file is refused, and nothing ends.
         let dir = std::env::temp_dir().join(format!("rustgram-pattern-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
@@ -1233,6 +1271,11 @@ mod tests {
         fs::write(&deep, packed(&nested(NESTING - 2, "<g>"))).unwrap();
         let loaded = futures::executor::block_on(load(&Picture::File(deep), true, false, &renderer)).unwrap();
         assert!(matches!(&*loaded, Loaded::Mask(lines) if lines.dimensions() == (1440, 2960)));
+        let cut = dir.join("background-3.tgv");
+        fs::write(&cut, packed(&fine)).unwrap();
+        let loaded = futures::executor::block_on(load(&Picture::File(cut), true, false, &renderer)).unwrap();
+        let Loaded::Mask(lines) = &*loaded else { panic!() };
+        assert_eq!([700, 740].map(|x| lines.get_pixel(x, 9).0[0]), [255, 0]);
         fs::remove_dir_all(&dir).unwrap();
     }
 

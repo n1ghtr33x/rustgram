@@ -418,7 +418,7 @@ impl Rustgram {
                 .child(label)
         };
         div()
-            .child(tiles)
+            .child(crate::kit::scroll::scrolled("looks-scroll", tiles, |bar| bar.solid().edges().outside(24.)))
             .child(
                 div()
                     .mt(px(14.))

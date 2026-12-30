@@ -233,7 +233,11 @@ impl Rustgram {
             .flex_col()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .children((!title.is_empty()).then(|| heading(title)))
-            .child(div().id("media-box-body").flex_1().min_h_0().overflow_y_scroll().child(body))
+            .child(crate::kit::scroll::scrolled(
+                "media-box-scroll",
+                div().id("media-box-body").flex_1().min_h_0().overflow_y_scroll().child(body),
+                |bar| bar.solid().edges(),
+            ))
             .child(
                 buttons()
                     .children((!matches!(about, About::Cache)).then(|| {

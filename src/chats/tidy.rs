@@ -33,7 +33,7 @@ impl Render for DragTopic {
             .rounded(px(8.))
             .opacity(0.9)
             .bg(c("dialogsBgOver"))
-            .shadow_lg()
+            .shadow(crate::kit::shadow::menu())
             .flex()
             .items_center()
             .font_weight(FontWeight::SEMIBOLD)
