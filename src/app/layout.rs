@@ -646,9 +646,13 @@ impl Layout {
         format!("{width}chats_collapsed = {collapsed}\n{window}{quiet}{language}{devices}{size}{theme}{back}{recent}{mutes}{action}{look}{lock}{after}{player}{flags}")
     }
 
-    /// Whether the disk has what there is to keep
+    /// Whether the disk has what there is to keep. The example keeps nothing,
+    /// and settings that could not be read are not written over.
     pub fn save(&self) -> bool {
-        let done = if self.kept && !self.second { write_whole(&Self::path(), self.text()) } else { Ok(()) };
+        if !self.kept {
+            return crate::app::outside::is_demo();
+        }
+        let done = if self.second { Ok(()) } else { write_whole(&Self::path(), self.text()) };
         done.inspect_err(|error| eprintln!("layout.txt: {error}")).is_ok()
     }
 
