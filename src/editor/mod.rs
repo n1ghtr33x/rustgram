@@ -5,6 +5,7 @@
 mod crop;
 mod draw;
 mod frame;
+mod paint;
 mod scene;
 mod words;
 
@@ -24,6 +25,7 @@ use gpui::{
     prelude::*, px, size,
 };
 use image::{Frame, RgbImage, RgbaImage, imageops};
+use paint::Brushes;
 use scene::Scene;
 use std::{
     cell::{Cell, RefCell},
@@ -45,7 +47,9 @@ const BAR_WIDTH: f32 = 422.;
 const SWITCH: u64 = 100;
 /// The layers with pictures: the photo and what is drawn on it
 const PHOTO: usize = 0;
-const ITEMS: usize = 1;
+/// The part of the photo that is seen under the magnifying glass
+const SHARP: usize = 1;
+const ITEMS: usize = 2;
 
 /// What the window keeps of the editor
 #[derive(Default)]
@@ -54,6 +58,7 @@ pub struct State {
     ghost: RefCell<anim::Ghost<Entity<Editor>>>,
     /// The menu of a photo in the box
     offer: Option<(usize, Point<Pixels>)>,
+    brushes: Brushes,
 }
 
 /// A part of the photo as a layer needs it: how large it is in the pixels of
@@ -80,11 +85,21 @@ struct Layer {
 /// What the mouse holds
 enum Hold {
     Crop(Drag),
+    /// A stroke, from a place in the window. A press that has not moved far
+    /// enough does not draw.
+    Stroke { from: Pt, path: Vec<Pt>, drags: bool },
+    /// The photo under the magnifying glass
+    Pan(Pt),
+    /// The size of the brush
+    Size,
+    /// The field of colours, or the slider of the lightness under it
+    Shade { area: Bounds<Pixels>, light: bool },
 }
 
 #[derive(Clone, Copy)]
 enum Menu {
     Ratio,
+    Color,
 }
 
 pub struct Editor {
@@ -114,7 +129,23 @@ pub struct Editor {
     /// The part of the window for the photo
     place: Rect,
     drawn_at: Instant,
-    layers: [Layer; 2],
+    layers: [Layer; 3],
+    brushes: Brushes,
+    /// The colours are shown in place of the brushes.
+    palette: bool,
+    /// The colour that is being mixed
+    shade: Hsla,
+    /// The ring around the colour of the brush
+    ring: Option<Arc<RenderImage>>,
+    /// The mouse is over the size of the brush
+    size_over: bool,
+    size_open: anim::Run,
+    size_at: anim::Run,
+    /// The magnifying glass, and the point of the photo in the middle of it
+    zoom: f32,
+    pan: Pt,
+    /// Strokes that the layer does not have yet, by the state it needs
+    fresh: Vec<(u64, scene::Line)>,
     hold: Option<Hold>,
     cursor: CursorStyle,
     /// How much of the grid in the crop is seen
@@ -136,8 +167,8 @@ impl Rustgram {
             None => (photo.original.clone(), Edits::default()),
         };
         let seen = hidden::handle(window).and_then(grab::grab);
-        let owner = cx.weak_entity();
-        let editor = cx.new(|cx| Editor::new(owner, index, source, before, cx));
+        let (owner, brushes) = (cx.weak_entity(), self.editor.brushes.clone());
+        let editor = cx.new(|cx| Editor::new(owner, index, source, before, brushes, cx));
         editor.update(cx, |editor, cx| editor.load(seen, window, cx));
         window.focus(&editor.focus_handle(cx), cx);
         self.editor.open = Some(editor);
@@ -165,7 +196,9 @@ impl Rustgram {
     }
 
     fn editor_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.editor.open = None;
+        if let Some(editor) = self.editor.open.take() {
+            self.editor.brushes = editor.read(cx).brushes.clone();
+        }
         window.focus(&self.caption.focus_handle(cx), cx);
         cx.notify();
     }
@@ -228,7 +261,14 @@ impl Focusable for Editor {
 }
 
 impl Editor {
-    fn new(owner: WeakEntity<Rustgram>, index: usize, source: PathBuf, before: Edits, cx: &mut Context<Self>) -> Self {
+    fn new(
+        owner: WeakEntity<Rustgram>,
+        index: usize,
+        source: PathBuf,
+        before: Edits,
+        brushes: Brushes,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
             owner,
             focus: cx.focus_handle(),
@@ -250,6 +290,16 @@ impl Editor {
             place: Rect::default(),
             drawn_at: Instant::now(),
             layers: Default::default(),
+            size_at: anim::Run::at(brushes.now().ratio),
+            brushes,
+            palette: false,
+            shade: gpui::black(),
+            ring: None,
+            size_over: false,
+            size_open: anim::Run::at(0.),
+            zoom: 1.,
+            pan: (0., 0.),
+            fresh: Vec::new(),
             hold: None,
             cursor: CursorStyle::Arrow,
             grid: anim::Run::at(0.),
@@ -385,18 +435,32 @@ impl Editor {
         self.kept = paints.then(|| self.scene.clone());
         (self.paints, self.switched, self.hold, self.menu) = (paints, Some(Instant::now()), None, None);
         self.scene.chosen = None;
+        (self.zoom, self.palette) = (1., false);
+        self.fresh.clear();
         cx.notify();
     }
 
     /// Where the photo belongs now
     fn target(&self, held: bool) -> View {
-        View::fit(self.place, self.canvas(), self.turn, held && !self.paints)
+        self.zoomed(View::fit(self.place, self.canvas(), self.turn, held && !self.paints))
     }
 
     /// Asks for the pictures of the layers as they are needed for a view.
     fn ask(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
         let sharp = view.scale * window.scale_factor();
-        for (at, region) in [(PHOTO, self.whole()), (ITEMS, self.canvas())] {
+        // Of a zoomed photo only what is seen, and a little around it
+        let near = view.back_rect(self.place.grown(SKIP * 3.));
+        let near = Rect::between((near.x.floor(), near.y.floor()), (near.right().ceil(), near.bottom().ceil()));
+        let zooms = self.paints && self.zoom > 1.;
+        if !zooms {
+            self.layers[SHARP] = Layer { busy: self.layers[SHARP].busy, ..Layer::default() };
+        }
+        let asked = [
+            Some((PHOTO, self.whole(), sharp / self.zoom)),
+            zooms.then(|| (SHARP, self.whole().common(near), sharp)),
+            Some((ITEMS, if zooms { self.canvas().common(near) } else { self.canvas() }, sharp)),
+        ];
+        for (at, region, sharp) in asked.into_iter().flatten() {
             let side = |length: f32| (length * sharp).round().max(1.) as u32;
             let version = if at == ITEMS { self.scene.version } else { 0 };
             let want = Want { region, size: (side(region.w), side(region.h)), version };
@@ -420,6 +484,9 @@ impl Editor {
                     if let Some((_, old)) = std::mem::replace(&mut this.layers[at], new).shown {
                         let _ = window.drop_image(old);
                     }
+                    if at == ITEMS {
+                        this.fresh.retain(|(version, _)| *version > want.version);
+                    }
                     cx.notify();
                 });
             })
@@ -429,6 +496,9 @@ impl Editor {
 
     /// The pictures of the layers and where they lie in the window
     fn pictures(&mut self, view: View, window: &mut Window) -> Vec<(Bounds<Pixels>, Arc<RenderImage>)> {
+        // On the points of the screen: a picture between them has dark edges.
+        let sharp = window.scale_factor();
+        let whole = |length: f32| (length * sharp).round() / sharp;
         let mut pictures = Vec::new();
         for layer in &mut self.layers {
             let (Some(has), Some(picture)) = (layer.has, &layer.picture) else { continue };
@@ -439,7 +509,8 @@ impl Editor {
                 }
             }
             if let Some((_, image)) = &layer.shown {
-                pictures.push((bounds(view.map_rect(has.region)), image.clone()));
+                let Rect { x, y, w, h } = view.map_rect(has.region);
+                pictures.push((bounds(Rect::new(whole(x), whole(y), whole(w), whole(h))), image.clone()));
             }
         }
         pictures
@@ -449,7 +520,14 @@ impl Editor {
         // Nothing below the editor hears a key.
         cx.stop_propagation();
         let place = keys::place(&event.keystroke, cx);
+        // Nothing is done under a hand that is drawing: preventHandleKeyPress.
+        if self.hold.is_some() {
+            return;
+        }
         match place.as_deref() {
+            Some("escape") if self.palette => self.palette = false,
+            Some("ctrl-z") if self.paints => self.step(true, cx),
+            Some("ctrl-shift-z" | "ctrl-y") if self.paints => self.step(false, cx),
             Some("escape") if self.menu.is_some() => self.menu = None,
             Some("escape") => self.cancel(window, cx),
             Some("tab") => step_focus(true, &self.focus.clone(), window, cx),
@@ -466,10 +544,24 @@ impl Editor {
         if self.photo.is_none() || self.saving || self.hold.is_some() {
             return;
         }
-        if !self.paints && event.button == MouseButton::Left {
-            self.crop_press(at(event.position), event.modifiers.control);
+        let (at, held) = (at(event.position), event.modifiers.control);
+        match event.button {
+            MouseButton::Left if !self.paints => self.crop_press(at, held),
+            MouseButton::Left if self.size_press(at) => {}
+            MouseButton::Left => self.press(at),
+            MouseButton::Middle if self.zoom > 1. => self.hold = Some(Hold::Pan(at)),
+            _ => {}
         }
         cx.notify();
+    }
+
+    /// A press on the photo while it is painted
+    fn press(&mut self, at: Pt) {
+        self.palette = false;
+        let Some(view) = self.view else { return };
+        if view.map_rect(self.canvas()).has(at) {
+            self.hold = Some(Hold::Stroke { from: at, path: vec![view.back(at)], drags: false });
+        }
     }
 
     fn mouse_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
@@ -478,23 +570,37 @@ impl Editor {
             Some(Hold::Crop(drag)) => {
                 let seen = drag.to(at);
                 self.crop_to(seen);
-                cx.notify();
             }
-            None if !self.paints => {
-                let cursor = self.crop_cursor(at);
-                if cursor != self.cursor {
-                    self.cursor = cursor;
-                    cx.notify();
+            Some(Hold::Stroke { .. }) => self.stroke_to(at),
+            Some(Hold::Size) => self.size_to(at),
+            Some(Hold::Shade { area, light }) => {
+                let (area, light) = (*area, *light);
+                self.shade_to(at, area, light);
+            }
+            Some(Hold::Pan(from)) => {
+                let from = *from;
+                self.pan_to(from, at);
+                self.hold = Some(Hold::Pan(at));
+            }
+            None => {
+                let before = (self.cursor, self.size_over);
+                self.cursor = if self.paints { CursorStyle::Arrow } else { self.crop_cursor(at) };
+                self.size_over = self.paints && self.over_size(at);
+                if before == (self.cursor, self.size_over) {
+                    return;
                 }
             }
-            None => {}
         }
+        cx.notify();
     }
 
     fn mouse_up(&mut self, cx: &mut Context<Self>) {
-        if self.hold.take().is_some() {
-            cx.notify();
+        match self.hold.take() {
+            None => return,
+            Some(Hold::Stroke { path, .. }) => self.stroke_end(&path),
+            Some(_) => {}
         }
+        cx.notify();
     }
 
     /// The area under the bars: the photo with everything over it
@@ -502,27 +608,43 @@ impl Editor {
         let pictures = self.pictures(view, window);
         let ready = self.photo.is_some();
         let crop = view.map_rect(self.crop);
-        let grown = !self.whole().holds(self.crop);
+        // A drag leaves a little noise in the numbers.
+        let grown = !self.whole().grown(0.5).holds(self.crop);
         let (fill, place) = (self.fill, self.place);
         let over = (!self.paints && ready).then(|| self.crop_over(view, window));
+        let size = (self.paints && ready).then(|| self.size_over_canvas(Instant::now(), window));
+        let mut strokes: Vec<_> = self.fresh.iter().map(|(_, line)| (line.clone(), true)).collect();
+        if let Some(Hold::Stroke { path, .. }) = &self.hold {
+            strokes.push((self.stroke(path), false));
+        }
+        let edge = view.map_rect(self.canvas());
         let this = cx.weak_entity();
         let drawing = canvas(
             |_, _, _| {},
             move |area, _, window, _| {
-                if grown && ready {
-                    let [top, bottom] = fill;
-                    let shade = linear_gradient(180., linear_color_stop(top, 0.), linear_color_stop(bottom, 1.));
-                    window.paint_quad(gpui::fill(bounds(crop), shade));
-                }
                 // The painted area ends where the photo may be, not at the bars.
                 let mask = gpui::ContentMask { bounds: bounds(place.grown(frame::POINT)).intersect(&area) };
                 window.with_content_mask(Some(mask), |window| {
+                    if grown && ready {
+                        let [top, bottom] = fill;
+                        let shade = linear_gradient(180., linear_color_stop(top, 0.), linear_color_stop(bottom, 1.));
+                        window.paint_quad(gpui::fill(bounds(crop), shade));
+                    }
                     for (bounds, image) in pictures {
                         let _ = window.paint_image(bounds, bounds, Default::default(), image, 0, false);
                     }
+                    let edge = gpui::ContentMask { bounds: bounds(edge) };
+                    window.with_content_mask(Some(edge), |window| {
+                        for (line, finished) in &strokes {
+                            paint::paint_stroke(line, *finished, view, window);
+                        }
+                    });
                 });
                 if let Some(over) = over {
                     over(window);
+                }
+                if let Some(size) = size {
+                    size(window);
                 }
                 let view = this.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
@@ -543,6 +665,8 @@ impl Editor {
             .size_full()
             .cursor(self.cursor)
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+            .on_mouse_down(MouseButton::Middle, cx.listener(Self::mouse_down))
+            .on_scroll(cx.listener(Self::wheel))
             .child(drawing.absolute().size_full())
     }
 
@@ -575,21 +699,22 @@ impl Editor {
 
     /// An IconButton of a bar. `on` gives it the colour of what is chosen.
     fn icon_button(&self, id: &'static str, name: &'static str, on: bool, scale: f32) -> Stateful<Div> {
+        self.icon_button_as(id, name, on.then_some("lightButtonFg"), scale)
+    }
+
+    /// The same with a colour of its own, which the mouse does not change
+    fn icon_button_as(&self, id: &'static str, name: &'static str, color: Option<&'static str>, scale: f32) -> Stateful<Div> {
         let middle = || div().absolute().inset_0().flex().items_center().justify_center();
-        let usual = middle().child(icon(name, c(if on { "lightButtonFg" } else { "mediaviewPipControlsFg" }), scale));
-        let slots = self.slots.clone();
-        let remember = canvas(move |bounds, _, _| slots.borrow_mut().insert(id, bounds), |_, _, _, _| {});
-        let button = div()
-            .id(id)
+        let usual = middle().child(icon(name, c(color.unwrap_or("mediaviewPipControlsFg")), scale));
+        let button = self
+            .remembered(id)
             .group(id)
-            .relative()
             .flex_none()
             .size(px(BAR))
             .rounded_full()
             .cursor_pointer()
-            .child(remember.absolute().size_full())
             .child(anim::ripple_of("ripple", anim::Shape::Circle(20.), "shadowFg"))
-            .map(|el| match on {
+            .map(|el| match color.is_some() {
                 true => el.child(usual),
                 false => el.child(usual.group_hover(id, |s| s.invisible())).child(
                     middle()
@@ -601,6 +726,13 @@ impl Editor {
         key_stop(button, "shadowFg")
     }
 
+    /// A button whose place is known: a menu may open over it.
+    fn remembered(&self, id: &'static str) -> Stateful<Div> {
+        let slots = self.slots.clone();
+        let place = canvas(move |bounds, _, _| slots.borrow_mut().insert(id, bounds), |_, _, _, _| {});
+        div().id(id).relative().child(place.absolute().size_full())
+    }
+
     /// ButtonBar: the buttons with the same room between them, and what is at
     /// one end takes as much as what is at the other
     fn bar(&self, first: Stateful<Div>, middle: Vec<AnyElement>, last: Stateful<Div>, window: &Window) -> Div {
@@ -608,9 +740,18 @@ impl Editor {
         let wide = |text| crate::ui::measure(text, 1000., FontWeight::SEMIBOLD, window).0 / 13. * 14. + 44.;
         let end = wide(t("lng_cancel")).max(wide(t("lng_box_done"))).ceil();
         let cell = || div().h_full().w(px(end)).flex();
+        self.pill(SKIP)
+            .justify_between()
+            .child(cell().child(first))
+            .children(middle)
+            .child(cell().justify_end().child(last))
+    }
+
+    /// The plate of a bar, so far from the lower edge
+    fn pill(&self, bottom: f32) -> Div {
         div()
             .absolute()
-            .bottom(px(SKIP))
+            .bottom(px(bottom))
             .left_1_2()
             .ml(px(-BAR_WIDTH / 2.))
             .w(px(BAR_WIDTH))
@@ -620,10 +761,6 @@ impl Editor {
             .bg(c("radialBg")) // roundedBg
             .occlude()
             .flex()
-            .justify_between()
-            .child(cell().child(first))
-            .children(middle)
-            .child(cell().justify_end().child(last))
     }
 
     fn done_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -656,6 +793,7 @@ impl Editor {
         Some(anim::with_seen(seen, || {
             let rows = match menu {
                 Menu::Ratio => self.ratio_rows(scale, cx),
+                Menu::Color => self.color_rows(cx),
             };
             panel(at, rows, cx.listener(|this, _, _, cx| {
                 this.menu = None;
@@ -737,8 +875,11 @@ impl Render for Editor {
         if since < 2. {
             window.request_animation_frame();
         }
-        let away = BAR * 2. * if since < 1. { anim::ease_in_circ(since) } else { 1. - anim::ease_out_circ((since - 1.).min(1.)) };
-        let bars = if self.paints == (since >= 1.) { div() } else { self.crop_bar(scale, window, cx) };
+        let away = CONTROLS * if since < 1. { anim::ease_in_circ(since) } else { 1. - anim::ease_out_circ((since - 1.).min(1.)) };
+        let bars = match self.paints == (since >= 1.) {
+            true => self.paint_bars(scale, window, cx),
+            false => self.crop_bar(scale, window, cx),
+        };
         let menu = self.render_menu(scale, now, window, cx);
         // The dark veil over the blurred window: half at night, more by day
         let veil = gpui::black().opacity(if c("windowBg").l < 0.5 { 0.5 } else { 0.75 });
