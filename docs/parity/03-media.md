@@ -122,19 +122,19 @@
 | Статус «записывает голосовое» для собеседника | history/view/controls/history_view_voice_record_bar.cpp:3859 | media/record_bar.rs:487, telegram/td/sending.rs:324 | есть | – | – | повседневное |
 | Сочетания клавиш для записи | core/shortcuts.cpp:131, :144 | app/keys.rs:67, media/record_bar.rs:440 | есть | – | – | редкое |
 | Текст по мере записи (распознавание на лету) | history/view/controls/history_view_voice_live_text.cpp:236, history/view/controls/history_view_voice_record_bar.cpp:3341 | – | нет | вся функция | L | редкое |
-| Отправить аудиофайл как голосовое | boxes/send_files_box.cpp:1977 | media/attach.rs:137, :347; editor/mod.rs:231 | частично | пометка ставится до «Отправить», только OGG с Opus, как в эталоне; запрет голосовых в группе не проверяется | S | редкое |
+| Отправить аудиофайл как голосовое | boxes/send_files_box.cpp:1977 | media/attach.rs:412; editor/mod.rs:243 | есть | – | – | редкое |
 | Запись в Opus/Ogg с волной | media/audio/media_audio_capture.cpp:141 | media/record.rs:369, :416 | есть | – | – | повседневное |
 
 ## Редактор фото и видео перед отправкой
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Открыть редактор из окна отправки и при правке | boxes/send_files_box.cpp:1754, boxes/edit_caption_box.cpp:910, editor/photo_editor.cpp:290 | media/attach.rs:441; editor/mod.rs:209, :231, :259 | частично | из окна отправки и из окна замены файла работает; у правки сообщения нет входа в редактор с его нынешним фото (полоса правки в ui/conversation.rs) | S | повседневное |
+| Открыть редактор из окна отправки и при правке | boxes/send_files_box.cpp:1754, boxes/edit_caption_box.cpp:910, editor/photo_editor.cpp:290 | media/attach.rs:344, 542; editor/mod.rs:211; ui/conversation.rs:580 | есть | – | – | повседневное |
 | Обрезка: свободная, квадрат, исходные пропорции | editor/editor_crop.cpp:87, editor/photo_editor_controls.cpp:993 | editor/crop.rs:24, :103, :134; editor/frame.rs:211, :324 | есть | – | – | повседневное |
 | Поворот и отражение | editor/photo_editor_controls.cpp:471, :685 | editor/crop.rs:135, :140; editor/frame.rs:97 | есть | – | – | повседневное |
-| Рисование кистью, выбор цвета и толщины | editor/editor_paint.cpp:141, editor/color_picker.cpp:33 | editor/paint.rs:231, :287, :341, :481; editor/scene.rs:356 | частично | цвет, толщина и выбранная кисть помнятся только до выхода из программы: нужно поле в app/layout.rs | S | повседневное |
-| Фигуры и стрелки | editor/photo_editor_controls.cpp:1184 | editor/things.rs:130, :189, :436; editor/draw.rs:218 | частично | галочка «С заливкой» помнится только до выхода из программы: то же поле в app/layout.rs | S | редкое |
-| Текст на фото: шрифты, стили, выравнивание | editor/scene/scene_item_text.cpp:497, :881 | editor/typing.rs:71, :314; editor/words.rs:122, :153; editor/things.rs:359, :415 | частично | шрифт, стиль, выравнивание и размер помнятся только до выхода из программы: то же поле в app/layout.rs | S | редкое |
+| Рисование кистью, выбор цвета и толщины | editor/editor_paint.cpp:141, editor/color_picker.cpp:33 | editor/paint.rs:231, :287, :341, :481; editor/scene.rs:356 | есть | – | – | повседневное |
+| Фигуры и стрелки | editor/photo_editor_controls.cpp:1184 | editor/things.rs:130, :189, :436; editor/draw.rs:218 | есть | – | – | редкое |
+| Текст на фото: шрифты, стили, выравнивание | editor/scene/scene_item_text.cpp:497, :881 | editor/typing.rs:71, :314; editor/words.rs:122, :153; editor/things.rs:359, :415 | есть | – | – | редкое |
 | Стикеры и эмодзи на фото | editor/controllers/stickers_panel_controller.cpp:107, editor/scene/scene_item_sticker.cpp:24 | editor/stickers.rs:175, :181, :215, :232 | частично | нет масок, поиска, полосы наборов и своих эмодзи; движущийся стикер ложится одним кадром | S | редкое |
 | Отмена и повтор действий | editor/controllers/undo_controller.cpp:15, editor/photo_editor_controls.cpp:911 | editor/scene.rs:167, :229, :237; editor/paint.rs:309 | есть | – | – | редкое |
 | Улучшение фото (Enhance) | editor/editor_enhance.cpp:37 | editor/enhance.rs:38; editor/mod.rs:512, :545 | частично | готово, но включается только у фото для истории, как в эталоне (photo_editor_content.cpp:735), а редактора историй ещё нет | – | редкое |

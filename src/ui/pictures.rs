@@ -18,11 +18,19 @@ use gpui::{
 };
 use std::collections::HashMap;
 
-/// The eye before the number of views, where the time has room for it
-pub fn eye(time: &str, color: Hsla, scale: f32) -> Option<Div> {
-    let eye = icon("history_views", color, scale);
-    time.starts_with(model::EYE)
-        .then(|| div().absolute().left_0().top_0().h(px(LINE)).flex().items_center().child(eye))
+/// The numbers of answers and views before the time, each with its sign in
+/// the room that it has for it, and the time itself: BottomInfo::paint.
+pub fn counts(mut time: &str, color: Hsla, scale: f32) -> (Vec<Div>, &str) {
+    let mut counts = Vec::new();
+    for (room, name) in [(model::ARROW, "history_replies"), (model::EYE, "history_views")] {
+        let Some((count, rest)) = time.strip_prefix(room).and_then(|rest| rest.split_once("  ")) else { continue };
+        let sign = div().absolute().left_0().top_0().h(px(LINE)).flex().items_center();
+        let sign = sign.child(icon(name, color, scale));
+        // historyViewsSpace
+        counts.push(div().relative().flex_none().mr(px(8.)).child(format!("{room}{count}")).child(sign));
+        time = rest;
+    }
+    (counts, time)
 }
 
 /// The mark after the time of an own message
@@ -67,6 +75,7 @@ pub fn pin_width(message: &Message) -> f32 {
 pub fn time_plate(message: &Message, width: f32, sent: Option<Tick>, bg: Hsla, fg: Hsla, row: &RowContext) -> Div {
     let (state, scale, time) = (if sent.is_some() { STATE } else { 0. }, row.scale, message.stamp());
     let pin = pin_width(message);
+    let (counts, clock) = counts(&time, fg, scale);
     let place = |sign: Div, left: f32, top: f32| sign.absolute().left(px(left)).top(px(top));
     div()
         .absolute()
@@ -79,9 +88,8 @@ pub fn time_plate(message: &Message, width: f32, sent: Option<Tick>, bg: Hsla, f
         .bg(bg)
         .text_color(fg)
         .when(pin > 0., |el| el.child(place(div().child(icon("history_pin", fg, scale)), 8., 2.)))
-        .children(eye(&time, fg, scale).map(|eye| place(eye, pin + 8., 2.)))
         .children(crate::messages::effects::mark(message, row).map(|sign| place(div().child(sign), pin + 8., 2.)))
-        .child(time)
+        .child(div().flex().children(counts).child(clock.to_string()))
         .children(sent.map(|tick| place(tick.draw(fg, scale), pin + width + 17., 5.)))
 }
 
@@ -409,4 +417,22 @@ pub fn large_emoji(emoji: &[u16], out: bool, scale: f32) -> (Div, f32) {
         .when(out, |el| el.justify_end())
         .children(emoji.iter().map(|index| emoji::picture(*index, side, scale)));
     (body, width)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_stand_apart_from_the_time() {
+        let read = |message: Message| {
+            let time = message.stamp();
+            let (counts, clock) = counts(&time, gpui::black(), 1.);
+            (counts.len(), clock == Message::default().stamp())
+        };
+        assert_eq!(read(Message::default()), (0, true));
+        assert_eq!(read(Message { views: 1200, ..Message::default() }), (1, true));
+        assert_eq!(read(Message { replies: 3, ..Message::default() }), (1, true));
+        assert_eq!(read(Message { replies: 3, views: 1200, ..Message::default() }), (2, true));
+    }
 }

@@ -71,6 +71,8 @@ pub enum Dialog {
     },
     /// Choosing the chats to forward messages to
     Forward { parcel: Parcel, find: Entity<TextInput>, to: Vec<i64> },
+    /// Over it: the topic of a group that gets them
+    Topic { chat: i64, find: Entity<TextInput> },
     /// `more` tells the members of a group, or pins for the other person too.
     Pin { chat: i64, message: i64, more: bool },
     Unpin { chat: i64, message: i64 },
@@ -357,7 +359,7 @@ impl Rustgram {
                 None => window.focus(&self.dialog_focus, cx),
             },
             Dialog::LinkCall(Step::Invite { find, .. }) => window.focus(&find.focus_handle(cx), cx),
-            Dialog::Forward { find, .. } => window.focus(&find.focus_handle(cx), cx),
+            Dialog::Forward { find, .. } | Dialog::Topic { find, .. } => window.focus(&find.focus_handle(cx), cx),
             Dialog::Hand(hand) => window.focus(&hand.find.focus_handle(cx), cx),
             // Otherwise Enter would send what is in the composer.
             _ => window.focus(&self.dialog_focus, cx),
@@ -455,7 +457,8 @@ impl Rustgram {
     /// PeerListBox::keyPressEvent.
     pub fn clear_dialog_query(&mut self, cx: &mut Context<Self>) -> bool {
         let field = match &self.dialog {
-            Some(Dialog::Forward { find, .. } | Dialog::LinkCall(Step::Invite { find, .. })) => find.clone(),
+            Some(Dialog::Forward { find, .. } | Dialog::Topic { find, .. }) => find.clone(),
+            Some(Dialog::LinkCall(Step::Invite { find, .. })) => find.clone(),
             Some(Dialog::Hand(hand)) => hand.find.clone(),
             Some(Dialog::Except(except)) => except.find.clone(),
             Some(Dialog::Font(fonts)) => fonts.find().clone(),
@@ -525,9 +528,10 @@ impl Rustgram {
     fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match &self.dialog {
             None
-            | Some(Dialog::Pick { .. } | Dialog::SendText(_) | Dialog::ToFolder { .. }) => return,
-            Some(Dialog::Forward { to, .. } | Dialog::LinkCall(Step::Invite { to, .. }))
-                if to.is_empty() => return,
+            | Some(Dialog::Pick { .. } | Dialog::Topic { .. } | Dialog::SendText(_) | Dialog::ToFolder { .. }) => return,
+            Some(Dialog::LinkCall(Step::Invite { to, .. })) if to.is_empty() => return,
+            // It has to stay open when a chat refuses the messages.
+            Some(Dialog::Forward { .. }) => return self.passing_submit(Default::default(), window, cx),
             Some(Dialog::Later { .. } | Dialog::Mute { .. }) => return,
             Some(Dialog::Seen { .. } | Dialog::Came { .. } | Dialog::Dates { .. } | Dialog::Sender { .. }) => return,
             Some(Dialog::Secret(Ask::Timer { .. } | Ask::Key { .. })) => return,
@@ -656,7 +660,6 @@ impl Rustgram {
             Dialog::App(launch) => self.start_app(launch, window, cx),
             Dialog::Pay(bill) => self.pay(*bill, window, cx),
             Dialog::Join { link, .. } => self.join_by_link(link, window, cx),
-            Dialog::Forward { parcel, to, .. } => self.forward(parcel, to, cx),
             Dialog::Hand(hand) => self.hand_over(hand, cx),
             Dialog::Pin { chat, message, more } => self.pin(chat, message, more, cx),
             Dialog::Unpin { chat, message } => self.unpin(chat, message, cx),
@@ -708,7 +711,7 @@ impl Rustgram {
             Dialog::LeaveSite { id, .. } => self.leave_site(id, cx),
             Dialog::Terms { id, .. } => self.accept_terms(id, cx),
             Dialog::Devices | Dialog::ShowScreen | Dialog::Later { .. } | Dialog::Mute { .. } => {}
-            Dialog::When(_) | Dialog::Poll(_) | Dialog::Manage(_) => {}
+            Dialog::When(_) | Dialog::Poll(_) | Dialog::Manage(_) | Dialog::Forward { .. } | Dialog::Topic { .. } => {}
             Dialog::Seen { .. } | Dialog::Came { .. } | Dialog::Export { .. } | Dialog::Boosts(_) => {}
             Dialog::Giveaway(_) | Dialog::Status(_) | Dialog::Calls(_) => {}
             Dialog::Color | Dialog::OwnChannel(_) | Dialog::NewStickers(_) => {}
@@ -948,6 +951,15 @@ impl Rustgram {
                 let action = if to.is_empty() { "" } else { "Переслать" };
                 ("Переслать...", body, action, "lightButtonFg")
             }
+            Dialog::Topic { chat, find } => {
+                let chat = *chat;
+                let query = find.read(cx).text().to_string();
+                let list = self.topic_picker(chat, &query, scale, cx, move |this, id, window, cx| {
+                    this.passing_topic(chat, id as i32, window, cx)
+                });
+                let body = div().child(field(find)).child(list.mt(px(8.)));
+                (crate::kit::lang::t("lng_forward_choose"), body, "", "lightButtonFg")
+            }
             Dialog::Pin { chat, more, .. } => {
                 let label = match self.chat(*chat).map(|chat| chat.kind) {
                     Some(ChatKind::Group) => Some("Уведомить участников".to_string()),
@@ -988,8 +1000,12 @@ impl Rustgram {
                 ("Отложенные сообщения", self.later_box(*chat, cx), "", "lightButtonFg")
             }
             Dialog::Poll(making) => {
-                let head = "Новый опрос";
-                (head, self.poll_box(making, scale, cx), "Создать", "lightButtonFg")
+                use crate::kit::lang::t;
+                let (head, action) = match making.list {
+                    Some(_) => (t("lng_todo_create_title"), t("lng_todo_create_button")),
+                    None => ("Новый опрос", "Создать"),
+                };
+                (head, self.poll_box(making, scale, cx), action, "lightButtonFg")
             }
             Dialog::Manage(manage) => {
                 let (title, action) = self.manage_words(manage);
@@ -1314,6 +1330,7 @@ impl Rustgram {
         let cancel = if action.is_empty() { "Закрыть" } else { "Отмена" };
         // boxWideWidth, and nothing around what it shows
         let wallpaper = matches!(dialog, Dialog::Wallpaper(_));
+        let passing = matches!(dialog, Dialog::Forward { .. });
         let frame = div()
             // boxWidth
             .w(px(match dialog {
@@ -1367,7 +1384,14 @@ impl Rustgram {
                     .when(!action.is_empty(), |el| {
                         el.child(
                             button("box-ok", action, color)
-                                .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
+                                .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx)))
+                                .when(passing, |el| {
+                                    el.on_mouse_down(MouseButton::Right, cx.listener(
+                                        |this, event: &gpui::MouseDownEvent, _, cx| {
+                                            this.passing_ask(event.position, cx)
+                                        },
+                                    ))
+                                }),
                         )
                     }),
             );

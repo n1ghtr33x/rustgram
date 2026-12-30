@@ -143,6 +143,8 @@ pub struct RowContext {
     pub custom: Rc<HashMap<i64, CustomEmoji>>,
     /// Pictures of maps by their place
     pub maps: Rc<HashMap<crate::messages::places::Key, i32>>,
+    /// People on cards who are not contacts yet
+    pub strangers: std::collections::HashSet<i64>,
     /// Colour of one's own messages if the chat has a theme
     bubble: Option<gpui::Hsla>,
     selecting: Selected,
@@ -201,6 +203,8 @@ pub struct Menu {
     /// chosen one. `show_menu` finds it out.
     pub may_choose: bool,
     pub up_to: bool,
+    /// Of a secret chat: the server is not asked to translate it.
+    pub secret: bool,
     /// While messages are chosen: whether this is one of them
     pub choosing: Option<bool>,
     /// Whether the message, or one of those chosen, may not be copied
@@ -315,6 +319,9 @@ pub struct Rustgram {
     /// Suggestions for what is being written
     pub hints: crate::messages::hints::Hints,
     pub pins: crate::messages::pinned::Pins,
+    /// Messages that wait to be passed on
+    pub passing: crate::messages::passing::Passing,
+    pub attaching: crate::messages::attaching::Attaching,
     pub typing: crate::messages::typing::Typing,
     /// Search in all chats
     pub global: Global,
@@ -593,6 +600,8 @@ impl Rustgram {
             unseen: None,
             bar: Default::default(),
             hints: Default::default(),
+            passing: Default::default(),
+            attaching: Default::default(),
             pins: Default::default(),
             typing: Default::default(),
             global: Global::default(),

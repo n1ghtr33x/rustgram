@@ -1,18 +1,20 @@
 //! Pinned messages: the bar above the chat, pinning and unpinning.
 
 use crate::{
+    groups::manage::Sure,
     kit::anim,
+    kit::boxes::Dialog,
     kit::emoji,
     kit::icons::icon,
-    kit::lang::t,
+    kit::lang::{t, tn},
     messages::thumb,
-    telegram::model::{ChatKind, Mark, Media, Message},
+    telegram::model::{Button, ChatKind, Mark, Media, Message},
     kit::theme::c,
-    ui::Rustgram,
+    ui::{Rustgram, Thread, menu_item, popup},
 };
 use gpui::{
-    Bounds, Canvas, ContentMask, Context, Div, FontWeight, canvas, div, fill, linear_color_stop, linear_gradient, point,
-    prelude::*, px, size,
+    AnyElement, Bounds, Canvas, ContentMask, Context, Div, FontWeight, MouseButton, Pixels, Point, Stateful, Window,
+    canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px, size,
 };
 use std::{collections::HashMap, time::Instant};
 use tdlib_rs::{
@@ -21,6 +23,8 @@ use tdlib_rs::{
 };
 
 pub const HEIGHT: f32 = 49.; // historyReplyHeight
+/// How many pinned messages are asked for at once
+const PAGE: i32 = 50;
 /// duration of defaultMessageBar
 const DURATION: u64 = 160;
 /// msgReplyBarSkip: how far the words go while they change
@@ -30,6 +34,9 @@ const PICTURE: f32 = 32.;
 /// msgReplyBarSize, and how far above and below the bar is still seen
 const BAR: (f32, f32) = (2., 36.);
 const AROUND: f32 = 6.;
+/// What `Thread::root` is while the pinned messages of a chat are shown on
+/// their own. No message is from a thread with this number: they are listed.
+const SECTION: i64 = i64::MIN;
 
 #[derive(Default)]
 pub struct Pins {
@@ -40,6 +47,10 @@ pub struct Pins {
     custom: HashMap<i64, Vec<Mark>>,
     /// The pictures of those that show something, and whether they are hidden
     media: HashMap<i64, (Media, bool)>,
+    /// The only button of those that have just one
+    buttons: HashMap<i64, Button>,
+    /// Where the menu of the bar is open
+    pub menu: Option<Point<Pixels>>,
     /// The one that a click opens
     at: usize,
     /// The newest pinned message of the chats whose bar was closed
@@ -139,6 +150,17 @@ fn left_bar(count: usize, scroll: f32, active: f32) -> Canvas<()> {
     )
 }
 
+/// CreatePinnedBarCustomButton: a message with one button shows it in the bar.
+fn only_button(message: &Message) -> Option<Button> {
+    match message.buttons.as_slice() {
+        [row] => match row.as_slice() {
+            [one] if !one.text.is_empty() => Some(one.clone()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 impl Pins {
     fn place(&self) -> Option<Place> {
         let (id, text) = self.items.get(self.at)?.clone();
@@ -167,6 +189,7 @@ impl Pins {
         self.custom = messages.iter().map(|m| (m.id, m.marks())).collect();
         let media = |m: &Message| thumb::of(m).map(|(media, hidden)| (m.id, (media.clone(), hidden)));
         self.media = messages.iter().filter_map(media).collect();
+        self.buttons = messages.iter().filter_map(|m| Some((m.id, only_button(m)?))).collect();
     }
 
     fn shown(&self, chat: i64) -> Option<&(i64, String)> {
@@ -205,28 +228,40 @@ impl Rustgram {
             });
             self.pins.describe(&pinned);
             self.pins.set(id, pinned.iter().map(|m| (m.id, m.covered())).collect());
-            return;
+            return self.pins_follow();
         };
+        // The section shows all of them, the bar is content with the newest.
+        let whole = self.pins_open();
         cx.spawn(async move |this, cx| {
-            let found = functions::search_chat_messages(
-                id,
-                None,
-                String::new(),
-                None,
-                0,
-                0,
-                50,
-                Some(SearchMessagesFilter::Pinned),
-                client,
-            )
-            .await;
-            let Ok(FoundChatMessages::FoundChatMessages(found)) = found else { return };
-            let _ = this.update(cx, |this, cx| {
-                if this.selected != Some(id) {
+            let mut raw = Vec::new();
+            let mut from = 0;
+            loop {
+                let filter = Some(SearchMessagesFilter::Pinned);
+                let found =
+                    functions::search_chat_messages(id, None, String::new(), None, from, 0, PAGE, filter, client).await;
+                let Ok(FoundChatMessages::FoundChatMessages(found)) = found else { return };
+                from = found.next_from_message_id;
+                let last = found.messages.is_empty() || from == 0;
+                raw.extend(found.messages);
+                if !whole || last {
+                    break;
+                }
+                // Whoever has left does not wait for the other pages.
+                let here = this.read_with(cx, |this, _| this.selected == Some(id) && this.pins_open());
+                if !here.unwrap_or(false) {
                     return;
                 }
-                let messages: Vec<Message> = found
-                    .messages
+            }
+            let _ = this.update(cx, |this, cx| {
+                if this.selected != Some(id) || this.pins_open() != whole {
+                    return;
+                }
+                if whole {
+                    for message in raw.iter().rev() {
+                        this.insert(message, cx);
+                    }
+                }
+                let messages: Vec<Message> = raw
                     .iter()
                     .map(|m| crate::telegram::td::convert(m, &this.chats, &this.people))
                     .collect();
@@ -236,10 +271,100 @@ impl Rustgram {
                 let all: Vec<Mark> = messages.iter().flat_map(Message::marks).collect();
                 this.want_marks(&all, cx);
                 this.pins.set(id, messages.iter().map(|m| (m.id, m.covered())).collect());
+                this.pins_follow();
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Whether the pinned messages of the open chat are shown on their own.
+    pub fn pins_open(&self) -> bool {
+        self.thread.as_ref().is_some_and(|thread| thread.root == SECTION)
+    }
+
+    /// The section shows what is pinned now.
+    fn pins_follow(&mut self) {
+        let ids: Vec<i64> = self.pins.items.iter().map(|(id, _)| *id).collect();
+        if self.pins_open()
+            && let Some(thread) = &mut self.thread
+        {
+            (thread.count, thread.roots) = (ids.len() as i32, ids);
+            self.refresh();
+        }
+    }
+
+    /// Shows the pinned messages of the open chat on their own, beginning
+    /// with the one in the bar: PinnedWidget.
+    fn open_pins(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((chat, at)) = self.selected.zip(self.pins.place().map(|place| place.id)) else { return };
+        if self.record_first(window, cx, |this, window, cx| this.open_pins(window, cx)) {
+            return;
+        }
+        let thread = Thread {
+            chat,
+            root: SECTION,
+            roots: self.pins.items.iter().map(|(id, _)| *id).collect(),
+            // The way back leads to the same chat and message.
+            channel: chat,
+            post: at,
+            count: self.pins.items.len() as i32,
+            complete: true,
+            loading: false,
+            topic: None,
+            saved: false,
+            direct: false,
+            start: 0,
+            end: i64::MAX,
+        };
+        self.section_forward();
+        self.enter_thread(thread, window, cx);
+        self.jump_to(at, cx);
+    }
+
+    fn may_unpin(&self) -> bool {
+        let chat = self.selected.and_then(|id| self.chat(id));
+        chat.is_some_and(|chat| chat.kind == ChatKind::Private || chat.manages || chat.power.owner)
+    }
+
+    /// The words on the button below the section: refreshClearButtonText.
+    pub fn pins_foot(&self) -> String {
+        match self.may_unpin() {
+            true => tn("lng_pinned_unpin_all", self.pins.items.len().max(1) as i64, &[]).to_uppercase(),
+            false => t("lng_pinned_hide_all").to_uppercase(),
+        }
+    }
+
+    /// Unpins all of them, or takes the bar away from who may not do that.
+    pub fn pins_clear(&mut self, chat: i64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.may_unpin() {
+            return self.ask(Dialog::Sure(Sure::UnpinAll { chat }), window, cx);
+        }
+        self.pins_hide(cx);
+        self.go_back(window, cx);
+    }
+
+    /// The bar comes back with the next message that is pinned.
+    fn pins_hide(&mut self, cx: &mut Context<Self>) {
+        if let Some((newest, _)) = self.pins.items.first() {
+            self.pins.closed.insert(self.pins.chat, *newest);
+        }
+        cx.notify();
+    }
+
+    /// The menu of a bar whose place for the list is taken by a button.
+    pub fn pins_menu(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let at = self.pins.menu?;
+        let all = t("lng_settings_events_pinned");
+        let all = menu_item("pins-all", "menu_pin", all, scale);
+        let all = all.on_click(cx.listener(|this, _, window, cx| {
+            this.pins.menu = None;
+            this.open_pins(window, cx);
+        }));
+        Some(popup(at, vec![all], cx.listener(|this, _, _, cx| {
+            this.pins.menu = None;
+            cx.notify();
+        })))
     }
 
     /// `more` tells the members of a group, or pins for the other person too.
@@ -398,25 +523,63 @@ impl Rustgram {
                             }
                         })),
                 )
-                .child(
-                    div()
-                        .id("close-pinned")
-                        .flex_none()
-                        .w(px(49.)) // historyReplyCancel
-                        .h_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .child(icon("box_button_close", c("historyReplyCancelFg"), scale))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some((newest, _)) = this.pins.items.first() {
-                                this.pins.closed.insert(chat, *newest);
-                            }
-                            cx.notify();
-                        })),
-                ),
+                .child(self.pins_button(chat, &now, scale, cx))
+                .when(self.pins.buttons.contains_key(&now.id), |el| {
+                    el.on_mouse_down(MouseButton::Right, cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                        this.pins.menu = Some(event.position);
+                        cx.notify();
+                    }))
+                }),
         )
+    }
+
+    /// At the right end of the bar: the button of a bot, the way to all of
+    /// them, or for the only one the cross. refreshPinnedBarButton
+    fn pins_button(&self, chat: i64, now: &Place, scale: f32, cx: &mut Context<Self>) -> Stateful<Div> {
+        let id = now.id;
+        if let Some(button) = self.pins.buttons.get(&id) {
+            let press = button.press.clone();
+            return div()
+                .id("pinned-bot")
+                .relative()
+                .flex_none()
+                .self_center()
+                .h(px(30.)) // historyPinnedBotButton
+                .max_w(px(120.)) // historyPinnedBotButtonMaxWidth
+                .ml(px(2.))
+                .mr(px(10.))
+                .px(px(17.))
+                .rounded(px(15.))
+                .overflow_hidden()
+                .flex()
+                .items_center()
+                .cursor_pointer()
+                .bg(c("activeButtonBg"))
+                .hover(|s| s.bg(c("activeButtonBgOver")))
+                .text_color(c("activeButtonFg"))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(anim::ripple_of("ripple", anim::Shape::Rounded(15.), "activeButtonBgRipple"))
+                .child(div().min_w_0().truncate().child(emoji::text(&button.text)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.press_button(chat, id, press.clone(), window, cx)
+                }));
+        }
+        let many = now.count > 1;
+        div()
+            .id("close-pinned")
+            .flex_none()
+            .w(px(49.)) // historyReplyCancel
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .child(icon(if many { "pinned_show_all" } else { "box_button_close" }, c("historyReplyCancelFg"), scale))
+            .on_click(cx.listener(move |this, _, window, cx| match (many, this.may_unpin()) {
+                (true, _) => this.open_pins(window, cx),
+                (false, true) => this.ask(Dialog::Unpin { chat, message: id }, window, cx),
+                (false, false) => this.pins_hide(cx),
+            }))
     }
 }
 
@@ -435,6 +598,18 @@ mod tests {
         // Only the number of the title moves.
         assert_eq!([same_start("Pin #1", "Pin #2"), same_start("Pin", "Pin #2")], [5, 3]);
         assert_eq!(same_start("Pinned message", "Previous message"), 0);
+    }
+
+    #[test]
+    fn only_a_single_button_comes_into_the_bar() {
+        use crate::telegram::model::{ButtonLook, Press};
+        let button = |text: &str| Button { text: text.into(), look: ButtonLook::Usual, press: Press::Copy(text.into()) };
+        let with = |buttons| only_button(&Message { buttons, ..Message::default() }).map(|button| button.text);
+        assert_eq!(with(vec![vec![button("Играть")]]).as_deref(), Some("Играть"));
+        assert_eq!(with(vec![vec![button("Да"), button("Нет")]]), None);
+        assert_eq!(with(vec![vec![button("Да")], vec![button("Нет")]]), None);
+        assert_eq!(with(vec![vec![button("")]]), None);
+        assert_eq!(with(Vec::new()), None);
     }
 
     #[test]

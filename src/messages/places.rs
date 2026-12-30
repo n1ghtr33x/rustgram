@@ -4,6 +4,7 @@ use crate::{
     kit::boxes::Dialog,
     kit::emoji,
     kit::icons::icon,
+    kit::lang::t,
     telegram::model::{self, Card, CardKind, Message},
     kit::theme::c,
     ui::{RowContext, Rustgram, avatar},
@@ -11,6 +12,7 @@ use crate::{
 use gpui::{
     Context, Div, FontWeight, ObjectFit, Stateful, Window, div, img, prelude::*, px,
 };
+use std::collections::HashSet;
 use tdlib_rs::{
     enums::{Chat, File, InputMessageContent, MessageContent},
     functions, types,
@@ -289,9 +291,13 @@ fn contact_row(
                 });
             })
         }));
-        buttons.push(button("contact-show", "Профиль").when(free, |el| {
-            el.on_click(move |_, _, cx| {
-                let _ = show.update(cx, |this, cx| this.open_profile(user, cx));
+        let add = context.strangers.contains(&user);
+        buttons.push(button("contact-show", if add { t("lng_contact_add") } else { "Профиль" }).when(free, |el| {
+            el.on_click(move |_, window, cx| {
+                let _ = show.update(cx, |this, cx| match add {
+                    true => this.ask_contact(user, window, cx),
+                    false => this.open_profile(user, cx),
+                });
             })
         }));
     } else if !phone.is_empty() {
@@ -307,11 +313,18 @@ fn contact_row(
         (phone, 0) => format!("{phone}, нет в Telegram"),
         (phone, _) => phone.to_string(),
     };
+    let view = context.view.clone();
     base.child(
         div()
+            .id(("contact-person", id))
             .flex()
             .items_center()
             .gap(px(11.))
+            .when(free && user != 0, |el| {
+                el.cursor_pointer().on_click(move |_, _, cx| {
+                    let _ = view.update(cx, |this, cx| this.open_profile(user, cx));
+                })
+            })
             .child(avatar(user, name, None, 44.))
             .child(
                 div()
@@ -331,6 +344,19 @@ fn contact_row(
 }
 
 impl Rustgram {
+    /// The people on the cards of the open chat who are not contacts yet
+    pub fn strangers_shown(&self) -> HashSet<i64> {
+        let cards = self.rows.iter().filter_map(|row| match row {
+            crate::ui::Row::Message { message, .. } => message.card.as_ref(),
+            _ => None,
+        });
+        let users = cards.filter_map(|card| match card.kind {
+            CardKind::Contact { user, .. } => Some(user),
+            _ => None,
+        });
+        users.filter(|id| *id != self.me && self.people.get(id).is_some_and(|person| !person.contact)).collect()
+    }
+
     /// Asks for the picture of a map, once for each place.
     pub fn want_map(&mut self, content: &MessageContent, cx: &mut Context<Self>) {
         let at = match content {

@@ -1,11 +1,24 @@
-//! Translating a message, or the selected part of it, into Russian. Telegram
-//! does it; the answer is shown in a box as in Telegram Desktop.
+//! Translating a message, or the selected part of it. Telegram does it; the
+//! answer is shown in a box as in Telegram Desktop.
 
-use crate::{kit::boxes::Dialog, kit::emoji, kit::theme::c, ui::Rustgram};
-use gpui::{Context, Div, Window, div, prelude::*, px};
+use crate::{
+    kit::{
+        boxes::Dialog,
+        emoji,
+        lang::{ENGLISH, t},
+        theme::c,
+    },
+    messages::tongue,
+    ui::Rustgram,
+};
+use gpui::{ClickEvent, Context, Div, FontWeight, WeakEntity, Window, div, prelude::*, px};
+use std::sync::atomic::Ordering;
 use tdlib_rs::{enums::FormattedText, functions, types};
 
-const LANGUAGE: &str = "ru";
+/// The language of the interface, which is the one the user reads.
+fn home() -> &'static str {
+    if ENGLISH.load(Ordering::Relaxed) { "en" } else { "ru" }
+}
 
 #[derive(Clone, Debug)]
 pub struct Translation {
@@ -15,16 +28,45 @@ pub struct Translation {
     pub result: Option<Result<String, String>>,
     /// TranslateBox, hasCopyRestriction: the message is protected
     pub kept: bool,
+    /// Where a summary has nothing
+    way: Option<Way>,
 }
 
-/// Whether the text is worth translating: it is not written in Russian.
+/// From which language into which one a text goes
+#[derive(Clone, Debug)]
+struct Way {
+    chat: i64,
+    message: i64,
+    /// Only the selected part of the message
+    part: bool,
+    from: Option<String>,
+    to: String,
+    /// The languages are shown to choose from
+    choosing: bool,
+    view: WeakEntity<Rustgram>,
+}
+
+/// Whether the text is worth translating: SkipTranslate.
 pub fn is_foreign(text: &str) -> bool {
+    foreign(text, home())
+}
+
+fn foreign(text: &str, home: &str) -> bool {
     let letters = text.chars().filter(|letter| letter.is_alphabetic()).count();
-    let russian = |letter: char| matches!(letter.to_ascii_lowercase(), 'а'..='я' | 'А'..='Я' | 'ё' | 'Ё');
-    // Ukrainian, Belarusian and others share most of the alphabet.
-    let other = |letter: char| "іїєґўјљњћђџІЇЄҐЎЈЉЊЋЂЏ".contains(letter);
-    let own = text.chars().filter(|letter| russian(*letter)).count();
-    letters > 1 && (own * 2 < letters || text.chars().any(other))
+    if letters < 2 {
+        return false;
+    }
+    match tongue::of(text) {
+        Some(from) => from != home,
+        // Of a few words only the letters tell something.
+        None => {
+            let own = |letter: &char| match home {
+                "en" => letter.is_ascii_alphabetic(),
+                _ => matches!(letter, 'а'..='я' | 'А'..='Я' | 'ё' | 'Ё'),
+            };
+            text.chars().filter(own).count() * 2 < letters
+        }
+    }
 }
 
 impl Rustgram {
@@ -37,20 +79,36 @@ impl Rustgram {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(chat) = self.selected else { return };
-        let mut translation = Translation { title: "Перевод", original: text.clone(), result: None, kept: self.is_kept(message) };
-        let Some(client) = self.td.as_ref().map(|td| td.client) else {
-            translation.result = Some(Ok("Здесь будет перевод от Telegram.".into()));
-            self.ask(Dialog::Translation(translation), window, cx);
-            return;
-        };
+        // What is written in a secret chat is not told to the server.
+        let secret = |id: &i64| self.chat(*id).is_some_and(|chat| chat.secret.is_some());
+        let Some(chat) = self.selected.filter(|id| !secret(id)) else { return };
+        let to = Some(self.layout.translate_to.as_str()).filter(|to| tongue::ALL.contains(to)).unwrap_or(home());
+        let view = cx.weak_entity();
+        let way = Way { chat, message, part, from: tongue::of(&text), to: to.into(), choosing: false, view };
+        let kept = self.is_kept(message);
+        let translation = Translation { title: "Перевод", original: text, result: None, kept, way: Some(way) };
         self.ask(Dialog::Translation(translation), window, cx);
+        self.translate_go(cx);
+    }
+
+    /// Asks for what the open box shows.
+    fn translate_go(&mut self, cx: &mut Context<Self>) {
+        let client = self.client();
+        let Some(Dialog::Translation(open)) = &mut self.dialog else { return };
+        let Some(Way { chat, message, part, to, .. }) = open.way.clone() else { return };
+        let Some(client) = client else {
+            open.result = Some(Ok(format!("Здесь будет перевод от Telegram: {}.", tongue::name(&to))));
+            return cx.notify();
+        };
+        open.result = None;
+        let text = open.original.clone();
+        cx.notify();
         cx.spawn(async move |this, cx| {
             let answer = if part {
                 let text = types::FormattedText { text: text.clone(), entities: Vec::new() };
-                functions::translate_text(text, LANGUAGE.into(), client).await
+                functions::translate_text(text, to.clone(), client).await
             } else {
-                functions::translate_message_text(chat, message, LANGUAGE.into(), client).await
+                functions::translate_message_text(chat, message, to.clone(), client).await
             };
             let result = match answer {
                 Ok(FormattedText::FormattedText(found)) => Ok(found.text),
@@ -59,15 +117,25 @@ impl Rustgram {
                     Err(format!("Не удалось перевести: {}", error.message))
                 }
             };
-            let _ = this.update(cx, |this, cx| this.translated("Перевод", &text, result, cx));
+            let _ = this.update(cx, |this, cx| this.translated("Перевод", &text, Some((chat, message, &to)), result, cx));
         })
         .detach();
+    }
+
+    /// Another language, which is taken for the next messages too.
+    fn translate_into(&mut self, to: &'static str, cx: &mut Context<Self>) {
+        let Some(Dialog::Translation(Translation { way: Some(way), .. })) = &mut self.dialog else { return };
+        (way.to, way.choosing) = (to.into(), false);
+        self.layout.translate_to = to.into();
+        self.layout.save();
+        self.translate_go(cx);
     }
 
     fn translated(
         &mut self,
         title: &str,
         text: &str,
+        of: Option<(i64, i64, &str)>,
         result: Result<String, String>,
         cx: &mut Context<Self>,
     ) {
@@ -75,6 +143,7 @@ impl Rustgram {
         if let Some(Dialog::Translation(open)) = &mut self.dialog
             && open.original == text
             && open.title == title
+            && open.way.as_ref().map(|way| (way.chat, way.message, way.to.as_str())) == of
         {
             open.result = Some(result);
             cx.notify();
@@ -93,11 +162,11 @@ impl Rustgram {
         let Some(chat) = self.selected else { return };
         let client = self.client();
         let result = client.is_none().then(|| Ok("Здесь будет пересказ от Telegram.".to_string()));
-        let shown = Translation { title: TITLE, original: text.clone(), result, kept: self.is_kept(message) };
+        let shown = Translation { title: TITLE, original: text.clone(), result, kept: self.is_kept(message), way: None };
         self.ask(Dialog::Translation(shown), window, cx);
         let Some(client) = client else { return };
         // The summary is in the language of the message otherwise.
-        let language = if is_foreign(&text) { LANGUAGE } else { "" };
+        let language = if is_foreign(&text) { home() } else { "" };
         cx.spawn(async move |this, cx| {
             let answer = functions::summarize_message(chat, message, language.into(), client).await;
             let result = match answer {
@@ -107,7 +176,7 @@ impl Rustgram {
                     Err(format!("Не удалось пересказать: {}", error.message))
                 }
             };
-            let _ = this.update(cx, |this, cx| this.translated(TITLE, &text, result, cx));
+            let _ = this.update(cx, |this, cx| this.translated(TITLE, &text, None, result, cx));
         })
         .detach();
     }
@@ -118,7 +187,57 @@ impl Rustgram {
             Some(Ok(text)) => (text.as_str(), "boxTextFg"),
             Some(Err(error)) => (error.as_str(), "attentionButtonFg"),
         };
+        let way = translation.way.as_ref();
+        let choosing = way.filter(|way| way.choosing);
+        let from = way.and_then(|way| way.from.as_ref()).map(|from| {
+            let words = format!("{}: {}", t("own_translate_original"), tongue::name(from));
+            div().mb(px(4.)).text_color(c("windowSubTextFg")).font_weight(FontWeight::SEMIBOLD).child(words)
+        });
+        // The language it goes into, and another one instead
+        let into = way.map(|way| {
+            let view = way.view.clone();
+            div()
+                .id("translate-to")
+                .mb(px(6.))
+                .flex()
+                .justify_between()
+                .cursor_pointer()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(c("windowActiveTextFg"))
+                .hover(|s| s.opacity(0.8))
+                .child(tongue::name(&way.to))
+                .child(t("lng_settings_language"))
+                .on_click(move |_: &ClickEvent, _, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        if let Some(Dialog::Translation(Translation { way: Some(way), .. })) = &mut this.dialog {
+                            way.choosing = !way.choosing;
+                            cx.notify();
+                        }
+                    });
+                })
+        });
+        // ponytail: without the field that filters the languages.
+        let languages = choosing.map(|way| {
+            div().flex().flex_wrap().children(tongue::ALL.map(|code| {
+                let view = way.view.clone();
+                div()
+                    .id(code)
+                    .w_1_2()
+                    .px(px(8.))
+                    .py(px(6.))
+                    .rounded(px(6.))
+                    .truncate()
+                    .cursor_pointer()
+                    .text_color(c(if way.to == code { "windowActiveTextFg" } else { "windowFg" }))
+                    .hover(|s| s.bg(c("windowBgOver")))
+                    .child(tongue::name(code))
+                    .on_click(move |_: &ClickEvent, _, cx| {
+                        let _ = view.update(cx, |this, cx| this.translate_into(code, cx));
+                    })
+            }))
+        });
         div()
+            .children(from)
             .child(
                 div()
                     .line_clamp(3)
@@ -126,16 +245,20 @@ impl Rustgram {
                     .child(emoji::text(&translation.original)),
             )
             .child(div().my(px(12.)).h(px(1.)).bg(c("shadowFg")))
+            .children(into)
             .child(crate::kit::scroll::scrolled(
                 "translation-scroll",
                 div()
                     .id("translation")
                     .mx(px(-24.))
                     .px(px(24.))
-                    .max_h(px(320.))
+                    .max_h(px(300.))
                     .overflow_y_scroll()
                     .text_color(c(color))
-                    .child(emoji::text(text)),
+                    .map(|el| match languages {
+                        Some(languages) => el.child(languages),
+                        None => el.child(emoji::text(text)),
+                    }),
                 |bar| bar.solid().edges(),
             ))
     }
@@ -147,10 +270,15 @@ mod tests {
 
     #[test]
     fn only_other_languages_are_translated() {
-        assert!(is_foreign("How are you?"));
-        assert!(is_foreign("Як справи? Ходімо їсти"));
-        assert!(!is_foreign("Как дела?"));
-        assert!(!is_foreign("Поставил Rust 1.95, всё работает"));
-        assert!(!is_foreign("👍 2026"));
+        assert!(foreign("How are you?", "ru"));
+        assert!(foreign("Hello", "ru"));
+        assert!(foreign("Як справи? Ходімо їсти", "ru"));
+        assert!(!foreign("Как дела?", "ru"));
+        assert!(!foreign("Привет", "ru"));
+        assert!(!foreign("Поставил Rust 1.95, всё работает", "ru"));
+        assert!(!foreign("👍 2026", "ru"));
+        assert!(!foreign("How are you doing today, my friend?", "en"));
+        assert!(!foreign("Hello", "en"));
+        assert!(foreign("Привет", "en"));
     }
 }

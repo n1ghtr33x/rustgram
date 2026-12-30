@@ -669,7 +669,7 @@ pub fn bubble(
         );
     }
     if let Some((origin, text)) = origin {
-        let id = origin.id;
+        let (view, from, chat) = (view.clone(), message.clone(), context.chat);
         bubble = bubble.child(
             div()
                 .id(("origin", message.id as u64))
@@ -685,7 +685,11 @@ pub fn bubble(
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(emoji::text(&origin.name)),
                 )
-                .when(id != 0, |el| el.cursor_pointer().on_click(show_sender(id, view))),
+                .cursor_pointer()
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    let _ = view.update(cx, |this, cx| this.side_origin(chat, &from, false, window, cx));
+                }),
         );
     }
     if let Some(via) = via {
@@ -809,6 +813,7 @@ pub fn bubble(
     // A call has the time in its own line.
     let call = matches!(&message.card, Some(card) if matches!(card.kind, CardKind::Call { .. }));
     let stamped = !call || reacted;
+    let (counts, clock) = counts(&time, date_fg, scale);
     bubble = bubble.when(stamped, |el| {
         el.child(
             crate::kit::tooltip::tip_at_rest(div().id(("stamp", message.id as u64)), crate::kit::tooltip::date_text(message.date))
@@ -818,25 +823,14 @@ pub fn bubble(
                 .text_color(date_fg)
                 .flex()
                 .whitespace_nowrap()
-                .children(eye(&time, date_fg, scale))
+                .children(counts)
                 .children(crate::messages::effects::mark(message, context))
-                .map(|el| {
-                    if pin == 0. {
-                        return el.child(time);
-                    }
-                    // BottomInfo::paint: the views, historyViewsSpace, the
-                    // pin at historyPinTop, which is the top of the line,
-                    // and the time.
-                    let views = time.rsplit_once("  ").filter(|_| time.starts_with(model::EYE));
-                    let (views, clock) = match views {
-                        Some((views, clock)) => (Some(views.to_string()), clock.to_string()),
-                        None => (None, time),
-                    };
-                    let gap = if views.is_some() { 8. } else { 0. };
-                    let slot = div().relative().flex_none().ml(px(gap)).w(px(pin)).h(px(LINE));
-                    let slot = slot.child(icon("history_pin", date_fg, scale).absolute().left_0().top_0());
-                    el.children(views).child(slot).child(clock)
+                .when(pin > 0., |el| {
+                    // The pin is at historyPinTop, which is the top of the line.
+                    let slot = div().relative().flex_none().w(px(pin)).h(px(LINE));
+                    el.child(slot.child(icon("history_pin", date_fg, scale).absolute().left_0().top_0()))
                 })
+                .child(clock.to_string())
                 .on_click(choose()),
         )
     });

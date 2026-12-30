@@ -371,6 +371,8 @@ pub struct Message {
     pub sums: bool,
     /// What was found out about the text by others
     pub fact: Option<gpui::SharedString>,
+    /// How many answers a message of a group has
+    pub replies: i32,
     /// How many people have seen a post, and who signed it
     pub views: i32,
     pub signature: String,
@@ -393,6 +395,9 @@ pub enum Way {
 
 /// Room for the eye before the number of views
 pub const EYE: &str = "\u{2003}\u{2002}";
+
+/// The same room for the arrow before the number of answers
+pub const ARROW: &str = "\u{2002}\u{2003}";
 
 impl Message {
     /// The message in one line, for the chat list and quotes.
@@ -465,10 +470,14 @@ impl Message {
             "" => time,
             name => format!("{}, {time}", name.chars().take(24).collect::<String>()),
         };
-        match self.views {
+        let time = match self.views {
             ..=0 if self.effect != 0 => format!("{}{time}", crate::messages::effects::ROOM),
             ..=0 => time,
             count => format!("{EYE}{}  {time}", crate::messages::interact::short_count(count)),
+        };
+        match self.replies {
+            ..=0 => time,
+            count => format!("{ARROW}{}  {time}", crate::messages::interact::short_count(count)),
         }
     }
 

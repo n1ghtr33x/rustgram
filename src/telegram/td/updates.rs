@@ -413,6 +413,8 @@ impl Rustgram {
                     self.counted.insert(CHANNELS - u.supergroup_id);
                 }
                 cx.notify();
+                let slow = u.supergroup_full_info.slow_mode_delay;
+                self.known.entry(CHANNELS - u.supergroup_id).or_default().slow = slow;
                 let left = u.supergroup_full_info.slow_mode_delay_expires_in;
                 self.put_slow(CHANNELS - u.supergroup_id, left, cx);
             }
@@ -454,6 +456,7 @@ impl Rustgram {
                     self.tasks_changed(u.chat_id, u.message_id, tasks);
                     self.refresh();
                 }
+                self.passing_changed(u.chat_id, u.message_id, Some(&u.new_content));
             }
             Update::MessageEdited(u) => {
                 let message = self
@@ -471,12 +474,16 @@ impl Rustgram {
                 let reactions = requests::reactions(&u.interaction_info);
                 self.want_custom(&reactions, cx);
                 let count = requests::comments(&u.interaction_info);
+                let group = self.chat(u.chat_id).is_some_and(|chat| chat.kind == ChatKind::Group);
                 let (repliers, fresh) = repliers(&u.interaction_info);
                 if let Some(message) = self.message_mut(u.chat_id, u.message_id) {
                     message.reactions = reactions;
                     message.given = given(&u.interaction_info);
                     if message.views > 0 {
                         message.views = u.interaction_info.as_ref().map_or(0, |i| i.view_count).max(message.views);
+                    }
+                    if group {
+                        message.replies = count.unwrap_or_default();
                     }
                     // Only posts have them from the start.
                     if message.comments.is_some() && count.is_some() {
@@ -574,6 +581,7 @@ impl Rustgram {
                 self.depart(u.chat_id, &u.message_ids, cx);
                 self.unchoose_deleted(u.chat_id, &u.message_ids);
                 crate::media::player_bar::forget((self.client(), u.chat_id), &u.message_ids);
+                u.message_ids.iter().for_each(|id| self.passing_changed(u.chat_id, *id, None));
                 if let Some(chat) = self.chat_mut(u.chat_id) {
                     chat.messages.retain(|m| !u.message_ids.contains(&m.id));
                 }
@@ -590,6 +598,7 @@ impl Rustgram {
                 return is_open(self, u.chat_id);
             }
             Update::ServiceNotification(u) => self.on_service(u, cx),
+            Update::AttachmentMenuBots(u) => self.attaching.bots = u.bots,
             Update::EmojiChatThemes(u) => self.on_looks(u.chat_themes, cx),
             Update::ChatTheme(u) => self.on_chat_look(u.chat_id, u.theme.as_ref(), cx),
             Update::ChatBackground(u) => self.on_wall(u.chat_id, u.background.as_ref(), cx),

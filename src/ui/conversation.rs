@@ -6,6 +6,7 @@ use crate::{
     kit::emoji,
     kit::icons::icon,
     kit::input::{self},
+    kit::lang::tn,
     media::record_bar::Face,
     messages::interact::{self},
     app::layout::is_single,
@@ -78,7 +79,7 @@ impl Rustgram {
             .bg(c("historyScrollBarBg").opacity(0.))
             .border_l_1()
             .border_color(c("shadowFg"))
-            .on_drag_move(cx.listener(|this, event, _, cx| this.files_held(event, cx)));
+            .on_drag_move(cx.listener(|this, event, _, cx| this.files_held(false, event, cx)));
         let Some(chat) = self.selected.and_then(|id| self.chat(id)) else {
             // The wallpaper of all chats is behind it, as in a chat.
             return base.items_center().justify_center().children(self.wall_layer(0, &self.layout)).child(
@@ -87,6 +88,10 @@ impl Rustgram {
         };
         let (id, kind, muted) = (chat.id, chat.kind, chat.muted);
         let (title, status) = match &self.thread {
+            // setCustomTitle: it stands alone.
+            Some(thread) if self.pins_open() => {
+                (tn("lng_pinned_messages_title", thread.count as i64, &[]), String::new())
+            }
             Some(thread) if thread.topic.is_some() => (
                 self.open_topic_info().map(|topic| topic.name.clone()).unwrap_or_default(),
                 chat.title.clone(),
@@ -121,7 +126,18 @@ impl Rustgram {
         let busy = doing.is_some();
         let status = doing.map_or(status, |doing| doing.trim_end_matches("...").to_string());
         // A button in place of the composer
-        let foot: Option<(&str, fn(&mut Self, i64, &mut Context<Self>))> = if self.may_join() {
+        let clear_pins = self.pins_open().then(|| self.pins_foot());
+        if clear_pins.is_some() && self.pin_count(id) == 0 {
+            // The last of them is not pinned any more.
+            cx.defer_in(window, |this, window, cx| {
+                if this.pins_open() {
+                    this.go_back(window, cx)
+                }
+            });
+        }
+        let foot: Option<(&str, fn(&mut Self, i64, &mut Context<Self>))> = if let Some(label) = &clear_pins {
+            Some((label, |_, _, _| {}))
+        } else if self.may_join() {
             let label = if kind == ChatKind::Channel { "ПОДПИСАТЬСЯ" } else { "ВСТУПИТЬ В ГРУППУ" };
             Some((label, |this, id, cx| this.join(id, cx)))
         } else if self.topic_closed() {
@@ -205,6 +221,7 @@ impl Rustgram {
             picks: self.picks.clone(),
             custom: self.custom.clone(),
             maps: self.maps.clone(),
+            strangers: self.strangers_shown(),
             bubble: self.own_bubble(id),
             selecting: self.selecting.clone(),
             marked: self.finder.marked(),
@@ -272,7 +289,7 @@ impl Rustgram {
         };
         let single = is_single(window);
         let editing = self.editing.is_some();
-        let has_text = editing || written;
+        let has_text = editing || written || self.passing_waits();
         let button = |name, w: f32| {
             div()
                 .relative()
@@ -362,7 +379,7 @@ impl Rustgram {
                                 .absolute()
                                 .left(px(if single || inside { 8. } else { 17. })) // topBarArrowPadding.right
                                 .right(px(3.))
-                                .top(px(8.))
+                                .top(px(if status.is_empty() { (TOP_BAR - LINE) / 2. } else { 8. }))
                                 .h(px(LINE))
                                 .flex()
                                 .font_weight(FontWeight::SEMIBOLD)
@@ -389,10 +406,12 @@ impl Rustgram {
                                 .child(div().min_w_0().truncate().child(emoji::text(&status))),
                         ),
                 )
-                .child(top_button("top_bar_search").id("find").on_click(
-                    cx.listener(|this, _, window, cx| this.open_finder(window, cx)),
-                ))
-                .when(kind == ChatKind::Private, |el| {
+                .when(clear_pins.is_none(), |el| {
+                    el.child(top_button("top_bar_search").id("find").on_click(
+                        cx.listener(|this, _, window, cx| this.open_finder(window, cx)),
+                    ))
+                })
+                .when(kind == ChatKind::Private && clear_pins.is_none(), |el| {
                     el.when(!is_bot && id != me, |el| {
                         el.child(top_button("top_bar_call").ml(px(-1.)).id("call").on_click(
                             cx.listener(move |this, _, _, cx| this.open_call(user, cx)),
@@ -461,6 +480,8 @@ impl Rustgram {
         let (found, preview) = (self.found_list(cx), self.record_preview(scale));
         let covered =
             self.panel.open || inline.is_some() || hints.is_some() || found.is_some() || preview.is_some();
+        // PinnedWidget has nothing between its top bar and the messages.
+        let pins = self.pins_open();
         base.child(top)
         .children(self.finder_filters(scale, cx))
         .children(self.tag_row(scale, cx))
@@ -474,19 +495,19 @@ impl Rustgram {
             ("room-in", id as u64),
             crate::messages::pinned::HEIGHT,
             c("topBarBg"),
-            self.room_bar(id, cx),
+            self.room_bar(id, cx).filter(|_| !pins),
         ))
         .child(anim::fold(
             ("asks-in", id as u64),
             crate::messages::pinned::HEIGHT,
             c("topBarBg"),
-            self.asks_bar(scale, cx),
+            self.asks_bar(scale, cx).filter(|_| !pins),
         ))
         .child(anim::fold(
             ("stranger-in", id as u64),
             crate::messages::pinned::HEIGHT,
             c("topBarBg"),
-            self.stranger_bar(scale, cx),
+            self.stranger_bar(scale, cx).filter(|_| !pins),
         ))
         .child(
             div()
@@ -516,6 +537,7 @@ impl Rustgram {
                 .child(self.fireworks_layer(cx))
                 .child(self.chosen_sweeper(covered, cx))
                 .children(self.faces_layer(cx))
+                .child(self.side_layer(cx))
                 .child(self.corner_layer(cx))
                 .child(self.dates_layer(cx)),
                 )
@@ -552,8 +574,20 @@ impl Rustgram {
                     let picture = media.and_then(|(media, hidden)| {
                         crate::messages::thumb::square(media, hidden, &self.files, 32.)
                     });
+                    // _photoEditMedia: the photo in the bar opens in the editor.
+                    let photo = editing && message.may_swap() && message.media.as_ref().is_some_and(|media| media.clip.is_none());
+                    let picture = picture.map(|picture| match photo {
+                        true => div().size(px(32.)).child(
+                            picture.id("edit-photo").cursor_pointer().on_click(
+                                cx.listener(|this, _, window, cx| this.attach_edited(window, cx)),
+                            ),
+                        ),
+                        false => picture,
+                    });
                     reply_bar(message, self.own_emoji(Some(message)), picture, editing, scale, cx)
-                }),
+                        .into_any_element()
+                })
+                .or_else(|| self.passing_bar(scale, cx)),
         ))
         .child(anim::fold(
             ("link-bar", self.glide.number),
@@ -580,14 +614,15 @@ impl Rustgram {
                                         this.open_peer(chat, window, cx)
                                     }
                                     None if this.talk_missing() => this.ask_talks(id, window, cx),
+                                    None if this.pins_open() => this.pins_clear(id, window, cx),
                                     None => action(this, id, cx),
                                 }
                             }))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(c("windowActiveTextFg"))
-                            .child(label),
+                            .child(label.to_string()),
                     )
-                    .when(talk, |el| {
+                    .when(talk && clear_pins.is_none(), |el| {
                         el.justify_around().child(
                             div()
                                 .id("foot-talk")
@@ -603,9 +638,12 @@ impl Rustgram {
                 })
                 .when(foot.is_none(), |el| {
                     el.children(self.speaker_button(id, cx))
-                        .child(button("chat_input_attach", 44.).id("attach").on_click(
-                        cx.listener(|this, _, window, cx| this.pick_photos(window, cx)),
-                    ))
+                        .child(
+                            button("chat_input_attach", 44.)
+                                .id("attach")
+                                .on_hover(cx.listener(|this, over, _, cx| this.attach_under(false, *over, cx)))
+                                .on_click(cx.listener(|this, _, window, cx| this.pick_photos(window, cx))),
+                        )
                         .child(
                             div()
                                 .id("composer-field")
@@ -628,13 +666,28 @@ impl Rustgram {
                                         cx.stop_propagation();
                                     }
                                 }))
+                                .capture_action(cx.listener(|this, _: &input::Left, _, cx| {
+                                    if this.move_hint_beside(-1, cx) {
+                                        cx.stop_propagation();
+                                    }
+                                }))
+                                .capture_action(cx.listener(|this, _: &input::Right, _, cx| {
+                                    if this.move_hint_beside(1, cx) {
+                                        cx.stop_propagation();
+                                    }
+                                }))
                                 .capture_action(cx.listener(|this, _: &input::Submit, _, cx| {
                                     if this.take_hint(false, cx) {
                                         cx.stop_propagation();
                                     }
                                 }))
                                 .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                                    if event.keystroke.key == "tab" && this.take_hint(true, cx) {
+                                    let done = match event.keystroke.key.as_str() {
+                                        "tab" => this.take_hint(true, cx),
+                                        "escape" => this.passing_escape(cx),
+                                        _ => false,
+                                    };
+                                    if done {
                                         cx.stop_propagation();
                                     }
                                 }))
@@ -743,6 +796,10 @@ impl Rustgram {
         .children(self.reply_keyboard(width, window, cx).filter(|_| foot.is_none()).map(|keys| {
             anim::show(("keys-in", id as u64), anim::USUAL, keys, |el, t| el.max_h(px(224. * t)))
         }))
-        .child(self.dropping_layer(scale, window, cx))
+        .children(self.passing_menu(scale, cx))
+        .children(self.pins_menu(scale, cx))
+        .children(self.link_menu(scale, cx))
+        .children(self.attach_menu(scale, window, cx))
+        .child(self.dropping_layer(Some(window), scale, cx))
     }
 }

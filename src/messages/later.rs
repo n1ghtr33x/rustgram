@@ -7,14 +7,15 @@ use crate::{
     kit::icons::icon,
     kit::input::TextInput,
     kit::lang::t,
+    messages::dates::{Page, date_name},
     telegram::model::{self, Message},
     settings::window::row,
     kit::theme::c,
     ui::{Rustgram, menu_item, popup},
 };
 use gpui::{
-    AnyElement, Context, Div, Entity, FontWeight, Pixels, Point, Stateful, Window, div, prelude::*,
-    px,
+    AnyElement, App, Context, Div, Entity, Focusable, FontWeight, Pixels, Point, ScrollEvent, Stateful,
+    WeakEntity, Window, div, prelude::*, px,
 };
 use tdlib_rs::{
     enums::{MessageSchedulingState as State, Messages},
@@ -62,13 +63,16 @@ pub struct When {
     message: Option<i64>,
     pub day: Entity<TextInput>,
     pub time: Entity<TextInput>,
+    /// The month that the calendar shows, while it is open
+    pub month: Option<(i64, u32)>,
 }
 
-/// Reads `24.12.2026` or `24.12`, and `18:30`.
-fn moment(day: &str, time: &str, now: i64) -> Result<i64, &'static str> {
-    let numbers = |text: &str, split: char| -> Option<Vec<i64>> {
-        text.trim().split(split).map(|part| part.trim().parse().ok()).collect()
-    };
+fn numbers(text: &str, split: char) -> Option<Vec<i64>> {
+    text.trim().split(split).map(|part| part.trim().parse().ok()).collect()
+}
+
+/// Reads `24.12.2026` or `24.12`.
+fn day_of(day: &str, now: i64) -> Result<i64, &'static str> {
     let bad_day = "Дата пишется так: 24.12.2026";
     let (d, m, y) = match numbers(day, '.').as_deref() {
         Some([d, m]) => (*d, *m, model::civil(model::day(now)).0),
@@ -82,6 +86,12 @@ fn moment(day: &str, time: &str, now: i64) -> Result<i64, &'static str> {
     if model::civil(days) != (y, m as u32, d as u32) {
         return Err("Такой даты нет");
     }
+    Ok(days)
+}
+
+/// Reads a day, and a time like `18:30`.
+fn moment(day: &str, time: &str, now: i64) -> Result<i64, &'static str> {
+    let days = day_of(day, now)?;
     let (hours, minutes) = match numbers(time, ':').as_deref() {
         Some([h, m]) if (0..24).contains(h) && (0..60).contains(m) => (*h, *m),
         _ => return Err("Время пишется так: 18:30"),
@@ -99,6 +109,34 @@ fn texts(at: i64) -> (String, String) {
     let exact = model::exact(at);
     let (day, time) = exact.split_once(' ').unwrap_or_default();
     (day.into(), time.into())
+}
+
+/// The wheel over the day or the time: never into the past or past a year.
+fn turned(at: i64, by: i64, now: i64) -> i64 {
+    // The clock shows no seconds, so a minute is to spare.
+    (at + by).clamp(now + 2 * SOONEST, now + LONGEST)
+}
+
+/// The sign on the day, where the scale of the screen is not at hand
+#[derive(IntoElement)]
+struct Sign;
+
+impl RenderOnce for Sign {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        icon("menu_calendar", c("menuIconFg"), window.scale_factor())
+    }
+}
+
+/// The calendar, which wants that scale too
+#[derive(IntoElement)]
+struct Calendar(WeakEntity<Rustgram>, (i64, u32), i64);
+
+impl RenderOnce for Calendar {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (scale, now) = (window.scale_factor(), model::now());
+        let page = Page { shown: self.1, days: (model::day(now), model::day(now + LONGEST)) };
+        self.0.update(cx, |this, cx| this.calendar(page, self.2, None, scale, cx)).unwrap_or_else(|_| div())
+    }
 }
 
 /// A small text button inside a box.
@@ -200,7 +238,55 @@ impl Rustgram {
         let (day, time) = texts(at);
         let day = self.box_field("День", &day, window, cx);
         let time = self.box_field("Время", &time, window, cx);
-        self.ask(Dialog::When(When { chat, message, day, time }), window, cx);
+        self.ask(Dialog::When(When { chat, message, day, time, month: None }), window, cx);
+    }
+
+    /// A day of the calendar: it closes, and the time is next.
+    pub fn when_day(&mut self, day: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Dialog::When(when)) = &mut self.dialog else { return };
+        when.month = None;
+        let time = when.time.clone();
+        when.day.clone().update(cx, |field, cx| field.set(&date_name(day), cx));
+        window.focus(&time.focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    /// Esc takes only the calendar away, which is a box of its own there.
+    pub fn when_shut(&mut self) -> bool {
+        match &mut self.dialog {
+            Some(Dialog::When(when)) => when.month.take().is_some(),
+            _ => false,
+        }
+    }
+
+    fn when_calendar(&mut self, cx: &mut Context<Self>) {
+        let Some(Dialog::When(when)) = &mut self.dialog else { return };
+        when.month = match when.month {
+            Some(_) => None,
+            None => {
+                let now = model::now();
+                let (first, last) = (model::day(now), model::day(now + LONGEST));
+                let day = day_of(when.day.read(cx).text(), now).unwrap_or(first);
+                let (year, month, _) = model::civil(day.clamp(first, last));
+                Some((year, month))
+            }
+        };
+        cx.notify();
+    }
+
+    fn when_wheel(&mut self, step: i64, event: &ScrollEvent, cx: &mut Context<Self>) {
+        let Some(Dialog::When(when)) = &self.dialog else { return };
+        let (day, time, now) = (when.day.clone(), when.time.clone(), model::now());
+        let by = event.delta.pixel_delta(px(1.)).y.as_f32();
+        let Ok(at) = moment(day.read(cx).text(), time.read(cx).text(), now) else { return };
+        if by == 0. {
+            return;
+        }
+        let texts = texts(turned(at, step * by.signum() as i64, now));
+        day.update(cx, |field, cx| field.set(&texts.0, cx));
+        time.update(cx, |field, cx| field.set(&texts.1, cx));
+        cx.stop_propagation();
+        cx.notify();
     }
 
     pub fn when_box(&self, when: &When, cx: &mut Context<Self>) -> Div {
@@ -213,6 +299,19 @@ impl Rustgram {
                 .border_color(c("activeLineFg"))
                 .child(input.clone())
         };
+        let day = field(&when.day)
+            .flex()
+            .child(div().id("when-calendar").flex_none().cursor_pointer().child(Sign).on_click(cx.listener(
+                |this, _, _, cx| this.when_calendar(cx),
+            )))
+            .on_scroll(cx.listener(|this, event, _, cx| this.when_wheel(86400, event, cx)));
+        // ponytail: the hours have no wheel of their own, so ten minutes go on
+        // into the next hour.
+        let time = field(&when.time).on_scroll(cx.listener(|this, event, _, cx| this.when_wheel(600, event, cx)));
+        let calendar = when.month.map(|month| {
+            let day = day_of(when.day.read(cx).text(), model::now()).unwrap_or_default();
+            div().mt(px(12.)).flex().justify_center().child(Calendar(cx.weak_entity(), month, day))
+        });
         let now = model::now();
         // Nine in the morning by the clock here
         let morning = (model::day(now) + 1) * 86400 + 9 * 3600 - model::utc_offset();
@@ -222,8 +321,9 @@ impl Rustgram {
             ("in-morning", "Завтра в 9:00", morning),
         ];
         div()
-            .child(div().flex().gap(px(16.)).child(field(&when.day)).child(field(&when.time)))
-            .child(div().mt(px(14.)).flex().flex_wrap().gap(px(14.)).children(quick.map(
+            .child(div().flex().gap(px(16.)).child(day).child(time))
+            // The two do not fit into the least window.
+            .children(when.month.is_none().then(|| div().mt(px(14.)).flex().flex_wrap().gap(px(14.)).children(quick.map(
                 |(id, label, at)| {
                     small(id, label, "windowActiveTextFg").on_click(cx.listener(
                         move |this, _, _, cx| {
@@ -235,7 +335,8 @@ impl Rustgram {
                         },
                     ))
                 },
-            )))
+            ))))
+            .children(calendar)
     }
 
     /// The main button of the box with a time.
@@ -247,6 +348,10 @@ impl Rustgram {
             Err(text) => return self.notify_user(text.into(), cx),
         };
         self.close_dialog(window, cx);
+        if matches!(self.dialog, Some(Dialog::Forward { .. })) {
+            self.passing_submit(How { at: Some(at), ..How::default() }, window, cx);
+            return self.notify_user(format!("Отправится {}", model::exact(at)), cx);
+        }
         let Some(message) = when.message else {
             if self.selected == Some(when.chat) {
                 self.send_as(How { at: Some(at), ..How::default() }, window, cx);
@@ -468,6 +573,16 @@ mod tests {
         }
         let (day, time) = texts(now + 7200);
         assert_eq!(moment(day.rsplit_once('.').unwrap().0, &time, now), Ok(now + 7200));
+    }
+
+    #[test]
+    fn the_wheel_stays_within_a_year() {
+        let now = 1_800_000_000;
+        assert_eq!(turned(now + 3600, 600, now), now + 4200);
+        for by in [-86400, 400 * 86400] {
+            let (day, time) = texts(turned(now + 3600, by, now));
+            assert!(moment(&day, &time, now).is_ok());
+        }
     }
 
     #[test]

@@ -31,6 +31,7 @@ impl Rustgram {
         } else {
             self.add_demo_message(id, String::new(), Some(sticker.media()), None, reply_to);
         }
+        self.passing_go(id, cx);
         cx.notify();
     }
 
@@ -82,6 +83,7 @@ impl Rustgram {
             && !self.topic_closed()
             && !self.part_closed()
             && !self.talk_missing()
+            && !self.pins_open()
             && self.selected.and_then(|id| self.chat(id)).is_none_or(|chat| self.secret_ready(chat))
     }
 
@@ -137,11 +139,11 @@ impl Rustgram {
             self.save_edit(id, message, text, cx);
             return;
         }
-        if self.composer.read(cx).text().trim().is_empty() {
+        let silent = self.composer.read(cx).text().trim().is_empty();
+        if silent && !self.passing_waits() {
             return;
         }
-        if let Some(left) = self.slow_left(id) {
-            let text = format!("Медленный режим: следующее сообщение через {left}");
+        if let Some(text) = self.slow_refusal(id, !silent, &self.passing_shown()) {
             return self.notify_user(text, cx);
         }
         let text = self.composer.read(cx).written().trim();
@@ -149,7 +151,13 @@ impl Rustgram {
         let reply_to = self.reply_to.take();
         self.bar.after = 0;
         self.drafts.reply = 0;
-        if self.td.is_some() {
+        let passed = self.passing_take();
+        if let Some(waiting) = passed {
+            if self.td.is_none() && !silent {
+                self.add_demo_message(id, text.clone(), None, None, reply_to.clone());
+            }
+            self.passing_send(id, waiting, text, reply_to, cx);
+        } else if self.td.is_some() {
             self.send_text(id, text, reply_to.map(|m| m.id), true, cx);
         } else {
             self.add_demo_message(id, text, None, None, reply_to);
@@ -175,6 +183,31 @@ pub fn reply_bar(
     scale: f32,
     cx: &mut Context<Rustgram>,
 ) -> Div {
+    let name = if editing { "chat_input_edit" } else { "chat_input_reply_settings" };
+    let title = match editing {
+        true if message.may_swap() => "Редактирование · скрепка заменит файл",
+        true => "Редактирование",
+        false => &message.sender,
+    };
+    let words = emoji::text_with(&message.covered(), own);
+    field_bar(name, title, words, picture, scale, cx, |this, cx| {
+        this.cancel_edit(cx);
+        this.reply_to = None;
+        cx.notify();
+    })
+}
+
+/// A strip above the composer: a sign, two lines with a picture before them,
+/// and the cross.
+pub fn field_bar(
+    name: &'static str,
+    title: &str,
+    words: impl IntoElement,
+    picture: Option<Div>,
+    scale: f32,
+    cx: &mut Context<Rustgram>,
+    cancel: impl Fn(&mut Rustgram, &mut Context<Rustgram>) + 'static,
+) -> Div {
     // historyReplySkip, and after the picture msgReplyBarSkip
     let left = 53. + if picture.is_some() { 32. + 10. } else { 0. };
     let line = || div().absolute().left(px(left)).right(px(49.)).h(px(LINE)).truncate();
@@ -184,11 +217,7 @@ pub fn reply_bar(
         .h(px(49.)) // historyReplyHeight
         .bg(c("historyReplyBg"))
         .child(
-            icon(
-                if editing { "chat_input_edit" } else { "chat_input_reply_settings" },
-                c("historyReplyIconFg"),
-                scale,
-            )
+            icon(name, c("historyReplyIconFg"), scale)
                 .absolute()
                 .left(px(7.)) // historyReplyIconPosition
                 .top(px(7.)),
@@ -200,22 +229,13 @@ pub fn reply_bar(
                 .top(px(6.)) // msgReplyPadding.top
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(c("windowActiveTextFg")) // historyReplyNameFg
-                .child(emoji::text(match editing {
-                    true if message.may_swap() => "Редактирование · скрепка заменит файл",
-                    true => "Редактирование",
-                    false => &message.sender,
-                })),
+                .child(emoji::text(title)),
         )
-        .child(
-            line()
-                .top(px(6. + LINE))
-                .text_color(c("historyComposeAreaFg"))
-                .child(emoji::text_with(&message.covered(), own)),
-        )
+        .child(line().top(px(6. + LINE)).text_color(c("historyComposeAreaFg")).child(words))
         .child(
             // historyReplyCancel
             div()
-                .id("cancel-reply")
+                .id((name, 0usize))
                 .absolute()
                 .right_0()
                 .top_0()
@@ -225,11 +245,7 @@ pub fn reply_bar(
                 .justify_center()
                 .cursor_pointer()
                 .child(icon("box_button_close", c("historyReplyCancelFg"), scale))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.cancel_edit(cx);
-                    this.reply_to = None;
-                    cx.notify();
-                })),
+                .on_click(cx.listener(move |this, _, _, cx| cancel(this, cx))),
         )
 }
 

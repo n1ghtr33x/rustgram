@@ -3,8 +3,9 @@
 
 use crate::{
     kit::emoji,
+    kit::lang::t,
     groups::manage::Page,
-    telegram::model::ChatKind,
+    telegram::model::{ChatKind, Message},
     telegram::td::CHANNELS,
     kit::theme::c,
     ui::{Rustgram, avatar},
@@ -231,6 +232,7 @@ impl Rustgram {
                     if info.can_get_statistics {
                         this.counted.insert(chat);
                     }
+                    this.known.entry(chat).or_default().slow = info.slow_mode_delay;
                     this.put_slow(chat, info.slow_mode_delay_expires_in, cx);
                     cx.notify();
                 });
@@ -274,6 +276,17 @@ impl Rustgram {
     pub fn slow_left(&self, chat: i64) -> Option<String> {
         let left = self.slow.get(&chat)?.checked_duration_since(Instant::now())?;
         (!left.is_zero()).then(|| clock(left))
+    }
+
+    /// GetErrorForSending: why slow mode keeps the messages back, if it does.
+    /// `words` go before those that are passed on.
+    pub fn slow_refusal(&self, chat: i64, words: bool, passed: &[&Message]) -> Option<String> {
+        let slow = self.known.get(&chat).is_some_and(|known| known.slow > 0);
+        let free = self.chat(chat).is_some_and(|chat| chat.manages);
+        if slow && !free && too_many(words, passed) {
+            return Some(t("lng_slowmode_no_many").into());
+        }
+        self.slow_left(chat).map(|left| format!("Медленный режим: следующее сообщение через {left}"))
     }
 
     // The group where a channel is discussed
@@ -322,6 +335,13 @@ impl Rustgram {
     }
 }
 
+/// In slow mode one message goes at a time, or one album without a word.
+fn too_many(words: bool, passed: &[&Message]) -> bool {
+    let album = passed.first().map_or(0, |first| first.album);
+    let one = album != 0 && passed.iter().all(|message| message.album == album);
+    passed.len() + words as usize > 1 && (words || !one)
+}
+
 /// Everybody has to see the old messages of a group where a channel is discussed.
 async fn open_history(group: i64, client: i32) -> Result<i64, types::Error> {
     let group = crate::groups::manage::lift(group, client).await?;
@@ -347,6 +367,15 @@ mod tests {
         assert_eq!(chats.iter().filter(|id| **id == 5).count(), 1);
         put_first(&mut chats, 99);
         assert_eq!((chats[0], chats[1], chats.len()), (99, 5, MOST));
+    }
+
+    #[test]
+    fn slow_mode_lets_one_message_go() {
+        let message = |album| Message { album, ..Message::default() };
+        let (one, part, other) = (message(0), message(7), message(8));
+        assert!(!too_many(true, &[]) && !too_many(false, &[&one]) && !too_many(false, &[&part, &part]));
+        assert!(too_many(true, &[&one]) && too_many(false, &[&one, &one]));
+        assert!(too_many(true, &[&part, &part]) && too_many(false, &[&part, &other]));
     }
 
     #[test]
