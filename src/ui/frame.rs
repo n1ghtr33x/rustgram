@@ -5,6 +5,7 @@ use crate::{
     kit::anim,
     app::keys::{Key, Keys, typed, typing},
     app::login::Login,
+    calls::group_view::STRIP,
     media::attach::Source,
     kit::icons::icon,
     kit::input::{Copy, Paste},
@@ -246,6 +247,9 @@ impl Render for Rustgram {
             || [photos.is_some(), send_menu.is_some(), member_menu.is_some(), drawer.is_some(), self.has_corner_menu()].contains(&true)
             || article.is_some()
             || settings.is_some();
+        let strip = self.call_strip(scale, cx);
+        // Under the title and the strips of the calls
+        let waves = self.room_waves(TITLE + STRIP * if strip.is_some() { 2. } else { 1. }, cx);
         let frame = div()
             .track_focus(&self.root_focus)
             .size_full()
@@ -333,9 +337,10 @@ impl Render for Rustgram {
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.release_record(cx)))
             .child(self.mouse_back(cx))
             .child(title_bar(window, scale))
-            .children(self.call_strip(scale, cx))
+            .children(strip)
             .children(self.room_strip(scale, cx))
             .child(body)
+            .children(waves)
             .children(menu)
             .children(commands)
             .children(topic_menu)
