@@ -706,8 +706,12 @@ impl Rustgram {
     pub fn pip_from_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(shot) = self.viewer.as_ref().map(|viewer| viewer.shot().clone()) else { return };
         if self.playing.borrow().as_ref().is_some_and(|player| player.plays(shot.chat, shot.message)) {
-            self.pip_open(shot, is_kept(window), window, cx);
-            self.close_viewer(window, cx);
+            let kept = is_kept(window);
+            let act = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                this.pip_open(shot, kept, window, cx);
+                this.close_viewer(window, cx);
+            };
+            self.viewer_home(act, window, cx);
         }
     }
 

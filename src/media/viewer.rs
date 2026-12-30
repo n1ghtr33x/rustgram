@@ -21,8 +21,8 @@ use crate::{
 use gpui::{
     AnyElement, Context, Div, Focusable, FontWeight, Hsla, KeyDownEvent, KeyUpEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PinchEvent, Pixels, Point,
-    RenderImage, Rgba, ScrollDelta, ScrollEvent, Stateful, TouchPhase, Window, WindowId, div, img,
-    prelude::*, px,
+    RenderImage, Rgba, ScrollDelta, ScrollEvent, Stateful, TouchPhase, Window, WindowControlArea,
+    WindowId, div, img, prelude::*, px,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -61,8 +61,9 @@ pub(super) const SKIP: f32 = 6.;
 pub(super) const STRIP: f32 = 14. + 80. + 14.;
 /// mediaviewCaptionMargin
 const MARGIN: f32 = 11.;
-/// kMaximizedIconOpacity and kOverBackgroundOpacity
+/// kMaximizedIconOpacity, kNormalIconOpacity and kOverBackgroundOpacity
 const DIM: f32 = 0.6;
+const DIM_APART: f32 = 0.9;
 const OVER: f32 = 0.2775;
 /// mediaviewSaveMsgShowing, mediaviewSaveMsgShown, mediaviewSaveMsgHiding
 const SAVED: [u64; 3] = [200, 2000, 2500];
@@ -106,6 +107,8 @@ pub(super) enum Over {
     Turn,
     More,
     Close,
+    Size,
+    Minimize,
     Header,
     Name,
     Date,
@@ -225,7 +228,7 @@ pub struct Viewer {
     pub(super) panel: Fade,
     /// Changes with everything the user does
     awake: u64,
-    overs: [Fade; 9],
+    overs: [Fade; 11],
     pub(super) menu: Option<Shown>,
     pub(super) film: Film,
     pub(super) boost: Boost,
@@ -538,9 +541,9 @@ impl Rustgram {
         if self.pip_instead(&shots[at], window, cx) {
             return;
         }
-        let restore = !window.is_fullscreen();
-        if restore {
-            crate::app::hidden::toggle_fullscreen(window);
+        // One that has a window of its own may show something else already.
+        if let Some(made) = self.viewer.take().and_then(|viewer| viewer.made) {
+            cx.drop_image(made.image, None);
         }
         self.menu = None;
         let born = OPENED.with(|opened| opened.replace(opened.get() + 1));
@@ -562,11 +565,11 @@ impl Rustgram {
             made: None,
             making: None,
             full: false,
-            restore,
+            restore: false,
             controls: Fade::at(1.),
             panel: Fade::at(1.),
             awake: 0,
-            overs: [Fade::at(0.); 9],
+            overs: [Fade::at(0.); 11],
             menu: None,
             film: Film::default(),
             boost: Boost::default(),
@@ -576,17 +579,33 @@ impl Rustgram {
             list: List::default(),
             strip: Strip::default(),
         });
-        window.focus(&self.viewer_focus, cx);
+        self.viewer_stand(window, cx);
         self.viewer_index();
         self.show_shot(0, cx);
         self.viewer_wake(cx);
     }
 
-    pub fn close_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(viewer) = self.viewer.take() else { return };
-        if viewer.restore && window.is_fullscreen() {
+    /// The window of the viewer takes the whole screen while the viewer is over it.
+    pub(super) fn viewer_restore(&mut self, back: bool, window: &mut Window) {
+        let full = window.is_fullscreen();
+        let Some(viewer) = &mut self.viewer else { return };
+        let turn = if back { viewer.restore && full } else { !full };
+        if turn {
             crate::app::hidden::toggle_fullscreen(window);
         }
+        viewer.restore = !back && (viewer.restore || turn);
+        // It lies anew, and what the mouse was over is elsewhere.
+        (viewer.place, viewer.glide, viewer.press) = (None, None, None);
+        viewer.overs = [Fade::at(0.); 11];
+    }
+
+    pub fn close_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.viewer.is_some() && !self.viewer_covers() && self.viewer_is_here(window) {
+            return self.viewer_home(Self::close_viewer, window, cx);
+        }
+        self.viewer_restore(true, window);
+        self.viewer_window_close(cx);
+        let Some(viewer) = self.viewer.take() else { return };
         if let Some(made) = viewer.made {
             cx.drop_image(made.image, None);
         }
@@ -790,7 +809,10 @@ impl Rustgram {
         if viewer.full {
             viewer.panel.go(0., HIDE);
         }
-        hide_pointer(window);
+        match self.windows.viewer.as_ref().and_then(|apart| apart.window) {
+            Some(open) => drop(open.update(cx, |_, window, _| hide_pointer(window))),
+            None => hide_pointer(window),
+        }
         cx.notify();
     }
 
@@ -966,6 +988,9 @@ impl Rustgram {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if !self.viewer_is_here(window) {
+            return false;
+        }
         let Some(viewer) = &mut self.viewer else { return false };
         let key = event.keystroke.key.as_str();
         let film = viewer.shot().media.kind == MediaKind::Video;
@@ -1318,7 +1343,7 @@ impl Rustgram {
             if self.viewer_let_go(cx) && (inside || self.viewer.as_ref().is_some_and(|v| v.full)) {
                 self.viewer_play(cx);
             }
-        } else if !press.moved && y > TITLE.1 && !viewer.leafed.is_some_and(near) {
+        } else if !press.moved && y > TITLE.1 && !viewer.leafed.is_some_and(near) && self.viewer_covers() {
             self.close_viewer(window, cx);
         }
     }
@@ -1372,6 +1397,11 @@ impl Rustgram {
         }
     }
 
+    /// How much is seen of a button that the mouse is not over (controlOpacity)
+    fn viewer_dim(&self) -> f32 {
+        if self.viewer_covers() { DIM } else { DIM_APART }
+    }
+
     /// A round button with a picture: lighter and on a disc under the mouse.
     fn viewer_button(
         &self,
@@ -1383,7 +1413,7 @@ impl Rustgram {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let level = viewer.over(over);
-        let light = (level + (1. - level) * DIM) * seen;
+        let light = (level + (1. - level) * self.viewer_dim()) * seen;
         div()
             .id(over as usize)
             .absolute()
@@ -1409,7 +1439,7 @@ impl Rustgram {
     }
 
     pub fn render_viewer(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let Some(viewer) = self.viewer.as_ref() else {
+        let Some(viewer) = self.viewer.as_ref().filter(|_| self.viewer_is_here(window)) else {
             keep_from_capture(window, false);
             return None;
         };
@@ -1500,7 +1530,7 @@ impl Rustgram {
                 .id(over as usize)
                 .relative()
                 .h(px(LINE))
-                .opacity((level + (1. - level) * DIM) * seen)
+                .opacity((level + (1. - level) * self.viewer_dim()) * seen)
                 .when(link, |el| {
                     el.cursor_pointer()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1588,6 +1618,25 @@ impl Rustgram {
                 .w(px(46.))
                 .h(px(54.))
         };
+        // The buttons of the title, counted from the right
+        let title = |over: Over, shadow: &'static str, name: &'static str, place: f32| {
+            let level = viewer.over(over);
+            div()
+                .id(over as usize)
+                .absolute()
+                .left(px(vw - TITLE.0 * place))
+                .top_0()
+                .w(px(TITLE.0))
+                .h(px(TITLE.1))
+                .bg(over_color().opacity(OVER * level * seen))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_hover(cx.listener(move |this, on: &bool, _, cx| this.viewer_over(over, *on, cx)))
+                .children([(shadow, "windowShadowFg"), (name, "mediaviewControlFg")].map(|(name, color)| {
+                    let light = (level + (1. - level) * self.viewer_dim()) * seen;
+                    icon(name, c(color), scale).absolute().left_0().top_0().opacity(light)
+                }))
+        };
+        let apart = !self.viewer_covers();
         let saves = !shot.vanishes && (shot.message <= 0 || rights.save);
 
         let saved = viewer.saved.as_ref().and_then(|saved| {
@@ -1818,29 +1867,22 @@ impl Rustgram {
                             ),
                     )
                 })
-                .child({
-                    let level = viewer.over(Over::Close);
-                    div()
-                        .id("close-viewer")
-                        .absolute()
-                        .left(px(vw - TITLE.0))
-                        .top_0()
-                        .w(px(TITLE.0))
-                        .h(px(TITLE.1))
-                        .bg(over_color().opacity(OVER * level * seen))
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_hover(cx.listener(|this, on: &bool, _, cx| this.viewer_over(Over::Close, *on, cx)))
-                        .on_click(cx.listener(|this, _, window, cx| this.close_viewer(window, cx)))
-                        .children(
-                            [("mediaview_title_viewer_shadow_close", "windowShadowFg"), ("mediaview_title_viewer_button_close", "mediaviewControlFg")]
-                                .map(|(name, color)| {
-                                    icon(name, c(color), scale)
-                                        .absolute()
-                                        .left_0()
-                                        .top_0()
-                                        .opacity((level + (1. - level) * DIM) * seen)
-                                }),
-                        )
+                .child(
+                    title(Over::Close, "mediaview_title_viewer_shadow_close", "mediaview_title_viewer_button_close", 1.)
+                        .on_click(cx.listener(|this, _, window, cx| this.close_viewer(window, cx))),
+                )
+                .child(
+                    match apart {
+                        true => title(Over::Size, "mediaview_title_viewer_shadow_maximize", "mediaview_title_viewer_button_maximize", 2.),
+                        false => title(Over::Size, "mediaview_title_viewer_shadow_restore", "mediaview_title_viewer_button_restore", 2.),
+                    }
+                    .on_click(cx.listener(|this, _, window, cx| this.viewer_turn_over(window, cx))),
+                )
+                .when(apart, |el| {
+                    el.child(
+                        title(Over::Minimize, "mediaview_title_viewer_shadow_minimize", "mediaview_title_viewer_button_minimize", 3.)
+                            .on_click(|_, window, _| window.minimize_window()),
+                    )
                 })
                 .child(
                     corner(Over::More, "title_menu_dots", 1.)
@@ -1895,12 +1937,15 @@ impl Rustgram {
                                     .child(emoji::text(&name))
                                     .when_some(sender, |el, sender| {
                                         el.on_click(cx.listener(move |this, _, window, cx| {
-                                            this.close_viewer(window, cx);
-                                            this.open_profile(sender, cx);
+                                            let act = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                                                this.viewer_make_way(window, cx);
+                                                this.open_profile(sender, cx);
+                                            };
+                                            this.viewer_home(act, window, cx);
                                         }))
                                     }),
                             )
-                            .child(div().opacity(DIM * seen).child(bullet))
+                            .child(div().opacity(self.viewer_dim() * seen).child(bullet))
                         })
                         .child(
                             word(Over::Date, under, shot.message > 0)
@@ -1920,7 +1965,14 @@ impl Rustgram {
         } else {
             overlay
         };
-        Some(overlay.children(self.viewer_menus(viewer, (vw, vh), panel_top, scale, window, cx)).into_any_element())
+        // ponytail: only the title moves the window, in Telegram every place without a button does
+        let handle = div().absolute().left_0().top_0().w(px(vw - 3. * TITLE.0)).h(px(TITLE.1));
+        Some(
+            overlay
+                .when(apart, |el| el.child(handle.window_control_area(WindowControlArea::Drag)))
+                .children(self.viewer_menus(viewer, (vw, vh), panel_top, scale, window, cx))
+                .into_any_element(),
+        )
     }
 
     /// What stands above the name: which picture of how many it is.

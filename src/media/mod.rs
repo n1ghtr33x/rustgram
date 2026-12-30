@@ -31,4 +31,5 @@ mod viewer_list;
 mod viewer_menu;
 mod viewer_place;
 mod viewer_thumbs;
+pub mod viewer_window;
 pub mod voice;

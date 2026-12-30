@@ -208,9 +208,15 @@ impl Render for Rustgram {
                 anim::show("settings-in", anim::QUICK, settings, |el, t| el.opacity(t))
             })
         });
-        let viewer = draw!(self.viewer, viewer, {
-            self.render_viewer(window, cx).map(|viewer| anim::cover("viewer-in", viewer))
-        });
+        let viewer = if self.windows.viewer.is_some() {
+            // It is drawn there, and nothing of it leaves this window.
+            self.ghosts.viewer = Default::default();
+            self.render_viewer(window, cx)
+        } else {
+            draw!(self.viewer, viewer, {
+                self.render_viewer(window, cx).map(|viewer| anim::cover("viewer-in", viewer).into_any_element())
+            })
+        };
         let story = draw!(self.story, story, {
             self.render_story(window, cx).map(|story| anim::cover("story-in", story))
         });
@@ -286,7 +292,7 @@ impl Render for Rustgram {
                 }
             }))
             .on_action(cx.listener(|this, _: &Copy, _, cx| {
-                if this.viewer.is_some() {
+                if this.viewer_covers() {
                     this.copy_shot(cx);
                 } else if !this.chosen.ids.is_empty() {
                     // copySelectedText: the chosen messages are copied whole.
@@ -514,7 +520,7 @@ impl Rustgram {
                     }
                     cx.stop_propagation();
                     this.update(cx, |this, cx| {
-                        if this.viewer.is_some() {
+                        if this.viewer_covers() {
                             this.close_viewer(window, cx);
                         } else if this.story.is_some() {
                             this.close_story(window, cx);

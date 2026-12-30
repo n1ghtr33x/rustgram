@@ -1033,6 +1033,10 @@ impl Rustgram {
                 window.minimize_window();
                 return true;
             }
+            Close if self.viewer_is_here(window) => {
+                self.close_viewer(window, cx);
+                return true;
+            }
             Close => {
                 // As the cross of the window: to the tray, if there is one.
                 let closes = match self.windows.kind {
@@ -1054,7 +1058,7 @@ impl Rustgram {
             _ => {}
         }
         // Stories and the viewer take every other key themselves.
-        if self.viewer.is_some() || self.story.is_some() {
+        if self.viewer_is_here(window) || self.story.is_some() {
             return match command {
                 Viewer(key) if self.story.is_none() => self.viewer_command(key, window, cx),
                 // The same as its keys Ctrl+Enter and Alt+Enter

@@ -3,7 +3,7 @@
 //! its cross does. What is in it is drawn by `call_view` and `group_view`.
 
 use crate::{
-    app::{accounts::Shell, hidden, rooms::hide_away},
+    app::{accounts::Shell, hidden, layout::numbers, rooms::hide_away},
     calls::call::Stage,
     kit::{
         icons::icon,
@@ -13,7 +13,7 @@ use crate::{
     ui::{LINE, Rustgram, TITLE, title_bar},
 };
 use gpui::{
-    AnyWindowHandle, Context, Entity, KeyDownEvent, Render, TitlebarOptions, Window, WindowOptions,
+    AnyWindowHandle, Context, Entity, KeyDownEvent, Render, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowOptions,
     div, prelude::*, px, size,
 };
 use std::time::Instant;
@@ -30,7 +30,7 @@ const LEAST: (f32, f32) = (380., 520.);
 const STREAM: (f32, f32) = (720., 580.);
 
 pub struct CallWindow {
-    view: Entity<Rustgram>,
+    view: WeakEntity<Rustgram>,
     main: AnyWindowHandle,
     title: String,
     /// Whether it stands over all other windows
@@ -39,7 +39,9 @@ pub struct CallWindow {
 
 impl Render for CallWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = self.view.read(cx).call_title();
+        // It closes with an account that is gone.
+        let Some(view) = self.view.upgrade() else { return div() };
+        let title = view.read(cx).call_title();
         if title != self.title {
             window.set_window_title(&title);
             self.title = title;
@@ -74,14 +76,14 @@ impl Render for CallWindow {
             .on_click(cx.listener(|this, _, window, cx| {
                 this.pin(!this.pinned, window);
                 let words = if this.pinned { "lng_call_window_pinned_on_top" } else { "lng_call_window_unpinned_on_top" };
-                this.view.update(cx, |view, cx| {
+                let _ = this.view.update(cx, |view, cx| {
                     // The button keeps the press from what is under it.
                     view.windows.asks |= view.dialog.is_none();
                     view.notify_user(t(words).into(), cx)
                 });
             }));
         let bar = title_bar(window, scale).relative().children((!large).then_some(pin));
-        self.view.update(cx, |this, cx| {
+        view.update(cx, |this, cx| {
             let panel = this.call_panel(scale, cx).or_else(|| this.room_panel(scale, window, cx));
             let menu = this.room_menu(scale, cx);
             let asks = this.call_asks();
@@ -178,8 +180,9 @@ impl Shell {
             window.on_window_should_close(cx, move |_, cx| weak.update(cx, |this, cx| this.call_cross(cx)).is_err());
             cx.new(|cx| {
                 cx.observe(&own, |_, _, cx| cx.notify()).detach();
+                cx.observe_release_in(&own, window, |_, _, window, _| window.remove_window()).detach();
                 cx.observe_window_bounds(window, |this: &mut CallWindow, window, cx| this.stands(window, cx)).detach();
-                CallWindow { view: own, main, title: String::new(), pinned: false }
+                CallWindow { view: own.downgrade(), main, title: String::new(), pinned: false }
             })
         });
         view.update(cx, |this, _| this.windows.call = Some(None));
@@ -224,12 +227,9 @@ impl CallWindow {
 
     /// savePanelGeometry: the place of a video chat is not kept for the next one.
     fn stands(&self, window: &Window, cx: &mut Context<Self>) {
-        if window.is_maximized() || window.is_fullscreen() {
-            return;
-        }
-        let bounds = window.bounds();
-        let place = [bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height].map(|n| n.as_f32().round());
-        self.view.update(cx, |this, _| {
+        let WindowBounds::Windowed(bounds) = window.window_bounds() else { return };
+        let place = numbers(&bounds).map(f32::round);
+        let _ = self.view.update(cx, |this, _| {
             if place[2] < LEAST.0 || place[3] < LEAST.1 {
                 return;
             }

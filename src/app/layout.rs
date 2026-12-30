@@ -57,6 +57,9 @@ pub struct Layout {
     pub pip: Option<[f32; 4]>,
     /// The same of the window of a call
     pub call: Option<[f32; 4]>,
+    /// Whether the viewer has a window of its own, and where that stood
+    pub viewer_apart: bool,
+    pub viewer: Option<[f32; 4]>,
     /// No notifications
     pub quiet: bool,
     /// Notifications without a sound, and without the text
@@ -287,7 +290,7 @@ impl Layout {
     }
 
     /// The settings that are only written down when they are on
-    fn flags(&mut self) -> [(&'static str, &mut bool); 37] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 38] {
         [
             ("wallpaper_tile", &mut self.tile_day),
             ("wallpaper_night_tile_off", &mut self.no_tile_night),
@@ -326,6 +329,7 @@ impl Layout {
             ("play_once_known", &mut self.once_known),
             ("windows_restore", &mut self.rooms_come),
             ("windows_restore_asked", &mut self.rooms_asked),
+            ("viewer_apart", &mut self.viewer_apart),
         ]
     }
 
@@ -401,11 +405,15 @@ impl Layout {
                         .filter(usable);
                 }
                 ("window_maximized", value) => layout.maximized = value == "true",
-                (what @ ("pip" | "call_window"), value) => {
+                (what @ ("pip" | "call_window" | "viewer_window"), value) => {
                     let numbers: Vec<f32> = value.split_whitespace().filter_map(|n| n.parse().ok()).collect();
                     let place = <[f32; 4]>::try_from(numbers).ok();
                     let place = place.filter(|at| at.iter().all(|n| n.is_finite()) && at[2] > 0. && at[3] > 0.);
-                    if what == "pip" { layout.pip = place } else { layout.call = place }
+                    match what {
+                        "pip" => layout.pip = place,
+                        "call_window" => layout.call = place,
+                        _ => layout.viewer = place,
+                    }
                 }
                 ("text_size", value) => {
                     let size = value.parse().ok();
@@ -457,7 +465,7 @@ impl Layout {
         let place = |name, at: Option<[f32; 4]>| {
             at.map(|[x, y, w, h]| format!("{name} = {x} {y} {w} {h}\n")).unwrap_or_default()
         };
-        let window = window + &place("pip", self.pip) + &place("call_window", self.call);
+        let window = window + &place("pip", self.pip) + &place("call_window", self.call) + &place("viewer_window", self.viewer);
         let rooms: String = self.rooms.iter().map(|room| format!("separate_window = {}\n", room.text())).collect();
         let window = window + &rooms;
         let quiet = if self.quiet { "notifications = off\n" } else { "" };
@@ -570,7 +578,7 @@ impl Layout {
     }
 }
 
-fn numbers(bounds: &Bounds<Pixels>) -> [f32; 4] {
+pub fn numbers(bounds: &Bounds<Pixels>) -> [f32; 4] {
     [bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height].map(|n| n.as_f32())
 }
 

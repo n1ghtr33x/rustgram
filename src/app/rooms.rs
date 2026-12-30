@@ -137,6 +137,8 @@ pub struct State {
     /// go there at once
     pub pip: Option<crate::media::pip::Small>,
     pub small: bool,
+    /// The viewer, if it is not over the chats
+    pub viewer: Option<crate::media::viewer_window::Apart>,
     /// The window of the call, while it opens too, and whether it was there
     /// that something was asked for
     pub call: Option<Option<WindowHandle<crate::calls::window::CallWindow>>>,
@@ -739,6 +741,9 @@ impl Shell {
             for view in self.views().filter(|view| view.read(cx).pip_plays()).collect::<Vec<_>>() {
                 view.update(cx, |view, cx| view.stop_playing(cx));
             }
+            if self.view().read(cx).windows.viewer.is_some() {
+                self.view().update(cx, |view, cx| view.close_viewer(window, cx));
+            }
         }
         if self.lock.is_none() {
             for Closed { number, kind, place } in std::mem::take(&mut self.rooms.behind) {
@@ -933,7 +938,7 @@ impl Rustgram {
     /// The cross of such a window: whether it may close now. What lies over
     /// the chat goes first, as in the main one.
     pub fn room_cross(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.viewer.is_some() || self.story.is_some() {
+        if self.viewer_covers() || self.story.is_some() {
             self.close_viewer(window, cx);
             self.close_story(window, cx);
             return false;
@@ -943,6 +948,7 @@ impl Rustgram {
 
     /// The window is gone: the draft is saved, the chat is closed, and nothing is heard.
     fn room_end(&mut self, cx: &mut Context<Self>) {
+        self.viewer_window_close(cx);
         self.stop_playing(cx);
         self.play_nothing_later();
         (self.shown, self.active) = (false, false);
