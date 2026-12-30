@@ -356,15 +356,7 @@ pub fn photo_media<'a>(
 }
 
 pub fn birthday(date: &types::Birthdate) -> String {
-    const MONTHS: [&str; 12] = [
-        "lng_month_day1", "lng_month_day2", "lng_month_day3", "lng_month_day4", "lng_month5_small", "lng_month_day6", "lng_month_day7", "lng_month_day8", "lng_month_day9",
-        "lng_month_day10", "lng_month_day11", "lng_month_day12",
-    ];
-    let month = MONTHS.get((date.month - 1).max(0) as usize).map_or("", |month| t(month));
-    match date.year {
-        0 => format!("{} {month}", date.day),
-        year => format!("{} {month} {year}", date.day),
-    }
+    crate::telegram::model::day_words(date.day, date.month, (date.year != 0).then_some(date.year))
 }
 
 pub fn section_filter(section: Section) -> SearchMessagesFilter {

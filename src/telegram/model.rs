@@ -1,6 +1,6 @@
 //! What the interface shows, independent of where it came from.
 
-use crate::kit::lang::{say, t};
+use crate::kit::lang::{say, t, tf};
 use crate::messages::rich::{Entity, Kind, Link};
 use std::collections::HashMap;
 
@@ -856,16 +856,16 @@ pub fn plural(n: i32, forms: [&'static str; 3]) -> &'static str {
 
 /// The floating day label inside a chat.
 pub fn day_label(date: i64) -> String {
-    const MONTHS: [&str; 12] = [
-        "января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября",
-        "октября", "ноября", "декабря",
-    ];
     let (y, m, d) = civil(day(date));
-    let month = MONTHS[m as usize - 1];
-    if y == civil(day(now())).0 {
-        format!("{d} {month}")
-    } else {
-        format!("{d} {month} {y}")
+    day_words(d as i32, m as i32, (y != civil(day(now())).0).then_some(y as i32))
+}
+
+/// A day of a month (1 to 12) in the order of the chosen language.
+pub fn day_words(day: i32, month: i32, year: Option<i32>) -> String {
+    let (day, month) = (day.to_string(), tf(&format!("lng_month_day{}", month.clamp(1, 12)), &[]));
+    match year.map(|year| year.to_string()) {
+        Some(year) => tf("lng_month_day_year", &[("day", &day), ("month", &month), ("year", &year)]),
+        None => tf("lng_month_day", &[("day", &day), ("month", &month)]),
     }
 }
 
