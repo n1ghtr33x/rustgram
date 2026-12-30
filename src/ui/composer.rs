@@ -201,7 +201,7 @@ pub fn reply_bar(
             line()
                 .top(px(6. + LINE))
                 .text_color(c("historyComposeAreaFg"))
-                .child(emoji::text_with(&message.preview(), own)),
+                .child(emoji::text_with(&message.covered(), own)),
         )
         .child(
             // historyReplyCancel

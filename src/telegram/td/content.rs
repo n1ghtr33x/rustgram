@@ -2,6 +2,7 @@
 
 use crate::{
     media::attach::Attachment,
+    messages::rich::Entity,
     telegram::model::{
         ALL, ARCHIVE, Card, CardKind, Chat, Clip, Folder, Media, MediaKind, Message,
         Reply, StickerItem, clock, day, folder_icon, list_date, now, plural,
@@ -498,6 +499,24 @@ pub fn content_text(content: &MessageContent) -> String {
     }
 }
 
+/// `content_text` with what is in it: the caption stands at its end.
+fn content_line(content: &MessageContent) -> (String, Vec<Entity>) {
+    let line = content_text(content);
+    let Some(own) = formatted(content).filter(|own| line.ends_with(&own.text)) else { return (line, Vec::new()) };
+    let skip = line.len() - own.text.len();
+    let moved = |entity: Entity| Entity { range: entity.range.start + skip..entity.range.end + skip, ..entity };
+    let inside = requests::entities(&own).into_iter().map(moved).collect();
+    (line, inside)
+}
+
+/// The text or caption of a message with its formatting.
+fn formatted(content: &MessageContent) -> Option<types::FormattedText> {
+    match content {
+        MessageContent::MessagePaidMedia(m) => Some(m.caption.clone()),
+        _ => editable(content),
+    }
+}
+
 /// The text or caption of a message that has one to be edited.
 pub fn editable(content: &MessageContent) -> Option<types::FormattedText> {
     match content {
@@ -522,10 +541,11 @@ pub fn fill(message: &mut Message, content: &MessageContent) {
     message.lively = lively(content).map(|(media, _)| media);
     message.card = content_card(content).map(|(card, _)| card);
     message.text = bubble_text(content, message.media.is_some() || message.card.is_some());
-    message.entities = editable(content)
+    message.entities = formatted(content)
         .filter(|text| text.text == message.text)
         .map(|text| requests::entities(&text))
-        .unwrap_or_default();
+        // What has no picture to show is told of by a word before the caption.
+        .unwrap_or_else(|| content_line(content).1);
     if let MessageContent::MessageCall(m) = content {
         let kind = crate::calls::call::note(m, message.out);
         message.card = Some(Card { file: 0, size: 0, kind });
@@ -579,11 +599,10 @@ pub fn convert(m: &types::Message, chats: &[Chat], people: &HashMap<i64, Person>
                     .iter()
                     .find(|chat| chat.id == m.chat_id && chat.id == r.chat_id)
                     .and_then(|chat| chat.messages.iter().find(|o| o.id == r.message_id));
-                let quote = r
-                    .quote
-                    .as_ref()
-                    .map(|q| q.text.text.clone())
-                    .or_else(|| r.content.as_ref().map(content_text));
+                let quote = match &r.quote {
+                    Some(q) => Some((q.text.text.clone(), requests::entities(&q.text))),
+                    None => r.content.as_ref().map(content_line),
+                };
                 let mut reply = original.map_or_else(
                     || Reply {
                         message_id: r.message_id,
@@ -597,11 +616,9 @@ pub fn convert(m: &types::Message, chats: &[Chat], people: &HashMap<i64, Person>
                     },
                     Message::as_reply,
                 );
-                if let Some(quote) = quote {
-                    reply.text = quote.replace('\n', " ");
+                if let Some((line, inside)) = quote {
+                    (reply.text, reply.custom) = crate::telegram::model::covered(&line.replace('\n', " "), &inside);
                     reply.quote = r.quote.as_ref().map(|q| q.position);
-                    let quoted = r.quote.as_ref().map(|q| requests::entities(&q.text));
-                    reply.custom = crate::telegram::model::marks(&quoted.unwrap_or_default());
                 }
                 Some(reply)
             }
@@ -676,7 +693,7 @@ pub fn convert(m: &types::Message, chats: &[Chat], people: &HashMap<i64, Person>
             message.fact = m.fact_check.as_ref().and_then(crate::messages::hush::fact);
         }
         if let MessageContent::MessageInvoice(invoice) = &m.content {
-            message.entities.push(crate::messages::rich::Entity {
+            message.entities.push(Entity {
                 range: 0..invoice.product_info.title.len(),
                 kind: crate::messages::rich::Kind::Bold,
             });
@@ -742,5 +759,36 @@ pub fn members(count: i32, channel: bool) -> String {
     match count {
         0 => if channel { "канал" } else { "группа" }.into(),
         n => format!("{n} {}", plural(n, forms)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tdlib_rs::enums::TextEntityType;
+
+    #[test]
+    fn what_a_caption_hides_stays_hidden_after_the_name_of_the_photo() {
+        let spoiler = types::TextEntity { offset: 2, length: 3, r#type: TextEntityType::Spoiler };
+        let caption = types::FormattedText { text: "в лес".into(), entities: vec![spoiler] };
+        let photo = MessageContent::MessagePhoto(types::MessagePhoto { caption, ..Default::default() });
+        let (line, inside) = content_line(&photo);
+        assert_eq!(line, "Фотография, в лес");
+        assert_eq!(crate::telegram::model::covered(&line, &inside).0, "Фотография, в ▚▚▚");
+        assert_eq!(content_line(&MessageContent::MessageExpiredPhoto).1, []);
+        // So does the caption of what is paid for.
+        let MessageContent::MessagePhoto(photo) = photo else { unreachable!() };
+        let preview = types::PaidMediaPreview {
+            minithumbnail: Some(types::Minithumbnail { width: 8, height: 8, data: String::new() }),
+            ..Default::default()
+        };
+        let paid = MessageContent::MessagePaidMedia(types::MessagePaidMedia {
+            caption: photo.caption,
+            media: vec![PaidMedia::Preview(preview)],
+            ..Default::default()
+        });
+        let mut message = Message::default();
+        fill(&mut message, &paid);
+        assert!(!message.covered().contains("лес"), "{}", message.covered());
     }
 }

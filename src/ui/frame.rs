@@ -243,7 +243,7 @@ impl Render for Rustgram {
         let above = dialog.is_some() || viewer.is_some() || story.is_some() || folder_menu.is_some();
         let covered = above
             || [menu.is_some(), commands.is_some(), topic_menu.is_some(), chat_menu.is_some(), profile_menu.is_some()].contains(&true)
-            || [photos.is_some(), send_menu.is_some(), member_menu.is_some(), drawer.is_some()].contains(&true)
+            || [photos.is_some(), send_menu.is_some(), member_menu.is_some(), drawer.is_some(), self.has_corner_menu()].contains(&true)
             || article.is_some()
             || settings.is_some();
         let frame = div()
@@ -377,6 +377,7 @@ impl Rustgram {
         if self.take_hints()
             || self.take_inline()
             || self.close_room_menus()
+            || self.close_corner_menu()
             || self.send_menu.take().is_some()
             || self.filter_menu.take().is_some()
             || self.member_menu.take().is_some()
