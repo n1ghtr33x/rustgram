@@ -86,8 +86,10 @@ pub struct Layout {
     pub themes: Themes,
     /// The family that everything is written in, if not the usual one
     pub font: Option<String>,
-    /// English words and not Russian ones. Only `main` looks at it, at the launch.
+    /// The code of the language of the interface, or nothing for Russian
     pub language: String,
+    /// The scale of the interface in percent, if it is not that of Windows
+    pub scale: Option<u32>,
     /// Size of the text in messages
     pub text: Option<u32>,
     /// Enter starts a new line
@@ -265,6 +267,7 @@ impl Layout {
         }
         // The words have to be known before the first of them.
         crate::kit::lang_pack::start(&layout.language, &layout.folder());
+        crate::kit::scale::start(layout.scale);
         layout.themes.follow_system();
         layout.share_microphone();
         layout.apply();
@@ -433,6 +436,7 @@ impl Layout {
                         _ => layout.viewer = place,
                     }
                 }
+                ("scale", value) => layout.scale = value.parse().ok().and_then(crate::kit::scale::known),
                 ("text_size", value) => {
                     let size = value.parse().ok();
                     layout.text = size.filter(|size| crate::settings::window::SIZES.contains(size));
@@ -505,6 +509,7 @@ impl Layout {
             + &device("camera", &self.camera)
             + &device("device_name", &self.device);
         let size = self.text.map(|size| format!("text_size = {size}\n")).unwrap_or_default();
+        let size = self.scale.map(|scale| format!("scale = {scale}\n")).unwrap_or_default() + &size;
         let Themes { day, night, .. } = self.themes;
         let (day, night, theme) = (day.name(), night.name(), self.themes.theme().name());
         let theme = format!("theme_day = {day}\ntheme_night = {night}\ntheme = {theme}\n");
@@ -567,10 +572,19 @@ impl Layout {
     /// Puts a new window where the last one was.
     pub fn place(&self, options: &mut WindowOptions, cx: &App) {
         let displays = cx.displays();
-        let areas: Vec<[f32; 4]> = displays.iter().map(|d| numbers(&d.visible_bounds())).collect();
-        let Some((at, [x, y, w, h])) = self.window.and_then(|window| fit(window, &areas)) else {
+        // The place is counted in the dots of our scale, GPUI wants those of Windows.
+        let by: Vec<f32> = displays.iter().map(crate::kit::scale::against).collect();
+        let areas = displays.iter().zip(&by).map(|(d, by)| numbers(&d.visible_bounds()).map(|n| n / by));
+        let areas: Vec<[f32; 4]> = areas.collect();
+        // The very first window is larger with a larger scale too.
+        let usual = options.window_bounds.filter(|_| self.scale.is_some()).map(|bounds| {
+            let size = bounds.get_bounds().size;
+            [f32::MIN, 0., size.width.as_f32(), size.height.as_f32()]
+        });
+        let Some((at, place)) = self.window.or(usual).and_then(|window| fit(window, &areas)) else {
             return;
         };
+        let [x, y, w, h] = place.map(|n| n * by[at]);
         let bounds = Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
         // A hidden window has to stay as it is.
         let maximized = self.maximized && !crate::app::hidden::on();
@@ -894,6 +908,9 @@ mod tests {
             let layout = Layout { folders_look, ..Layout::default() };
             assert_eq!(Layout::parse(&layout.text()), layout);
         }
+        let layout = Layout { scale: Some(150), ..Layout::default() };
+        assert_eq!(Layout::parse(&layout.text()), layout);
+        assert_eq!(Layout::parse("scale = 7"), Layout::default());
         // Russian is the language until another one is named.
         assert_eq!(Layout::parse("language = ru"), Layout::default());
         let mut layout = Layout::default();

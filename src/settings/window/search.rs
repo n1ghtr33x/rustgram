@@ -175,6 +175,7 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("cache", "очистить кэш память clear cache storage local"),
     ("power", "анимация энергосбережение battery animations power saving"),
     ("proxies", "прокси vpn proxy socks mtproto connection"),
+    ("settings-scale", "масштаб крупнее мельче размер интерфейса zoom size interface ui scale"),
     ("settings-language", "перевод локализация language translate localization"),
     ("translate-show", "перевод кнопка translate button show"),
     ("interface", "язык интерфейса программы перевод локализация interface language translation"),

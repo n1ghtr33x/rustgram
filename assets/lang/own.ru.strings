@@ -1315,3 +1315,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_qr_code" = "QR-код";
 "own_log_out" = "Выйти";
 "own_a_user" = "Пользователь";
+"own_scale_sample_name" = "Борис Харитонов";
+"own_scale_sample_reply" = "Доброе утро!";
+"own_scale_sample_text" = "Не знаете, который час?";

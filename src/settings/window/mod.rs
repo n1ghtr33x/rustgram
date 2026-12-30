@@ -25,6 +25,7 @@ mod privacy;
 mod quick;
 mod rows;
 mod rules;
+mod scale;
 mod search;
 mod shortcuts;
 mod storage;
@@ -258,6 +259,8 @@ pub struct Settings {
     packs: Vec<interface::Tongue>,
     /// The languages whose spelling Windows can check
     spelling: Vec<String>,
+    /// The percent under the pointer while the line of the scale is held
+    scale_tried: Option<u32>,
     faq: Option<Vec<search::Finding>>,
     menu: Option<(Point<Pixels>, Menu)>,
 }

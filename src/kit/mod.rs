@@ -12,6 +12,7 @@ pub mod lang;
 pub mod lang_pack;
 pub mod particles;
 pub mod radial;
+pub mod scale;
 pub mod scroll;
 pub mod shadow;
 pub mod spelling;

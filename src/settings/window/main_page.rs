@@ -449,6 +449,8 @@ impl Rustgram {
         let language = self.interface_name();
         body.push(link("settings-language", "menu_translate", t("lng_settings_language"), language, Page::Language));
         body.push(gap().into_any_element());
+        body.extend(self.scale_rows(scale, cx));
+        body.push(gap().into_any_element());
         body.push(note(format!("Rustgram {}", env!("CARGO_PKG_VERSION"))).pt(px(10.)).into_any_element());
         body
     }
