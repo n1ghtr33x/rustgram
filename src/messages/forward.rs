@@ -131,8 +131,7 @@ impl Rustgram {
         let targets = self.targets(query, if looking { ALL } else { self.passing.folder });
         let marked = !chosen.is_empty();
         let list = self.picker(targets, chosen, cx, move |this, id, window, cx| match marked {
-            // One of its topics would have to be chosen.
-            true if this.chat(id).is_some_and(|chat| chat.forum) => {}
+            true if this.passing_parts(id) => {}
             true => pick(this, id, window, cx),
             false => this.passing_choose(id, window, cx),
         });

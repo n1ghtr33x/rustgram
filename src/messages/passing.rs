@@ -115,7 +115,10 @@ fn next(nameless: bool, bare: bool, captions: usize) -> (bool, bool) {
 impl Rustgram {
     fn passing_key(&self) -> Option<(i64, i64)> {
         let chat = self.selected.filter(|_| self.can_write())?;
-        Some((chat, self.thread.as_ref().map_or(0, |thread| thread.root)))
+        // Somebody was chosen among those who write to a channel after the
+        // chat with all of them.
+        let talk = |thread: &&crate::ui::Thread| !(thread.direct && self.passing.waiting.contains_key(&(chat, 0)));
+        Some((chat, self.thread.as_ref().filter(talk).map_or(0, |thread| thread.root)))
     }
 
     /// The messages as they are now: what has been edited since has its new
@@ -324,6 +327,12 @@ impl Rustgram {
         self.passing.ways = None;
     }
 
+    /// Whether a part of the chat has to be chosen for what is passed on: a
+    /// topic, or somebody who writes to the user's channel.
+    pub fn passing_parts(&self, chat: i64) -> bool {
+        self.letters.is_ours(chat) || self.chat(chat).is_some_and(|chat| chat.forum)
+    }
+
     /// A chat in the box was clicked while none was marked: it opens and the
     /// messages wait there. The user's own notes get them at once.
     pub fn passing_choose(&mut self, to: i64, window: &mut Window, cx: &mut Context<Self>) {
@@ -365,6 +374,10 @@ impl Rustgram {
         }
         let bare = bare && parcel.nameless;
         self.passing.waiting.insert((to, topic as i64), Waiting { parcel, bare });
+        if self.letters.is_ours(to) {
+            // chooseMonoforumSublist: they wait for whom they go to.
+            return self.ask_talks(to, window, cx);
+        }
         window.focus(&gpui::Focusable::focus_handle(self.composer.read(cx), cx), cx);
         cx.notify();
     }
@@ -393,7 +406,7 @@ impl Rustgram {
 
     /// The right button marks a chat, so that more of them can follow.
     pub fn passing_mark(&mut self, id: i64, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let forum = self.chat(id).is_some_and(|chat| chat.forum);
+        let forum = self.passing_parts(id);
         if matches!(&self.dialog, Some(Dialog::Forward { to, .. }) if !forum && !to.contains(&id)) {
             self.passing.mark = Some((id, at));
             cx.notify();
