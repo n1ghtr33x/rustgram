@@ -95,6 +95,8 @@ struct Cache {
     /// Nothing until they have been counted
     sizes: Option<Sizes>,
     chosen: [bool; PARTS],
+    /// The parts that the user has been asked about
+    asked: Vec<usize>,
     /// The last chosen part does not go out: when it was pressed, and how often.
     refused: (usize, usize),
     /// The size of the disk and what is free on it
@@ -105,7 +107,7 @@ struct Cache {
 
 thread_local! {
     static CACHE: RefCell<Cache> =
-        const { RefCell::new(Cache { sizes: None, chosen: [true; PARTS], refused: (0, 0), disk: (0, 0), trimmed: None }) };
+        const { RefCell::new(Cache { sizes: None, chosen: [true; PARTS], asked: Vec::new(), refused: (0, 0), disk: (0, 0), trimmed: None }) };
     /// The limits that the user has chosen: megabytes in all, megabytes of
     /// large files, and days, or 0 for ever. Nothing is deleted without them.
     static LIMITS: Cell<Option<[u32; 3]>> = const { Cell::new(None) };
@@ -201,12 +203,20 @@ pub(super) fn read(name: &str, value: &str) -> bool {
     name == "cache_limits"
 }
 
-/// What is asked before the chosen parts are cleared
+/// The parts that are cleared: those that are chosen and have something
+fn cleared(cache: &Cache) -> Vec<usize> {
+    let sizes = cache.sizes.unwrap_or_default();
+    (0..PARTS).filter(|part| cache.chosen[*part] && sizes[*part] > 0).collect()
+}
+
+/// What is asked before the chosen parts are cleared. Only what it names is cleared then.
 pub fn question() -> String {
-    let (chosen, sizes) = CACHE.with_borrow(|cache| (cache.chosen, cache.sizes.unwrap_or_default()));
-    let parts = || (0..PARTS).filter(|part| chosen[*part] && sizes[*part] > 0);
-    let size = model::file_size(parts().map(|part| sizes[part]).sum());
-    let names: Vec<&str> = parts().map(|part| t(NAMES[part].0)).collect();
+    let (parts, sizes) = CACHE.with_borrow_mut(|cache| {
+        cache.asked = cleared(cache);
+        (cache.asked.clone(), cache.sizes.unwrap_or_default())
+    });
+    let size = model::file_size(parts.iter().map(|part| sizes[*part]).sum());
+    let names: Vec<&str> = parts.iter().map(|part| t(NAMES[*part].0)).collect();
     tf("own_cache_clear_sure", &[("size", &size), ("kinds", &names.join(", "))])
 }
 
@@ -423,9 +433,7 @@ impl Rustgram {
     /// A press on the row of a part. The last one stays (toggleSelected).
     fn toggle_cache(&mut self, part: usize, cx: &mut Context<Self>) {
         CACHE.with_borrow_mut(|cache| {
-            let sizes = cache.sizes.unwrap_or_default();
-            let chosen = (0..PARTS).filter(|part| cache.chosen[*part] && sizes[*part] > 0).count();
-            if cache.chosen[part] && chosen <= 1 {
+            if cache.chosen[part] && cleared(cache).len() <= 1 {
                 cache.refused = (part, cache.refused.1 + 1);
             } else {
                 cache.chosen[part] = !cache.chosen[part];
@@ -434,10 +442,14 @@ impl Rustgram {
         cx.notify();
     }
 
-    /// What is chosen in the box is cleared. Tells how much of it is gone.
+    /// What the user has been asked about is cleared. Tells how much of it is gone.
     pub fn clear_cache(&mut self, cx: &mut Context<Self>) {
-        let chosen = CACHE.with_borrow(|cache| cache.chosen);
-        let parts = (0..PARTS).filter(|part| chosen[*part]);
+        let parts = CACHE.with_borrow_mut(|cache| std::mem::take(&mut cache.asked));
+        // To TDLib no types would mean every type.
+        if parts.is_empty() {
+            return self.storage_cleared(cx);
+        }
+        let parts = parts.into_iter();
         let Some(client) = self.client() else {
             let freed = CACHE.with_borrow_mut(|cache| {
                 let sizes = cache.sizes.get_or_insert(MADE_UP);
@@ -613,7 +625,12 @@ impl Rustgram {
                     cx.notify();
                 });
             });
-            div().child(named(t(name), limit_text(limit, now[limit]))).child(slider)
+            // Until the user has chosen nothing is deleted, however much there is.
+            let text = match LIMITS.get() {
+                None if limit < 2 => t("own_cache_no_limit").into(),
+                _ => limit_text(limit, now[limit]),
+            };
+            div().child(named(t(name), text)).child(slider)
         });
         sliders.collect()
     }
@@ -622,6 +639,18 @@ impl Rustgram {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_what_the_question_names_is_cleared() {
+        let part = |cache: &mut Cache| (cache.chosen, cache.sizes) = ([true, false, true, true, true], Some([5, 5, 0, 5, 0]));
+        CACHE.with_borrow_mut(part);
+        let named = question();
+        assert_eq!(CACHE.with_borrow(|cache| cache.asked.clone()), [0, 3]);
+        assert!(named.contains(t(NAMES[3].0)) && !named.contains(t(NAMES[2].0)));
+        // Something has come of another kind since.
+        CACHE.with_borrow_mut(|cache| cache.sizes = Some([5; PARTS]));
+        assert_eq!(CACHE.with_borrow(|cache| cache.asked.clone()), [0, 3]);
+    }
 
     #[test]
     fn limits_go_in_steps_and_keep_room_for_each_other() {

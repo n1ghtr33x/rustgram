@@ -347,7 +347,7 @@ impl Rustgram {
         };
         div()
             .text_size(px(14.))
-            .child(pick("path-usual", "lng_download_path_default_radio", *place == Place::Usual, Place::Usual, cx))
+            .child(pick("path-usual", "own_download_path_usual", *place == Place::Usual, Place::Usual, cx))
             .child(pick("path-cache", "lng_download_path_temp_radio", *place == Place::Cache, Place::Cache, cx))
             .child(
                 choice("path-own", t("lng_download_path_dir_radio"), own)

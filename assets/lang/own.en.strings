@@ -28,4 +28,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_intro_code_again" = "Send the code again";
 "own_intro_wait" = "Please wait...";
 "own_downloads_left" = "Some files are outside the download folder, they were left on the disk";
+"own_download_path_usual" = "Rustgram folder in system «Downloads»";
+"own_cache_no_limit" = "None";
 "own_cache_clear_sure" = "Delete {size} from this computer?\n{kinds}\n\nThe files stay in Telegram. What was saved to the downloads folder stays too.";
