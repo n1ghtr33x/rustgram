@@ -1433,7 +1433,7 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_restart_to_encrypt" = "The messages that are already on the disk will be encrypted at the next start of the program. Restart it now?";
 "own_the_chats_are_not_encrypted" = "The chats on this disk are no longer encrypted";
 "own_wait_until_it_is_done" = "Wait until the last change is done";
-"own_sign_in_everywhere_first" = "First sign in to every account in this window";
+"own_sign_in_everywhere_first" = "First sign in to every account";
 "own_could_not_delete_the_chats" = "Could not delete the chats from the disk. Try again";
 "own_the_key_does_not_fit" = "The chats of this account are encrypted with a key that is not on this computer any more. To use the account here, close the program, delete the folder {folder} and sign in again. Everything but secret chats is still in Telegram.";
 "own_could_not_set_the_photo" = "Could not set the photo";
