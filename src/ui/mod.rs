@@ -242,6 +242,7 @@ pub struct Rustgram {
     pub names: crate::people::names::Names,
     pub albums: crate::stories::albums::Albums,
     pub tales: crate::stories::hidden::Tales,
+    pub media_boxes: std::cell::RefCell<crate::media::boxes::Boxes>,
     /// The reaction of a double click, once Telegram has told it
     pub quick: Option<model::ReactionKind>,
     pub reactions: crate::settings::window::Reactions,
@@ -711,6 +712,7 @@ impl Rustgram {
             panel: Panel::new(panel_find),
             photos: Vec::new(),
             editor: Default::default(),
+            media_boxes: Default::default(),
             as_files: false,
             veil: false,
             caption,

@@ -186,7 +186,7 @@ impl Rustgram {
             body.extend([gap().into_any_element(), head(t("lng_notification_reactions_title")).into_any_element()]);
             for (id, label, source, story) in [
                 ("react-messages", t("own_reactions_to_messages"), &now.message_reaction_source, false),
-                ("react-stories", t("lng_stats_overview_mean_story_reactions_count"), &now.story_reaction_source, true),
+                ("react-stories", t("own_reactions_to_stories"), &now.story_reaction_source, true),
             ] {
                 body.push(
                     row(id, label, crate::chats::greet::source_name(source).into())

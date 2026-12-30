@@ -1096,10 +1096,10 @@ impl Rustgram {
     /// StoryDraftsBox: a click goes on with one, which stays here until it is
     /// published, and the link beside it throws it away.
     fn story_drafts_box(&self, cx: &mut Context<Self>) -> Div {
-        if self.tales.drafts.is_empty() {
+        if self.tales.waiting().next().is_none() {
             return div().text_color(c("windowSubTextFg")).child(t("lng_story_drafts_empty"));
         }
-        div().children(self.tales.drafts.iter().enumerate().map(|(at, draft)| {
+        div().children(self.tales.waiting().enumerate().map(|(at, draft)| {
             let kind = if draft.is_film() { "lng_story_draft_video" } else { "lng_story_draft_photo" };
             let about = match draft.words.text.lines().next() {
                 Some(line) if !line.is_empty() => line.to_string(),
@@ -1279,7 +1279,7 @@ mod tests {
             let picture = RgbImage::from_pixel(640, 480, Rgb([200, 40, 40]));
             film.picture(&picture, Duration::from_millis(n * 100)).unwrap();
         }
-        let tone = |n: u32| ((n as f32 / 48000. * 440. * 6.283).sin() * 9000.) as i16;
+        let tone = |n: u32| ((n as f32 / 48000. * 440. * std::f32::consts::TAU).sin() * 9000.) as i16;
         film.sound(&(0..96000).map(tone).collect::<Vec<_>>()).unwrap();
         film.finish().unwrap();
 

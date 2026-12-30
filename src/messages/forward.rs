@@ -56,6 +56,10 @@ pub fn finding(cx: &mut Context<Rustgram>) -> Entity<TextInput> {
     find
 }
 
+/// What is around the list in the box with the most of it: the title, the
+/// search, the folders, the mark below and the buttons
+const AROUND: f32 = 380.;
+
 impl Rustgram {
     pub fn chat_name(&self, id: i64) -> String {
         if let Some(chat) = self.chat(id) {
@@ -172,12 +176,12 @@ impl Rustgram {
     ) -> Div {
         let empty = targets.is_empty();
         // The arrows choose a row and Enter takes it: `kit/boxes.rs`.
-        let (cursor, scroll) = {
+        let (cursor, scroll, whole) = {
             let taken: crate::app::keys::Pick = std::rc::Rc::new(pick.clone());
             let picker = &mut cx.global_mut::<crate::app::keys::Keys>().picker;
             picker.at = picker.at.filter(|at| *at < targets.len());
             (picker.rows, picker.pick) = (targets.clone(), Some(taken));
-            (picker.at, picker.scroll.clone())
+            (picker.at, picker.scroll.clone(), picker.window)
         };
         let rows = targets.into_iter().enumerate().map(|(at, id)| {
             let pick = pick.clone();
@@ -194,13 +198,14 @@ impl Rustgram {
                     this.passing_mark(id, event.position, cx)
                 }))
         });
-        // The box has to fit into the smallest window with all that is around it.
         let height = match &self.dialog {
             Some(Dialog::Forward { to, .. }) if to.is_empty() => 320. - 33.,
             Some(Dialog::Forward { .. }) => 180.,
             Some(Dialog::Hand(hand)) => hand.list_height(),
             _ => 320.,
         };
+        // The box has to fit into the window with all that is around the list.
+        let height = height.min((whole - AROUND).max(120.));
         let list = div()
             .id("pick")
             .track_scroll(&scroll)

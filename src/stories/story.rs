@@ -439,7 +439,7 @@ impl Rustgram {
         let (chat, id) = story.now();
         self.leave_story(chat, id, cx);
         self.stop_playing(cx);
-        self.story_reply.update(cx, |input, cx| input.set("", cx));
+        self.story_reply_keep((chat, id), cx);
         // They were for the author, not for the chat under the story.
         if !self.photos.is_empty() {
             self.cancel_photos(window, cx);
@@ -466,7 +466,8 @@ impl Rustgram {
         (watching.layer, watching.viewers, watching.burst) = (Layer::None, None, None);
         let (chat, id) = watching.now();
         self.stop_playing(cx);
-        self.story_reply.update(cx, |input, cx| input.set("", cx));
+        let written = self.tales.replies.remove(&(chat, id)).unwrap_or_default();
+        self.story_reply.update(cx, |input, cx| input.put(&written, cx));
         if self.td.is_some() {
             self.load_story(chat, id, cx);
         } else {
@@ -510,6 +511,7 @@ impl Rustgram {
         }
         (watching.who, watching.at) = (who, at);
         self.leave_story(chat, id, cx);
+        self.story_reply_keep((chat, id), cx);
         self.show_story(cx);
     }
 

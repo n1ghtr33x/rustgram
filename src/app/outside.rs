@@ -103,6 +103,8 @@ impl Shell {
             this.close_story(window, cx);
             // hideSettingsAndLayer
             (this.settings, this.drawer) = (None, false);
+            // It is asked here, and not in the window of a call.
+            this.windows.asks &= this.dialog.is_some();
             Keys::guard_enter(cx);
             if let Some(files) = link.strip_prefix(SEND) {
                 let files = files.lines().skip(1).map(Into::into).collect();

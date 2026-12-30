@@ -800,7 +800,7 @@ pub fn poll_view(
                         let _ = view.update(cx, |this, cx| this.submit_picks(chat, id, cx));
                     })
                 })
-                .child(if ready { t("lng_view_button_boost").to_string() } else { total })
+                .child(if ready { t("lng_polls_submit_votes").to_string() } else { total })
                 .into_any_element()
         } else {
             div().mt(px(4.)).text_color(dim).child(total).into_any_element()

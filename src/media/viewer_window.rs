@@ -121,8 +121,8 @@ impl Rustgram {
     pub(super) fn viewer_make_way(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.viewer_covers() {
             self.close_viewer(window, cx);
-        } else if !hidden::on() {
-            window.activate_window();
+        } else {
+            crate::app::tray::show(window, cx);
         }
     }
 

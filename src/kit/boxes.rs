@@ -870,6 +870,7 @@ impl Rustgram {
             window.request_animation_frame();
             self.dialog = Some(last);
         }
+        cx.global_mut::<crate::app::keys::Keys>().picker.window = window.viewport_size().height.as_f32();
         let drawn = anim::with_seen(seen, || self.render_dialog(scale, cx));
         if seen.is_some() {
             self.dialog = None;
@@ -1015,10 +1016,8 @@ impl Rustgram {
                 let list = self.chat_picker("", &[], cx, move |this, to, window, cx| {
                     this.close_dialog(window, cx);
                     this.open(to, window, cx);
-                    // A group with topics shows them, and one of them has to be opened.
-                    if this.selected == Some(to) {
-                        this.attach(sent.iter().cloned().map(crate::media::attach::Source::File).collect(), window, cx);
-                    }
+                    let files = sent.iter().cloned().map(crate::media::attach::Source::File).collect();
+                    this.attach_there(to, files, window, cx);
                 });
                 let names: Vec<_> = files.iter().filter_map(|file| file.file_name()).map(|name| name.to_string_lossy()).collect();
                 let preview = text(names.join(", ")).line_clamp(3);

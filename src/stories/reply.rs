@@ -108,6 +108,15 @@ impl Rustgram {
         self.story_say(text, cx);
     }
 
+    /// What was not sent waits in the field of its story.
+    pub fn story_reply_keep(&mut self, story: (i64, i32), cx: &mut Context<Self>) {
+        let text = self.story_reply.read(cx).written().trim();
+        if !text.text.is_empty() {
+            self.tales.replies.insert(story, text);
+        }
+        self.story_reply.update(cx, |input, cx| input.set("", cx));
+    }
+
     /// Answers the story with words.
     pub fn story_say(&mut self, text: Written, cx: &mut Context<Self>) {
         let content = InputMessageContent::InputMessageText(types::InputMessageText {
@@ -202,6 +211,7 @@ impl Rustgram {
             story_id: id,
         });
         let options = self.how_for(chat).options();
+        let typed = matches!(content, InputMessageContent::InputMessageText(_)).then_some(text);
         cx.spawn(async move |this, cx| {
             let words = match &mut content {
                 InputMessageContent::InputMessageText(m) => Some(&mut m.text),
@@ -214,13 +224,28 @@ impl Rustgram {
                 markdown(words, client).await;
             }
             let sent = functions::send_message(chat, None, Some(story), options, content, client).await;
-            let said = match sent {
-                Ok(_) => t("lng_stories_reply_sent").to_string(),
-                Err(error) => error.message,
-            };
-            let _ = this.update(cx, |this, cx| this.notify_user(said, cx));
+            let _ = this.update(cx, |this, cx| {
+                let said = match sent {
+                    Ok(_) => t("lng_stories_reply_sent").to_string(),
+                    Err(error) => {
+                        this.story_reply_back((chat, id), typed, cx);
+                        error.message
+                    }
+                };
+                this.notify_user(said, cx)
+            });
         })
         .detach();
+    }
+
+    /// The words could not be sent and return, unless something else was written.
+    fn story_reply_back(&mut self, story: (i64, i32), words: Option<Written>, cx: &mut Context<Self>) {
+        let Some(words) = words else { return };
+        if self.story.as_ref().is_none_or(|watching| watching.now() != story) {
+            self.tales.replies.entry(story).or_insert(words);
+        } else if self.story_reply.read(cx).text().is_empty() {
+            self.story_reply.update(cx, |input, cx| input.put(&words, cx));
+        }
     }
 
     /// The button for a reaction. A click gives a heart or takes the reaction

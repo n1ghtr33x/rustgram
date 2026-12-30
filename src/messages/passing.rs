@@ -364,9 +364,12 @@ impl Rustgram {
             topic => self.open_topic(to, topic, 0, window, cx),
         }
         let bare = bare && parcel.nameless;
-        self.passing.waiting.insert((to, topic as i64), Waiting { parcel, bare });
-        window.focus(&gpui::Focusable::focus_handle(self.composer.read(cx), cx), cx);
-        cx.notify();
+        let put = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            this.passing.waiting.insert((to, topic as i64), Waiting { parcel, bare });
+            window.focus(&gpui::Focusable::focus_handle(this.composer.read(cx), cx), cx);
+            cx.notify();
+        };
+        self.room_then(put, window, cx);
     }
 
     /// The box sends to all the chats that are marked in it.

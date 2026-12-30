@@ -711,8 +711,11 @@ impl Rustgram {
                 tell(self, true, "phone_requested", "sent");
             }
             Asked::Status { emoji, until } => {
-                self.put_status(Some(emoji), until, cx);
-                self.answer_app("emoji_status_set", Value::Null);
+                let then = move |this: &mut Self, error: Option<String>| match error {
+                    None => this.answer_late(serial, "emoji_status_set", Value::Null),
+                    Some(error) => this.answer_late(serial, "emoji_status_failed", json!({ "error": error })),
+                };
+                self.put_status_then(Some(emoji), until, then, cx);
             }
             Asked::StatusAccess => {
                 let name = "emoji_status_access_requested";

@@ -1,8 +1,9 @@
 //! Whose stories are hidden in the archive. data_stories.cpp
 
-use crate::{stories::{post::Draft, stealth::Until, story::Stories, uploads::Upload}, telegram::model::ARCHIVE, ui::Rustgram};
+use crate::{stories::{post::Draft, stealth::Until, story::Stories, uploads::Upload}, telegram::{model::ARCHIVE, written::Written}, ui::Rustgram};
 
 use gpui::Context;
+use std::collections::HashMap;
 
 /// What is known of the stories besides those above the chats
 #[derive(Default)]
@@ -15,6 +16,8 @@ pub struct Tales {
     /// Stories that the user has put aside, the newest first
     // ponytail: gone with the program; write them to the disk if that is missed.
     pub drafts: Vec<Draft>,
+    /// Answers that were written and not sent, by the story
+    pub replies: HashMap<(i64, i32), Written>,
     /// The made-up upload that goes wrong has done so.
     pub failed_once: bool,
     /// Those of the user that are at the top of the profile

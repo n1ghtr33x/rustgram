@@ -736,6 +736,10 @@ impl Rustgram {
         if !crate::app::tray::is_visible(window) {
             return false;
         }
+        // The window of the viewer has a place of its own.
+        if self.windows.viewer.is_some() && self.viewer_is_here(window) {
+            return false;
+        }
         let (bounds, maximized) = match window.window_bounds() {
             WindowBounds::Windowed(bounds) => (bounds, false),
             WindowBounds::Maximized(bounds) => (bounds, true),

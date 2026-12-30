@@ -179,6 +179,10 @@ impl Rustgram {
     /// other proxies are checked meanwhile, and when the time is over the
     /// first one that has answered is turned on.
     pub fn proxy_broken(&mut self, since: Instant, cx: &mut Context<Self>) {
+        // The main window of the account hears the same.
+        if self.windows.kind.is_some() {
+            return;
+        }
         self.proxy_of_windows(false, cx);
         let Some(client) = self.client().filter(|_| self.layout.proxy_switch) else { return };
         let still = move |this: &mut Self| {

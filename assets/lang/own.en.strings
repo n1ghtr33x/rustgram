@@ -1415,3 +1415,4 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_time" = "Time";
 "own_kind" = "Type";
 "own_notifications" = "Notifications";
+"own_reactions_to_stories" = "Reactions to stories";

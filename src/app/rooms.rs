@@ -17,14 +17,16 @@ use crate::{
         lang::t,
         theme::{c, font::FONT},
     },
+    media::attach::Attachment,
     telegram::{
-        model::{ALL, ARCHIVE},
+        model::{ALL, ARCHIVE, Message},
         requests,
+        written::Written,
     },
     ui::{Rustgram, TITLE, Thread},
 };
 use gpui::{
-    AnyElement, App, AppContext, AsyncApp, BoxShadow, ClickEvent, Context, Entity, FontWeight, MouseButton, Render,
+    AnyElement, App, AppContext, AsyncApp, BoxShadow, ClickEvent, Context, Entity, Focusable, FontWeight, MouseButton, Render,
     Task, TitlebarOptions, WeakEntity, Window, WindowHandle, WindowOptions, div, prelude::*,
     px, size,
 };
@@ -156,6 +158,23 @@ impl State {
     }
 }
 
+/// What is done in a chat as soon as it is open
+type Then = Box<dyn FnOnce(&mut Rustgram, &mut Window, &mut Context<Rustgram>)>;
+
+thread_local! {
+    /// The chat opens in another window of that account, and this goes along.
+    static THEN: RefCell<Option<(u32, Then)>> = const { RefCell::new(None) };
+}
+
+/// What was not sent yet when a window had to close
+struct Unsent {
+    photos: Vec<Attachment>,
+    /// Whether they go as files, and covered
+    how: (bool, bool),
+    caption: Written,
+    edit: Option<(Message, Written)>,
+}
+
 /// All windows beside the main one, for everybody
 pub type All = Rc<RefCell<Vec<Open>>>;
 
@@ -215,6 +234,9 @@ pub struct Rooms {
     closed: Vec<Closed>,
     /// Those that wait until the passcode is typed
     behind: Vec<Closed>,
+    /// Those that come back right now
+    coming: Vec<Closed>,
+    unsent: Vec<(u32, Kind, Unsent)>,
     /// Those of the last time that have not been opened again
     waiting: Vec<Closed>,
     back: Back,
@@ -280,7 +302,7 @@ impl Room {
                 this.windows.first = message;
                 this.room_show(window, cx);
             }
-            this.put_carried(cx);
+            this.room_does(window, cx);
         });
         if !hidden::on() {
             window.activate_window();
@@ -377,6 +399,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.rooms.coming.retain(|closed| (closed.number, closed.kind) != (number, kind));
         let Ok(view) = room.read_with(cx, |room, _| room.view.clone()) else { return };
         if self.lock.is_some() || self.room_of(number, kind).is_some() {
             let _ = room.update(cx, |_, window, _| window.remove_window());
@@ -390,8 +413,10 @@ impl Shell {
         cx.observe_release(&view, move |shell, this, cx| {
             shell.rooms_note(cx);
             shell.rooms.all.borrow_mut().retain(|open| (open.number, open.kind) != (number, kind));
-            // Behind the passcode it waits elsewhere.
-            if let Some(place) = this.layout.spot().filter(|_| shell.lock.is_none()) {
+            // Behind the passcode it waits elsewhere, and without its account
+            // it never comes back.
+            let back = shell.lock.is_none() && shell.views().any(|view| view.read(cx).number == number);
+            if let Some(place) = this.layout.spot().filter(|_| back) {
                 shell.rooms.closed.push(Closed { number, kind, place });
                 let more = shell.rooms.closed.len().saturating_sub(CLOSED);
                 shell.rooms.closed.drain(..more);
@@ -400,6 +425,10 @@ impl Shell {
         .detach();
         let settings = view.read(cx).layout.clone();
         self.rooms.all.borrow_mut().push(Open { number, kind, view: view.downgrade(), window: room, settings });
+        if let Some(at) = self.rooms.unsent.iter().position(|(of, what, _)| (*of, *what) == (number, kind)) {
+            let (.., unsent) = self.rooms.unsent.swap_remove(at);
+            let _ = room.update(cx, |room, window, cx| room.view.update(cx, |this, cx| this.room_resume(unsent, window, cx)));
+        }
         self.rooms_tell(cx);
         self.rooms_note(cx);
     }
@@ -411,7 +440,7 @@ impl Shell {
             Some(Closed { number: open.number, kind: open.kind, place })
         };
         let open: Vec<_> = self.rooms.all.borrow().iter().filter_map(spot).collect();
-        let more = self.rooms.behind.iter().chain(&self.rooms.waiting);
+        let more = self.rooms.behind.iter().chain(&self.rooms.waiting).chain(&self.rooms.coming);
         let mut there = open;
         for closed in more {
             if !there.iter().any(|open| (open.number, open.kind) == (closed.number, closed.kind)) {
@@ -502,7 +531,7 @@ impl Shell {
 
     /// startStep: TDLib is asked for the chat of a window first.
     fn room_back(&mut self, closed: Closed, window: &mut Window, cx: &mut Context<Self>) {
-        let Closed { number, kind, place } = closed;
+        let Closed { number, kind, place } = closed.clone();
         // It has moved into the main window.
         if kind == Kind::Account && number == self.view().read(cx).number {
             return;
@@ -510,6 +539,7 @@ impl Shell {
         let Some(view) = self.views().find(|view| view.read(cx).number == number) else { return };
         let there = kind.chat().is_none_or(|id| view.read(cx).chat(id).is_some());
         let ask = view.read(cx).client().zip(kind.chat()).filter(|_| !there);
+        self.rooms.coming.push(closed);
         cx.spawn_in(window, async move |shell, cx| {
             let there = match ask {
                 Some((client, id)) => functions::get_chat(id, client).await.is_ok(),
@@ -518,6 +548,7 @@ impl Shell {
             let _ = shell.update_in(cx, |shell, window, cx| match there {
                 true => shell.room_open(number, (kind, 0), Some(place), window, cx),
                 false => {
+                    shell.rooms.coming.retain(|closed| (closed.number, closed.kind) != (number, kind));
                     let words = t("lng_restore_windows_unavailable");
                     shell.view().update(cx, |this, cx| this.notify_user(words.into(), cx));
                 }
@@ -719,7 +750,7 @@ impl Shell {
                     0 => this.open(chat, window, cx),
                     _ => this.show_message(chat, message, window, cx),
                 }
-                this.put_carried(cx);
+                this.room_does(window, cx);
             });
             if !hidden::on() {
                 window.activate_window();
@@ -762,10 +793,11 @@ impl Shell {
         self.rooms_close(|open| open.number == number && (over || open.kind != Kind::Account), cx);
         if over {
             // Its number may be given to another account at the next start.
-            let Rooms { closed, behind, waiting, .. } = &mut self.rooms;
-            for list in [closed, behind, waiting] {
+            let Rooms { closed, behind, waiting, coming, unsent, .. } = &mut self.rooms;
+            for list in [closed, behind, waiting, coming] {
                 list.retain(|closed| closed.number != number);
             }
+            unsent.retain(|(of, ..)| *of != number);
         }
     }
 
@@ -790,14 +822,19 @@ impl Shell {
             }
         }
         if self.lock.is_none() {
-            for Closed { number, kind, place } in std::mem::take(&mut self.rooms.behind) {
-                self.room_open(number, (kind, 0), Some(place), window, cx);
+            for closed in std::mem::take(&mut self.rooms.behind) {
+                self.rooms.coming.push(closed.clone());
+                self.room_open(closed.number, (closed.kind, 0), Some(closed.place), window, cx);
             }
             self.rooms_back(window, cx);
         } else if !self.rooms.all.borrow().is_empty() {
             let waiting = std::mem::take(&mut self.rooms.waiting);
             self.rooms.behind = self.rooms_there(cx);
-            self.rooms.waiting = waiting;
+            (self.rooms.waiting, self.rooms.coming) = (waiting, Vec::new());
+            for open in self.rooms.all.borrow().iter() {
+                let unsent = open.view.upgrade().and_then(|view| view.update(cx, |this, cx| this.room_unsent(cx)));
+                self.rooms.unsent.extend(unsent.map(|unsent| (open.number, open.kind, unsent)));
+            }
             self.rooms_close(|_| true, cx);
         }
     }
@@ -929,6 +966,52 @@ impl Rustgram {
         passed.map(|passed| *passed = message).is_some()
     }
 
+    /// Does something in the chat that was just told to open, wherever it does.
+    pub fn room_then(&mut self, act: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static, window: &mut Window, cx: &mut Context<Self>) {
+        match self.windows.passed {
+            Some(_) => THEN.set(Some((self.number, Box::new(act)))),
+            None => act(self, window, cx),
+        }
+    }
+
+    /// A chat has opened here for another window: what was to be done there is done.
+    pub fn room_does(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.put_carried(cx);
+        if let Some((_, act)) = THEN.take().filter(|(number, _)| *number == self.number) {
+            act(self, window, cx);
+        }
+    }
+
+    /// What a window for one chat has that is not sent yet. The draft is
+    /// saved by itself.
+    fn room_unsent(&mut self, cx: &mut Context<Self>) -> Option<Unsent> {
+        if !self.windows.is_alone() || self.story.is_some() {
+            return None;
+        }
+        let edit = self.editing.clone().map(|message| (message, self.composer.read(cx).written()));
+        let photos = std::mem::take(&mut self.photos);
+        (edit.is_some() || !photos.is_empty()).then(|| Unsent {
+            photos,
+            how: (self.as_files, self.veil),
+            caption: self.caption.read(cx).written(),
+            edit,
+        })
+    }
+
+    fn room_resume(&mut self, unsent: Unsent, window: &mut Window, cx: &mut Context<Self>) {
+        let Unsent { photos, how, caption, edit } = unsent;
+        if let Some((message, text)) = edit {
+            self.start_edit(message, &text, window, cx);
+        }
+        if !photos.is_empty() {
+            self.photos = photos;
+            (self.as_files, self.veil) = how;
+            self.caption.update(cx, |field, cx| field.put(&caption, cx));
+            window.focus(&self.caption.read(cx).focus_handle(cx), cx);
+        }
+        cx.notify();
+    }
+
     /// Shows what the window is for: showByInitialId
     pub fn room_show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.login = None;
@@ -1010,6 +1093,12 @@ impl Rustgram {
         self.play_nothing_later();
         (self.shown, self.active) = (false, false);
         self.switch(None, None, cx);
+        // Stories that are not published yet
+        let tales = std::mem::take(&mut self.tales);
+        let main = self.windows.mains.borrow().iter().find(|(number, _)| *number == self.number).and_then(|(_, view)| view.upgrade());
+        if let Some(main) = main {
+            main.update(cx, |main, _| main.tales.inherit(tales));
+        }
     }
 
     /// Under which name the wallpaper of this window is made: each has its own size
