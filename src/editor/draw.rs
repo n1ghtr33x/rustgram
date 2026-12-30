@@ -562,7 +562,7 @@ mod tests {
         // An arrow points to the right.
         let arrow = baked(thing(form(Shape::Arrow, false), (160., 40.), false));
         assert!(near(*arrow.get_pixel(160, 105), blue) && near(*arrow.get_pixel(40, 105), white));
-        let mut words = Text { text: "HHHH 😀".into(), color: 0, size: 40., look: Look::Framed, face: Face::Default, align: Align::Center };
+        let mut words = Text { text: "HHHH 😀".into(), typed: String::new(), color: 0, size: 40., look: Look::Framed, face: Face::Default, align: Align::Center };
         let size = lay(&words).size;
         assert!(size.0 > 120. && size.1 > 60., "{size:?}");
         let dark = |picture: &RgbImage| picture.pixels().filter(|point| near(**point, [0; 3])).count();

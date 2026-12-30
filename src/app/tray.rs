@@ -98,7 +98,7 @@ pub fn finish_other() -> bool {
 }
 
 fn tip(unread: u32) -> String {
-    if unread == 0 { "Rustgram".into() } else { format!("Rustgram: непрочитанных чатов {unread}") }
+    if unread == 0 { "Rustgram".into() } else { format!("Rustgram: непрочитанных {unread}") }
 }
 
 fn icon_data(window: HWND) -> NOTIFYICONDATAW {
@@ -399,9 +399,13 @@ impl Shell {
 }
 
 impl Rustgram {
+    /// The number of what is unread, as the user wants it counted
     pub fn unread_chats(&self) -> u32 {
+        let (muted, messages) = (self.layout.count_muted, self.layout.count_messages);
         let main = |chat: &&crate::telegram::model::Chat| chat.lists.contains_key(&crate::telegram::model::ALL);
-        self.chats.iter().filter(main).filter(|chat| chat.is_unread() && !chat.muted).count() as u32
+        let chats = self.chats.iter().filter(main).filter(|chat| chat.is_unread() && (muted || !chat.muted));
+        // A chat that was only marked as unread counts for one.
+        chats.map(|chat| if messages { chat.unread.max(1) as u32 } else { 1 }).sum()
     }
 
     pub fn quit(&mut self, window: &Window, cx: &mut Context<Self>) {

@@ -40,7 +40,13 @@ impl Rustgram {
                         if blocked { "Пользователь заблокирован" } else { "Пользователь разблокирован" }
                             .to_string()
                     }
-                    Err(error) => format!("Не получилось: {}", error.message),
+                    Err(error) => {
+                        // The list in the settings has believed it already.
+                        if this.settings.is_some() {
+                            this.load_blocked(false, cx);
+                        }
+                        format!("Не получилось: {}", error.message)
+                    }
                 };
                 this.notify_user(text, cx);
             });

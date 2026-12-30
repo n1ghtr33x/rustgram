@@ -153,19 +153,27 @@ impl Editor {
             ensure!(w > 0 && h > 0, "an empty picture");
             Ok((h as f32 / w as f32, draw::png(&picture)))
         });
+        let ticket = self.coming.clone();
         cx.spawn(async move |this, cx| {
             let ready = work.await;
-            let _ = this.update(cx, |this, cx| match ready {
-                Ok((ratio, png)) if this.paints => {
-                    this.words_done(true, cx);
-                    let width = this.size.0.min(this.size.1) * part;
-                    this.put((width, width * ratio), Body::Picture(png.into()));
-                    cx.notify();
+            let _ = this.update(cx, |this, cx| {
+                // The painting has been cancelled.
+                if !Rc::ptr_eq(&this.coming, &ticket) {
+                    return;
                 }
-                Ok(_) => {}
-                Err(error) => {
-                    eprintln!("photo editor: {error:#}");
-                    let _ = this.owner.update(cx, |app, cx| app.notify_user(t("own_editor_failed").into(), cx));
+                drop(ticket);
+                cx.notify();
+                match ready {
+                    Ok((ratio, png)) if this.paints => {
+                        this.words_done(true, cx);
+                        let width = this.size.0.min(this.size.1) * part;
+                        this.put((width, width * ratio), Body::Picture(png.into()));
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        eprintln!("photo editor: {error:#}");
+                        let _ = this.owner.update(cx, |app, cx| app.notify_user(t("own_editor_failed").into(), cx));
+                    }
                 }
             });
         })
@@ -180,6 +188,7 @@ impl Editor {
 
     fn sticker_put(&mut self, item: StickerItem, cx: &mut Context<Self>) {
         self.menu = None;
+        let ticket = self.coming.clone();
         cx.notify();
         let owner = self.owner.clone();
         cx.spawn(async move |this, cx| {
@@ -202,11 +211,22 @@ impl Editor {
                             Found::File(path) => read_picture(std::fs::read(path)?),
                             Found::Frame(frame) => read_frame(&frame),
                         };
-                        let _ = this.update(cx, |this, cx| this.picture_put(0.5, read, cx));
+                        let _ = this.update(cx, |this, cx| {
+                            if Rc::ptr_eq(&this.coming, &ticket) {
+                                this.picture_put(0.5, read, cx);
+                            }
+                        });
                         return;
                     }
                 }
             }
+            let _ = this.update(cx, |this, cx| {
+                if Rc::ptr_eq(&this.coming, &ticket) {
+                    drop(ticket);
+                    let _ = this.owner.update(cx, |app, cx| app.notify_user("Не удалось скачать файл".into(), cx));
+                    cx.notify();
+                }
+            });
         })
         .detach();
     }

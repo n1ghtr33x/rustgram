@@ -700,7 +700,7 @@ impl Rustgram {
                                     .border_color(c("historyComposeIconFg")),
                             )
                             .id("emoji-panel")
-                            .on_hover(cx.listener(|this, over, _, cx| this.panel_under(false, *over, cx)))
+                            .on_hover(cx.listener(|this, over, window, cx| this.panel_under(false, *over, window, cx)))
                             .on_click(cx.listener(|this, _, _, cx| this.press_panel(cx))),
                         )
                         // send_button.cpp: the button is another one at once, its sign takes universalDuration

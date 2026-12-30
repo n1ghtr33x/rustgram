@@ -247,6 +247,8 @@ pub struct Manage {
 /// What is asked about once more
 #[derive(Clone)]
 pub enum Sure {
+    /// Hiding when the user was seen, which hides it of others too
+    HideSeen(crate::settings::window::Access),
     Ban { chat: i64, user: i64, erase: bool },
     /// Deleting everything a member has written
     Erase { chat: i64, user: i64 },

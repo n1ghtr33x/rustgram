@@ -623,8 +623,17 @@ impl Rustgram {
         // not scrolled to; GPUI does not tell where the focus is drawn.
         let page = self.settings.is_some().then(|| page_focus(cx));
         for _ in 0..i32::abs(steps) {
+            let before = window.focused(cx);
             match &page {
-                Some(page) => step_focus(steps > 0, page, window, cx),
+                Some(page) => {
+                    let past = step_focus(steps > 0, page, window, cx);
+                    let before = before.filter(|before| past && steps.abs() > 1 && page.contains(before, window));
+                    // A whole page of rows ends at the last one: KeyNavigation::select.
+                    if let Some(before) = before {
+                        window.focus(&before, cx);
+                        break;
+                    }
+                }
                 None if steps > 0 => window.focus_next(cx),
                 None => window.focus_prev(cx),
             }

@@ -84,7 +84,7 @@ impl Rustgram {
     }
 
     /// The sound of one chat, unless it is the one of all chats of its kind.
-    fn chat_tune(&self, chat: i64) -> Option<i64> {
+    pub fn chat_tune(&self, chat: i64) -> Option<i64> {
         let settings = self.td.as_ref()?.notify.get(&chat)?;
         (!settings.use_default_sound).then_some(settings.sound_id)
     }
@@ -143,18 +143,23 @@ impl Rustgram {
             }
         }
         if let Some(id) = id {
-            self.play_tune(id, cx);
+            let kind = match whose {
+                Whose::Kind(kind) => Some(kind),
+                Whose::Chat(chat) => self.chat(chat).map(|chat| chat.kind),
+            };
+            self.play_tune(id, self.layout.volume(kind), cx);
         }
         cx.notify();
     }
 
-    /// Plays a sound of notifications; the usual one if it cannot be loaded.
-    pub fn play_tune(&mut self, id: i64, cx: &mut Context<Self>) {
+    /// Plays a sound of notifications, so many percent loud; the usual one if
+    /// it cannot be loaded.
+    pub fn play_tune(&mut self, id: i64, volume: u32, cx: &mut Context<Self>) {
         if id == 0 || std::env::var_os("RUSTGRAM_MUTE").is_some() {
             return;
         }
-        let play = |path: Option<PathBuf>| {
-            std::thread::spawn(move || crate::app::notify::play(path));
+        let play = move |path: Option<PathBuf>| {
+            std::thread::spawn(move || crate::app::notify::play(path, volume));
         };
         let known = self.tunes.paths.get(&id).cloned();
         let client = self.client().filter(|_| id != USUAL && known.is_none());

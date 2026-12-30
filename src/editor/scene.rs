@@ -91,6 +91,8 @@ pub enum Align {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Text {
     pub text: String,
+    /// The same before long lines were wrapped
+    pub typed: String,
     pub color: u32,
     /// The height of the font
     pub size: f32,

@@ -107,7 +107,11 @@ pub fn read(name: &str, value: &str) -> bool {
                 let (time, path) = rest.split_once(' ')?;
                 Some(Kept { file: file.into(), time: time.parse().ok()?, path: path.into() })
             });
-            saves.kept.extend(kept);
+            // Every account reads the settings anew.
+            if let Some(kept) = kept {
+                saves.kept.retain(|old| old.file != kept.file);
+                saves.kept.push(kept);
+            }
             true
         }
         _ => false,
@@ -403,6 +407,17 @@ mod tests {
         assert_eq!(fs::read_to_string(&a).unwrap(), "text");
         assert_eq!(fs::read_to_string(&b).unwrap(), "text");
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_saved_file_is_written_down_once() {
+        // Two accounts read the same settings.
+        for _ in 0..2 {
+            assert!(read("saved_file", "abc 5 C:\\a b.jpg"));
+        }
+        assert!(read("saved_file", "abc 6 C:\\c.jpg") && read("saved_file", "without a time"));
+        let kept = SAVES.with_borrow(|saves| saves.kept.iter().map(|kept| (kept.time, kept.path.clone())).collect::<Vec<_>>());
+        assert_eq!(kept, [(6, PathBuf::from("C:\\c.jpg"))]);
     }
 
     #[test]

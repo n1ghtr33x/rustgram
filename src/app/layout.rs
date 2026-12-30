@@ -41,6 +41,24 @@ pub struct Layout {
     /// Notifications without a sound, and without the text
     pub no_sound: bool,
     pub no_preview: bool,
+    /// And without who has written
+    pub no_names: bool,
+    /// The button of the taskbar does not flash.
+    pub no_flash: bool,
+    /// Only the account in front notifies.
+    pub one_account: bool,
+    /// «Do not disturb» of Windows holds for notifications here too.
+    pub focus_assist: bool,
+    /// The number of what is unread has chats without notifications as well,
+    /// and messages instead of chats.
+    pub count_muted: bool,
+    pub count_messages: bool,
+    /// The numbers of the folders are without them.
+    pub folders_no_muted: bool,
+    /// How loud notifications are, in percent: all of them, then those of
+    /// private chats, groups and channels. Zero stands for the usual.
+    pub loud: [u32; 4],
+    pub place: crate::app::notify::Place,
     pub themes: Themes,
     /// The family that everything is written in, if not the usual one
     pub font: Option<String>,
@@ -50,6 +68,10 @@ pub struct Layout {
     pub text: Option<u32>,
     /// Enter starts a new line
     pub ctrl_enter: bool,
+    /// Messages go without a sound: Core::Settings::sendSilentByDefault
+    pub silent: bool,
+    /// What hiding the last visit costs has been told: lastSeenWarningSeen
+    pub seen_warned: bool,
     /// A double click reacts instead of answering
     pub quick: bool,
     /// A wide chat has the messages of the user at the right too
@@ -71,6 +93,8 @@ pub struct Layout {
     pub microphone: Option<String>,
     pub speaker: Option<String>,
     pub camera: Option<String>,
+    /// What the list of the devices calls this one, if the user has named it
+    pub device: Option<String>,
     /// Takes the echo of loudspeakers out of calls. It costs some of the own voice.
     pub echo_goes: bool,
     /// Leaves the noise of the room in calls
@@ -84,6 +108,8 @@ pub struct Layout {
     pub no_tile_night: bool,
     /// Emoji that were used last, the newest first
     pub recent: Vec<String>,
+    /// The rows of the settings that a search has led to, the last one first
+    pub recent_settings: Vec<String>,
     /// The passcode as `lock.rs` writes it down
     pub lock: Option<String>,
     /// Minutes without a touch before it is asked for
@@ -168,6 +194,12 @@ impl Layout {
         if self.themes.dark { !self.no_tile_night } else { self.tile_day }
     }
 
+    /// How loud a kind of chats notifies, in percent
+    pub fn volume(&self, kind: Option<crate::telegram::model::ChatKind>) -> u32 {
+        let own = kind.map(|kind| self.loud[kind as usize + 1]);
+        [own.unwrap_or(0), self.loud[0]].into_iter().find(|n| *n > 0).unwrap_or(100)
+    }
+
     pub fn text_size(&self) -> u32 {
         self.text.unwrap_or(13)
     }
@@ -180,10 +212,11 @@ impl Layout {
         crate::kit::input::CTRL_ENTER.store(self.ctrl_enter, Ordering::Relaxed);
         crate::kit::anim::STILL.store(self.still, Ordering::Relaxed);
         crate::media::power::apply(self.still);
+        crate::app::notify::set_place(&self.place);
     }
 
     /// The settings that are only written down when they are on
-    fn flags(&mut self) -> [(&'static str, &mut bool); 21] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 30] {
         [
             ("wallpaper_tile", &mut self.tile_day),
             ("wallpaper_night_tile_off", &mut self.no_tile_night),
@@ -192,7 +225,16 @@ impl Layout {
             ("archive_folded", &mut self.archive_folded),
             ("notification_sound_off", &mut self.no_sound),
             ("notification_text_off", &mut self.no_preview),
+            ("notification_name_off", &mut self.no_names),
+            ("notification_flash_off", &mut self.no_flash),
+            ("notification_one_account", &mut self.one_account),
+            ("notification_focus_assist", &mut self.focus_assist),
+            ("unread_with_muted", &mut self.count_muted),
+            ("unread_messages", &mut self.count_messages),
+            ("unread_folders_without_muted", &mut self.folders_no_muted),
             ("send_with_ctrl_enter", &mut self.ctrl_enter),
+            ("send_silently", &mut self.silent),
+            ("last_seen_warned", &mut self.seen_warned),
             ("double_click_reacts", &mut self.quick),
             ("adaptive_wide_off", &mut self.no_wide),
             ("corner_reaction_off", &mut self.no_corner),
@@ -235,9 +277,15 @@ impl Layout {
                 }
                 ("chats_collapsed", value) => layout.collapsed = value == "true",
                 ("notifications", value) => layout.quiet = value == "off",
+                ("notification_volume", value) => {
+                    let numbers = value.split_whitespace().map(|n| n.parse::<u32>().unwrap_or(0).min(100));
+                    layout.loud.iter_mut().zip(numbers).for_each(|(to, from)| *to = from);
+                }
+                (name, value) if layout.place.read(name, value) => {}
                 ("language", value) => layout.english = value == "en",
                 ("microphone", id) if !id.is_empty() => layout.microphone = Some(id.into()),
                 ("speaker", id) if !id.is_empty() => layout.speaker = Some(id.into()),
+                ("device_name", name) if !name.is_empty() => layout.device = Some(name.into()),
                 ("camera", id) if !id.is_empty() => layout.camera = Some(id.into()),
                 ("font", family) if !family.is_empty() => layout.font = Some(family.into()),
                 ("passcode", value) if !value.is_empty() => layout.lock = Some(value.into()),
@@ -256,12 +304,15 @@ impl Layout {
                 ("recent_emoji", value) => {
                     layout.recent = value.split_whitespace().map(String::from).collect();
                 }
+                ("recent_settings", value) => {
+                    layout.recent_settings = value.split_whitespace().map(String::from).collect();
+                }
                 ("window", value) => {
                     let numbers = value.split_whitespace().map(|n| n.parse::<f32>().ok());
                     let numbers: Option<Vec<f32>> = numbers.collect();
                     layout.window = numbers
                         .and_then(|numbers| <[f32; 4]>::try_from(numbers).ok())
-                        .filter(|numbers| usable(numbers));
+                        .filter(usable);
                 }
                 ("window_maximized", value) => layout.maximized = value == "true",
                 ("text_size", value) => {
@@ -312,13 +363,19 @@ impl Layout {
             })
             .unwrap_or_default();
         let quiet = if self.quiet { "notifications = off\n" } else { "" };
+        let loud = match self.loud {
+            [0, 0, 0, 0] => String::new(),
+            [all, chats, groups, channels] => format!("notification_volume = {all} {chats} {groups} {channels}\n"),
+        };
+        let quiet = quiet.to_string() + &loud + &self.place.text();
         let language = if self.english { "language = en\n" } else { "" };
         let device = |name, id: &Option<String>| {
             id.as_ref().map(|id| format!("{name} = {id}\n")).unwrap_or_default()
         };
         let devices = device("microphone", &self.microphone)
             + &device("speaker", &self.speaker)
-            + &device("camera", &self.camera);
+            + &device("camera", &self.camera)
+            + &device("device_name", &self.device);
         let size = self.text.map(|size| format!("text_size = {size}\n")).unwrap_or_default();
         let Themes { day, night, .. } = self.themes;
         let (day, night, theme) = (day.name(), night.name(), self.themes.theme().name());
@@ -335,10 +392,11 @@ impl Layout {
             .filter(|(_, on)| **on)
             .map(|(name, _)| format!("{name} = true\n"))
             .collect();
-        let recent = match self.recent.is_empty() {
+        let list = |name, words: &[String]| match words.is_empty() {
             true => String::new(),
-            false => format!("recent_emoji = {}\n", self.recent.join(" ")),
+            false => format!("{name} = {}\n", words.join(" ")),
         };
+        let recent = list("recent_emoji", &self.recent) + &list("recent_settings", &self.recent_settings);
         let lock = self.lock.as_ref().map(|lock| format!("passcode = {lock}\n")).unwrap_or_default();
         let after = self.lock_after.map(|n| format!("passcode_after = {n}\n")).unwrap_or_default();
         let collapsed = self.collapsed;
@@ -621,15 +679,29 @@ mod tests {
         let layout = Layout { window, maximized: true, quiet: true, ..Layout::default() };
         assert_eq!(Layout::parse(&layout.text()), layout);
         let microphone = Some("{0.0.1.00000000}.{e2ab-9}".to_string());
-        let layout = Layout { speaker: microphone.clone(), microphone, ..Layout::default() };
+        let device = Some("Ноутбук = мой".into());
+        let layout = Layout { speaker: microphone.clone(), microphone, device, ..Layout::default() };
         assert_eq!(Layout::parse(&layout.text()), layout);
         let layout = Layout { text: Some(16), no_films: true, ..Layout::default() };
         assert_eq!(Layout::parse(&layout.text()), layout);
         let layout = Layout { english: true, ..Layout::default() };
         assert_eq!(Layout::parse(&layout.text()), layout);
+        let place = crate::app::notify::Place {
+            corner: crate::app::notify::Corner::TopLeft,
+            count: 5,
+            display: Some("e2ab-9".into()),
+        };
+        let layout = Layout { loud: [80, 0, 50, 0], place, ..Layout::default() };
+        assert_eq!(Layout::parse(&layout.text()), layout);
+        use crate::telegram::model::ChatKind;
+        let volumes = [None, Some(ChatKind::Private), Some(ChatKind::Group)].map(|kind| layout.volume(kind));
+        assert_eq!((volumes, Layout::default().volume(None)), ([80, 80, 50], 100));
         let layout = Layout { archive_folded: true, ..Layout::default() };
         assert_eq!(Layout::parse(&layout.text()), layout);
         assert!(Layout::parse("archive_folded = true").archive_folded);
+        let recent_settings = vec!["proxies".to_string(), "privacy-Phone".to_string()];
+        let layout = Layout { recent_settings, ..Layout::default() };
+        assert_eq!(Layout::parse(&layout.text()), layout);
         for quick_action in crate::chats::quick::Quick::ALL {
             let layout = Layout { quick_action, ..Layout::default() };
             assert_eq!(Layout::parse(&layout.text()), layout);

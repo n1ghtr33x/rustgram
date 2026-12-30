@@ -158,6 +158,11 @@ impl Rustgram {
         cx.notify();
     }
 
+    /// The box is of the account in front, and it does not wait for its return.
+    pub fn forget_media_box(&mut self) {
+        BOXES.take();
+    }
+
     /// Changes what is chosen in the open box.
     pub(super) fn media_box_choose(&mut self, change: impl FnOnce(&mut About), cx: &mut Context<Self>) {
         BOXES.with_borrow_mut(|boxes| {
@@ -209,7 +214,8 @@ impl Rustgram {
                     _ => (t("lng_downloads_delete_sure_all"), t("lng_downloads_delete_in_cloud")),
                 };
                 let words = div().child(label(sure)).child(label(cloud).pt(px(22.)));
-                ("Telegram", padded(words), "lng_box_delete", "attentionButtonFg")
+                // A plain question has no title: MakeConfirmBox.
+                ("", padded(words).pt(px(22.)), "lng_box_delete", "attentionButtonFg")
             }
             About::Cache => (t("lng_local_storage_title"), self.cache_box(cx), "lng_close", "lightButtonFg"),
             About::Power(choice) => {
@@ -226,7 +232,7 @@ impl Rustgram {
             .flex()
             .flex_col()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
+            .children((!title.is_empty()).then(|| {
                 div()
                     .flex_none()
                     .h(px(48.)) // boxTitleHeight
@@ -236,8 +242,8 @@ impl Rustgram {
                     .line_height(px(22.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c("boxTitleFg"))
-                    .child(title),
-            )
+                    .child(title)
+            }))
             .child(div().id("media-box-body").flex_1().min_h_0().overflow_y_scroll().child(body))
             .child(
                 div()

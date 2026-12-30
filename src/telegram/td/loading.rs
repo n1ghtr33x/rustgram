@@ -197,8 +197,8 @@ impl Rustgram {
             };
             if let Some(file) = moving {
                 crate::media::autoplay::sized(cx.entity_id(), file.id, file.size, vanishes(content));
-                if media.kind == MediaKind::Video && file.local.is_downloading_completed {
-                    self.file_ready(file.id, &file.local.path, cx);
+                if media.kind == MediaKind::Video {
+                    self.have(file, cx);
                 }
             }
             for file in files {
@@ -221,14 +221,10 @@ impl Rustgram {
         {
             self.fetch(file, cx);
         }
-        if let MessageContent::MessageAudio(m) = content
-            && m.audio.audio.local.is_downloading_completed
-        {
-            self.file_ready(card.file, &m.audio.audio.local.path, cx);
-        } else if let MessageContent::MessageDocument(types::MessageDocument { document, .. }) = content
-            && document.document.local.is_downloading_completed
-        {
-            self.file_ready(card.file, &document.document.local.path, cx);
+        match content {
+            MessageContent::MessageAudio(m) => _ = self.have(&m.audio.audio, cx),
+            MessageContent::MessageDocument(m) => _ = self.have(&m.document.document, cx),
+            _ => {}
         }
     }
 

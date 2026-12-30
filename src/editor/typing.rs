@@ -102,7 +102,7 @@ impl Editor {
         let Some(Thing { body: Body::Text(text), .. }) = self.scene.thing() else { return };
         // kMaxWidthFactor and kIdealWidthExtra
         let most = (short * 0.8 - words::padding(text.size, text.look) * 2.).max(floor + 2.);
-        let before = text.text.clone();
+        let before = text.typed.clone();
         let input = cx.new(|cx| TextInput::new("", cx).multiline());
         input.update(cx, |input, cx| {
             input.set(&before, cx);
@@ -130,6 +130,7 @@ impl Editor {
         }
         let faint = thing.faint;
         let Some(text) = words_of(thing) else { return };
+        text.typed = if faint { String::new() } else { typed.trim().into() };
         loop {
             (text.text, typing.cuts) = words::wrapped(&typed, text.size, text.face, typing.most, &draw::wide);
             let high = text.face.line() * text.size * (text.text.matches('\n').count() + 1) as f32;
@@ -179,7 +180,7 @@ impl Editor {
             && let Some(text) = words_of(thing)
         {
             change(text);
-            let kept = Text { text: String::new(), size: text.size / short, ..text.clone() };
+            let kept = Text { text: String::new(), typed: String::new(), size: text.size / short, ..text.clone() };
             thing.size = draw::lay(text).size;
             self.brushes.words = kept;
         }

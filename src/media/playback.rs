@@ -75,8 +75,11 @@ impl Rustgram {
             self.cancel_download(file, cx);
         } else if action == Action::Play && self.streams(chat, message) {
             self.start_playing(chat, message, file, cx);
+        } else if action == Action::Play {
+            // What is only played goes into no list and to no folder.
+            self.download_and(file, Some((chat, message)), cx);
         } else {
-            self.download_listed((chat, message), file, action == Action::Play, None, cx);
+            self.download_listed((chat, message), file, None, cx);
         }
     }
 

@@ -518,6 +518,7 @@ impl Rustgram {
         (self.member_menu, self.send_menu, self.profile_menu) = (None, None, None);
         self.filter_menu = None;
         self.sections.leave(window);
+        self.forget_media_box();
         // Nothing of it fades when it comes back, least of all as it looks in another account.
         self.ghosts = Default::default();
         crate::kit::anim::looks_forget(window);

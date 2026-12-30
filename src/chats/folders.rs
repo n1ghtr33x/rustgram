@@ -182,7 +182,8 @@ impl Rustgram {
                 }
             }
         }
-        if self.unread_in(id).0 > 0 {
+        // Also the muted ones, which the badge may leave out.
+        if self.chats.iter().any(|chat| chat.is_unread() && chat.lists.contains_key(&id)) {
             // AddChatListAction names it by what is read.
             let words = match id {
                 ALL => t("lng_context_mark_read_all"),

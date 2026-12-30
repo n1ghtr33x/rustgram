@@ -13,7 +13,7 @@ use crate::{
     ui::{Files, Rustgram},
 };
 use gpui::{
-    Context, Div, Entity, FontWeight, ListAlignment, ListOffset, ListState, MouseButton,
+    Context, Div, Entity, Focusable, FontWeight, ListAlignment, ListOffset, ListState, MouseButton,
     WeakEntity, Window, div, img, list, prelude::*, px,
 };
 use std::{cell::Cell, rc::Rc};
@@ -280,7 +280,7 @@ fn with_bar(rows: gpui::List, state: &ListState) -> gpui::AnyElement {
 impl Rustgram {
     /// The mouse comes to the button of the panel or to the panel itself, or
     /// leaves them: TabbedPanel::otherEnter and leaveEventHook.
-    pub fn panel_under(&mut self, panel: bool, over: bool, cx: &mut Context<Self>) {
+    pub fn panel_under(&mut self, panel: bool, over: bool, window: &mut Window, cx: &mut Context<Self>) {
         // It may have been closed under the mouse.
         self.panel.over[1] &= self.panel.open;
         self.panel.over[usize::from(panel)] = over;
@@ -293,14 +293,18 @@ impl Rustgram {
             return;
         }
         let left = self.panel.left;
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             // kHideTimeoutMs
             cx.background_executor().timer(std::time::Duration::from_millis(300)).await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 // preventAutoHide: what was opened from the panel is in the way of the mouse.
                 let busy = this.thing_menu.is_some() || this.dialog.is_some();
                 if !this.panel.kept && this.panel.left == left && this.panel.over == [false; 2] && !busy {
                     this.panel.open = false;
+                    // The keys do not stay in a field that nobody sees.
+                    if this.panel.find.focus_handle(cx).is_focused(window) {
+                        window.focus(&this.composer.focus_handle(cx), cx);
+                    }
                     cx.notify();
                 }
             });
@@ -450,7 +454,7 @@ impl Rustgram {
             .children(categories);
         let whole = div()
             .id("emoji-pan")
-            .on_hover(cx.listener(|this, over, _, cx| this.panel_under(true, *over, cx)))
+            .on_hover(cx.listener(|this, over, window, cx| this.panel_under(true, *over, window, cx)))
             .w(px(WIDTH))
             .h(px(height))
             .flex()

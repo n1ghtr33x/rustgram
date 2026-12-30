@@ -282,7 +282,7 @@ mod tests {
     use super::*;
 
     fn text(words: &str, look: Look, align: Align) -> Text {
-        Text { text: words.into(), color: 0xffffff, size: 30., look, face: Face::Monospace, align }
+        Text { text: words.into(), typed: String::new(), color: 0xffffff, size: 30., look, face: Face::Monospace, align }
     }
 
     #[test]

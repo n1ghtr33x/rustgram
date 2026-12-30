@@ -76,9 +76,12 @@ impl Rustgram {
         }
         // Everything else comes with the messages when their chat is opened next.
         if !gone.is_empty() {
-            self.chats.iter_mut().for_each(|chat| chat.loaded = false);
             // Old messages stay where they are read: the newest would take their place.
-            if let Some(open) = self.selected.filter(|id| self.chat(*id).is_some_and(|chat| chat.end == i64::MAX)) {
+            let open = self.selected;
+            for chat in self.chats.iter_mut().filter(|chat| Some(chat.id) != open || chat.end == i64::MAX) {
+                chat.loaded = false;
+            }
+            if let Some(open) = open.filter(|id| self.chat(*id).is_some_and(|chat| !chat.loaded)) {
                 self.load_history(open, cx);
             }
         }
@@ -163,7 +166,10 @@ impl Rustgram {
                 cx.stop_propagation();
                 this.set_limits(source, if on { [0; 5] } else { options::USUAL[source] }, cx)
             }));
-        plain_row(format!("{name}-row"))
+        let id = gpui::SharedString::from(format!("{name}-row"));
+        // For the search of the settings
+        tell(&id, &t(name).into());
+        plain_row(id)
             .py(px(0.))
             .pr(px(0.))
             .child(div().min_w_0().truncate().child(t(name)))

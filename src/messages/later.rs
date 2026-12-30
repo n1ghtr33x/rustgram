@@ -6,6 +6,7 @@ use crate::{
     kit::emoji,
     kit::icons::icon,
     kit::input::TextInput,
+    kit::lang::t,
     telegram::model::{self, Message},
     settings::window::row,
     kit::theme::c,
@@ -28,7 +29,8 @@ const SOONEST: i64 = 60;
 /// How the next message is sent.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct How {
-    pub quiet: bool,
+    /// Without a sound. Nothing for what is usual in the chat: SendOptions::silent
+    pub quiet: Option<bool>,
     /// Unix time
     pub at: Option<i64>,
     /// Zero for none
@@ -38,7 +40,7 @@ pub struct How {
 impl How {
     pub fn options(self) -> Option<types::MessageSendOptions> {
         (self != Self::default()).then(|| types::MessageSendOptions {
-            disable_notification: self.quiet,
+            disable_notification: self.quiet == Some(true),
             scheduling_state: self.at.map(state),
             effect_id: self.effect,
             ..Default::default()
@@ -155,11 +157,15 @@ impl Rustgram {
         }
         let own = self.selected == Some(self.me);
         if !own {
-            items.push(menu_item("send-quiet", "menu_silent", "Отправить без звука", scale).on_click(
-                cx.listener(|this, _, window, cx| {
-                    this.send_as(How { quiet: true, at: None, effect: 0 }, window, cx)
-                }),
-            ));
+            // AddAlternateSendAction: what is not usual here
+            let quiet = !self.selected.is_some_and(|chat| self.goes_quietly(chat));
+            let (name, label) = match quiet {
+                true => ("menu_silent", t("lng_send_silent_message")),
+                false => ("menu_send", t("lng_shortcuts_just_send")),
+            };
+            items.push(menu_item("send-quiet", name, label, scale).on_click(cx.listener(
+                move |this, _, window, cx| this.send_as(How { quiet: Some(quiet), at: None, effect: 0 }, window, cx),
+            )));
         }
         let label = if own { "Напомнить мне" } else { "Отправить позже" };
         // The server cannot keep what it cannot read.
@@ -243,7 +249,7 @@ impl Rustgram {
         self.close_dialog(window, cx);
         let Some(message) = when.message else {
             if self.selected == Some(when.chat) {
-                self.send_as(How { quiet: false, at: Some(at), effect: 0 }, window, cx);
+                self.send_as(How { at: Some(at), ..How::default() }, window, cx);
                 self.notify_user(format!("Отправится {}", model::exact(at)), cx);
             }
             return;
@@ -480,8 +486,8 @@ mod tests {
     #[test]
     fn usual_messages_have_no_options() {
         assert!(How::default().options().is_none());
-        assert!(How { quiet: true, at: None, effect: 0 }.options().unwrap().disable_notification);
-        let later = How { quiet: false, at: Some(77), effect: 0 }.options().unwrap();
+        assert!(How { quiet: Some(true), at: None, effect: 0 }.options().unwrap().disable_notification);
+        let later = How { at: Some(77), ..How::default() }.options().unwrap();
         assert_eq!(later.scheduling_state, Some(state(77)));
     }
 }

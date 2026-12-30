@@ -194,6 +194,8 @@ impl Rustgram {
                     chat.title = if u.title.is_empty() { t("lng_deleted").into() } else { u.title };
                 }
             }
+            // Changed here or on another device
+            Update::UserPrivacySettingRules(u) => self.rules_changed(&u.setting, &u.rules, cx),
             Update::ChatMessageSender(u) => self.put_speaker(u.chat_id, u.message_sender_id, cx),
             Update::ChatPhoto(u) => self.want_photo(u.chat_id, u.photo, cx),
             Update::File(u) => {
@@ -205,7 +207,8 @@ impl Rustgram {
                 } else {
                     None
                 };
-                let whole = file.local.is_downloading_completed || file.remote.is_uploading_completed;
+                // Both: a file of Telegram counts as sent, and one that is sent is here.
+                let whole = file.local.is_downloading_completed && file.remote.is_uploading_completed;
                 match done {
                     // All of it is there only when the file is told to be whole.
                     Some(done) => {
@@ -216,7 +219,7 @@ impl Rustgram {
                     None => drop(Rc::make_mut(&mut self.progress).remove(&file.id)),
                 }
                 if file.local.is_downloading_completed {
-                    self.file_ready(file.id, &file.local.path, cx);
+                    self.have(file, cx);
                 }
             }
             Update::FileAddedToDownloads(_)

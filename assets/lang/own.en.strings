@@ -35,3 +35,12 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_editor_not_saved" = "The photo could not be saved";
 "own_editor_keys_paste" = "Paste image";
 "own_voice_failed" = "This file could not be sent as a voice message";
+"own_forget_nothing" = "Choose what to delete";
+"own_forget_done" = "The information is deleted";
+"own_public_photo_gone" = "The public photo is removed";
+"own_public_photo_set" = "This photo is for those who cannot see your profile photos";
+"own_screen" = "Screen {number} ({size})";
+"own_with_sound" = "sound: {name}";
+"own_session_calls" = "Accept calls";
+"own_session_secrets" = "Accept secret chats";
+"own_device_renamed" = "Other devices will see the new name after Rustgram restarts";
