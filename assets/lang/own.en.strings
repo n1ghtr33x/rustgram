@@ -151,7 +151,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_log_out_of_all" = "Log out of all accounts";
 "own_forgot_the_code" = "Forgot the code?";
 "own_finish_the_recording_first_2" = "Finish the recording first";
-"own_cant_lock_during_a" = "Can't lock during a call";
 "own_the_current_code_is" = "The current code is wrong";
 "own_the_passcode_is_off" = "The passcode is off";
 "own_could_not_save_the" = "Could not save the code";

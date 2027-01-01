@@ -330,9 +330,10 @@ impl Shell {
 }
 
 impl Rustgram {
-    /// Whether locking now would interrupt something.
+    /// Whether locking now would interrupt something. A call goes on behind
+    /// the passcode, only its window is away.
     fn is_busy(&self) -> bool {
-        self.in_call() || self.recordings.current.is_some()
+        self.recordings.current.is_some()
     }
 
     /// Whether something is recorded in any window, and whether there is a call
@@ -344,11 +345,8 @@ impl Rustgram {
 
     pub fn ask_lock(&mut self, cx: &mut Context<Self>) {
         self.drawer = false;
-        let (records, calls) = self.what_goes_on(cx);
-        if records {
+        if self.what_goes_on(cx).0 {
             self.notify_user(t("own_finish_the_recording_first_2").into(), cx);
-        } else if calls {
-            self.notify_user(t("own_cant_lock_during_a").into(), cx);
         } else {
             cx.emit(crate::app::accounts::Ask::Lock);
         }

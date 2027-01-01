@@ -207,7 +207,13 @@ impl Shell {
         })
         .detach();
         // The passcode closes the other windows at once, drawn or not.
-        cx.observe_in(&cx.entity(), window, |shell, _, window, cx| shell.rooms_lock(window, cx)).detach();
+        cx.observe_in(&cx.entity(), window, |shell, _, window, cx| {
+            shell.rooms_lock(window, cx);
+            for view in shell.views().cloned().collect::<Vec<_>>() {
+                shell.call_window(&view, window, cx);
+            }
+        })
+        .detach();
         shell
     }
 
