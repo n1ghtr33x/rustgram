@@ -1557,6 +1557,9 @@ impl Rustgram {
         let frame = anim::show_as("box-in", anim::BOX_DURATION, anim::linear, frame, |el, t| el.opacity(t));
         let shade = div()
             .track_focus(&self.dialog_focus)
+            // A press leaves the keys in the field: the right button, whose
+            // menu gives them back to where they were.
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 // Paying takes a click on the button. A button that the
                 // keys have come to is pressed by Enter itself.
