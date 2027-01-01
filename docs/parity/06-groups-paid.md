@@ -63,7 +63,7 @@
 | Добавление участников в существующий чат | boxes/peers/add_participants_box.cpp:889 | people/making.rs:142, people/making.rs:507, people/making.rs:555, groups/manage/members.rs:43 | есть | – | – | повседневное |
 | Полоса над чатом с незнакомцем | history/view/history_view_contact_status.cpp:319 | people/strangers.rs:151, :197, :325 | частично | нет платы за сообщение (1567) и подарка незнакомцу; сведения открываются окном по значку слева | S | повседневное |
 | Пояснение «вас приняли по заявке» | history/view/history_view_contact_status.cpp:1203 | — | нет | – | S | редкое |
-| Вход по ссылке-приглашению: окно с названием и заявкой | api/api_chat_invite.cpp:457 | people/invite.rs:34, :97 | частично | нет платной подписки (api/api_chat_invite.cpp:295) и значков верификации | S | повседневное |
+| Вход по ссылке-приглашению: окно с названием и заявкой | api/api_chat_invite.cpp:457 | people/invite.rs:62, people/invite.rs:93, stars/topup.rs:127, bots/pay.rs:1360 | частично | нет значков верификации | S | повседневное |
 
 ## Управление группой и каналом
 
@@ -137,9 +137,9 @@
 | Голоса: уровень, прогресс, отдать голос, ссылка | ui/boxes/boost_box.cpp:370, 455 | groups/boosts.rs:122, groups/boosts.rs:204 | частично | нет списка возможностей по уровням (180), окон «нужен Premium» и «уже отдан» (665, 706); голос с другого чата снимается молча (groups/boosts.rs:22) без окна выбора (boxes/peers/replace_boost_box.cpp:205) | M | платное |
 | Раздел голосов для админа: обзор, список, ссылка | info/channel_statistics/boosts/info_boosts_inner_widget.cpp:71, 511 | — | нет | `getChatBoosts` не вызывается | M | платное |
 | Создание розыгрыша | info/channel_statistics/boosts/create_giveaway_box.cpp:200 | — | нет | – | L | платное |
-| Доходы канала: обзор, баланс, вывод, история | info/channel_statistics/earn/info_channel_earn_list.cpp:619, 824, 1020 | — | нет | `getChatRevenueStatistics` не вызывается | L | платное |
-| Отключение рекламы в канале | info/channel_statistics/earn/info_channel_earn_list.cpp:1386 | — | нет | – | S | платное |
-| Пункты меню «Статистика», «Голоса», «Доходы» | window/window_peer_menu.cpp:1374, 1384, 1391 | chats/chat_menu.rs:151, chats/chat_menu.rs:209 | частично | нет пункта «Доходы» | S | редкое |
+| Доходы канала: обзор, баланс, вывод, история | info/channel_statistics/earn/info_channel_earn_list.cpp:619, 824, 1020 | stars/earn.rs:172, stars/earn.rs:250, stars/earn.rs:404, stars/graph.rs:52, stars/ledger.rs:760 | частично | графики показывают весь срок сразу: нет полосы выбора отрезка под ними; вывод только через Fragment, вывода в кошелёк Telegram нет (кошелька нет в TDLib 1.8.61); на настоящем аккаунте не проверено | S | платное |
+| Отключение рекламы в канале | info/channel_statistics/earn/info_channel_earn_list.cpp:1386 | stars/earn.rs:446 | есть | – | – | платное |
+| Пункты меню «Статистика», «Голоса», «Доходы» | window/window_peer_menu.cpp:1374, 1384, 1391 | chats/chat_menu.rs:184, chats/chat_menu.rs:190 | есть | – | – | редкое |
 
 ## Жалобы
 
@@ -188,7 +188,7 @@
 | Настройка своих ботов: имя, описание, команды, ссылки | boxes/peers/edit_peer_info_box.cpp:2199, boxes/peers/edit_bot_info_box_content.cpp:42 | bots/own.rs:51, bots/own.rs:200 | есть | – | – | редкое |
 | Переводы описания бота: языки, импорт, экспорт | boxes/peers/bot_info_transfer.cpp:32, boxes/peers/translate_bot_info_box.cpp:90 | — | нет | – | L | редкое |
 | Верификация чатов ботом | boxes/peers/verify_peers_box.cpp:297 | — | нет | – | M | редкое |
-| Баланс и доходы своего бота | info/bot/earn/info_bot_earn_list.cpp:152, boxes/peers/edit_peer_info_box.cpp:2125 | — | нет | – | M | платное |
+| Баланс и доходы своего бота | info/bot/earn/info_bot_earn_list.cpp:152, boxes/peers/edit_peer_info_box.cpp:2125 | stars/earn.rs:172, stars/mod.rs:114, chats/chat_menu.rs:190, bots/own.rs:161 | частично | страница открывается из меню чата и из окна управления ботом; там баланс не числом, а ссылкой на страницу | S | платное |
 | Чат-бот компании в чате: полоса «пауза/убрать» | history/view/history_view_contact_status.cpp:1318 | — | нет | – | S | платное |
 | Создание бота в клиенте | boxes/peers/create_managed_bot_box.cpp:135 | — | невозможно | нет в TDLib 1.8.61: в TDLib есть только список своих ботов getOwnedBots (api.tl:13458); эталон: bots.createBot (boxes/peers/create_managed_bot_box.cpp:409) | – | редкое |
 | HTML-виджеты ботов в сообщениях | history/view/media/history_view_html_widget.h:36, info/profile/info_profile_bot_widget_page.cpp:540 | — | невозможно | нет в TDLib 1.8.61: в TDLib нет виджетов (в api.tl нет widget); эталон: messages.getBotWidgetQueryAnswer (tgw/tgw_bridge.cpp:152) | – | редкое |
@@ -197,39 +197,39 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Сообщение-счёт: товар, цена, кнопка оплаты | history/view/media/history_view_invoice.cpp:74 | telegram/td/content.rs:480, telegram/td/content.rs:669 | частично | текстом: нет фото товара и меток «тест» и «чек» | S | платное |
-| Окно оплаты: позиции, итог, продавец | payments/ui/payments_form_summary.cpp:84, 370 | bots/pay.rs:87, bots/pay.rs:338 | частично | нет фото товара и строки «платёж обрабатывает…» (payments/ui/payments_panel.cpp:454) | S | платное |
-| Ввод карты: свои формы Stripe и SmartGlocal | payments/ui/payments_edit_card.cpp:307, payments/payments_form.cpp:875, 897 | bots/pay.rs:127, bots/pay.rs:269 | частично | работает только страница провайдера в WebView2; счета Stripe и SmartGlocal отклоняются («Этот способ оплаты пока не поддерживается», bots/pay.rs:134) | L | платное |
-| Данные покупателя и адрес доставки | payments/ui/payments_edit_information.cpp:132, payments/payments_form.cpp:1009 | bots/pay.rs:116 | нет | такие счета отклоняются | M | платное |
-| Способы доставки | payments/ui/payments_panel.cpp:379, payments/payments_form.cpp:1341 | bots/pay.rs:120 | нет | такие счета отклоняются | S | платное |
-| Чаевые | payments/ui/payments_panel.cpp:396 | — | нет | сумма чаевых всегда 0 (bots/pay.rs:291) | S | платное |
-| Сохранённая карта и пароль для оплаты | payments/payments_checkout_process.cpp:881, payments/payments_form.cpp:1301 | — | нет | карта не сохраняется (bots/pay.rs:267) | M | платное |
-| Другие способы оплаты провайдера | payments/payments_form.cpp:794 | bots/pay.rs:130, bots/pay.rs:348 | есть | – | – | платное |
-| Подтверждение банка (3-D Secure) | payments/payments_checkout_process.cpp:435 | bots/pay.rs:300 | есть | – | – | платное |
-| Условия оплаты и доверие боту | payments/ui/payments_panel.cpp:730, 756 | bots/pay.rs:153 | частично | условия только строкой: нет явного согласия и предупреждения о стороннем боте | S | платное |
-| Чек после оплаты | payments/payments_form.cpp:553, payments/ui/payments_panel.cpp:266 | — | нет | `getPaymentReceipt` не вызывается | S | платное |
-| Оплата звёздами: подтверждение | boxes/send_credits_box.cpp:207, 383 | bots/pay.rs:109, bots/pay.rs:263 | частично | нет баланса в окне и пополнения при нехватке: только «Не хватает звёзд» (bots/pay.rs:308) | M | платное |
-| Счёт по ссылке и из мини-приложения | core/local_url_handlers.cpp:1942, ui/chat/attach/attach_bot_webview.cpp:2494 | telegram/requests.rs:714, bots/pay.rs:182 | есть | – | – | платное |
-| Сообщения «оплата прошла» и «возврат» | history/history_item.cpp:8820 | telegram/td/content.rs:490, telegram/events.rs:212 | есть | – | – | платное |
-| Возврат платежа владельцем бота | window/window_peer_menu.cpp:4736 | — | нет | – | S | редкое |
+| Сообщение-счёт: товар, цена, кнопка оплаты | history/view/media/history_view_invoice.cpp:74 | telegram/td/content.rs:282, stars/post.rs:154, stars/post.rs:169 | есть | – | – | платное |
+| Окно оплаты: позиции, итог, продавец | payments/ui/payments_form_summary.cpp:84, 370 | bots/pay.rs:1075, bots/pay.rs:1209 | есть | – | – | платное |
+| Ввод карты: свои формы Stripe и SmartGlocal | payments/ui/payments_edit_card.cpp:307, payments/payments_form.cpp:875, 897 | stars/card.rs:291, bots/pay.rs:866, bots/pay.rs:1057 | есть | – | – | платное |
+| Данные покупателя и адрес доставки | payments/ui/payments_edit_information.cpp:132, payments/payments_form.cpp:1009 | bots/pay.rs:792, bots/pay.rs:1191 | есть | – | – | платное |
+| Способы доставки | payments/ui/payments_panel.cpp:379, payments/payments_form.cpp:1341 | bots/pay.rs:1112, bots/pay.rs:792 | есть | – | – | платное |
+| Чаевые | payments/ui/payments_panel.cpp:396 | bots/pay.rs:1251, bots/pay.rs:751 | есть | – | – | платное |
+| Сохранённая карта и пароль для оплаты | payments/payments_checkout_process.cpp:881, payments/payments_form.cpp:1301 | bots/pay.rs:941, bots/pay.rs:962, bots/pay.rs:1148 | есть | – | – | платное |
+| Другие способы оплаты провайдера | payments/payments_form.cpp:794 | bots/pay.rs:726 | есть | – | – | платное |
+| Подтверждение банка (3-D Secure) | payments/payments_checkout_process.cpp:435 | bots/pay.rs:991 | есть | – | – | платное |
+| Условия оплаты и доверие боту | payments/ui/payments_panel.cpp:730, 756 | bots/pay.rs:1333, bots/pay.rs:768 | есть | – | – | платное |
+| Чек после оплаты | payments/payments_form.cpp:553, payments/ui/payments_panel.cpp:266 | bots/pay.rs:587, stars/ledger.rs:460 | есть | – | – | платное |
+| Оплата звёздами: подтверждение | boxes/send_credits_box.cpp:207, 383 | stars/sheet.rs:357, bots/pay.rs:491 | есть | – | – | платное |
+| Счёт по ссылке и из мини-приложения | core/local_url_handlers.cpp:1942, ui/chat/attach/attach_bot_webview.cpp:2494 | telegram/requests.rs:771, bots/pay.rs:437 | есть | – | – | платное |
+| Сообщения «оплата прошла» и «возврат» | history/history_item.cpp:8820 | telegram/td/content.rs:501, telegram/events.rs:208 | есть | – | – | платное |
+| Возврат платежа владельцем бота | window/window_peer_menu.cpp:4736 | stars/messages.rs:384, stars/messages.rs:362 | есть | – | – | редкое |
 
 ## Звёзды
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Раздел «Звёзды»: баланс | settings/sections/settings_credits.cpp:210, 638 | — | нет | обновление баланса не обрабатывается (telegram/td/updates.rs) | M | платное |
-| Покупка звёзд пакетами | settings/settings_credits_graphics.cpp:720 | — | нет | – | L | платное |
-| История операций и карточка операции | settings/sections/settings_credits.cpp:353, settings/settings_credits_graphics.cpp:1865 | — | нет | `getStarTransactions` не вызывается | M | платное |
-| Подписки за звёзды: список, отмена, возобновление | settings/sections/settings_credits.cpp:273, settings/settings_credits_graphics.cpp:2474 | — | нет | в окне оплаты есть только пометка «это подписка» (bots/pay.rs:110) | M | платное |
-| Окно «не хватает звёзд» с пополнением | settings/settings_credits_graphics.cpp:3361 | — | нет | – | S | платное |
-| Подарить звёзды | boxes/gift_credits_box.cpp:234, settings/sections/settings_credits.cpp:1082 | — | нет | – | M | платное |
-| Платные медиа: просмотр и покупка | boxes/send_credits_box.cpp:152, history/view/media/history_view_media.cpp:424 | telegram/td/content.rs:253, telegram/events.rs:285 | частично | видна размытая картинка и цена, купить и открыть нельзя | M | платное |
-| Платные медиа: отправка с ценой | menu/menu_send.cpp:865, boxes/send_files_box.cpp:1479 | — | нет | – | M | платное |
-| Платные реакции: отправка, топ, анонимность | payments/payments_reaction_process.cpp:209, payments/ui/payments_reaction_box.cpp:574 | messages/interact.rs:203, messages/interact.rs:628 | частично | значок со счётчиком виден, нажатие отвечает «Платные реакции пока не поддерживаются» | M | платное |
-| Платные сообщения: цена, подтверждение, отмена платы | history/history_item_helpers.cpp:440, window/window_peer_menu.cpp:2199 | — | нет | – | M | платное |
-| Вывод звёзд и статистика звёзд | settings/sections/settings_credits.cpp:967, 1064 | — | нет | – | M | платное |
-| Баланс TON в настройках | settings/sections/settings_credits.cpp:208, 580 | — | нет | – | M | платное |
-| Ссылки на раздел звёзд и пополнение | core/local_url_handlers.cpp:1966, 1982 | — | нет | такие ссылки уходят в «открыть в браузере» (telegram/deep.rs:100) | S | платное |
+| Раздел «Звёзды»: баланс | settings/sections/settings_credits.cpp:210, 638 | stars/ledger.rs:700, stars/mod.rs:163 | есть | – | – | платное |
+| Покупка звёзд пакетами | settings/settings_credits_graphics.cpp:720 | stars/topup.rs:145, stars/topup.rs:205 | есть | – | – | платное |
+| История операций и карточка операции | settings/sections/settings_credits.cpp:353, settings/settings_credits_graphics.cpp:1865 | stars/ledger.rs:760, stars/ledger.rs:875 | есть | – | – | платное |
+| Подписки за звёзды: список, отмена, возобновление | settings/sections/settings_credits.cpp:273, settings/settings_credits_graphics.cpp:2474 | stars/ledger.rs:834, stars/ledger.rs:1044 | есть | – | – | платное |
+| Окно «не хватает звёзд» с пополнением | settings/settings_credits_graphics.cpp:3361 | stars/topup.rs:108, stars/topup.rs:205 | есть | – | – | платное |
+| Подарить звёзды | boxes/gift_credits_box.cpp:234, settings/sections/settings_credits.cpp:1082 | stars/topup.rs:133, stars/topup.rs:138 | есть | – | – | платное |
+| Платные медиа: просмотр и покупка | boxes/send_credits_box.cpp:152, history/view/media/history_view_media.cpp:424 | stars/post.rs:66, stars/post.rs:103, stars/post.rs:182, stars/sheet.rs:357 | есть | – | – | платное |
+| Платные медиа: отправка с ценой | menu/menu_send.cpp:865, boxes/send_files_box.cpp:1479 | stars/media.rs:105, stars/media.rs:55 | есть | – | – | платное |
+| Платные реакции: отправка, топ, анонимность | payments/payments_reaction_process.cpp:209, payments/ui/payments_reaction_box.cpp:574 | stars/react.rs:138, stars/react.rs:219, stars/react.rs:281 | есть | – | – | платное |
+| Платные сообщения: цена, подтверждение, отмена платы | history/history_item_helpers.cpp:440, window/window_peer_menu.cpp:2199 | stars/messages.rs:102, messages/later.rs:47, stars/messages.rs:303 | есть | – | – | платное |
+| Вывод звёзд и статистика звёзд | settings/sections/settings_credits.cpp:967, 1064 | stars/earn.rs:404, stars/earn.rs:250 | частично | нет полосы выбора отрезка под графиком; вывод только через Fragment; на настоящем аккаунте не проверено | S | платное |
+| Баланс TON в настройках | settings/sections/settings_credits.cpp:208, 580 | settings/window/main_page.rs:491, stars/ledger.rs:700 | есть | – | – | платное |
+| Ссылки на раздел звёзд и пополнение | core/local_url_handlers.cpp:1966, 1982 | telegram/deep.rs:186, settings/window/links.rs:133, stars/topup.rs:116 | есть | – | – | платное |
 
 ## Подарки
 

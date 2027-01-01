@@ -234,8 +234,7 @@ impl Rustgram {
     ) {
         self.menu = None;
         if kind == ReactionKind::Paid {
-            self.notify_user(t("own_paid_reactions_are_not").into(), cx);
-            return;
+            return self.star_ask_react_later(chat, message, cx);
         }
         let found = self.message(chat, message).map(|m| {
             m.reactions.iter().any(|reaction| reaction.kind == kind && reaction.chosen)

@@ -307,7 +307,8 @@ pub struct Rustgram {
     pub trusted_bots: std::collections::HashSet<i64>,
     pub bots: crate::bots::Bots,
     /// What is paid when the card is known
-    pub bill: Option<crate::bots::pay::Bill>,
+    pub bill: Option<u64>,
+    pub stars: crate::stars::State,
     /// What a link asked to start a bot with
     pub start_param: Option<(i64, String)>,
     pub stories: Vec<Stories>,
@@ -557,6 +558,7 @@ impl Rustgram {
         })
         .detach();
         cx.on_app_quit(|this, cx| this.save_draft_at_exit(cx)).detach();
+        cx.on_app_quit(|this, _| this.folders_at_exit()).detach();
         cx.on_app_quit(|this, _| this.hang_up_at_exit()).detach();
         cx.on_app_quit(|this, _| this.leave_room_at_exit()).detach();
         Self::animate(cx);
@@ -612,6 +614,7 @@ impl Rustgram {
             trusted_bots: Default::default(),
             bots: Default::default(),
             bill: None,
+            stars: Default::default(),
             start_param: None,
             stories: Vec::new(),
             story: None,

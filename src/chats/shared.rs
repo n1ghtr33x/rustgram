@@ -232,11 +232,26 @@ impl Rustgram {
 
     /// The page saves what was changed when it is left. Called with every frame.
     pub fn folders_let_go(&mut self, cx: &mut Context<Self>) {
-        if self.folders_shown() {
-            return;
+        if !self.folders_shown() {
+            self.folders_drop(cx);
         }
+    }
+
+    /// The same when another account takes its place with the page open
+    pub fn folders_drop(&mut self, cx: &mut Context<Self>) {
         for (id, leave) in std::mem::take(&mut self.chat_list.shared.dropped) {
-            self.drop_folder(id, leave, cx);
+            self.drop_folder_now(id, leave, cx);
+        }
+    }
+
+    /// The same when the program ends
+    pub fn folders_at_exit(&mut self) -> impl Future<Output = ()> + use<> {
+        let (dropped, client) = (std::mem::take(&mut self.chat_list.shared.dropped), self.client());
+        async move {
+            let Some(client) = client else { return };
+            for (id, leave) in dropped {
+                let _ = functions::delete_chat_folder(id, leave, client).await;
+            }
         }
     }
 

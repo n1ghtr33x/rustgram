@@ -496,6 +496,7 @@ impl Rustgram {
         self.photos.clear();
         self.editor_forget();
         (self.as_files, self.veil) = (false, false);
+        self.stars.price = 0;
         self.caption.update(cx, |input, cx| input.take(cx));
         window.focus(&self.composer.focus_handle(cx), cx);
         cx.notify();
@@ -758,6 +759,7 @@ impl Rustgram {
                         ),
                     )
                     .children(choice)
+                    .children(self.star_price_row(cx))
                     .child(
                         div()
                             .flex_none()

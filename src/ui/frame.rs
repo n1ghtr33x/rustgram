@@ -378,7 +378,8 @@ impl Render for Rustgram {
             .children(look)
             .children(self.render_legend(window, scale, cx))
             .children(self.render_switcher(window, scale, cx))
-            .children(notice);
+            .children(notice)
+            .children(self.star_undo_toast(cx).filter(|_| !above));
         self.sections.covered = (covered, above);
         // Only now is it known whether the frame has a menu.
         self.key_leave_menu(window, cx);
@@ -418,7 +419,7 @@ impl Rustgram {
         } else if self.dialog.is_some() {
             // PeerListBox::keyPressEvent: Esc first empties the field that
             // filters the list.
-            if !self.clear_dialog_query(cx) && !self.manage_escape(window, cx) {
+            if !self.clear_dialog_query(cx) && !self.manage_escape(window, cx) && !self.checkout_escape(window, cx) {
                 self.close_dialog(window, cx);
             }
         } else if self.settings.is_some() {

@@ -42,6 +42,14 @@ impl Rustgram {
         if self.topic_first(cx, move |this, cx| this.send_sticker(&again, cx)) {
             return;
         }
+        let (count, again) = (1 + self.passing_shown().len(), sticker.clone());
+        if !self.star_may_send(&[id], count, cx, move |this, _, cx| {
+            if this.selected == Some(id) {
+                this.send_sticker(&again, cx);
+            }
+        }) {
+            return;
+        }
         let reply_to = self.reply_to.take();
         if self.td.is_some() {
             self.post_sticker(id, sticker, reply_to.map(|m| m.id), cx);
@@ -63,6 +71,9 @@ impl Rustgram {
         if self.editor_focus(cx).is_some() {
             return;
         }
+        // An answer to a story goes to its author, whatever is open under it.
+        let story = |this: &Self| this.story.as_ref().map(|watching| watching.now());
+        let (count, over) = (self.photos.len(), story(self));
         let (view, place) = (cx.entity(), window.window_handle());
         let again = move |this: &mut Self, cx: &mut Context<Self>| {
             // More are being chosen by now, and the box asks about all of them.
@@ -73,7 +84,18 @@ impl Rustgram {
                 let _ = place.update(cx, |_, window, cx| view.update(cx, |this, cx| this.send_photos(window, cx)));
             })
         };
-        if !self.photos.is_empty() && self.topic_first(cx, again) {
+        if count > 0 && over.is_none() && self.topic_first(cx, again) {
+            return;
+        }
+        let to = over.map(|(author, _)| author).or(self.selected.filter(|_| self.editing.is_none()));
+        if let Some(to) = to.filter(|_| count > 0)
+            && !self.star_may_send(&[to], count, cx, move |this, window, cx| {
+                let same = story(this) == over && (over.is_some() || this.selected == Some(to));
+                if same && this.photos.len() == count {
+                    this.send_photos(window, cx);
+                }
+            })
+        {
             return;
         }
         let photos = std::mem::take(&mut self.photos);
@@ -111,6 +133,7 @@ impl Rustgram {
             let album = chat.messages.get(known).map_or(0, |message| message.id);
             chat.messages[known..].iter_mut().for_each(|message| message.album = album);
         }
+        self.star_demo_sold(id, known);
         self.rebuild();
     }
 
@@ -191,18 +214,22 @@ impl Rustgram {
         if let Some(text) = self.slow_refusal(id, !silent, &self.passing_shown()) {
             return self.notify_user(text, cx);
         }
-        let long = units(self.composer.read(cx).text().trim()) > self.text_limit(false);
-        if long && self.slow_mode(id) {
+        let written = self.composer.read(cx).written();
+        let pieces = self.pieces(&written.clone().trim());
+        if pieces > 1 && self.slow_mode(id) {
             return self.notify_user(t("lng_slowmode_too_long").into(), cx);
         }
         // Only what was there when the key was pressed goes by itself.
-        let pressed = self.composer.read(cx).written();
         let again = move |this: &mut Self, cx: &mut Context<Self>| {
-            if this.composer.read(cx).written() == pressed {
+            if this.selected == Some(id) && this.composer.read(cx).written() == written {
                 this.send(cx)
             }
         };
-        if self.topic_first(cx, again) {
+        if self.topic_first(cx, again.clone()) {
+            return;
+        }
+        let count = self.passing_shown().len() + pieces;
+        if !self.star_may_send(&[id], count, cx, move |this, _, cx| again(this, cx)) {
             return;
         }
         let text = self.composer.read(cx).written().trim();

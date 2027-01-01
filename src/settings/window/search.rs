@@ -46,7 +46,7 @@ enum To {
 
 /// The pages that have rows of their own to be found. The others are lists of
 /// people, chats and files.
-const PAGES: [Page; 20] = [
+const PAGES: [Page; 21] = [
     Page::Main,
     Page::Account,
     Page::Notifications,
@@ -67,6 +67,7 @@ const PAGES: [Page; 20] = [
     Page::Folders,
     Page::System,
     Page::Language,
+    Page::Stars { ton: false },
 ];
 
 /// Other words for the rows, in both languages: the keywords of the entries
@@ -82,6 +83,11 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("settings-system", "продвинутые автозапуск трей advanced system startup tray windows"),
     ("settings-shortcuts", "горячие клавиши keyboard shortcuts hotkeys keys"),
     ("settings-devices", "микрофон динамики веб камера звонки devices microphone speakers camera calls"),
+    ("settings-stars", "звёзды баланс stars balance credits"),
+    ("settings-ton", "тон криптовалюта кошелёк ton toncoin crypto wallet"),
+    ("star-top-up", "купить пополнить buy top up stars"),
+    ("star-stats", "доходы вывод earnings withdraw stars"),
+    ("star-gift", "подарить gift stars"),
     ("account-phone", "телефон сменить phone number change"),
     ("account-birthday", "дата birthday date birth"),
     ("account-names", "ники usernames links"),

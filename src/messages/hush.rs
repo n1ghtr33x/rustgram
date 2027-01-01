@@ -37,7 +37,7 @@ impl Rustgram {
     /// How the next message goes to a chat.
     pub fn how_for(&self, chat: i64) -> How {
         let quiet = self.how.quiet.unwrap_or_else(|| self.goes_quietly(chat));
-        How { quiet: quiet.then_some(true), ..self.how }
+        How { quiet: quiet.then_some(true), stars: self.stars.agreed(chat), ..self.how }
     }
 
     /// Whether messages go to a chat without a sound unless something else is chosen

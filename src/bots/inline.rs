@@ -59,6 +59,7 @@ thread_local! {
     static CARRY: RefCell<Option<(u32, i64, String)>> = const { RefCell::new(None) };
 }
 
+#[derive(Clone)]
 struct Found {
     id: String,
     title: String,
@@ -403,11 +404,27 @@ impl Rustgram {
     }
 
     fn send_answer(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(found) = self.inline.found.get(at).filter(|_| self.can_write()).cloned() else { return };
+        let (id, name) = (self.inline.id, self.inline.asked.as_ref().map(|(name, _)| name.clone()).unwrap_or_default());
+        window.focus(&self.composer.focus_handle(cx), cx);
+        let again = (found.clone(), name.clone());
+        if !self.topic_first(cx, move |this, cx| this.post_answer(again.0, id, again.1, cx)) {
+            self.post_answer(found, id, name, cx);
+        }
+    }
+
+    fn post_answer(&mut self, found: Found, id: i64, name: String, cx: &mut Context<Self>) {
         let Some(chat) = self.selected.filter(|_| self.can_write()) else { return };
-        let Some(found) = self.inline.found.get(at) else { return };
-        let (id, result, title) = (self.inline.id, found.id.clone(), found.title.clone());
-        let tile = found.tile.clone();
-        let name = self.inline.asked.as_ref().map(|(name, _)| name.clone()).unwrap_or_default();
+        let again = (found.clone(), name.clone());
+        let again = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+            if this.selected == Some(chat) {
+                this.post_answer(again.0.clone(), id, again.1.clone(), cx);
+            }
+        };
+        if !self.star_may_send(&[chat], 1, cx, again) {
+            return;
+        }
+        let (result, title, tile) = (found.id, found.title, found.tile);
         let bot = self.inline.bots.get(&name).cloned().flatten().map_or(0, |(bot, _)| bot);
         let topic = self.topic(chat);
         let options = self.how_for(chat).options();
@@ -415,7 +432,6 @@ impl Rustgram {
         let (answered, quoted) = (reply.as_ref().map(|message| message.id), self.quoted.clone());
         self.close_inline();
         self.composer.update(cx, |field, cx| field.take(cx));
-        window.focus(&self.composer.focus_handle(cx), cx);
         cx.notify();
         let Some(client) = self.td.as_ref().map(|td| td.client) else {
             let text = if tile.is_some() { String::new() } else { title };
