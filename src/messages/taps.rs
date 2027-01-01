@@ -12,7 +12,7 @@ use crate::{
     kit::theme::c,
     ui::{RowContext, Rustgram},
 };
-use gpui::{AnyElement, Context, Div, Entity, Window, deferred, div, img, prelude::*, px};
+use gpui::{AnyElement, Context, Div, Entity, Focusable as _, Window, deferred, div, img, prelude::*, px};
 use std::time::Instant;
 use tdlib_rs::{
     enums::{CallProblem, InputFile, Sticker},
@@ -119,6 +119,10 @@ impl Rustgram {
                 .on_click(cx.listener(move |this, _, window, cx| {
                     let known = this.rating().is_none_or(|rating| rating.comment.is_some());
                     let field = (!known).then(|| this.box_field(t("lng_call_rate_comment"), "", window, cx));
+                    // What is typed is not for the chat under the box.
+                    if let Some(field) = &field {
+                        window.focus(&field.focus_handle(cx), cx);
+                    }
                     if let Some(rating) = this.rating() {
                         rating.stars = star;
                         rating.comment = field.or(rating.comment.take());
@@ -143,11 +147,16 @@ impl Rustgram {
                 ),
             )
         });
+        let comment = rating.comment.as_ref().filter(|_| (1..5).contains(&rating.stars)).map(crate::kit::field::field);
+        // A small window has no room for all the problems. The margins of the
+        // lines are counted only inside of one more box.
+        let more = div().id("rate-more").px(px(24.)).max_h(px(220.)).overflow_y_scroll();
+        let more = more.child(div().flex().flex_col().children(problems));
         div()
             .child(t("own_how_was_the_quality"))
             .child(div().flex().justify_center().gap(px(10.)).py(px(12.)).children(stars))
-            .children(problems)
-            .children(rating.comment.as_ref().filter(|_| (1..5).contains(&rating.stars)).map(crate::kit::field::field))
+            .children(comment)
+            .child(div().mx(px(-24.)).child(crate::kit::scroll::scrolled("rate-scroll", more, |bar| bar.solid().edges())))
     }
 
     /// A click on a message that is one large emoji.
