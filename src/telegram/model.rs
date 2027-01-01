@@ -359,6 +359,8 @@ pub struct Message {
     /// The moving picture of a single emoji, or the effect of a Premium sticker
     pub lively: Option<Media>,
     pub card: Option<Card>,
+    /// The photos and videos that cost stars; the first one is `media` too.
+    pub paid: Option<crate::stars::post::Paid>,
     /// Links and formatting of `text`
     pub entities: Vec<Entity>,
     pub buttons: Vec<Vec<Button>>,

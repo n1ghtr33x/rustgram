@@ -12,6 +12,7 @@ mod messages;
 mod people;
 mod search;
 mod settings;
+mod stars;
 mod stickers;
 mod stories;
 mod telegram;

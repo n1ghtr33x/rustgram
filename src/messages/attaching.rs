@@ -24,6 +24,8 @@ pub struct Attaching {
     allowed: ChatPermissions,
     /// The bots that the user has put into the menu
     pub bots: Vec<AttachmentMenuBot>,
+    /// How long a text and a caption may be, as Telegram tells it
+    pub limits: [usize; 2],
     /// Who may write where, as the updates tell it
     writing: HashMap<i64, Writing>,
 }

@@ -81,7 +81,21 @@ fn options(bar: &LinkBar, text: &str) -> Option<types::LinkPreviewOptions> {
     })
 }
 
+impl LinkBar {
+    /// The text goes without a page, also without the one that is on its way.
+    fn refuse(&mut self) {
+        (self.off, self.page) = (true, None);
+        self.number += 1;
+    }
+}
+
 impl Rustgram {
+    /// Another chat is open: nothing that was chosen for a link holds there.
+    pub fn link_bar_anew(&mut self, cx: &mut Context<Self>) {
+        self.link_bar = LinkBar { number: self.link_bar.number + 1, ..LinkBar::default() };
+        self.update_link_bar(cx);
+    }
+
     /// Looks at the composer again after its text has changed.
     pub fn update_link_bar(&mut self, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).text().to_string();
@@ -180,11 +194,13 @@ impl Rustgram {
         if bar.links.is_empty() {
             return false;
         }
-        (bar.off, bar.page) = (!bar.off, None);
-        if !bar.off {
+        if bar.off {
             // Telegram is asked about the page anew.
+            bar.off = false;
             let links = bar.links.clone();
             self.load_link(links, false, cx);
+        } else {
+            bar.refuse();
         }
         cx.notify();
         true
@@ -198,7 +214,7 @@ impl Rustgram {
         let Shown { lines: (first, second), picture, .. } = self.link_bar.page.as_ref()?;
         let picture = picture.as_ref().and_then(|media| thumb::square(media, false, &self.files, 32.));
         let bar = field_bar("menu_link", first, emoji::text(second), picture, scale, cx, |this, cx| {
-            (this.link_bar.off, this.link_bar.page) = (true, None);
+            this.link_bar.refuse();
             cx.notify();
         });
         Some(bar.id("link-options").cursor_pointer().on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
@@ -234,7 +250,7 @@ impl Rustgram {
             };
             items.push(item("link-size", name, words, |bar, large| bar.way.1 = Some(large), large));
         }
-        let remove = |bar: &mut LinkBar, _| (bar.off, bar.page) = (true, None);
+        let remove = |bar: &mut LinkBar, _| bar.refuse();
         items.push(item("link-remove", "menu_delete", "lng_link_remove", remove, false));
         let several = self.link_bar.links.iter().enumerate().filter(|_| self.link_bar.links.len() > 1);
         for (at, link) in several {

@@ -3,6 +3,7 @@
 use crate::{
     kit::anim,
     kit::boxes::{Dialog, checkbox},
+    kit::field::field,
     kit::input::{InputEvent, TextInput},
     kit::lang::{t, tn},
     messages::{fireworks::Fireworks, tasks},
@@ -438,7 +439,7 @@ impl Rustgram {
                 .children(secret)
                 .children(many)
                 .child(test)
-                .when(quiz, |el| el.child(line(&making.explanation).mt(px(16.)))),
+                .when(quiz, |el| el.child(div().mt(px(16.)).child(field(&making.explanation).low()))),
         };
         let all = div()
             .id("poll-box")

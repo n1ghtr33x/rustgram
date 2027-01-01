@@ -92,6 +92,7 @@ impl Rustgram {
         mut reply_to: Option<i64>,
         cx: &mut Context<Self>,
     ) {
+        let price = std::mem::take(&mut self.stars.price);
         let mut caption = Some(caption).filter(|caption| !caption.text.is_empty());
         let alone = |photo: &Attachment| photo.spoken.is_some() || photo.gif() && !as_files;
         let (alone, photos): (Vec<_>, Vec<_>) = photos.into_iter().partition(alone);
@@ -102,6 +103,7 @@ impl Rustgram {
             attachment_content(photo, as_file, caption, veil)
         };
         let media: Vec<_> = photos.into_iter().map(|photo| content(photo, false)).collect();
+        let media = crate::stars::media::pack(media, price);
         let files: Vec<_> = files.into_iter().map(|photo| content(photo, true)).collect();
         // A voice message or a GIF is never in an album.
         let alone: Vec<_> = alone.into_iter().map(|photo| vec![content(photo, false)]).collect();
@@ -145,6 +147,10 @@ impl Rustgram {
     ) {
         let Some(client) = self.td.as_ref().map(|td| td.client) else { return };
         if requests::thread_of(&topic) == crate::chats::forum::DRAFT as i64 {
+            // It was given up, and what was recorded for it goes with it.
+            if self.selected != Some(chat) {
+                return;
+            }
             // The topic is made with what is sent first.
             self.topic_first(cx, move |this, cx| {
                 let topic = this.topic(chat);
@@ -152,7 +158,15 @@ impl Rustgram {
             });
             return;
         }
-        let mut options = self.how_for(chat).options();
+        let again = (topic.clone(), contents.clone());
+        let again = move |this: &mut Self, _: &mut gpui::Window, cx: &mut Context<Self>| {
+            let (topic, contents) = again.clone();
+            this.post_to(chat, topic, contents, reply_to, marks, cx);
+        };
+        if !self.star_may_send(&[chat], contents.len(), cx, again) {
+            return;
+        }
+        let mut options = self.how_for(chat).times(contents.len()).options();
         if crate::stickers::options::options().dynamic
             && matches!(contents[..], [InputMessageContent::InputMessageSticker(_)])
         {
@@ -185,6 +199,7 @@ impl Rustgram {
                     InputMessageContent::InputMessageVideo(m) => m.caption.as_mut(),
                     InputMessageContent::InputMessageAnimation(m) => m.caption.as_mut(),
                     InputMessageContent::InputMessageDocument(m) => m.caption.as_mut(),
+                    InputMessageContent::InputMessagePaidMedia(m) => m.caption.as_mut(),
                     _ => None,
                 };
                 if let Some(text) = text {
@@ -206,7 +221,7 @@ impl Rustgram {
                     if let Some(text) = written {
                         this.give_back(chat, root, &text, answered.unwrap_or(0), cx);
                     }
-                    this.answer_back(chat, root, answered, quoted);
+                    this.answer_back(chat, root, answered, quoted, cx);
                     this.tell_not_sent(chat, &error, cx)
                 });
             }
@@ -223,13 +238,7 @@ impl Rustgram {
             self.refresh();
             return cx.notify();
         };
-        cx.spawn(async move |this, cx| {
-            let done = functions::resend_messages(chat, vec![message], None, 0, client).await;
-            if let Err(error) = done {
-                let _ = this.update(cx, |this, cx| this.tell_not_sent(chat, &error, cx));
-            }
-        })
-        .detach();
+        self.star_resend(client, chat, message, cx);
     }
 
     pub fn save_edit(&mut self, chat: i64, message: Message, text: Written, cx: &mut Context<Self>) {

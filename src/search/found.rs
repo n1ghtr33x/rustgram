@@ -6,16 +6,17 @@ use crate::{
     app::rooms::{Kind as Rooms, room_item},
     kit::boxes::Dialog,
     kit::lang::{t, tf},
+    kit::particles,
     kit::theme::c,
     media::viewer::shots,
-    messages::forward::Parcel,
+    messages::{forward::Parcel, thumb},
     search::filters::Kind,
-    telegram::model::{self, ARCHIVE, Media},
+    telegram::model::{self, ARCHIVE, Message},
     ui::{Rustgram, menu_item, popup},
 };
 use gpui::{
-    AnyElement, Context, Div, FontWeight, MouseButton, MouseDownEvent, ObjectFit, Pixels, Point, Stateful, div, img,
-    prelude::*, px,
+    AnyElement, Context, Div, FontWeight, MouseButton, MouseDownEvent, ObjectFit, Pixels, Point, Stateful, Window, canvas,
+    div, img, prelude::*, px,
 };
 use tdlib_rs::{enums::MessageProperties, functions, types};
 
@@ -150,7 +151,7 @@ impl Rustgram {
                 .child(tf("lng_month_year", &[("month", words), ("year", &year.to_string())]));
             let tiles: Vec<_> = part
                 .iter()
-                .filter_map(|hit| Some(self.found_tile(hit.chat, hit.id, hit.message.media.as_ref()?, side, cx)))
+                .filter_map(|hit| self.found_tile(hit.chat, &hit.message, side, cx))
                 .collect();
             let tiles = div().px(px(3.)).flex().flex_wrap().gap(px(2.)).children(tiles);
             parts.push(div().flex_none().pt(px(6.)).child(head).child(tiles).into_any_element());
@@ -158,10 +159,16 @@ impl Rustgram {
         parts
     }
 
-    fn found_tile(&self, chat: i64, id: i64, media: &Media, side: f32, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn found_tile(&self, chat: i64, message: &Message, side: f32, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let (id, media) = (message.id, message.media.as_ref()?);
+        let hidden = thumb::of(message).is_some_and(|(_, hidden)| hidden);
         let layer = |image: gpui::Img| image.absolute().left_0().top_0().size_full().object_fit(ObjectFit::Cover);
-        let picture = self.files.get(&media.thumb).or_else(|| self.files.get(&media.file)).cloned();
-        div()
+        let picture = self.files.get(&media.thumb).or_else(|| self.files.get(&media.file)).filter(|_| !hidden).cloned();
+        let small = media.preview.as_ref().map(|small| if hidden { thumb::soft(small) } else { small.clone() });
+        let mist = |bounds: gpui::Bounds<Pixels>, _: (), window: &mut Window, cx: &mut gpui::App| {
+            particles::cover(&[bounds], bounds.origin, Default::default(), None, window, cx)
+        };
+        let tile = div()
             .id(("found-tile", (chat ^ id) as u64))
             .relative()
             .flex_none()
@@ -169,8 +176,9 @@ impl Rustgram {
             .overflow_hidden()
             .bg(c("windowBgOver"))
             .cursor_pointer()
-            .children(media.preview.clone().map(|preview| layer(img(preview))))
+            .children(small.map(|small| layer(img(small))))
             .children(picture.map(|path| layer(img(path))))
+            .when(hidden, |el| el.child(canvas(|_, _, _| (), mist).absolute().inset_0()))
             .children(media.clip.map(|clip| {
                 div()
                     .absolute()
@@ -191,7 +199,8 @@ impl Rustgram {
                 let hits = this.global.hits().iter().rev().filter(|hit| hit.id != id || hit.chat == chat);
                 let found = hits.flat_map(|hit| shots(hit.chat, std::slice::from_ref(&hit.message))).collect();
                 this.view(found, id, window, cx);
-            }))
+            }));
+        Some(tile)
     }
 }
 

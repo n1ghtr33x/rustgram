@@ -40,6 +40,7 @@ impl Rustgram {
         self.menu = None;
         self.profile_menu = None;
         self.folder_menu = None;
+        self.global.menu = None;
         self.mute_forget();
         self.chat_menu = Some((chat, at));
         cx.notify();
@@ -208,6 +209,15 @@ impl Rustgram {
             items.push(menu_item("chat-stats", "menu_stats", words, scale).on_click(
                 cx.listener(move |this, _, window, cx| this.ask_stats(id, None, window, cx)),
             ));
+        }
+        if self.star_earns(id) {
+            let words = t("lng_channel_earn_title");
+            items.push(menu_item("chat-earn", "menu_earn", words, scale).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    this.chat_menu = None;
+                    this.star_open_earn(id, window, cx)
+                },
+            )));
         }
         if !private && chat.joined && chat.power.calls && chat.room == 0 {
             let label = match chat.kind {

@@ -247,6 +247,7 @@ impl Rustgram {
         self.selected = to;
         self.thread = thread;
         self.restore_draft(cx);
+        self.link_bar_anew(cx);
         self.menu = None;
         self.chat_menu = None;
         self.close_corner_menu();
@@ -254,6 +255,7 @@ impl Rustgram {
         self.photos.clear();
         self.editor_forget();
         (self.as_files, self.veil) = (false, false);
+        self.stars.price = 0;
         self.commands_open = None;
         self.quoted = None;
         self.close_hints();
@@ -336,6 +338,12 @@ impl Rustgram {
 
     /// Opens a chat, or the list of topics if it has them.
     pub fn open(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_at(id, false, window, cx)
+    }
+
+    /// The same, but past the last tab of a chat that has them if it is for
+    /// something among the messages of all topics.
+    pub fn open_at(&mut self, id: i64, past: bool, window: &mut Window, cx: &mut Context<Self>) {
         let tabbed = self.forums.tabs.chats.contains(&id);
         if !tabbed && self.chat(id).is_some_and(|chat| chat.forum) {
             if !self.room_forum_elsewhere(id, cx) {
@@ -353,11 +361,11 @@ impl Rustgram {
         }
         // The topics stay where they are if the answer is no.
         let leaves = self.selected != Some(id) || self.thread.is_some();
-        if leaves && self.record_first(window, cx, move |this, window, cx| this.open(id, window, cx)) {
+        if leaves && self.record_first(window, cx, move |this, window, cx| this.open_at(id, past, window, cx)) {
             return;
         }
         self.forums.open = None;
-        match tabbed {
+        match tabbed && !past {
             true => self.open_tabbed(id, window, cx),
             false => self.open_whole(id, window, cx),
         }

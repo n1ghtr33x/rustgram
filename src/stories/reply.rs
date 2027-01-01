@@ -101,7 +101,13 @@ impl Rustgram {
     /// What is in the field goes to the author of the story.
     pub fn answer_story(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let text = self.story_reply.read(cx).written().trim();
-        if text.text.is_empty() {
+        let Some(now) = self.story.as_ref().map(|watching| watching.now()).filter(|_| !text.text.is_empty()) else { return };
+        // The words stay in the field until it is known that they may go.
+        if !self.star_may_send(&[now.0], 1, cx, move |this, window, cx| {
+            if this.story.as_ref().is_some_and(|watching| watching.now() == now) {
+                this.answer_story(window, cx);
+            }
+        }) {
             return;
         }
         self.story_reply.update(cx, |input, cx| input.set("", cx));
@@ -198,9 +204,19 @@ impl Rustgram {
         if !self.story_answers() {
             return self.notify_user(t("lng_stories_cant_reply").into(), cx);
         }
-        let Some(watching) = &mut self.story else { return };
-        (watching.layer, watching.leave) = (Layer::None, true);
-        let (chat, id) = watching.now();
+        let Some((chat, id)) = self.story.as_ref().map(|watching| watching.now()) else { return };
+        let again = (content.clone(), text.clone(), media.clone());
+        if !self.star_may_send(&[chat], 1, cx, move |this, _, cx| {
+            if this.story.as_ref().is_some_and(|watching| watching.now() == (chat, id)) {
+                let (content, text, media) = again.clone();
+                this.story_send(content, text, media, cx);
+            }
+        }) {
+            return;
+        }
+        if let Some(watching) = &mut self.story {
+            (watching.layer, watching.leave) = (Layer::None, true);
+        }
         cx.notify();
         let Some(client) = self.client() else {
             self.add_demo_message(chat, text, media, None, None);

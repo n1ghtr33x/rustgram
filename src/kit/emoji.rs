@@ -7,7 +7,7 @@
 use crate::media::motion::Motions;
 use gpui::{
     AnyElement, App, Bounds, Corners, FontWeight, HighlightStyle, Img, Pixels, Point, RenderImage, StyledText,
-    TextRun, Window, canvas, combine_highlights, div, img, point, prelude::*, px, size,
+    TextAlign, TextLayout, TextRun, Window, canvas, combine_highlights, div, img, point, prelude::*, px, size,
 };
 use image::{Frame, RgbaImage, imageops::FilterType};
 use smallvec::SmallVec;
@@ -271,8 +271,9 @@ fn laid(Prepared { text, emoji }: Prepared, strong: Vec<Range<usize>>, own: Vec<
                 let glyph = range.start..range.start + HOLDER.len();
                 // Truncated text ends before the emoji that did not fit.
                 if shown.get(glyph.clone()) == Some(HOLDER)
-                    && let Some(end) = layout.position_for_index(glyph.end)
+                    && let Some(mut end) = layout.position_for_index(glyph.end)
                 {
+                    end.x += aligned(&layout, &shown, glyph.end, style.text_align);
                     let height = layout.line_height();
                     let bounds = place(end, font_size, height);
                     // Long lists are drawn whole; only what is seen is played.
@@ -288,6 +289,37 @@ fn laid(Prepared { text, emoji }: Prepared, strong: Vec<Range<usize>>, own: Vec<
         },
     );
     div().relative().child(styled).child(pictures.absolute().size_0()).into_any_element()
+}
+
+/// How far the row with a byte of the text is moved by the alignment, which
+/// `position_for_index` knows nothing about.
+fn aligned(layout: &TextLayout, text: &str, at: usize, align: TextAlign) -> Pixels {
+    let part = match align {
+        TextAlign::Left => return px(0.),
+        TextAlign::Center => 0.5,
+        TextAlign::Right => 1.,
+    };
+    let Some(line) = layout.line_layout_for_index(at) else { return px(0.) };
+    let at = at - text[..at].rfind('\n').map_or(0, |end| end + 1);
+    let breaks = line.wrap_boundaries.iter().map(|wrap| {
+        let glyph = &line.unwrapped_layout.runs[wrap.run_ix].glyphs[wrap.glyph_ix];
+        (glyph.index, glyph.position.x)
+    });
+    let row = row_width(breaks, line.unwrapped_layout.width, at);
+    (layout.bounds().size.width - row) * part
+}
+
+/// The width of the row with a byte in it. `breaks` are the first bytes of the
+/// next rows and where they stand in the line before it is wrapped.
+fn row_width(breaks: impl Iterator<Item = (usize, Pixels)>, width: Pixels, at: usize) -> Pixels {
+    let mut from = px(0.);
+    for (index, x) in breaks {
+        if at <= index {
+            return x - from;
+        }
+        from = x;
+    }
+    width - from
 }
 
 /// One emoji as an element.
@@ -368,6 +400,14 @@ mod tests {
         assert_eq!(marked("Так **исчезло** оно"), ("Так исчезло оно".into(), 0, vec![7..21]));
         assert_eq!(marked("Просто"), ("Просто".into(), 0, vec![]));
         assert_eq!(marked("**🔥** и 🔥").1, 2);
+    }
+
+    #[test]
+    fn a_wrapped_row_has_its_own_width() {
+        let width = |at| row_width([(10, px(50.)), (20, px(90.))].into_iter(), px(100.), at).as_f32();
+        // An emoji that ends a row still belongs to it.
+        assert_eq!([0, 10, 11, 20, 21].map(width), [50., 50., 40., 40., 10.]);
+        assert_eq!(row_width(std::iter::empty(), px(100.), 5), px(100.));
     }
 
     #[test]

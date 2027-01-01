@@ -4,6 +4,7 @@
 use crate::kit::lang::say;
 use crate::{
     kit::boxes::Dialog,
+    kit::field::field,
     chats::rows::veiled_text,
     kit::icons::icon,
     kit::input::TextInput,
@@ -38,14 +39,22 @@ pub struct How {
     pub at: Option<i64>,
     /// Zero for none
     pub effect: i64,
+    /// What the user has agreed to pay for one message
+    pub stars: i64,
 }
 
 impl How {
+    /// The options of a request belong to all its messages, and so do the stars.
+    pub fn times(self, count: usize) -> Self {
+        Self { stars: crate::stars::amount::total(self.stars, count).unwrap_or(0), ..self }
+    }
+
     pub fn options(self) -> Option<types::MessageSendOptions> {
         (self != Self::default()).then(|| types::MessageSendOptions {
             disable_notification: self.quiet == Some(true),
             scheduling_state: self.at.map(state),
             effect_id: self.effect,
+            paid_message_star_count: self.stars,
             ..Default::default()
         })
     }
@@ -205,7 +214,7 @@ impl Rustgram {
                 false => ("menu_send", t("lng_shortcuts_just_send")),
             };
             items.push(menu_item("send-quiet", name, label, scale).on_click(cx.listener(
-                move |this, _, window, cx| this.send_as(How { quiet: Some(quiet), at: None, effect: 0 }, window, cx),
+                move |this, _, window, cx| this.send_as(How { quiet: Some(quiet), ..How::default() }, window, cx),
             )));
         }
         let label = if own { t("own_remind_me") } else { t("lng_schedule_message") };
@@ -307,18 +316,9 @@ impl Rustgram {
     }
 
     pub fn when_box(&self, when: &When, cx: &mut Context<Self>) -> Div {
-        let field = |input: &Entity<TextInput>| {
-            div()
-                .flex_1()
-                .min_w_0()
-                .pb(px(6.))
-                .border_b_2()
-                .border_color(c("activeLineFg"))
-                .child(input.clone())
-        };
+        let field = |input: &Entity<TextInput>| div().relative().flex_1().min_w_0().child(field(input).slim());
         let day = field(&when.day)
-            .flex()
-            .child(div().id("when-calendar").flex_none().cursor_pointer().child(Glyph("menu_calendar", "menuIconFg", 1.)).on_click(cx.listener(
+            .child(div().id("when-calendar").absolute().right_0().top_0().cursor_pointer().child(Glyph("menu_calendar", "menuIconFg", 1.)).on_click(cx.listener(
                 |this, _, _, cx| this.when_calendar(cx),
             )))
             .on_scroll(cx.listener(|this, event, _, cx| this.when_wheel(86400, event, cx)));
@@ -584,7 +584,10 @@ mod tests {
     #[test]
     fn usual_messages_have_no_options() {
         assert!(How::default().options().is_none());
-        assert!(How { quiet: Some(true), at: None, effect: 0 }.options().unwrap().disable_notification);
+        let stars = |how: How| how.options().map(|options| options.paid_message_star_count);
+        assert_eq!(stars(How { stars: 25, ..How::default() }.times(3)), Some(75));
+        assert_eq!((stars(How::default().times(3)), stars(How { stars: i64::MAX, ..How::default() }.times(3))), (None, None));
+        assert!(How { quiet: Some(true), ..How::default() }.options().unwrap().disable_notification);
         let later = How { at: Some(77), ..How::default() }.options().unwrap();
         assert_eq!(later.scheduling_state, Some(state(77)));
     }

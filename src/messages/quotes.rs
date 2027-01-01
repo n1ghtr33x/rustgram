@@ -82,10 +82,12 @@ impl Rustgram {
 
     /// An answer that was refused is still an answer to that message, unless
     /// the user has begun something else.
-    pub fn answer_back(&mut self, chat: i64, root: i64, answered: Option<i64>, quoted: Option<Quoted>) {
+    pub fn answer_back(&mut self, chat: i64, root: i64, answered: Option<i64>, quoted: Option<Quoted>, cx: &Context<Self>) {
         let place = self.thread.as_ref().map_or(0, |thread| thread.root);
         let open = self.selected == Some(chat) && place == root;
-        let other = self.reply_to.as_ref().is_some_and(|message| Some(message.id) != answered);
+        let text = self.composer.read(cx).text();
+        let begun = !text.trim().is_empty() && !self.is_restored(text);
+        let other = begun || self.reply_to.as_ref().is_some_and(|message| Some(message.id) != answered);
         if !open || other || self.editing.is_some() {
             return;
         }

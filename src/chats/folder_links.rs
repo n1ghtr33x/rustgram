@@ -5,6 +5,7 @@ use crate::{
     chats::secret::Ask,
     kit::boxes::Dialog,
     kit::emoji,
+    kit::field::field,
     kit::icons::icon,
     kit::input::TextInput,
     kit::lang::t,
@@ -157,8 +158,7 @@ impl Rustgram {
     pub fn folder_link_box(&self) -> (&'static str, Div, &'static str, &'static str) {
         match self.chat_list.shared.change.as_ref().and_then(|change| change.name.clone()) {
             Some(name) => {
-                let line = div().pb(px(6.)).border_b_2().border_color(c("activeLineFg")).child(name);
-                (t("lng_group_invite_edit_title"), div().child(line), t("lng_settings_save"), "lightButtonFg")
+                (t("lng_group_invite_edit_title"), div().child(field(&name)), t("lng_settings_save"), "lightButtonFg")
             }
             None => {
                 let words = crate::kit::boxes::label(t("lng_filters_link_delete_sure"));

@@ -115,7 +115,8 @@ impl Rustgram {
             return self.journal_view(base, context, window, cx);
         }
         let (id, kind, muted) = (chat.id, chat.kind, chat.muted);
-        let says = self.bot_field_hint().or_else(|| self.topic_field_hint()).unwrap_or_else(|| t("own_write_a_message").into());
+        let says = self.bot_field_hint().or_else(|| self.star_field_hint(id)).or_else(|| self.topic_field_hint());
+        let says = says.unwrap_or_else(|| t("own_write_a_message").into());
         self.composer.update(cx, |field, _| field.say(says));
         let (title, status) = match &self.thread {
             // setCustomTitle: it stands alone.
@@ -563,6 +564,12 @@ impl Rustgram {
             crate::messages::pinned::HEIGHT,
             c("topBarBg"),
             self.stranger_bar(scale, cx).filter(|_| !pins),
+        ))
+        .child(anim::fold(
+            ("payer-in", id as u64),
+            crate::messages::pinned::HEIGHT,
+            c("topBarBg"),
+            self.star_fee_bar(cx).filter(|_| !pins),
         ))
         .child(
             div()

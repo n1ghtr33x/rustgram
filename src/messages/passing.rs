@@ -32,7 +32,7 @@ pub struct Waiting {
 #[derive(Default)]
 pub struct Passing {
     /// By chat and topic or post, like the texts of `chats/drafts.rs`
-    waiting: HashMap<(i64, i64), Waiting>,
+    pub waiting: HashMap<(i64, i64), Waiting>,
     /// Where the menu of the bar is open
     pub menu: Option<Point<Pixels>>,
     /// In the box: the folder whose chats are shown, what is written to go
@@ -64,7 +64,7 @@ pub fn request(parcel: &Parcel, bare: bool, how: How) -> Request {
     ids.sort_unstable();
     ids.dedup();
     // An effect belongs to what is written.
-    let options = How { effect: 0, ..how }.options();
+    let options = How { effect: 0, ..how }.times(ids.len()).options();
     Request { ids, options, copy: parcel.nameless || bare, bare }
 }
 
@@ -112,10 +112,7 @@ fn next(nameless: bool, bare: bool, captions: usize) -> (bool, bool) {
 impl Rustgram {
     fn passing_key(&self) -> Option<(i64, i64)> {
         let chat = self.selected.filter(|_| self.can_write())?;
-        // Somebody was chosen among those who write to a channel after the
-        // chat with all of them.
-        let talk = |thread: &&crate::ui::Thread| !(thread.direct && self.passing.waiting.contains_key(&(chat, 0)));
-        Some((chat, self.thread.as_ref().filter(talk).map_or(0, |thread| thread.root)))
+        Some((chat, self.thread.as_ref().map_or(0, |thread| thread.root)))
     }
 
     /// The messages as they are now: what has been edited since has its new
@@ -163,6 +160,10 @@ impl Rustgram {
         // In slow mode it waits on, and nothing of it is lost.
         if let Some(text) = self.slow_refusal(chat, true, &self.passing_shown()).filter(|_| self.passing_waits()) {
             return self.notify_user(text, cx);
+        }
+        let count = self.passing_shown().len();
+        if count > 0 && !self.star_may_send(&[chat], count, cx, move |this, _, cx| this.passing_go(chat, cx)) {
+            return;
         }
         if let Some(waiting) = self.passing_take() {
             self.forward_to(waiting, chat, self.topic(chat), None, None, cx);
@@ -366,7 +367,7 @@ impl Rustgram {
         }
         self.section_forward();
         match topic {
-            0 => self.open(to, window, cx),
+            0 => self.open_at(to, true, window, cx),
             topic => self.open_topic(to, topic, 0, window, cx),
         }
         let bare = bare && parcel.nameless;
@@ -397,6 +398,10 @@ impl Rustgram {
         let words = !comment.text.is_empty();
         if let Some(text) = to.iter().find_map(|chat| self.slow_refusal(*chat, words, &passed)) {
             return self.notify_user(text, cx);
+        }
+        let count = passed.len() + self.pieces(&comment);
+        if !self.star_may_send(&to, count, cx, move |this, window, cx| this.passing_submit(how, window, cx)) {
+            return;
         }
         self.how = how;
         self.forward(parcel, to, comment, cx);
@@ -433,16 +438,18 @@ impl Rustgram {
     /// Below the list: the comment, once a chat is marked, and the menu of a row.
     pub fn passing_below(&self, marked: bool, scale: f32, cx: &mut Context<Self>) -> Div {
         let comment = self.passing.comment.as_ref().filter(|_| marked).map(|comment| {
-            div()
+            // shareComment with shareCommentPadding
+            let text = div()
                 .id("passing-comment")
-                .max_h(px(96.))
+                .min_h(px(36.))
+                .max_h(px(72.))
                 .overflow_y_scroll()
                 .track_scroll(comment.read(cx).scroll())
-                .mt(px(10.))
+                .px(px(8.))
+                .pt(px(8.))
                 .pb(px(6.))
-                .border_b_2()
-                .border_color(c("activeLineFg"))
-                .child(comment.clone())
+                .child(comment.clone());
+            div().mx(px(-24.)).p(px(5.)).border_t_1().border_color(c("shadowFg")).child(text)
         });
         let menu = self.passing.mark.map(|(id, at)| {
             let choose = t("lng_bot_choose_chat");
@@ -574,7 +581,7 @@ mod tests {
         // TDLib would keep the captions, and the names with them, without `copy`.
         assert_eq!([told(true, true), told(false, true)], [(true, true); 2]);
         // The time and the quiet go along, the effect does not.
-        let how = How { quiet: Some(true), at: Some(100), effect: 3 };
+        let how = How { quiet: Some(true), at: Some(100), effect: 3, stars: 0 };
         let options = request(&parcel(false), false, how).options.unwrap();
         assert!(options.disable_notification && options.scheduling_state.is_some());
         assert_eq!(options.effect_id, 0);

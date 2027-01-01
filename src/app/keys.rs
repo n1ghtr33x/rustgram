@@ -971,7 +971,7 @@ impl Rustgram {
         Keys::turn_to(window, cx);
         // Every menu is drawn with this focus, so it has to be there first.
         crate::ui::menu_focus(cx);
-        crate::ui::begin_menus();
+        crate::ui::begin_menus(window);
         // Whether what has the focus is still there is known when the frame
         // is drawn.
         let seen = window.focused(cx);
@@ -1163,7 +1163,7 @@ impl Rustgram {
             JustSendMessage => self.send(cx),
             // Nobody is told about what the user writes to themselves anyway.
             SendSilentMessage if chat == Some(self.me) => return false,
-            SendSilentMessage => self.send_as(How { quiet: Some(true), at: None, effect: 0 }, window, cx),
+            SendSilentMessage => self.send_as(How { quiet: Some(true), ..How::default() }, window, cx),
             ScheduleMessage => {
                 // The server cannot keep what it cannot read.
                 let secret = chat.and_then(|id| self.chat(id)).is_some_and(|chat| chat.secret.is_some());

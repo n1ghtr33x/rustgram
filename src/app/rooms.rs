@@ -164,6 +164,12 @@ pub struct State {
 }
 
 impl State {
+    /// The main window of an account, for one that stands beside it
+    pub fn main_of(&self, number: u32) -> Option<gpui::WeakEntity<Rustgram>> {
+        self.kind?;
+        self.mains.borrow().iter().find(|(account, _)| *account == number).map(|(_, view)| view.clone())
+    }
+
     /// Whether the window is for one chat and has no list of them
     pub fn is_alone(&self) -> bool {
         self.kind.is_some_and(|kind| !kind.has_list())
@@ -1153,9 +1159,7 @@ impl Rustgram {
         if self.windows.kind.is_none() {
             return false;
         }
-        let mains = self.windows.mains.borrow();
-        let main = mains.iter().find(|(number, _)| *number == self.number).map(|(_, view)| view.clone());
-        if let Some(main) = main {
+        if let Some(main) = self.windows.main_of(self.number) {
             let _ = main.update(cx, |main, cx| {
                 act(main, cx);
                 cx.emit(Ask::Call);

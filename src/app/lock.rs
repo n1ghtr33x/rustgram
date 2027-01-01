@@ -166,6 +166,9 @@ impl Shell {
         self.lock = None;
         LOCKED.store(false, Ordering::Relaxed);
         self.bring(window, cx);
+        for view in self.views().cloned().collect::<Vec<_>>() {
+            view.update(cx, |this, cx| this.star_unlocked(window, cx));
+        }
         cx.notify();
     }
 
@@ -244,6 +247,8 @@ impl Shell {
                 }
                 for view in shell.views().cloned().collect::<Vec<_>>() {
                     view.update(cx, |this, cx| {
+                        // The page of the bank is not for whoever came without the code.
+                        this.stars.verify = None;
                         this.change_layout(|layout| layout.lock = None, cx)
                     });
                 }
@@ -327,7 +332,7 @@ impl Shell {
 impl Rustgram {
     /// Whether locking now would interrupt something.
     fn is_busy(&self) -> bool {
-        self.in_call() || self.recordings.current.is_some() || self.bill.is_some()
+        self.in_call() || self.recordings.current.is_some()
     }
 
     /// Whether something is recorded in any window, and whether there is a call

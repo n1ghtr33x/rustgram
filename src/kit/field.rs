@@ -55,6 +55,11 @@ impl Field {
         Self { named: false, room: [6., 6., 0.], least: 36., ..self }
     }
 
+    /// scheduleDateField
+    pub fn slim(self) -> Self {
+        Self { named: false, room: [0., 0., 2.], least: 30., ..self }
+    }
+
     /// introCountry, and introPhone with 12 at the sides
     pub fn intro(self, side: f32) -> Self {
         Self { room: [27., 6., side], least: 61., font: 16., ..self }
