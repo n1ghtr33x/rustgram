@@ -323,7 +323,7 @@ impl RenderOnce for Sign {
 }
 
 /// stickersTrendingAdd, and stickersTrendingInstalled for what is there
-fn round_button(id: (&'static str, usize), words: &'static str, installed: bool) -> Stateful<Div> {
+pub fn round_button(id: (&'static str, usize), words: &'static str, installed: bool) -> Stateful<Div> {
     let (fg, bg, over) = match installed {
         true => ("activeButtonBg", "lightButtonBgOver", "lightButtonBgOver"),
         false => ("activeButtonFg", "activeButtonBg", "activeButtonBgOver"),
@@ -655,6 +655,11 @@ impl Rustgram {
         {
             set.installed = change == Change::Add;
         }
+        let listed = self.open_box(|dialog| match dialog {
+            Dialog::AttachedSets(sets) => Some(sets),
+            _ => None,
+        });
+        listed.into_iter().flatten().filter(|set| ids.contains(&set.id)).for_each(|set| set.mine = change == Change::Add);
     }
 
     /// The link of a set goes to the clipboard.

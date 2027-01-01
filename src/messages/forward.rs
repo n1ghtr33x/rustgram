@@ -85,7 +85,8 @@ impl Rustgram {
 
     pub fn ask_forward(&mut self, parcel: Parcel, window: &mut Window, cx: &mut Context<Self>) {
         // The menus do not offer it; this is for the ways around them.
-        if parcel.messages.iter().any(|message| message.kept) {
+        let stays = |message: &Message| message.kept || message.vanishes || self.is_file_kept(parcel.from, message.id);
+        if parcel.messages.iter().any(stays) {
             return self.tell_kept(cx);
         }
         let find = finding(cx);

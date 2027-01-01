@@ -396,7 +396,11 @@ pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut
         }
         Some(media) if media.kind == MediaKind::Circle => {
             let side = CIRCLE.min(room);
-            let body = veiled(picture(message.id, media, context, (side, side), [side / 2.; 4]), side / 2.);
+            let body = match message.vanishes {
+                true => crate::media::once::covered(message, media, side, context),
+                false => picture(message.id, media, context, (side, side), [side / 2.; 4]),
+            };
+            let body = veiled(body, side / 2.);
             (unwrapped(message, body, side, sent, room, context, window), side, false)
         }
         None if message.card.is_none() && let Some(emoji) = &alone => {

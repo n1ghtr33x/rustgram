@@ -590,6 +590,8 @@ impl Strip {
 thread_local! {
     /// That of every window, by what is drawn in it
     static STRIPS: RefCell<HashMap<EntityId, Strip>> = RefCell::default();
+    /// How many pixels make one in the window that was drawn last
+    static PIXELS: Cell<f32> = const { Cell::new(1.) };
 }
 
 fn with_strip<T>(owner: EntityId, act: impl FnOnce(&mut Strip) -> T) -> T {
@@ -606,6 +608,7 @@ fn lay_strip(owner: EntityId, message: i64, kinds: Vec<ReactionKind>) {
 /// Takes note of the size of the window and of its pixels.
 pub fn note_window(owner: EntityId, window: &Window) {
     let scale = window.scale_factor();
+    PIXELS.set(scale);
     let before = with_strip(owner, |strip| {
         strip.window = window.viewport_size();
         std::mem::replace(&mut strip.scale, scale)
@@ -620,9 +623,9 @@ pub fn note_window(owner: EntityId, window: &Window) {
     }
 }
 
-/// How many pixels of the window make one of the styles.
-pub fn pixels(owner: EntityId) -> f32 {
-    with_strip(owner, |strip| strip.scale)
+/// How many pixels of the window that is drawn make one of the styles.
+pub fn pixels() -> f32 {
+    PIXELS.get()
 }
 
 /// Whether a point is on the strip, so that a click there is not beside the menu.

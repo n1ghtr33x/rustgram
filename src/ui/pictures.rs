@@ -177,6 +177,7 @@ pub fn cell(
     };
     let [tl, tr, br, bl] = radii;
     let soft = media.preview.as_ref().map(crate::messages::thumb::soft);
+    let round = media.kind == MediaKind::Circle;
     // It disappears after it was looked at.
     let hidden = media.kind == MediaKind::Photo && media.file == 0;
     div()
@@ -195,7 +196,11 @@ pub fn cell(
                 |_, _, _| (),
                 move |bounds, _, window, cx| {
                     let corners = gpui::Corners { top_left: px(tl), top_right: px(tr), bottom_right: px(br), bottom_left: px(bl) };
-                    particles::cover(&[bounds], bounds.origin, corners, None, window, cx);
+                    let (places, corners) = match round {
+                        true => (crate::media::once::slices(bounds, window.scale_factor()), Default::default()),
+                        false => (vec![bounds], corners),
+                    };
+                    particles::cover(&places, bounds.origin, corners, None, window, cx);
                     if !veiled {
                         window.request_animation_frame();
                     }
