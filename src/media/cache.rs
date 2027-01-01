@@ -533,8 +533,7 @@ impl Rustgram {
         for part in (0..PARTS).filter(|part| all[*part] > 0) {
             rows.push(self.cache_row(part, chosen[part], all[part], percents[part], refused, cx));
         }
-        let clear = div()
-            .id("cache-clear")
+        let clear = crate::ui::key_stop(div().id("cache-clear"), "activeButtonBgOver")
             .relative()
             .flex_none()
             .mx(px(12.)) // localStorageClearMargin
@@ -579,8 +578,7 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (name, color) = NAMES[part];
-        let row = div()
-            .id(("cache-part", part))
+        let row = crate::ui::key_stop(div().id(("cache-part", part)), "windowBgOver")
             .relative()
             .flex_none()
             .h(px(44.)) // localStorageCategoryHeight
@@ -618,7 +616,7 @@ impl Rustgram {
             let last = STEPS[limit] - 1;
             let index = (0..=last).find(|index| step(limit, *index) == now[limit]).unwrap_or(last);
             let view = cx.entity().downgrade();
-            let slider = line(id, index as f32 / last as f32, move |part, done, _, cx| {
+            let slider = line(id, index as f32 / last as f32, last, move |part, done, _, cx| {
                 let value = step(limit, (part * last as f32).round() as u32);
                 LIMITS.set(Some(choose(limits(), limit, value)));
                 let _ = view.update(cx, |this, cx| {

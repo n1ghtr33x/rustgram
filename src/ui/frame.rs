@@ -615,22 +615,25 @@ impl Rustgram {
     /// with the focus when Enter or the space bar goes up.
     pub fn page_key(&mut self, key: &str, shift: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let writing = typing(window);
-        let line = crate::kit::scroll::stop_step(key, window).filter(|_| self.settings.is_some() && !writing);
+        // The keys stay among the rows of the settings, or in a box that they
+        // have opened: what lies under it has stops too. A page for signing in
+        // has the window to itself.
+        let page = self.media_box_focus(window).or_else(|| self.settings.is_some().then(|| page_focus(cx)));
+        let line = crate::kit::scroll::stop_step(key, window).filter(|_| page.is_some() && !writing);
         let steps = match key {
             _ if line.is_some() => line.unwrap_or_default(),
             "tab" if shift => -1,
             "tab" => 1,
             // From the field that looks through a page they go to its rows:
             // ForwardListNavigation. What comes here the field has no use for.
-            "down" | "pagedown" if writing && self.settings.is_some() => 1,
-            "up" | "pageup" if writing && self.settings.is_some() => -1,
+            "down" | "pagedown" if writing && page.is_some() => 1,
+            "up" | "pageup" if writing && page.is_some() => -1,
             // In a field the arrows belong to its text.
             _ if writing => return false,
             // Rows::keyPressEvent of language_box.cpp
-            "home" | "end" if self.settings.is_some() => {
-                let page = page_focus(cx);
-                window.focus(&page, cx);
-                step_focus(key == "home", &page, window, cx);
+            "home" | "end" if let Some(page) = &page => {
+                window.focus(page, cx);
+                step_focus(key == "home", page, window, cx);
                 cx.notify();
                 return true;
             }
@@ -651,9 +654,6 @@ impl Rustgram {
             }
             _ => return false,
         };
-        // The keys stay among the rows of the settings: what lies under them
-        // has stops too. A page for signing in has the window to itself.
-        let page = self.settings.is_some().then(|| page_focus(cx));
         for _ in 0..i32::abs(steps) {
             let before = window.focused(cx);
             match &page {

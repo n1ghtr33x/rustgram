@@ -10,10 +10,9 @@ use crate::{
         options::{self, Kind, Limits},
         power::Choice,
         save::Place,
-        viewer_film::{Look, slider},
     },
     settings::{account::Purpose, window::Exceptions},
-    settings::window::{choice, gap, head, plain_row, toggle},
+    settings::window::{choice, gap, head, plain_row, slider_of, toggle},
     ui::Rustgram,
 };
 use gpui::{
@@ -107,21 +106,16 @@ fn step(index: u32) -> u32 {
     }
 }
 
-/// A slider of the settings: defaultContinuousSlider with seekSize 15.
-pub fn line(id: &'static str, value: f32, change: impl Fn(f32, bool, &mut Window, &mut App) + 'static) -> Div {
-    let active = c("mediaPlayerActiveFg");
-    let look = Look {
-        active,
-        over: active,
-        rest: c("mediaPlayerInactiveFg"),
-        got: (0., active),
-        line: 3.,
-        mark: 15.,
-        always: true,
-        seen: 1.,
-    };
-    // autoDownloadLimitPadding
-    div().px(px(22.)).py(px(8.)).child(div().h(px(15.)).child(slider(id, value, look, Vec::new(), change)))
+/// A slider of the settings with so many steps for the keys.
+pub fn line(
+    id: &'static str,
+    value: f32,
+    steps: u32,
+    change: impl Fn(f32, bool, &mut Window, &mut App) + 'static,
+) -> Div {
+    let line = slider_of(id, value, steps as usize, move |(part, done), window, cx| change(*part, *done, window, cx));
+    // autoDownloadLimitPadding around 15, in a line of 24
+    div().px(px(22.)).py(px(3.5)).flex().child(line)
 }
 
 /// A name and what is chosen on its right
@@ -149,6 +143,12 @@ impl Rustgram {
         self.media_boxes.get_mut().open = None;
         window.focus(&self.root_focus, cx);
         cx.notify();
+    }
+
+    /// What the keys stay in while a box is on the page
+    pub fn media_box_focus(&self, window: &Window) -> Option<FocusHandle> {
+        let focus = self.media_boxes.borrow().open.as_ref().map(|(_, focus)| focus.clone());
+        focus.filter(|focus| focus.is_rendered(window))
     }
 
     /// Another page of the settings has come, or another account.
@@ -327,7 +327,7 @@ impl Rustgram {
             let id = ["auto-files", "auto-play"][at];
             body = body
                 .child(named(t("lng_media_size_limit"), tf("lng_media_size_up_to", &[("size", &megabytes)])))
-                .child(line(id, place as f32 / (STEPS - 1) as f32, move |part, _, _, cx| {
+                .child(line(id, place as f32 / (STEPS - 1) as f32, STEPS - 1, move |part, _, _, cx| {
                     let new = step((part * (STEPS - 1) as f32).round() as u32);
                     let _ = view.update(cx, |this, cx| {
                         this.media_box_choose(
