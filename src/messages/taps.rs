@@ -6,12 +6,13 @@ use crate::{
     kit::boxes::Dialog,
     kit::emoji,
     kit::icons::icon,
+    kit::input::TextInput,
     groups::manage::Sure,
     telegram::model::Message,
     kit::theme::c,
     ui::{RowContext, Rustgram},
 };
-use gpui::{AnyElement, Context, Div, Window, deferred, div, img, prelude::*, px};
+use gpui::{AnyElement, Context, Div, Entity, Window, deferred, div, img, prelude::*, px};
 use std::time::Instant;
 use tdlib_rs::{
     enums::{CallProblem, InputFile, Sticker},
@@ -44,6 +45,8 @@ pub struct Rating {
     video: bool,
     pub stars: i32,
     problems: Vec<usize>,
+    /// There is none until the box knows its window.
+    comment: Option<Entity<TextInput>>,
 }
 
 impl Rating {
@@ -98,8 +101,10 @@ impl Rustgram {
     pub fn send_rating(&mut self, rating: Rating, cx: &mut Context<Self>) {
         let Some(client) = self.client() else { return };
         let (problems, stars) = (rating.told(), rating.stars);
+        // RateCallBox::send: only of a bad call something is said.
+        let comment = rating.comment.filter(|_| stars < 5).map(|field| field.read(cx).text().trim().to_string());
         let request =
-            functions::send_call_rating(rating.call, stars, String::new(), problems, client);
+            functions::send_call_rating(rating.call, stars, comment.unwrap_or_default(), problems, client);
         self.attempt(t("own_could_not_send_the"), cx, request);
     }
 
@@ -111,9 +116,12 @@ impl Rustgram {
                 .p(px(4.))
                 .cursor_pointer()
                 .child(icon("menu_star", c(color), scale))
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let known = this.rating().is_none_or(|rating| rating.comment.is_some());
+                    let field = (!known).then(|| this.box_field(t("lng_call_rate_comment"), "", window, cx));
                     if let Some(rating) = this.rating() {
                         rating.stars = star;
+                        rating.comment = field.or(rating.comment.take());
                     }
                     cx.notify();
                 }))
@@ -139,6 +147,7 @@ impl Rustgram {
             .child(t("own_how_was_the_quality"))
             .child(div().flex().justify_center().gap(px(10.)).py(px(12.)).children(stars))
             .children(problems)
+            .children(rating.comment.as_ref().filter(|_| (1..5).contains(&rating.stars)).map(crate::kit::field::field))
     }
 
     /// A click on a message that is one large emoji.

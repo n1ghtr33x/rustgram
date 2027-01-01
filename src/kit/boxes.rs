@@ -53,8 +53,7 @@ pub enum Dialog {
     Status(crate::stickers::status::Statuses),
     /// Saving a chat to the disk
     Export { chat: i64 },
-    /// Beginning the call of a group, or ending it for everybody
-    StartRoom { chat: i64 },
+    /// Ending the call of a group for everybody
     EndRoom { chat: i64, room: i32 },
     LinkCall(Step),
     Contact { user: i64, first: Entity<TextInput>, last: Entity<TextInput>, share: bool },
@@ -767,7 +766,7 @@ impl Rustgram {
         // those who ask to be let in.
         let tells = matches!(dialog, Dialog::Alert(_) | Dialog::Notice(_) | Dialog::Giveaway(_) | Dialog::Qr(_) | Dialog::Open(_))
             || matches!(dialog, Dialog::Sure(crate::groups::manage::Sure::Everybody { .. }))
-            || self.boxes.under.iter().any(|(under, _)| matches!(under, Dialog::Story(_)));
+            || self.boxes.under.iter().any(|(under, _)| matches!(under, Dialog::Story(_) | Dialog::Calls(_)));
         if !tells {
             self.web_pending = None;
             self.boxes.under.clear();
@@ -782,7 +781,6 @@ impl Rustgram {
                 self.erase_chat(chat, remove, revoke, cx)
             }
             Dialog::Leave { chat } => self.quit_chat(chat, cx),
-            Dialog::StartRoom { chat } => self.start_room(chat, cx),
             Dialog::EndRoom { room, .. } => self.end_room(room, cx),
             Dialog::LinkCall(step) => self.do_link_call(step, cx),
             Dialog::Contact { user, first, last, share } => {
@@ -996,10 +994,6 @@ impl Rustgram {
                     if channel { (t("own_leaving_a_channel"), t("lng_channel_badge")) } else { (t("own_leaving_a_group"), t("own_the_group")) };
                 let note = say("own_leave", &[("what", &what), ("value", &self.chat_name(*chat))]);
                 (head, text(note), t("lng_profile_action_short_leave"), "attentionButtonFg")
-            }
-            Dialog::StartRoom { chat } => {
-                let note = say("own_start_a_call_in", &[("value", &self.chat_name(*chat))]);
-                ("", text(note), t("lng_group_call_recording_start_button"), "lightButtonFg")
             }
             Dialog::LinkCall(step) => self.link_call_box(step, scale, cx),
             Dialog::EndRoom { chat: 0, .. } => (

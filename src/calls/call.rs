@@ -593,8 +593,8 @@ impl Rustgram {
         match what {
             "microphone" => self.layout.microphone = id,
             "speaker" => self.layout.speaker = id,
-            "call-microphone" => self.calling.own.microphone = id,
-            _ => self.calling.own.speaker = id,
+            "call-microphone" => self.layout.calls.microphone = id,
+            _ => self.layout.calls.speaker = id,
         }
         self.layout.save();
         self.layout.share_microphone();
@@ -690,7 +690,7 @@ impl Rustgram {
             part(t("lng_group_call_microphone"), "microphone", &devices.microphones, &self.layout.microphone);
         let speakers = part(t("lng_group_call_speakers"), "speaker", &devices.speakers, &self.layout.speaker);
         // BuildCallDevicesSection
-        let own = &self.calling.own;
+        let own = &self.layout.calls;
         let apart = own.apart.then(|| {
             div()
                 .child(part(t("lng_group_call_speakers"), "call-speaker", &devices.speakers, &own.speaker))
@@ -701,7 +701,7 @@ impl Rustgram {
             .on_click(cx.listener(|this, _, _, cx| {
                 // They begin as those that were used so far.
                 let (microphone, speaker) = this.call_devices();
-                let own = &mut this.calling.own;
+                let own = &mut this.layout.calls;
                 (own.apart, own.microphone, own.speaker) = (!own.apart, microphone, speaker);
                 this.keep_calls(cx);
                 this.tell_devices(true, cx);

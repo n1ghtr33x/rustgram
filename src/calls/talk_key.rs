@@ -109,7 +109,7 @@ impl Rustgram {
     /// Looks at the chosen key as long as the video chat goes on and the
     /// switch is on. A hidden check leaves the keyboard alone.
     pub fn watch_talk_key(&mut self, cx: &mut Context<Self>) {
-        let talk = &self.calling.own.talk;
+        let talk = &self.layout.calls.talk;
         let wanted = talk.on && !talk.keys.is_empty() && self.group.is_some() && !hidden::on() && self.td.is_some();
         if !wanted || std::mem::replace(&mut self.calling.listens, true) {
             return;
@@ -119,7 +119,7 @@ impl Rustgram {
             loop {
                 cx.background_executor().timer(Duration::from_millis(30)).await;
                 let goes = this.update(cx, |this, cx| {
-                    let talk = &this.calling.own.talk;
+                    let talk = &this.layout.calls.talk;
                     // SAFETY: a plain question about a key.
                     let down = |code: &u16| unsafe { GetAsyncKeyState(*code as i32) < 0 };
                     let on = talk.on && !talk.keys.is_empty();
@@ -161,7 +161,7 @@ impl Rustgram {
 
     /// The switch, the key and the delay
     pub fn talk_rows(&self, cx: &Context<Self>) -> Div {
-        let talk = &self.calling.own.talk;
+        let talk = &self.layout.calls.talk;
         let change = |to: fn(&mut Self)| {
             cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, cx| {
                 to(this);
@@ -170,7 +170,7 @@ impl Rustgram {
         };
         let switch = toggle("talk-key", t("lng_group_call_push_to_talk"), talk.on)
             .mx(px(-22.))
-            .on_click(change(|this| this.calling.own.talk.on ^= true));
+            .on_click(change(|this| this.layout.calls.talk.on ^= true));
         let records = self.calling.records.as_ref();
         let more = talk.on.then(|| {
             let key = match records {
@@ -180,7 +180,7 @@ impl Rustgram {
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                         cx.stop_propagation();
                         let Some(keys) = codes(&event.keystroke) else { return };
-                        this.calling.own.talk.keys = keys;
+                        this.layout.calls.talk.keys = keys;
                         this.calling.records = None;
                         this.keep_calls(cx);
                     }))
@@ -199,7 +199,7 @@ impl Rustgram {
                 talk.delay as f32 / LONGEST,
                 cx.listener(|this, (part, done): &(f32, bool), _, cx| {
                     // In steps of ten
-                    this.calling.own.talk.delay = (part * LONGEST / 10.).round() as u32 * 10;
+                    this.layout.calls.talk.delay = (part * LONGEST / 10.).round() as u32 * 10;
                     if *done { this.keep_calls(cx) } else { cx.notify() }
                 }),
             );

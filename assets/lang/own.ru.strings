@@ -534,7 +534,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_leaving_a_group" = "Выход из группы";
 "own_the_group" = "группу";
 "own_leave" = "Покинуть {what} «{value}»?";
-"own_start_a_call_in" = "Начать звонок в «{value}»? Участники увидят его в чате и смогут присоединиться. Ваш микрофон сначала будет выключен.";
 "own_end_this_call_for" = "Завершить этот звонок для всех участников?";
 "own_end_the_call_in_for" = "Завершить звонок в «{value}» для всех участников?";
 "own_blocking" = "Блокировка";

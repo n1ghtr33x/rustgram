@@ -540,7 +540,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_leaving_a_group" = "Leaving a group";
 "own_the_group" = "the group";
 "own_leave" = "Leave {what} \"{value}\"?";
-"own_start_a_call_in" = "Start a call in \"{value}\"? Members will see it in the chat and will be able to join. Your microphone will be off at first.";
 "own_end_this_call_for" = "End this call for all participants?";
 "own_end_the_call_in_for" = "End the call in \"{value}\" for all participants?";
 "own_blocking" = "Blocking";

@@ -225,7 +225,10 @@ impl Rustgram {
                 _ => t("lng_menu_start_group_call"),
             };
             items.push(menu_item("chat-room", "menu_video_chat", label, scale).on_click(cx.listener(
-                move |this, _, window, cx| this.ask(Dialog::StartRoom { chat: id }, window, cx),
+                move |this, _, window, cx| {
+                    this.chat_menu = None;
+                    this.press_room_button(id, window, cx)
+                },
             )));
         }
         if self.may_look(id) {

@@ -669,6 +669,28 @@ impl Rustgram {
         self.begin_room(room, chat, None, cx);
     }
 
+    /// A link has led to the video chat: joinConfirm, JoinConfirm::Always.
+    pub fn room_by_link(&mut self, chat: i64, hash: String, cx: &mut Context<Self>) {
+        let there = hash.clone();
+        if self.room_to_main(move |main, cx| main.room_by_link(chat, there, cx), cx) || self.room_of(chat).is_none() {
+            return;
+        }
+        let key = match self.room_in_channel(chat) {
+            true => "lng_group_call_join_confirm_channel",
+            false => "lng_group_call_join_confirm",
+        };
+        let words = tf(key, &[("chat", &self.chat_name(chat))]);
+        self.call_sure("", words, t("lng_group_call_join"), "lightButtonFg", move |this, cx| {
+            this.calling.hash = (chat, hash.clone());
+            // Who only listens there comes in anew and may speak: rejoinWithHash.
+            let listens = |group: &Group| group.chat == chat && !group.waits && !group.may_talk();
+            if !hash.is_empty() && this.group.as_ref().is_some_and(listens) {
+                this.leave_room(None, cx);
+            }
+            this.join_room(chat, cx)
+        }, cx);
+    }
+
     pub fn join_link_call(&mut self, way: InputGroupCall, cx: &mut Context<Self>) {
         let there = way.clone();
         if self.room_to_main(move |main, cx| main.join_link_call(there, cx), cx) {
@@ -893,8 +915,10 @@ impl Rustgram {
                 return;
             }
             let who = Some(group.who).filter(|who| *who != self.me).map(sender_of);
+            let hash = Some(&self.calling.hash).filter(|(chat, _)| *chat == group.chat);
+            let hash = hash.map(|(_, hash)| hash.clone()).unwrap_or_default();
             self.ask_for_helper(cx, async move {
-                let done = functions::join_video_chat(room, who, parameters, String::new(), client).await;
+                let done = functions::join_video_chat(room, who, parameters, hash, client).await;
                 match done {
                     Ok(enums::Text::Text(answer)) => json!({ "connect": answer.text }),
                     Err(error) => json!({ "error": error.message }),
