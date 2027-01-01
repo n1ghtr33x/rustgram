@@ -48,6 +48,8 @@ pub struct Attachment {
     pub film: Option<Film>,
     /// The first frame of a video, if it could be decoded.
     pub still: Option<Still>,
+    /// The picture that a video is shown by instead of it
+    pub cover: Option<PathBuf>,
     /// The file as it was picked, for sending without compression.
     pub original: PathBuf,
     pub size: i64,
@@ -86,6 +88,7 @@ impl Attachment {
             height: 0,
             film: None,
             still: None,
+            cover: None,
             size: 0,
             plain: true,
             voice: false,
@@ -107,7 +110,7 @@ impl Attachment {
     /// The file with its picture.
     pub fn shown(&self) -> Option<&PathBuf> {
         match self.film {
-            Some(_) => self.still.as_ref().map(|still| &still.path),
+            Some(_) => self.cover.as_ref().or(self.still.as_ref().map(|still| &still.path)),
             None => Some(&self.path),
         }
     }
@@ -446,6 +449,50 @@ impl Rustgram {
                 }
                 if edit {
                     this.editor_open(0, window, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Whether films of the box may have covers: one person gets none (canEditCover).
+    pub fn attach_covers(&self) -> bool {
+        let chat = self.selected.and_then(|id| self.chat(id)).filter(|_| self.story.is_none());
+        chat.is_some_and(|chat| chat.kind != ChatKind::Private || chat.bot || chat.id == self.me)
+    }
+
+    /// Asks for the picture that a film of the box is to be shown by (editCover).
+    pub fn attach_cover(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(photo) = self.photos.get(index) else { return };
+        let (film, fit) = (photo.path.clone(), (SIDE as f32 / photo.width.max(photo.height).max(1) as f32).min(1.));
+        let (width, height) = ((photo.width as f32 * fit) as u32, (photo.height as f32 * fit) as u32);
+        // Without an account it is one of the made-up pictures.
+        let made_up = self.files.get(&1).filter(|_| self.client().is_none()).cloned();
+        let picked = made_up.is_none().then(|| {
+            let prompt = Some(t("lng_choose_cover").into());
+            cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt })
+        });
+        cx.spawn(async move |this, cx| {
+            let path = match picked {
+                Some(picked) => picked.await.ok().and_then(Result::ok).flatten().and_then(|paths| paths.into_iter().next()),
+                None => made_up,
+            };
+            let Some(path) = path else { return };
+            // ponytail: the middle of the picture in the shape of the film, in
+            // Telegram the editor opens for choosing that part.
+            let work = cx.background_executor().spawn(async move {
+                let whole = DynamicImage::ImageRgb8(upright(fs::read(path)?, |w, h| (w, h))?);
+                let part = whole.resize_to_fill(width.max(1), height.max(1), image::imageops::FilterType::Triangle);
+                store(&part.to_rgb8(), &outgoing())
+            });
+            let ready = work.await;
+            let _ = this.update(cx, |this, cx| {
+                match ready {
+                    Ok(cover) => {
+                        this.photos.iter_mut().filter(|photo| photo.path == film).for_each(|photo| photo.cover = Some(cover.clone()))
+                    }
+                    Err(_) => this.notify_user(t("lng_choose_cover_bad").into(), cx),
                 }
                 cx.notify();
             });

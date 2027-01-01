@@ -370,7 +370,7 @@ impl Cutter {
                     Ok(ready) => {
                         let _ = owner.update(cx, |app, _| {
                             if let Some(photo) = app.photos.iter_mut().find(|photo| photo.path == which) {
-                                *photo = ready;
+                                *photo = Attachment { cover: photo.cover.take(), ..ready };
                             }
                         });
                         this.leave(None, window, cx);

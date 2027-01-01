@@ -291,7 +291,24 @@ impl Rustgram {
                 this.editor_open(index, window, cx);
             })),
         };
-        Some(popup(at, vec![entry], cx.listener(|this, _, _, cx| {
+        let mut entries = vec![entry];
+        if photo.film.is_some() && !photo.gif() && self.attach_covers() {
+            let words = t("lng_context_edit_cover");
+            entries.push(menu_item("editor-cover", "menu_edit", words, scale).on_click(cx.listener(move |this, _, _, cx| {
+                this.editor.offer = None;
+                this.attach_cover(index, cx);
+                cx.notify();
+            })));
+            if photo.cover.is_some() {
+                let words = t("lng_context_clear_cover");
+                entries.push(menu_item("editor-uncover", "menu_cancel", words, scale).on_click(cx.listener(move |this, _, _, cx| {
+                    this.editor.offer = None;
+                    this.photos.iter_mut().skip(index).take(1).for_each(|photo| photo.cover = None);
+                    cx.notify();
+                })));
+            }
+        }
+        Some(popup(at, entries, cx.listener(|this, _, _, cx| {
             this.editor.offer = None;
             cx.notify();
         })))
@@ -380,10 +397,9 @@ pub fn opens(photo: &Attachment) -> bool {
 /// The window behind the editor, out of focus
 fn blurred(seen: Option<RgbaImage>) -> Option<Arc<RenderImage>> {
     let seen = seen?;
-    // An eighth of the size: what is blurred has no small things. The fast
-    // blur leaves black holes here and there.
-    let small = imageops::thumbnail(&seen, seen.width() / 8 + 1, seen.height() / 8 + 1);
-    Some(opaque_bgra(imageops::blur(&small, 3.)))
+    // A quarter of the size: what is blurred has no small things.
+    let small = imageops::thumbnail(&seen, seen.width() / 4 + 1, seen.height() / 4 + 1);
+    Some(opaque_bgra(imageops::fast_blur(&small, 6.)))
 }
 
 /// The dark veil over the blurred window: half at night, more by day
