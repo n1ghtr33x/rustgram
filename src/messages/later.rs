@@ -369,7 +369,7 @@ impl Rustgram {
             return then(self, at, window, cx);
         }
         // DefaultScheduleSend: with Ctrl it goes without a sound.
-        let how = How { quiet: window.modifiers().control.then_some(true), at: Some(at), effect: 0 };
+        let how = How { quiet: window.modifiers().control.then_some(true), at: Some(at), ..How::default() };
         if matches!(self.dialog, Some(Dialog::Forward { .. })) {
             // Whatever keeps it back is told in place of this.
             self.notify_user(say("own_will_be_sent", &[("value", &model::exact(at))]), cx);
