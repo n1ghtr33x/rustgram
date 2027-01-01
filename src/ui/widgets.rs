@@ -46,6 +46,7 @@ pub fn page_focus(cx: &App) -> FocusHandle {
 pub fn begin_menus(window: &Window) {
     MENU_DRAWN.set(false);
     MENU_ROOM.set(window.viewport_size().height.as_f32());
+    crate::kit::scroll::begin_stops(window);
 }
 
 /// Whether a menu is in the window, so that the keys are its own. Every menu

@@ -538,6 +538,52 @@ pub fn show_stop(window: &Window) {
     STOP.set(Some((window.window_handle().window_id(), Instant::now(), None)));
 }
 
+thread_local! {
+    /// The stops of the last frame of a window in their order, and which of
+    /// them has the keys
+    static STOPS: RefCell<Vec<(WindowId, Bounds<Pixels>, bool)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A new frame begins, and has no stops yet.
+pub fn begin_stops(window: &Window) {
+    let id = window.window_handle().window_id();
+    STOPS.with_borrow_mut(|stops| stops.retain(|(other, ..)| *other != id));
+}
+
+/// How many stops an arrow goes on from the one that has the keys. Nothing
+/// when none of them has.
+pub fn stop_step(key: &str, window: &Window) -> Option<i32> {
+    let id = window.window_handle().window_id();
+    let stops = STOPS.with_borrow(|stops| {
+        stops.iter().filter(|(other, ..)| *other == id).map(|(_, place, now)| (*place, *now)).collect::<Vec<_>>()
+    });
+    stepped(&stops, key)
+}
+
+/// The same by where the stops are: the arrows to the sides stay in a line,
+/// the others go to the beginning of another one. KeyNavigation::handle
+fn stepped(stops: &[(Bounds<Pixels>, bool)], key: &str) -> Option<i32> {
+    let (count, at) = (stops.len(), stops.iter().position(|(_, now)| *now)?);
+    let same = |a: usize, b: usize| {
+        let (a, b) = (stops[a].0, stops[b].0);
+        (a.center().y - b.center().y).abs() * 2. < a.size.height.min(b.size.height)
+    };
+    let by = |to: usize| to as i32 - at as i32;
+    Some(match key {
+        "left" => by(at.checked_sub(1).filter(|to| same(at, *to)).unwrap_or(at)),
+        "right" => by(Some(at + 1).filter(|to| *to < count && same(at, *to)).unwrap_or(at)),
+        // Past the last line comes the first one, and the other way round.
+        "down" => by((at..count).find(|to| !same(at, *to)).unwrap_or(count)),
+        "up" => {
+            let above = (0..at).rev().find(|to| !same(at, *to));
+            let end = above.unwrap_or(count - 1);
+            let begin = (0..end).rev().take_while(|to| same(end, *to)).last().unwrap_or(end);
+            by(begin) - if above.is_none() { count as i32 } else { 0 }
+        }
+        _ => return None,
+    })
+}
+
 /// Lies in a stop of the keys and tells where that is. GPUI does not say which
 /// element has the focus, but the style of the focus reaches what is in it: a
 /// colour behind the words that nobody can see.
@@ -546,10 +592,9 @@ pub fn stop_mark() -> Canvas<()> {
         |_, _, _| (),
         |bounds, _, window, _| {
             let marked = window.text_style().background_color == Some(gpui::transparent_black());
-            if marked
-                && let Some((id, since, None)) = STOP.get()
-                && id == window.window_handle().window_id()
-            {
+            let id = window.window_handle().window_id();
+            STOPS.with_borrow_mut(|stops| stops.push((id, bounds, marked)));
+            if marked && let Some((asked, since, None)) = STOP.get() && asked == id {
                 STOP.set(Some((id, since, Some([bounds, window.content_mask().bounds]))));
             }
         },
@@ -687,6 +732,25 @@ mod tests {
         // What is higher than the view shows its beginning.
         assert_eq!(reached((150., 900.), view, 40., 500.), 90.);
         assert_eq!(reached((290., 330.), view, 40., 45.), 45.);
+    }
+
+    #[test]
+    fn the_arrows_know_which_stops_stand_in_a_line() {
+        let place = |x: f32, y: f32| Bounds::new(point(px(x), px(y)), size(px(40.), px(30.)));
+        // One, three beside one another (the last a little lower), two
+        let places = [place(0., 0.), place(0., 40.), place(50., 40.), place(100., 44.), place(0., 80.), place(50., 80.)];
+        let step = |at: usize, key: &str| {
+            let stops: Vec<_> = places.iter().enumerate().map(|(i, place)| (*place, i == at)).collect();
+            stepped(&stops, key)
+        };
+        assert_eq!([step(0, "left"), step(0, "right")], [Some(0); 2]);
+        assert_eq!([step(1, "right"), step(2, "right"), step(3, "right")], [Some(1), Some(1), Some(0)]);
+        assert_eq!([step(1, "left"), step(3, "left")], [Some(0), Some(-1)]);
+        assert_eq!([step(0, "down"), step(2, "down"), step(3, "down")], [Some(1), Some(2), Some(1)]);
+        assert_eq!([step(5, "up"), step(3, "up"), step(1, "up")], [Some(-4), Some(-3), Some(-1)]);
+        // Round and round: from the last line to the first stop, and back
+        assert_eq!([step(4, "down"), step(0, "up")], [Some(2), Some(-2)]);
+        assert_eq!([step(9, "down"), step(1, "home")], [None; 2]);
     }
 
     #[test]

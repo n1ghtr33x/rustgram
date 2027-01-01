@@ -615,7 +615,9 @@ impl Rustgram {
     /// with the focus when Enter or the space bar goes up.
     pub fn page_key(&mut self, key: &str, shift: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let writing = typing(window);
+        let line = crate::kit::scroll::stop_step(key, window).filter(|_| self.settings.is_some() && !writing);
         let steps = match key {
+            _ if line.is_some() => line.unwrap_or_default(),
             "tab" if shift => -1,
             "tab" => 1,
             // From the field that looks through a page they go to its rows:
@@ -657,7 +659,7 @@ impl Rustgram {
             match &page {
                 Some(page) => {
                     let past = step_focus(steps > 0, page, window, cx);
-                    let before = before.filter(|before| past && steps.abs() > 1 && page.contains(before, window));
+                    let before = before.filter(|before| past && key.starts_with("page") && page.contains(before, window));
                     // A whole page of rows ends at the last one: KeyNavigation::select.
                     if let Some(before) = before {
                         window.focus(&before, cx);
