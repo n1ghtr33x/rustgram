@@ -231,7 +231,7 @@ pub(super) fn acts(
         (Act::Copy, seen && kept),
         (Act::Sticker, offers.sticker),
         (Act::Stickers, offers.stickers),
-        (Act::Forward, sent && forward),
+        (Act::Forward, sent && forward && !vanishes),
         (Act::Moment, offers.moment.is_some()),
         (Act::Delete, if sent { delete } else { offers.delete }),
         (Act::SaveAs, (film || here) && kept),
@@ -489,10 +489,11 @@ impl Rustgram {
     }
 }
 
-/// An entry of mediaviewMenu; its picture names it.
+/// An entry of mediaviewMenu. Its words name it: two may have the same picture.
 pub(super) fn entry(name: &'static str, label: impl Into<gpui::SharedString>, scale: f32) -> gpui::Stateful<Div> {
+    let label = label.into();
     div()
-        .id(name)
+        .id(label.clone())
         .relative()
         .h(px(ENTRY))
         .pl(px(54.)) // itemPadding
@@ -502,7 +503,7 @@ pub(super) fn entry(name: &'static str, label: impl Into<gpui::SharedString>, sc
         .hover(|s| s.bg(c("groupCallMenuBgOver")))
         .child(anim::ripple("ripple", None))
         .child(icon(name, c("mediaviewMenuFg"), scale).absolute().left(px(15.)).top(px(5.)))
-        .child(label.into())
+        .child(label)
 }
 
 #[cfg(test)]
@@ -532,7 +533,7 @@ mod tests {
         assert_eq!(own, [Act::Copy, Act::SaveAs]);
         // A picture that disappears is only looked at.
         let gone = acts((true, false), (false, true, true), true, all);
-        assert_eq!(gone, [Act::ToMessage, Act::Forward, Act::Delete]);
+        assert_eq!(gone, [Act::ToMessage, Act::Delete]);
         // The menu of an ad is only about it.
         let ad = Offers { ad: Some((1, String::new(), true)), ..Offers::default() };
         assert_eq!(super::acts((true, true), (false, true, true), false, all, &ad), [Act::Ads, Act::Bad]);

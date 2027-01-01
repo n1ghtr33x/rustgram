@@ -833,7 +833,11 @@ impl Rustgram {
         let shot = viewer.shot();
         let here = shot.media.clip.is_some_and(|clip| self.files.contains_key(&clip.file));
         let side = shot.media.width.min(shot.media.height) as i32;
-        let sizes = viewer_quality::entries(&viewer.more.qualities, side, here);
+        let sent = shot.media.clip.is_some_and(|clip| {
+            let plays = self.playing.borrow().as_ref().is_some_and(|player| player.track.file == clip.file);
+            plays && viewer.more.qualities.iter().all(|quality| quality.file != clip.file)
+        });
+        let sizes = viewer_quality::entries(&viewer.more.qualities, side, here, sent);
         let widest = SPEEDS
             .iter()
             .map(|(_, _, key)| t(key))

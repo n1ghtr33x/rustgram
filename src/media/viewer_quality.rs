@@ -78,12 +78,13 @@ pub(super) struct Entry {
 }
 
 /// The entries: the program chooses, the film as it was sent if all of it is
-/// `here`, and the other sizes. `whole` is the shorter side of the film.
-pub(super) fn entries(all: &[Quality], whole: i32, here: bool) -> Vec<Entry> {
+/// `here`, and the other sizes. `whole` is the shorter side of the film, and
+/// `sent` tells that it plays as it was sent, whatever was chosen before.
+pub(super) fn entries(all: &[Quality], whole: i32, here: bool, sent: bool) -> Vec<Entry> {
     if all.is_empty() {
         return Vec::new();
     }
-    let now = CHOSEN.get();
+    let now = if sent && CHOSEN.get() > 0 { ORIGINAL } else { CHOSEN.get() };
     // A size that this film has not is played as the closest one.
     let near = all.iter().min_by_key(|quality| ((quality.side - now).abs(), quality.size)).map_or(0, |quality| quality.side);
     let entry = |name: String, beside: String, chosen: bool, side: i32| Entry { name, beside, chosen, side };
@@ -93,10 +94,10 @@ pub(super) fn entries(all: &[Quality], whole: i32, here: bool) -> Vec<Entry> {
         now == 0,
         0,
     );
-    let sent = tf("lng_mediaview_quality_original", &[("quality", &whole.to_string())]);
-    let sent = here.then(|| entry(sent, String::new(), now == ORIGINAL, ORIGINAL));
+    let name = tf("lng_mediaview_quality_original", &[("quality", &whole.to_string())]);
+    let original = here.then(|| entry(name, String::new(), now == ORIGINAL, ORIGINAL));
     let sizes = all.iter().map(|q| entry(format!("{}p", q.side), String::new(), now > 0 && near == q.side, q.side));
-    std::iter::once(first).chain(sent).chain(sizes).collect()
+    std::iter::once(first).chain(original).chain(sizes).collect()
 }
 
 impl Rustgram {
@@ -162,12 +163,17 @@ mod tests {
     #[test]
     fn the_menu_has_the_film_as_it_was_sent_only_when_it_is_here() {
         let all = made_up(9);
-        let names = |here| entries(&all, 1080, here).into_iter().map(|entry| entry.name).collect::<Vec<_>>();
+        let names = |here| entries(&all, 1080, here, false).into_iter().map(|entry| entry.name).collect::<Vec<_>>();
         assert_eq!(names(false).len(), 4);
         assert_eq!(names(true).len(), 5);
         assert_eq!(names(true)[2..], ["720p", "480p", "360p"]);
         // The program chooses until the user does.
-        assert!(entries(&all, 1080, true)[0].chosen);
-        assert!(entries(&[], 1080, true).is_empty());
+        let chosen = |sent| entries(&all, 1080, true, sent).iter().position(|entry| entry.chosen);
+        assert_eq!(chosen(true), Some(0));
+        // A film that is here goes on as it was sent, and the menu says so.
+        CHOSEN.set(480);
+        assert_eq!([false, true].map(chosen), [Some(3), Some(1)]);
+        CHOSEN.set(0);
+        assert!(entries(&[], 1080, true, false).is_empty());
     }
 }

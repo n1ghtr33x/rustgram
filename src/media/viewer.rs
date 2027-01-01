@@ -753,8 +753,8 @@ impl Rustgram {
             self.mark_opened(shot.chat, shot.message, cx);
         }
         self.viewer_make(cx);
-        self.viewer_ask_rights(cx);
         self.viewer_ask_more(cx);
+        self.viewer_ask_rights(cx);
         self.viewer_preload(step, cx);
         self.viewer_strip_moved(cx);
         self.viewer_load(cx);
@@ -796,8 +796,9 @@ impl Rustgram {
             return;
         }
         let Some(client) = client else {
-            // The made-up chats allow everything, as the menu of a message does.
-            let all = !vanishes;
+            // The made-up chats allow everything but what is protected.
+            let all = !vanishes && !self.is_file_kept(chat, message);
+            let Some(viewer) = &mut self.viewer else { return };
             let rights = Rights { forward: all, copy: all, save: all, for_self: true, for_all: true };
             viewer.rights = Some((message, rights));
             // Half a minute, to see the time go.

@@ -3,16 +3,16 @@
 //! stickers on a photo, a new sticker, a film from a moment on.
 
 use crate::{
-    kit::boxes::Dialog,
-    kit::lang::{say, t, tf},
+    kit::{boxes::Dialog, emoji, icons::icon, lang::{say, t, tf}, scroll::scrolled, theme::c},
     media::once::{once_tip, short_name},
     media::viewer::{Shot, Viewer},
     media::viewer_quality::Quality,
     messages::forward::Parcel,
+    stickers::{ask::Change, sets::{Pack, SETS, cover, round_button}},
     telegram::model::{ChatKind, Media, MediaKind, demo_media},
     ui::Rustgram,
 };
-use gpui::{Context, Div, Window, prelude::*, px};
+use gpui::{Context, Div, FontWeight, ObjectFit, Window, div, img, prelude::*, px};
 use std::{rc::Rc, time::Duration};
 use tdlib_rs::{
     enums::{self, ChatPhotos, InputChatPhoto, InputFile, MessageContent, StickerSets},
@@ -32,6 +32,31 @@ pub(super) struct More {
     /// The film in other sizes, the largest first
     pub qualities: Rc<Vec<Quality>>,
     pub ads: Option<super::viewer_ads::Ads>,
+}
+
+/// One of the sets whose stickers are on a photo
+#[derive(Clone)]
+pub struct Attached {
+    pub id: i64,
+    title: String,
+    /// How many stickers it has
+    about: String,
+    /// Its picture, or zero
+    cover: i32,
+    /// Whether it is among the user's own
+    pub mine: bool,
+}
+
+impl Attached {
+    fn new(info: &types::StickerSetInfo) -> Self {
+        Self {
+            id: info.id,
+            title: info.title.clone(),
+            about: Pack::of(&info.sticker_type).count(info.size),
+            cover: cover(info),
+            mine: info.is_installed && !info.is_archived,
+        }
+    }
 }
 
 /// What the menu offers besides what every picture has.
@@ -118,7 +143,7 @@ impl Rustgram {
             return;
         }
         let Some(client) = client else {
-            viewer.more.stickers = kind == MediaKind::Photo && of.1 % 2 == 1;
+            viewer.more.stickers = kind == MediaKind::Photo && of.1 % 4 != 2;
             if let (MediaKind::Video, Some(clip)) = (kind, clip) {
                 viewer.more.qualities = Rc::new(crate::media::viewer_quality::made_up(clip.file));
             }
@@ -196,9 +221,10 @@ impl Rustgram {
     pub(super) fn view_file_comes(&mut self, (chat, message): (i64, i64), file: i32, cx: &mut Context<Self>) {
         if self.client().is_some() {
             // It goes to the list and to the folder, as any file that is
-            // clicked. Where the user is asked about its place it is only
-            // looked at, as the viewer asks for it by itself.
-            if !crate::media::save::asks() {
+            // clicked. Where the user is asked about its place, and in a chat
+            // that is protected, it is only looked at: the viewer asks for it
+            // by itself.
+            if !crate::media::save::asks() && !self.is_file_kept(chat, message) {
                 if let Some(td) = &mut self.td {
                     td.wanted.insert(file);
                 }
@@ -241,20 +267,67 @@ impl Rustgram {
     /// Shows the sets of the stickers that are on the photo (showAttachedStickers).
     pub(super) fn viewer_stickers(&mut self, file: i32, window: &mut Window, cx: &mut Context<Self>) {
         self.viewer_make_way(window, cx);
-        let Some(client) = self.client() else { return self.open_set_of(101, window, cx) };
+        let Some(client) = self.client() else {
+            let set = |(id, title, size): &(i64, &str, i32)| Attached {
+                id: *id,
+                title: title.to_string(),
+                about: Pack::Stickers.count(*size),
+                cover: 2,
+                mine: *id == SETS[0].0,
+            };
+            return self.ask(Dialog::AttachedSets(SETS[..3].iter().map(set).collect()), window, cx);
+        };
         cx.spawn_in(window, async move |this, cx| {
             let found = functions::get_attached_sticker_sets(file, client).await;
             let _ = this.update_in(cx, |this, window, cx| match found {
-                // ponytail: a photo with stickers of several sets shows the
-                // first of them; a box with the list of sets would show all.
-                Ok(StickerSets::StickerSets(found)) if !found.sets.is_empty() => {
-                    this.open_set_of(found.sets[0].id, window, cx)
-                }
-                Ok(_) => this.notify_user(t("own_could_not_open_the_set").into(), cx),
+                Ok(StickerSets::StickerSets(found)) => match &found.sets[..] {
+                    [] => this.notify_user(t("lng_stickers_not_found").into(), cx),
+                    [only] => this.open_set_of(only.id, window, cx),
+                    sets => {
+                        let sets: Vec<_> = sets.iter().map(Attached::new).collect();
+                        let covers: Vec<i32> = sets.iter().map(|set| set.cover).filter(|file| *file != 0).collect();
+                        this.want_files(&covers, cx);
+                        this.ask(Dialog::AttachedSets(sets), window, cx);
+                    }
+                },
                 Err(error) => this.viewer_refused(error, cx),
             });
         })
         .detach();
+    }
+
+    /// StickersBox of the sets whose stickers are on a photo: a click opens one.
+    pub fn attached_box(&self, sets: &[Attached], scale: f32, cx: &mut Context<Self>) -> Div {
+        let row = |(at, set): (usize, &Attached)| {
+            let (id, mine) = (set.id, set.mine);
+            let (words, change) =
+                if mine { ("lng_box_remove", Change::Remove) } else { ("lng_stickers_featured_add", Change::Add) };
+            let cover = match self.files.get(&set.cover) {
+                Some(path) => img(path.clone()).size_full().object_fit(ObjectFit::Contain),
+                None => icon("menu_stickers", c("menuIconFg"), scale),
+            };
+            let button = round_button(("attached-add", at), t(words), mine).on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.change_sets(vec![id], change, cx)
+            }));
+            let name = div().truncate().font_weight(FontWeight::SEMIBOLD).child(emoji::text(&set.title));
+            let about = div().truncate().text_color(c("windowSubTextFg")).child(set.about.clone());
+            div()
+                .id(("attached-set", at))
+                .px(px(24.))
+                .py(px(8.))
+                .flex()
+                .items_center()
+                .gap(px(14.))
+                .cursor_pointer()
+                .hover(|s| s.bg(c("windowBgOver")))
+                .child(div().flex_none().size(px(32.)).flex().items_center().justify_center().child(cover))
+                .child(div().flex_1().min_w_0().child(name).child(about))
+                .child(button)
+                .on_click(cx.listener(move |this, _, window, cx| this.open_set_of(id, window, cx)))
+        };
+        let list = div().id("attached-sets").max_h(px(400.)).overflow_y_scroll();
+        div().mx(px(-24.)).child(scrolled("attached-scroll", list.children(sets.iter().enumerate().map(row)), |bar| bar.solid().edges()))
     }
 
     fn viewer_refused(&mut self, error: types::Error, cx: &mut Context<Self>) {
@@ -441,7 +514,7 @@ fn reorder(photos: &mut Vec<Shot>, message: i64, first: bool) {
 
 /// The words of the entry that sends a film from a moment on
 pub(super) fn moment_words(at: &str) -> String {
-    tf("lng_mediaview_share_at_time", &[("time", &at)])
+    tf("lng_mediaview_share_at_time", &[("time", at)])
 }
 
 #[cfg(test)]

@@ -429,7 +429,8 @@ impl Rustgram {
             range: at..at + 4,
             kind: crate::messages::rich::Kind::Link(crate::messages::rich::Link::Time(seconds)),
         });
-        let covered = Some(Media { veiled: true, ..model::demo_media(MediaKind::Photo) });
+        // As TDLib gives them: nothing but the blurred copy is there before.
+        let covered = Some(Media { file: 0, thumb: 0, ..model::demo_media(MediaKind::Photo) });
         // An album behind a link, and an article with pictures
         let still = Media { clip: None, motion: None, kind: MediaKind::Photo, ..model::demo_media(MediaKind::Video) };
         let page = |url: &str, more: Vec<Media>| crate::messages::previews::Page {
