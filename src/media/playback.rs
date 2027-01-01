@@ -107,7 +107,8 @@ impl Rustgram {
     /// The messages of a chat whose files may not be saved
     pub fn media_kept(&self, chat: i64) -> std::collections::HashSet<i64> {
         let Some(chat) = self.chat(chat) else { return Default::default() };
-        chat.messages.iter().filter(|message| chat.protected || message.kept).map(|message| message.id).collect()
+        let kept = |message: &&Message| crate::messages::batch::file_kept(chat.protected, message);
+        chat.messages.iter().filter(kept).map(|message| message.id).collect()
     }
 
     /// `transfer` for the messages of this account
@@ -446,7 +447,7 @@ pub fn seek_area(id: i64, playing: &Playing, hover: bool) -> Stateful<Div> {
     div().id(("seek", id as u64)).absolute().inset_0().cursor_pointer().child(area.absolute().size_full())
 }
 
-fn presser(
+pub(super) fn presser(
     context: &RowContext,
     message: i64,
     file: i32,
@@ -641,7 +642,7 @@ const CORNER: f32 = 160.;
 
 /// A file of a message that is on its way: how much of it is here, and how
 /// much there is. What only a player asks for is not counted.
-fn transfer(
+pub(super) fn transfer(
     account: EntityId,
     progress: &Progress,
     playing: &Playing,

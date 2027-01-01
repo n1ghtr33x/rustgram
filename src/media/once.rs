@@ -3,13 +3,16 @@
 //! the message (chat_helpers/ttl_media_layer_widget.cpp).
 
 use crate::{
-    kit::{anim, emoji, lang::{t, tf}, theme::c},
-    media::{playback::CIRCLE, viewer::keep_from_capture},
-    telegram::model::{CardKind, ChatKind, MediaKind, Message},
-    ui::{RowMore, Rustgram, Tick, bubble, measure, picture},
+    kit::{anim, emoji, icons::icon, lang::{t, tf}, radial, theme::c},
+    media::{playback::{Action, CIRCLE, presser, transfer}, viewer::keep_from_capture},
+    telegram::model::{CardKind, ChatKind, Media, MediaKind, Message, duration},
+    ui::{RowContext, RowMore, Rustgram, Tick, bubble, length_plate, measure, picture},
 };
-use gpui::{AnyElement, Context, Div, FontWeight, KeyDownEvent, PathBuilder, Window, canvas, div, point, prelude::*, px};
-use std::time::Duration;
+use gpui::{
+    AnyElement, Bounds, Context, Div, FillOptions, FillRule, FontWeight, Image, ImageFormat, KeyDownEvent, PathBuilder,
+    PathStyle, Pixels, Window, canvas, div, img, point, prelude::*, px, size,
+};
+use std::{sync::Arc, time::Duration};
 
 /// What the layer shows. The message itself may be gone already.
 pub struct Once {
@@ -137,6 +140,78 @@ impl Rustgram {
     }
 }
 
+/// A round message that plays only once, where it stands in its chat: nothing
+/// of it is seen there, and the fire over it plays it (CreateTtlPaintCallback).
+pub fn covered(message: &Message, media: &Media, side: f32, context: &RowContext) -> Div {
+    // historyFileInPause at every side; then the icon, and a quarter for the fire
+    let (disc, badge) = ((side - 2. * 3. * 32.).max(44.), 24.);
+    let corner = disc - badge * 0.75;
+    let under = canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let mut path = PathBuilder::fill();
+            path.style = PathStyle::Fill(FillOptions { fill_rule: FillRule::NonZero });
+            for (at, wide) in [(0., disc), (corner, badge)] {
+                let half = px(wide / 2.);
+                let left = bounds.origin + point(px(at), px(at) + half);
+                let right = left + point(px(wide), px(0.));
+                path.move_to(left);
+                path.arc_to(point(half, half), px(0.), false, true, right);
+                path.arc_to(point(half, half), px(0.), false, true, left);
+                path.close();
+            }
+            if let Ok(path) = path.build() {
+                // shadowFg three times over itself
+                let color = c("shadowFg");
+                window.paint_path(path, color.alpha(1. - (1. - color.a).powi(3)));
+            }
+        },
+    );
+    let fire = Image::from_bytes(ImageFormat::Svg, include_bytes!("../../assets/ttl/video_message_icon.svg").to_vec());
+    let sign = icon("chat_audio_once", c("historyFileThumbIconFg"), context.scale);
+    let (file, seconds) = media.clip.map_or((0, 0), |clip| (clip.file, clip.seconds));
+    let way = transfer(context.view.entity_id(), &context.progress, &context.playing, (context.chat, message.id), file);
+    let place = (side - disc) / 2.;
+    let over = div()
+        .id(("fire", message.id as u64))
+        .absolute()
+        .inset_0()
+        .cursor_pointer()
+        .child(
+            div()
+                .absolute()
+                .left(px(place))
+                .top(px(place))
+                .size(px(disc))
+                .child(under.absolute().inset_0())
+                .child(img(Arc::new(fire)).absolute().left(px(disc / 4.)).top(px(disc / 4.)).size(px(disc / 2.)))
+                .child(sign.absolute().left(px(corner)).top(px(corner)))
+                .children(way.map(|(done, total)| {
+                    let share = done as f32 / total.max(1) as f32;
+                    radial::radial("radial", share, c("historyFileThumbRadialFg")).absolute().inset(px(1.5))
+                })),
+        )
+        .child(length_plate(duration(seconds)).left_0().top(px(side - 22.)))
+        .on_click(presser(context, message.id, file, Action::Play));
+    // Under the particles of a spoiler, as in Gif::draw
+    let hidden = Media { veiled: true, ..media.clone() };
+    picture(message.id, &hidden, context, (side, side), [side / 2.; 4]).child(over)
+}
+
+/// A round place as slices of two pixels of the screen: a piece of the pattern
+/// of particles cannot be rounder than half of itself.
+pub fn slices(round: Bounds<Pixels>, scale: f32) -> Vec<Bounds<Pixels>> {
+    let (radius, high) = (round.size.width.as_f32() / 2., 2. / scale);
+    let top = (round.top().as_f32() * scale).round() / scale;
+    let slice = |row: usize| {
+        let from = (row as f32 + 0.5) * high - radius;
+        let half = (radius * radius - from * from).max(0.).sqrt();
+        let left = round.left() + px(radius - half);
+        Bounds::new(point(left, px(top + row as f32 * high)), size(px(2. * half), px(high)))
+    };
+    (0..(2. * radius / high) as usize).map(slice).collect()
+}
+
 /// PeerData::shortName: the first word of a name
 pub(super) fn short_name(title: &str) -> String {
     title.split(' ').next().unwrap_or_default().to_string()
@@ -184,6 +259,15 @@ fn tip_arrow() -> Div {
 mod tests {
     use super::*;
     use crate::telegram::model::{Card, demo_media};
+
+    #[test]
+    fn slices_make_a_circle() {
+        let round = Bounds::new(point(px(10.3), px(20.)), size(px(240.), px(240.)));
+        let slices = slices(round, 1.25);
+        let area: f32 = slices.iter().map(|slice| slice.size.width.as_f32() * slice.size.height.as_f32()).sum();
+        assert!((area / (std::f32::consts::PI * 120. * 120.) - 1.).abs() < 0.01, "{area}");
+        assert!(slices.iter().all(|slice| slice.left() >= round.left() && slice.right() <= round.right() + px(0.01)));
+    }
 
     #[test]
     fn only_vanishing_sounds_have_the_layer() {
