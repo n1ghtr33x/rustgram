@@ -496,7 +496,7 @@ impl Rustgram {
             self.article_step(false, cx);
             return true;
         }
-        !shift && crate::kit::scroll::scroll_key(key, article.scroll.bounds().center(), window)
+        !shift && crate::kit::scroll::scroll_this(key, &article.scroll, window)
     }
 
     /// Back to the article before, or to the chats.

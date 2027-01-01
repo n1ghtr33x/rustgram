@@ -603,16 +603,30 @@ pub fn stop_mark() -> Canvas<()> {
     .inset_0()
 }
 
-/// ScrollArea::keyPressEvent for what lies at a place of the window: a page,
-/// or twenty pixels for an arrow. Returns whether the key scrolls.
-pub fn scroll_key(key: &str, at: Point<Pixels>, window: &mut Window) -> bool {
-    let by = match key {
+/// How far a key scrolls: ScrollArea::keyPressEvent. Pages, and then pixels.
+fn key_way(key: &str) -> Option<[f32; 2]> {
+    Some(match key {
         "up" => [0., -20.],
         "down" => [0., 20.],
         "pageup" => [-1., 0.],
         "pagedown" => [1., 0.],
-        _ => return false,
-    };
+        _ => return None,
+    })
+}
+
+/// A key for the list with this handle. Returns whether it scrolls.
+pub fn scroll_this(key: &str, list: &ScrollHandle, window: &mut Window) -> bool {
+    let Some([pages, by]) = key_way(key) else { return false };
+    let list = Source::Div(list.clone());
+    list.scroll_by(pages * list.view().size.height.as_f32() + by);
+    window.refresh();
+    true
+}
+
+/// The same for what lies at a place of the window. It is the first list drawn
+/// there, so nothing may lie under it.
+pub fn scroll_key(key: &str, at: Point<Pixels>, window: &mut Window) -> bool {
+    let Some(by) = key_way(key) else { return false };
     KEY.set(Some((window.window_handle().window_id(), Instant::now(), at, by)));
     window.refresh();
     true
