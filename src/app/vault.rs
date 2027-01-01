@@ -145,9 +145,9 @@ pub async fn rekey(key: String, client: i32, number: u32) -> Result<(), types::E
     let file = td::folder(number).join("db").join("td.binlog");
     let before = which(&file);
     functions::set_database_encryption_key(key, client).await?;
-    match before.is_some() && which(&file) == before {
-        true => Err(types::Error { code: 0, message: t("own_could_not_write_the_chats").into() }),
-        false => Ok(()),
+    match (before, which(&file)) {
+        (Some(before), Some(after)) if before != after => Ok(()),
+        _ => Err(types::Error { code: 0, message: t("own_could_not_write_the_chats").into() }),
     }
 }
 
@@ -205,7 +205,14 @@ pub fn drop_file() -> io::Result<()> {
 
 fn aside(path: &Path) -> io::Result<()> {
     gone(fs::remove_file(path.with_extension("new")))?;
-    gone(fs::rename(path, path.with_extension("old")))
+    let old = path.with_extension("old");
+    // One that is there from before may be the only key of a base that no
+    // account has opened since. It stays under a name of its own.
+    if path.exists() && old.exists() {
+        let now = std::time::UNIX_EPOCH.elapsed().map_or(0, |time| time.as_millis());
+        fs::rename(&old, path.with_extension(format!("{now}.old")))?;
+    }
+    gone(fs::rename(path, old))
 }
 
 /// A base wants a key although there is no file. If that has only stepped
@@ -245,7 +252,8 @@ fn others(root: &Path, ours: &[PathBuf]) -> bool {
     let Ok(all) = fs::read_dir(root) else { return true };
     all.flatten().any(|entry| {
         let name = entry.file_name().to_string_lossy().starts_with("tdlib-data");
-        name && !ours.contains(&entry.path()) && entry.path().join("db").join("td.binlog").exists()
+        let base = entry.path().join("db").join("td.binlog");
+        name && !ours.contains(&entry.path()) && !matches!(base.try_exists(), Ok(false))
     })
 }
 
@@ -372,6 +380,11 @@ mod tests {
         aside(&path).unwrap();
         assert!(!path.exists() && back_in(&path) && !back_in(&path));
         assert!(unwrap(&fs::read_to_string(&path).unwrap(), "two").as_ref() == Some(&key));
+        // An earlier one is not lost for that.
+        fs::write(path.with_extension("old"), "earlier").unwrap();
+        aside(&path).unwrap();
+        let earlier = |entry: fs::DirEntry| fs::read(entry.path()).is_ok_and(|text| text == b"earlier");
+        assert!(fs::read_dir(&folder).unwrap().any(|entry| earlier(entry.unwrap())) && back_in(&path));
         fs::remove_dir_all(folder).unwrap();
     }
 
