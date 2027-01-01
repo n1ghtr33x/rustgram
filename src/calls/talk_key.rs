@@ -83,6 +83,12 @@ fn named(codes: &[u16]) -> String {
     codes.iter().map(name).collect::<Vec<_>>().join(" + ")
 }
 
+/// Whether Windows may be asked about the keys: they are chosen and the switch
+/// is on, the user is in a video chat, and the passcode is not asked for.
+fn may_ask(talk: &Talk, in_room: bool, locked: bool) -> bool {
+    talk.on && !talk.keys.is_empty() && in_room && !locked
+}
+
 /// Begins with the key, and ends so long after it was let go: pushToTalk
 fn turn(held: bool, begun: &mut bool, last: &mut Instant, delay: Duration, now: Instant) -> Option<bool> {
     if held {
@@ -107,10 +113,9 @@ fn delay_text(ms: u32) -> String {
 
 impl Rustgram {
     /// Looks at the chosen key as long as the video chat goes on and the
-    /// switch is on. A hidden check leaves the keyboard alone.
+    /// switch is on, and then ends. A hidden check leaves the keyboard alone.
     pub fn watch_talk_key(&mut self, cx: &mut Context<Self>) {
-        let talk = &self.layout.calls.talk;
-        let wanted = talk.on && !talk.keys.is_empty() && self.group.is_some() && !hidden::on() && self.td.is_some();
+        let wanted = may_ask(&self.layout.calls.talk, self.in_room(), false) && !hidden::on() && self.td.is_some();
         if !wanted || std::mem::replace(&mut self.calling.listens, true) {
             return;
         }
@@ -122,12 +127,11 @@ impl Rustgram {
                     let talk = &this.layout.calls.talk;
                     // SAFETY: a plain question about a key.
                     let down = |code: &u16| unsafe { GetAsyncKeyState(*code as i32) < 0 };
-                    let on = talk.on && !talk.keys.is_empty();
+                    let held = may_ask(talk, this.in_room(), lock::on()) && talk.keys.iter().all(down);
                     // Nobody is heard from behind the passcode.
-                    let held = on && !lock::on() && talk.keys.iter().all(down);
                     let delay = if lock::on() { Duration::ZERO } else { Duration::from_millis(talk.delay.into()) };
                     let speaks = turn(held, &mut begun, &mut last, delay, Instant::now());
-                    let goes = on && this.group.is_some();
+                    let goes = may_ask(talk, this.in_room(), false);
                     if let Some(on) = speaks.or((begun && !goes).then_some(false)) {
                         this.talk_by_key(on, cx);
                     }
@@ -233,6 +237,15 @@ mod tests {
         assert_eq!([turn(true, 10), turn(true, 40)], [Some(true), None]);
         assert_eq!([turn(false, 100), turn(true, 130), turn(false, 200)], [None; 3]);
         assert_eq!([turn(false, 230), turn(false, 260)], [Some(false), None]);
+    }
+
+    #[test]
+    fn the_keyboard_is_left_alone_outside_of_a_call() {
+        let talk = Talk { on: true, keys: vec![0x77], ..Talk::default() };
+        assert!(may_ask(&talk, true, false));
+        assert!(!may_ask(&talk, false, false) && !may_ask(&talk, true, true));
+        assert!(!may_ask(&Talk { on: false, ..talk.clone() }, true, false));
+        assert!(!may_ask(&Talk { keys: Vec::new(), ..talk }, true, false));
     }
 
     #[test]
