@@ -11,7 +11,7 @@ use crate::{
     ui::Rustgram,
 };
 use gpui::{
-    AnyElement, Bounds, ClickEvent, Context, Div, FontWeight, Hsla, PathBuilder, Pixels, Point, Stateful, Window, canvas, div, fill, point,
+    AnyElement, Bounds, ClickEvent, Context, Div, FontWeight, Hsla, PathBuilder, Pixels, Stateful, Window, canvas, div, fill, point,
     prelude::*, px, size,
 };
 use std::{
@@ -246,12 +246,13 @@ fn degrees(celsius: f64, fahrenheit: bool) -> String {
 }
 
 impl Rustgram {
-    /// A press on what lies on the story. `at` is a place of the window.
-    fn story_area(&mut self, which: usize, at: Point<Pixels>, place: Place, window: &mut Window, cx: &mut Context<Self>) {
+    /// A press on what lies on the story
+    fn story_area(&mut self, which: usize, event: &ClickEvent, place: Place, window: &mut Window, cx: &mut Context<Self>) {
+        let at = event.position();
         let inside = (at.x.as_f32() - place.left, at.y.as_f32() - place.top);
         let area = self.story_about().and_then(|about| about.areas.get(which)).cloned();
         let Some(area) = area.filter(|area| area.holds(inside, (place.w, place.h))) else {
-            return self.story_tap(inside.0 < place.w / 3., window, cx);
+            return self.story_tap(event, window);
         };
         if !self.story_tapped() {
             return;
@@ -309,10 +310,10 @@ impl Rustgram {
                 .cursor_pointer()
                 .children(look)
                 .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                    // What lies under it does not leaf, nor hears of the end of the press.
+                    // What lies under it has no click of it, nor hears of the end of the press.
                     cx.stop_propagation();
                     this.story_hold(false, cx);
-                    this.story_area(which, event.position(), place, window, cx)
+                    this.story_area(which, event, place, window, cx)
                 }))
                 .into_any_element()
         });
