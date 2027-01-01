@@ -569,12 +569,14 @@ impl Rustgram {
     /// take them: a code that is gone after the next start guards nothing.
     fn keep_code(&mut self, code: Option<String>, hello: bool, cx: &mut Context<Self>) -> Result<(), String> {
         let before = (self.layout.lock.clone(), self.layout.hello);
-        self.change_layout(|layout| (layout.lock, layout.hello) = (code, hello), cx);
-        if self.layout.save() {
-            return Ok(());
+        (self.layout.lock, self.layout.hello) = (code, hello);
+        if !self.layout.save_code() {
+            (self.layout.lock, self.layout.hello) = before;
+            return Err(t("own_could_not_save_the").into());
         }
-        self.change_layout(|layout| (layout.lock, layout.hello) = before, cx);
-        Err(t("own_could_not_save_the").into())
+        // The disk has it; the other windows and the pages follow.
+        self.change_layout(|_| (), cx);
+        Ok(())
     }
 
     /// The clients of all accounts that are signed in, with the numbers of
@@ -633,11 +635,15 @@ impl Rustgram {
                         let (bases, all) = this.bases(cx);
                         // One of them may still need the last key.
                         let wait = on && vault::unsure() && this.all_plain(cx).is_none();
-                        (bases, all, wait)
+                        // Without the file of the key the settings count, and
+                        // they may still have the code before the last one.
+                        let saved = on || this.layout.save_code();
+                        (bases, all, wait, saved)
                     });
                     match begun {
-                        Ok((_, false, _)) if !on => Err(t("own_sign_in_everywhere_first").into()),
-                        Ok((.., true)) => Err(t("own_wait_until_it_is_done").into()),
+                        Ok((_, false, ..)) if !on => Err(t("own_sign_in_everywhere_first").into()),
+                        Ok((.., true, _)) => Err(t("own_wait_until_it_is_done").into()),
+                        Ok((.., false)) => Err(t("own_could_not_save_the").into()),
                         Ok((bases, ..)) => {
                             count = bases.len();
                             run(on, &bases, code, cx).await

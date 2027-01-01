@@ -208,7 +208,7 @@ fn aside(path: &Path) -> io::Result<()> {
     let old = path.with_extension("old");
     // One that is there from before may be the only key of a base that no
     // account has opened since. It stays under a name of its own.
-    if path.exists() && old.exists() {
+    if path.try_exists()? && old.try_exists()? {
         let now = std::time::UNIX_EPOCH.elapsed().map_or(0, |time| time.as_millis());
         fs::rename(&old, path.with_extension(format!("{now}.old")))?;
     }
@@ -249,8 +249,10 @@ pub fn forget(numbers: &[u32]) {
 /// Whether there are bases beside these ones: the list of the accounts may be
 /// lost, or shorter than it was.
 fn others(root: &Path, ours: &[PathBuf]) -> bool {
-    let Ok(all) = fs::read_dir(root) else { return true };
-    all.flatten().any(|entry| {
+    let Ok(mut all) = fs::read_dir(root) else { return true };
+    all.any(|entry| {
+        // What the disk did not tell may be a base too.
+        let Ok(entry) = entry else { return true };
         let name = entry.file_name().to_string_lossy().starts_with("tdlib-data");
         let base = entry.path().join("db").join("td.binlog");
         name && !ours.contains(&entry.path()) && !matches!(base.try_exists(), Ok(false))

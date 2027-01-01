@@ -143,7 +143,12 @@ impl Rustgram {
         let given = vault::rekey(key.word(), client, self.number);
         cx.spawn(async move |this, cx| match given.await {
             Ok(()) => drop(this.update(cx, |this, _| this.safety.plain = false)),
-            Err(error) => eprintln!("TDLib: {} {}", error.code, error.message),
+            Err(error) => {
+                eprintln!("TDLib: {} {}", error.code, error.message);
+                // The page of the passcode says that the chats are encrypted.
+                let words = t("own_the_rest_is_encrypted_later");
+                drop(this.update(cx, |this, cx| this.notify_user(words.into(), cx)))
+            }
         })
         .detach();
     }

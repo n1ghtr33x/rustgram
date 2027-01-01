@@ -656,6 +656,27 @@ impl Layout {
         done.inspect_err(|error| eprintln!("layout.txt: {error}")).is_ok()
     }
 
+    /// Whether the disk has the passcode. A window beside the main one leaves
+    /// the rest of the settings to that one, which writes them a little later
+    /// and tells nobody if it could not.
+    pub fn save_code(&self) -> bool {
+        if !self.second || !self.kept {
+            return self.save();
+        }
+        match read_whole(&Self::path()) {
+            Ok(text) => self.with_code(&text).save(),
+            Err(error) => {
+                eprintln!("layout.txt: {error}");
+                false
+            }
+        }
+    }
+
+    /// These settings with the passcode of this window
+    fn with_code(&self, text: &str) -> Self {
+        Self { kept: true, lock: self.lock.clone(), hello: self.hello, ..Self::parse(text) }
+    }
+
     /// Puts a new window where the last one was.
     pub fn place(&self, options: &mut WindowOptions, cx: &App) {
         let displays = cx.displays();
@@ -926,6 +947,11 @@ mod tests {
         let mut back = main.clone();
         assert!(back.follow(&other));
         assert_eq!((back.spot(), back.second, back.collapsed), (main.spot(), false, false));
+        // The passcode is written down by either of them, and nothing but that.
+        other.lock = Some("salt:seal".into());
+        let text = other.with_code(&main.text());
+        assert_eq!(text, Layout { kept: true, lock: other.lock.clone(), ..Layout::parse(&main.text()) });
+        assert_eq!((text.spot(), text.second), (main.spot(), false));
     }
 
     #[test]
