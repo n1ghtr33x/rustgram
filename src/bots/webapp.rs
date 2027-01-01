@@ -573,6 +573,7 @@ impl Rustgram {
     pub fn forget_web(&mut self, cx: &mut Context<Self>) {
         self.close_all_web(cx);
         self.trusted_bots.clear();
+        self.stars.verify = None;
         self.drop_web_data();
     }
 

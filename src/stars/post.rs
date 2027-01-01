@@ -114,7 +114,7 @@ pub fn cover(whole: &Message, part: i64, context: &RowContext) -> Option<Statefu
             .id(("star-part", part as u64))
             .absolute()
             .inset_0()
-            .occlude()
+            .block_mouse_except_scroll()
             .cursor_pointer()
             .on_mouse_down(MouseButton::Right, move |event, _, cx: &mut App| {
                 cx.stop_propagation();
