@@ -350,7 +350,7 @@ impl Rustgram {
         let list = {
             div()
                 .id("talks")
-                .h(px(380.))
+                .h(px(320.))
                 .overflow_y_scroll()
                 .children(live)
                 .children(note.map(|note| div().px(px(24.)).text_color(dim).child(note)))

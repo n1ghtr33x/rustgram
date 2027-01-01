@@ -127,6 +127,9 @@ impl Rustgram {
             .child(line(key.into()).child(eye).child(copy("stream-key", &stream.key, "lng_group_call_rtmp_key_copied")))
             .children(warning)
             .child(revoke);
+        // The bar is in the margin of the box and not over the words.
+        let body = body.id("stream-list").px(px(24.)).max_h(px(340.)).overflow_y_scroll();
+        let body = div().mx(px(-24.)).child(crate::kit::scroll::scrolled("stream-scroll", body, |bar| bar.solid().edges()));
         let action = if stream.room == 0 { t("lng_group_call_rtmp_start") } else { "" };
         (t("lng_group_call_rtmp_title"), body, action, "lightButtonFg")
     }

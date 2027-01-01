@@ -723,8 +723,8 @@ impl Rustgram {
             let shape = size.width.0 as f32 / size.height.0.max(1) as f32;
             // As wide as the box, and not higher than 4 by 3
             let height = (272. / shape).min(204.);
-            let picture = gpui::img(image.clone()).size_full().object_fit(gpui::ObjectFit::Contain).rounded(px(8.));
-            div().h(px(height)).mb(px(10.)).rounded(px(8.)).overflow_hidden().bg(gpui::black()).child(picture)
+            let picture = crate::calls::call_view::whole(image.clone()).rounded(px(8.));
+            div().relative().h(px(height)).mb(px(10.)).rounded(px(8.)).overflow_hidden().bg(gpui::black()).child(picture)
         });
         let system = crate::settings::window::row("sound-of-windows", t("lng_settings_call_open_system_prefs"), String::new())
             .mx(px(-22.))
@@ -773,7 +773,7 @@ impl Rustgram {
                 .id("devices")
                 .mx(px(-24.))
                 .px(px(24.))
-                .max_h(px(340.))
+                .max_h(px(320.))
                 .overflow_y_scroll()
                 .child(microphones)
                 .child(meter)

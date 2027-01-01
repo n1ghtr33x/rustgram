@@ -1,6 +1,6 @@
 //! What people write to each other in the call of a group.
 
-use crate::kit::lang::{maybe, say, t};
+use crate::kit::lang::{say, t};
 use crate::{
     kit::emoji,
     kit::icons::icon,
@@ -8,7 +8,7 @@ use crate::{
     kit::theme::{self, c},
     messages::quick::CHOICES,
     stickers::{
-        panel::{EMOJI_COLUMNS, EMOJI_HEIGHT, EmojiRow},
+        panel::{CATEGORIES, EMOJI_COLUMNS, EMOJI_HEIGHT, EmojiRow},
         panel_find::all_emoji,
     },
     ui::Rustgram,
@@ -141,12 +141,9 @@ impl Rustgram {
         group.smiles = match group.smiles.take() {
             Some(_) => None,
             None => {
-                let head = |n| match n {
-                    0 => ("", "lng_recent_stickers"),
-                    n => ("", maybe(&format!("lng_emoji_category{n}")).unwrap_or_default()),
-                };
-                let (rows, _) = all_emoji(&recent, &std::array::from_fn(head));
+                let (rows, _) = all_emoji(&recent, &CATEGORIES);
                 let list = ListState::new(rows.len(), ListAlignment::Top, px(200.));
+                group.scroll.scroll_to_bottom();
                 Some((Rc::new(rows), list))
             }
         };
@@ -168,12 +165,14 @@ impl Rustgram {
                         move |_, window, cx| {
                             let _ = this.update(cx, |this, cx| {
                                 let Some(group) = &this.group else { return };
-                                group.field.update(cx, |field, cx| field.insert(emoji::symbol(index), window, cx));
+                                let field = group.field.clone();
+                                field.update(cx, |field, cx| field.insert(emoji::symbol(index), window, cx));
+                                window.focus(&field.focus_handle(cx), cx);
                             });
                         },
                     )
                 });
-                div().flex().children(cells).into_any_element()
+                div().w_full().flex().children(cells).into_any_element()
             }
             _ => div().into_any_element(),
         });
@@ -225,7 +224,7 @@ impl Rustgram {
                     el.child(
                         div()
                             .id("room-words")
-                            .max_h(px(170.))
+                            .max_h(px(if open { 80. } else { 170. }))
                             .py(px(5.))
                             .overflow_y_scroll()
                             .track_scroll(&group.scroll)

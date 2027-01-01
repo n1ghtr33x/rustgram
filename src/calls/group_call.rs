@@ -1563,6 +1563,7 @@ impl Rustgram {
         self.rooms.insert(101, Info { start, ..Info::default() });
         for chat in self.chats.iter_mut().filter(|chat| [12, 101].contains(&chat.id)) {
             chat.room = chat.id as i32;
+            chat.calling = chat.id == 12;
         }
     }
 

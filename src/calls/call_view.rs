@@ -34,6 +34,14 @@ const BUTTON: (f32, f32) = (68., 79.);
 /// callOutgoingDefaultSize and callInnerPadding
 const OWN_SIZE: (f32, f32) = (160., 110.);
 const SKIP: f32 = 12.;
+/// The words in the upper corner stay free.
+const HEAD: f32 = 44.;
+
+/// The whole picture in the middle of its parent. In the flow of the layout an
+/// image would grow out of a place that is wider than it is.
+pub fn whole(image: Arc<RenderImage>) -> gpui::Img {
+    img(image).absolute().left_0().top_0().size_full().object_fit(ObjectFit::Contain)
+}
 
 /// Where the own picture is: VideoBubble::DragMode::SnapToCorners
 #[derive(Default)]
@@ -48,8 +56,8 @@ impl Spot {
     /// The left upper corner of a picture of this size in such a room
     fn place(&self, room: (f32, f32), size: (f32, f32)) -> [f32; 2] {
         let (x, y) = self.held.map_or((0., 0.), |(from, to)| ((to.x - from.x).into(), (to.y - from.y).into()));
-        let at = |near: bool, by: f32, free: f32| (by + if near { SKIP } else { free - SKIP }).min(free).max(0.);
-        [at(self.left, x, room.0 - size.0), at(self.top, y, room.1 - size.1)]
+        let at = |near: Option<f32>, by: f32, free: f32| (by + near.unwrap_or(free - SKIP)).min(free).max(0.);
+        [at(self.left.then_some(SKIP), x, room.0 - size.0), at(self.top.then_some(HEAD), y, room.1 - size.1)]
     }
 
     /// It goes to the nearest corner.
@@ -289,11 +297,9 @@ impl Rustgram {
                         .hover(|s| s.bg(c("windowBgOver")))
                         .child(
                             div()
+                                .relative()
                                 .h(px(76.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .children(still.map(|still| img(still).size_full().object_fit(ObjectFit::Contain))),
+                                .children(still.map(whole)),
                         )
                         .child(
                             div()
@@ -533,7 +539,6 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let call = self.call.as_ref().filter(|call| !call.small)?;
-        let picture = |image: &Arc<RenderImage>, fit| img(image.clone()).size_full().object_fit(fit);
         let shape = |image: &Arc<RenderImage>| {
             let size = image.size(0);
             size.width.0 as f32 / size.height.0.max(1) as f32
@@ -613,7 +618,7 @@ impl Rustgram {
                             call.spot.held = Some((event.position, event.position));
                         }
                     }))
-                    .child(picture(image, ObjectFit::Contain).rounded(px(8.)));
+                    .child(whole(image.clone()).rounded(px(8.)));
                 // At the mouse it is at once, and to a corner it glides.
                 let ms = if call.spot.held.is_some() { 1 } else { anim::QUICK };
                 let look = |el: Div, [x, y]: [f32; 2]| el.left(px(x)).top(px(y));
@@ -654,7 +659,7 @@ impl Rustgram {
                 })
                 .text_color(c("windowFgActive"))
                 .children(theirs.as_ref().map(|image| {
-                    div().absolute().inset_0().child(picture(image, ObjectFit::Contain))
+                    div().absolute().inset_0().child(whole(image.clone()))
                 }))
                 .children(face)
                 .child(moves("call-shade", shade(true).h(px(110.)), |el, t| el.top(px(-110. * t))))
@@ -736,7 +741,7 @@ mod tests {
         spot.held = Some((point(px(600.), px(450.)), point(px(100.), px(-900.))));
         assert_eq!(spot.place(room, size), [28., 0.]);
         spot.let_go(room, size);
-        assert_eq!(spot.place(room, size), [12., 12.]);
+        assert_eq!(spot.place(room, size), [SKIP, HEAD]);
         spot.held = Some((point(px(20.), px(20.)), point(px(60.), px(300.))));
         spot.let_go(room, size);
         assert_eq!(spot.place(room, size), [12., 398.]);

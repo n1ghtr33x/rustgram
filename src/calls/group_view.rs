@@ -6,7 +6,7 @@ use crate::{
     kit::boxes::Dialog,
     kit::emoji,
     calls::call_video::{OWN, THEIRS},
-    calls::call_view::{call_button, call_circle},
+    calls::call_view::{call_button, call_circle, whole},
     calls::group_call::{Film, Group, Info, Member, Ring},
     calls::loudness::{self, Bar, Tone},
     kit::icons::icon,
@@ -18,10 +18,10 @@ use crate::{
     ui::{Rustgram, avatar, menu_item, popup},
 };
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, ClickEvent, Context, Div, FontWeight,
-    Focusable as _, ObjectFit, RenderImage, Stateful, Window, div, img, prelude::*, px,
+    Animation, AnimationExt as _, AnyElement, ClickEvent, Context, Div, Focusable as _, FontWeight, MouseButton,
+    MouseDownEvent, Pixels, Point, Stateful, Window, div, prelude::*, px,
 };
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
 /// titleHeight
 const TITLE: f32 = 24.;
@@ -430,12 +430,19 @@ impl Rustgram {
                     .justify_center()
                     .child(icon(sound, c(sound_color), scale)),
             )
-            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                if let Some(group) = &mut this.group {
-                    group.menu = Some((id, event.position()));
-                }
-                cx.notify();
+            .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                this.room_member_menu(id, event.position, cx)
             }))
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                this.room_member_menu(id, event.position(), cx)
+            }))
+    }
+
+    fn room_member_menu(&mut self, id: i64, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if let Some(group) = &mut self.group {
+            group.menu = Some((id, at));
+        }
+        cx.notify();
     }
 
     fn room_buttons(&self, group: &Group, info: &Info, wide: bool, scale: f32, cx: &mut Context<Self>) -> Div {
@@ -459,7 +466,7 @@ impl Rustgram {
             let picture = icon("calls_call_record_active", c("windowFgActive"), scale);
             let circle = loudness::button(&group.own, true, Tone::Forced, picture);
             return row
-                .gap(px(24.))
+                .gap(px(44.)) // the longest words have room
                 .child(
                     call_button("room-planned-go", circle, Self::planned_button(info))
                         .on_click(cx.listener(|this, _, _, cx| this.press_planned(cx))),
@@ -491,6 +498,7 @@ impl Rustgram {
                     .child(hint(share, free.then(|| t("lng_group_call_tooltip_screen"))))
             })
             .when(info.stream, |el| {
+                let el = el.gap(px(24.)); // for its long words
                 // The large button of a broadcast is for the whole screen: ExpandType.
                 let whole = call_circle("player_player_fullscreen", "windowBgActive", scale);
                 el.child(
@@ -514,11 +522,18 @@ impl Rustgram {
 
     /// Everything that the others show, each film in its own part, with a click
     /// that pins it or lets it go
-    fn room_films(&self, group: &Group, stream: bool, size: (f32, f32), scale: f32, cx: &mut Context<Self>) -> Option<Div> {
+    fn room_films(
+        &self,
+        group: &Group,
+        stream: bool,
+        wide: bool,
+        size: (f32, f32),
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         let picture = |name: &str| {
             let image = group.shown.get(name)?;
-            let image = img(image.clone()).size_full().object_fit(ObjectFit::Contain);
-            Some(div().absolute().inset_0().child(image))
+            Some(div().absolute().inset_0().child(whole(image.clone())))
         };
         if stream {
             // setupEmptyRtmp
@@ -540,7 +555,7 @@ impl Rustgram {
                         .child(emoji::text(&words)),
                 )
             });
-            return Some(div().relative().size_full().children(picture(THEIRS)).children(empty));
+            return Some(div().absolute().inset_0().children(picture(THEIRS)).children(empty));
         }
         let tile = |(at, film): (usize, &Film)| {
             let whose = group.members.iter().find(|m| m.films().any(|other| other.name == film.name));
@@ -582,7 +597,8 @@ impl Rustgram {
                         .child(t("own_waiting_for_the_picture"))
                 })
                 .children(shown)
-                // paintTile: the last picture gets darker while nothing comes.
+                // paintTileControls: the last picture gets darker while nothing
+                // comes. There is no room for the words in a narrow window.
                 .when(film.paused, |el| {
                     el.child(
                         div()
@@ -597,7 +613,7 @@ impl Rustgram {
                             .justify_center()
                             .gap(px(8.))
                             .child(icon("calls_video_large_paused", c("windowFgActive"), scale))
-                            .child(t("lng_group_call_video_paused")),
+                            .when(wide, |el| el.pb(px(36.)).child(t("lng_group_call_video_paused"))),
                     )
                 })
                 .children(caption)
@@ -605,13 +621,13 @@ impl Rustgram {
         };
         let (columns, parts) = slices(group.watching.len(), size.0, size.1);
         let mut tiles = group.watching.iter().enumerate().map(tile);
+        let gap = px(if wide { 6. } else { 4. }); // groupCallVideoLargeSkip, groupCallVideoSmallSkip
         let slice = |part: usize| {
-            let line = div().flex_1().min_w_0().min_h_0().flex().gap(px(4.));
+            let line = div().flex_1().min_w_0().min_h_0().flex().gap(gap);
             line.when(columns, |el| el.flex_col()).children(tiles.by_ref().take(part).collect::<Vec<_>>())
         };
         let slices: Vec<_> = parts.into_iter().map(slice).collect();
-        // groupCallVideoLargeSkip
-        let all = div().size_full().flex().gap(px(4.)).when(!columns, |el| el.flex_col());
+        let all = div().size_full().flex().gap(gap).when(!columns, |el| el.flex_col());
         (!slices.is_empty()).then(|| all.children(slices))
     }
 
@@ -646,9 +662,6 @@ impl Rustgram {
     pub fn room_panel(&self, scale: f32, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let group = self.group.as_ref().filter(|group| !group.small)?;
         let info = self.rooms.get(&group.room).cloned().unwrap_or_default();
-        let picture = |image: &Arc<RenderImage>| {
-            img(image.clone()).size_full().object_fit(ObjectFit::Contain)
-        };
         let own = group.shown.get(OWN);
         let stream = info.stream && (group.connected || group.shown.contains_key(THEIRS));
         let filmed = own.is_some() || stream || !group.watching.is_empty();
@@ -745,24 +758,8 @@ impl Rustgram {
                 if group.connected { t("own_the_list_of_participants") } else { t("own_connecting") },
             )
         });
-        let list = div()
-            .id("room-members")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .children(empty)
-            .children(rows);
-        let list = crate::kit::scroll::scrolled("room-members-scroll", list, |bar| bar.solid().edges());
         let buttons = self.room_buttons(group, &info, wide, scale, cx);
         let words = self.room_words(info.may_write, scale, window, cx);
-        let side = div().flex().flex_col().min_h_0().child(head);
-        let side = if group.waits {
-            side.child(self.planned_body(&info, cx))
-        } else {
-            side.children(secret).child(list).children(words)
-        };
         // The space bar is for the call and not for a field below the panel.
         let taken = self.dialog.is_some() || group.menu.is_some() || group.more.is_some();
         let (root, field) = (self.root_focus.clone(), group.field.clone());
@@ -786,18 +783,20 @@ impl Rustgram {
             .flex()
             .flex_col()
             .child(keys);
-        let panel = if filmed {
+        let film = filmed.then(|| {
             let list_width = if wide && group.column { LIST } else { 0. };
             let room = (
                 f32::from(size.width) - list_width,
                 if wide { f32::from(size.height) - TITLE - 87. } else { f32::from(size.height) * 0.36 },
             );
-            let films = self.room_films(group, stream, room, scale, cx);
+            let films = self.room_films(group, stream, wide, room, scale, cx);
             // The user sees themselves large while there is nobody else to see.
             let (large, corner) = if films.is_some() { (None, own) } else { (own, None) };
             let above = |id, name| {
                 div()
                     .id(id)
+                    // Otherwise the film behind it is pinned with the same click.
+                    .occlude()
                     .size(px(30.))
                     .rounded_full()
                     .bg(gpui::black().opacity(0.55))
@@ -822,13 +821,13 @@ impl Rustgram {
                 }))
             });
             let above = div().absolute().right(px(10.)).top(px(10.)).flex().gap(px(8.)).children(close).children(fold);
-            let film = div()
+            div()
                 .relative()
                 .overflow_hidden()
                 .bg(gpui::black())
                 .when(wide, |el| el.flex_1().min_w_0().h_full())
                 .when(!wide, |el| el.flex_none().w_full().h(size.height * 0.36))
-                .children(large.map(|image| div().absolute().inset_0().child(picture(image))))
+                .children(large.map(|image| div().absolute().inset_0().child(whole(image.clone()))))
                 .children(films)
                 .children(corner.map(|image| {
                     div()
@@ -840,30 +839,40 @@ impl Rustgram {
                         .rounded(px(8.))
                         .overflow_hidden()
                         .bg(gpui::black())
-                        .child(picture(image))
+                        .child(whole(image.clone()))
                 }))
-                .child(above);
-            if wide {
+                .child(above)
+        });
+        // In a narrow window the films go up with the list: Members::trackViewportGeometry
+        let (film, above) = if wide { (film, None) } else { (None, film) };
+        let list = div()
+            .id("room-members")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .children(above)
+            .children(empty)
+            .children(rows);
+        let list = crate::kit::scroll::scrolled("room-members-scroll", list, |bar| bar.solid().edges());
+        let side = div().flex().flex_col().min_h_0().child(head);
+        let side = if group.waits {
+            side.child(self.planned_body(&info, cx))
+        } else {
+            side.children(secret).child(list).children(words)
+        };
+        let panel = match film {
+            Some(film) => {
                 // toggleMembersColumn: easeOutCirc on the way in is easeInCirc on the way out.
                 let side = side.flex_none().w(px(LIST)).h_full();
                 let beside = div().flex_none().h_full().overflow_hidden();
-                let beside = anim::follow("room-column", [column as u8 as f32], 200, beside, |el, [t]| {
+                let beside = anim::follow("room-column", [group.column as u8 as f32], 200, beside, |el, [t]| {
                     el.w(px(LIST * anim::ease_out_circ(t))).child(side)
                 });
-                base.child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .child(film)
-                        .child(beside),
-                )
-                .child(buttons)
-            } else {
-                base.child(film).child(side.flex_1()).child(buttons)
+                base.child(div().flex_1().min_h_0().flex().child(film).child(beside)).child(buttons)
             }
-        } else {
-            base.child(side.flex_1()).child(buttons)
+            None => base.child(side.flex_1()).child(buttons),
         };
         Some(panel.into_any_element())
     }
@@ -984,7 +993,7 @@ impl Rustgram {
                 let room = group.room;
                 let words = if info.recorded { "lng_group_call_recording_stop" } else { "lng_group_call_recording_start" };
                 items.push(
-                    menu_item("room-record", "calls_call_record_active", t(words), scale)
+                    menu_item("room-record", "recorded_lock_mic", t(words), scale)
                         .on_click(cx.listener(move |this, _, _, cx| this.ask_record(room, cx))),
                 );
             }

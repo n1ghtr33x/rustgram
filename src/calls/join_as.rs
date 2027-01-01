@@ -42,6 +42,11 @@ impl Rustgram {
     /// processList: the user joins at once if there is nothing to choose, or if
     /// it was chosen before.
     pub fn join_as_whom(&mut self, room: i32, chat: i64, cx: &mut Context<Self>) {
+        // StartRtmpProcess: the broadcast of another program is that of the channel.
+        let own = self.chat(chat).is_some_and(|chat| chat.power.owner);
+        if own && self.rooms.get(&room).is_some_and(|info| info.stream) {
+            return self.open_room(room, chat, None, chat, Vec::new(), cx);
+        }
         let Some(client) = self.client() else {
             let own = self.chats.iter().filter(|other| other.kind == crate::telegram::model::ChatKind::Channel && other.power.calls);
             let ids: Vec<_> = [self.me].into_iter().chain(own.map(|chat| chat.id).take(2)).collect();
