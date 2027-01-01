@@ -158,7 +158,7 @@ UserStatus::Online(_) => (true, "в сети".into()),
 UserStatus::Recently(_) => (false, "был(а) недавно".into()),
 ```
 
-Так же: `Media.label` («Фотография»), подпись времени `format!("изменено {time}")` (src/telegram/model.rs:415), 134 строки служебных сообщений в src/telegram/events.rs, названия месяцев (model.rs:766), единицы «КБ», «МБ» (model.rs:682-688). Языковых пакетов TDLib в коде нет (`grep -rn 'language_pack\|localization_target' src` пусто), язык системы для TDLib задан строкой `"ru"` (src/telegram/td/signing.rs:51).
+Так же: `Media.label` («Фотография»), подпись времени `format!("изменено {time}")` (src/telegram/model.rs:415), 134 строки служебных сообщений в src/telegram/events.rs, названия месяцев (model.rs:766), единицы «КБ», «МБ» (model.rs:682-688). Языковых пакетов TDLib в коде нет (`grep -rn 'language_pack\|localization_target' src` пусто), язык системы для TDLib задан строкой `"ru"` (src/telegram/td/signing.rs:117).
 
 Что это значит: выбор языка это замена 3032 литералов на ключи, а не настройка. Смена языка без перезапуска потребует ещё и заново собрать всё, что уже лежит в `Chat`, `Message`, `Person` строками. Готовый источник переводов есть: TDLib отдаёт языковые пакеты Telegram Desktop (`getLanguagePackStrings`, цель `tdesktop`) с формами множественного числа; они же дают дословное совпадение строк с эталоном.
 

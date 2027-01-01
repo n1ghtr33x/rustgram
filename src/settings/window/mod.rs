@@ -75,6 +75,7 @@ pub enum Page {
     Sessions,
     Sites,
     Password,
+    Passkeys,
     /// The passcode of this computer
     Code,
     Chats,
@@ -122,6 +123,7 @@ impl Page {
             Self::Sessions => t("own_devices"),
             Self::Sites => t("own_sites"),
             Self::Password => t("lng_settings_cloud_password_start_title"),
+            Self::Passkeys => t("lng_settings_passkeys_title"),
             Self::Code => t("lng_settings_passcode_title"),
             Self::Chats => t("lng_settings_section_chat_settings"),
             Self::Stickers => t("own_sticker_sets"),
@@ -143,7 +145,7 @@ impl Page {
 
     /// The page that a row with this name leads to
     fn titled(label: &str) -> Option<Self> {
-        const NAMED: [Page; 29] = [
+        const NAMED: [Page; 30] = [
             Page::Account,
             Page::Notifications,
             Page::Apart,
@@ -158,6 +160,7 @@ impl Page {
             Page::Sessions,
             Page::Sites,
             Page::Password,
+            Page::Passkeys,
             Page::Code,
             Page::Chats,
             Page::Stickers,
@@ -183,7 +186,7 @@ impl Page {
         match self {
             Self::Main => None,
             Self::Rule(Private::Peer) => Some(Self::Rule(Private::Calls)),
-            Self::Rule(_) | Self::Messages | Self::Timer | Self::Blocked | Self::Sessions | Self::Sites | Self::Password | Self::Code => {
+            Self::Rule(_) | Self::Messages | Self::Timer | Self::Blocked | Self::Sessions | Self::Sites | Self::Password | Self::Passkeys | Self::Code => {
                 Some(Self::Privacy)
             }
             Self::Apart | Self::Kind(_) => Some(Self::Notifications),
