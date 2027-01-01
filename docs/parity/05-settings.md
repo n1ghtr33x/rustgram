@@ -293,12 +293,12 @@
 |---|---|---|---|---|---|---|
 | Выбор динамика | settings/sections/settings_calls.cpp:178 | calls/call.rs:524; calls/call.rs:414 | есть | – | – | повседневное |
 | Выбор микрофона | settings/sections/settings_calls.cpp:216 | calls/call.rs:522 | есть | – | – | повседневное |
-| Индикатор уровня микрофона | settings/sections/settings_calls.cpp:122 | — | нет | Полоска уровня при открытых настройках | M | редкое |
+| Индикатор уровня микрофона | settings/sections/settings_calls.cpp:122 | calls/call.rs:499 | есть | – | – | редкое |
 | Выбор камеры | settings/sections/settings_calls.cpp:366 | calls/call.rs:525 | есть | – | – | повседневное |
-| Предпросмотр камеры в настройках | settings/sections/settings_calls.cpp:777 | — | нет | Живая картинка выбранной камеры | M | редкое |
-| Отдельные устройства для звонков | settings/sections/settings_calls.cpp:244; settings/sections/settings_calls.cpp:327 | calls/call.rs:551 | частично | Одни и те же устройства для звонков и голосовых; нет выключателя «те же устройства» и второго набора | S | редкое |
-| Открыть системные настройки звука | settings/sections/settings_calls.cpp:436 | — | нет | Кнопка, открывающая настройки звука Windows | S | редкое |
-| Расшифровка и диктовка: модели на устройстве, языки | settings/sections/settings_calls.cpp:389; settings/sections/settings_dictation.cpp:193 | — | нет | Локальные модели речи; в Rustgram есть только облачная расшифровка голосовых (media/speech.rs) | L | редкое |
+| Предпросмотр камеры в настройках | settings/sections/settings_calls.cpp:777 | calls/call.rs:501 | есть | – | – | редкое |
+| Отдельные устройства для звонков | settings/sections/settings_calls.cpp:244; settings/sections/settings_calls.cpp:327 | calls/mod.rs:89; calls/call.rs:699; app/layout.rs:150 | есть | – | – | редкое |
+| Открыть системные настройки звука | settings/sections/settings_calls.cpp:436 | calls/call.rs:733 | есть | – | – | редкое |
+| Расшифровка и диктовка: модели на устройстве, языки | settings/sections/settings_calls.cpp:389; settings/sections/settings_dictation.cpp:193 | — | нет | Локальные модели речи: нужен движок распознавания, то есть новая зависимость в Cargo.toml; в Rustgram есть только облачная расшифровка голосовых (media/speech.rs) | L | редкое |
 
 ## 14. Язык и перевод
 
