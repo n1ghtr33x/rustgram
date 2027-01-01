@@ -1375,8 +1375,10 @@ impl Rustgram {
         if self.settings.is_some() || self.login.is_some() {
             return self.page_key(key, shift, window, cx);
         }
-        // SendFilesBox::keyPressEvent, wherever the focus is
-        if key == "enter" && !self.photos.is_empty() && !cx.global::<Keys>().legend {
+        // SendFilesBox::keyPressEvent, wherever the focus is. In the caption
+        // Enter may begin a new line, and the editor over the box has its own.
+        let boxed = !self.photos.is_empty() && !typing(window) && self.editor_focus(cx).is_none();
+        if key == "enter" && boxed && !cx.global::<Keys>().legend {
             if !Keys::repeats(cx) {
                 self.send_photos(window, cx);
             }
@@ -1772,6 +1774,51 @@ mod tests {
         for keys in ["ctrl-shift-l", "ctrl-]", "f5"] {
             assert_eq!(spell(&place(keys).unwrap()).as_deref(), Some(keys));
         }
+    }
+
+    /// The Russian layout as Windows has it (MapVirtualKeyExW, ToUnicodeEx): a
+    /// place of the English one, and what is written there without and with
+    /// shift. The letters keep their English names.
+    const RUSSIAN: [(&str, &str, &str); 21] = [
+        ("`", "ё", "Ё"), ("-", "-", "_"), ("=", "=", "+"), ("[", "х", "Х"), ("]", "ъ", "Ъ"), ("\\", "\\", "/"),
+        (";", "ж", "Ж"), ("'", "э", "Э"), (",", "б", "Б"), (".", "ю", "Ю"), ("/", ".", ","),
+        ("1", "1", "!"), ("2", "2", "\""), ("3", "3", "№"), ("4", "4", ";"), ("5", "5", "%"),
+        ("6", "6", ":"), ("7", "7", "?"), ("8", "8", "*"), ("9", "9", "("), ("0", "0", ")"),
+    ];
+
+    /// The press that a row stands for in this layout, by the place of its key
+    /// or by its sign: WindowsKeyboardMapper of GPUI
+    fn russian(keys: &str, by_place: bool) -> Keystroke {
+        let mut keys = Keystroke::parse(Box::leak(keys.to_string().into_boxed_str())).unwrap();
+        let key = keys.key.as_str();
+        let found = RUSSIAN.iter().find(|(place, plain, shifted)| match by_place {
+            true => *place == key,
+            false => *plain == key || *shifted == key,
+        });
+        if let Some((_, plain, shifted)) = found {
+            let shift = keys.modifiers.shift || (!by_place && *shifted == key);
+            keys.key = if shift { *shifted } else { *plain }.into();
+            keys.modifiers.shift = false;
+        }
+        keys
+    }
+
+    #[test]
+    fn in_the_russian_layout_the_keys_stay_in_their_places() {
+        let mut seen = HashMap::new();
+        for (keys, context, _) in table(&Shortcuts::default()) {
+            let pressed = russian(&keys, true);
+            let before = seen.insert((context, pressed), keys.clone());
+            assert_eq!(before, None, "{keys} is the same key");
+        }
+        let now = |keys: &str| russian(keys, true).key;
+        assert_eq!([now("ctrl-e"), now("ctrl-0"), now("ctrl-="), now("ctrl--")], ["e", "0", "=", "-"]);
+        // The quote is where the English layout has the full stop, and where
+        // the Russian one does. Nothing else is there.
+        assert_eq!(russian("ctrl-shift-.", true).key, "Ю");
+        let sign = russian("ctrl-shift-.", false);
+        assert_eq!((sign.key.as_str(), &sign), (",", &russian("ctrl-shift-/", true)));
+        assert!(seen.keys().all(|(_, pressed)| *pressed != sign));
     }
 
     #[test]
