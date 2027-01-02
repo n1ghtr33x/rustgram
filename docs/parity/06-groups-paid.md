@@ -189,7 +189,7 @@
 | Переводы описания бота: языки, импорт, экспорт | boxes/peers/bot_info_transfer.cpp:32, boxes/peers/translate_bot_info_box.cpp:90 | — | нет | – | L | редкое |
 | Верификация чатов ботом | boxes/peers/verify_peers_box.cpp:297 | — | нет | – | M | редкое |
 | Баланс и доходы своего бота | info/bot/earn/info_bot_earn_list.cpp:152, boxes/peers/edit_peer_info_box.cpp:2125 | stars/earn.rs:172, stars/mod.rs:114, chats/chat_menu.rs:190, bots/own.rs:161 | частично | страница открывается из меню чата и из окна управления ботом; там баланс не числом, а ссылкой на страницу | S | платное |
-| Чат-бот компании в чате: полоса «пауза/убрать» | history/view/history_view_contact_status.cpp:1318 | — | нет | – | S | платное |
+| Чат-бот компании в чате: полоса «пауза/убрать» | history/view/history_view_contact_status.cpp:1318 | business/bots.rs:355, business/bots.rs:419, business/bots.rs:453 | есть | с Telegram не проверялось | – | платное |
 | Создание бота в клиенте | boxes/peers/create_managed_bot_box.cpp:135 | — | невозможно | нет в TDLib 1.8.61: в TDLib есть только список своих ботов getOwnedBots (api.tl:13458); эталон: bots.createBot (boxes/peers/create_managed_bot_box.cpp:409) | – | редкое |
 | HTML-виджеты ботов в сообщениях | history/view/media/history_view_html_widget.h:36, info/profile/info_profile_bot_widget_page.cpp:540 | — | невозможно | нет в TDLib 1.8.61: в TDLib нет виджетов (в api.tl нет widget); эталон: messages.getBotWidgetQueryAnswer (tgw/tgw_bridge.cpp:152) | – | редкое |
 
@@ -276,17 +276,17 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Страница Telegram Business | settings/sections/settings_business.cpp:102, 627 | — | нет | – | M | платное |
-| Часы работы: настройка | settings/business/settings_working_hours.cpp:591 | — | нет | чужие часы в профиле видны (groups/boosts.rs:54), свои задать нельзя | M | платное |
-| Местоположение: настройка | settings/business/settings_location.cpp:100 | — | нет | – | S | платное |
-| Приветственное сообщение | settings/business/settings_greeting.cpp:112 | — | нет | – | M | платное |
-| Сообщение об отсутствии | settings/business/settings_away_message.cpp:208 | — | нет | – | M | платное |
-| Быстрые ответы: список, правка, отправка | settings/business/settings_quick_replies.cpp:59, settings/business/settings_shortcut_messages.cpp:432 | — | нет | `loadQuickReplyShortcuts` не вызывается | L | платное |
-| Чат-боты компании: подключение и права | settings/business/settings_chatbots.cpp:660 | — | нет | – | M | платное |
-| Ссылки на чат: создание, счётчик переходов, QR | settings/business/settings_chat_links.cpp:713 | — | нет | – | M | платное |
+| Страница Telegram Business | settings/sections/settings_business.cpp:102, 627 | business/mod.rs:585, settings/window/main_page.rs:535 | есть | вместо монеты звезда страницы Premium | – | платное |
+| Часы работы: настройка | settings/business/settings_working_hours.cpp:591 | business/hours.rs:363, business/hours.rs:443, business/hours.rs:418 | есть | сохраняет кнопка, а не уход со страницы; с Telegram не проверялось | – | платное |
+| Местоположение: настройка | settings/business/settings_location.cpp:100 | business/place.rs:60, business/place.rs:40 | частично | точка задаётся координатами или ссылкой на карту, выбора на карте нет; с Telegram не проверялось | M | платное |
+| Приветственное сообщение | settings/business/settings_greeting.cpp:112 | business/auto.rs:119, business/recipients.rs:171, business/recipients.rs:82 | есть | с Telegram не проверялось | – | платное |
+| Сообщение об отсутствии | settings/business/settings_away_message.cpp:208 | business/auto.rs:119, business/auto.rs:74 | есть | с Telegram не проверялось | – | платное |
+| Быстрые ответы: список, правка, отправка | settings/business/settings_quick_replies.cpp:59, settings/business/settings_shortcut_messages.cpp:432 | business/replies.rs:613, business/replies.rs:757, business/replies.rs:594, messages/hints.rs:230 | частично | файл уходит в ответ сразу, без окна с подписью; вставки картинки из буфера и перетаскивания нет; с Telegram не проверялось | S | платное |
+| Чат-боты компании: подключение и права | settings/business/settings_chatbots.cpp:660 | business/bots.rs:237, business/bots.rs:37, business/bots.rs:73 | есть | группы прав не сворачиваются; с Telegram не проверялось | – | платное |
+| Ссылки на чат: создание, счётчик переходов, QR | settings/business/settings_chat_links.cpp:713 | business/links.rs:84, business/links.rs:213, business/links.rs:153 | есть | у окна QR общий заголовок; с Telegram не проверялось | – | платное |
 | Переход по бизнес-ссылке с готовым текстом | core/local_url_handlers.cpp:1726 | telegram/deep.rs:58 | есть | – | – | платное |
-| Вступление в пустом чате: настройка | settings/business/settings_chat_intro.cpp:515 | — | нет | – | M | платное |
-| Вступление компании в пустом чате: показ | history/view/history_view_about_view.cpp:275 | chats/greet.rs:107, chats/greet.rs:146 | частично | заголовок и текст показываются, стикер компании нет | S | платное |
+| Вступление в пустом чате: настройка | settings/business/settings_chat_intro.cpp:515 | business/intro.rs:72, business/intro.rs:37 | есть | с Telegram не проверялось | – | платное |
+| Вступление компании в пустом чате: показ | history/view/history_view_about_view.cpp:275 | chats/greet.rs:140, chats/greet.rs:172, chats/greet.rs:132 | есть | – | – | платное |
 | Реклама в чатах: выключатель для Business | settings/sections/settings_business.cpp:307 | — | нет | – | S | платное |
 
 ## Предложенные посты и личные сообщения каналов

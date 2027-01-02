@@ -21,7 +21,7 @@
 | Подсказка «помните облачный пароль?» | settings/sections/settings_main.cpp:979 | app/safety.rs:763; app/safety.rs:491 | есть | – | – | редкое |
 | Раздел Telegram Premium | settings/sections/settings_main.cpp:511; settings/sections/settings_premium.cpp | settings/window/main_page.rs:238, premium/page.rs:333 | есть | подробности в таблице 06 | – | платное |
 | «Мои звёзды» и баланс TON | settings/sections/settings_main.cpp:522; settings/sections/settings_main.cpp:540 | settings/window/main_page.rs:489, stars/ledger.rs:700 | есть | – | – | платное |
-| Telegram Business | settings/sections/settings_main.cpp:557; settings/sections/settings_business.cpp; settings/business/* | — | нет | Приветствие, «нет на месте», быстрые ответы, часы работы, адрес, ссылки на чат, вступление, чат-боты (они же «Автоматизация чатов», settings/sections/settings_information.cpp:501). В Rustgram есть только показ чужих данных компании (groups/boosts.rs:101). Подробности у агента 6 | L | платное |
+| Telegram Business | settings/sections/settings_main.cpp:557; settings/sections/settings_business.cpp; settings/business/* | settings/window/main_page.rs:535, business/mod.rs:585 | есть | подробности в таблице 06 | – | платное |
 | «Отправить подарок» | settings/sections/settings_main.cpp:566 | settings/window/main_page.rs, gifts/shop.rs:226 | есть | – | – | платное |
 | Ссылки tg://settings/… на конкретные разделы | core/deep_links/deep_links_settings.cpp:166 | settings/window/links.rs:147; telegram/deep.rs:165 | есть | – | – | редкое |
 | Версия программы | settings/sections/settings_advanced.cpp:1159 | settings/window/main_page.rs:213 | есть | – | – | редкое |
