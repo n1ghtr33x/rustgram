@@ -25,6 +25,7 @@ use gpui::{AnyElement, Context, Div, FontWeight, MouseButton, MouseDownEvent, Pi
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
+    hash::{DefaultHasher, Hash, Hasher},
     time::{Duration, Instant},
 };
 use tdlib_rs::{
@@ -54,12 +55,12 @@ pub struct State {
     /// The channels that pay with their boosts for a translation: there it
     /// takes no Premium.
     auto: HashSet<i64>,
-    /// The language of each message that was looked at, and how long it was
+    /// The language of each message that was looked at, and a mark of its words
     told: RefCell<HashMap<(i64, i64), Told>>,
     pub menu: Option<Menu>,
 }
 
-type Told = (usize, Option<String>);
+type Told = (u64, Option<String>);
 
 /// A message in another language
 struct Done {
@@ -121,10 +122,12 @@ impl State {
     }
 
     fn tongue(&self, chat: i64, message: &Message) -> Option<String> {
-        let (mut told, length) = (self.told.borrow_mut(), message.text.len());
-        let entry = told.entry((chat, message.id)).or_insert_with(|| (length, tongue::of(&message.text)));
-        if entry.0 != length {
-            *entry = (length, tongue::of(&message.text));
+        let mut mark = DefaultHasher::new();
+        message.text.hash(&mut mark);
+        let (mut told, mark) = (self.told.borrow_mut(), mark.finish());
+        let entry = told.entry((chat, message.id)).or_insert_with(|| (mark, tongue::of(&message.text)));
+        if entry.0 != mark {
+            *entry = (mark, tongue::of(&message.text));
         }
         entry.1.clone()
     }
@@ -147,12 +150,16 @@ impl State {
     fn take(&mut self, chat: i64, to: &str, answers: Vec<(i64, Written, Result<Written, Error>)>) -> Option<Error> {
         self.busy = false;
         let shown = self.shown.get(&chat).is_some_and(|now| now == to);
-        let (mut lost, mut refused) = (None, None);
+        let (mut lost, mut refused): (Option<Error>, _) = (None, None);
         for (id, of, answer) in answers {
             let words = match answer {
                 Ok(words) => Some(words),
                 Err(error) if passes(&error) => {
-                    lost = Some(error);
+                    // The longest pause counts that one of them asks for.
+                    let longer = |last: &Error| pause(last, self.tries) < pause(&error, self.tries);
+                    if lost.as_ref().is_none_or(longer) {
+                        lost = Some(error);
+                    }
                     continue;
                 }
                 Err(error) => {
@@ -520,6 +527,9 @@ mod tests {
         // It was edited, so the old words are not its own.
         let edited = message(1, "How are you doing today, my friends?");
         assert!(state.words(7, &edited).is_none() && state.wants(7, &edited));
+        // As long as before, and in another language
+        let tongue = |text: &str| state.tongue(7, &message(1, text));
+        assert_ne!(tongue("How are you doing today, my friend?"), tongue("Wie geht es dir heute, mein Freund?"));
         // Neither are they if only a link in it leads elsewhere now.
         let linked = |url: &str| {
             let kind = crate::messages::rich::Kind::Link(crate::messages::rich::Link::Hidden(url.into()));
@@ -556,6 +566,11 @@ mod tests {
         let seconds = |code, message: &str, tries| pause(&error(code, message), tries).as_secs();
         assert_eq!([seconds(500, "", 0), seconds(500, "", 1), seconds(500, "", 90)], [5, 10, 320]);
         assert_eq!([seconds(429, "Too Many Requests: retry after 14", 0), seconds(429, "Too Many Requests: retry after 14", 2)], [14, 20]);
+        // One of several names a longer pause than the others.
+        let both = [(429, "Too Many Requests: retry after 900"), (500, "Request aborted")];
+        let both = both.map(|(code, message)| (1, english.text.clone().into(), Err(error(code, message))));
+        state.take(7, "ru", both.into());
+        assert!(state.rest.is_some_and(|rest| rest > Instant::now() + Duration::from_secs(600)));
         // What Telegram refuses for good is not asked again.
         assert!(state.take(7, "ru", answer(400, "MSG_ID_INVALID")).is_some());
         assert!(!state.wants(7, &english) && state.rest.is_none() && state.tries == 0);

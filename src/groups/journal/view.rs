@@ -360,6 +360,8 @@ impl Rustgram {
             // By its words: Telegram does not know the number of the message.
             Box::new(move |this, window, cx| this.translate(0, text.clone(), true, window, cx))
         };
+        // What disappears is not told to the server, here as in a chat.
+        let may_translate = |text: &str| !message.vanishes && !message.deletes && is_foreign(text);
         match who {
             Some(who) => {
                 let status = self.known.get(&chat).and_then(|known| known.statuses.get(&who));
@@ -407,14 +409,14 @@ impl Rustgram {
                 match picked.filter(|_| !message.kept) {
                     Some(text) => {
                         item("journal-copy-part", "menu_copy", words("lng_context_copy_selected"), false, copy(text.clone()));
-                        if is_foreign(&text) {
+                        if may_translate(&text) {
                             let label = words("lng_context_translate_selected");
                             item("journal-translate-part", "menu_translate", label, false, translate(text));
                         }
                     }
                     None if message.service.is_none() && !message.kept && link.is_none() && !message.text.is_empty() => {
                         item("journal-copy", "menu_copy", words("lng_context_copy_text"), false, copy(message.text.clone()));
-                        if is_foreign(&message.text) {
+                        if may_translate(&message.text) {
                             let label = words("lng_context_translate");
                             item("journal-translate", "menu_translate", label, false, translate(message.text.clone()));
                         }

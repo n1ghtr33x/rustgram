@@ -133,6 +133,8 @@ impl Rustgram {
             (_, true) => gpui::point(right, top),
             _ => gpui::point(body.center().x - px(WIDTH / 2.), body.bottom() + px(BELOW)),
         };
+        // As it is on the screen, which may be a translation
+        let message = self.chat(chat).map_or(message.clone(), |chat| self.translated_message(chat, &message));
         self.open_menu(at, message, None, cx);
         true
     }

@@ -396,7 +396,8 @@ impl Rustgram {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PATIENCE).await;
             let _ = this.update(cx, |this, cx| {
-                if let Some(bill) = this.star_bill(serial).filter(|bill| bill.busy == Some(began)) {
+                // What is not known about the last payment is more than that.
+                if let Some(bill) = this.star_bill(serial).filter(|bill| bill.busy == Some(began) && !bill.lost) {
                     bill.told = Some(t("own_star_no_answer").into());
                     cx.notify();
                 }
@@ -407,7 +408,10 @@ impl Rustgram {
             let mut left = Some((request.await, done));
             let _ = this.update_in(cx, |this, window, cx| {
                 if let Some(bill) = this.star_bill(serial) {
-                    (bill.busy, bill.told) = (None, None);
+                    bill.busy = None;
+                    if !bill.lost {
+                        bill.told = None;
+                    }
                 }
                 if let Some((answer, done)) = left.take() {
                     done(this, answer, window, cx);
