@@ -201,6 +201,10 @@ fn main() {
                     if video || std::env::args().any(|arg| arg == "--call") {
                         app.show_demo_call(video, cx);
                     }
+                    // `--programs` shows the menu «Open with» with made-up ones.
+                    if std::env::args().any(|arg| arg == "--programs") {
+                        app.show_demo_programs(cx);
+                    }
                     });
                     // `--notify` shows notifications about the made-up chats,
                     // `--notify=more` the rarer kinds of them.

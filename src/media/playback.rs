@@ -39,9 +39,10 @@ const CARD_TEXT: f32 = 1. + PLAY + 11.; // msgFileLayout: padding, thumbSize, th
 const THUMB: f32 = 72.;
 pub const THUMB_TEXT: f32 = -5. + THUMB + 14.; // msgFileThumbLayout
 /// What a click on the words below a file with a picture does: to load it, to
-/// stop that, and to show where it is
-// ponytail: Telegram Desktop has lng_media_open_with there, with the menu of the programs of Windows.
-pub const LINKS: [&str; 3] = ["lng_media_download", "lng_media_cancel", "lng_context_show_in_folder"];
+/// stop that, to choose a program for it, and to show where it is if it is not
+/// for other programs
+pub const LINKS: [&str; 4] =
+    ["lng_media_download", "lng_media_cancel", "lng_media_open_with", "lng_context_show_in_folder"];
 
 /// What is being played, shared with the rows of the chat.
 pub type Playing = Rc<RefCell<Option<Player>>>;
@@ -104,6 +105,15 @@ impl Rustgram {
             self.download(file, cx);
         } else {
             self.download_listed((chat, message), file, None, cx);
+        }
+    }
+
+    /// The words below a file with a picture. DocumentOpenWithClickHandler:
+    /// one that is there has a menu of the programs for it.
+    fn file_link(&mut self, (chat, message): (i64, i64), file: i32, at: Point<Pixels>, cx: &mut Context<Self>) {
+        match self.files.get(&file).filter(|path| path.exists() && !self.is_file_kept(chat, message)).cloned() {
+            Some(path) => self.programs_ask(path, at, cx),
+            None => self.press(chat, message, file, Action::Reveal, cx),
         }
     }
 
@@ -1138,10 +1148,11 @@ fn thumbed_row(
             .child(icon(sign, c("historyFileThumbIconFg"), context.scale))
     });
     let line = |top: f32| div().absolute().left(px(THUMB_TEXT)).w(px(width - THUMB_TEXT)).top(px(top)).truncate();
-    let link = LINKS[if loaded { 2 } else { transfer.is_some() as usize }];
+    let kept = context.kept.contains(&id);
+    let link = LINKS[if loaded { 2 + kept as usize } else { transfer.is_some() as usize }];
     // A picture of a protected chat that was only looked at is in no folder.
     let here = context.files.get(&card.file);
-    let linked = here.is_none_or(|path| save::may_reveal(context.kept.contains(&id), message, path));
+    let linked = here.is_none_or(|path| save::may_reveal(kept, message, path));
     let link_fg = c(match (out, chosen) {
         (true, false) => "msgFileThumbLinkOutFg",
         (true, true) => "msgFileThumbLinkOutFgSelected",
@@ -1181,9 +1192,10 @@ fn thumbed_row(
                     .hover(|el| el.underline())
                     .child(t(link).to_uppercase())
                     // The words do what they say, also for a picture, which a click on the rest shows.
-                    .on_click(move |_, _, cx| {
+                    .on_click(move |event, _, cx| {
                         cx.stop_propagation();
-                        let _ = reveal.update(cx, |this, cx| this.press(chat, id, file, Action::Reveal, cx));
+                        let at = event.position();
+                        let _ = reveal.update(cx, |this, cx| this.file_link((chat, id), file, at, cx));
                     })
             })),
         )
