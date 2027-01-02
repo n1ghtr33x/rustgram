@@ -390,7 +390,7 @@ mod tests {
         }
         assert!(said(&all[0]) != said(&all[1]) && said(&all[0]) != said(&all[2]));
         // Somebody has paid for it, and that is no prize.
-        assert_eq!(said(&code(friend, (false, false), 1_199)), "Даша отправил(а) Вам подарок стоимостью 11,99 $");
+        assert_eq!(said(&code(friend, (false, false), 1_199)), "Даша отправил(а) Вам подарок стоимостью 11,99\u{a0}$");
     }
 
     #[test]
