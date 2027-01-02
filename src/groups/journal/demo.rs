@@ -7,7 +7,7 @@ use crate::{
 };
 use tdlib_rs::{enums::ChatAvailableReactions, types::*};
 
-fn message(id: i64, chat: i64, who: i64, date: i32, text: &str) -> types::Message {
+pub fn message(id: i64, chat: i64, who: i64, date: i32, text: &str) -> types::Message {
     let text = FormattedText { text: text.into(), entities: Vec::new() };
     let content = MessageContent::MessageText(MessageText { text, link_preview: None, link_preview_options: None });
     types::Message {

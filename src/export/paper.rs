@@ -6,6 +6,7 @@ use super::{
     json::{self, Book},
     names,
     page::{self, About, Entry, Line, escape},
+    pile::Pile,
 };
 use crate::kit::lang::t;
 use serde_json::{Map, Value};
@@ -14,6 +15,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
 };
+use tdlib_rs::types;
 
 /// What lies in the folder until all of it is there
 pub const UNFINISHED: &str = "EXPORT_NOT_FINISHED.txt";
@@ -59,6 +61,15 @@ pub struct Me {
     pub bio: String,
 }
 
+/// The chat that is being written
+struct Open {
+    about: About,
+    /// Where it lies, from the folder of the export
+    folder: String,
+    pages: Option<page::Book>,
+    count: usize,
+}
+
 pub struct Paper {
     root: PathBuf,
     html: bool,
@@ -71,6 +82,9 @@ pub struct Paper {
     /// The contents, and the lines of the list of chats
     sections: String,
     chats: Vec<String>,
+    open: Option<Open>,
+    /// What was read of it and is not written yet
+    pile: Option<Pile>,
     pub files: usize,
     pub bytes: u64,
 }
@@ -99,6 +113,8 @@ impl Paper {
             face: None,
             sections: String::new(),
             chats: Vec::new(),
+            open: None,
+            pile: None,
             files: 0,
             bytes: 0,
             root,
@@ -212,23 +228,74 @@ impl Paper {
         book.open(Some("list"), '[')
     }
 
-    /// One chat with its pages. `cut` when not all of it is there.
-    pub fn chat(&mut self, about: &About, entries: &[Entry], cut: bool) -> io::Result<()> {
+    /// Lays a part of a chat down until its turn comes.
+    pub fn lay(&mut self, part: &[types::Message]) -> io::Result<()> {
+        let pile = match self.pile.take() {
+            Some(pile) => pile,
+            None => Pile::begin(&self.root)?,
+        };
+        self.pile.insert(pile).put(part)
+    }
+
+    /// Takes the oldest part of what was laid down, its oldest message first.
+    pub fn pick(&mut self) -> io::Result<Option<Vec<types::Message>>> {
+        let Some(pile) = &mut self.pile else { return Ok(None) };
+        let part = pile.take()?;
+        if part.is_none() {
+            self.pile = None;
+        }
+        Ok(part)
+    }
+
+    /// Begins a chat, after which its messages come, the oldest first.
+    pub fn chat(&mut self, about: About) -> io::Result<()> {
         if let Some(book) = &mut self.json {
-            book.talk(None, about, entries)?;
+            book.talk(&about)?;
         }
         let folder = self.next_chat();
-        if self.html {
+        let pages = self.html.then(|| {
             let (base, back) = if self.single { ("", None) } else { ("../../", Some("lists/chats.html")) };
-            let book = page::Book::new(about, entries, base, back, cut);
-            let place = self.root.join(&folder);
-            fs::create_dir_all(&place)?;
-            for page in 0..book.count() {
-                fs::write(place.join(page::page_name(page)), book.page(page))?;
+            page::Book::new(&about.name, base, back)
+        });
+        if self.html {
+            fs::create_dir_all(self.root.join(&folder))?;
+        }
+        self.open = Some(Open { about, folder, pages, count: 0 });
+        Ok(())
+    }
+
+    /// The next messages of the chat
+    pub fn add(&mut self, entries: Vec<Entry>) -> io::Result<()> {
+        let Some(open) = &mut self.open else { return Ok(()) };
+        for entry in entries {
+            open.count += 1;
+            if let Some(book) = &mut self.json {
+                book.put(None, &json::message(&entry))?;
+            }
+            if let Some((name, html)) = open.pages.as_mut().and_then(|pages| pages.add(entry)) {
+                fs::write(self.root.join(&open.folder).join(name), html)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Ends the chat. `cut` when not all of it is there: its first page and its
+    /// last one say so.
+    pub fn end(&mut self, cut: bool) -> io::Result<()> {
+        let Some(Open { about, folder, pages, count }) = self.open.take() else { return Ok(()) };
+        if let Some(book) = &mut self.json {
+            book.talked(cut)?;
+        }
+        if let Some(pages) = pages {
+            let (name, html) = pages.close();
+            let (first, last) = (self.root.join(&folder).join(page::page_name(0)), self.root.join(&folder).join(name));
+            fs::write(&last, if cut { page::warned(&html) } else { html })?;
+            if cut && first != last {
+                fs::write(&first, page::warned(&fs::read_to_string(&first)?))?;
             }
         }
         let link = folder + "messages.html";
-        let count = page::counted(entries.len(), about.mine);
+        let count = page::counted(count, about.mine);
         let name = if about.name.is_empty() { t("lng_deleted") } else { &about.name };
         let line = Line {
             face: page::entry_face(about.id, name),
@@ -245,10 +312,18 @@ impl Paper {
     /// The contents, and what goes with them. Only now the folder is no longer
     /// marked, if all of it is there.
     pub fn finish(mut self, done: bool) -> io::Result<()> {
+        self.pile = None;
+        // It was broken off in the middle.
+        self.end(true)?;
         if let Some(mut book) = self.json.take() {
             book.close_all()?;
             book.done()?;
-            fs::rename(self.root.join(PART), self.root.join(if done { RESULT } else { BROKEN }))?;
+            let part = self.root.join(PART);
+            match self.single && self.chats.is_empty() {
+                // Nothing was written, and that is no JSON.
+                true => fs::remove_file(part)?,
+                false => fs::rename(part, self.root.join(if done { RESULT } else { BROKEN }))?,
+            }
         }
         if self.html && !self.single {
             let chats = std::mem::take(&mut self.chats);
@@ -379,7 +454,9 @@ mod tests {
                 message: Message { card: Some(Card { file: 1, size: 5, kind: CardKind::Document { name: "x".into(), thumb: None } }), ..said(1, "").message },
                 more: Map::new(),
             };
-            paper.chat(&about("Чат"), &files.iter().map(card).collect::<Vec<_>>(), false).unwrap();
+            paper.chat(about("Чат")).unwrap();
+            paper.add(files.iter().map(card).collect()).unwrap();
+            paper.end(false).unwrap();
         }
         assert_eq!((paper.files, paper.bytes), (4, 20));
         paper.finish(true).unwrap();
@@ -409,15 +486,37 @@ mod tests {
             let mut paper = Paper::begin(&place, "Export", true, true, single).unwrap();
             let root = paper.root().to_path_buf();
             paper.chats_begin().unwrap();
-            paper.chat(&about("Чат"), &[said(1, "раз")], true).unwrap();
+            paper.chat(about("Чат")).unwrap();
+            // More than a page, and no end of the chat
+            paper.add((1..=page::PAGE as i64 + 1).map(|id| said(id, "раз")).collect()).unwrap();
+            paper.lay(&[]).unwrap();
+            assert!(root.join(super::super::pile::NAME).exists());
             paper.finish(false).unwrap();
             assert!(root.join(UNFINISHED).exists() && !root.join(RESULT).exists());
+            assert!(!root.join(super::super::pile::NAME).exists());
             // What is there can still be read.
             let result = read(root.join(BROKEN));
             let chat = if single { &result } else { &result["chats"]["list"][0] };
-            assert_eq!(chat["messages"][0]["text"], "раз");
-            let page = if single { "messages.html" } else { "export_results.html" };
-            assert!(fs::read_to_string(root.join(page)).unwrap().contains("class=\"warning\""));
+            assert!(chat["messages"][0]["text"] == "раз" && chat["not_finished"] == true);
+            assert_eq!(chat["messages"].as_array().unwrap().len(), page::PAGE + 1);
+            let pages: &[&str] = if single {
+                &["messages.html", "messages2.html"]
+            } else {
+                &["export_results.html", "chats/chat_001/messages.html", "chats/chat_001/messages2.html"]
+            };
+            for page in pages {
+                assert_eq!(fs::read_to_string(root.join(page)).unwrap().matches("class=\"warning\"").count(), 1, "{page}");
+                check_links(&root, page);
+            }
+        }
+        // One that was stopped while it was read has nothing of the chat.
+        let mut paper = Paper::begin(&place, "Stopped", true, true, true).unwrap();
+        let root = paper.root().to_path_buf();
+        paper.lay(&[]).unwrap();
+        paper.finish(false).unwrap();
+        assert!(root.join(UNFINISHED).exists());
+        for gone in [PART, BROKEN, RESULT, "messages.html", super::super::pile::NAME] {
+            assert!(!root.join(gone).exists(), "{gone}");
         }
         // One that was never finished at all keeps its mark too.
         let paper = Paper::begin(&place, "Lost", false, true, true).unwrap();

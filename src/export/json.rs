@@ -60,7 +60,7 @@ pub fn path(had: &Had) -> &str {
         Ok(path) => path,
         Err(Why::Off) => "(File not included. Change data exporting settings to download.)",
         Err(Why::Large) => "(File exceeds maximum size. Change data exporting settings to download.)",
-        Err(Why::Lost) => "(File unavailable, please try again later)",
+        Err(Why::Lost | Why::Timer) => "(File unavailable, please try again later)",
     }
 }
 
@@ -170,6 +170,9 @@ pub fn message(Entry { message: m, file, more }: &Entry) -> Value {
         let who = if service { "actor" } else { "from" };
         put(who, or_null(&m.sender));
         put(&format!("{who}_id"), peer(m.sender_id).into());
+    }
+    if m.kept {
+        put("skipped", "(Copying of this message is not allowed.)".into());
     }
     if !service {
         if !m.signature.is_empty() {
@@ -514,10 +517,9 @@ impl<W: Write> Book<W> {
         }
     }
 
-    /// A chat with all of its messages. They become text one after the other,
-    /// so that a long chat is not in memory twice.
-    pub fn talk(&mut self, key: Option<&str>, about: &About, entries: &[Entry]) -> io::Result<()> {
-        self.open(key, '{')?;
+    /// Begins a chat, after which its messages come one by one.
+    pub fn talk(&mut self, about: &About) -> io::Result<()> {
+        self.open(None, '{')?;
         // pushes no name for these three
         if !matches!(about.sort, Sort::Saved | Sort::Replies | Sort::Codes) {
             self.put(Some("name"), &or_null(&about.name))?;
@@ -527,11 +529,15 @@ impl<W: Write> Book<W> {
         if about.mine {
             self.put(Some("only_my_messages"), &true.into())?;
         }
-        self.open(Some("messages"), '[')?;
-        for entry in entries {
-            self.put(None, &message(entry))?;
-        }
+        self.open(Some("messages"), '[')
+    }
+
+    /// Ends it. `cut` when not all of its messages are there.
+    pub fn talked(&mut self, cut: bool) -> io::Result<()> {
         self.close()?;
+        if cut {
+            self.put(Some("not_finished"), &true.into())?;
+        }
         self.close()
     }
 
@@ -617,8 +623,12 @@ mod tests {
             book.put(Some("about"), &"x".into())?;
             book.open(Some("chats"), '{')?;
             book.open(Some("list"), '[')?;
-            for _ in 0..2 {
-                book.talk(None, &about, &entries)?;
+            for cut in [true, false] {
+                book.talk(&about)?;
+                for entry in &entries {
+                    book.put(None, &message(entry))?;
+                }
+                book.talked(cut)?;
             }
             book.close()?;
             book.close()?;
@@ -627,6 +637,7 @@ mod tests {
         let read: Value = serde_json::from_str(&file).unwrap();
         let chats = read["chats"]["list"].as_array().unwrap();
         assert_eq!(chats.len(), 2);
+        assert!(chats[0]["not_finished"] == true && chats[1]["not_finished"].is_null());
         assert_eq!((&chats[0]["id"], &chats[0]["type"]), (&json!(123), &json!("public_channel")));
         let first = &chats[1]["messages"][0];
         assert_eq!((&first["id"], &first["from_id"]), (&json!(7), &json!("channel123")));

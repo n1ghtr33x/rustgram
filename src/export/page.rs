@@ -36,6 +36,9 @@ pub enum Why {
     /// Telegram did not give it, the disk did not take it, or the user did not
     /// want to wait for it.
     Lost,
+    /// It goes away by itself, so it is not for keeping: with any time, as in
+    /// ParseMessage.
+    Timer,
 }
 
 /// Where a file lies, from the folder of the export, or why it is not there
@@ -264,6 +267,7 @@ pub fn no_file(why: Why) -> &'static str {
         Why::Off => t("own_export_off"),
         Why::Large => t("own_export_large"),
         Why::Lost => t("own_export_lost"),
+        Why::Timer => t("own_export_timer"),
     }
 }
 
@@ -285,69 +289,98 @@ pub fn page_name(page: usize) -> String {
     if page == 0 { "messages.html".into() } else { format!("messages{}.html", page + 1) }
 }
 
-/// One chat while it is written. The pages lie `base` away from the folder of
-/// the export, and `back` leads to the list of chats.
-pub struct Book<'a> {
-    about: &'a About,
-    entries: &'a [Entry],
-    base: &'a str,
-    back: Option<&'a str>,
-    /// Not all of it is there.
-    cut: bool,
-    /// On which page a message is
-    pages: std::collections::HashMap<i64, usize>,
+/// A page that is done: the name of its file, and what is in it
+pub type Page = (String, String);
+
+/// Where the messages of a page begin
+const HISTORY: &str = "<div class=\"history\">\n";
+
+fn turn(html: &mut String, page: usize, words: &str) {
+    let _ = writeln!(html, "<a class=\"pagination block_link\" href=\"{}\">{words}</a>", page_name(page));
 }
 
-impl<'a> Book<'a> {
-    pub fn new(about: &'a About, entries: &'a [Entry], base: &'a str, back: Option<&'a str>, cut: bool) -> Self {
-        let pages = entries.iter().enumerate().map(|(i, entry)| (entry.message.id, i / PAGE)).collect();
-        Self { about, entries, base, back, cut, pages }
+fn service(html: &mut String, id: &str, text: &str) {
+    let _ = writeln!(html, "<div class=\"message service\"{id}><div class=\"body details\">{text}</div></div>");
+}
+
+/// The same page of a chat that is not there as a whole
+pub fn warned(html: &str) -> String {
+    let warning = format!("<div class=\"warning\">{}</div>{HISTORY}", escape(t("own_export_unfinished")));
+    html.replacen(HISTORY, &warning, 1)
+}
+
+/// One chat while it is written, of which only the last page is in memory. The
+/// pages lie `base` away from the folder of the export, and `back` leads to the
+/// list of chats.
+pub struct Book {
+    title: String,
+    base: &'static str,
+    back: Option<&'static str>,
+    /// The page that is being filled
+    html: String,
+    page: usize,
+    before: Option<Message>,
+    /// The messages that are there by now, the oldest first
+    ids: Vec<i64>,
+}
+
+impl Book {
+    pub fn new(title: &str, base: &'static str, back: Option<&'static str>) -> Self {
+        let mut book = Self { title: title.into(), base, back, html: String::new(), page: 0, before: None, ids: Vec::new() };
+        book.begin();
+        book
     }
 
-    pub fn count(&self) -> usize {
-        self.entries.len().div_ceil(PAGE).max(1)
+    fn begin(&mut self) {
+        self.html = opening(&self.title, self.base, self.back, " chat_page") + HISTORY;
+        if self.page > 0 {
+            turn(&mut self.html, self.page - 1, t("own_export_earlier"));
+        }
+        self.before = None;
     }
 
-    pub fn page(&self, page: usize) -> String {
-        let mut html = opening(&self.about.name, self.base, self.back, " chat_page");
-        if self.cut {
-            let _ = write!(html, "<div class=\"warning\">{}</div>", escape(t("own_export_unfinished")));
+    fn end(&mut self) -> Page {
+        (page_name(self.page), std::mem::take(&mut self.html) + "</div>" + CLOSING)
+    }
+
+    /// Adds a message that is newer than the others. Returns the page before it
+    /// if that one was full.
+    pub fn add(&mut self, entry: Entry) -> Option<Page> {
+        let full = !self.ids.is_empty() && self.ids.len().is_multiple_of(PAGE);
+        let done = full.then(|| {
+            turn(&mut self.html, self.page + 1, t("own_export_later"));
+            let done = self.end();
+            self.page += 1;
+            self.begin();
+            done
+        });
+        let message = &entry.message;
+        self.ids.push(message.id);
+        let mut html = std::mem::take(&mut self.html);
+        let before = self.before.as_ref();
+        if before.is_none_or(|before| model::day(before.date) != model::day(message.date)) {
+            let (year, month, day) = model::civil(model::day(message.date));
+            service(&mut html, "", &escape(&model::day_words(day as i32, month as i32, Some(year as i32))));
         }
-        html.push_str("<div class=\"history\">\n");
-        let turn = |html: &mut String, page: usize, words: &str| {
-            let _ = writeln!(html, "<a class=\"pagination block_link\" href=\"{}\">{words}</a>", page_name(page));
-        };
-        if page > 0 {
-            turn(&mut html, page - 1, t("own_export_earlier"));
+        if message.service.is_some() {
+            service(&mut html, &format!(" id=\"message{}\"", number(message.id)), &escape(&message.text));
+        } else {
+            self.message(&entry, before.is_some_and(|before| together(before, message)), &mut html);
         }
-        let said = |html: &mut String, id: &str, text: &str| {
-            let _ = writeln!(html, "<div class=\"message service\"{id}><div class=\"body details\">{text}</div></div>");
-        };
-        if self.entries.is_empty() {
-            said(&mut html, "", t("own_export_empty"));
+        (self.html, self.before) = (html, Some(entry.message));
+        done
+    }
+
+    /// The last page
+    pub fn close(mut self) -> Page {
+        if self.ids.is_empty() {
+            service(&mut self.html, "", t("own_export_empty"));
         }
-        let mut before: Option<&Message> = None;
-        for entry in self.entries.iter().skip(page * PAGE).take(PAGE) {
-            let message = &entry.message;
-            if before.is_none_or(|before| model::day(before.date) != model::day(message.date)) {
-                let (year, month, day) = model::civil(model::day(message.date));
-                said(&mut html, "", &escape(&model::day_words(day as i32, month as i32, Some(year as i32))));
-            }
-            if message.service.is_some() {
-                said(&mut html, &format!(" id=\"message{}\"", number(message.id)), &escape(&message.text));
-            } else {
-                self.message(entry, before.is_some_and(|before| together(before, message)), page, &mut html);
-            }
-            before = Some(message);
-        }
-        if page + 1 < self.count() {
-            turn(&mut html, page + 1, t("own_export_later"));
-        }
-        html + "</div>" + CLOSING
+        self.end()
     }
 
     /// HtmlWriter::Wrap::pushMessage
-    fn message(&self, entry: &Entry, joined: bool, page: usize, html: &mut String) {
+    fn message(&self, entry: &Entry, joined: bool, html: &mut String) {
         let message = &entry.message;
         let name = match message.sender.as_str() {
             "" => t("lng_deleted"),
@@ -378,16 +411,15 @@ impl<'a> Book<'a> {
             );
         }
         if let Some(reply) = &message.reply {
-            let text = match (reply.loaded, reply.text.is_empty()) {
-                (true, false) => escape(&format!("{}: {}", reply.author, reply.text)),
-                _ => t("own_in_reply_to_a").into(),
-            };
-            let text = match self.pages.get(&reply.message_id) {
-                Some(on) => {
-                    let to = if *on == page { String::new() } else { page_name(*on) };
+            // Not what it says: that message may be one that is not for copying.
+            let text = t("own_in_reply_to_a");
+            let text = match self.ids.binary_search(&reply.message_id) {
+                // A message of another chat may have the same number.
+                Ok(at) if !entry.more.contains_key("reply_to_peer_id") => {
+                    let to = if at / PAGE == self.page { String::new() } else { page_name(at / PAGE) };
                     format!("<a href=\"{to}#message{}\">{text}</a>", number(reply.message_id))
                 }
-                None => text,
+                _ => text.into(),
             };
             let _ = write!(html, "<div class=\"reply_to details\">{text}</div>");
         }
@@ -425,6 +457,9 @@ impl<'a> Book<'a> {
     /// The picture, file, poll or list of a message: pushMedia
     fn thing(&self, entry: &Entry) -> String {
         let message = &entry.message;
+        if message.kept {
+            return plate("media_file", t("own_export_kept"), "", "", None);
+        }
         let link = entry.file.as_ref().and_then(|file| file.as_ref().ok()).map(|file| format!("{}{file}", self.base));
         let link = link.as_deref();
         let why = entry.file.as_ref().and_then(|file| file.as_ref().err()).map_or("", |why| no_file(*why));
@@ -587,8 +622,15 @@ mod tests {
         Entry { message, file: None, more: Map::new() }
     }
 
-    fn about(name: &str) -> About {
-        About { id: 1, name: name.into(), sort: Sort::Person, mine: false }
+    /// The pages of a chat
+    fn pages(title: &str, entries: impl IntoIterator<Item = Entry>) -> Vec<String> {
+        let mut book = Book::new(title, "", None);
+        let mut pages: Vec<Page> = entries.into_iter().filter_map(|entry| book.add(entry)).collect();
+        pages.push(book.close());
+        for (at, (name, _)) in pages.iter().enumerate() {
+            assert_eq!(*name, page_name(at));
+        }
+        pages.into_iter().map(|(_, html)| html).collect()
     }
 
     #[test]
@@ -639,8 +681,7 @@ mod tests {
         let mut entries: Vec<Entry> = all.into_iter().map(entry).collect();
         // A name on the disk never has such signs, and the page does not rely on it.
         entries[4].file = Some(Ok(evil()));
-        let about = about(EVIL);
-        let page = Book::new(&about, &entries, "../../", Some("lists/chats.html"), false).page(0);
+        let page = pages(EVIL, entries).remove(0);
         assert!(!page.contains("<img src=x") && !page.contains("\"><img"), "{page}");
         assert!(page.contains("&lt;img src=x onerror=alert(1)&gt;"));
         assert!(page.contains("script-src 'none'") && !page.contains("<script"));
@@ -651,10 +692,10 @@ mod tests {
         let card = Card { file: 1, size: 5 << 20, kind: CardKind::Document { name: "отчёт.pdf".into(), thumb: None } };
         let shown = |file: Had| {
             let entry = Entry { file: Some(file), ..entry(Message { card: Some(card.clone()), ..Message::default() }) };
-            Book::new(&about("x"), &[entry], "", None, false).page(0)
+            pages("x", [entry]).remove(0)
         };
         assert!(shown(Ok("files/отчёт.pdf".into())).contains("href=\"files/отчёт.pdf\""));
-        for why in [Why::Off, Why::Large, Why::Lost] {
+        for why in [Why::Off, Why::Large, Why::Lost, Why::Timer] {
             let page = shown(Err(why));
             assert!(page.contains(no_file(why)) && !page.contains("block_link"), "{page}");
         }
@@ -665,13 +706,24 @@ mod tests {
         let message = |id: i64| Message { id: id << 20, text: format!("т{id}"), ..Message::default() };
         let mut messages: Vec<Message> = (1..=1001).map(message).collect();
         messages[1000].reply = Some(messages[2].as_reply());
-        let entries: Vec<Entry> = messages.into_iter().map(entry).collect();
-        let about = about("Чат <1>");
-        let book = Book::new(&about, &entries, "", None, false);
-        assert_eq!(book.count(), 2);
-        let (first, second) = (book.page(0), book.page(1));
+        let pages = self::pages("Чат <1>", messages.into_iter().map(entry));
+        let [first, second] = pages.as_slice() else { panic!("{}", pages.len()) };
         assert!(first.contains("Чат &lt;1&gt;") && first.contains("href=\"messages2.html\""));
-        assert!(second.contains("messages.html#message3") && !second.contains(t("own_export_later")));
-        assert_eq!(Book::new(&about, &[], "", None, false).count(), 1);
+        assert!(second.contains("href=\"messages.html#message3\"") && !second.contains(t("own_export_later")));
+        assert!(second.contains(t("own_export_earlier")) && second.contains("message1001"));
+        // Nothing of the message that it answers
+        assert!(second.contains(t("own_in_reply_to_a")) && !second.contains("т3<"));
+        let empty = self::pages("x", []);
+        assert!(empty.len() == 1 && empty[0].contains(t("own_export_empty")));
+        // The warning stands once, over the messages.
+        let warned = warned(&empty[0]);
+        assert_eq!(warned.matches("class=\"warning\"").count(), 1);
+        assert!(warned.find("class=\"warning\"") < warned.find("class=\"history\""));
+    }
+
+    #[test]
+    fn what_may_not_be_copied_is_only_told() {
+        let page = pages("x", [entry(Message { id: 7 << 20, sender: "Аня".into(), kept: true, ..Message::default() })]).remove(0);
+        assert!(page.contains(t("own_export_kept")) && page.contains("Аня") && page.contains("message7"));
     }
 }

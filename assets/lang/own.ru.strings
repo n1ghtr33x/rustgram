@@ -1453,6 +1453,8 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_export_off" = "Не сохранено: включите этот вид файлов в настройках экспорта";
 "own_export_large" = "Не сохранено: файл больше предела в настройках экспорта";
 "own_export_lost" = "Не удалось сохранить файл, попробуйте позже";
+"own_export_timer" = "Не сохранено: оно удаляется само после просмотра";
+"own_export_kept" = "Автор запретил копировать это сообщение, поэтому его здесь нет";
 "own_export_empty" = "Нет сохранённых сообщений";
 "own_export_mine" = "{count}, только ваши";
 "own_export_cut" = "Не полностью";

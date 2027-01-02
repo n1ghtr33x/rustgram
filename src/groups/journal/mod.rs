@@ -7,6 +7,8 @@ mod filter;
 mod rows;
 mod view;
 
+#[cfg(test)]
+pub use demo::message as raw;
 pub use filter::Journal;
 
 use crate::{

@@ -1457,6 +1457,8 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_export_off" = "Not included, change the export settings to save it";
 "own_export_large" = "Larger than the size limit, change the export settings to save it";
 "own_export_lost" = "The file could not be saved, try again later";
+"own_export_timer" = "It deletes itself after it is opened, so it is not saved";
+"own_export_kept" = "The author does not let this message be copied, so it is not here";
 "own_export_empty" = "No exported messages";
 "own_export_mine" = "{count}, only yours";
 "own_export_cut" = "Not complete";

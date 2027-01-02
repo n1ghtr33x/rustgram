@@ -35,6 +35,9 @@ const TICK: Duration = Duration::from_millis(200);
 /// kMigratedMessagesIdShift: what was written before a group became larger
 const SHIFT: i64 = 1_000_000_000;
 
+/// What TDLib says when nobody counts who is written to most
+const NO_TOP: &str = "Top chat computation is disabled";
+
 /// Why the work is over before its end
 #[derive(Debug)]
 pub enum Fail {
@@ -129,8 +132,91 @@ fn wanted(message: &Message, media: &[bool; 7]) -> Option<Wanted> {
             _ => None,
         }
     };
-    // What goes away by itself is not for keeping, nor what its author keeps.
-    wanted.filter(|wanted| wanted.file != 0).map(|wanted| Wanted { on: wanted.on && !message.vanishes && !message.kept, ..wanted })
+    wanted.filter(|wanted| wanted.file != 0)
+}
+
+/// Of a message that the program does not let anybody copy only the time and
+/// the author are told, and that it is left out. HistoryItem::forbidsSaving is
+/// the same rule; the export of Telegram Desktop asks the whole chat only. The
+/// file of a message that deletes itself `timer` seconds after it was opened is
+/// not taken, however long that is: ParseMedia.
+fn guarded(message: Message, mut more: Map<String, Value>, timer: Option<i32>) -> Entry {
+    if message.kept {
+        let Message { id, date, sender_id, sender, .. } = message;
+        let message = Message { id, date, sender_id, sender, kept: true, ..Message::default() };
+        return Entry { message, file: None, more: Map::new() };
+    }
+    let file = timer.and_then(|_| wanted(&message, &[true; 7])).map(|_| Err(Why::Timer));
+    if let Some(timer) = timer {
+        more.insert("self_destruct_period_seconds".into(), timer.into());
+    }
+    Entry { message, file, more }
+}
+
+/// The same, before it goes to the disk for a while
+fn bared(message: types::Message) -> types::Message {
+    if !td::is_kept(&message) {
+        return message;
+    }
+    types::Message {
+        // Any that has nothing in it
+        content: enums::MessageContent::MessageExpiredPhoto,
+        reply_to: None,
+        reply_markup: None,
+        forward_info: None,
+        import_info: None,
+        fact_check: None,
+        author_signature: String::new(),
+        ..message
+    }
+}
+
+fn timer(raw: &types::Message) -> Option<i32> {
+    raw.self_destruct_type.as_ref().map(|way| match way {
+        enums::MessageSelfDestructType::Timer(timer) => timer.self_destruct_time,
+        enums::MessageSelfDestructType::Immediately => i32::MAX,
+    })
+}
+
+/// A message as it is written. Those of the `old` group have their numbers
+/// before all of the new one.
+fn entry(mut raw: types::Message, this: &Rustgram, old: Option<i64>) -> Entry {
+    let (more, timer) = (json::more(&raw, &|id| this.chat_name(id)), timer(&raw));
+    // Of no chat, so that nothing is taken from the messages that are open: the
+    // pinned one may not be for copying, and its words would stand here.
+    let chat = std::mem::take(&mut raw.chat_id);
+    let mut message = td::convert(&raw, &this.chats, &this.people);
+    if old == Some(chat) {
+        message.id -= SHIFT << 20;
+        if let Some(reply) = &mut message.reply {
+            reply.message_id -= SHIFT << 20;
+        }
+    }
+    guarded(message, more, timer)
+}
+
+/// From which message the next part is asked for, or nothing when there is no
+/// more. A search tells that itself, with a zero at its end, and may find
+/// nothing in between. A history does not: there TDLib may find nothing once
+/// where it has to look further, so only nothing twice is its end.
+fn next(told: Option<i64>, from: i64, oldest: Option<i64>, again: bool) -> Option<i64> {
+    match told {
+        Some(next) => Some(next).filter(|next| *next != 0),
+        None => oldest.or((!again).then_some(from)),
+    }
+}
+
+/// Whether a chat is written after it was read, and then whether it is marked
+/// as one that is not whole. Nothing is written of what the user does not wait
+/// for, nor to a disk that takes nothing, and of a chat that could not be read
+/// at all nothing is left but its name.
+fn written(read: &Result<(), Fail>, count: usize) -> Option<bool> {
+    match read {
+        Ok(()) => Some(false),
+        Err(Fail::Stopped | Fail::Disk(_)) => None,
+        Err(fail) if fail.is_local() && count == 0 => None,
+        Err(_) => Some(true),
+    }
 }
 
 /// The ending comes from the disk when the name has none.
@@ -150,20 +236,31 @@ struct Source {
 }
 
 impl Source {
-    async fn part(self, from: i64, client: i32) -> Result<Vec<types::Message>, types::Error> {
+    /// Whether a message of the chat belongs to what is taken
+    fn has(self, message: &types::Message) -> bool {
+        let topic = match &message.topic_id {
+            Some(enums::MessageTopic::Forum(topic)) => Some(topic.forum_topic_id),
+            _ => None,
+        };
+        let by = |id| matches!(&message.sender_id, enums::MessageSender::User(user) if user.user_id == id);
+        (self.topic.is_none() || self.topic == topic) && self.by.is_none_or(by)
+    }
+
+    /// The messages before one of them, and from which one a search goes on
+    async fn part(self, from: i64, client: i32) -> Result<(Vec<types::Message>, Option<i64>), types::Error> {
         let Self { chat, topic, by } = self;
         if by.is_some() || topic.is_none() {
             // What is searched for by its sender comes in the same order.
             if let Some(user_id) = by {
                 let by = enums::MessageSender::User(types::MessageSenderUser { user_id });
                 let found = functions::search_chat_messages(chat, None, String::new(), Some(by), from, 0, 100, None, client).await;
-                return found.map(|enums::FoundChatMessages::FoundChatMessages(found)| found.messages);
+                return found.map(|enums::FoundChatMessages::FoundChatMessages(found)| (found.messages, Some(found.next_from_message_id)));
             }
             let found = functions::get_chat_history(chat, from, 0, 100, false, client).await;
-            return found.map(|enums::Messages::Messages(found)| found.messages.into_iter().flatten().collect());
+            return found.map(|enums::Messages::Messages(found)| (found.messages.into_iter().flatten().collect(), None));
         }
         let found = functions::get_forum_topic_history(chat, topic.unwrap_or_default(), from, 0, 100, client).await;
-        found.map(|enums::Messages::Messages(found)| found.messages.into_iter().flatten().collect())
+        found.map(|enums::Messages::Messages(found)| (found.messages.into_iter().flatten().collect(), None))
     }
 }
 
@@ -191,8 +288,12 @@ impl Job {
         self.this.update(&mut self.cx, act).map_err(|_| Fail::Stopped)
     }
 
-    /// Shows how far it is. `at` is the line; those below it are gone then.
+    /// Shows how far it is, and that is where the user may stop it. `at` is the
+    /// line; those below it are gone then.
     fn tell(&mut self, at: usize, label: impl Into<String>, info: String, part: f32) -> Result<(), Fail> {
+        if self.buttons.stop.get() {
+            return Err(Fail::Stopped);
+        }
         let row = Row { label: label.into(), info, part };
         self.with(|this, cx| {
             this.export.rows.truncate(at);
@@ -348,137 +449,148 @@ impl Job {
         self.paper.lock().unwrap_or_else(PoisonError::into_inner).root().is_dir()
     }
 
-    /// The messages between the chosen days, the oldest first. What was read
-    /// before something went wrong is in `entries` too.
-    async fn read(&mut self, source: Source, entries: &mut Vec<Entry>) -> Result<(), Fail> {
-        let Take { from: first, till, .. } = self.take.clone();
-        let first = first.map_or(0, |day| crate::messages::dates::day_bounds(day, day).0);
-        let last = till.map_or(i64::MAX, |day| crate::messages::dates::day_bounds(day, day).1);
-        if self.client.is_none() {
-            let (chat, by) = (source.chat, source.by);
-            let made_up = self.with(|this, _| this.chat(chat).map(|chat| chat.messages.clone()).unwrap_or_default())?;
-            let fits = |m: &Message| {
-                (first..=last).contains(&m.date) && by.is_none_or(|_| m.out) && source.topic.is_none_or(|topic| m.thread == i64::from(topic))
-            };
-            let made_up = made_up.into_iter().filter(fits);
-            entries.extend(made_up.map(|message| Entry { message, file: None, more: Map::new() }));
-            return Ok(());
-        }
+    /// Lays the messages between the chosen days down, those that are newer
+    /// first, as they come. What came before something went wrong is there too.
+    async fn read(&mut self, source: Source, count: &mut usize) -> Result<(), Fail> {
+        let (first, last) = self.days();
         // Everything before this one is still to be read.
-        let (mut from, mut before) = (0, i64::MAX);
-        if till.is_some() {
+        let (mut from, mut before, mut again) = (0, i64::MAX, false);
+        if self.take.till.is_some() {
             match self.ask(|client| functions::get_chat_message_by_date(source.chat, last as i32, client)).await {
-                Ok(enums::Message::Message(newest)) => (from, before) = (newest.id, newest.id + 1),
+                Ok(enums::Message::Message(newest)) => {
+                    (from, before) = (newest.id, newest.id);
+                    // Only those before it come then.
+                    if source.has(&newest) {
+                        self.lay(source.chat, vec![newest], count).await?;
+                    }
+                }
                 // The chat is younger.
                 Err(Fail::Telegram(error)) if error.code == 404 => return Ok(()),
                 Err(fail) => return Err(fail),
             }
         }
-        // ponytail: one whole chat is in memory, as it comes from its end and is
-        // written from its beginning; a file in between if chats of millions of
-        // messages have to fit into little of it.
-        let begin = entries.len();
-        let (mut empty, mut trouble) = (false, Ok(()));
         loop {
-            let part = match self.ask(|client| source.part(from, client)).await {
-                Ok(part) => part,
-                Err(fail) => {
-                    trouble = Err(fail);
-                    break;
-                }
-            };
+            let (part, told) = self.ask(|client| source.part(from, client)).await?;
             let part: Vec<types::Message> = part.into_iter().filter(|message| message.id < before).collect();
-            let Some(oldest) = part.iter().map(|message| message.id).min() else {
-                // TDLib may find nothing once where it has to look further.
-                if std::mem::replace(&mut empty, true) { break } else { continue }
-            };
-            (from, before, empty) = (oldest, oldest, false);
+            let oldest = part.iter().map(|message| message.id).min();
             let over = part.iter().any(|message| i64::from(message.date) < first);
-            let part = part.into_iter().filter(|message| (first..=last).contains(&message.date.into()));
-            let part: Vec<types::Message> = part.collect();
-            let made = self.with(|this, _| {
-                let made = part.iter().map(|raw| Entry {
-                    message: td::convert(raw, &this.chats, &this.people),
-                    file: None,
-                    more: json::more(raw, &|id| this.chat_name(id)),
-                });
-                made.collect::<Vec<_>>()
-            })?;
-            entries.extend(made);
-            let words = crate::kit::lang::tn("lng_forum_messages", (entries.len()) as i64, &[]);
-            let label = self.with(|this, _| this.chat_name(source.chat))?;
-            self.tell(1, label, words, 0.)?;
-            if over {
-                break;
+            let next = next(told, from, oldest, again);
+            (before, again) = (oldest.unwrap_or(before), oldest.is_none());
+            self.lay(source.chat, part, count).await?;
+            match next {
+                Some(next) if !over => from = next,
+                _ => return Ok(()),
             }
         }
-        entries[begin..].reverse();
-        trouble
     }
 
-    /// The group that a larger one was made of: PeerId migratedFrom
-    async fn before(&mut self, chat: i64) -> Option<i64> {
+    /// When the chosen days begin and end
+    fn days(&self) -> (i64, i64) {
+        let of = |day| crate::messages::dates::day_bounds(day, day);
+        (self.take.from.map_or(0, |day| of(day).0), self.take.till.map_or(i64::MAX, |day| of(day).1))
+    }
+
+    async fn lay(&mut self, chat: i64, part: Vec<types::Message>, count: &mut usize) -> Result<(), Fail> {
+        let (first, last) = self.days();
+        let part = part.into_iter().filter(|message| (first..=last).contains(&message.date.into())).map(bared);
+        let part: Vec<types::Message> = part.collect();
+        if part.is_empty() {
+            return Ok(());
+        }
+        *count += part.len();
+        self.write(move |paper| paper.lay(&part)).await?;
+        let label = self.with(|this, _| this.chat_name(chat))?;
+        self.tell(1, label, crate::kit::lang::tn("lng_forum_messages", *count as i64, &[]), 0.)
+    }
+
+    /// The group that a larger one was made of: PeerId migratedFrom. Not to be
+    /// told is not the same as that there was none.
+    async fn before(&mut self, chat: i64) -> Result<Option<i64>, Fail> {
         let id = CHANNELS - chat;
-        let asked = self.ask(|client| functions::get_supergroup_full_info(id, client)).await;
-        let Ok(enums::SupergroupFullInfo::SupergroupFullInfo(about)) = asked else { return None };
+        let asked = self.ask(|client| functions::get_supergroup_full_info(id, client)).await?;
+        let enums::SupergroupFullInfo::SupergroupFullInfo(about) = asked;
         let old = about.upgraded_from_basic_group_id;
         if old == 0 {
-            return None;
+            return Ok(None);
         }
-        let made = self.ask(|client| functions::create_basic_group_chat(old, false, client)).await;
-        made.ok().map(|enums::Chat::Chat(chat)| chat.id)
+        let enums::Chat::Chat(chat) = self.ask(|client| functions::create_basic_group_chat(old, false, client)).await?;
+        Ok(Some(chat.id))
     }
 
-    /// Writes one chat. When something goes wrong, what is there by then is
-    /// written too, and marked.
+    /// Reads one chat, and then writes it. When Telegram refuses, what is there
+    /// by then is written too, and marked. When the user stops it, the work is
+    /// over at once.
     async fn chat(&mut self, about: About, topic: Option<i32>) -> Result<(), Fail> {
         let me = self.with(|this, _| this.me)?;
         let source = Source { chat: about.id, topic, by: about.mine.then_some(me) };
-        let mut entries = Vec::new();
-        let mut trouble = Ok(());
-        if matches!(about.sort, Sort::Supergroup | Sort::OpenGroup)
-            && topic.is_none()
-            && self.client.is_some()
-            && let Some(old) = self.before(about.id).await
-        {
-            trouble = self.read(Source { chat: old, ..source }, &mut entries).await;
-            for entry in &mut entries {
-                entry.message.id -= SHIFT << 20;
-                if let Some(reply) = &mut entry.message.reply {
-                    reply.message_id -= SHIFT << 20;
-                }
+        let (mut count, mut old, mut trouble) = (0, None, Ok(()));
+        let mut made_up = Vec::new();
+        if self.client.is_none() {
+            made_up = self.made_up(source)?;
+            count = made_up.len();
+        } else {
+            // What is laid down last is written first, and that is the old group.
+            trouble = self.read(source, &mut count).await;
+            if trouble.is_ok() && matches!(about.sort, Sort::Supergroup | Sort::OpenGroup) && topic.is_none() {
+                trouble = match self.before(about.id).await {
+                    Ok(None) => Ok(()),
+                    Ok(Some(chat)) => {
+                        old = Some(chat);
+                        self.read(Source { chat, ..source }, &mut count).await
+                    }
+                    Err(fail) => Err(fail),
+                };
             }
         }
-        if trouble.is_ok() {
-            trouble = self.read(source, &mut entries).await;
+        let Some(cut) = written(&trouble, count) else { return trouble };
+        let name = about.name.clone();
+        self.write(move |paper| paper.chat(about)).await?;
+        let (mut made_up, mut done) = (made_up.into_iter(), 0);
+        loop {
+            let mut entries: Vec<Entry> = match self.client {
+                None => made_up.by_ref().take(100).collect(),
+                Some(_) => {
+                    let part = self.write(Paper::pick).await?.unwrap_or_default();
+                    self.with(|this, _| part.into_iter().map(|raw| entry(raw, this, old)).collect())?
+                }
+            };
+            if entries.is_empty() {
+                break;
+            }
+            self.files(&mut entries, &name, (done, count)).await?;
+            done += entries.len();
+            self.write(move |paper| paper.add(entries)).await?;
         }
-        if trouble.is_ok() {
-            trouble = self.files(&about, &mut entries).await;
-        }
-        // Of a chat that could not be read at all nothing is left but its name.
-        if matches!(&trouble, Err(fail) if fail.is_local()) && entries.is_empty() {
-            return trouble;
-        }
-        let cut = trouble.is_err();
-        self.write(move |paper| paper.chat(&about, &entries, cut)).await?;
+        self.write(move |paper| paper.end(cut)).await?;
         trouble
     }
 
-    async fn files(&mut self, about: &About, entries: &mut [Entry]) -> Result<(), Fail> {
+    /// The same of the made-up chats
+    fn made_up(&mut self, source: Source) -> Result<Vec<Entry>, Fail> {
+        let (first, last) = self.days();
+        let all = self.with(|this, _| this.chat(source.chat).map(|chat| chat.messages.clone()).unwrap_or_default())?;
+        let fits = |m: &Message| {
+            (first..=last).contains(&m.date) && source.by.is_none_or(|_| m.out) && source.topic.is_none_or(|topic| m.thread == i64::from(topic))
+        };
+        let all = all.into_iter().filter(fits).map(|message| {
+            let timer = message.vanishes.then_some(60);
+            guarded(message, Map::new(), timer)
+        });
+        Ok(all.collect())
+    }
+
+    /// Brings the files of a part of a chat.
+    async fn files(&mut self, entries: &mut [Entry], name: &str, (done, count): (usize, usize)) -> Result<(), Fail> {
         let (media, limit) = (self.take.media, self.take.bytes());
         let base = self.paper.lock().unwrap_or_else(PoisonError::into_inner).next_chat();
-        let all: Vec<(usize, Wanted)> =
-            entries.iter().enumerate().filter_map(|(at, entry)| Some((at, wanted(&entry.message, &media)?))).collect();
-        let count = all.iter().filter(|(_, wanted)| wanted.on).count();
-        // Whatever ends the work before its turn leaves a file unread.
-        for (at, wanted) in &all {
-            entries[*at].file = Some(Err(if wanted.on { Why::Lost } else { Why::Off }));
-        }
-        for (done, (at, wanted)) in all.into_iter().filter(|(_, wanted)| wanted.on).enumerate() {
-            let info = say("own_file_of", &[("value", &(done + 1)), ("value2", &count)]);
-            self.tell(1, about.name.as_str(), info, done as f32 / count as f32)?;
-            let had = self.file(wanted.file, limit, format!("{base}{}", wanted.folder), &wanted.name).await?;
-            entries[at].file = Some(had);
+        for (at, entry) in entries.iter_mut().enumerate() {
+            let now = done + at + 1;
+            self.tell(1, name, format!("{now} / {count}"), now as f32 / count as f32)?;
+            let Some(wanted) = wanted(&entry.message, &media).filter(|_| entry.file.is_none()) else { continue };
+            entry.file = Some(match wanted.on {
+                true => self.file(wanted.file, limit, format!("{base}{}", wanted.folder), &wanted.name).await?,
+                false => Err(Why::Off),
+            });
         }
         Ok(())
     }
@@ -803,8 +915,13 @@ impl Job {
             let asked = self.ask(|client| functions::get_top_chats(kind.clone(), 30, client)).await;
             let found = match asked {
                 Ok(enums::Chats::Chats(found)) => found.chat_ids,
-                // The user has turned it off.
-                Err(Fail::Telegram(_)) => break,
+                // The user does not want them to be counted.
+                Err(Fail::Telegram(error)) if error.message == NO_TOP => break,
+                Err(fail) if fail.is_local() => {
+                    eprintln!("export: {fail:?}");
+                    self.done.missed.push(t("own_export_frequent").into());
+                    break;
+                }
                 Err(fail) => return Err(fail),
             };
             for (at, id) in found.into_iter().enumerate() {
@@ -909,6 +1026,7 @@ fn line(had: &Had, label: &str, date: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::groups::journal::raw;
 
     fn error(code: i32, message: &str) -> types::Error {
         types::Error { code, message: message.into() }
@@ -933,10 +1051,6 @@ mod tests {
         let (folder, name, on) = of(&photo, true).unwrap();
         assert!(folder == "photos" && name.starts_with("photo_12@") && on, "{name}");
         assert!(names::plain(&name) == name && !of(&photo, false).unwrap().2);
-        // What disappears and what may not be copied stays where it is.
-        for kept in [Message { vanishes: true, ..photo.clone() }, Message { kept: true, ..photo }] {
-            assert!(!of(&kept, true).unwrap().2);
-        }
         let card = |name: &str| Some(Card { file: 3, size: 1, kind: CardKind::Document { name: name.into(), thumb: None } });
         let evil = Message { card: card("..\\..\\CON"), ..message.clone() };
         assert_eq!(of(&evil, true).unwrap().1, "_._CON");
@@ -946,5 +1060,75 @@ mod tests {
         assert_eq!(with_ending("photo_1@1", Path::new("a/b.jpg")), "photo_1@1.jpg");
         // What it is called cannot hide what it is.
         assert_eq!(with_ending("photo.jpg", Path::new("a/b.exe")), "photo.jpg.exe");
+    }
+
+    #[test]
+    fn what_may_not_be_copied_is_not_there() {
+        let mut raw = raw(7 << 20, 5, 9, 1_600_000_000, "a secret");
+        raw.author_signature = "a secret".into();
+        raw.can_be_saved = true;
+        assert_eq!(bared(raw.clone()), raw);
+        raw.can_be_saved = false;
+        // Neither in the file in between nor in what is written
+        let message = Message { text: "a secret".into(), sender: "Аня".into(), ..td::convert(&raw, &[], &Default::default()) };
+        assert!(message.kept && !serde_json::to_string(&bared(raw)).unwrap().contains("a secret"));
+        let message = Message { media: Some(model::demo_media(MediaKind::Photo)), reply: Some(message.as_reply()), ..message };
+        let entry = guarded(message, json!({ "file_name": "a secret" }).as_object().unwrap().clone(), None);
+        assert!(entry.file.is_none() && entry.more.is_empty());
+        let told = json::message(&entry);
+        assert!(!told.to_string().contains("a secret"), "{told}");
+        assert!(told["id"] == 7 && told["from"] == "Аня" && told["skipped"].is_string());
+    }
+
+    #[test]
+    fn the_file_of_what_deletes_itself_is_not_taken() {
+        let photo = Message { text: "x".into(), media: Some(model::demo_media(MediaKind::Photo)), ..Message::default() };
+        // The chat shows the one with a long time as any other photo.
+        for (seconds, vanishes) in [(30, true), (3600, false)] {
+            let way = types::MessageSelfDestructTypeTimer { self_destruct_time: seconds };
+            let mut raw = raw(1, 5, 9, 1, "");
+            raw.self_destruct_type = Some(enums::MessageSelfDestructType::Timer(way));
+            let entry = guarded(Message { vanishes, ..photo.clone() }, Map::new(), timer(&raw));
+            assert_eq!(entry.file, Some(Err(Why::Timer)));
+            let told = json::message(&entry);
+            assert!(told["self_destruct_period_seconds"] == seconds && told["text"] == "x", "{told}");
+        }
+        assert!(guarded(photo.clone(), Map::new(), None).file.is_none());
+        assert!(guarded(Message { media: None, ..photo }, Map::new(), Some(5)).file.is_none());
+    }
+
+    #[test]
+    fn nothing_found_is_not_always_the_end() {
+        // A history ends when there is nothing twice.
+        assert_eq!(next(None, 90, Some(40), false), Some(40));
+        assert_eq!(next(None, 40, None, false), Some(40));
+        assert_eq!(next(None, 40, None, true), None);
+        assert_eq!(next(None, 40, Some(30), true), Some(30));
+        // A search goes on where it was told to, whatever it has found.
+        assert_eq!(next(Some(25), 90, Some(40), false), Some(25));
+        assert_eq!(next(Some(25), 90, None, true), Some(25));
+        assert_eq!(next(Some(0), 90, Some(40), false), None);
+    }
+
+    #[test]
+    fn what_could_not_be_read_is_marked() {
+        assert_eq!(written(&Ok(()), 0), Some(false));
+        // The old group of a larger one was refused, and the new one is there.
+        let refused = Err(Fail::Telegram(error(400, "CHANNEL_PRIVATE")));
+        assert_eq!((written(&refused, 5), written(&refused, 0)), (Some(true), None));
+        assert_eq!(written(&Err(Fail::Telegram(error(500, "Request aborted"))), 0), Some(true));
+        // The user does not wait for what was read by then.
+        assert_eq!(written(&Err(Fail::Stopped), 5), None);
+        assert_eq!(written(&Err(io::Error::from(io::ErrorKind::StorageFull).into()), 5), None);
+    }
+
+    #[test]
+    fn only_what_is_asked_for_is_taken_from_a_day() {
+        let source = Source { chat: 5, topic: None, by: None };
+        let mut raw = raw(1, 5, 9, 1, "");
+        assert!(source.has(&raw) && Source { by: Some(9), ..source }.has(&raw) && !Source { by: Some(8), ..source }.has(&raw));
+        assert!(!Source { topic: Some(3), ..source }.has(&raw));
+        raw.topic_id = Some(enums::MessageTopic::Forum(types::MessageTopicForum { forum_topic_id: 3 }));
+        assert!(Source { topic: Some(3), ..source }.has(&raw) && !Source { topic: Some(4), ..source }.has(&raw));
     }
 }

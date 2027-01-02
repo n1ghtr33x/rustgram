@@ -1,8 +1,9 @@
 //! Saving a chat, or everything that Telegram keeps about the user, to a
 //! folder: export/** of Telegram Desktop. `names.rs` cleans the names that
 //! other people have chosen, `page.rs` makes the pages for a browser and
-//! `json.rs` the file for programs, `paper.rs` is the folder, `run.rs` asks
-//! Telegram, and here are the choice, the progress and the line over the chat.
+//! `json.rs` the file for programs, `paper.rs` is the folder, `pile.rs` holds
+//! what was read until it is written, `run.rs` asks Telegram, and here are the
+//! choice, the progress and the line over the chat.
 //!
 //! Telegram Desktop opens a takeout session first (account.initTakeoutSession),
 //! which TDLib does not have. So there is no wait for a day and no request on
@@ -13,6 +14,7 @@ mod json;
 mod names;
 pub mod page;
 mod paper;
+mod pile;
 mod run;
 
 use crate::{
