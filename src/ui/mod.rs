@@ -71,7 +71,7 @@ pub const FOLDERS: f32 = 72.; // windowFiltersWidth
 const ROW: f32 = 62.; // dialogsRowHeight
 pub const LINE: f32 = 18.; // normalFont->height
 pub const TOP_BAR: f32 = 54.; // topBarHeight
-const BUBBLE_MAX: f32 = 430.; // msgMaxWidth
+pub const BUBBLE_MAX: f32 = 430.; // msgMaxWidth
 const LARGE: f32 = 16.; // bubbleRadiusLarge
 const SMALL: f32 = 6.; // bubbleRadiusSmall
 const PHOTO_SKIP: f32 = 40.; // msgPhotoSkip
@@ -88,6 +88,8 @@ pub enum Row {
     Day(String),
     /// The line above what has not been read
     Unread,
+    /// An ad below the messages of a channel
+    Ad(Rc<crate::ads::Ad>),
     Message { message: Message, first: bool, last: bool, read: bool, face: Option<PathBuf>, album: Vec<Message> },
 }
 
@@ -131,7 +133,7 @@ pub struct RowContext {
     /// Something covers the chat and shows the video instead
     covered: bool,
     kind: ChatKind,
-    width: f32,
+    pub width: f32,
     /// All messages stand at the left: ElementChatMode::Wide
     pub wide: bool,
     pub scale: f32,
@@ -316,6 +318,7 @@ pub struct Rustgram {
     pub bill: Option<u64>,
     pub stars: crate::stars::State,
     pub premium: crate::premium::State,
+    pub ads: crate::ads::State,
     pub talks: crate::messages::translate_chat::State,
     /// What a link asked to start a bot with
     pub start_param: Option<(i64, String)>,
@@ -626,6 +629,7 @@ impl Rustgram {
             bill: None,
             stars: Default::default(),
             premium: Default::default(),
+            ads: Default::default(),
             talks: Default::default(),
             start_param: None,
             stories: Vec::new(),
@@ -854,6 +858,12 @@ impl Rustgram {
                     },
                     album,
                 });
+                if self.thread.is_none() {
+                    rows.extend(self.ads.below(|id| messages[i..next].iter().any(|m| m.id == id)));
+                }
+            }
+            if self.thread.is_none() && chat.end == i64::MAX {
+                rows.extend(self.ads.below(|id| id == 0));
             }
         }
         self.rows = Rc::new(rows);
@@ -867,7 +877,7 @@ impl Rustgram {
         let ids = || {
             self.rows.iter().rev().filter_map(|row| match row {
                 Row::Message { message, .. } => Some(message.id),
-                Row::Day(_) | Row::Unread => None,
+                Row::Day(_) | Row::Unread | Row::Ad(_) => None,
             })
         };
         let Some(last) = ids().next() else {
@@ -896,7 +906,7 @@ impl Rustgram {
             .iter()
             .filter_map(|row| match row {
                 Row::Message { message, .. } => Some(message),
-                Row::Day(_) | Row::Unread => None,
+                Row::Day(_) | Row::Unread | Row::Ad(_) => None,
             })
             .filter(|message| ids.contains(&message.id) && !already(message.id))
             .map(|message| (message.clone(), Instant::now()))

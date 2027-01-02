@@ -247,6 +247,7 @@ fn same(a: &Row, b: &Row) -> bool {
     match (a, b) {
         (Row::Day(a), Row::Day(b)) => a == b,
         (Row::Unread, Row::Unread) => true,
+        (Row::Ad(a), Row::Ad(b)) => a.id == b.id,
         (Row::Message { message: a, .. }, Row::Message { message: b, .. }) => a.id == b.id,
         _ => false,
     }
@@ -376,7 +377,7 @@ impl Rustgram {
         self.list.splice(range.clone(), count);
         self.bar.shown.dates.moved();
         // Days move when older messages come, so hold on to a message.
-        let day = matches!(old.get(top.item_ix), Some(Row::Day(_) | Row::Unread));
+        let day = matches!(old.get(top.item_ix), Some(Row::Day(_) | Row::Unread | Row::Ad(_)));
         if !day && !range.contains(&top.item_ix) {
             return;
         }
@@ -403,6 +404,7 @@ impl Rustgram {
         self.bar.shown.flight.set(None);
         self.check_returns();
         self.read_soon(cx);
+        self.ad_settle(true, cx);
     }
 
     fn load_older(&mut self, cx: &mut Context<Self>) {
@@ -664,7 +666,7 @@ impl Rustgram {
         let first = *self.bar.shown.spots.borrow().keys().next()?;
         self.rows.get(first..)?.iter().find_map(|row| match row {
             Row::Message { message, .. } => Some(message.id),
-            Row::Day(_) | Row::Unread => None,
+            Row::Day(_) | Row::Unread | Row::Ad(_) => None,
         })
     }
 
@@ -783,7 +785,7 @@ impl Rustgram {
                 Row::Message { message, album, .. } => {
                     message.id == id || album.iter().any(|part| part.id == id)
                 }
-                Row::Day(_) | Row::Unread => false,
+                Row::Day(_) | Row::Unread | Row::Ad(_) => false,
             });
         let Some(Row::Message { message, .. }) = row.map(|row| &self.rows[row]) else { return false };
         let (to, now) = (message.id, Instant::now());
@@ -873,7 +875,7 @@ impl Rustgram {
         let view = self.list.viewport_bounds();
         let newest = self.rows.iter().rev().find_map(|row| match row {
             Row::Message { message, .. } => Some(message.id),
-            Row::Day(_) | Row::Unread => None,
+            Row::Day(_) | Row::Unread | Row::Ad(_) => None,
         });
         let middle = view.top() + view.size.height / 2.;
         while let Some(back) = self.bar.shown.returns.last().copied() {
@@ -898,7 +900,7 @@ impl Rustgram {
         let away = self.selected.filter(|_| self.thread.is_none());
         let newest = self.rows.iter().rev().find_map(|row| match row {
             Row::Message { message, .. } => Some(message.id),
-            Row::Day(_) | Row::Unread => None,
+            Row::Day(_) | Row::Unread | Row::Ad(_) => None,
         });
         if let Some(id) = away.filter(|id| self.chat(*id).is_some_and(|c| c.end != i64::MAX)) {
             // The rows stay until the new ones are here.

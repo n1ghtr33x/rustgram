@@ -126,6 +126,7 @@ pub enum Dialog {
     /// Who voted or reacted
     Crowd(crate::messages::about::Crowd),
     Report(crate::messages::about::Report),
+    AboutAds(crate::ads::About),
     Proxies(crate::settings::proxies::Proxies),
     Contacts(crate::people::contacts::Contacts),
     /// The parts of «Избранное»
@@ -846,7 +847,7 @@ impl Rustgram {
             Dialog::QuickAction | Dialog::Face { .. } => {}
             Dialog::Names | Dialog::OfferBirthday { .. } => {}
             Dialog::Login(login) => self.do_login(login, window, cx),
-            Dialog::Crowd(_) | Dialog::Report(_) | Dialog::Proxies(_) => {}
+            Dialog::Crowd(_) | Dialog::Report(_) | Dialog::AboutAds(_) | Dialog::Proxies(_) => {}
             Dialog::UseProxy(offer) => self.use_proxy(offer.proxy, cx),
             Dialog::Language(tongue) => self.interface_choose(tongue, true, window, cx),
             Dialog::Restart(switch) => self.interface_restart(switch, window, cx),
@@ -1445,7 +1446,7 @@ impl Rustgram {
                 ("", text(note.into()), t("own_play"), "lightButtonFg")
             }
             // It brings its own title and buttons.
-            Dialog::Pay(_) => ("", div(), "", "lightButtonFg"),
+            Dialog::Pay(_) | Dialog::AboutAds(_) => ("", div(), "", "lightButtonFg"),
             Dialog::DeleteStory(_) => {
                 let note = t("own_delete_this_story_it");
                 ("", text(note.into()), t("lng_box_delete"), "attentionButtonFg")
@@ -1486,6 +1487,7 @@ impl Rustgram {
         let details = match dialog {
             Dialog::Login(login) if login.has_details() => Some(self.login_details(login, scale, cx)),
             Dialog::Pay(bill) => Some(self.pay_box(bill, cx)),
+            Dialog::AboutAds(about) => Some(self.ad_about_box(about, cx)),
             _ => None,
         };
         let has_details = details.is_some();

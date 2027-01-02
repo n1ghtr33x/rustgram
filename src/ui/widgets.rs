@@ -359,7 +359,7 @@ impl Rustgram {
 
     /// Out of a menu that another one has opened, back into that one
     pub fn menu_back(&mut self) -> bool {
-        self.mute_back() || self.tabs_look_back()
+        self.mute_back() || self.tabs_look_back() || self.ad_menu_back()
     }
 
     /// Gives the focus back after a menu that the arrows went into is gone.

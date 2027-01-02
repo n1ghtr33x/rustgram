@@ -54,6 +54,7 @@ fn bare_row(
         // The dates are drawn over the rows: `messages/floating.rs`.
         Row::Day(_) => return div().w_full().h(px(crate::messages::floating::ROW)).into_any_element(),
         Row::Unread => return crate::messages::unread::line(row_cx.wide).into_any_element(),
+        Row::Ad(ad) => return crate::ads::view::row(ad, row_cx),
         Row::Message { message, .. } => message,
     };
     let shown = message_row(row, row_cx, more, window);
@@ -535,6 +536,7 @@ impl Rustgram {
             self.panel.open || inline.is_some() || hints.is_some() || found.is_some() || preview.is_some();
         // PinnedWidget has nothing between its top bar and the messages.
         let pins = self.pins_open();
+        let (ad_height, ad_bar) = self.ad_bar(width, scale, window, cx);
         // What stands beside the tabs at the left
         let middle = div()
         .flex_1()
@@ -549,6 +551,7 @@ impl Rustgram {
             c("topBarBg"),
             self.pinned_bar(scale, cx),
         ))
+        .child(anim::fold(("ad-in", id as u64), ad_height, c("historyPinnedBg"), ad_bar.filter(|_| !pins)))
         .child(anim::fold(
             ("room-in", id as u64),
             crate::messages::pinned::HEIGHT,

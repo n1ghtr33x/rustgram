@@ -148,6 +148,9 @@ impl Rustgram {
             self.chats_demo_loading();
             self.rebuild();
         }
+        if let Some(id) = self.selected {
+            self.ad_load(id, cx);
+        }
         cx.notify();
     }
 
@@ -319,6 +322,7 @@ impl Rustgram {
         self.add_demo_posts();
         self.add_demo_shared();
         self.premium_demo();
+        self.ad_demo();
     }
 
     /// A chat with words, a photo and a hidden photo that are pinned:

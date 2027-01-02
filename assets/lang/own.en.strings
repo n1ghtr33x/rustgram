@@ -1389,7 +1389,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_photo_is_deleted" = "The photo is deleted";
 "own_the_ad_can_be_closed" = "The ad can be closed in {seconds} s. With Telegram Premium there are none.";
 "own_ads_are_hidden_with_premium" = "Ads can be hidden with Telegram Premium.";
-"own_about_ads" = "Ads on Telegram do not use your personal information and are based only on the channel in which you see them. Half of the revenue goes to the owner of the channel. They can be turned off with Telegram Premium.";
 "own_quality_as_it_is" = "Original";
 "own_send_as_a_gif" = "Send as a GIF";
 "own_put_the_sound_back" = "Keep the sound";

@@ -303,6 +303,8 @@ impl Rustgram {
                     return place.flex().justify_center().items_start().child(service(label.clone())).into_any_element();
                 }
                 Row::Unread => return crate::messages::unread::line(false).into_any_element(),
+                // It is seen only where it can be clicked.
+                Row::Ad(_) => return div().into_any_element(),
                 Row::Message { message, face, last, .. } => {
                     let shown = group && *last && !message.out && message.service.is_none();
                     (message, shown.then(|| avatar(message.sender_id, &message.sender, face.as_ref(), 33.)))

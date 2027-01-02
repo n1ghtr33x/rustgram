@@ -202,7 +202,7 @@ impl Rustgram {
     fn find_demo(&mut self) {
         let shown = self.rows.iter().rev().filter_map(|row| match row {
             Row::Message { message, .. } => Some(message),
-            Row::Day(_) | Row::Unread => None,
+            Row::Day(_) | Row::Unread | Row::Ad(_) => None,
         });
         let (query, filters, now) = (&self.finder.query, &self.finder.filters, model::now());
         let tag = self.finder.tag.as_ref();

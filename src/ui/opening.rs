@@ -263,6 +263,7 @@ impl Rustgram {
         self.put_carried(cx);
         self.dust_forget(cx);
         self.bar = Default::default();
+        self.ads.leave();
         self.send_menu = None;
         self.filter_menu = None;
         self.reset_finder(cx);
@@ -387,6 +388,7 @@ impl Rustgram {
             self.want_room(id, cx);
             self.load_later(id, cx);
             self.load_bot(id, cx);
+            self.ad_load(id, cx);
             self.want_greeting(id, cx);
             self.want_wall(id, cx);
             self.panel_follows(cx);

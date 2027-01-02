@@ -1383,7 +1383,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_photo_is_deleted" = "Фото удалено";
 "own_the_ad_can_be_closed" = "Рекламу можно закрыть через {seconds} с. С Telegram Premium её нет совсем.";
 "own_ads_are_hidden_with_premium" = "Скрыть рекламу можно с Telegram Premium.";
-"own_about_ads" = "Реклама в Telegram не использует личные данные и зависит только от канала, в котором её показывают. Половина дохода от неё достаётся владельцу канала. Отключить её можно с Telegram Premium.";
 "own_quality_as_it_is" = "Исходное";
 "own_send_as_a_gif" = "Отправить как GIF";
 "own_put_the_sound_back" = "Вернуть звук";

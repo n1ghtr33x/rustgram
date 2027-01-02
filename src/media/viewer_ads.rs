@@ -1,13 +1,13 @@
 //! Ads that come over a film while it is watched (PlaybackSponsored).
 
 use crate::{
+    ads::Which,
     kit::anim,
     kit::emoji,
     kit::lang::{say, t},
     kit::theme::c,
     media::{playback::paint_arc, viewer::{Fade, Viewer}, viewer_menu::Act},
     messages::previews::of_photo,
-    messages::rich::Link,
     ui::Rustgram,
 };
 use gpui::{
@@ -218,7 +218,7 @@ impl Rustgram {
         if let Some(client) = self.client() {
             cx.spawn(async move |_, _| functions::click_video_message_advertisement(id, client).await).detach();
         }
-        self.viewer_home(move |this, window, cx| this.follow(Link::Url(url), window, cx), window, cx);
+        self.viewer_home(move |this, window, cx| this.ad_follow(url, window, cx), window, cx);
     }
 
     fn viewer_ad_menu(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
@@ -237,15 +237,11 @@ impl Rustgram {
             }
             Act::Ads => {
                 self.viewer_make_way(window, cx);
-                let words = ("own_about_ads", "lng_sponsored_ads_launch_button");
-                let open = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                    this.follow(Link::Url("https://promote.telegram.org".into()), window, cx)
-                };
-                self.ask_plainly(words, open, window, cx);
+                self.ad_about(Which::Film(id), Vec::new(), true, window, cx);
             }
             _ => {
                 self.viewer_make_way(window, cx);
-                self.report_ad(id, String::new(), window, cx);
+                self.report_ad(Which::Film(id), String::new(), window, cx);
             }
         }
     }
