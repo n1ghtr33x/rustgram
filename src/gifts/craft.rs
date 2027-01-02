@@ -252,9 +252,10 @@ impl Rustgram {
     }
 }
 
-/// What is told when nothing came of it
+/// What is told when nothing came of it; a notice has no bold words
 pub fn lost(count: usize) -> String {
-    format!("{}\n{}", t("lng_gift_craft_failed_title"), tn("lng_gift_craft_failed_about", count as i64, &[]).replace('\n', " "))
+    let about = tn("lng_gift_craft_failed_about", count as i64, &[]).replace('\n', " ").replace("**", "");
+    format!("{}\n{about}", t("lng_gift_craft_failed_title"))
 }
 
 #[cfg(test)]
@@ -281,6 +282,11 @@ mod tests {
         assert_eq!(craft.used, [0, 1, 2, 3]);
         assert!(craft.turn(2));
         assert_eq!(craft.used, [0, 1, 3]);
+    }
+
+    #[test]
+    fn a_notice_has_no_marks_of_bold_words() {
+        assert!(!lost(3).contains("**") && lost(3).contains('3'));
     }
 
     #[test]

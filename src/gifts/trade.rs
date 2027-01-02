@@ -343,7 +343,7 @@ impl Rustgram {
             face: page.owner,
             title: t("lng_gift_offer_confirm_title").into(),
             words,
-            button: tf("lng_gift_offer_cost_button", &[("cost", &cost)]),
+            button: tf("lng_suggest_options_offer", &[("amount", &cost)]),
             price: sum,
             act: Act::Offer { name: page.gift.name.clone(), owner: page.owner, lasts: page.lasts * 3600, fee: page.fee },
             done: t("lng_gift_offer_onchain_sent_title").into(),
@@ -499,7 +499,7 @@ impl Rustgram {
             (true, true) => t("lng_gift_sell_update").to_string(),
             (true, false) => t("lng_gift_sell_put").into(),
             _ if cost.is_empty() => t("lng_gift_offer_button").into(),
-            _ => tf("lng_gift_offer_cost_button", &[("cost", &cost)]),
+            _ => tf("lng_suggest_options_offer", &[("amount", &cost)]),
         };
         self.star_plain(bill, t(head), cx)
             .child(div().px(px(24.)).child(field(&page.field)))

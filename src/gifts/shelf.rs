@@ -619,7 +619,7 @@ impl Rustgram {
                 }),
             ));
         }
-        let new = t("lng_gift_collection_new_button");
+        let new = t("lng_gift_collection_add");
         items.push(menu_item("gift-into-new", "menu_add_to_folder", new, scale).on_click(cx.listener(
             move |this, _, window, cx| {
                 this.profile_menu = None;

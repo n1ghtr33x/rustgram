@@ -1474,3 +1474,4 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_star_not_sold" = "Not sent: only photos and videos can be sold, and a GIF only alone";
 "own_gift_long_text" = "The message is too long: {count} characters at the most.";
 "own_gift_bid_stale" = "Your bid is another one now. Look at it once more.";
+"own_gift_number" = "Collectible gift #{index}";

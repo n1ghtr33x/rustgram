@@ -64,7 +64,7 @@ impl<'a> Cover<'a> {
             symbol: &gift.symbol.sticker,
             colors: &gift.backdrop.colors,
             title: gift.title.clone(),
-            about: tf("lng_gift_unique_number", &[("index", &grouped(gift.number.max(0) as u128))]),
+            about: tf("own_gift_number", &[("index", &grouped(gift.number.max(0) as u128))]),
         }
     }
 }
@@ -675,6 +675,7 @@ impl Rustgram {
             .pb(px(12.))
             .child(self.gift_cover(bill.serial, &Cover::of(gift), height, actions, true, cx))
             .child(self.star_table(bill.serial, rows, cx))
+            .children(self.gift_seen(bill.serial, view, cx))
             .child(self.star_button(bill, button, cx))
     }
 
@@ -744,17 +745,10 @@ impl Rustgram {
                 ),
             })));
         }
-        if view.mine && !gift.received_gift_id.is_empty() {
-            let (now, other) = match gift.is_saved {
-                true => ("lng_gift_visibility_shown", "lng_gift_visibility_hide"),
-                false => ("lng_gift_visibility_hidden", "lng_gift_visibility_show"),
-            };
-            rows.push(("lng_gift_visibility", Cell::Step(t(now).into(), t(other).into(), Step::Show(!gift.is_saved))));
-        }
         if gift.can_be_upgraded {
             let now = t("lng_gift_unique_status_non").to_string();
             rows.push(("lng_gift_unique_status", match view.mine {
-                true => Cell::Step(now, t("lng_gift_unique_status_upgrade").into(), Step::Upgrade),
+                true => Cell::Step(now, t("lng_gift_unique_upgrade").into(), Step::Upgrade),
                 false => Cell::Text(now),
             }));
         }
@@ -771,7 +765,37 @@ impl Rustgram {
             .child(title(t(head)))
             .when(!about.is_empty(), |el| el.child(centered(emoji::rich(&about))))
             .child(self.star_table(bill.serial, rows, cx))
+            .children(self.gift_seen(bill.serial, view, cx))
             .child(self.star_button(bill, button, cx))
+    }
+
+    /// Whether an own gift is on the page, with a link that changes it
+    fn gift_seen(&self, serial: u64, view: &View, cx: &mut Context<Self>) -> Option<Div> {
+        let (gift, channel) = (&view.gift, view.owner < 0);
+        if !view.mine || gift.received_gift_id.is_empty() || unique(gift).is_some_and(|gift| gift.is_burned) {
+            return None;
+        }
+        let (hint, link) = match (gift.is_saved, channel) {
+            (true, false) => ("lng_gift_visible_hint", "lng_gift_visible_hide_arrow"),
+            (true, true) => ("lng_gift_visible_hint_channel", "lng_gift_visible_hide_arrow"),
+            (false, true) => ("lng_gift_hidden_hint_channel", "lng_gift_visible_show_arrow"),
+            _ if unique(gift).is_some() => ("lng_gift_hidden_unique", "lng_gift_visible_show_arrow"),
+            _ => ("lng_gift_hidden_hint", "lng_gift_visible_show_arrow"),
+        };
+        let on = !gift.is_saved;
+        let link = div()
+            .id("gift-seen")
+            .cursor_pointer()
+            .text_color(c("windowActiveTextFg"))
+            .hover(|s| s.underline())
+            .child(tf(link, &[("arrow", "\u{203a}")]))
+            .on_click(cx.listener(move |this, _, window, cx| this.gift_step(serial, Step::Show(on), window, cx)));
+        let unseen = (gift.is_private && gift.sender_id.is_some() && unique(gift).is_none()).then(|| {
+            let hint = if channel { "lng_gift_anonymous_hint_channel" } else { "lng_gift_anonymous_hint" };
+            div().w_full().pt(px(8.)).text_center().child(t(hint))
+        });
+        let line = div().px(px(24.)).pt(px(12.)).flex().flex_wrap().justify_center().gap_x(px(4.));
+        Some(line.text_size(px(12.)).text_color(c("windowSubTextFg")).child(t(hint)).child(link).children(unseen))
     }
 
     /// The question before a gift is worn: what it gives

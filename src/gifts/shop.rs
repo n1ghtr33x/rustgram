@@ -688,7 +688,8 @@ mod tests {
             offered(&all, tab, accepts, to).iter().map(|one| one.gift.id).collect()
         };
         assert_eq!(ids(Tab::All, &EVERYTHING, 7), [1, 2, 3, 4]);
-        assert_eq!(ids(Tab::Collectibles, &EVERYTHING, 7), [3]);
+        // Those from the market, and those that can be upgraded.
+        assert_eq!(ids(Tab::Collectibles, &EVERYTHING, 7), [2, 3, 4]);
         // No limited gift goes to a channel, unless it is a collectible one.
         assert_eq!(ids(Tab::All, &EVERYTHING, -7), [1, 3]);
         let plain = types::AcceptedGiftTypes { limited_gifts: false, upgraded_gifts: false, ..EVERYTHING };
