@@ -17,7 +17,7 @@ use std::{
     ffi::c_void,
     ptr::null_mut,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
@@ -85,6 +85,13 @@ enum System {
 
 /// That the settings of Windows are not understood is said once, not with every break.
 static SAID: AtomicBool = AtomicBool::new(false);
+
+/// How many times Windows was asked. Only the last answer counts: an earlier
+/// one may come later, from a network that is no more.
+static TURN: AtomicU32 = AtomicU32::new(0);
+
+/// The user has chosen it, and has not been told yet what came of it.
+static CHOSEN: AtomicBool = AtomicBool::new(false);
 
 /// As Windows does it: what it finds in the network goes first, then the setup
 /// script, and then the address that is written down. `ask` has a script run,
@@ -365,8 +372,16 @@ impl Rustgram {
         if !self.layout.proxy_system {
             return;
         }
+        CHOSEN.fetch_or(chosen, Ordering::Relaxed);
+        let turn = TURN.fetch_add(1, Ordering::Relaxed) + 1;
+        let is_last = move || TURN.load(Ordering::Relaxed) == turn;
         cx.spawn(async move |this, cx| {
-            let wanted = match cx.background_executor().spawn(async { of_windows() }).await {
+            let found = cx.background_executor().spawn(async { of_windows() }).await;
+            if !is_last() {
+                return;
+            }
+            let chosen = CHOSEN.swap(false, Ordering::Relaxed);
+            let wanted = match found {
                 // Right after the choice it is what it is for every other program.
                 // Later it may be a break, and a proxy that was found stays.
                 System::Missing if chosen => System::Off,
@@ -397,7 +412,7 @@ impl Rustgram {
             });
             for client in clients.unwrap_or_default() {
                 let Some(list) = list(client).await else { continue };
-                if !this.update(cx, |this, _| this.layout.proxy_system).unwrap_or(false) {
+                if !is_last() || !this.update(cx, |this, _| this.layout.proxy_system).unwrap_or(false) {
                     return;
                 }
                 let on = list.iter().find(|added| added.is_enabled);

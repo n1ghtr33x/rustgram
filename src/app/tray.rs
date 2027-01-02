@@ -189,8 +189,8 @@ fn pass(message: u32, link: Option<&str>) -> bool {
     if hand_over(mutex, class, message, link) {
         return true;
     }
-    // Made-up chats have no folder.
-    if outside::is_demo() {
+    // Made-up chats have no folder, and --quit is for the copy of this name alone.
+    if message == FINISH || outside::is_demo() {
         return false;
     }
     let [mutex, class] = folder_names(&crate::telegram::td::root(), home::told().is_some());
@@ -937,7 +937,7 @@ impl Rustgram {
     /// What of this account is on its way: the files that are sent, a story,
     /// the files that were asked for here and in mini apps, and the export of a chat
     fn breaks(&self, account: EntityId) -> [bool; 3] {
-        let downloads = !crate::media::download_bar::waited(account).is_empty() || self.app_files_run();
+        let downloads = !crate::media::download_bar::waited(account).is_empty() || self.app_files_run() || crate::media::save::copies();
         let files = |message: &Message| message.way == Way::Sending && (message.media.is_some() || message.card.is_some());
         let uploads = self.chats.iter().any(|chat| chat.messages.iter().any(files) || self.tales.going(chat.id).is_some());
         let uploads = uploads || self.tales.going(self.me).is_some();
@@ -953,6 +953,8 @@ impl Rustgram {
     /// The same with `again` for a program that starts anew right after that:
     /// Core::Restart.
     pub fn quit_for(&mut self, again: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // Whoever presses Ctrl+Q over the question still gets the start that was asked for.
+        let again = again || matches!(self.dialog, Some(Dialog::Quit(_, true)));
         let mut all = self.breaks(cx.entity_id());
         for view in self.room_others(cx) {
             let theirs = view.read(cx).breaks(view.entity_id());
