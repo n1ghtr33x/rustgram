@@ -90,8 +90,10 @@ impl Rustgram {
         let list = ListState::new(0, ListAlignment::Top, px(200.));
         let client = self.client();
         // More than one row, to have something to choose from in the made-up chats
-        let offered = client.is_none().then(|| made_up_custom().into_iter().cycle().take(12).collect());
-        let statuses = Statuses { offered, gifts: Vec::new(), find, query: String::new(), found: None, list };
+        let offered: Option<Vec<StickerItem>> = client.is_none().then(|| made_up_custom().into_iter().cycle().take(12).collect());
+        let first = offered.as_ref().and_then(|items| items.first());
+        let gifts = first.map(|item| crate::gifts::demo::status(item.custom)).into_iter().collect();
+        let statuses = Statuses { offered, gifts, find, query: String::new(), found: None, list };
         self.ask(Dialog::Status(statuses), window, cx);
         // The user's own sets are those of the panel.
         self.panel_load(cx);

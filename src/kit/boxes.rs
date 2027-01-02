@@ -743,8 +743,14 @@ impl Rustgram {
             }
             // Enter in a field never pays, it only keeps a price that was typed.
             Some(Dialog::Pay(bill)) => {
-                if let (crate::stars::sheet::Page::Price(_), serial) = (&bill.page, bill.serial) {
-                    self.star_press(serial, window, cx);
+                // Nothing is paid with Enter.
+                let free = match &bill.page {
+                    crate::stars::sheet::Page::Price(_) => true,
+                    crate::stars::sheet::Page::Gift(page) => matches!(**page, crate::gifts::Page::Name(_)),
+                    _ => false,
+                };
+                if free {
+                    self.star_press(bill.serial, window, cx);
                 }
                 return;
             }
