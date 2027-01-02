@@ -25,7 +25,7 @@ use gpui::{
 const SAID: [&str; 2] = ["lng_bio_placeholder", "own_description"];
 
 impl Rustgram {
-    fn copy_field(&mut self, text: String, cx: &mut Context<Self>) {
+    pub fn copy_field(&mut self, text: String, cx: &mut Context<Self>) {
         crate::app::hidden::copy(cx, ClipboardItem::new_string(text));
         self.notify_user(t("own_copied").into(), cx);
     }
@@ -48,7 +48,7 @@ impl Rustgram {
         let link = shared_link(&value, what);
         let said = SAID.iter().any(|said| t(said) == what);
         let words = match said {
-            true => self.profile_said(profile, &value, scale, cx),
+            true => self.profile_said((profile.peer, &profile.about), &value, scale, cx),
             false => div().child(emoji::text(&value)),
         };
         // The other names are links too, after the first one.
@@ -122,7 +122,13 @@ impl Rustgram {
 
     /// The text about oneself, where links, names and tags work as they do in
     /// a message
-    fn profile_said(&self, profile: &Profile, text: &str, scale: f32, cx: &mut Context<Self>) -> Div {
+    pub fn profile_said(
+        &self,
+        (peer, about): (i64, &[rich::Entity]),
+        text: &str,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let look = rich::Look {
             text: c("windowFg"),
             link: c("windowActiveTextFg"),
@@ -136,10 +142,10 @@ impl Rustgram {
             let frame = self.motions.show(file, self.files.get(&file)?, (18. * scale, 18. * scale))?;
             Some((entity.range.clone(), frame))
         };
-        let pictures = profile.about.iter().filter_map(own).collect();
+        let pictures = about.iter().filter_map(own).collect();
         // No message has such a number, so its selection is its own.
-        let key = (profile.peer, i64::MIN);
-        rich::draw(key, text, &profile.about, pictures, vec![], None, &[], look, scale, &self.selecting, &cx.weak_entity())
+        let key = (peer, i64::MIN);
+        rich::draw(key, text, about, pictures, vec![], None, &[], look, scale, &self.selecting, &cx.weak_entity())
     }
 
     /// lng_profile_open_app: the button that begins the main app of a bot

@@ -369,9 +369,9 @@ pub fn message_menu(
     if let Some(path) = file.clone().filter(|_| menu.may_save && !sticker && !menu.kept && !message.vanishes) {
         let words = t("lng_media_open_with");
         items.push(menu_item("open-with", "menu_new_window", words, scale).on_click(cx.listener(
-            move |this, _, _, cx| {
+            move |this, event: &gpui::ClickEvent, _, cx| {
                 this.menu = None;
-                crate::app::files::open_with(path.clone());
+                this.programs_ask(path.clone(), event.position(), cx);
                 cx.notify();
             },
         )));

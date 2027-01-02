@@ -6,7 +6,7 @@ use crate::{
     kit::field::field,
     kit::input::{InputEvent, TextInput},
     kit::lang::{t, tn},
-    messages::{fireworks::Fireworks, tasks},
+    messages::{fireworks::Fireworks, shake::Shake, tasks},
     telegram::model::{Poll, PollChoice},
     kit::theme::c,
     ui::Rustgram,
@@ -69,6 +69,8 @@ pub struct Count {
     pub mine: bool,
     /// What flies over the message
     pub fireworks: Option<Fireworks>,
+    /// A wrong answer shakes it.
+    pub shake: Option<Shake>,
 }
 
 /// The polls of a chat by their messages
@@ -98,8 +100,11 @@ impl Count {
             (self.to, self.start) = (to, runs.then(Instant::now));
             // checkQuizAnswered
             let right = poll.quiz.and_then(|right| poll.options.get(usize::try_from(right).ok()?));
-            if shows && std::mem::take(&mut self.mine) && right.is_some_and(|right| right.chosen) {
-                self.celebrate();
+            if let Some(right) = right.filter(|_| shows && std::mem::take(&mut self.mine)) {
+                match right.chosen {
+                    true => self.celebrate(),
+                    false => self.shake = Shake::new(),
+                }
             }
         }
         let t = self.start.map_or(1., |start| anim::progress(start, 300)); // historyPollDuration
@@ -683,9 +688,10 @@ mod tests {
             count.step(&poll);
             poll.vote(&[1]);
             count.step(&poll);
-            count.fireworks.is_some()
+            (count.fireworks.is_some(), count.shake.is_some())
         };
-        assert_eq!([quiz(1, true), quiz(0, true), quiz(1, false)], [true, false, false]);
+        // The wrong one shakes the bubble.
+        assert_eq!([quiz(1, true), quiz(0, true), quiz(1, false)], [(true, false), (false, true), (false, false)]);
     }
 
     #[test]

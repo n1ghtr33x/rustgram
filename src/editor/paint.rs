@@ -528,7 +528,7 @@ impl Editor {
             this.open_menu(Menu::Stickers, window, cx);
         }));
         let middle = [brush, stickers, words, shapes].map(|button| button.into_any_element()).into();
-        let lower = super::bar(self.cancel_button(cx), middle, self.done_button(cx), window);
+        let lower = super::bar(self.cancel_button(cx), middle, (self.done_words(), self.done_button(cx)), window);
         div().size_full().child(tools).child(lower)
     }
 

@@ -48,8 +48,13 @@ pub enum Dialog {
     Hand(crate::bots::asks::Hand),
     /// Choosing the emoji after the user's name
     Status(crate::stickers::status::Statuses),
-    /// Saving a chat to the disk
-    Export { chat: i64 },
+    /// Saving a chat or the whole account to the disk
+    Export,
+    /// A photo of a profile from the camera, and one of an emoji
+    FaceCamera,
+    FaceMaker,
+    /// The short profile of somebody
+    Card,
     /// Ending the call of a group for everybody
     EndRoom { chat: i64, room: i32 },
     LinkCall(Step),
@@ -604,7 +609,7 @@ impl Rustgram {
     /// Closes the open box. The box that it lay over is open again.
     pub fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The gallery of wallpapers is behind the one that is tried on.
-        if self.wallpapers_back() || self.manage_answered() {
+        if self.wallpapers_back() || self.manage_answered() || self.export_back() {
             return cx.notify();
         }
         self.close_top(window, cx);
@@ -667,6 +672,9 @@ impl Rustgram {
         if let Some(Dialog::Talks { chat }) = &closed {
             self.passing.waiting.remove(&(*chat, 0));
             self.passing.away.remove(&(*chat, 0));
+        }
+        if matches!(&closed, Some(Dialog::Export)) {
+            self.export.closed();
         }
         if let Some(Dialog::ThemeKeep(keep)) = &closed {
             keep.back(cx);
@@ -735,11 +743,10 @@ impl Rustgram {
             }
             Some(Dialog::Rate(rating)) if rating.stars == 0 => return,
             Some(Dialog::Story(post)) if post.is_busy() => return,
-            Some(Dialog::Export { chat }) => {
-                let chat = *chat;
-                self.submit_export(chat, cx);
-                return;
-            }
+            Some(Dialog::Export) => return self.export_submit(window, cx),
+            Some(Dialog::FaceCamera) => return self.face_snap(window, cx),
+            Some(Dialog::FaceMaker) => return self.face_submit(window, cx),
+            Some(Dialog::Card) => return,
             Some(Dialog::Proxies(_)) => {
                 self.submit_proxy(window, cx);
                 return;
@@ -794,11 +801,11 @@ impl Rustgram {
         // An answer ends what the boxes were about, so those under this one
         // are closed with it. A box that only tells something closes alone,
         // and what a mini app waits for under it goes on waiting. So does the
-        // box of a story, when it is chosen who may see it, and the list of
-        // those who ask to be let in.
+        // box of a story, when it is chosen who may see it, the list of those
+        // who ask to be let in, and the photo whose colours are mixed.
         let tells = matches!(dialog, Dialog::Alert(_) | Dialog::Notice(_) | Dialog::Qr(_) | Dialog::Open(_))
             || matches!(dialog, Dialog::Sure(crate::groups::manage::Sure::Everybody { .. }))
-            || self.boxes.under.iter().any(|(under, _)| matches!(under, Dialog::Story(_) | Dialog::Calls(_)));
+            || self.boxes.under.iter().any(|(under, _)| matches!(under, Dialog::Story(_) | Dialog::Calls(_) | Dialog::FaceMaker));
         if !tells {
             self.web_pending = None;
             self.boxes.under.clear();
@@ -881,7 +888,7 @@ impl Rustgram {
             Dialog::Safety(_) => {}
             Dialog::Devices | Dialog::ShowScreen | Dialog::Later { .. } => {}
             Dialog::When(_) | Dialog::Poll(_) | Dialog::Manage(_) | Dialog::Forward { .. } | Dialog::Topic { .. } => {}
-            Dialog::Seen { .. } | Dialog::Export { .. } => {}
+            Dialog::Seen { .. } | Dialog::Export | Dialog::FaceCamera | Dialog::FaceMaker | Dialog::Card => {}
             Dialog::Status(_) | Dialog::Calls(_) => {}
             Dialog::OwnChannel(_) | Dialog::AttachedSets(_) | Dialog::NewStickers(_) => {}
             Dialog::Dates { .. } | Dialog::Sender { .. } => {}
@@ -1367,10 +1374,10 @@ impl Rustgram {
                 let (title, body, action) = self.hand_box(hand, cx);
                 (title, body, action, hand.color())
             }
-            Dialog::Export { chat } => {
-                let (body, action) = self.export_box(*chat, scale, cx);
-                (t("lng_profile_export_chat"), body, action, "lightButtonFg")
-            }
+            Dialog::Export => self.export_box(scale, cx),
+            Dialog::FaceCamera => self.face_camera_box(),
+            Dialog::FaceMaker => self.face_maker_box(scale, cx),
+            Dialog::Card => ("", self.card_box(scale, cx), "", "lightButtonFg"),
             Dialog::Idle(idle) => (idle.title(), self.idle_box(*idle, cx), "", "lightButtonFg"),
             Dialog::Talks { chat } => (t("lng_manage_monoforum"), self.talks_box(*chat, cx), "", "lightButtonFg"),
             Dialog::Login(login) => {
@@ -1417,6 +1424,10 @@ impl Rustgram {
                 use crate::kit::lang::t;
                 let mut body = self.accent_box(editor, scale, cx);
                 let mut title = t("lng_settings_theme_accent_title");
+                if let Some(line) = self.accent_line(editor, scale, cx) {
+                    title = t("lng_chat_theme_change");
+                    body = div().child(line).child(body);
+                }
                 if let Some(name) = &editor.name {
                     title = t("lng_theme_editor_title");
                     body = div().child(div().mb(px(8.)).text_color(c("windowSubTextFg")).child(name.clone())).child(body);
@@ -1504,11 +1515,13 @@ impl Rustgram {
             Dialog::Login(login) => Self::login_no(login),
             Dialog::Safety(safety) if !action.is_empty() => Self::safety_no(safety),
             Dialog::Crashed(_) => t("lng_close"),
+            Dialog::Export => self.export_refusal(!action.is_empty()),
             _ if action.is_empty() => t("lng_close"),
             _ => t("lng_cancel"),
         };
         // boxWideWidth, and nothing around what it shows
         let wallpaper = matches!(dialog, Dialog::Wallpaper(_));
+        let card = matches!(dialog, Dialog::Card);
         let passing = matches!(dialog, Dialog::Forward { .. });
         // Such a box brings its buttons.
         let details = match dialog {
@@ -1527,7 +1540,9 @@ impl Rustgram {
             .w(px(match dialog {
                 Dialog::Stats(_) => crate::groups::stats::WIDTH,
                 Dialog::Manage(_) | Dialog::Journal(_) => crate::groups::manage::WIDTH,
-                Dialog::Wallpaper(_) => 364.,
+                Dialog::Wallpaper(_) | Dialog::Export | Dialog::FaceCamera => 364.,
+                Dialog::FaceMaker => crate::stickers::face_maker::WIDTH,
+                Dialog::Card => crate::people::card::SIDE,
                 _ if has_details => 364.,
                 // colorEditWidth
                 Dialog::Accent(_) | Dialog::ThemeFile(_) => 390.,
@@ -1547,7 +1562,7 @@ impl Rustgram {
             // it has 14 above, and boxTopMargin over that.
             .child(match details {
                 Some(details) => details,
-                None if wallpaper => body,
+                None if wallpaper || card => body,
                 None => {
                     let body = div().px(px(24.)).pb(px(8.)).child(body);
                     body.when(title.is_empty(), |el| el.pt(px(14. + 8.)))
@@ -1557,6 +1572,7 @@ impl Rustgram {
                 buttons()
                     // addLeftButton
                     .children(self.wallpaper_share(cx).map(|share| share.mr_auto()))
+                    .children(self.card_button(cx).filter(|_| card).map(|open| open.mr_auto()))
                     .child(
                         button("box-cancel", cancel, "lightButtonFg")
                             .on_click(cx.listener(|this, _, window, cx| this.refuse_box(window, cx))),

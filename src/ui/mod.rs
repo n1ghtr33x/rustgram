@@ -259,8 +259,8 @@ pub struct Rustgram {
     /// The reaction of a double click, once Telegram has told it
     pub quick: Option<model::ReactionKind>,
     pub reactions: crate::settings::window::Reactions,
-    /// Whether the picture being chosen is only suggested to its person
-    pub suggesting: bool,
+    /// The photos of profiles that are being chosen
+    pub faces: crate::people::face::Faces,
     /// Whether chats show which folders they are in
     pub folder_tags: bool,
     pub looks: Vec<crate::chats::wall::Look>,
@@ -281,7 +281,7 @@ pub struct Rustgram {
     /// Signing in with a phone number instead of the QR code
     pub by_phone: bool,
     /// A chat that is being saved to the disk
-    pub export: crate::chats::export::Export,
+    pub export: crate::export::Export,
     pub chats: Vec<Chat>,
     pub login: Option<Login>,
     pub td: Option<Td>,
@@ -448,6 +448,10 @@ pub struct Rustgram {
     pub demo_links: HashMap<i64, String>,
     /// The group, the member and where their menu is open
     pub member_menu: Option<(i64, i64, Point<Pixels>)>,
+    /// The short profile of a person or chat
+    pub card: Option<crate::people::card::Card>,
+    /// The programs that a file may be opened with
+    pub programs: Option<crate::app::programs::Programs>,
     /// A sticker or GIF of the panel and where its menu is open
     pub thing_menu: Option<(crate::stories::shelf::Thing, Point<Pixels>)>,
     pub sets: crate::stickers::sets::Sets,
@@ -613,7 +617,7 @@ impl Rustgram {
             tales: Default::default(),
             quick: None,
             reactions: Default::default(),
-            suggesting: false,
+            faces: Default::default(),
             folder_tags: false,
             looks: Vec::new(),
             reaction_alerts: None,
@@ -718,6 +722,8 @@ impl Rustgram {
             asks_closed: HashMap::new(),
             demo_links: HashMap::new(),
             member_menu: None,
+            card: None,
+            programs: None,
             thing_menu: None,
             sets: Default::default(),
             send_menu: None,

@@ -7,7 +7,7 @@ use super::{
     row,
 };
 use crate::kit::{anim, icons::icon, lang::t, theme::c};
-use gpui::{Context, CursorStyle, Div, Stateful, Window, fill, prelude::*};
+use gpui::{Context, CursorStyle, Div, Stateful, Window, fill, point, prelude::*, px};
 use std::time::Instant;
 
 /// The entries of the menu of ratios. The first is the ratio of the photo,
@@ -15,6 +15,7 @@ use std::time::Instant;
 const RATIOS: [(&str, f32); 7] =
     [("Original", 0.), ("Square", 1.), ("3:2", 3. / 2.), ("16:9", 16. / 9.), ("3:4", 3. / 4.), ("9:16", 9. / 16.), ("Free", 0.)];
 pub const FREE: usize = RATIOS.len() - 1;
+pub const SQUARE: usize = 1;
 
 impl Editor {
     fn locked(&self) -> bool {
@@ -63,10 +64,19 @@ impl Editor {
         if moves {
             window.request_animation_frame();
         }
+        // cropPath: how round the crop is
+        let round = self.face.as_ref().map(|face| crop.w.min(crop.h) * face.round);
         move |window| {
             let shade = c("photoCropFadeBg");
             let inner = photo.common(crop);
             let below = photo.bottom() - inner.bottom();
+            if let Some(round) = round {
+                window.with_content_mask(Some(gpui::ContentMask { bounds: bounds(inner) }), |window| {
+                    if let Some(corners) = corners(crop, round) {
+                        window.paint_path(corners, shade);
+                    }
+                });
+            }
             for part in [
                 Rect::new(photo.x, photo.y, photo.w, inner.y - photo.y),
                 Rect::new(photo.x, inner.bottom(), photo.w, below),
@@ -76,13 +86,23 @@ impl Editor {
                 window.paint_quad(fill(bounds(part), shade));
             }
             let color = c("photoCropPointFg");
-            for line in frame(crop) {
-                window.paint_quad(fill(bounds(line), color));
+            match round {
+                Some(round) => {
+                    let ring = gpui::outline(bounds(crop.grown(1.)), color, gpui::BorderStyle::Solid);
+                    window.paint_quad(ring.border_widths(px(2.)).corner_radii(px(round + 1.)));
+                }
+                None => frame(crop).into_iter().for_each(|line| window.paint_quad(fill(bounds(line), color))),
             }
             if grid > 0. {
                 for third in [1. / 3., 2. / 3.] {
                     let (x, y) = (crop.x + crop.w * third, crop.y + crop.h * third);
-                    for line in [Rect::new(x - 0.5, crop.y, 1., crop.h), Rect::new(crop.x, y - 0.5, crop.w, 1.)] {
+                    // What a line of the grid loses at each end to a circle
+                    let less = round.map_or(0., |round| {
+                        let in_corner = (round - crop.w.min(crop.h) / 3.).max(0.);
+                        round - (round * round - in_corner * in_corner).sqrt()
+                    });
+                    let (wide, high) = (crop.w - less * 2., crop.h - less * 2.);
+                    for line in [Rect::new(x - 0.5, crop.y + less, 1., high), Rect::new(crop.x + less, y - 0.5, wide, 1.)] {
                         window.paint_quad(fill(bounds(line), color.opacity(grid)));
                     }
                 }
@@ -147,9 +167,34 @@ impl Editor {
         let ratio = self.icon_button("editor-ratio", "photo_editor_ratio", self.locked(), scale);
         let ratio = ratio
             .on_click(cx.listener(|this, _, window, cx| this.open_menu(Menu::Ratio, window, cx)));
-        let middle = [flip, rotate, paint, ratio].map(|button| button.into_any_element());
-        super::bar(self.cancel_button(cx), middle.into(), self.done_button(cx), window)
+        let mut middle = vec![flip, rotate, paint];
+        // The photo of a profile stays a square.
+        if self.face.is_none() {
+            middle.push(ratio);
+        }
+        let middle = middle.into_iter().map(|button| button.into_any_element()).collect();
+        super::bar(self.cancel_button(cx), middle, (self.done_words(), self.done_button(cx)), window)
     }
+}
+
+/// What a rounded crop leaves of its corners
+fn corners(crop: Rect, round: f32) -> Option<gpui::Path> {
+    let mut path = gpui::PathBuilder::fill();
+    let at = |x: f32, y: f32| point(px(x), px(y));
+    let radii = point(px(round), px(round));
+    let (left, top, right, bottom) = (crop.x, crop.y, crop.right(), crop.bottom());
+    for (corner, from, to) in [
+        ((left, top), (left, top + round), (left + round, top)),
+        ((right, top), (right - round, top), (right, top + round)),
+        ((right, bottom), (right, bottom - round), (right - round, bottom)),
+        ((left, bottom), (left + round, bottom), (left, bottom - round)),
+    ] {
+        path.move_to(at(corner.0, corner.1));
+        path.line_to(at(from.0, from.1));
+        path.arc_to(radii, px(0.), false, true, at(to.0, to.1));
+        path.close();
+    }
+    path.build().ok()
 }
 
 /// The four lines of a frame two points thick, around an edge

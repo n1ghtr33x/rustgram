@@ -936,7 +936,7 @@ pub fn draw(
                             let at = find(&laid, event.position).1.filter(|_| !hidden);
                             let link = at.and_then(|at| link_at(&entities, at)).cloned();
                             if let Some(link) = link {
-                                let _ = view.update(cx, |this, cx| this.follow(link, window, cx));
+                                let _ = view.update(cx, |this, cx| this.follow_of(key.0, link, window, cx));
                             }
                         }
                         if event.button != MouseButton::Left {
@@ -969,7 +969,7 @@ pub fn draw(
                         }
                         drop(state);
                         if let Some(link) = link_at(&entities, at).cloned() {
-                            let _ = view.update(cx, |this, cx| this.follow(link, window, cx));
+                            let _ = view.update(cx, |this, cx| this.follow_of(key.0, link, window, cx));
                         } else if let Some(code) = within(&Kind::Code) {
                             let code = text.get(code.range.clone()).unwrap_or_default().to_string();
                             let _ = view.update(cx, |this, cx| this.copy_code(key, code, cx));

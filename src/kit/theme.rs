@@ -398,7 +398,7 @@ pub fn c(name: &str) -> Hsla {
 }
 
 /// Telegram's mapping from a peer id to one of its eight palette entries.
-fn peer_index(id: i64) -> usize {
+pub fn peer_index(id: i64) -> usize {
     entry(accent(id))
 }
 

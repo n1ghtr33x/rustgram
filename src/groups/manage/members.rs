@@ -127,10 +127,7 @@ impl Rustgram {
             "member-profile",
             "menu_profile",
             "lng_context_view_profile",
-            Box::new(move |this, window, cx| {
-                this.close_boxes(window, cx);
-                this.open_profile(member, cx)
-            }),
+            Box::new(move |this, window, cx| this.card_open(member, window, cx)),
         );
         let free = self.may_limit(chat, member);
         let admin = matches!(status, Some(Status::Administrator(_)));
@@ -181,8 +178,7 @@ impl Rustgram {
                 .child(emoji::rich(&words));
             items.push(info.on_click(cx.listener(move |this, _, window, cx| {
                 this.member_menu = None;
-                this.close_boxes(window, cx);
-                this.open_profile(by, cx);
+                this.card_open(by, window, cx);
             })));
         }
         Some(popup(

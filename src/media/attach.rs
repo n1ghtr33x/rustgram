@@ -3,6 +3,7 @@
 use crate::kit::lang::say;
 use crate::{
     editor::{Edits, Scene, can_edit, opens},
+    kit::backdrop,
     kit::field::field,
     kit::icons::icon,
     kit::lang::{t, tf},
@@ -209,7 +210,7 @@ pub fn prepare(source: &Source, dir: &Path) -> Result<Attachment> {
     ensure!(meta.is_file() && meta.len() > 0, "not a file, or an empty one");
     let size = meta.len() as i64;
     let ready = if is_picture(&path) {
-        fs::read(&path).map_err(Into::into).and_then(|bytes| prepare_photo(bytes, dir))
+        backdrop::file_bytes(&path).and_then(|bytes| prepare_photo(bytes, dir))
     } else if video::can_send(&path) {
         prepare_video(&path, dir)
     } else {
@@ -222,13 +223,21 @@ pub fn prepare(source: &Source, dir: &Path) -> Result<Attachment> {
     Ok(Attachment { original: path, size, ..ready })
 }
 
-/// Turns the picture upright, puts it on white, because JPEG has no
-/// transparency, and shrinks it to the size that `fit` tells.
-pub fn upright(bytes: Vec<u8>, fit: impl Fn(u32, u32) -> (u32, u32)) -> Result<RgbImage> {
+/// A picture as it is to be seen. How large it is, is looked at before anything
+/// of it is unpacked: a small file may hold more than there is memory.
+pub fn unpacked(bytes: Vec<u8>) -> Result<DynamicImage> {
+    backdrop::fits(&bytes)?;
     let mut decoder = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?.into_decoder()?;
     let orientation = decoder.orientation()?;
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
+    Ok(image)
+}
+
+/// Turns the picture upright, puts it on white, because JPEG has no
+/// transparency, and shrinks it to the size that `fit` tells.
+pub fn upright(bytes: Vec<u8>, fit: impl Fn(u32, u32) -> (u32, u32)) -> Result<RgbImage> {
+    let mut image = unpacked(bytes)?;
     let (width, height) = fit(image.width(), image.height());
     if width < image.width() || height < image.height() {
         image = image.thumbnail(width, height);
@@ -500,7 +509,7 @@ impl Rustgram {
             // ponytail: the middle of the picture in the shape of the film, in
             // Telegram the editor opens for choosing that part.
             let work = cx.background_executor().spawn(async move {
-                let whole = DynamicImage::ImageRgb8(upright(fs::read(path)?, |w, h| (w, h))?);
+                let whole = DynamicImage::ImageRgb8(upright(backdrop::file_bytes(&path)?, |w, h| (w, h))?);
                 let part = whole.resize_to_fill(width.max(1), height.max(1), image::imageops::FilterType::Triangle);
                 store(&part.to_rgb8(), &outgoing())
             });
@@ -888,6 +897,11 @@ mod tests {
         // Fully transparent becomes white.
         assert!(saved.get_pixel(5, 5).0.iter().all(|v| *v > 250));
         assert!(prepare(&Source::Bytes(b"not a picture".to_vec()), &dir).is_err());
+        // A picture of 60000 by 60000 points, of which there is only the beginning
+        let numbers = [0u32, 0, 54, 40, 60_000, 60_000, 24 << 16 | 1, 0, 0, 0, 0, 0, 0];
+        let huge: Vec<u8> = b"BM".iter().copied().chain(numbers.iter().flat_map(|number| number.to_le_bytes())).collect();
+        let refused = prepare(&Source::Bytes(huge), &dir).err().unwrap().to_string();
+        assert!(refused.contains("too large: 60000x60000"), "{refused}");
 
         let film = dir.join("film.mp4");
         video::write_sample(&film, 640, 480, 1);

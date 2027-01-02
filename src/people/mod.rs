@@ -1,7 +1,9 @@
 //! People: profiles, contacts and what they show about themselves.
 
 pub mod actions;
+pub mod card;
 pub mod contacts;
+pub mod face;
 pub mod fields;
 pub mod invite;
 pub mod loading;

@@ -1,5 +1,4 @@
-//! The reaction of a double click, signing in to sites with a bot's button and
-//! one's own picture for a contact.
+//! The reaction of a double click and signing in to sites with a bot's button.
 
 use crate::{
     kit::boxes::{Dialog, button, checkbox, label_rich},
@@ -8,7 +7,7 @@ use crate::{
     kit::lang::{say, t, tf},
     telegram::model::ReactionKind,
     messages::rich::Link,
-    settings::window::{row, toggle},
+    settings::window::toggle,
     kit::theme::c,
     ui::{Rustgram, rounded_avatar},
 };
@@ -411,35 +410,6 @@ impl Rustgram {
         .detach();
     }
 
-    /// What can be done with the picture of a contact.
-    pub fn face_box(&self, user: i64, cx: &mut Context<Self>) -> Div {
-        let line = |id: &'static str, label: &'static str| row(id, label, String::new());
-        let pick = |id, label, suggest| {
-            line(id, label).on_click(cx.listener(move |this, _, window, cx| {
-                this.close_dialog(window, cx);
-                this.suggesting = suggest;
-                this.pick_picture(user, window, cx);
-            }))
-        };
-        let note = t("own_only_you_see_your");
-        div()
-            .mx(px(-22.))
-            .child(pick("face-own", t("own_set_your_own_photo"), false))
-            .child(pick("face-offer", t("own_suggest_a_photo"), true))
-            .child(line("face-reset", t("own_bring_back_the_photo")).on_click(cx.listener(
-                move |this, _, window, cx| {
-                    this.close_dialog(window, cx);
-                    if let Some(client) = this.client() {
-                        let request =
-                            functions::set_user_personal_profile_photo(user, None, client);
-                        this.attempt(t("own_could_not_bring_the"), cx, request);
-                    }
-                },
-            )))
-            .child(
-                div().px(px(22.)).pt(px(8.)).text_color(c("windowSubTextFg")).child(note),
-            )
-    }
 }
 
 #[cfg(test)]

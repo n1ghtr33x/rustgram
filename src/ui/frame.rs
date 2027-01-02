@@ -106,6 +106,7 @@ impl Render for Rustgram {
                             c("mediaPlayerBg"),
                             self.player_bar(main, scale, cx),
                         ))
+                        .child(anim::fold("export-in", crate::export::BAR, c("mediaPlayerBg"), self.export_bar(main, cx)))
                         .child(
                             div()
                                 .flex_1()
@@ -380,6 +381,9 @@ impl Render for Rustgram {
             .children(photos)
             .children(self.invited_panel(scale, cx))
             .children(dialog)
+            .children(self.face_menu(scale, cx))
+            .children(self.card_menu(scale, cx))
+            .children(self.programs_menu(scale, cx))
             // That of a photo to be sent is drawn with its box.
             .children(if self.photos.is_empty() { self.editor_layer() } else { None })
             .children(look)
@@ -399,7 +403,10 @@ impl Rustgram {
     pub fn key_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let search = self.search.focus_handle(cx).is_focused(window);
         crate::app::carry_out::forget();
-        if self.menu_back()
+        if self.faces.shut()
+            || self.card_menu_shut()
+            || self.programs_shut(cx)
+            || self.menu_back()
             || self.chips_key("escape", window, cx)
             || self.take_hints()
             || self.take_inline()

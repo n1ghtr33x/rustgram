@@ -67,7 +67,7 @@ fn fill(fill: &BackgroundFill) -> (Vec<u32>, i32) {
 }
 
 /// How Telegram is told about colours
-fn filled(paper: &Paper) -> BackgroundFill {
+pub fn filled(paper: &Paper) -> BackgroundFill {
     let colors: Vec<i32> = paper.colors.iter().map(|color| *color as i32).collect();
     match colors[..] {
         [] => BackgroundFill::Solid(types::BackgroundFillSolid { color: 0 }),

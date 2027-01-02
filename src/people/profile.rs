@@ -224,6 +224,9 @@ pub struct Profile {
     /// How many groups there are in common, with those not loaded yet
     pub common: i32,
     pub loading: bool,
+    /// Whether the first photo was set by the user, and whether the last one is
+    /// the public one. Only the short card has them.
+    pub marked: (bool, bool),
     scroll: ScrollHandle,
     /// The wheel moves the page: since when, from where and to where
     roll: Rc<Cell<Option<(Instant, f32, f32)>>>,
@@ -299,6 +302,20 @@ impl Rustgram {
     /// The profile of a chat, or of one topic of a forum
     pub fn open_profile_of(&mut self, peer: i64, topic: i32, cx: &mut Context<Self>) {
         self.drawer = false;
+        self.profile = Some(self.profile_new(peer, topic));
+        let group = self.chat(peer).is_some_and(|chat| chat.kind != ChatKind::Private);
+        if group && self.td.is_none() {
+            self.load_known(peer, cx);
+        }
+        self.load_page(peer, false, cx);
+        if topic == 0 {
+            self.count_stories(peer, cx);
+        }
+        cx.notify();
+    }
+
+    /// What is known about a chat or a person before Telegram is asked
+    pub fn profile_new(&self, peer: i64, topic: i32) -> Profile {
         let user = self.chat(peer).map_or(peer, |chat| chat.peer);
         let person = self.is_person(peer);
         let mut profile = Profile {
@@ -326,6 +343,7 @@ impl Rustgram {
             topic,
             common: 0,
             loading: false,
+            marked: Default::default(),
             scroll: ScrollHandle::new(),
             roll: Rc::default(),
         };
@@ -357,16 +375,7 @@ impl Rustgram {
                 }
             }
         }
-        self.profile = Some(profile);
-        let group = self.chat(peer).is_some_and(|chat| chat.kind != ChatKind::Private);
-        if group && self.td.is_none() {
-            self.load_known(peer, cx);
-        }
-        self.load_page(peer, cx);
-        if topic == 0 {
-            self.count_stories(peer, cx);
-        }
-        cx.notify();
+        profile
     }
 
     /// One step back in the profile, or out of it. Returns whether there was one.
@@ -961,11 +970,23 @@ impl Rustgram {
     }
 
     pub fn open_peer(&mut self, peer: i64, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_peer_then(peer, |_, _, _| {}, window, cx)
+    }
+
+    /// The same, and `then` when the chat was opened, which may be later.
+    pub fn open_peer_then(
+        &mut self,
+        peer: i64,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.drawer = false;
         if self.chat(peer).is_some() {
             self.open(peer, window, cx);
+            then(self, window, cx);
         } else if self.people.contains_key(&peer) {
-            self.write_to(peer, window, cx);
+            self.write_to_then(peer, then, window, cx);
         } else {
             self.notify_user(t("own_the_chat_is_still").into(), cx);
         }

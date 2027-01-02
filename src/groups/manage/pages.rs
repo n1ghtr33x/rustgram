@@ -6,6 +6,7 @@ use crate::{
     kit::field::field,
     kit::scroll::scrolled,
     messages::later::small,
+    people::face::Whose,
     premium::boost::Need,
     settings::window::{danger, gap, note, page_row, toggle_named},
 };
@@ -327,7 +328,9 @@ impl Rustgram {
         let photo = power.info.then(|| {
             let label = t("lng_attach_photo");
             page_row("photo", "menu_image", label, String::new(), scale)
-                .on_click(cx.listener(move |this, _, window, cx| this.pick_picture(chat, window, cx)))
+                .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                    this.face_ask(Whose::group(chat), event.position(), cx)
+                }))
         });
         let fields = power.info.then(|| {
             let fields = div().px(px(24.)).pb(px(12.));

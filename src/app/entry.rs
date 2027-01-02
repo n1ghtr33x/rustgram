@@ -9,9 +9,10 @@ use crate::{
     app::login::Login,
     app::phone::Phone,
     app::safety::{EMAIL_WAIT, What},
+    people::face::{Photo, Whose},
     ui::Rustgram,
 };
-use gpui::{AppContext, Context, Entity, FocusHandle, Focusable, Window};
+use gpui::{AppContext, Context, Entity, FocusHandle, Focusable, Pixels, Point, Window};
 use std::{
     path::PathBuf,
     rc::Rc,
@@ -19,8 +20,7 @@ use std::{
 };
 use tdlib_rs::{
     enums::{
-        AuthenticationCodeType, AuthorizationState, EmailAddressAuthentication, EmailAddressResetState, InputChatPhoto,
-        InputFile,
+        AuthenticationCodeType, AuthorizationState, EmailAddressAuthentication, EmailAddressResetState,
     },
     functions, types,
 };
@@ -467,9 +467,9 @@ impl Rustgram {
 
     /// The circle beside the names. The window of Windows for files is not
     /// for the example.
-    pub fn entry_picture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn entry_picture(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         match self.client() {
-            Some(_) => self.pick_picture(0, window, cx),
+            Some(_) => self.face_ask(Whose::default(), at, cx),
             None => self.notify_user(t("own_in_the_example_windows").into(), cx),
         }
     }
@@ -488,8 +488,7 @@ impl Rustgram {
     /// The new account gets its picture.
     pub fn entry_send_picture(&mut self, cx: &mut Context<Self>) {
         let Some((path, client)) = self.safety.picture.take().zip(self.client()) else { return };
-        let photo = InputFile::Local(types::InputFileLocal { path: path.to_string_lossy().into_owned() });
-        let photo = InputChatPhoto::Static(types::InputChatPhotoStatic { photo });
+        let photo = Photo::of(path).input();
         self.attempt(t("own_could_not_set_the_photo"), cx, functions::set_profile_photo(photo, false, client));
     }
 

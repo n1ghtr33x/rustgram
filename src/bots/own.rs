@@ -4,6 +4,7 @@
 
 use crate::{
     bots::asks::Goal,
+    people::face::Whose,
     kit::{
         field::field as input_field,
         input::TextInput,
@@ -154,9 +155,8 @@ impl Rustgram {
             let line = div().id(id).py(px(4.)).cursor_pointer().text_color(c("windowActiveTextFg"));
             line.hover(|el| el.underline()).child(t(words))
         };
-        let photo = line("own-photo", "lng_profile_set_photo_for").on_click(cx.listener(move |this, _, window, cx| {
-            this.close_dialog(window, cx);
-            this.pick_picture(bot, window, cx);
+        let photo = line("own-photo", "lng_profile_set_photo_for").on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+            this.face_ask(Whose::of(bot), event.position(), cx)
         }));
         let money = line("own-money", "lng_manage_peer_bot_balance").on_click(cx.listener(move |this, _, window, cx| {
             this.close_dialog(window, cx);

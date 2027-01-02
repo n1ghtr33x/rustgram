@@ -238,10 +238,7 @@ impl Rustgram {
                 let link = format!("t.me/{}", self.public_link(id));
                 person_row(format!("public-{id}"), self.speaker_face(id, 42.), &self.name_seen(id), link)
                     .child(free)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.close_boxes(window, cx);
-                        this.open_profile(id, cx);
-                    }))
+                    .on_click(cx.listener(move |this, _, window, cx| this.card_open(id, window, cx)))
             })
             .collect();
         div()

@@ -100,8 +100,22 @@ impl Rustgram {
         state.picked(key, self.translated_text(key.0, message).unwrap_or(&message.text))
     }
 
-    /// A click on a link in a message.
+    /// A click on a link that stands in no chat.
     pub fn follow(&mut self, link: Link, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow_of(0, link, window, cx)
+    }
+
+    /// A click on a link in a message, or in what a bot or a person says about
+    /// itself. `chat` is whose words these are: another one may be open.
+    pub fn follow_of(&mut self, chat: i64, link: Link, window: &mut Window, cx: &mut Context<Self>) {
+        // What a link of the short card leads to would open under it.
+        let leads = match &link {
+            Link::Url(url) | Link::Hidden(url) => is_telegram(url),
+            link => matches!(link, Link::User(_) | Link::Mention(_) | Link::Tag(_) | Link::Command(_)),
+        };
+        if leads && matches!(self.dialog, Some(Dialog::Card)) {
+            self.close_boxes(window, cx);
+        }
         if self.story.is_some() && self.story_link(&link, window, cx) || self.log_link(&link, cx) {
             return;
         }
@@ -128,9 +142,19 @@ impl Rustgram {
                 self.forums.open = None;
                 self.search.update(cx, |search, cx| search.set(&tag, cx));
             }
+            // BotCommandClickHandler: it goes to the chat that it stands in,
+            // which is opened for that, and nowhere when there is none.
             Link::Command(command) => {
-                if self.can_write() {
-                    self.send_plain(command, cx);
+                // Only there: it may open later, or not at all.
+                let send = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+                    if this.selected == Some(chat) && this.can_write() {
+                        this.send_plain(command, cx);
+                    }
+                };
+                match chat {
+                    0 => {}
+                    chat if self.selected == Some(chat) => send(self, window, cx),
+                    chat => self.open_peer_then(chat, send, window, cx),
                 }
             }
             Link::Email(address) => {

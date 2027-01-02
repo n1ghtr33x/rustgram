@@ -211,6 +211,11 @@ fn put(window: HWND, [left, top, width, height]: [i32; 4], cx: &App) {
     .detach();
 }
 
+pub fn is_minimized(window: &Window) -> bool {
+    // SAFETY: any handle will do.
+    hidden::handle(window).is_some_and(|handle| unsafe { IsIconic(HWND(handle as *mut _)).as_bool() })
+}
+
 /// Windows moves the window with the mouse, whose button is down, as if it
 /// had been pressed on the title: startSystemMove.
 pub fn drag(window: &Window, cx: &App) {

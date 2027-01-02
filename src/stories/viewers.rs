@@ -340,10 +340,7 @@ impl Rustgram {
                         cx.notify();
                     }),
                 )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.close_story(window, cx);
-                    this.open_peer(id, window, cx);
-                }))
+                .on_click(cx.listener(move |this, _, window, cx| this.card_open(id, window, cx)))
         });
         let rows: Vec<_> = rows.collect();
         let order = div()

@@ -10,6 +10,7 @@ use crate::{
     kit::icons::icon,
     kit::lang::tf,
     kit::theme::c,
+    people::face::Whose,
     settings::account::Step,
     ui::avatar,
 };
@@ -317,9 +318,8 @@ impl Rustgram {
             gap().into_any_element(),
             row("public-photo", label, String::new())
                 .children(face)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.change_settings(|settings| settings.public_next = true, cx);
-                    this.pick_picture(0, window, cx)
+                .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
+                    this.face_ask(Whose { public: true, ..Whose::default() }, event.position(), cx)
                 }))
                 .into_any_element(),
         ];

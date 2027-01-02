@@ -404,6 +404,17 @@ fn stretched(small: &Rgb32FImage, x: f32, y: f32) -> [f32; 3] {
     })
 }
 
+/// GenerateGradient for a square, turned by 45 degrees as PreviewPainter of a
+/// photo has it
+pub fn gradient(colors: &[u32], side: u32) -> RgbImage {
+    // A free gradient stands so after that many messages.
+    let small = fill(colors, 45, 14);
+    let place = |at: u32| (at as f32 + 0.5) / side as f32;
+    RgbImage::from_fn(side, side, |x, y| {
+        Rgb(stretched(&small, place(x), place(y)).map(|value| (value + grain(x, y)).round().clamp(0., 255.) as u8))
+    })
+}
+
 /// Less than a step of brightness, different at every point. Added before a
 /// colour is rounded it leaves no bands in a gradient, which is what
 /// DitherImage is for; that one moves points about instead.
@@ -718,7 +729,6 @@ async fn load(picture: &Picture, pattern: bool, blurred: bool, svg: &SvgRenderer
     }
     let Picture::File(path) = picture else { bail!("the usual pattern is no picture") };
     let bytes = file_bytes(path)?;
-    fits(&bytes)?;
     let side = |w: u32, h: u32| (w.min(LONGEST), h.min(LONGEST));
     let photo = middle(attach::upright(bytes, side)?);
     let photo = Loaded::Photo(if blurred { blur(photo) } else { photo });

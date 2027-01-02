@@ -19,6 +19,7 @@ pub mod notify;
 pub mod outside;
 pub mod passkey;
 pub mod phone;
+pub mod programs;
 pub mod protocol;
 pub mod restart;
 pub mod rooms;

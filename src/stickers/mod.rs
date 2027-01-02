@@ -2,6 +2,7 @@
 
 pub mod ask;
 pub mod custom;
+pub mod face_maker;
 pub mod footer;
 pub mod group_set;
 pub mod keys;

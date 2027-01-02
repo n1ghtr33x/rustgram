@@ -7,6 +7,7 @@ mod business;
 mod calls;
 mod chats;
 mod editor;
+mod export;
 mod gifts;
 mod groups;
 mod kit;
@@ -175,7 +176,7 @@ fn main() {
                         std::env::args().find_map(|arg| Some(arg.strip_prefix("--picture=")?.into()));
                     if let Some(path) = picture {
                         app.open_settings(window, cx);
-                        app.use_picture(path, 0, window, cx);
+                        app.use_picture(path, Default::default(), window, cx);
                     }
                     // `--room` joins a made-up group call, `--room=list` without a film.
                     let quiet = std::env::args().any(|arg| arg == "--room=list");
@@ -202,6 +203,10 @@ fn main() {
                     let video = std::env::args().any(|arg| arg == "--call=video");
                     if video || std::env::args().any(|arg| arg == "--call") {
                         app.show_demo_call(video, cx);
+                    }
+                    // `--programs` shows the menu «Open with» with made-up ones.
+                    if std::env::args().any(|arg| arg == "--programs") {
+                        app.show_demo_programs(cx);
                     }
                     });
                     // `--notify` shows notifications about the made-up chats,

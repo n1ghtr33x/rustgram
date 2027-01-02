@@ -255,9 +255,8 @@ pub struct Settings {
     newcomers: Option<types::NewChatPrivacySettings>,
     gifts: Option<types::GiftSettings>,
     /// The picture for those from whom the others are hidden: its id and
-    /// file, if there is one. The next one that is chosen is for them too.
+    /// file, if there is one.
     pub public_photo: Option<Option<(i64, i32)>>,
-    pub public_next: bool,
     pub blocked: privacy::Blocked,
     pub sessions: Option<Vec<types::Session>>,
     pub password: Option<types::PasswordState>,

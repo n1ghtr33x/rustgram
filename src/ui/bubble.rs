@@ -46,6 +46,8 @@ pub struct RowMore {
     pub flights: crate::messages::sending::Flights,
     /// The deleted ones that fall to dust, and how long their rows take to close
     pub dusty: HashMap<i64, u64>,
+    /// The one that shakes: a picture of it is seen in its place.
+    pub shaken: Option<i64>,
     /// What stands beside the names
     pub marks: crate::messages::ranks::Marks,
     /// The polls whose results are on their way

@@ -316,7 +316,8 @@ impl Rustgram {
             let words = t("own_export_chat_history");
             items.push(menu_item("chat-export", "menu_export", words, scale).on_click(
                 cx.listener(move |this, _, window, cx| {
-                    this.ask(Dialog::Export { chat: id }, window, cx)
+                    this.chat_menu = None;
+                    this.export_ask(crate::export::What::Chat { chat: id, topic: None }, window, cx)
                 }),
             ));
         }
