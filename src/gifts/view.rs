@@ -208,6 +208,22 @@ pub fn steps(view: &View, worn: i64) -> Vec<Step> {
     steps
 }
 
+/// The status that a gift makes
+pub fn worn_status(gift: &types::UpgradedGift) -> types::EmojiStatusTypeUpgradedGift {
+    let emoji = |sticker: &types::Sticker| match &sticker.full_type {
+        tdlib_rs::enums::StickerFullType::CustomEmoji(kind) => kind.custom_emoji_id,
+        _ => 0,
+    };
+    types::EmojiStatusTypeUpgradedGift {
+        upgraded_gift_id: gift.id,
+        gift_title: gift.title.clone(),
+        gift_name: gift.name.clone(),
+        model_custom_emoji_id: emoji(&gift.model.sticker),
+        symbol_custom_emoji_id: emoji(&gift.symbol.sticker),
+        backdrop_colors: gift.backdrop.colors.clone(),
+    }
+}
+
 /// What the main button does, where it is not just «OK»
 pub fn main_step(view: &View) -> Option<Step> {
     match unique(&view.gift) {
@@ -440,23 +456,19 @@ impl Rustgram {
     }
 
     pub(super) fn gift_put_on(&mut self, owner: i64, gift: &types::UpgradedGift, on: bool, cx: &mut Context<Self>) {
-        let colors = gift.backdrop.colors.clone();
-        let emoji = |sticker: &types::Sticker| match &sticker.full_type {
-            tdlib_rs::enums::StickerFullType::CustomEmoji(kind) => kind.custom_emoji_id,
-            _ => 0,
-        };
-        let status = on.then(|| types::EmojiStatus {
-            r#type: EmojiStatusType::UpgradedGift(types::EmojiStatusTypeUpgradedGift {
-                upgraded_gift_id: gift.id,
-                gift_title: gift.title.clone(),
-                gift_name: gift.name.clone(),
-                model_custom_emoji_id: emoji(&gift.model.sticker),
-                symbol_custom_emoji_id: emoji(&gift.symbol.sticker),
-                backdrop_colors: colors,
-            }),
-            expiration_date: 0,
-        });
         let words = tf(if on { "lng_gift_wear_start_toast" } else { "lng_gift_wear_end_toast" }, &[("name", &name(gift))]);
+        self.gift_put_status(owner, on.then(|| worn_status(gift)), words, cx);
+    }
+
+    /// A gift after the name, as the list of one's statuses has it
+    pub fn gift_put_status(
+        &mut self,
+        owner: i64,
+        gift: Option<types::EmojiStatusTypeUpgradedGift>,
+        words: String,
+        cx: &mut Context<Self>,
+    ) {
+        let status = gift.map(|gift| types::EmojiStatus { r#type: EmojiStatusType::UpgradedGift(gift), expiration_date: 0 });
         let Some(client) = self.client() else {
             self.set_status_emoji(owner, status.as_ref(), cx);
             return self.notify_user(words, cx);

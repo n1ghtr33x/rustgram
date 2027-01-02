@@ -30,8 +30,8 @@ use tdlib_rs::{
     functions, types,
 };
 
-/// How long one of the examples is shown: kPreviewPeriod
-const PERIOD: Duration = Duration::from_secs(3);
+/// For how many seconds one of the examples is shown: kSwitchTimeout
+const PERIOD: usize = 3;
 
 #[derive(Clone)]
 pub struct Rise {
@@ -51,13 +51,15 @@ pub struct Rise {
     own: bool,
     looks: Option<Arc<types::GiftUpgradePreview>>,
     failed: Option<String>,
+    /// The seconds since the box is open
     turn: usize,
+    /// The moment whose price is on the button: that price is paid.
+    at: i64,
 }
 
 /// Every model, backdrop and symbol a gift can get
 #[derive(Clone)]
 pub struct Variants {
-    gift: i64,
     found: Option<Arc<types::GiftUpgradeVariants>>,
     failed: Option<String>,
     tab: usize,
@@ -80,12 +82,13 @@ fn clock(seconds: i64) -> String {
 }
 
 impl Rise {
-    fn price(&self, now: i64) -> (Sum, Option<i64>) {
+    /// The price that the box shows, and when it goes down
+    fn price(&self) -> (Sum, Option<i64>) {
         if self.paid {
             return (Sum::Free, None);
         }
         let changes = self.looks.as_ref().map_or(&[][..], |looks| &looks.next_prices);
-        let (stars, next) = cost(changes, self.kind.upgrade_star_count, now);
+        let (stars, next) = cost(changes, self.kind.upgrade_star_count, self.at);
         (Sum::Stars(stars), next)
     }
 }
@@ -108,16 +111,17 @@ impl Rustgram {
             looks: None,
             failed: None,
             turn: 0,
+            at: now(),
         };
         let id = kind.id;
         let serial = self.gift_open(Page::Rise(rise), window, cx);
         cx.spawn(async move |this, cx| {
-            // The next example comes until the box is closed.
+            // The clock goes and the examples come until the box is closed.
             loop {
-                cx.background_executor().timer(PERIOD).await;
+                cx.background_executor().timer(Duration::from_secs(1)).await;
                 let goes = this.update(cx, |this, cx| {
                     let Some(Page::Rise(rise)) = this.gift_page(serial) else { return false };
-                    rise.turn += 1;
+                    (rise.turn, rise.at) = (rise.turn + 1, now());
                     cx.notify();
                     true
                 });
@@ -158,7 +162,7 @@ impl Rustgram {
         if rise.looks.is_none() {
             return;
         }
-        let (price, _) = rise.price(now());
+        let (price, _) = rise.price();
         let (act, done) = match rise.id.is_empty() {
             false => (Act::Upgrade { id: rise.id, keep: rise.keep == Some(true) }, t("lng_gift_upgraded_title").to_string()),
             true => {
@@ -174,7 +178,7 @@ impl Rustgram {
 
     /// Everything a gift can become: StarGiftPreviewBox
     pub(super) fn gift_variants(&mut self, gift: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let serial = self.gift_open(Page::Variants(Variants { gift, found: None, failed: None, tab: 0 }), window, cx);
+        let serial = self.gift_open(Page::Variants(Variants { found: None, failed: None, tab: 0 }), window, cx);
         let put = move |this: &mut Self, found: Result<types::GiftUpgradeVariants, types::Error>, cx: &mut Context<Self>| {
             let pictures: Vec<types::Sticker> = found.as_ref().map_or(Vec::new(), |all| {
                 all.models.iter().map(|one| one.sticker.clone()).chain(all.symbols.iter().map(|one| one.sticker.clone())).collect()
@@ -209,7 +213,7 @@ impl Rustgram {
             _ => tf("lng_gift_upgrade_preview_about", &[("name", &name)]),
         };
         let example = rise.looks.as_ref().and_then(|looks| {
-            let at = rise.turn;
+            let at = rise.turn / PERIOD;
             let one = |count: usize| at % count.max(1);
             let model = looks.models.get(one(looks.models.len()))?;
             let symbol = looks.symbols.get(one(looks.symbols.len()))?;
@@ -257,15 +261,15 @@ impl Rustgram {
             };
             div().px(px(24.)).pt(px(14.)).child(checkbox("gift-keep", t(words).into(), on, pixels()).on_click(cx.listener(
                 move |this, _, _, cx| {
-                    let waits = this.star_bill(serial).is_some_and(|bill| bill.busy.is_some());
-                    if let Some(Page::Rise(rise)) = this.gift_page(serial).filter(|_| !waits) {
-                        rise.keep = Some(!on);
-                    }
-                    cx.notify();
+                    this.gift_turn(serial, cx, |page| {
+                        if let Page::Rise(rise) = page {
+                            rise.keep = Some(!on);
+                        }
+                    })
                 },
             )))
         });
-        let (price, next) = rise.price(now());
+        let (price, next) = rise.price();
         let button = match price.text() {
             None => t("lng_gift_upgrade_free").to_string(),
             Some(price) => tf("lng_gift_upgrade_button", &[("price", &price)]),
@@ -321,7 +325,7 @@ impl Rustgram {
                     cx.notify();
                 }))
         });
-        let (columns, side) = grid(WIDE, 100.);
+        let (_, side) = grid(WIDE, 100.);
         let tile = |picture: Div, name: &str, rare: &UpgradedGiftAttributeRarity| {
             div()
                 .relative()
@@ -364,7 +368,6 @@ impl Rustgram {
             .px(px(11.))
             .pb(px(12.))
             .child(div().flex().flex_wrap().gap(px(10.)).children(tiles));
-        let _ = (columns, page.gift);
         sheet
             .child(div().pb(px(10.)).flex().justify_center().gap(px(2.)).children(tabs))
             .child(scroll::scrolled("gift-variants-scroll", list, |bar| bar.solid()))

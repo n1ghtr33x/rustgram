@@ -303,7 +303,7 @@ impl Rustgram {
             .collect();
         found.sort_by_key(|(_, person)| person.name.to_lowercase());
         // ponytail: the first two hundred; the field above narrows them
-        let mut row = |id: i64, person: &crate::people::profile::Person, status: String| {
+        let row = |id: i64, person: &crate::people::profile::Person, status: String| {
             let face = avatar(id, &person.name, self.files.get(&person.photo), 42.);
             person_row(format!("star-friend-{id}"), face, &person.name, status)
                 .on_click(cx.listener(move |this, _, window, cx| pick(this, serial, id, window, cx)))
