@@ -570,16 +570,18 @@ impl Rustgram {
         let mut from = Some(day("export-from", Page::From, take.from, "lng_export_beginning", cx));
         let mut till = Some(day("export-till", Page::Till, take.till, "lng_export_end", cx));
         let words = tf("lng_export_limits", &[("from", "\u{1}"), ("till", "\u{2}")]);
-        let mut row = div().flex().flex_wrap().gap(px(4.));
+        // The words between the links bring their own spaces, which a line of
+        // its own would lose at its end.
+        let plain = |words: &str| (!words.is_empty()).then(|| div().child(words.replace(' ', "\u{a0}")));
+        let mut row = div().flex().flex_wrap();
         let mut rest = words.as_str();
         while let Some(at) = rest.find(['\u{1}', '\u{2}']) {
             let (before, after) = rest.split_at(at);
             let first = after.starts_with('\u{1}');
-            row = row.when(!before.trim().is_empty(), |el| el.child(before.trim().to_string()));
-            row = row.children(if first { from.take() } else { till.take() });
+            row = row.children(plain(before)).children(if first { from.take() } else { till.take() });
             rest = &after[1..];
         }
-        row.when(!rest.trim().is_empty(), |el| el.child(rest.trim().to_string()))
+        row.children(plain(rest))
     }
 
     /// ProgressWidget
