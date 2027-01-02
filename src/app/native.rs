@@ -5,7 +5,7 @@ use crate::{
     app::{hidden, lock, taskbar, tray},
     kit::theme,
 };
-use gpui::{App, Window};
+use gpui::{App, Bounds, Pixels, Window, point, px, size};
 use std::sync::{
     LazyLock,
     atomic::{AtomicBool, Ordering::Relaxed},
@@ -34,9 +34,10 @@ use windows::{
 const OURS: usize = 1;
 
 /// What the listener remembers of its window: whether Windows draws the frame,
-/// and whether that one is dark
+/// whether that one is dark, and whether the window has had any frame yet
 const FRAME: usize = 1;
 const DARK: usize = 2;
+const SEEN: usize = 4;
 
 static FRAMED: AtomicBool = AtomicBool::new(false);
 
@@ -58,7 +59,7 @@ fn told(window: HWND) -> Option<usize> {
 /// Gives a window the frame that is wanted now. It is asked with every picture.
 pub fn keep_frame(window: &Window, cx: &App) {
     let Some(handle) = hidden::handle(window) else { return };
-    let wanted = if !framed() { 0 } else if theme::c("windowBg").l < 0.5 { FRAME | DARK } else { FRAME };
+    let wanted = SEEN | if !framed() { 0 } else if theme::c("windowBg").l < 0.5 { FRAME | DARK } else { FRAME };
     if told(HWND(handle as *mut _)).is_some_and(|told| told != wanted) {
         // Windows answers at once, when GPUI must not be busy.
         cx.spawn(async move |_| frame(HWND(handle as *mut _), wanted)).detach();
@@ -79,6 +80,37 @@ fn around(client: RECT, style: u32, looks: u32, dpi: u32, framed: bool) -> RECT 
     whole
 }
 
+/// The place that GPUI has to be told to put a window here again: what is drawn
+/// reaches the upper edge, and the other edges are shared out evenly among the
+/// sides. So does calculate_window_rect of its window.rs.
+fn told_as(whole: RECT, style: u32, looks: u32, dpi: u32) -> RECT {
+    let edges = around(RECT::default(), style, looks, dpi, false);
+    let (across, down) = (edges.right - edges.left, edges.bottom - edges.top);
+    RECT {
+        left: whole.left + across / 2,
+        top: whole.top + down / 2,
+        right: whole.right - (across - across / 2),
+        bottom: whole.bottom - (down - down / 2),
+    }
+}
+
+/// Where a window is, if Windows draws its frame. GPUI measures the edges when
+/// it likes, now with the title and now without it, and what it says of the
+/// place then makes the next window smaller or larger.
+pub fn place(window: &Window) -> Option<Bounds<Pixels>> {
+    let handle = HWND(hidden::handle(window)? as *mut _);
+    told(handle).filter(|told| told & FRAME != 0)?;
+    let mut about = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+    // SAFETY: questions about a window; one that is gone is an error.
+    let at = unsafe {
+        GetWindowPlacement(handle, &mut about).ok()?;
+        let [style, looks] = [GWL_STYLE, GWL_EXSTYLE].map(|what| GetWindowLongPtrW(handle, what) as u32);
+        told_as(about.rcNormalPosition, style, looks, GetDpiForWindow(handle))
+    };
+    let of = |n: i32| px(n as f32 / window.scale_factor());
+    Some(Bounds::new(point(of(at.left), of(at.top)), size(of(at.right - at.left), of(at.bottom - at.top))))
+}
+
 fn frame(window: HWND, wanted: usize) {
     let Some(old) = told(window).filter(|old| *old != wanted) else { return };
     // SAFETY: plain calls about a window of this thread, and one that is gone
@@ -91,6 +123,9 @@ fn frame(window: HWND, wanted: usize) {
             let _ = DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, (&raw const dark).cast(), size);
         }
         if (old ^ wanted) & FRAME == 0 {
+            if (old ^ wanted) & DARK == 0 {
+                return;
+            }
             // validateWindowTheme: the title is only painted anew with this.
             let active = usize::from(GetForegroundWindow() == window);
             SendMessageW(window, WM_NCACTIVATE, Some(WPARAM(1 - active)), Some(LPARAM(0)));
@@ -113,7 +148,9 @@ fn frame(window: HWND, wanted: usize) {
         }
         let mut flags = SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOZORDER;
         let usual = style & WS_THICKFRAME.0 != 0 && !IsZoomed(window).as_bool() && !IsIconic(window).as_bool();
-        if !usual {
+        // A new window has just come to the place of the last one, which had
+        // room for its frame already.
+        if !usual || old & SEEN == 0 {
             flags |= SWP_NOMOVE | SWP_NOSIZE;
         }
         let size = (whole.right - whole.left, whole.bottom - whole.top);
@@ -263,10 +300,20 @@ mod tests {
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 
     /// A window like those of GPUI, which is never shown: nothing but Windows
-    /// draws it, and it takes the title for itself when it is not listened to.
+    /// draws it, and it takes the title for itself when it is not listened to:
+    /// handle_calc_client_size.
     unsafe extern "system" fn bare(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         match message {
-            WM_NCCALCSIZE => LRESULT(0),
+            WM_NCCALCSIZE if w.0 != 0 => {
+                // SAFETY: Windows gives such a structure with this message.
+                unsafe {
+                    let sizes = l.0 as *mut NCCALCSIZE_PARAMS;
+                    let top = (*sizes).rgrc[0].top;
+                    let done = DefWindowProcW(window, message, w, l);
+                    (*sizes).rgrc[0].top = top;
+                    done
+                }
+            }
             WM_NCHITTEST => LRESULT(HTTOP as isize),
             // SAFETY: the same arguments.
             _ => unsafe { DefWindowProcW(window, message, w, l) },
@@ -285,9 +332,9 @@ mod tests {
         assert_eq!(growth([0, 1920], screen, [392, 292]), None);
     }
 
-    #[test]
-    fn windows_draws_the_frame_when_it_is_told_to() {
-        // SAFETY: the window belongs to the thread of the test.
+    /// One of them. It belongs to the thread of the test.
+    fn made() -> HWND {
+        // SAFETY: the names are static, and a class that is there already is an error.
         unsafe {
             let module = GetModuleHandleW(None).unwrap();
             let name = w!("RustgramFrameTest");
@@ -299,8 +346,56 @@ mod tests {
             };
             RegisterClassW(&class);
             let (style, here) = (WS_OVERLAPPEDWINDOW, Some(module.into()));
-            let window =
-                CreateWindowExW(WINDOW_EX_STYLE(0), name, name, style, 300, 300, 600, 500, None, None, here, None).unwrap();
+            let window = CreateWindowExW(WINDOW_EX_STYLE(0), name, name, style, 300, 300, 600, 500, None, None, here, None).unwrap();
+            // notify_frame_changed: only now the title is taken.
+            SetWindowPos(window, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE).unwrap();
+            window
+        }
+    }
+
+    #[test]
+    fn a_window_is_where_it_was_after_each_launch() {
+        let side = |at: RECT| [at.left, at.top, at.right, at.bottom];
+        // A launch puts the window where the settings say, as GPUI does it,
+        // gives it a frame with the first picture, and writes down where it is.
+        let launch = |written: RECT, first: usize, then: Option<usize>| {
+            // SAFETY: the window belongs to the thread of the test.
+            unsafe {
+                let window = made();
+                let [style, looks] = [GWL_STYLE, GWL_EXSTYLE].map(|what| GetWindowLongPtrW(window, what) as u32);
+                let dpi = GetDpiForWindow(window);
+                let none = told_as(RECT::default(), style, looks, dpi);
+                let (w, h) = (written.right - written.left, written.bottom - written.top);
+                let (w, h) = (w - (none.right - none.left), h - (none.bottom - none.top));
+                SetWindowPos(window, None, written.left - none.left, written.top - none.top, w, h, SWP_NOACTIVATE).unwrap();
+                assert!(SetWindowSubclass(window, Some(on_message), OURS, 0).as_bool());
+                frame(window, SEEN | first);
+                then.into_iter().for_each(|then| frame(window, SEEN | then));
+                let mut whole = RECT::default();
+                GetWindowRect(window, &mut whole).unwrap();
+                DestroyWindow(window).unwrap();
+                told_as(whole, style, looks, dpi)
+            }
+        };
+        let start = RECT { left: 320, top: 340, right: 1120, bottom: 940 };
+        for kind in [0, FRAME, FRAME | DARK] {
+            let once = launch(start, kind, None);
+            assert_eq!((side(once), side(launch(once, kind, None))), (side(start), side(start)), "{kind}");
+        }
+        // The user turns the frame on, which makes room for the title, and the
+        // next launches find the window as it was left. Without it again it is
+        // as before.
+        let larger = launch(start, 0, Some(FRAME));
+        assert!(larger.top < start.top && larger.bottom == start.bottom, "{larger:?}");
+        assert_eq!(side(launch(larger, FRAME, None)), side(larger));
+        assert_eq!(side(launch(larger, FRAME, Some(0))), side(start));
+    }
+
+    #[test]
+    fn windows_draws_the_frame_when_it_is_told_to() {
+        // SAFETY: the window belongs to the thread of the test.
+        unsafe {
+            let window = made();
             let client = || {
                 let (mut client, mut at) = (RECT::default(), POINT::default());
                 GetClientRect(window, &mut client).unwrap();
@@ -311,16 +406,18 @@ mod tests {
                 let at = LPARAM(((y << 16) | (x & 0xFFFF)) as isize);
                 SendMessageW(window, WM_NCHITTEST, None, Some(at)).0 as u32
             };
+            let drawn = client();
+            assert_eq!(drawn.1, 300);
             // Nobody listens to this one.
             frame(window, FRAME);
-            assert_eq!((told(window), client()), (None, (300, 300, 600, 500)));
-            assert!(SetWindowSubclass(window, Some(on_message), OURS, 0).as_bool());
-            frame(window, FRAME | DARK);
+            assert_eq!((told(window), client()), (None, drawn));
+            assert!(SetWindowSubclass(window, Some(on_message), OURS, SEEN).as_bool());
+            frame(window, SEEN | FRAME | DARK);
             // What is drawn in it stays where it was, and the title is above it.
-            assert_eq!((told(window), client()), (Some(FRAME | DARK), (300, 300, 600, 500)));
+            assert_eq!((told(window), client()), (Some(SEEN | FRAME | DARK), drawn));
             assert_eq!((hit(500, 285), hit(500, 302), hit(500, 500)), (HTCAPTION, HTCLIENT, HTCLIENT));
-            frame(window, 0);
-            assert_eq!((told(window), hit(500, 302)), (Some(0), HTTOP));
+            frame(window, SEEN);
+            assert_eq!((told(window), hit(500, 302)), (Some(SEEN), HTTOP));
             DestroyWindow(window).unwrap();
         }
     }

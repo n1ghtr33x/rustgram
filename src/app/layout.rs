@@ -822,7 +822,7 @@ impl Rustgram {
             // Photos and videos only borrow the whole screen.
             WindowBounds::Fullscreen(_) => return false,
         };
-        let place = numbers(&bounds).map(f32::round);
+        let place = numbers(&crate::app::native::place(window).unwrap_or(bounds)).map(f32::round);
         if !usable(&place) || (self.layout.window, self.layout.maximized) == (Some(place), maximized)
         {
             return false;
