@@ -582,7 +582,7 @@ impl Rustgram {
     fn gift_shelf_view(&self, at: usize) -> Option<View> {
         let shelf = self.gifts.shelf.as_ref()?;
         let gift = shelf.gifts.get(at)?.clone();
-        Some(View { gift, owner: shelf.peer, mine: self.gift_mine(shelf.peer), sent: false })
+        Some(View { gift, owner: shelf.peer, mine: self.gift_mine(shelf.peer), sent: false, to: 0 })
     }
 
     fn gift_shelf_click(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -619,7 +619,8 @@ impl Rustgram {
                 }),
             ));
         }
-        items.push(menu_item("gift-into-new", "menu_add_to_folder", t("lng_gift_collection_new_button"), scale).on_click(cx.listener(
+        let new = t("lng_gift_collection_new_button");
+        items.push(menu_item("gift-into-new", "menu_add_to_folder", new, scale).on_click(cx.listener(
             move |this, _, window, cx| {
                 this.profile_menu = None;
                 this.gift_name_collection((0, Some(id.clone())), window, cx)

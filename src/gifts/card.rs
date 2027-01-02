@@ -37,9 +37,9 @@ pub fn card(message: &Message, context: &RowContext, window: &Window) -> Option<
 }
 
 /// The button of a card: 30 high, as wide as its words
-fn button(id: i64, words: &str, back: Hsla, ink: Hsla) -> Stateful<Div> {
+fn button(key: (&'static str, i64), words: &str, back: Hsla, ink: Hsla) -> Stateful<Div> {
     div()
-        .id(("gift-view", id as u64))
+        .id((key.0, key.1 as u64))
         .relative()
         .flex_none()
         .h(px(30.))
@@ -91,7 +91,21 @@ fn usual(message: &Message, texts: words::Card, context: &RowContext, wide: impl
                 div().w_full().mt(px(7.)).px(px(11.)).text_center().line_height(px(19.)).child(emoji::rich(&texts.about)),
             )
         })
-        .child(div().mt(px(10.)).child(button(message.id, texts.button, back, fg)))
+        .child(div().mt(px(10.)).flex().gap(px(8.)).children(match texts.asks && context.chosen.is_none() {
+            false => vec![button(("gift-view", message.id), texts.button, back, fg)],
+            true => [(false, "lng_action_gift_offer_decline"), (true, "lng_action_gift_offer_accept")]
+                .map(|(accept, words)| {
+                    let (view, id) = (context.view.clone(), message.id);
+                    // Two of them on one card need names of their own.
+                    button((if accept { "gift-accept" } else { "gift-decline" }, id), t(words), back, fg).on_click(
+                        move |_, window, cx| {
+                            cx.stop_propagation();
+                            let _ = view.update(cx, |this, cx| this.gift_answer(id, accept, window, cx));
+                        },
+                    )
+                })
+                .into(),
+        }))
         // Only the ribbon is cut by the corner: a sticker may stand out.
         .children(texts.ribbon.map(|words| {
             let corner = div().absolute().right_0().top_0().size_full().rounded(px(20.)).overflow_hidden();
@@ -152,7 +166,7 @@ fn unique(
         )
         .child(div().relative().w_full().mt(px(9.)).flex().flex_col().gap(px(2.)).children(rows))
         .child(div().relative().mt(px(12.)).child(button(
-            message.id,
+            ("gift-view", message.id),
             texts.button,
             look::color(colors.symbol_color).opacity(0.75),
             white,

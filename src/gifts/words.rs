@@ -150,6 +150,8 @@ pub struct Card {
     pub button: &'static str,
     /// What the ribbon says
     pub ribbon: Option<String>,
+    /// The user is asked for a yes or a no, and that stands for the button.
+    pub asks: bool,
 }
 
 pub fn term(months: i32, days: i32) -> String {
@@ -190,6 +192,7 @@ pub fn card(told: &Told, out: bool) -> Option<Card> {
                 about: about(m, out, told.own, with),
                 button: if !out && ready { t("lng_gift_view_unpack") } else { view },
                 ribbon: m.gift.overall_limits.as_ref().map(|limits| limited(limits.total_count)),
+                asks: false,
             }
         }
         Content::MessageUpgradedGift(m) => Card {
@@ -205,6 +208,7 @@ pub fn card(told: &Told, out: bool) -> Option<Card> {
             about: name(&m.gift),
             button: view,
             ribbon: Some(t(if m.gift.is_burned { "lng_gift_burned_tag" } else { "lng_gift_collectible_tag" }).into()),
+            asks: false,
         },
         Content::MessageGiftedPremium(m) => Card {
             title: match m.month_count {
@@ -217,6 +221,7 @@ pub fn card(told: &Told, out: bool) -> Option<Card> {
             },
             button: view,
             ribbon: None,
+            asks: false,
         },
         Content::MessagePremiumGiftCode(m) => {
             let (about, lasts) = match (m.is_unclaimed, m.is_from_giveaway) {
@@ -234,6 +239,7 @@ pub fn card(told: &Told, out: bool) -> Option<Card> {
                 },
                 button: t("lng_prize_open"),
                 ribbon: None,
+                asks: false,
             }
         }
         Content::MessageGiftedStars(m) => Card {
@@ -244,6 +250,7 @@ pub fn card(told: &Told, out: bool) -> Option<Card> {
             },
             button: view,
             ribbon: None,
+            asks: false,
         },
         Content::MessageGiftedTon(m) => {
             let amount = Amount::nanos(m.ton_amount);
@@ -253,7 +260,13 @@ pub fn card(told: &Told, out: bool) -> Option<Card> {
                 about: t("lng_action_gift_got_ton").into(),
                 button: view,
                 ribbon: None,
+                asks: false,
             }
+        }
+        Content::MessageUpgradedGiftPurchaseOffer(m) => {
+            let (about, asks) = super::trade::offer(m, out, crate::telegram::model::now());
+            let title = format!("{}\n{}", name(&m.gift), worth(&m.price));
+            Card { title, about, button: view, ribbon: None, asks }
         }
         _ => return None,
     })

@@ -44,6 +44,29 @@ pub struct View {
     pub mine: bool,
     /// The user has given it to `owner`.
     pub sent: bool,
+    /// Whom it is bought for, or zero for the user
+    pub to: i64,
+}
+
+/// What stands over the box of a collectible gift, or of one that may become one
+pub struct Cover<'a> {
+    pub model: &'a types::Sticker,
+    pub symbol: &'a types::Sticker,
+    pub colors: &'a types::UpgradedGiftBackdropColors,
+    pub title: String,
+    pub about: String,
+}
+
+impl<'a> Cover<'a> {
+    fn of(gift: &'a types::UpgradedGift) -> Self {
+        Self {
+            model: &gift.model.sticker,
+            symbol: &gift.symbol.sticker,
+            colors: &gift.backdrop.colors,
+            title: gift.title.clone(),
+            about: tf("lng_gift_unique_number", &[("index", &grouped(gift.number.max(0) as u128))]),
+        }
+    }
 }
 
 /// A gift that is known by nothing but itself, such as one behind a link
@@ -159,14 +182,40 @@ pub fn steps(view: &View, worn: i64) -> Vec<Step> {
         }
         steps.push(Step::Link);
         steps.push(Step::Show(!gift.is_saved));
+        if unique.is_theme_available && view.owner > 0 {
+            steps.push(Step::Theme);
+        }
+        if gift.can_be_transferred {
+            steps.push(Step::Transfer);
+        }
         steps.push(Step::Wear(worn != unique.id));
+        // Only its owner sells it, and no channel does.
+        if view.owner > 0 {
+            steps.push(Step::Price);
+            if unique.resale_parameters.is_some() {
+                steps.push(Step::Unlist);
+            }
+        }
         if gift.drop_original_details_star_count > 0 && unique.original_details.is_some() {
             steps.push(Step::Forget);
         }
     } else {
         steps.push(Step::Link);
+        if unique.can_send_purchase_offer && !view.mine && view.owner != 0 && !unique.is_burned {
+            steps.push(Step::Offer);
+        }
     }
     steps
+}
+
+/// What the main button does, where it is not just «OK»
+pub fn main_step(view: &View) -> Option<Step> {
+    match unique(&view.gift) {
+        Some(gift) => (!view.mine && !gift.is_burned && deal::resale(gift).is_some()).then_some(Step::Buy),
+        // The upgrade is paid for already, or can be given to whoever has it.
+        None if view.mine => (view.gift.can_be_upgraded && view.gift.prepaid_upgrade_star_count > 0).then_some(Step::Upgrade),
+        None => (view.sent && !view.gift.prepaid_upgrade_hash.is_empty()).then_some(Step::Upgrade),
+    }
 }
 
 /// The name and the picture of a step
@@ -180,7 +229,13 @@ pub fn look_of(step: &Step) -> (&'static str, &'static str) {
         Step::Wear(true) => ("menu_nft_wear", t("lng_gift_transfer_wear")),
         Step::Wear(false) => ("menu_nft_takeoff", t("lng_gift_transfer_take_off")),
         Step::Forget => ("menu_delete", t("lng_gift_unique_info_remove_title")),
-        Step::Sell => ("menu_earn", ""),
+        Step::Theme => ("menu_colors", t("lng_gift_transfer_set_theme")),
+        Step::Transfer => ("chat_input_replace", t("lng_gift_transfer_button")),
+        Step::Price => ("menu_tag_sell", t("lng_gift_transfer_sell")),
+        Step::Unlist => ("menu_tag_remove", t("lng_gift_transfer_unlist")),
+        Step::Offer => ("menu_earn", t("lng_gift_offer_button")),
+        // They are never in a menu.
+        Step::Sell | Step::Buy | Step::Upgrade => ("menu_earn", ""),
     }
 }
 
@@ -198,7 +253,7 @@ impl Rustgram {
     /// One that the user has got just now, or has on the own shelf
     pub(super) fn gift_show_own(&mut self, gift: types::ReceivedGift, window: &mut Window, cx: &mut Context<Self>) {
         let owner = self.me;
-        self.gift_show(View { gift, owner, mine: true, sent: false }, window, cx);
+        self.gift_show(View { gift, owner, mine: true, sent: false, to: 0 }, window, cx);
     }
 
     /// «View» under the words about a gift
@@ -206,6 +261,9 @@ impl Rustgram {
         let Some(chat) = self.selected else { return };
         let Some(found) = self.chat(chat).and_then(|chat| chat.messages.iter().find(|m| m.id == message)) else { return };
         let (Some(told), date, out) = (found.gift.clone(), found.date, found.out) else { return };
+        if let MessageContent::MessageUpgradedGiftPurchaseOffer(m) = &*told.content {
+            return self.gift_show_unique(m.gift.clone(), window, cx);
+        }
         let Some(gift) = of_message(&told.content, date) else {
             return self.gift_open_other(&told, (date, out), window, cx);
         };
@@ -215,7 +273,7 @@ impl Rustgram {
             _ => 0,
         };
         let mine = self.gift_mine(owner) && !gift.received_gift_id.is_empty();
-        self.gift_show(View { gift, owner, mine, sent: out && owner != self.me }, window, cx);
+        self.gift_show(View { gift, owner, mine, sent: out && owner != self.me, to: 0 }, window, cx);
     }
 
     /// Whether the user decides over the gifts of somebody
@@ -243,7 +301,7 @@ impl Rustgram {
     pub fn gift_show_unique(&mut self, gift: types::UpgradedGift, window: &mut Window, cx: &mut Context<Self>) {
         let owner = gift.owner_id.as_ref().map_or(0, sender_id);
         let gift = bare(SentGift::Upgraded(types::SentGiftUpgraded { gift }));
-        self.gift_show(View { gift, owner, mine: false, sent: false }, window, cx);
+        self.gift_show(View { gift, owner, mine: false, sent: false, to: 0 }, window, cx);
     }
 
     /// What stands beside the name of somebody has changed.
@@ -277,7 +335,8 @@ impl Rustgram {
         match step {
             Step::Sell => {
                 let from = gift.sender_id.as_ref().map_or(String::new(), |from| self.chat_name(sender_id(from)));
-                self.gift_ask(deal::ask_sell(id, gift.sell_star_count, &from), window, cx);
+                let channel = (view.owner < 0).then(|| self.chat_name(view.owner));
+                self.gift_ask(deal::ask_sell(id, gift.sell_star_count, &from, channel.as_deref()), window, cx);
             }
             Step::Show(on) => self.gift_keep(serial, &view, on, window, cx),
             Step::Pin(on) => self.gift_pin(&view, on, cx),
@@ -288,6 +347,16 @@ impl Rustgram {
                 self.notify_user(t("lng_channel_public_link_copied").into(), cx);
             }
             Step::Wear(on) => self.gift_wear(&view, on, window, cx),
+            Step::Transfer => self.gift_transfer(&view, window, cx),
+            Step::Price => self.gift_price(&view, true, window, cx),
+            Step::Offer => self.gift_price(&view, false, window, cx),
+            Step::Unlist => self.gift_unlist(&view, window, cx),
+            Step::Buy => self.gift_buy(&view, window, cx),
+            Step::Upgrade => self.gift_rise(&view, window, cx),
+            Step::Theme => {
+                let Some(unique) = unique else { return };
+                self.gift_choose(super::shop::For::Theme(Box::new(unique)), window, cx);
+            }
             Step::Forget => {
                 let price = Sum::Stars(gift.drop_original_details_star_count);
                 let ask = Ask {
@@ -408,7 +477,7 @@ impl Rustgram {
     // What the box looks like
 
     /// The picture of a gift, moving if it can
-    pub(super) fn gift_picture(&self, sticker: &types::Sticker, side: f32) -> Div {
+    pub fn gift_picture(&self, sticker: &types::Sticker, side: f32) -> Div {
         let item = td::sticker_items(std::slice::from_ref(sticker)).remove(0);
         let motions = self.motions.of(crate::media::power::STICKERS_CHAT);
         div().relative().flex_none().size(px(side)).flex().items_center().justify_center().children(thing_picture(
@@ -420,9 +489,9 @@ impl Rustgram {
         ))
     }
 
-    /// The top of a box about a collectible gift
-    pub(super) fn gift_cover(&self, serial: u64, gift: &types::UpgradedGift, height: f32, under: Option<Div>, cx: &mut Context<Self>) -> Div {
-        let colors = &gift.backdrop.colors;
+    /// The top of a box about a collectible gift. `menu` adds the three dots.
+    pub(super) fn gift_cover(&self, serial: u64, cover: &Cover, height: f32, under: Option<Div>, menu: bool, cx: &mut Context<Self>) -> Div {
+        let colors = cover.colors;
         let (white, signs) = (gpui::white(), self.motions.of(crate::media::power::STICKERS_CHAT));
         let top = |id, name, right: f32| {
             div()
@@ -442,8 +511,8 @@ impl Rustgram {
         div()
             .relative()
             .h(px(height))
-            .child(look::backdrop((WIDE, height), 6., colors, &gift.symbol.sticker, (&self.files, &signs), 1.))
-            .child(div().absolute().left_0().right_0().top(px(20.)).flex().justify_center().child(self.gift_picture(&gift.model.sticker, STICKER)))
+            .child(look::backdrop((WIDE, height), 6., colors, cover.symbol, (&self.files, &signs), 1.))
+            .child(div().absolute().left_0().right_0().top(px(20.)).flex().justify_center().child(self.gift_picture(cover.model, STICKER)))
             .child(
                 div()
                     .absolute()
@@ -455,29 +524,37 @@ impl Rustgram {
                     .line_height(px(24.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(white)
-                    .child(gift.title.clone()),
+                    .child(cover.title.clone()),
             )
             .child(
-                div().absolute().left_0().right_0().top(px(170.)).text_center().text_color(look::color(colors.text_color)).child(
-                    tf("lng_gift_unique_number", &[("index", &grouped(gift.number.max(0) as u128))]),
-                ),
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .top(px(170.))
+                    .px(px(24.))
+                    .text_center()
+                    .line_height(px(19.))
+                    .text_color(look::color(colors.text_color))
+                    .child(cover.about.clone()),
             )
             .children(under)
             .child(top("gift-cross", "box_button_close", 6.).on_click(
                 cx.listener(move |this, _, window, cx| this.star_close(serial, window, cx)),
             ))
-            .child(top("gift-more", "title_menu_dots", 46.).on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                this.gifts.menu = Some((serial, event.position()));
-                cx.notify();
-            })))
+            .when(menu, |el| {
+                el.child(top("gift-more", "title_menu_dots", 46.).on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    this.gifts.menu = Some((serial, event.position()));
+                    cx.notify();
+                })))
+            })
     }
 
     /// The three buttons over the lower edge of the cover
-    fn gift_actions(&self, serial: u64, steps: &[Step], gift: &types::UpgradedGift, cx: &mut Context<Self>) -> Option<Div> {
-        let _ = gift;
+    fn gift_actions(&self, serial: u64, steps: &[Step], cx: &mut Context<Self>) -> Option<Div> {
         let shown: Vec<Step> = steps
             .iter()
-            .filter(|step| matches!(step, Step::Wear(_)))
+            .filter(|step| matches!(step, Step::Transfer | Step::Wear(_) | Step::Price))
             .cloned()
             .collect();
         if shown.is_empty() {
@@ -532,7 +609,7 @@ impl Rustgram {
     }
 
     fn gift_unique_box(&self, bill: &Bill, view: &View, gift: &types::UpgradedGift, steps: &[Step], cx: &mut Context<Self>) -> Div {
-        let actions = self.gift_actions(bill.serial, steps, gift, cx);
+        let actions = self.gift_actions(bill.serial, steps, cx);
         let height = if actions.is_some() { COVER + 66. } else { COVER };
         let mut rows = Vec::new();
         if view.owner != 0 {
@@ -567,13 +644,16 @@ impl Rustgram {
         if let Some(first) = &gift.original_details {
             rows.push(("", Cell::Text(self.gift_first(first))));
         }
-        let button = t("lng_box_ok");
+        let button = match deal::resale(gift).filter(|_| main_step(view).is_some()).and_then(Sum::text) {
+            Some(cost) => tf("lng_gift_buy_resale_button", &[("cost", &cost)]),
+            None => t("lng_box_ok").into(),
+        };
         div()
             .relative()
             .flex()
             .flex_col()
             .pb(px(12.))
-            .child(self.gift_cover(bill.serial, gift, height, actions, cx))
+            .child(self.gift_cover(bill.serial, &Cover::of(gift), height, actions, true, cx))
             .child(self.star_table(bill.serial, rows, cx))
             .child(self.star_button(bill, button, cx))
     }
@@ -649,12 +729,19 @@ impl Rustgram {
         }
         if gift.can_be_upgraded {
             let now = t("lng_gift_unique_status_non").to_string();
-            rows.push(("lng_gift_unique_status", Cell::Text(now)));
+            rows.push(("lng_gift_unique_status", match view.mine {
+                true => Cell::Step(now, t("lng_gift_unique_status_upgrade").into(), Step::Upgrade),
+                false => Cell::Text(now),
+            }));
         }
         if !gift.text.text.is_empty() {
             rows.push(("", Cell::Text(gift.text.text.clone())));
         }
-        let button = t("lng_box_ok");
+        let button = t(match main_step(view) {
+            Some(_) if view.mine => "lng_gift_upgrade_free",
+            Some(_) => "lng_gift_unique_gift_upgrade",
+            None => "lng_box_ok",
+        });
         self.star_sheet(bill, cx)
             .child(div().mt(px(24.)).flex().justify_center().child(self.gift_picture(&kind.sticker, STICKER)))
             .child(title(t(head)))
@@ -677,7 +764,7 @@ impl Rustgram {
             .flex()
             .flex_col()
             .pb(px(12.))
-            .child(self.gift_cover(bill.serial, gift, COVER, None, cx))
+            .child(self.gift_cover(bill.serial, &Cover::of(gift), COVER, None, false, cx))
             .child(title(&tf("lng_gift_wear_title", &[("name", &name(gift))])))
             .child(centered(t("lng_gift_wear_about")))
             .child(div().mt(px(10.)).px(px(28.)).flex().flex_col().gap(px(12.)).children(lines.map(|(sign, head, about)| {
@@ -724,18 +811,20 @@ mod tests {
         let mut gift = bare(SentGift::Upgraded(types::SentGiftUpgraded { gift: demo::unique(7) }));
         (gift.received_gift_id, gift.is_saved) = ("7_1".into(), true);
         change(&mut gift);
-        View { gift, owner: 1, mine: true, sent: false }
+        View { gift, owner: 1, mine: true, sent: false, to: 0 }
     }
 
     #[test]
     fn only_the_owner_does_something_with_a_gift() {
-        assert_eq!(steps(&view(|_| ()), 0), [Step::Pin(true), Step::Link, Step::Show(false), Step::Wear(true)]);
+        let own = [Step::Pin(true), Step::Link, Step::Show(false), Step::Theme, Step::Wear(true), Step::Price];
+        assert_eq!(steps(&view(|_| ()), 0), own);
+        assert!(steps(&view(|gift| gift.can_be_transferred = true), 0).contains(&Step::Transfer));
         assert_eq!(steps(&view(|gift| gift.is_pinned = true), 7)[..2], [Step::Pin(false), Step::Link]);
-        assert_eq!(steps(&view(|_| ()), 7).last(), Some(&Step::Wear(false)));
+        assert!(steps(&view(|_| ()), 7).contains(&Step::Wear(false)));
         // A hidden gift cannot be pinned.
         assert_eq!(steps(&view(|gift| gift.is_saved = false), 0)[0], Step::Link);
         let other = View { mine: false, ..view(|_| ()) };
-        assert_eq!(steps(&other, 0), [Step::Link]);
+        assert_eq!(steps(&other, 0), [Step::Link, Step::Offer]);
         // Telegram has not told which gift of the account it is.
         assert_eq!(steps(&view(|gift| gift.received_gift_id.clear()), 0), [Step::Link]);
     }

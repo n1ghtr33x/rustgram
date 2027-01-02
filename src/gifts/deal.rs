@@ -80,6 +80,8 @@ pub enum Act {
     Forget { id: String },
     /// It is put on sale, or taken from there.
     Price { id: String, price: Sum },
+    /// A chat looks like it.
+    Theme { gift: Box<types::UpgradedGift>, chat: i64 },
 }
 
 /// What somebody wants for a gift. In Toncoins only where the seller takes
@@ -103,6 +105,7 @@ impl Act {
             Self::Prepay { owner, hash } => format!("gift prepay {owner} {hash}"),
             Self::Buy { name, .. } | Self::Offer { name, .. } => format!("gift name {name}"),
             Self::Answer { message, .. } => format!("gift offer {message}"),
+            Self::Theme { gift, .. } => format!("gift theme {}", gift.name),
         }
     }
 }
@@ -257,6 +260,13 @@ async fn carry(act: Act, price: Sum, client: i32) -> Result<Outcome, Fault> {
         Act::Price { id, price } => {
             functions::set_gift_resale_price(id, price.price(), client).await.map_err(fault(false))?
         }
+        Act::Theme { gift, chat } => {
+            if chat > 0 {
+                functions::create_private_chat(chat, false, client).await.map_err(fault(false))?;
+            }
+            let theme = tdlib_rs::enums::InputChatTheme::Gift(types::InputChatThemeGift { name: gift.name });
+            functions::set_chat_theme(chat, Some(theme), client).await.map_err(fault(false))?
+        }
     }
     Ok(Outcome::Done)
 }
@@ -292,7 +302,12 @@ impl Rustgram {
             _ => {}
         }
         let Some(client) = self.client() else {
-            return self.gift_done(serial, ask, Outcome::Done, window, cx);
+            let risen = match &ask.act {
+                Act::Upgrade { id, keep } => self.gift_demo_rise(id, *keep),
+                _ => None,
+            };
+            let outcome = risen.map_or(Outcome::Done, |gift| Outcome::Now(Box::new(gift)));
+            return self.gift_done(serial, ask, outcome, window, cx);
         };
         let Some(paying) = Paying::of(client, ask.act.key()) else {
             return self.star_tell(serial, t("own_star_no_answer").into(), cx);
@@ -373,11 +388,13 @@ impl Rustgram {
 }
 
 /// The question of ConfirmConvertStarGift
-pub fn ask_sell(id: String, stars: i64, from: &str) -> Ask {
-    let words = match from.is_empty() {
-        true => format!("{}\n\n{}", tn("lng_gift_convert_to_stars", stars, &[]), t("lng_gift_convert_sure_caution")),
-        false => tn("lng_gift_convert_sure_text", stars, &[("user", &format!("**{from}**"))]),
+pub fn ask_sell(id: String, stars: i64, from: &str, channel: Option<&str>) -> Ask {
+    let from = if from.is_empty() { t("lng_credits_box_history_entry_anonymous") } else { from };
+    let sure = match channel {
+        Some(name) => tn("lng_gift_convert_sure_confirm_channel", stars, &[("channel", &format!("**{name}**"))]),
+        None => tn("lng_gift_convert_sure_confirm", stars, &[("user", &format!("**{from}**"))]),
     };
+    let words = format!("{sure}\n\n{}", t("lng_gift_convert_sure_caution"));
     Ask {
         face: 0,
         title: t("lng_gift_convert_sure_title").into(),
@@ -394,7 +411,7 @@ mod tests {
     use super::{super::demo, *};
 
     fn sold(id: i64, stars: i64, rise: i64) -> types::AvailableGift {
-        let gift = types::Gift { upgrade_star_count: rise, ..demo::gift(id, 2, stars, None) };
+        let gift = types::Gift { star_count: stars, upgrade_star_count: rise, ..demo::gift(id, 2, 1, None) };
         types::AvailableGift { gift, resale_count: 0, min_resale_star_count: 0, title: String::new() }
     }
 

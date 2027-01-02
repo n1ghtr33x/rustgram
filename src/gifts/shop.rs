@@ -37,6 +37,10 @@ pub struct To {
 pub enum For {
     /// For a gift of the shop
     Shop,
+    /// For an own gift, which goes there
+    Transfer(Box<types::ReceivedGift>),
+    /// For the chat that will look like a gift
+    Theme(Box<types::UpgradedGift>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -150,6 +154,8 @@ impl Rustgram {
         let Some(Page::To(chosen)) = self.gift_page(serial).map(|page| page.clone()) else { return };
         match chosen.what {
             For::Shop => self.gift_shop(to, window, cx),
+            For::Transfer(gift) => self.gift_transfer_to(&gift, to, window, cx),
+            For::Theme(gift) => self.gift_theme_to(serial, *gift, to, window, cx),
         }
     }
 
@@ -215,6 +221,9 @@ impl Rustgram {
         let gift = &one.gift;
         if gift.auction_info.is_some() {
             return self.notify_user(t("own_gift_auctions").into(), cx);
+        }
+        if one.resale_count > 0 && sold_out(gift) {
+            return self.gift_market(one.gift, one.title, to, window, cx);
         }
         if sold_out(gift) {
             let count = gift.overall_limits.as_ref().map_or(0, |limits| limits.total_count);
@@ -307,7 +316,7 @@ impl Rustgram {
             |dialog| {
                 let crate::kit::boxes::Dialog::Pay(bill) = dialog else { return false };
                 let crate::stars::sheet::Page::Gift(page) = &bill.page else { return false };
-                matches!(**page, Page::Write(_) | Page::Shop(_) | Page::To(_))
+                matches!(**page, Page::Write(_) | Page::Shop(_) | Page::To(_) | Page::Price(_) | Page::Market(_))
             },
             window,
             cx,

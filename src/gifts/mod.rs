@@ -7,12 +7,17 @@ pub mod card;
 mod deal;
 mod demo;
 pub mod look;
+mod market;
 mod note;
+mod rise;
 mod shelf;
 pub mod shop;
 mod tile;
+pub mod trade;
 mod view;
 pub mod words;
+
+pub use demo::unique as demo_unique;
 
 use crate::{
     stars::{
@@ -60,6 +65,13 @@ pub enum Page {
     Shop(shop::Shop),
     /// The words that go with a gift
     Write(shop::Letter),
+    /// What a gift becomes, and what that costs
+    Rise(rise::Rise),
+    Variants(rise::Variants),
+    /// What an own gift costs, or what is offered for another's
+    Price(trade::Price),
+    /// What others sell
+    Market(market::Market),
 }
 
 impl Page {
@@ -69,6 +81,7 @@ impl Page {
             Self::Name(naming) => Some(naming.field.clone()),
             Self::To(to) => Some(to.query.clone()),
             Self::Write(letter) => Some(letter.field.clone()),
+            Self::Price(price) => Some(price.field.clone()),
             _ => None,
         }
     }
@@ -85,6 +98,17 @@ pub enum Step {
     Wear(bool),
     /// Who gave it first is forgotten.
     Forget,
+    /// Somebody else gets it.
+    Transfer,
+    /// It is put on sale, or its price changes.
+    Price,
+    Unlist,
+    Buy,
+    Offer,
+    /// It becomes a collectible one, or somebody else's does.
+    Upgrade,
+    /// It is how a chat looks.
+    Theme,
 }
 
 /// What a message about a gift tells
@@ -109,6 +133,7 @@ impl Told {
                 | MessagePremiumGiftCode(_)
                 | MessageGiftedStars(_)
                 | MessageGiftedTon(_)
+                | MessageUpgradedGiftPurchaseOffer(_)
         );
         let own = match content {
             MessageGift(m) => m.sender_id.as_ref().is_some_and(|from| sender_id(from) == sender_id(&m.receiver_id)),
@@ -136,6 +161,7 @@ impl Told {
             MessagePremiumGiftCode(m) => m.creator_id.as_ref().map_or(0, sender_id),
             MessageGiftedStars(m) => side(Some(m.gifter_user_id), m.receiver_user_id),
             MessageGiftedTon(m) => side(Some(m.gifter_user_id), m.receiver_user_id),
+            // Its words name the gift alone.
             _ => 0,
         }
     }
@@ -155,6 +181,16 @@ impl Rustgram {
         }
     }
 
+    /// Something in a box is chosen; not while it waits for an answer.
+    fn gift_turn(&mut self, serial: u64, cx: &mut Context<Self>, turn: impl FnOnce(&mut Page)) {
+        if self.star_bill(serial).is_some_and(|bill| bill.busy.is_none())
+            && let Some(page) = self.gift_page(serial)
+        {
+            turn(page);
+        }
+        cx.notify();
+    }
+
     fn gift_open(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) -> u64 {
         self.star_open(sheet::Page::Gift(Box::new(page)), window, cx)
     }
@@ -162,7 +198,10 @@ impl Rustgram {
     /// The main button. `page` is what the box shows at this moment.
     pub fn gift_press(&mut self, serial: u64, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         match page {
-            Page::View(_) => self.star_close(serial, window, cx),
+            Page::View(view) => match view::main_step(&view) {
+                Some(step) => self.gift_act(serial, view, step, window, cx),
+                None => self.star_close(serial, window, cx),
+            },
             Page::Note(note) => self.gift_note_press(serial, note, window, cx),
             Page::Name(naming) => self.gift_named(serial, naming, window, cx),
             Page::Drop(collection) => {
@@ -172,7 +211,9 @@ impl Rustgram {
             Page::Ask(ask) => self.gift_do(serial, ask, window, cx),
             Page::Write(letter) => self.gift_send(serial, letter, window, cx),
             // A row or a tile is pressed there, and no button.
-            Page::To(_) | Page::Shop(_) => {}
+            Page::To(_) | Page::Shop(_) | Page::Market(_) | Page::Variants(_) => {}
+            Page::Rise(rise) => self.gift_risen(serial, rise, window, cx),
+            Page::Price(price) => self.gift_priced(serial, price, window, cx),
             Page::Wear(view) => {
                 self.star_close(serial, window, cx);
                 if let Some(gift) = view::unique(&view.gift) {
@@ -193,11 +234,15 @@ impl Rustgram {
             Page::To(to) => self.gift_to_box(bill, to, cx),
             Page::Shop(shop) => self.gift_shop_box(bill, shop, cx),
             Page::Write(letter) => self.gift_write_box(bill, letter, cx),
+            Page::Rise(rise) => self.gift_rise_box(bill, rise, cx),
+            Page::Variants(page) => self.gift_variants_box(bill, page, cx),
+            Page::Price(price) => self.gift_price_box(bill, price, cx),
+            Page::Market(market) => self.gift_market_box(bill, market, cx),
         }
     }
 
     /// The pictures of a sticker are fetched.
-    fn gift_fetch(&mut self, sticker: &types::Sticker, cx: &mut Context<Self>) {
+    pub fn gift_fetch(&mut self, sticker: &types::Sticker, cx: &mut Context<Self>) {
         let item = td::sticker_items(std::slice::from_ref(sticker)).remove(0);
         self.want_files(&[item.thumbnail, item.file], cx);
     }
@@ -243,13 +288,22 @@ impl Rustgram {
                     }
                 })
             }
-            Act::Send { .. } => self.gift_sent(window, cx),
+            Act::Theme { chat, .. } => {
+                // The chat shows it itself.
+                while let Some(serial) = self.gift_open_view() {
+                    self.star_close(serial, window, cx);
+                }
+                self.section_forward();
+                self.open_peer(*chat, window, cx);
+            }
+            Act::Send { .. } | Act::Offer { .. } => self.gift_sent(window, cx),
             _ => {
                 // The card of a gift that was given away, or has become another
                 // one, says what is not so any more.
                 while let Some(serial) = self.gift_open_view() {
                     self.star_close(serial, window, cx);
                 }
+                self.gift_sent(window, cx);
             }
         }
         self.gift_reread(cx);
