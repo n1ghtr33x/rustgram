@@ -164,6 +164,26 @@ impl Auction {
     }
 }
 
+/// A box gets the auction as it is now. While its own bid is on the way, and
+/// until it is known how that has ended, it stays as it was: what Telegram has
+/// then is compared with what was shown at the press.
+fn renew(bill: &mut Bill, state: &types::GiftAuctionState) {
+    if bill.busy.is_none()
+        && !bill.lost
+        && let crate::stars::sheet::Page::Gift(page) = &mut bill.page
+        && let Page::Auction(auction) = &mut **page
+        && auction.state.gift.id == state.gift.id
+    {
+        let other = auction.bid.is_some() && mine(&auction.state) != mine(state);
+        *auction.state = state.clone();
+        // Another device has changed the bid, or it has won. That is read
+        // before the button can be pressed.
+        if other {
+            (bill.told, bill.since) = (Some(t("own_gift_bid_stale").into()), std::time::Instant::now());
+        }
+    }
+}
+
 thread_local! {
     /// How many boxes show an auction, in all the windows of an account
     static WATCHED: RefCell<HashMap<(i32, i64), usize>> = RefCell::default();
@@ -271,22 +291,11 @@ impl Rustgram {
     /// updateGiftAuctionState: whatever box shows that auction shows it now.
     pub fn gift_auction_changed(&mut self, state: types::GiftAuctionState, cx: &mut Context<Self>) {
         let _ = self.open_box(|dialog| {
-            let crate::kit::boxes::Dialog::Pay(bill) = dialog else { return None::<&mut ()> };
-            if let crate::stars::sheet::Page::Gift(page) = &mut bill.page
-                && let Page::Auction(auction) = &mut **page
-                && auction.state.gift.id == state.gift.id
-            {
-                let other = auction.bid.is_some() && mine(&auction.state) != mine(&state);
-                *auction.state = state.clone();
-                // Another device has changed the bid, or it has won. That is
-                // read before the button can be pressed; where this box itself
-                // has just paid, the answer tells the rest.
-                if other && bill.busy.is_none() {
-                    (bill.told, bill.since) = (Some(t("own_gift_bid_stale").into()), std::time::Instant::now());
-                }
+            if let crate::kit::boxes::Dialog::Pay(bill) = dialog {
+                renew(bill, &state);
             }
             // The next one may show it too.
-            None
+            None::<&mut ()>
         });
         cx.notify();
     }
@@ -310,15 +319,29 @@ impl Rustgram {
         self.gift_write(0, auction.to, Thing::Bid(Box::new(auction)), window, cx);
     }
 
-    /// After a payment whose end is unknown: what has become of the bid
-    pub(super) fn gift_auction_reread(&mut self, id: String, cx: &mut Context<Self>) {
+    /// The answer to a bid was lost. Until it is known what has become of it,
+    /// the box says so, and its button only asks for that again.
+    pub(super) fn gift_bid_lost(&mut self, serial: u64, id: String, cx: &mut Context<Self>) {
+        if let Some(bill) = self.star_bill(serial) {
+            bill.lose(t("own_star_unknown").into());
+            cx.notify();
+        }
+        self.gift_auction_reread(serial, id, cx);
+    }
+
+    /// After a payment that has failed: what has become of the bid
+    pub(super) fn gift_auction_reread(&mut self, serial: u64, id: String, cx: &mut Context<Self>) {
         let Some(client) = self.client() else { return };
         cx.spawn(async move |this, cx| {
             let found = functions::get_gift_auction_state(id, client).await;
             let _ = this.update(cx, |this, cx| {
+                if let Some(bill) = this.star_bill(serial).filter(|bill| bill.lost) {
+                    bill.found(found.is_ok());
+                }
                 if let Ok(GiftAuctionState::GiftAuctionState(state)) = found {
                     this.gift_auction_changed(state, cx);
                 }
+                cx.notify();
             });
         })
         .detach();
@@ -328,6 +351,10 @@ impl Rustgram {
     pub(super) fn gift_auction_press(&mut self, serial: u64, auction: Auction, window: &mut Window, cx: &mut Context<Self>) {
         if auction.over() {
             return self.star_close(serial, window, cx);
+        }
+        let id = auction.state.gift.auction_info.as_ref().map(|info| info.id.clone()).unwrap_or_default();
+        if self.star_bill(serial).is_some_and(|bill| bill.lost) {
+            return self.gift_bid_lost(serial, id, cx);
         }
         let Some(active) = active(&auction.state) else { return };
         let Some(bid) = &auction.bid else {
@@ -348,7 +375,7 @@ impl Rustgram {
         let done = tn("lng_auction_bid_done_text", auction.per_round().into(), &[]);
         let head = t(if raised { "lng_auction_bid_increased_title" } else { "lng_auction_bid_placed_title" });
         let act = Act::Bid {
-            auction: auction.state.gift.auction_info.as_ref().map(|info| info.id.clone()).unwrap_or_default(),
+            auction: id,
             gift: auction.state.gift.id,
             total,
             to: auction.recipient(),
@@ -686,6 +713,33 @@ mod tests {
         assert!(agreed(&state(None), None, false, 500, 500));
         assert!(!agreed(&state(Some((300, 1))), None, false, 500, 500));
         assert!(!agreed(&state(None), None, false, 500, 200));
+    }
+
+    #[test]
+    fn a_lost_bid_stays_lost_until_it_is_read() {
+        let state = |own| super::super::demo::auction(own);
+        let auction = Auction { state: Box::new(state(Some((300, 1)))), to: 1, words: true, at: 0, bid: None };
+        let page = crate::stars::sheet::Page::Gift(Box::new(Page::Auction(auction)));
+        let mut bill = Bill::new(1, page);
+        let shown = |bill: &Bill| match &bill.page {
+            crate::stars::sheet::Page::Gift(page) => match &**page {
+                Page::Auction(auction) => mine(&auction.state),
+                _ => None,
+            },
+            _ => None,
+        };
+        let (old, new) = (Some((300, 1)), Some((500, 1)));
+        bill.lose("unknown".into());
+        renew(&mut bill, &state(new));
+        assert_eq!((shown(&bill), bill.told.as_deref()), (old, Some("unknown")));
+        // It could not be read. An update that comes now says nothing of it either.
+        bill.found(false);
+        renew(&mut bill, &state(new));
+        assert!(bill.lost && shown(&bill) == old && bill.told.as_deref() == Some("unknown"));
+        bill.found(true);
+        renew(&mut bill, &state(new));
+        // The button can be pressed again after a moment only.
+        assert!(!bill.lost && shown(&bill) == new && !bill.may_press());
     }
 
     #[test]

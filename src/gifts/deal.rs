@@ -539,24 +539,26 @@ impl Rustgram {
         self.star_tell(serial, words, cx)
     }
 
-    fn gift_reread_bid(&mut self, act: &Act, cx: &mut Context<Self>) {
-        if let Act::Bid { auction, .. } = act {
-            self.gift_auction_reread(auction.clone(), cx);
-        }
-    }
-
     fn gift_failed(&mut self, serial: u64, ask: &Ask, fault: &Fault, window: &mut Window, cx: &mut Context<Self>) {
-        match fault.after(ask.price, ask.stars()) {
+        let after = fault.after(ask.price, ask.stars());
+        // Nothing has changed in its box since the press.
+        if let Act::Bid { auction, .. } = &ask.act
+            && after != After::Unknown
+        {
+            self.gift_auction_reread(serial, auction.clone(), cx);
+        }
+        match after {
             After::Gone(words) => {
-                self.gift_reread_bid(&ask.act, cx);
                 self.gift_reread(cx);
                 self.star_tell(serial, words, cx)
             }
             After::NotSent(words) => self.star_tell(serial, words, cx),
             After::Unknown => {
-                self.gift_reread_bid(&ask.act, cx);
                 self.gift_reread(cx);
                 self.star_wrong(serial, &fault.error, window, cx);
+                if let Act::Bid { auction, .. } = &ask.act {
+                    self.gift_bid_lost(serial, auction.clone(), cx);
+                }
             }
             // A box that is closed does not open another one.
             After::Poor(stars) if self.star_bill(serial).is_some() => {
