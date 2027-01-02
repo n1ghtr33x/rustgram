@@ -10,7 +10,6 @@ pub mod making;
 pub mod media;
 pub mod names;
 pub mod profile;
-pub mod status;
 pub mod strangers;
 pub mod tints;
 pub mod tunes_shown;

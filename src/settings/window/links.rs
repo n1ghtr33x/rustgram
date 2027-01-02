@@ -99,6 +99,7 @@ const LINKS: &[(&str, Page, &str)] = &[
     ("stars/stats", Page::Stars { ton: false }, "star-stats"),
     ("stars/gift", Page::Stars { ton: false }, "star-gift"),
     ("ton", Page::Stars { ton: true }, ""),
+    ("premium", Page::Premium, ""),
     ("folders", Page::Folders, ""),
     ("folders/create", Page::Folders, "settings-new-folder"),
     ("folders/show-tags", Page::Folders, "folder-tags"),
@@ -135,6 +136,7 @@ fn written(section: &SettingsSection) -> String {
         S::PrivacyAndSecurity(section) => ("privacy", section.subsection.as_str()),
         S::MyStars(section) => ("stars", section.subsection.as_str()),
         S::MyToncoins => ("ton", ""),
+        S::Premium => ("premium", ""),
         _ => ("", ""),
     };
     [name, rest].join("/").trim_end_matches('/').into()
@@ -209,7 +211,7 @@ mod tests {
         assert_eq!(meant(&written(&SettingsSection::PrivacyAndSecurity(section))), (Page::Privacy, "read-date"));
         let section = types::SettingsSectionDevices::default();
         assert_eq!(meant(&written(&SettingsSection::Devices(section))), (Page::Sessions, ""));
-        assert_eq!(meant(&written(&SettingsSection::Premium)), (Page::Main, ""));
+        assert_eq!(meant(&written(&SettingsSection::Premium)), (Page::Premium, ""));
         let section = types::SettingsSectionMyStars { subsection: "gift".into() };
         assert_eq!(meant(&written(&SettingsSection::MyStars(section))), (Page::Stars { ton: false }, "star-gift"));
         assert_eq!(meant(&written(&SettingsSection::MyToncoins)), (Page::Stars { ton: true }, ""));

@@ -343,6 +343,9 @@ impl Rustgram {
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
                     this.making_waits(&field, false);
+                    if this.premium_limit_met(&error.message, cx) {
+                        return;
+                    }
                     let what = if channel { t("lng_channel_badge") } else { t("own_the_group") };
                     this.notify_user(say("own_could_not_create", &[("what", &what), ("message", &error.message)]), cx);
                 }

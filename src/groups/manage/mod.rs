@@ -344,6 +344,7 @@ async fn read_known(chat: i64, me: i64, owner: bool, client: i32) -> (Known, Opt
         let id = CHANNELS - chat;
         if let Ok(enums::Supergroup::Supergroup(group)) = functions::get_supergroup(id, client).await {
             (known.signs, known.authors) = (group.sign_messages, group.show_message_sender);
+            known.extra.translate = group.has_automatic_translation;
             known.approval = group.join_by_request;
             known.extra.members = group.join_to_send_messages;
             if group.is_channel

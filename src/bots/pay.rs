@@ -18,12 +18,13 @@ use crate::{
         theme::c,
     },
     messages::reactions::pixels,
+    premium::create::Ended,
     stars::{
         STAR,
         amount::grouped,
         card::{self, Taker, Wrong},
         media::media_words,
-        sheet::{self, Page, Spend, Then, What},
+        sheet::{self, Page, Spend, Then, Verdict, What},
     },
     telegram::{
         model::{self, Media},
@@ -155,6 +156,11 @@ impl Asked {
 #[derive(Clone)]
 pub struct Checkout {
     invoice: InputInvoice,
+    /// The box that has asked for it, if its end matters there: a giveaway
+    /// that is being made
+    pub draft: u64,
+    /// That the sum is not the one that was seen there
+    pub other: String,
     form: i64,
     title: String,
     about: String,
@@ -255,11 +261,24 @@ fn repeats(seconds: i32) -> String {
     }
 }
 
+/// The chat of a giveaway, and the sum that was seen with it
+fn giveaway(invoice: &InputInvoice) -> Option<(i64, i64, &str)> {
+    let InputInvoice::Telegram(types::InputInvoiceTelegram { purpose }) = invoice else { return None };
+    let (parameters, amount, currency) = match purpose {
+        TelegramPaymentPurpose::PremiumGiveaway(one) => (&one.parameters, one.amount, &one.currency),
+        TelegramPaymentPurpose::StarGiveaway(one) => (&one.parameters, one.amount, &one.currency),
+        _ => return None,
+    };
+    Some((parameters.boosted_chat_id, amount, currency))
+}
+
 impl Checkout {
     fn new(invoice: InputInvoice, form: i64, thing: types::ProductInfo, seller: (i64, String)) -> Self {
         let photo = thing.photo.as_ref().and_then(|photo| photo_media(&photo.sizes, &photo.minithumbnail));
         Self {
             invoice,
+            draft: 0,
+            other: String::new(),
             form,
             title: thing.title,
             about: thing.description.text,
@@ -376,6 +395,22 @@ impl Checkout {
         price(self.total().unwrap_or_default(), &self.currency)
     }
 
+    /// The bill of a giveaway. Its box has shown the sum that it asks for,
+    /// and if Telegram wants another one, that is told before it is paid.
+    pub fn asked_by(mut self, draft: u64) -> Self {
+        self.draft = draft;
+        let seen = giveaway(&self.invoice).map(|(_, amount, currency)| (amount, currency.to_string()));
+        if let Some((amount, currency)) = seen.filter(|seen| Some(seen.0) != self.total() || seen.1 != self.currency) {
+            self.other = say("own_giveaway_other_sum", &[("seen", &price(amount, &currency)), ("sum", &self.sum())]);
+        }
+        self
+    }
+
+    /// The box and the chat of the giveaway that it pays for
+    pub fn giveaway(&self) -> Option<(u64, i64)> {
+        giveaway(&self.invoice).map(|(chat, ..)| (self.draft, chat))
+    }
+
     /// The field that gets the focus with the step
     pub fn first_field(&self) -> Option<Entity<TextInput>> {
         match &self.step {
@@ -488,7 +523,7 @@ impl Rustgram {
     }
 
     /// Makes a box of the form that Telegram has given.
-    fn bill_page(
+    pub fn bill_page(
         &mut self,
         form: types::PaymentForm,
         invoice: InputInvoice,
@@ -1027,6 +1062,7 @@ impl Rustgram {
         let Some(paying) = sheet::Paying::begin(client, &check.invoice) else {
             return self.star_tell(serial, t("own_star_no_answer").into(), cx);
         };
+        self.giveaway_sent(&check, cx);
         let (invoice, form, tip) = (check.invoice.clone(), check.form, check.tip);
         let info = check.info_id.clone().unwrap_or_default();
         let request = async move {
@@ -1043,10 +1079,20 @@ impl Rustgram {
                     this.web_pending = None;
                 }
                 this.star_close(serial, window, cx);
+                this.giveaway_answered(&check, Ended::Pending, window, cx);
                 this.notify_user(t("own_the_bank_asks_you").into(), cx);
                 this.star_verify(paid.verification_url, cx);
             }
-            Err(error) => this.star_wrong(serial, &error, window, cx),
+            // Its form could be paid once more, so the bill goes, and the box
+            // under it tells what is known.
+            Err(error) if check.giveaway().is_some() && sheet::verdict(&error, false) == Verdict::Unknown => {
+                this.star_close(serial, window, cx);
+                this.giveaway_answered(&check, Ended::Lost, window, cx);
+            }
+            Err(error) => {
+                this.giveaway_answered(&check, Ended::Refused, window, cx);
+                this.star_wrong(serial, &error, window, cx);
+            }
         });
     }
 
@@ -1066,6 +1112,7 @@ impl Rustgram {
         if matches!(check.invoice, InputInvoice::Telegram(_)) {
             self.star_packed(window, cx);
         }
+        self.giveaway_answered(check, Ended::Paid, window, cx);
     }
 
     /// The provider's page has taken a card. Nothing is paid yet.
@@ -1252,6 +1299,9 @@ impl Rustgram {
         };
         let ship = check.ship().into_iter().flat_map(|option| &option.price_parts);
         let mut body = div().child(div().flex().gap(px(14.)).children(photo).child(words)).child(div().h(px(8.)));
+        if !check.other.is_empty() {
+            body = body.child(div().py(px(4.)).text_color(c("attentionButtonFg")).child(check.other.clone()));
+        }
         if let Some((date, _)) = &check.paid {
             let date = model::exact(*date);
             body = body.child(row("pay-date", None, t("lng_payments_date_label"), date).cursor_default());
@@ -1399,6 +1449,15 @@ pub fn demo_checkout(invoice: InputInvoice, title: &str, about: &str, seller: (i
         InputInvoice::Telegram(types::InputInvoiceTelegram { purpose: TelegramPaymentPurpose::GiftedStars(pack) }) => {
             (pack.currency.clone(), pack.amount)
         }
+        InputInvoice::Telegram(types::InputInvoiceTelegram { purpose: TelegramPaymentPurpose::PremiumGift(gift) }) => {
+            (gift.currency.clone(), gift.amount)
+        }
+        InputInvoice::Telegram(types::InputInvoiceTelegram { purpose: TelegramPaymentPurpose::PremiumGiveaway(plan) }) => {
+            (plan.currency.clone(), plan.amount)
+        }
+        InputInvoice::Telegram(types::InputInvoiceTelegram { purpose: TelegramPaymentPurpose::StarGiveaway(pack) }) => {
+            (pack.currency.clone(), pack.amount)
+        }
         _ => ("RUB".into(), 249_000),
     };
     let bill = types::Invoice {
@@ -1542,6 +1601,35 @@ mod tests {
         assert!(form(page("http://pay.example/"), &[100], false).is_err());
         assert!(form(page("https://pay.example/"), &[i64::MAX, 1], false).is_err());
         assert!(form(page("https://pay.example/"), &[100, -100], false).is_err());
+    }
+
+    #[test]
+    fn a_bill_belongs_to_one_giveaway_and_tells_of_another_sum() {
+        let purpose = |amount, currency: &str| {
+            let parameters = types::GiveawayParameters { boosted_chat_id: -5, ..Default::default() };
+            InputInvoice::Telegram(types::InputInvoiceTelegram {
+                purpose: TelegramPaymentPurpose::PremiumGiveaway(types::TelegramPaymentPurposePremiumGiveaway {
+                    parameters,
+                    currency: currency.into(),
+                    amount,
+                    winner_count: 3,
+                    month_count: 3,
+                }),
+            })
+        };
+        let bill = |amount, currency: &str, draft| {
+            let check = form(page("https://pay.example/"), &[29900], false).ok().unwrap();
+            Checkout { invoice: purpose(amount, currency), ..check }.asked_by(draft)
+        };
+        let same = bill(29900, "RUB", 7);
+        assert_eq!((same.giveaway(), same.other.as_str()), (Some((7, -5)), ""));
+        // A later box for the same channel is another one.
+        assert_ne!(bill(29900, "RUB", 9).giveaway(), same.giveaway());
+        let other = bill(19900, "RUB", 7).other.replace('\u{a0}', " ");
+        assert!(other.contains("299 ₽") && other.contains("199 ₽"), "{other}");
+        assert!(!bill(29900, "EUR", 7).other.is_empty());
+        // Nothing else is a giveaway.
+        assert_eq!(form(page("https://pay.example/"), &[100], false).ok().unwrap().asked_by(7).giveaway(), None);
     }
 
     #[test]

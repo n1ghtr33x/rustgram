@@ -37,9 +37,7 @@ pub enum Dialog {
     /// Deleting the messages of a chat, and with `remove` the chat itself
     Erase { chat: i64, remove: bool, revoke: bool, choice: bool },
     Leave { chat: i64 },
-    Boosts(crate::groups::boosts::Boosts),
     Calls(crate::calls::call_log::Log),
-    Color,
     /// What the middle button and a swipe do with a chat of the list
     QuickAction,
     /// Channels that can stand in the profile, once they are known
@@ -48,8 +46,6 @@ pub enum Dialog {
     AttachedSets(Vec<crate::media::viewer_more::Attached>),
     /// Choosing people or a chat for a bot
     Hand(crate::bots::asks::Hand),
-    /// Whether the user takes part
-    Giveaway(String),
     /// Choosing the emoji after the user's name
     Status(crate::stickers::status::Statuses),
     /// Saving a chat to the disk
@@ -395,6 +391,13 @@ impl Rustgram {
         cx.notify();
     }
 
+    /// Which box is on top, to see whether it is still the same when an
+    /// answer comes
+    pub fn box_on_top(&self) -> Option<(std::mem::Discriminant<Dialog>, u64)> {
+        let serial = |dialog: &Dialog| if let Dialog::Pay(bill) = dialog { bill.serial } else { 0 };
+        self.dialog.as_ref().map(|dialog| (std::mem::discriminant(dialog), serial(dialog)))
+    }
+
     /// A box that is open, the top one or one that another lies over: what
     /// comes for a box reaches it there too.
     pub fn open_box<T>(&mut self, pick: impl Fn(&mut Dialog) -> Option<&mut T>) -> Option<&mut T> {
@@ -702,14 +705,14 @@ impl Rustgram {
                 return;
             }
             Some(Dialog::Safety(_)) => return self.safety_submit(window, cx),
-            Some(Dialog::Giveaway(_) | Dialog::Status(_) | Dialog::Calls(_)) => return,
+            Some(Dialog::Status(_) | Dialog::Calls(_)) => return,
             Some(Dialog::Stickers(set)) if set.installed && !set.official && set.order.is_none() => {
                 let (ids, title) = (vec![set.id], Some(set.title.clone()));
                 let ask = About::Change { ids, title, change: Change::Remove };
                 self.ask_about_stickers(ask, window, cx);
                 return;
             }
-            Some(Dialog::Color | Dialog::OwnChannel(_) | Dialog::AttachedSets(_)) => return,
+            Some(Dialog::OwnChannel(_) | Dialog::AttachedSets(_)) => return,
             Some(Dialog::Task { field, .. } | Dialog::SetName { field, .. } | Dialog::Album { field, .. })
                 if field.read(cx).text().trim().is_empty() =>
             {
@@ -717,11 +720,6 @@ impl Rustgram {
             }
             Some(Dialog::Rate(rating)) if rating.stars == 0 => return,
             Some(Dialog::Story(post)) if post.is_busy() => return,
-            Some(Dialog::Boosts(boosts)) => {
-                let chat = boosts.chat;
-                self.boost(chat, cx);
-                return;
-            }
             Some(Dialog::Export { chat }) => {
                 let chat = *chat;
                 self.submit_export(chat, cx);
@@ -777,7 +775,7 @@ impl Rustgram {
         // and what a mini app waits for under it goes on waiting. So does the
         // box of a story, when it is chosen who may see it, and the list of
         // those who ask to be let in.
-        let tells = matches!(dialog, Dialog::Alert(_) | Dialog::Notice(_) | Dialog::Giveaway(_) | Dialog::Qr(_) | Dialog::Open(_))
+        let tells = matches!(dialog, Dialog::Alert(_) | Dialog::Notice(_) | Dialog::Qr(_) | Dialog::Open(_))
             || matches!(dialog, Dialog::Sure(crate::groups::manage::Sure::Everybody { .. }))
             || self.boxes.under.iter().any(|(under, _)| matches!(under, Dialog::Story(_) | Dialog::Calls(_)));
         if !tells {
@@ -862,9 +860,9 @@ impl Rustgram {
             Dialog::Safety(_) => {}
             Dialog::Devices | Dialog::ShowScreen | Dialog::Later { .. } => {}
             Dialog::When(_) | Dialog::Poll(_) | Dialog::Manage(_) | Dialog::Forward { .. } | Dialog::Topic { .. } => {}
-            Dialog::Seen { .. } | Dialog::Export { .. } | Dialog::Boosts(_) => {}
-            Dialog::Giveaway(_) | Dialog::Status(_) | Dialog::Calls(_) => {}
-            Dialog::Color | Dialog::OwnChannel(_) | Dialog::AttachedSets(_) | Dialog::NewStickers(_) => {}
+            Dialog::Seen { .. } | Dialog::Export { .. } => {}
+            Dialog::Status(_) | Dialog::Calls(_) => {}
+            Dialog::OwnChannel(_) | Dialog::AttachedSets(_) | Dialog::NewStickers(_) => {}
             Dialog::Dates { .. } | Dialog::Sender { .. } => {}
             Dialog::Sure(sure) => self.do_sure(sure, window, cx),
             Dialog::Secret(ask) => self.do_secret(ask, window, cx),
@@ -1328,11 +1326,9 @@ impl Rustgram {
             Dialog::Speaker { chat } => {
                 (t("own_send_as"), self.speaker_box(*chat, cx), "", "lightButtonFg")
             }
-            Dialog::Giveaway(told) => (t("lng_gift_link_reason_giveaway"), text(told.clone()), "", "lightButtonFg"),
             Dialog::Status(statuses) => {
                 (t("lng_profile_bot_emoji_status_access"), self.status_box(statuses, scale, cx), "", "lightButtonFg")
             }
-            Dialog::Color => (t("lng_settings_theme_name_color"), self.color_box(cx), "", "lightButtonFg"),
             Dialog::OwnChannel(ids) => {
                 (t("lng_settings_channel_label"), self.own_channel_box(ids.as_deref(), cx), "", "lightButtonFg")
             }
@@ -1343,10 +1339,6 @@ impl Rustgram {
             Dialog::Hand(hand) => {
                 let (title, body, action) = self.hand_box(hand, cx);
                 (title, body, action, hand.color())
-            }
-            Dialog::Boosts(boosts) => {
-                let (body, action) = self.boosts_box(boosts, cx);
-                (t("lng_boosts_title"), body, action, "lightButtonFg")
             }
             Dialog::Export { chat } => {
                 let (body, action) = self.export_box(*chat, scale, cx);

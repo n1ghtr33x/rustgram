@@ -65,7 +65,7 @@ fn terms() -> [(i64, String); 4] {
 }
 
 /// The emoji with these numbers, in their order
-async fn custom_items(ids: &[i64], client: i32) -> Vec<StickerItem> {
+pub async fn custom_items(ids: &[i64], client: i32) -> Vec<StickerItem> {
     let found = functions::get_custom_emoji_stickers(ids.to_vec(), client).await;
     let mut items = found.map_or(Vec::new(), |Stickers::Stickers(found)| td::sticker_items(&found.stickers));
     items.sort_by_key(|item| ids.iter().position(|id| *id == item.custom));

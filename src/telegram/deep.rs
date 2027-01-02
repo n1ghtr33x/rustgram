@@ -35,13 +35,15 @@ enum Place {
     Calls,
     Group { channel: bool },
     Me,
+    Premium,
+    GiftCode(String),
     Language(String),
     Wallpaper(String),
     /// What Telegram, or nobody here, can do with it
     Told(String),
     /// The account is to be kept, or a code for that has come.
     Keep(Step),
-    Code(String),
+    LoginCode(String),
     /// Nothing that can be shown here
     Unknown,
 }
@@ -105,6 +107,8 @@ async fn place(kind: Kind, client: i32) -> Result<Place, types::Error> {
         Kind::MessageDraft(link) => Place::Text(Written::read(&link.text)),
         Kind::InstantView(link) => Place::Article(link.url),
         Kind::Settings(link) => Place::Settings(link.section),
+        Kind::PremiumFeaturesPage(_) => Place::Premium,
+        Kind::PremiumGiftCode(link) => Place::GiftCode(link.code),
         Kind::StarPurchase(link) => Place::Stars(link.star_count),
         Kind::SavedMessages => Place::Saved,
         Kind::ContactsPage(_) | Kind::NewPrivateChat => Place::Contacts,
@@ -118,7 +122,7 @@ async fn place(kind: Kind, client: i32) -> Result<Place, types::Error> {
             Some(step) => Place::Keep(step),
             None => Place::Told(t("lng_confirm_phone_link_invalid").into()),
         },
-        Kind::AuthenticationCode(link) => Place::Code(link.code),
+        Kind::AuthenticationCode(link) => Place::LoginCode(link.code),
         // internalLinkTypeTheme: «TDLib has no theme support yet»
         Kind::Theme(_) => Place::Told(t("own_link_theme").into()),
         // HandleUnknown: Telegram knows what to say about links that came later.
@@ -193,6 +197,8 @@ impl Rustgram {
             Place::Article(url) => self.open_article(url, window, cx),
             Place::Settings(section) => self.open_settings_link(section, window, cx),
             Place::Stars(count) => self.star_top_up_link(count, window, cx),
+            Place::Premium => self.premium_page(window, cx),
+            Place::GiftCode(slug) => self.premium_code(slug, window, cx),
             Place::Saved => {
                 self.section_forward();
                 self.write_to(self.me, window, cx)
@@ -204,7 +210,7 @@ impl Rustgram {
             Place::Language(pack) => self.interface_ask(pack, window, cx),
             Place::Wallpaper(name) => self.wallpaper_show(name, window, cx),
             Place::Keep(step) => self.ask_form(step, window, cx),
-            Place::Code(code) => self.code_came(&code, window, cx),
+            Place::LoginCode(code) => self.code_came(&code, window, cx),
             Place::Told(text) => self.ask(Dialog::Notice(text), window, cx),
             Place::Unknown => match crate::messages::interact::web_address(&url) {
                 // Pages of Telegram's site and what is not supported here
@@ -246,6 +252,8 @@ impl Rustgram {
                 };
                 Kind::Settings(types::InternalLinkTypeSettings { section: Some(section) })
             }
+            "premium_offer" => Kind::PremiumFeaturesPage(types::InternalLinkTypePremiumFeaturesPage { referrer: said("ref") }),
+            "giftcode" => Kind::PremiumGiftCode(types::InternalLinkTypePremiumGiftCode { code: either(said("slug")) }),
             "setlanguage" => Kind::LanguagePack(types::InternalLinkTypeLanguagePack { language_pack_id: either(said("lang")) }),
             "bg" => Kind::Background(types::InternalLinkTypeBackground { background_name: either(said("slug")) }),
             "login" => Kind::AuthenticationCode(types::InternalLinkTypeAuthenticationCode { code: said("code") }),

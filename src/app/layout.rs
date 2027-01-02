@@ -203,6 +203,8 @@ pub struct Layout {
     pub translate_to: String,
     pub translate_skip: Vec<String>,
     pub no_translate: bool,
+    /// Whole chats are not offered to be translated.
+    pub no_translate_chat: bool,
     /// Spelling is not checked at all, or not in these languages.
     pub no_spelling: bool,
     pub spell_skip: Vec<String>,
@@ -388,7 +390,7 @@ impl Layout {
     }
 
     /// The settings that are only written down when they are on
-    fn flags(&mut self) -> [(&'static str, &mut bool); 52] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 53] {
         let [day, night] = &mut self.themes.files;
         [
             ("use_system_proxy", &mut self.proxy_system),
@@ -397,6 +399,7 @@ impl Layout {
             ("theme_file_night", night),
             ("spelling_off", &mut self.no_spelling),
             ("translate_button_off", &mut self.no_translate),
+            ("translate_chats_off", &mut self.no_translate_chat),
             ("wallpaper_tile", &mut self.tile_day),
             ("wallpaper_night_tile_off", &mut self.no_tile_night),
             ("auto_night", &mut self.themes.auto),

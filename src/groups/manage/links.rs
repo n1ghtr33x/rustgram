@@ -602,8 +602,7 @@ impl Rustgram {
         }
         times.push(choice("until-other", t("lng_group_invite_expire_custom"), false).on_click(cx.listener(
             |this, _, window, cx| {
-                let then = |this: &mut Self, until, window: &mut Window, cx: &mut Context<Self>| {
-                    this.close_dialog(window, cx);
+                let then = |this: &mut Self, until, _: &mut Window, cx: &mut Context<Self>| {
                     this.draft_change(|draft| draft.until = until, cx);
                 };
                 this.ask_when_then(t("lng_group_invite_expire_after"), then, window, cx)

@@ -1,10 +1,10 @@
-//! What others see about the user: the colour of the name and the channel in
-//! the profile. Also small things that Telegram Desktop keeps nearby.
+//! The channel in the profile of the user. Also small things that Telegram
+//! Desktop keeps nearby.
 
 use crate::kit::lang::{say, t};
 use crate::{
     kit::boxes::Dialog,
-    kit::theme::{self, c},
+    kit::theme::c,
     ui::Rustgram,
 };
 use gpui::{Context, Div, Window, div, prelude::*, px};
@@ -14,43 +14,6 @@ use tdlib_rs::{
 };
 
 impl Rustgram {
-    // The colour of the name
-
-    pub fn ask_color(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.ask(Dialog::Color, window, cx);
-    }
-
-    fn put_color(&mut self, color: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_dialog(window, cx);
-        let Some(client) = self.client() else {
-            theme::paint(self.me, color as i32);
-            return cx.notify();
-        };
-        // The new colour comes back with an update.
-        let request = functions::set_accent_color(color as i32, self.own_pattern, client);
-        self.attempt(t("own_could_not_change_the_color"), cx, request);
-    }
-
-    pub fn color_box(&self, cx: &mut Context<Self>) -> Div {
-        let now = theme::accent(self.me);
-        let circles = (0..theme::ACCENTS).map(|color| {
-            div()
-                .id(("color", color))
-                .size(px(34.))
-                .rounded_full()
-                .p(px(3.))
-                .border_2()
-                .border_color(if now == color { theme::accent_name(color) } else { c("boxBg") })
-                .cursor_pointer()
-                .child(div().size_full().rounded_full().bg(theme::accent_name(color)))
-                .on_click(cx.listener(move |this, _, window, cx| this.put_color(color, window, cx)))
-        });
-        div()
-            .child(t("own_your_name_in_groups"))
-            .child(div().mt(px(16.)).flex().justify_between().children(circles))
-            .children(self.tints_part(cx))
-    }
-
     // The channel in the profile
 
     pub fn ask_own_channel(&mut self, window: &mut Window, cx: &mut Context<Self>) {

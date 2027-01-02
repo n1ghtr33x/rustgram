@@ -170,6 +170,9 @@ impl Rustgram {
 
     fn tick(&mut self, chat: i64, message: i64, task: i32, cx: &mut Context<Self>) {
         if let Some(why) = self.tick_refused(chat, message) {
+            if why.contains(t("lng_todo_premium_link")) {
+                return self.premium_needed("todo_lists", why, cx);
+            }
             return self.notify_user(why, cx);
         }
         let client = self.td.as_ref().map(|td| td.client);

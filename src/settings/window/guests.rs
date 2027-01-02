@@ -131,7 +131,8 @@ impl Rustgram {
     fn premium_missing(&mut self, text: &'static str, cx: &mut Context<Self>) -> bool {
         let missing = !self.may_have_status();
         if missing {
-            self.notify_user(tf(text, &[("link", t("lng_settings_generic_subscribe_link"))]), cx);
+            let feature = if text == "lng_messages_privacy_premium" { "message_privacy" } else { "" };
+            self.premium_needed(feature, tf(text, &[("link", t("lng_settings_generic_subscribe_link"))]), cx);
         }
         missing
     }

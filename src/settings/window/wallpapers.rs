@@ -431,7 +431,9 @@ impl Rustgram {
             return;
         };
         let input = tried.input(Some(&paper));
-        let request = functions::set_chat_background(chat, input, Some(wall::kind(&paper)), tried.dim, true, client);
+        // In a group or channel it is for everybody.
+        let own = self.chat(chat).is_none_or(|chat| !matches!(chat.kind, model::ChatKind::Group | model::ChatKind::Channel));
+        let request = functions::set_chat_background(chat, input, Some(wall::kind(&paper)), tried.dim, own, client);
         self.attempt(t("own_wallpaper_failed"), cx, request);
     }
 

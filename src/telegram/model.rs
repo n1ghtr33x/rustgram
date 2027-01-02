@@ -225,8 +225,8 @@ pub enum ButtonLook {
 pub enum Press {
     /// Like `Callback`, but the password has to be entered
     Secret(String),
-    /// Asks whether the user takes part in a giveaway
-    Giveaway,
+    /// Shows what this gift code gives
+    Code(String),
     Url(String),
     /// Opens a site and may sign the user in there.
     Login { url: String, button: i64 },
@@ -367,6 +367,8 @@ pub struct Message {
     pub reactions: Vec<Reaction>,
     pub poll: Option<Poll>,
     pub tasks: Option<crate::messages::tasks::Tasks>,
+    /// A giveaway, or how one has ended
+    pub raffle: Option<Box<crate::premium::giveaway::Raffle>>,
     /// The chat and number of a story that was passed on
     pub story: Option<(i64, i32)>,
     /// The number of comments, if a post can have them
@@ -383,6 +385,8 @@ pub struct Message {
     pub album: i64,
     /// The picture disappears after it was looked at, so it is only shown on request.
     pub vanishes: bool,
+    /// It is deleted after a while: the timer of the chat was on when it came.
+    pub deletes: bool,
     /// Its text may not be copied: `noforwards` of the message or its chat
     pub kept: bool,
     /// Said in the middle of the chat, without a bubble. The number is that of
@@ -442,6 +446,9 @@ impl Message {
         }
         if let Some(tasks) = &self.tasks {
             return format!("☑ {}", tasks.title).replace('\n', " ");
+        }
+        if let Some(raffle) = &self.raffle {
+            return raffle.title();
         }
         // The picture of a gift has no name.
         let label = self.media.as_ref().map(|media| media.label.as_str());
@@ -588,6 +595,8 @@ pub struct Chat {
     pub erase: (bool, bool),
     /// Whether its messages may not be passed on or copied
     pub protected: bool,
+    /// Whether the bar that translates all of it is wanted there
+    pub translatable: bool,
     /// Outgoing messages up to this id have been read.
     pub read_outbox: i64,
     /// Incoming ones up to this id have been read.
@@ -673,6 +682,7 @@ impl Chat {
             draft: None,
             erase: (true, true),
             protected: false,
+            translatable: false,
             read_outbox: 0,
             read_inbox: 0,
             mentions: 0,
@@ -732,36 +742,69 @@ pub fn attached(earlier: &Message, later: &Message) -> bool {
         && day(earlier.date) == day(later.date)
 }
 
-/// Seconds to add to Unix time to get local time.
-pub fn utc_offset() -> i64 {
-    use std::sync::OnceLock;
-    static OFFSET: OnceLock<i64> = OnceLock::new();
-    *OFFSET.get_or_init(|| {
-        #[repr(C)]
-        struct TimeZoneInformation {
-            bias: i32,
-            standard_name: [u16; 32],
-            standard_date: [u16; 8],
-            standard_bias: i32,
-            daylight_name: [u16; 32],
-            daylight_date: [u16; 8],
-            daylight_bias: i32,
-        }
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn GetTimeZoneInformation(info: *mut TimeZoneInformation) -> u32;
-        }
-        // SAFETY: the struct mirrors TIME_ZONE_INFORMATION and is plain data.
-        unsafe {
-            let mut info: TimeZoneInformation = std::mem::zeroed();
-            let extra = match GetTimeZoneInformation(&mut info) {
-                1 => info.standard_bias,
-                2 => info.daylight_bias,
-                _ => 0,
-            };
-            -((info.bias + extra) as i64) * 60
-        }
-    })
+/// A time zone and the days on which its clocks are turned, as Windows has it
+#[repr(C)]
+struct Zone {
+    bias: i32,
+    standard_name: [u16; 32],
+    standard_date: [u16; 8],
+    standard_bias: i32,
+    daylight_name: [u16; 32],
+    daylight_date: [u16; 8],
+    daylight_bias: i32,
+    key: [u16; 128],
+    /// The days are the same in every year.
+    fixed: u8,
+}
+
+/// What a clock in that zone, or in the one of this computer, shows at a
+/// moment, in seconds more than the time of Unix
+fn offset_in(zone: Option<&Zone>, date: i64) -> i64 {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SystemTimeToTzSpecificLocalTimeEx(zone: *const Zone, utc: *const [u16; 8], local: *mut [u16; 8]) -> i32;
+    }
+    // Telegram tells of no others.
+    let date = date.clamp(0, u32::MAX.into());
+    let ((year, month, day), second) = (civil(date.div_euclid(86400)), date.rem_euclid(86400));
+    let [hour, minute, rest] = [second / 3600, second / 60 % 60, second % 60].map(|part| part as u16);
+    let utc = [year as u16, month as u16, 0, day as u16, hour, minute, rest, 0];
+    let mut local = [0; 8];
+    // SAFETY: the structs mirror DYNAMIC_TIME_ZONE_INFORMATION and SYSTEMTIME
+    // and are plain data; no zone means the one of this computer.
+    let done = unsafe { SystemTimeToTzSpecificLocalTimeEx(zone.map_or(std::ptr::null(), |zone| zone), &utc, &mut local) };
+    let [year, month, _, day, hour, minute, second, _] = local.map(i64::from);
+    if done == 0 { 0 } else { days(year, month as u32, day as u32) * 86400 + hour * 3600 + minute * 60 + second - date }
+}
+
+/// Seconds to add to this moment to get what the clock here shows then: in
+/// summer it may be an hour more than in winter.
+pub fn utc_offset(date: i64) -> i64 {
+    /// Nobody turns the clocks twice in so short a time.
+    const PART: i64 = 6 * 3600;
+    thread_local! {
+        /// The same from the beginning to the end of a part of a day, or nothing
+        static KNOWN: std::cell::RefCell<HashMap<i64, Option<i64>>> = Default::default();
+    }
+    let part = date.div_euclid(PART);
+    let known = KNOWN.with_borrow_mut(|known| {
+        *known.entry(part).or_insert_with(|| {
+            let first = offset_in(None, part * PART);
+            (first == offset_in(None, (part + 1) * PART)).then_some(first)
+        })
+    });
+    known.unwrap_or_else(|| offset_in(None, date))
+}
+
+/// The moment at which the clock here shows `local`, given as seconds since
+/// 1970 by that clock
+pub fn from_local(local: i64) -> i64 {
+    from_clock(utc_offset, local)
+}
+
+fn from_clock(offset: impl Fn(i64) -> i64, local: i64) -> i64 {
+    // The first step may be on the wrong side of the hour that is turned.
+    local - offset(local - offset(local))
 }
 
 pub fn now() -> i64 {
@@ -772,7 +815,7 @@ pub fn now() -> i64 {
 
 /// Local day number since the epoch.
 pub fn day(date: i64) -> i64 {
-    (date + utc_offset()).div_euclid(86400)
+    (date + utc_offset(date)).div_euclid(86400)
 }
 
 /// The length of a video, as `1:05` or `1:02:03`.
@@ -805,7 +848,7 @@ pub fn file_size(bytes: i64) -> String {
 }
 
 pub fn clock(date: i64) -> String {
-    let s = (date + utc_offset()).rem_euclid(86400);
+    let s = (date + utc_offset(date)).rem_euclid(86400);
     format!("{:02}:{:02}", s / 3600, s / 60 % 60)
 }
 
@@ -1511,9 +1554,46 @@ mod tests {
     }
 
     #[test]
+    fn the_clock_is_that_of_the_day_and_not_of_today() {
+        // Berlin: an hour more from the last Sunday of March to that of October.
+        // Windows wants a zone by a name that it knows.
+        let mut key = [0; 128];
+        key.iter_mut().zip("W. Europe Standard Time".encode_utf16()).for_each(|(place, letter)| *place = letter);
+        let zone = Zone {
+            bias: -60,
+            standard_name: [0; 32],
+            standard_date: [0, 10, 0, 5, 3, 0, 0, 0],
+            standard_bias: 0,
+            daylight_name: [0; 32],
+            daylight_date: [0, 3, 0, 5, 2, 0, 0, 0],
+            daylight_bias: -60,
+            key,
+            fixed: 1,
+        };
+        let offset = |date| offset_in(Some(&zone), date);
+        let at = |month, day, hour: i64, minute: i64| days(2027, month, day) * 86400 + hour * 3600 + minute * 60;
+        // On both sides of the two turns, at one in the morning in Greenwich
+        for (turn, before) in [(at(3, 28, 1, 0), 3600), (at(10, 31, 1, 0), 7200)] {
+            assert_eq!((offset(turn - 1), offset(turn)), (before, 10_800 - before));
+            // The day before and the day after, and the hours next to the turn
+            for away in [-86_400, -5_400, 5_400, 86_400] {
+                let date = turn + away;
+                assert_eq!(from_clock(offset, date + offset(date)), date, "{away}");
+            }
+        }
+        // An hour that is left out in March is none the less some moment.
+        assert!((from_clock(offset, at(3, 28, 2, 30)) - at(3, 28, 1, 0)).abs() <= 3600);
+        // What is shown by the clock of this computer comes back too.
+        for month in 1..=12 {
+            let date = at(month, 15, 12, 0);
+            assert_eq!(from_local(date + utc_offset(date)), date);
+        }
+    }
+
+    #[test]
     fn messages_attach_by_author_and_time() {
         let mut a = demo().remove(0).messages.remove(1);
-        a.date = 20000 * 86400 + 43200 - utc_offset();
+        a.date = from_local(20000 * 86400 + 43200);
         let mut b = a.clone();
         b.date += 60;
         assert!(attached(&a, &b));

@@ -233,6 +233,7 @@ impl Rustgram {
             dusty: self.dust_gone(window),
             pair: self.reaction_pair(chat),
             faces: self.reacted_faces(cx),
+            raffles: self.raffle_words(cx),
             part: shown.part.clone(),
             places: shown.places.clone(),
             choosing,
@@ -567,6 +568,12 @@ impl Rustgram {
             self.stranger_bar(scale, cx).filter(|_| !pins),
         ))
         .child(anim::fold(
+            ("translate-in", id as u64),
+            crate::messages::translate_chat::HEIGHT,
+            c("historyComposeButtonBg"),
+            self.translate_bar(scale, cx).filter(|_| !pins),
+        ))
+        .child(anim::fold(
             ("payer-in", id as u64),
             crate::messages::pinned::HEIGHT,
             c("topBarBg"),
@@ -881,6 +888,7 @@ impl Rustgram {
         }))
         .children(self.passing_menu(scale, cx))
         .children(self.pins_menu(scale, cx))
+        .children(self.translate_menu(scale, cx))
         .children(self.link_menu(scale, cx))
         .children(self.attach_menu(scale, window, cx))
         .child(self.dropping_layer(Some(window), scale, cx))

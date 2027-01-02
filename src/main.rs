@@ -10,6 +10,7 @@ mod kit;
 mod media;
 mod messages;
 mod people;
+mod premium;
 mod search;
 mod settings;
 mod stars;
@@ -186,6 +187,11 @@ fn main() {
                         .find_map(|arg| Some(arg.strip_prefix("--link")?.trim_start_matches('=').to_string()));
                     if let Some(what) = link {
                         app.show_demo_link(&what, window, cx);
+                    }
+                    // `--premium=` and a link opens what it leads to.
+                    let link = std::env::args().find_map(|arg| Some(arg.strip_prefix("--premium=")?.to_string()));
+                    if let Some(link) = link {
+                        app.premium_demo_open(link, window, cx);
                     }
                     // `--call` shows a made-up incoming call, `--call=video` one with
                     // pictures.

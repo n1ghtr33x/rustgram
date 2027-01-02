@@ -346,7 +346,11 @@ impl Rustgram {
             if let Err(error) = request.await {
                 eprintln!("TDLib: {} {}", error.code, error.message);
                 let text = format!("{failure}: {}", error.message);
-                let _ = this.update(cx, |this, cx| this.notify_user(text, cx));
+                let _ = this.update(cx, |this, cx| {
+                    if !this.premium_limit_met(&error.message, cx) {
+                        this.notify_user(text, cx)
+                    }
+                });
             }
         })
         .detach();

@@ -220,7 +220,7 @@ impl Rustgram {
             return self.story_custom_put(item, cx);
         }
         if !self.may_have_status() && self.selected != Some(self.me) {
-            return self.notify_user(t("lng_animated_emoji_text").replace("**", ""), cx);
+            return self.premium_needed("animated_emoji", t("lng_animated_emoji_text").into(), cx);
         }
         self.want_marks(&[(0..0, item.custom)], cx);
         window.focus(&self.composer.focus_handle(cx), cx);

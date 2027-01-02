@@ -235,6 +235,7 @@ impl Rustgram {
             Page::TranslateSkip => self.tongues_page(true, cx),
             Page::Shortcuts => self.shortcuts_page(scale, cx),
             Page::Stars { ton } => self.star_page(ton, cx),
+            Page::Premium => self.premium_rows(cx),
             Page::Search => self.search_page(scale, cx),
         }
     }
@@ -514,6 +515,10 @@ impl Rustgram {
         let language = self.interface_name();
         body.push(link("settings-language", "menu_translate", t("lng_settings_language"), language, Page::Language));
         body.push(gap().into_any_element());
+        // BuildPremiumSection
+        if self.has_premium() || self.premium_offered() {
+            body.push(link("settings-premium", "menu_star", t("lng_premium_summary_title"), String::new(), Page::Premium));
+        }
         let own = |own: Option<crate::stars::Amount>| own.filter(|own| !own.is_zero());
         let (stars, ton) = (own(self.stars.own), own(self.stars.ton));
         let stars = stars.map(|own| own.text()).unwrap_or_default();

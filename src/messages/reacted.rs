@@ -218,7 +218,8 @@ impl Rustgram {
             _ => None,
         });
         let ids = ids.flatten().flat_map(|message| {
-            message.repliers.iter().chain(message.given.iter().flat_map(|(_, given)| given))
+            let prizes = message.raffle.iter().flat_map(|raffle| raffle.peers());
+            message.repliers.iter().chain(message.given.iter().flat_map(|(_, given)| given)).chain(prizes)
         });
         let faces: HashMap<i64, Face> = ids.map(|id| (*id, self.reacted_face(*id))).collect();
         let bare = faces.values().filter(|face| face.photo.is_none());

@@ -405,9 +405,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_word_chats#few" = "чата";
 "own_word_chats#many" = "чатов";
 "own_word_chats#other" = "чата";
-"own_too_many_folders_with" = "Слишком много папок со ссылками";
-"own_this_folder_already_has" = "У этой папки уже слишком много ссылок";
-"own_there_are_too_many" = "В папке слишком много чатов";
 "own_the_link_no_longer" = "Ссылка больше не действует";
 "own_it_did_not_work" = "Не получилось: {message}";
 "own_by_the_link_anyone" = "По ссылке любой увидит чаты папки и сможет вступить в них сразу во все. Личные чаты в ссылку не попадают.";
@@ -868,16 +865,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_word_gifts#other" = "подарка";
 "own_add_contact" = "ДОБАВИТЬ КОНТАКТ";
 "own_the_chat_is_still" = "Чат ещё загружается, попробуйте через секунду";
-"own_you_are_participating" = "Вы участвуете.";
-"own_you_are_not_participating" = "Вы ещё не участвуете: подпишитесь на все каналы розыгрыша.";
-"own_you_are_not_participating_the" = "Вы не участвуете: розыгрыш только для новых подписчиков, а вы подписались раньше.";
-"own_you_are_not_participating_admins" = "Вы не участвуете: админы каналов не могут выиграть.";
-"own_you_are_not_participating_the_giveaway" = "Вы не участвуете: розыгрыш не для вашей страны.";
-"own_no_more_entries_the" = " Приём закончен, подводят итоги.";
-"own_the_giveaway_was_canceled" = "Розыгрыш отменён, деньги вернули организатору.";
-"own_you_have_won_the" = "Вы выиграли! Приз придёт в чат с Telegram.";
-"own_you_have_not_won" = "Вы не выиграли.";
-"own_the_giveaway_ended" = "Розыгрыш завершён {when}. {own}";
 "own_could_not_find_out_about" = "Не удалось узнать о розыгрыше";
 "own_online" = "{status}, {online} в сети";
 "own_could_not_hide_it" = "Не удалось скрыть";
@@ -1192,7 +1179,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_telegram_premium_for" = "{value} Telegram Premium на {value2}";
 "own_gave" = "подарил(а)";
 "own_gave_2" = "подарили";
-"own_a_code_for_telegram" = "Код на Telegram Premium: {value}";
 "own_a_gift_for" = "{value} подарок за {value2}";
 "own_sent" = "отправил(а)";
 "own_sent_2" = "отправили";
@@ -1215,11 +1201,8 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_suggested_a_profile_photo_2" = "предложили фото для профиля";
 "own_suggested_a_birthday" = "предложил(а) указать день рождения";
 "own_suggested_a_birthday_2" = "предложили указать день рождения";
-"own_telegram_premium_for_2" = "Telegram Premium на {value}";
 "own_a_dice_with_a" = "🎲 Кубик на ставку";
 "own_a_paid_post" = "⭐ Платная публикация, {value}\n{text}";
-"own_a_giveawayprize_results" = "🎁 Розыгрыш\nПриз: {value}\n{count} {people}\nИтоги: {end}";
-"own_results_of_the_giveawayprize" = "🏆 Итоги розыгрыша\nПриз: {value}\n{count} {people}";
 "own_sticker" = "{emoji} Стикер";
 "own_edited_2" = "изменено {time}";
 "own_mb" = "{value} / {value2} МБ";
@@ -1262,7 +1245,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_the_data_from_was" = "Данные из «{button_text}» переданы боту";
 "own_this_message_is_not_supported" = "Это сообщение пока не поддерживается";
 "own_pay_2" = "Заплатить {price}";
-"own_am_i_participating" = "Участвую ли я?";
 "own_could_not_read_config" = "Не удалось прочитать config.toml: {e}";
 "own_in_config_toml_api" = "В config.toml api_id должен быть числом";
 "own_in_config_toml_api_hash" = "В config.toml api_hash должен состоять из 32 символов 0-9 и a-f";
@@ -1462,6 +1444,11 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_without_the_code_nobody" = "Эти чаты зашифрованы, и без кода их не откроет никто. Можно удалить их с этого компьютера вместе со скачанными файлами и войти заново. Секретные чаты пропадут, остальные есть в Telegram. Старые сеансы завершите на другом устройстве: Настройки > Устройства.";
 "own_star_price_off" = "Цена снята: продать можно только фото и видео, а GIF — только один";
 "own_star_not_sold" = "Не отправлено: продать можно только фото и видео, а GIF — только один";
+"own_premium_no_way" = "Telegram не сказал, как оформить подписку. Попробуй позже.";
+"own_premium_subscribe" = "Подписаться";
+"own_premium_goes_on" = "Подписка действует до конца года, а потом продлится сама. Это пример.";
+"own_giveaway_other_sum" = "Telegram просит другую сумму: {sum}, а в окне розыгрыша было {seen}. Оплатится {sum}.";
+"own_premium_unknown" = "Telegram не ответил, и неизвестно, получилось ли. Посмотри, что изменилось, прежде чем нажимать ещё раз.";
 "own_tune_drop_failed" = "Не удалось удалить звук";
 "own_crash_title" = "Rustgram закрылся из-за ошибки";
 "own_crash_about" = "Прошлый запуск прервался. Вот что об этом записано в журнале на этом компьютере. Никуда это не отправляется, а слова из переписки сюда не попадают.";

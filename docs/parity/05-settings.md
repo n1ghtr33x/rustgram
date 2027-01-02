@@ -19,7 +19,7 @@
 | Клавиши в настройках | settings/settings_key_navigation.cpp:107 | settings/window/rows.rs:170; ui/frame.rs:583 | есть | – | – | вид |
 | Подсказка «ваш номер ещё актуален?» | settings/sections/settings_main.cpp:862 | app/safety.rs:763; app/safety.rs:745 | есть | – | – | редкое |
 | Подсказка «помните облачный пароль?» | settings/sections/settings_main.cpp:979 | app/safety.rs:763; app/safety.rs:491 | есть | – | – | редкое |
-| Раздел Telegram Premium | settings/sections/settings_main.cpp:511; settings/sections/settings_premium.cpp | — | нет | Весь раздел; подробности у агента 6 | L | платное |
+| Раздел Telegram Premium | settings/sections/settings_main.cpp:511; settings/sections/settings_premium.cpp | settings/window/main_page.rs:238, premium/page.rs:333 | есть | подробности в таблице 06 | – | платное |
 | «Мои звёзды» и баланс TON | settings/sections/settings_main.cpp:522; settings/sections/settings_main.cpp:540 | settings/window/main_page.rs:489, stars/ledger.rs:700 | есть | – | – | платное |
 | Telegram Business | settings/sections/settings_main.cpp:557; settings/sections/settings_business.cpp; settings/business/* | — | нет | Приветствие, «нет на месте», быстрые ответы, часы работы, адрес, ссылки на чат, вступление, чат-боты (они же «Автоматизация чатов», settings/sections/settings_information.cpp:501). В Rustgram есть только показ чужих данных компании (groups/boosts.rs:101). Подробности у агента 6 | L | платное |
 | «Отправить подарок» | settings/sections/settings_main.cpp:566 | — | нет | Выбор получателя и подарка; подробности у агента 6 | L | платное |
@@ -37,9 +37,9 @@
 | Номер телефона: показ и смена | settings/sections/settings_information.cpp:609 | settings/account.rs:444; settings/account.rs:1630 | есть | В эталоне смены нет (только сообщение «меняйте в мобильном приложении»), Rustgram меняет номер сам | – | редкое |
 | День рождения | settings/sections/settings_information.cpp:441; ui/boxes/edit_birthday_box.cpp:32 | settings/window/account_page.rs:354; settings/window/account_page.rs:474 | есть | – | – | редкое |
 | Личный канал в профиле | settings/sections/settings_information.cpp:537 | people/looks.rs:55 | есть | – | – | редкое |
-| Цвет имени | settings/sections/settings_information.cpp:1232; boxes/peers/edit_peer_color_box.cpp:2459 | people/looks.rs:33 | частично | Только 7 базовых цветов; нет превью сообщения, расширенных цветов, выбора эмодзи-узора для ответов, коллекционных оформлений | M | платное |
-| Цвет профиля | boxes/peers/edit_peer_color_box.cpp:2458 | people/tints.rs:67 | частично | Нет превью профиля, выбора эмодзи-узора (уже стоящий узор сохраняется: people/tints.rs:107), оформления из подарка | M | платное |
-| Эмодзи-статус | window/window_main_menu.cpp:115 | people/status.rs:72; settings/window/account_page.rs:249 | частично | Нет срока действия, поиска и полной панели эмодзи; статусы из подарков отбрасываются (people/status.rs:85); нет кнопки в главном меню | M | платное |
+| Цвет имени | settings/sections/settings_information.cpp:1232; boxes/peers/edit_peer_color_box.cpp:2459 | premium/colors.rs:549, premium/colors.rs:406 | частично | нет оформлений из коллекционных подарков (boxes/peers/edit_peer_color_box.cpp:2278); узор в ответах других людей в чате не рисуется | S | платное |
+| Цвет профиля | boxes/peers/edit_peer_color_box.cpp:2458 | premium/colors.rs:567, premium/colors.rs:727 | частично | нет оформления из подарка; узор виден в превью, а в профилях других людей не рисуется | S | платное |
+| Эмодзи-статус | window/window_main_menu.cpp:115 | stickers/status.rs:80, settings/window/account_page.rs:502 | частично | статусы из подарков не предлагаются; нет кнопки в главном меню | S | платное |
 | Фото профиля из файла с кадрированием | settings/sections/settings_information.cpp:288 | settings/account.rs:1247; settings/account.rs:1112 | есть | – | – | повседневное |
 | Видео как фото профиля | settings/sections/settings_information.cpp:309 | settings/account.rs:217; settings/account.rs:414 | есть | – | – | редкое |
 | Фото с веб-камеры | ui/controls/userpic_button.cpp:458 | — | нет | Окно камеры со снимком | M | редкое |
@@ -310,7 +310,7 @@
 | Предложение перейти на язык системы на экране входа | intro/intro_widget.cpp:293 | settings/window/interface.rs:387 | есть | – | – | редкое |
 | Перевод: показывать кнопку «Перевести» | boxes/language_box.cpp:1580 | settings/window/language.rs:79 | есть | – | – | повседневное |
 | Перевод: выбор языка, на который переводить | boxes/translate_box.cpp:437 | settings/window/language.rs:152 | есть | – | – | повседневное |
-| Перевод чатов целиком | boxes/language_box.cpp:1632 | — | нет | Полоса перевода над чатом и выключатель (Premium) | M | платное |
+| Перевод чатов целиком | boxes/language_box.cpp:1632 | messages/translate_chat.rs:230, settings/window/language.rs:99 | есть | – | – | платное |
 | Список языков «не переводить» | boxes/language_box.cpp:1675 | settings/window/language.rs:152 | есть | – | – | редкое |
 
 ## 15. Справка и прочее

@@ -3,7 +3,7 @@
 
 use crate::kit::lang::{say, t, word};
 use tdlib_rs::{
-    enums::{GiveawayPrize, MessageContent as Content, MessageSender},
+    enums::{MessageContent as Content, MessageSender},
     types,
 };
 
@@ -181,10 +181,11 @@ pub fn line(content: &Content, scene: &Scene) -> Option<Event> {
             say("own_telegram_premium_for", &[("value", &act(t("own_gave"), t("own_gave_2"))), ("value2", &time(m.month_count, m.day_count))]),
             &m.text,
         ),
-        Content::MessagePremiumGiftCode(m) => with_text(
-            say("own_a_code_for_telegram", &[("value", &time(m.month_count, m.day_count))]),
-            &m.text,
-        ),
+        Content::MessagePremiumGiftCode(m) => {
+            let channel = m.creator_id.as_ref().map(sender).unwrap_or_default();
+            let from = (m.is_from_giveaway, m.is_unclaimed);
+            with_text(crate::premium::code::words(&channel, from, m.month_count.into(), m.day_count.into()), &m.text)
+        }
         Content::MessageGiftedStars(m) => {
             format!("{} {}", act(t("own_gave"), t("own_gave_2")), stars(m.star_count))
         }
@@ -256,15 +257,6 @@ pub fn is_quiet(content: &Content) -> bool {
     )
 }
 
-fn prize(prize: &GiveawayPrize) -> String {
-    match prize {
-        GiveawayPrize::Premium(prize) => {
-            say("own_telegram_premium_for_2", &[("value", &time(prize.month_count, 0))])
-        }
-        GiveawayPrize::Stars(prize) => stars(prize.star_count),
-    }
-}
-
 /// Messages that have a bubble but only words in it here.
 pub fn words(content: &Content) -> Option<String> {
     Some(match content {
@@ -291,16 +283,8 @@ pub fn words(content: &Content) -> Option<String> {
             }));
             lines.join("\n")
         }
-        Content::MessageGiveaway(m) => {
-            let count = m.winner_count;
-            let people = word(count, "own_word_winners");
-            let end = crate::telegram::model::exact(m.parameters.winners_selection_date as i64);
-            say("own_a_giveawayprize_results", &[("value", &prize(&m.prize)), ("count", &count), ("people", &people), ("end", &end)])
-        }
-        Content::MessageGiveawayWinners(m) => {
-            let count = m.winner_count;
-            let people = word(count, "own_word_winners");
-            say("own_results_of_the_giveawayprize", &[("value", &prize(&m.prize)), ("count", &count), ("people", &people)])
+        Content::MessageGiveaway(_) | Content::MessageGiveawayWinners(_) => {
+            crate::premium::giveaway::Raffle::read(content)?.title()
         }
         _ => {
             // Without knowing who it was

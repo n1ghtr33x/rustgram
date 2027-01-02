@@ -86,7 +86,7 @@ unsafe extern "system" {
 pub fn long_date(date: i64) -> String {
     const LONG: u32 = 2; // DATE_LONGDATE
     let (year, month, day) = model::civil(model::day(date));
-    let second = (date + model::utc_offset()).rem_euclid(86400);
+    let second = (date + model::utc_offset(date)).rem_euclid(86400);
     let when = SYSTEMTIME {
         wYear: year as u16,
         wMonth: month as u16,
@@ -278,7 +278,7 @@ mod tests {
     #[test]
     fn a_date_has_its_year_and_its_seconds() {
         // 31 December 2023, 12:34:56 by the clock of this computer
-        let text = long_date(1_704_026_096 - model::utc_offset());
+        let text = long_date(model::from_local(1_704_026_096));
         assert!(text.contains("2023") && text.contains("34") && text.contains("56"), "{text}");
     }
 
