@@ -60,6 +60,13 @@ pub use widgets::*;
 /// The family of the interface, which the user may change
 pub use crate::kit::theme::font::FONT;
 pub const TITLE: f32 = 24.; // windowTitleHeight
+
+/// How much of the window the bar at the top takes, which is not there when
+/// Windows draws the frame
+pub fn title_height() -> f32 {
+    if crate::app::native::framed() { 0. } else { TITLE }
+}
+
 pub const FOLDERS: f32 = 72.; // windowFiltersWidth
 const ROW: f32 = 62.; // dialogsRowHeight
 pub const LINE: f32 = 18.; // normalFont->height

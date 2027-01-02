@@ -1582,7 +1582,7 @@ impl Rustgram {
 
     pub fn render_viewer(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let Some(viewer) = self.viewer.as_ref().filter(|_| self.viewer_is_here(window)) else {
-            keep_from_capture(window, self.once_hides());
+            keep_from_capture(window, self.once_hides() || self.pay_hides(cx));
             return None;
         };
         // The file of a picture that is to be made may have come only now.

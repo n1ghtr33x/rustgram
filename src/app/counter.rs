@@ -110,7 +110,7 @@ fn digits(text: &str, font: i32) -> Option<(i32, i32, Vec<u8>)> {
 }
 
 /// A picture from the top down, four bytes for a pixel
-fn header(width: i32, height: i32) -> BITMAPINFO {
+pub(super) fn header(width: i32, height: i32) -> BITMAPINFO {
     BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -125,7 +125,7 @@ fn header(width: i32, height: i32) -> BITMAPINFO {
 }
 
 /// How much of a pixel a rectangle with round corners covers
-fn inside(x: f32, y: f32, [left, top, right, bottom]: [f32; 4], radius: f32) -> f32 {
+pub(super) fn inside(x: f32, y: f32, [left, top, right, bottom]: [f32; 4], radius: f32) -> f32 {
     let away = |at: f32, from: f32, to: f32| ((at - (from + to) / 2.).abs() - (to - from) / 2. + radius).max(0.);
     let (dx, dy) = (away(x, left, right), away(y, top, bottom));
     (0.5 + radius - dx.hypot(dy)).clamp(0., 1.)
@@ -249,7 +249,7 @@ fn side() -> i32 {
 }
 
 /// ReadDarkTaskbarValue; an older Windows has no such choice.
-fn dark_taskbar() -> Option<bool> {
+pub(super) fn dark_taskbar() -> Option<bool> {
     let key = w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
     let (mut light, mut size) = (0u32, 4);
     // SAFETY: the size is that of the number.
@@ -260,6 +260,17 @@ fn dark_taskbar() -> Option<bool> {
     .ok()
     .ok()?;
     Some(light == 0)
+}
+
+/// CreateThumbIcon: one of our icons as white or as black as the words of the
+/// taskbar. Whoever asks for it destroys it.
+pub(super) fn mask_icon(name: &str, side: i32, dark: Option<bool>) -> Option<HICON> {
+    let mut picture = Picture::empty(side);
+    let ink = if dark == Some(false) { [0.; 3] } else { [1.; 3] };
+    for (at, share) in opacity(name, side as u32)?.into_iter().enumerate() {
+        picture.blend(at as i32 % side, at as i32 / side, ink, f32::from(share) / 255.);
+    }
+    picture.icon()
 }
 
 /// The icon near the clock. Whoever asks for it destroys it.

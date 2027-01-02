@@ -164,7 +164,7 @@
 | Звук уведомления | window/notifications_manager.cpp:1273; window/notifications_manager.cpp:945 | app/notify.rs:572; app/notify.rs:215 | есть | – | – | повседневное |
 | Молчит при полноэкранной игре и презентации | platform/win/notifications_manager_win.cpp:444 | app/notify.rs:193 | есть | – | – | повседневное |
 | Учитывает «Фокусировку внимания» Windows | platform/win/notifications_manager_win.cpp:278; settings/sections/settings_notifications.cpp:1453 | app/notify.rs:479; settings/window/notifications.rs:246 | есть | – | – | редкое |
-| Без звука, пока экран Windows заблокирован | platform/win/notifications_manager_win.cpp:429; platform/win/integration_win.cpp:228 | – | нет | Блокировка сеанса не отслеживается | S | редкое |
+| Без звука, пока экран Windows заблокирован | platform/win/notifications_manager_win.cpp:429; platform/win/integration_win.cpp:228 | app/notify.rs:524; app/tray.rs:249 | есть | – | – | редкое |
 | Мигание кнопки на панели задач | window/notifications_manager.cpp:938; settings/sections/settings_notifications.cpp:964 | app/notify.rs:1004; settings/window/notifications.rs:135 | есть | – | – | повседневное |
 | Нет уведомления о чате, который открыт и на виду | window/notifications_manager.cpp:364 | app/notify.rs:526 | есть | – | – | повседневное |
 | Уведомление пропадает, когда сообщение прочитано или удалено, в том числе на другом устройстве | window/notifications_manager.cpp:745 | app/notify.rs:511; app/notify.rs:468 | есть | – | – | повседневное |
@@ -207,23 +207,23 @@
 | Подсказка «программа ещё работает» при сворачивании | platform/win/tray_win.cpp:271 | app/tray.rs (still_here) | есть | – | – | редкое |
 | Пункт «уведомления» пропадает из меню под код-паролем | tray.cpp:98 | app/tray.rs:219 | есть | – | – | редкое |
 | Счётчик поверх значка на панели задач | platform/win/main_window_win.cpp:592; platform/win/main_window_win.cpp:652 | app/counter.rs:241; app/tray.rs:327 | есть | – | – | повседневное |
-| Jump list с задачей «Выйти» | platform/win/integration_win.cpp:116 | – | нет | Нет списка переходов | S | редкое |
-| Кнопки плеера на миниатюре в панели задач | platform/win/windows_taskbar_buttons.cpp:115 | – | нет | Нет кнопок | M | редкое |
-| Миниатюра окна скрыта под код-паролем | platform/win/main_window_win.cpp:395; platform/win/main_window_win.cpp:214 | – | нет | Миниатюра не подменяется (под блокировкой видна только страница кода) | S | редкое |
+| Jump list с задачей «Выйти» | platform/win/integration_win.cpp:116 | app/taskbar.rs (show_list, quit_link) | есть | – | – | редкое |
+| Кнопки плеера на миниатюре в панели задач | platform/win/windows_taskbar_buttons.cpp:115 | app/taskbar.rs (show_buttons); app/native.rs (on_message) | есть | – | – | редкое |
+| Миниатюра окна скрыта под код-паролем | platform/win/main_window_win.cpp:395; platform/win/main_window_win.cpp:214 | app/taskbar.rs (cover, give_cover); app/native.rs (on_message) | есть | – | – | редкое |
 
 ## Окна
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
 | Своя строка заголовка с кнопками «свернуть», «развернуть», «закрыть» | window/main_window.cpp:724 (сами кнопки в подмодуле lib_ui, не скачан) | ui/frame.rs:374 | есть | – | – | вид |
-| Системная рамка окна по желанию | settings/sections/settings_advanced.cpp:414 | – | нет | Нет переключателя | S | редкое |
+| Системная рамка окна по желанию | settings/sections/settings_advanced.cpp:414 | app/native.rs:81; app/tray.rs:1084; app/layout.rs:160 | есть | – | – | редкое |
 | Заголовок окна: имя чата, аккаунт, число непрочитанного, и настройки этого | window/main_window.cpp:971; settings/sections/settings_advanced.cpp:353 | app/tray.rs:433; app/tray.rs:605; app/tray.rs:685 | есть | – | – | повседневное |
 | Наименьший размер окна 380×480 | window/window.style:13; window/main_window.cpp:698 | main.rs:96 | есть | – | – | вид |
 | Запоминание места, размера, развёрнутости и монитора | window/main_window.cpp:1031; window/main_window.cpp:1202; window/main_window.cpp:1346 | app/layout.rs:244; app/layout.rs:291; app/layout.rs:333 | есть | – | – | повседневное |
 | Одна колонка в узком окне | window/window_adaptive.h:14; window/window_session_controller.cpp:2918 | app/layout.rs:78; ui/frame.rs:100 | есть | – | – | вид |
 | Две колонки, ширина списка чатов тянется мышью | mainwidget.cpp:3089 | app/layout.rs:401; app/layout.rs:272 | есть | – | – | вид |
 | Узкий список чатов из одних аватаров | window/window_session_controller.cpp:2906 | app/layout.rs:12; app/layout.rs:273 | есть | – | – | вид |
-| Третья колонка: профиль рядом с чатом | window/window_session_controller.cpp:3012; window/window_session_controller.cpp:3028; mainwidget.cpp:2665 | ui/frame.rs:42 | частично | Ширина третьей колонки не тянется, окно не расширяется при её открытии | S | вид |
+| Третья колонка: профиль рядом с чатом | window/window_session_controller.cpp:3012; window/window_session_controller.cpp:3028; mainwidget.cpp:2665 | ui/frame.rs:56; app/layout.rs:933; app/native.rs:165 | есть | – | – | вид |
 | Чат в отдельном окне | core/application.cpp:1646; dialogs/dialogs_inner_widget.cpp:4475; window/window_separate_id.h:32 | app/rooms.rs:314; ui/chat_list.rs:894 | есть | – | – | повседневное |
 | Отдельные окна для архива, форума, «Избранного», общих медиа | window/window_separate_id.h:32 | app/rooms.rs:45 | частично | Нет окна общих медиа (SeparateType::SharedMedia) | S | редкое |
 | Восстановление открытых окон при запуске | settings/sections/settings_advanced.cpp:785; window/window_saved_windows.cpp:533 | app/rooms.rs:463, :504, :531; app/tray.rs:828 | есть | – | – | редкое |
@@ -231,10 +231,10 @@
 | Клавиши окна: Ctrl+W закрыть, Ctrl+M свернуть, Ctrl+Q выйти | core/shortcuts.cpp:562 | app/keys.rs:302-306, 988-1006 | есть | – | S | вид |
 | Просмотр медиа отдельным окном | media/view/media_view_overlay_widget.cpp:662 | media/viewer_window.rs:165 | частично | Окно двигается только за заголовок, а в эталоне за любое место без кнопок; остальное есть: место и размер помнятся, кнопка заголовка переводит на весь экран и обратно | S | вид |
 | Видео поверх всех окон (картинка в картинке) | media/view/media_view_pip.cpp:910 | media/pip.rs:267 | есть | – | – | повседневное |
-| Индикатор «Соединение…» с отсчётом, «Повторить сейчас» и входом в прокси | window/window_connecting_widget.cpp:462; window/window_connecting_widget.cpp:483 | ui/chat_list.rs:1053 | частично | Кольцо, слова под курсором и щит прокси, который ведёт в настройки прокси, есть; нет отсчёта и «Повторить сейчас» | S | повседневное |
-| Вопрос перед выходом, если идёт отправка, загрузка или экспорт | core/application.cpp:1237 | app/tray.rs:640 | нет | Выход сразу | S | редкое |
+| Индикатор «Соединение…» с отсчётом, «Повторить сейчас» и входом в прокси | window/window_connecting_widget.cpp:462; window/window_connecting_widget.cpp:483 | ui/chat_list.rs:1105; app/tray.rs:856 | частично | «Повторить» рядом со словами есть, вход в прокси есть; отсчёт секунд невозможен: в TDLib 1.8.61 ConnectionState не несёт времени следующей попытки (api.tl:9025-9036, updateConnectionState api.tl:10015) | – | повседневное |
+| Вопрос перед выходом, если идёт отправка, загрузка или экспорт | core/application.cpp:1237 | app/tray.rs:892 | есть | – | – | редкое |
 | Сообщения читаются, только когда окно на виду и активно | mainwindow.cpp:609 | app/notify.rs:633 | есть | – | – | повседневное |
-| Защита окна от снимков экрана | platform/win/specific_win.cpp:514; core/core_screenshot_protection.cpp:19 | media/viewer.rs:394, :1457; media/pip.rs:530 | частично | Из записи убраны только окна просмотра и видео поверх окон, когда показано исчезающее или защищённое; главное окно не защищается | S | редкое |
+| Защита окна от снимков экрана | platform/win/specific_win.cpp:514; core/core_screenshot_protection.cpp:19 | media/once.rs:70; bots/pay.rs:648 | есть | Закрыто то же, что у эталона на Windows: просмотр, слой одноразового и форма карты; главное окно эталон там не закрывает (platform/win/specific_win.cpp:509-512) | – | редкое |
 
 ## Системная интеграция Windows
 
@@ -260,8 +260,8 @@
 | Высокое DPI и смена масштаба между мониторами | core/launcher.cpp:361; core/sandbox.cpp:319 | kit/icons.rs:1; app/notify.rs:166 (WM_DPICHANGED ведёт GPUI: gpui_platform_windows-0.3.0/src/events.rs:107) | есть | – | – | вид |
 | Свой масштаб интерфейса | settings/sections/settings_main.cpp:1068 | settings/window/scale.rs:26 | есть | – | – | вид |
 | Ввод через IME | platform/win/main_window_win.cpp:570 | kit/input.rs:533 | есть | – | – | повседневное |
-| Сон компьютера и смена времени: переподключение | platform/win/integration_win.cpp:224; platform/win/integration_win.cpp:238 | – | нет | После пробуждения вызвать setNetworkType (tdlib-rs tl/api.tl:14450), он заново открывает соединения, как requestConnectionCheck в эталоне (platform/win/integration_win.cpp:252, 263); по смене времени пересчитать автоблокировку (:224-226) | S | редкое |
-| AppUserModelID и проверка закреплённого ярлыка | platform/win/windows_app_user_model_id.cpp:469; platform/win/windows_app_user_model_id.cpp:354 | app/system_notes.rs:30; app/system_notes.rs:108 | частично | Имя есть только у системных уведомлений; ярлык не проверяется, у процесса имя не задано | S | редкое |
+| Сон компьютера и смена времени: переподключение | platform/win/integration_win.cpp:224; platform/win/integration_win.cpp:238 | app/tray.rs:856 | есть | – | – | редкое |
+| AppUserModelID и проверка закреплённого ярлыка | platform/win/windows_app_user_model_id.cpp:469; platform/win/windows_app_user_model_id.cpp:354 | app/taskbar.rs (introduce, name_link) | есть | – | – | редкое |
 | Меню «Открыть с помощью» для файла | platform/win/file_utilities_win.cpp:171 | ui/message_menu.rs:230 | частично | Открывает только программой по умолчанию | S | редкое |
 | Пометка «файл из интернета» у скачанного | platform/win/file_utilities_win.cpp:306 | bots/files.rs:177 | частично | Помечаются только файлы мини-приложений, остальные скачанные файлы нет | S | редкое |
 | Окно сбоя и отправка отчёта | core/crash_report_window.cpp:292 | app/tray.rs:504 | нет | Ошибки только пишутся в rustgram.log | M | редкое |

@@ -11,7 +11,7 @@ use crate::{
     media::viewer::Shot,
     telegram::model,
     kit::theme::c,
-    ui::{Rustgram, TITLE, active_button, avatar, menu_item, popup},
+    ui::{Rustgram, title_height, active_button, avatar, menu_item, popup},
 };
 use gpui::{
     AnyElement, ClickEvent, ClipboardItem, Context, Div, FontWeight, MouseButton, MouseDownEvent, SharedString,
@@ -60,7 +60,7 @@ impl Rustgram {
         // Info::LayerWidget: MinimalSupportedWidth, and MaxVisibleSize for how
         // far the layer stays away from the edges.
         let whole = area.width.as_f32() < 324. + 2. * 48.;
-        let high = area.height.as_f32() - TITLE;
+        let high = area.height.as_f32() - title_height();
         let top = (high / 24.).clamp(20., 40.);
         let room = high - 2. * top;
         settings.layer.window.set(high);
@@ -189,7 +189,7 @@ impl Rustgram {
                 .flex_col()
                 .items_center()
                 .bg(c("layerBg"))
-                .pt(px(if whole { TITLE } else { TITLE + top }))
+                .pt(px(if whole { title_height() } else { title_height() + top }))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, window, cx| this.close_settings(window, cx)),

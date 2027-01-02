@@ -3,7 +3,7 @@
 
 use crate::{
     kit::theme::{Theme, Themes},
-    people::profile::NARROW,
+    people::profile::{NARROW, WIDE},
     ui::{FOLDERS, Rustgram},
 };
 use gpui::{
@@ -74,6 +74,12 @@ pub struct Layout {
     pub rooms_come: bool,
     pub rooms_asked: bool,
     dragging: bool,
+    /// How wide the profile beside the chat is, if the user has chosen that,
+    /// and whether its edge is dragged: thirdColumnWidth
+    pub third: Option<f32>,
+    pulling: bool,
+    /// How much wider the window has become for it: thirdSectionExtendedBy
+    grown: f32,
     /// Made-up chats must not change the settings.
     kept: bool,
     /// The layout of a window beside the main one, which alone writes the file
@@ -150,6 +156,8 @@ pub struct Layout {
     pub no_button: bool,
     pub plain_icon: bool,
     pub to_taskbar: bool,
+    /// Windows draws the frame: nativeWindowFrame
+    pub native_frame: bool,
     /// Where the program goes has been told: seenTrayTooltip
     pub tray_told: bool,
     pub start_open: bool,
@@ -255,7 +263,8 @@ pub fn folders_width() -> f32 {
 impl Layout {
     /// The layout of a window beside the main one, which stands at `place`
     pub fn beside(&self, place: [f32; 4]) -> Self {
-        Self { second: true, window: Some(place), maximized: false, dragging: false, ..self.clone() }
+        let own = Self { second: true, window: Some(place), maximized: false, dragging: false, ..self.clone() };
+        Self { pulling: false, grown: 0., ..own }
     }
 
     /// Takes the settings of another window. The place of this one and its
@@ -265,6 +274,9 @@ impl Layout {
             width: self.width,
             collapsed: self.collapsed,
             dragging: self.dragging,
+            third: self.third,
+            pulling: self.pulling,
+            grown: self.grown,
             second: self.second,
             window: self.window,
             maximized: self.maximized,
@@ -368,12 +380,13 @@ impl Layout {
         crate::kit::anim::STILL.store(self.still, Ordering::Relaxed);
         crate::media::power::apply(self.still);
         crate::app::notify::set_place(&self.place);
+        crate::app::native::set_framed(self.native_frame);
         crate::messages::translate::apply(self);
         crate::kit::spelling::apply(self.no_spelling, &self.spell_skip, self.folder());
     }
 
     /// The settings that are only written down when they are on
-    fn flags(&mut self) -> [(&'static str, &mut bool); 50] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 51] {
         let [day, night] = &mut self.themes.files;
         [
             ("use_system_proxy", &mut self.proxy_system),
@@ -414,6 +427,7 @@ impl Layout {
             ("clock_icon_plain", &mut self.plain_icon),
             ("close_to_taskbar", &mut self.to_taskbar),
             ("tray_tip_shown", &mut self.tray_told),
+            ("native_frame", &mut self.native_frame),
             ("start_in_tray_off", &mut self.start_open),
             ("caption_chat_off", &mut self.no_title_chat),
             ("caption_account_off", &mut self.no_title_account),
@@ -452,6 +466,10 @@ impl Layout {
                 ("chats_width", value) => {
                     let width = value.parse().ok().filter(|width: &f32| width.is_finite());
                     layout.width = width.map(|width| width.clamp(LEAST, MOST));
+                }
+                ("third_width", value) => {
+                    let width = value.parse().ok().filter(|width: &f32| width.is_finite());
+                    layout.third = width.map(|width| width.clamp(NARROW, WIDE));
                 }
                 ("chats_collapsed", value) => layout.collapsed = value == "true",
                 ("notifications", value) => layout.quiet = value == "off",
@@ -566,7 +584,8 @@ impl Layout {
     }
 
     fn text(&self) -> String {
-        let width = self.width.map(|width| format!("chats_width = {width}\n")).unwrap_or_default();
+        let wide = |name, width: Option<f32>| width.map(|width| format!("{name} = {width}\n")).unwrap_or_default();
+        let width = wide("chats_width", self.width) + &wide("third_width", self.third);
         let window = self
             .window
             .map(|[x, y, w, h]| {
@@ -858,7 +877,7 @@ impl Rustgram {
     }
 
     pub fn move_edge(&mut self, event: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
-        if !self.layout.dragging {
+        if !self.layout.dragging && !self.layout.pulling {
             return;
         }
         if event.pressed_button != Some(MouseButton::Left) {
@@ -867,17 +886,71 @@ impl Rustgram {
         }
         known(window);
         let before = self.layout.clone();
-        self.layout.drag(event.position.x.as_f32() - folders_width());
+        if self.layout.pulling {
+            let width = (window.viewport_size().width - event.position.x).as_f32();
+            self.layout.third = Some(width.clamp(NARROW, WIDE).round());
+        } else {
+            self.layout.drag(event.position.x.as_f32() - folders_width());
+        }
         if self.layout != before {
             cx.notify();
         }
     }
 
     pub fn release_edge(&mut self, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.layout.dragging) {
+        if std::mem::take(&mut self.layout.pulling) | std::mem::take(&mut self.layout.dragging) {
             self.layout.save();
             self.hide_search(cx);
             cx.notify();
+        }
+    }
+
+    /// The edge of the profile beside the chat that can be dragged.
+    pub fn edge_third(&self, side: f32, cx: &mut Context<Self>) -> Stateful<Div> {
+        let edge = div().id("third-edge").occlude().absolute().right(px(side - 4.)).top_0().bottom_0().w(px(8.));
+        edge.cursor(CursorStyle::ResizeLeftRight).on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.layout.pulling = true;
+            }),
+        )
+    }
+
+    /// The button of the third column: TopBarWidget::toggleInfoSection
+    pub fn press_third(&mut self, peer: i64, window: &Window, cx: &mut Context<Self>) {
+        let there = self.profile.is_some();
+        self.toggle_profile(peer, cx);
+        match self.profile {
+            Some(_) if !there => self.widen(window, cx),
+            None => self.narrow(window, cx),
+            _ => {}
+        }
+    }
+
+    /// resizeForThirdSection: a window without room for three columns gets
+    /// wider by the third one.
+    fn widen(&mut self, window: &Window, cx: &Context<Self>) {
+        let (left, main) = self.columns_for(false, window);
+        if main >= crate::ui::BESIDE || is_single(window) || self.windows.is_alone() {
+            return;
+        }
+        let wanted = self.layout.third.unwrap_or(NARROW);
+        if let Some(by) = crate::app::native::widen(window, [wanted, NARROW], cx) {
+            self.layout.third = Some(by.clamp(NARROW, WIDE));
+            self.layout.grown = by;
+            // The list does not take a part of the new room.
+            if !self.layout.collapsed {
+                self.layout.width = Some(left);
+            }
+        }
+    }
+
+    /// closeThirdSection: the window is as wide as it was.
+    pub fn narrow(&mut self, window: &Window, cx: &Context<Self>) {
+        let by = std::mem::take(&mut self.layout.grown);
+        if by > 0. {
+            crate::app::native::narrow(window, by, cx);
         }
     }
 
@@ -992,7 +1065,7 @@ mod tests {
 
     #[test]
     fn it_is_remembered() {
-        let layout = Layout { width: Some(300.), collapsed: true, ..Layout::default() };
+        let layout = Layout { width: Some(300.), third: Some(350.), collapsed: true, ..Layout::default() };
         assert_eq!(Layout::parse(&layout.text()), layout);
         let window = Some([-1200., 40., 900., 700.]);
         let layout = Layout { window, maximized: true, quiet: true, ..Layout::default() };

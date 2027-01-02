@@ -59,6 +59,8 @@ pub enum Dialog {
     LinkCall(Step),
     Contact { user: i64, first: Entity<TextInput>, last: Entity<TextInput>, share: bool },
     RemoveContact { user: i64 },
+    /// Leaving the program would break off what these words tell of.
+    Quit(crate::app::tray::Breaks),
     /// Making a link of a part of a text field
     Link {
         field: Entity<TextInput>,
@@ -797,6 +799,7 @@ impl Rustgram {
                 self.add_contact(user, first, last, share, cx);
             }
             Dialog::RemoveContact { user } => self.remove_contact(user, cx),
+            Dialog::Quit(_) => self.leave(window, cx),
             Dialog::Share { user, to } => self.share_contact(user, to, cx),
             Dialog::Open(url) => self.open_address(&url, cx),
             Dialog::Phone { bot } => self.share_contact(self.me, bot, cx),
@@ -1044,6 +1047,10 @@ impl Rustgram {
                 t("lng_box_delete"),
                 "attentionButtonFg",
             ),
+            Dialog::Quit(breaks) => {
+                let (note, action) = breaks.words();
+                ("", text(note.into()), action, "attentionButtonFg")
+            }
             Dialog::SendText(written) => {
                 let sent = written.clone();
                 let list = self.chat_picker("", &[], cx, move |this, to, window, cx| {

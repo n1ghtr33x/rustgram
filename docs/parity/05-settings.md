@@ -264,7 +264,7 @@
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
 | Заголовок окна: имя чата, значок, аккаунт, счётчик | settings/sections/settings_advanced.cpp:352; settings/sections/settings_advanced.cpp:393 | app/tray.rs:502, :706, :896 | есть | – | – | вид |
-| Системная рамка окна вместо своей | settings/sections/settings_advanced.cpp:412 | — | нет | Выключатель | S | вид |
+| Системная рамка окна вместо своей | settings/sections/settings_advanced.cpp:412 | app/native.rs:81; app/tray.rs:1084 | есть | – | – | вид |
 | При закрытии окна: в фоне, на панель задач или выход | settings/sections/settings_advanced.cpp:449 | app/tray.rs:839 | есть | – | – | повседневное |
 | Показывать значок в трее и на панели задач | settings/sections/settings_advanced.cpp:518; settings/sections/settings_advanced.cpp:531 | app/tray.rs:860; app/tray.rs:454 | есть | – | – | редкое |
 | Монохромный значок в трее | settings/sections/settings_advanced.cpp:540 | app/counter.rs:167 | есть | – | – | вид |

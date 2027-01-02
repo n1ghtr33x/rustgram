@@ -471,7 +471,7 @@ impl Rustgram {
                 })
                 .when(!single, |el| {
                     el.child(top_button("top_bar_profile").id("show-profile").on_click(
-                        cx.listener(move |this, _, _, cx| this.toggle_profile(id, cx)),
+                        cx.listener(move |this, _, window, cx| this.press_third(id, window, cx)),
                     ))
                 })
                 .child(
@@ -630,7 +630,7 @@ impl Rustgram {
                 // Over the hints, as TabbedPanel is raised above them.
                 .when((self.panel.open || self.panel_seen.is_some()) && self.can_write(), |el| {
                     // emojiPanHeightRatio, emojiPanMinHeight, emojiPanMaxHeight
-                    let room = window.viewport_size().height.as_f32() - TITLE - TOP_BAR - 46. - 35.;
+                    let room = window.viewport_size().height.as_f32() - title_height() - TOP_BAR - 46. - 35.;
                     let room = room - if self.has_pins() { crate::messages::pinned::HEIGHT } else { 0. };
                     let height = (room * 0.75).clamp(278., 640.).min(room - 4.);
                     el.child(anim::with_seen(self.panel_seen, || self.render_panel(height, scale, window, cx)))

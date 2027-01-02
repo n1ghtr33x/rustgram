@@ -4,7 +4,7 @@
 use crate::{
     kit::{anim, emoji, theme::c},
     telegram::model::{Media, MediaKind, StickerItem, fit},
-    ui::{Rustgram, TITLE},
+    ui::{Rustgram, title_height},
 };
 use gpui::{AnyElement, Context, Window, anchored, deferred, div, img, point, prelude::*, px};
 use std::{
@@ -143,7 +143,7 @@ impl Rustgram {
         let body = div()
             .relative()
             .w(view.width)
-            .h(view.height - px(TITLE))
+            .h(view.height - px(title_height()))
             .bg(c("stickerPreviewBg"))
             .flex()
             .items_center()
@@ -169,6 +169,6 @@ impl Rustgram {
         let shown = || anim::show_as("look-in", FADE, anim::linear, body, |el, t| el.opacity(t));
         let shown = anim::with_seen(seen, shown);
         // It hears no mouse: what lies below tells what the mouse has come to.
-        Some(deferred(anchored().position(point(px(0.), px(TITLE))).child(shown)).with_priority(2).into_any_element())
+        Some(deferred(anchored().position(point(px(0.), px(title_height()))).child(shown)).with_priority(2).into_any_element())
     }
 }

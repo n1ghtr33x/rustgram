@@ -5,12 +5,15 @@ use crate::kit::lang::say;
 use crate::{
     app::accounts::{Ask, Shell},
     app::counter::{self, Badge},
-    app::{hidden, layout::Layout, lock, outside, system_notes},
+    app::{hidden, layout::Layout, lock, outside, system_notes, taskbar},
+    kit::boxes::Dialog,
+    media::system_media,
     kit::lang::{t, tn},
+    telegram::model::{Message, Way},
     ui::Rustgram,
 };
 use futures::{StreamExt, channel::mpsc};
-use gpui::{AnyElement, Context, Window, prelude::*};
+use gpui::{AnyElement, Context, EntityId, Window, prelude::*};
 use std::{
     os::windows::ffi::OsStrExt,
     sync::{
@@ -26,6 +29,7 @@ use windows::{
             Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, IPersistFile},
             DataExchange::COPYDATASTRUCT,
             LibraryLoader::GetModuleHandleW,
+            RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification},
             Registry::{
                 HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ, RegDeleteKeyValueW,
                 RegGetValueW, RegSetKeyValueW,
@@ -55,8 +59,13 @@ const APPROVED: PCWSTR =
 const TOUCHED: u32 = WM_APP + 1;
 const OPEN: u32 = WM_APP + 2;
 const FINISH: u32 = WM_APP + 3;
-const REFRESH: u32 = WM_APP + 4;
+pub const REFRESH: u32 = WM_APP + 4;
 const STILL_HERE: u32 = WM_APP + 5;
+/// The timer after which the taskbar has its new colours
+const LOOKS: usize = 2;
+/// The timer after the computer has woken up. Windows tells of it twice when
+/// it was the user who has done it: kPowerBroadcastDebounce
+const WOKE: usize = 3;
 /// `dwData` of a link that another copy hands over
 const LINK: usize = 0x5247_4C31;
 
@@ -68,6 +77,12 @@ enum Event {
     Link,
     /// Another account in front
     Account(u32),
+    /// A button over the picture of the window, by its number
+    Player(u16),
+    /// The computer has slept, and its connections are dead.
+    Woke,
+    /// The clock was set.
+    Clock,
     Quiet,
     Quit,
 }
@@ -103,6 +118,7 @@ impl Known {
 }
 
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
+static SCREEN_LOCKED: AtomicBool = AtomicBool::new(false);
 /// Whether there is an icon that can bring the window back
 static ADDED: AtomicBool = AtomicBool::new(false);
 static KNOWN: Mutex<Known> = Mutex::new(Known::NOTHING);
@@ -229,6 +245,16 @@ fn still_here(window: HWND) -> NOTIFYICONDATAW {
     data
 }
 
+/// Application::screenIsLocked
+pub fn screen_is_locked() -> bool {
+    SCREEN_LOCKED.load(Ordering::Relaxed)
+}
+
+/// A button of the player over the picture of the window
+pub fn press(button: u16) {
+    tell(Event::Player(button));
+}
+
 fn tell(event: Event) {
     if let Some(events) = EVENTS.get() {
         let _ = events.unbounded_send(event);
@@ -337,9 +363,17 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
                 (false, _) => remove(),
             }
             count_on_button();
+            show_on_button();
         }
         // The taskbar may have become light or dark.
-        WM_SETTINGCHANGE if ADDED.load(Ordering::Relaxed) => _ = notify_icon(NIM_MODIFY, window),
+        WM_SETTINGCHANGE => {
+            if ADDED.load(Ordering::Relaxed) {
+                notify_icon(NIM_MODIFY, window);
+            }
+            // kThemeApplyDelay: Explorer is busy with it itself until then.
+            // SAFETY: the window belongs to this thread.
+            unsafe { SetTimer(Some(window), LOOKS, 5000, None) };
+        }
         _ if message == RESTARTED.load(Ordering::Relaxed) => {
             if KNOWN.lock().unwrap().icon {
                 add(window);
@@ -348,10 +382,26 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
             // SAFETY: the window belongs to this thread.
             unsafe { SetTimer(Some(window), 1, 3000, None) };
         }
+        WM_POWERBROADCAST if [PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND].contains(&(w.0 as u32)) => {
+            // SAFETY: the window belongs to this thread. The same timer begins anew.
+            unsafe { SetTimer(Some(window), WOKE, 1000, None) };
+            return LRESULT(1);
+        }
+        WM_TIMECHANGE => tell(Event::Clock),
+        WM_WTSSESSION_CHANGE => match w.0 as u32 {
+            WTS_SESSION_LOCK => SCREEN_LOCKED.store(true, Ordering::Relaxed),
+            WTS_SESSION_UNLOCK => SCREEN_LOCKED.store(false, Ordering::Relaxed),
+            _ => {}
+        },
         WM_TIMER => {
             // SAFETY: the same window.
-            let _ = unsafe { KillTimer(Some(window), 1) };
+            let _ = unsafe { KillTimer(Some(window), w.0) };
+            if w.0 == WOKE {
+                tell(Event::Woke);
+                return LRESULT(0);
+            }
             count_on_button();
+            show_on_button();
         }
         // SAFETY: the same arguments.
         _ => return unsafe { DefWindowProcW(window, message, w, l) },
@@ -390,6 +440,24 @@ fn count_on_button() {
     }
 }
 
+/// The list of the right click on the button, once and after its colours have
+/// changed, and the buttons of the player. Made-up chats leave the taskbar alone.
+fn show_on_button() {
+    static LISTED: Mutex<Option<Option<bool>>> = Mutex::new(None);
+    let (main, looks) = (KNOWN.lock().unwrap().window, counter::dark_taskbar());
+    if hidden::on() || outside::is_demo() || main == 0 {
+        return;
+    }
+    if LISTED.lock().unwrap().replace(looks) != Some(looks)
+        && let Err(error) = taskbar::show_list(looks)
+    {
+        eprintln!("taskbar: list: {error}");
+    }
+    if let Err(error) = taskbar::show_buttons(HWND(main as *mut _)) {
+        eprintln!("taskbar: buttons: {error}");
+    }
+}
+
 fn add(window: HWND) {
     ADDED.store(notify_icon(NIM_ADD, window), Ordering::Relaxed);
 }
@@ -417,6 +485,10 @@ fn run() -> windows::core::Result<()> {
         create(class_name, Some(HWND_MESSAGE))?;
         RESTARTED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Ordering::Relaxed);
         let window = create(class_name, None)?;
+        // For WM_WTSSESSION_CHANGE; it ends with the window.
+        if let Err(error) = WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION) {
+            eprintln!("tray: session: {error}");
+        }
         // The icon comes with the first REFRESH, when it is known whether there is one.
         WINDOW.store(window.0 as isize, Ordering::Relaxed);
         let mut message = MSG::default();
@@ -507,7 +579,7 @@ fn keep_button(window: isize, wanted: bool) {
 }
 
 /// Says something to the thread of the icon, if there is one.
-fn post(message: u32) {
+pub fn post(message: u32) {
     let window = WINDOW.load(Ordering::Relaxed);
     if window != 0 {
         // SAFETY: the window lives as long as the program.
@@ -634,6 +706,31 @@ pub fn keep_errors() {
     }
 }
 
+/// What the end of the program would break off: exportPreventsQuit,
+/// uploadPreventsQuit with storyPostPreventsQuit, and downloadPreventsQuit
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Breaks {
+    Export,
+    Upload,
+    Download,
+}
+
+impl Breaks {
+    fn of([export, upload, download]: [bool; 3]) -> Option<Self> {
+        let all = [(export, Self::Export), (upload, Self::Upload), (download, Self::Download)];
+        all.into_iter().find(|(on, _)| *on).map(|(_, breaks)| breaks)
+    }
+
+    /// The question, and the button that leaves all the same
+    pub fn words(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Export => (t("lng_export_sure_stop"), t("lng_export_stop")),
+            Self::Upload => (t("lng_upload_sure_stop"), t("lng_selected_upload_stop")),
+            Self::Download => (t("lng_download_sure_stop"), t("lng_selected_upload_stop")),
+        }
+    }
+}
+
 impl Shell {
     /// Puts the icon near the clock and listens to it.
     pub fn start_tray(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -668,8 +765,19 @@ impl Shell {
                         show(window, cx);
                         shell.follow_outside(window, cx);
                     }
+                    Event::Player(button) => {
+                        taskbar::command(button).into_iter().for_each(|command| system_media::press(command, cx))
+                    }
+                    Event::Woke => shell.views().for_each(|view| view.read(cx).reconnect(cx)),
+                    // What is drawn says «today» and «5 minutes ago».
+                    Event::Clock => cx.refresh_windows(),
                     Event::Quiet => shell.view().update(cx, |this, cx| this.toggle_notifications(cx)),
-                    Event::Quit => shell.view().update(cx, |this, cx| this.quit(window, cx)),
+                    Event::Quit => shell.view().update(cx, |this, cx| {
+                        // The question is asked where the user sees it.
+                        if this.quit(window, cx) {
+                            show(window, cx);
+                        }
+                    }),
                 });
                 if done.is_err() {
                     break;
@@ -743,6 +851,18 @@ impl Shell {
 }
 
 impl Rustgram {
+    /// requestConnectionCheck: TDLib opens all connections anew when it is
+    /// told of the network, be it the same one or not (api.tl, setNetworkType).
+    pub fn reconnect(&self, cx: &gpui::App) {
+        let Some(client) = self.client() else { return };
+        cx.spawn(async move |_| {
+            if let Err(error) = tdlib_rs::functions::set_network_type(None, client).await {
+                eprintln!("setNetworkType: {} {}", error.code, error.message);
+            }
+        })
+        .detach();
+    }
+
     /// The open chat or topic for the title of the window
     fn tray_chat(&self) -> Option<(String, i32)> {
         let chat = self.chat(self.selected?)?;
@@ -767,7 +887,37 @@ impl Rustgram {
         chats.map(|chat| if messages { chat.unread.max(1) as u32 } else { 1 }).sum()
     }
 
-    pub fn quit(&mut self, window: &Window, cx: &mut Context<Self>) {
+    /// What of this account is on its way: the files that are sent, a story,
+    /// the files that were asked for, and the export of a chat
+    fn breaks(&self, account: EntityId) -> [bool; 3] {
+        let files = |message: &Message| message.way == Way::Sending && (message.media.is_some() || message.card.is_some());
+        let uploads = self.chats.iter().any(|chat| chat.messages.iter().any(files) || self.tales.going(chat.id).is_some());
+        let uploads = uploads || self.tales.going(self.me).is_some();
+        [self.export.is_running(), uploads, !crate::media::download_bar::waited(account).is_empty()]
+    }
+
+    /// Application::preventsQuit: leaves, or asks when something would be
+    /// broken off. Nothing is asked behind the passcode. Returns whether it asks.
+    pub fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let mut all = self.breaks(cx.entity_id());
+        let peers = self.peers.borrow().clone();
+        for view in peers.into_iter().filter(|(number, _)| *number != self.number).filter_map(|(_, view)| view.upgrade()) {
+            let theirs = view.read(cx).breaks(view.entity_id());
+            all = std::array::from_fn(|at| all[at] || theirs[at]);
+        }
+        match Breaks::of(all).filter(|_| !lock::on()) {
+            Some(breaks) => {
+                self.ask(Dialog::Quit(breaks), window, cx);
+                true
+            }
+            None => {
+                self.leave(window, cx);
+                false
+            }
+        }
+    }
+
+    pub fn leave(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.note_window(window);
         self.layout.save();
         if self.layout.place.system {
@@ -931,6 +1081,11 @@ impl Rustgram {
         page.extend([
             gap().into_any_element(),
             head(t("lng_settings_window_system")).into_any_element(),
+            toggle("native-frame", t("lng_settings_native_frame"), layout.native_frame)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.change_layout(|layout| layout.native_frame = !layout.native_frame, cx)
+                }))
+                .into_any_element(),
             toggle("title-chat", t("lng_settings_title_chat_name"), !layout.no_title_chat)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.change_layout(|layout| layout.no_title_chat = !layout.no_title_chat, cx)
@@ -1044,6 +1199,14 @@ mod tests {
         let mut short = [7u16; 4];
         put(&mut short, "abcdef");
         assert_eq!(short, [97, 98, 99, 7]);
+    }
+
+    #[test]
+    fn what_would_be_broken_off_is_asked_about_in_order() {
+        assert_eq!(Breaks::of([false; 3]), None);
+        assert_eq!(Breaks::of([true; 3]), Some(Breaks::Export));
+        assert_eq!(Breaks::of([false, true, true]), Some(Breaks::Upload));
+        assert_eq!(Breaks::of([false, false, true]), Some(Breaks::Download));
     }
 
     #[test]

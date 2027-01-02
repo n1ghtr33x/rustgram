@@ -111,7 +111,7 @@ impl Rustgram {
             if let Some(window) = window {
                 if self.photos.is_empty() {
                     let spot = self.list.viewport_bounds();
-                    let top = px(crate::ui::TITLE);
+                    let top = px(crate::ui::title_height());
                     let room = gpui::size(spot.size.width, window.viewport_size().height - top);
                     dropping.room.set(Bounds::new(gpui::point(spot.left(), top), room));
                 }

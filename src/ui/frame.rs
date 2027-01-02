@@ -56,7 +56,7 @@ impl Render for Rustgram {
         let side_end = match &self.profile {
             None if !panel_beside => 0.,
             _ if self.room_of_media() => main,
-            _ if main >= BESIDE => (main - 380.).clamp(NARROW, WIDE),
+            _ if main >= BESIDE => self.layout.third.unwrap_or(WIDE).min(main - 380.).clamp(NARROW, WIDE),
             _ => main,
         };
         self.sections_step(self.profile.is_some() && side_end >= main, window);
@@ -141,6 +141,7 @@ impl Render for Rustgram {
                         ),
                 )
                 .when(listed, |el| el.relative().child(self.edge(left, cx)))
+                .when(side_end > 0. && side_end < main, |el| el.relative().child(self.edge_third(side, cx)))
                 .into_any_element(),
         };
         // A profile over the chat takes the keys from the field under it.
@@ -249,7 +250,7 @@ impl Render for Rustgram {
             || settings.is_some();
         let strip = self.call_strip(scale, cx);
         // Under the title and the strips of the calls
-        let waves = self.room_waves(TITLE + STRIP * if strip.is_some() { 2. } else { 1. }, cx);
+        let waves = self.room_waves(title_height() + STRIP * if strip.is_some() { 2. } else { 1. }, cx);
         let frame = div()
             .track_focus(&self.root_focus)
             .size_full()
@@ -346,7 +347,7 @@ impl Render for Rustgram {
             }))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.release_record(cx)))
             .child(self.mouse_back(cx))
-            .child(title_bar(window, scale))
+            .children((title_height() > 0.).then(|| title_bar(window, scale)))
             .children(strip)
             .children(self.room_strip(scale, cx))
             .child(body)
@@ -731,7 +732,7 @@ impl Rustgram {
             .bg(c("toastBg"))
             .text_color(c("toastFg"))
             .child(text.clone());
-        let line = div().absolute().inset_0().top(px(TITLE)).flex().items_center().justify_center();
+        let line = div().absolute().inset_0().top(px(title_height())).flex().items_center().justify_center();
         let steps = vec![Animation::new(come), Animation::new(stay).with_steps(1), Animation::new(go)];
         let shown = line.child(toast).with_animations(("notice-in", *number), steps, |el, step, t| {
             el.opacity(match step {

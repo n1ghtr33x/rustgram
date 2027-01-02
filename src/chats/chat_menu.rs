@@ -6,7 +6,7 @@ use crate::{
     telegram::model::{ALL, ARCHIVE, Chat, ChatKind},
     chats::secret::{Ask, State},
     kit::{lang::t, theme::c},
-    ui::{Rustgram, TITLE, TOP_BAR, menu_item, popup},
+    ui::{Rustgram, title_height, TOP_BAR, menu_item, popup},
 };
 use gpui::{AnyElement, Context, Pixels, Point, div, prelude::*, px};
 use tdlib_rs::functions;
@@ -58,13 +58,13 @@ impl Rustgram {
         let listed = !chat.lists.is_empty();
         let mut items = Vec::new();
         // addNewWindow: only for a row of the list, not for the menu above the chat
-        if at.y > px(TITLE + TOP_BAR) {
+        if at.y > px(title_height() + TOP_BAR) {
             items.push(room_item("chat-window", scale).on_click(cx.listener(move |this, _, window, cx| {
                 this.room_ask_chat(id, window, cx)
             })));
         }
         // addCreateTopic: not in the menu of a row of the list or of a tab
-        let above = at.y <= px(TITLE + TOP_BAR);
+        let above = at.y <= px(title_height() + TOP_BAR);
         if above && chat.forum && chat.joined && !private {
             let line = div().absolute().left_0().right_0().bottom(px(-6.)).h(px(1.)).bg(c("menuSeparatorFg"));
             let words = t("lng_forum_create_topic");

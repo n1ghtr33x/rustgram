@@ -781,8 +781,9 @@ impl Rustgram {
                 )))
             })
             .when(!alone, |el| {
-                el.child(top_button("profile-close", "info_close", scale).on_click(cx.listener(|this, _, _, cx| {
+                el.child(top_button("profile-close", "info_close", scale).on_click(cx.listener(|this, _, window, cx| {
                     this.profile = None;
+                    this.narrow(window, cx);
                     cx.notify();
                 })))
             })
