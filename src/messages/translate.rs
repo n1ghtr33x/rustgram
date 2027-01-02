@@ -122,8 +122,8 @@ impl Rustgram {
         // What is written in a secret chat is not told to the server.
         let secret = |id: &i64| self.chat(*id).is_some_and(|chat| chat.secret.is_some());
         let Some(chat) = self.selected.filter(|id| !secret(id)) else { return };
-        // Neither is what disappears.
-        if self.message(chat, message).is_some_and(|message| message.vanishes) {
+        // Neither is what disappears, now or by the timer of the chat.
+        if self.message(chat, message).is_some_and(|message| message.vanishes || message.deletes) {
             return;
         }
         let from = tongue::of(&text);

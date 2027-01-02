@@ -159,13 +159,12 @@ impl Rustgram {
                     self.attaching.limits[usize::from(u.name.contains("caption"))] = v.value as usize;
                 }
             }
-            Update::Option(u) if u.name == "is_premium_available" || u.name.ends_with("_max") => {
-                self.premium.note_option(u.name, &u.value)
-            }
+            Update::Option(u) if crate::premium::knows(&u.name) => self.premium.note_option(u.name, &u.value),
             Update::Supergroup(u) => {
                 let group = u.supergroup;
                 let id = requests::supergroup(group.id);
                 self.stars.note_group(id, &group);
+                self.talks.note_auto(id, group.is_channel && group.has_automatic_translation);
                 self.badges.entry(id).or_default().update(group.verification_status.as_ref(), false);
                 self.letters.note_group(
                     id,

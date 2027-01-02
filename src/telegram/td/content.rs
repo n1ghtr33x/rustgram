@@ -708,6 +708,7 @@ pub fn convert(m: &types::Message, chats: &[Chat], people: &HashMap<i64, Person>
             effect: m.effect_id,
             kept: is_kept(m),
             vanishes: goes_soon(&m.self_destruct_type),
+            deletes: m.auto_delete_in > 0.,
             way: match &m.sending_state {
                 None => crate::telegram::model::Way::Sent,
                 Some(tdlib_rs::enums::MessageSendingState::Pending(_)) => crate::telegram::model::Way::Sending,

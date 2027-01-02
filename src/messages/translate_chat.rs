@@ -12,6 +12,7 @@ use crate::{
         theme::c,
     },
     settings::account::explain,
+    stars::sheet::{Verdict, verdict},
     telegram::{
         model::{Chat, ChatKind, Message, Way},
         requests,
@@ -21,8 +22,16 @@ use crate::{
 };
 use futures::future::join_all;
 use gpui::{AnyElement, Context, Div, FontWeight, MouseButton, MouseDownEvent, Pixels, Point, Stateful, div, prelude::*, px};
-use std::{cell::RefCell, collections::HashMap};
-use tdlib_rs::{enums::FormattedText, functions};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    time::{Duration, Instant},
+};
+use tdlib_rs::{
+    enums::FormattedText,
+    functions,
+    types::Error,
+};
 
 pub const HEIGHT: f32 = 36.; // historyTranslateBarHeight
 /// kEnoughForRecognition, kEnoughForTranslation and kMaxCheckInBunch
@@ -38,6 +47,13 @@ pub struct State {
     shown: HashMap<i64, String>,
     done: HashMap<(i64, i64), Done>,
     busy: bool,
+    /// The last answers were lost, or Telegram has asked to wait: nothing is
+    /// sent before this moment. And how many times in a row that was so
+    rest: Option<Instant>,
+    tries: u32,
+    /// The channels that pay with their boosts for a translation: there it
+    /// takes no Premium.
+    auto: HashSet<i64>,
     /// The language of each message that was looked at, and how long it was
     told: RefCell<HashMap<(i64, i64), Told>>,
     pub menu: Option<Menu>,
@@ -48,8 +64,8 @@ type Told = (usize, Option<String>);
 /// A message in another language
 struct Done {
     to: String,
-    /// What it has said, for it may be edited
-    of: String,
+    /// What it has said, and where its links led, for it may be edited
+    of: Written,
     /// Nothing if Telegram could not do it
     words: Option<Written>,
 }
@@ -61,11 +77,37 @@ pub struct Menu {
     tongues: bool,
 }
 
+impl Done {
+    fn is_of(&self, to: &str, message: &Message) -> bool {
+        self.to == to && self.of.text == message.text && self.of.entities == message.entities
+    }
+}
+
+/// Whether the same may well be answered a little later
+fn passes(error: &Error) -> bool {
+    error.code == 429 || verdict(error, true) == Verdict::Unknown
+}
+
+/// How long nothing is asked after the answers were lost once more. Telegram
+/// may name a longer time: "Too Many Requests: retry after 14".
+fn pause(error: &Error, tries: u32) -> Duration {
+    let named = error.message.rsplit(' ').next().filter(|_| error.code == 429).and_then(|word| word.parse().ok());
+    Duration::from_secs((5 << tries.min(6)).max(named.unwrap_or(0)))
+}
+
 impl State {
+    /// Whether a channel has paid for the translation itself
+    pub fn note_auto(&mut self, chat: i64, on: bool) {
+        match on {
+            true => self.auto.insert(chat),
+            false => self.auto.remove(&chat),
+        };
+    }
+
     /// What stands in place of the text of a message
     fn words(&self, chat: i64, message: &Message) -> Option<&Written> {
         let to = self.shown.get(&chat)?;
-        self.done.get(&(chat, message.id)).filter(|done| done.to == *to && done.of == message.text)?.words.as_ref()
+        self.done.get(&(chat, message.id)).filter(|done| done.is_of(to, message))?.words.as_ref()
     }
 
     /// Whether a message still has to go to Telegram. It never does in a chat
@@ -73,8 +115,8 @@ impl State {
     fn wants(&self, chat: i64, message: &Message) -> bool {
         let Some(to) = self.shown.get(&chat) else { return false };
         let done = self.done.get(&(chat, message.id));
-        may_go(message)
-            && done.is_none_or(|done| done.to != *to || done.of != message.text)
+        self.may_go(chat, message)
+            && done.is_none_or(|done| !done.is_of(to, message))
             && self.tongue(chat, message).as_ref() != Some(to)
     }
 
@@ -87,25 +129,46 @@ impl State {
         entry.1.clone()
     }
 
-    /// The answers that came for a language. The user may have gone back to
-    /// the original since, or to another one.
-    fn take(&mut self, chat: i64, to: &str, answers: Vec<(i64, String, Option<Written>)>) {
-        self.busy = false;
-        if self.shown.get(&chat).is_some_and(|now| now == to) {
-            let done = answers.into_iter().map(|(id, of, words)| ((chat, id), Done { to: to.into(), of, words }));
-            self.done.extend(done);
-        }
+    /// TranslateTracker::add: what may leave this computer to be translated.
+    /// What disappears keeps its words, also if the timer of the chat is off
+    /// by now.
+    fn may_go(&self, chat: i64, message: &Message) -> bool {
+        (!message.out || self.auto.contains(&chat))
+            && !message.vanishes
+            && !message.deletes
+            && message.service.is_none()
+            && message.way == Way::Sent
+            && message.text.chars().filter(|letter| letter.is_alphabetic()).count() > 1
     }
-}
 
-/// TranslateTracker::add: what may leave this computer to be translated.
-/// Pictures that disappear keep what is written under them.
-fn may_go(message: &Message) -> bool {
-    !message.out
-        && !message.vanishes
-        && message.service.is_none()
-        && message.way == Way::Sent
-        && message.text.chars().filter(|letter| letter.is_alphabetic()).count() > 1
+    /// The answers that came for a language. The user may have gone back to
+    /// the original since, or to another one. What was lost on the way is
+    /// asked once more after a pause. Comes with what has to be told.
+    fn take(&mut self, chat: i64, to: &str, answers: Vec<(i64, Written, Result<Written, Error>)>) -> Option<Error> {
+        self.busy = false;
+        let shown = self.shown.get(&chat).is_some_and(|now| now == to);
+        let (mut lost, mut refused) = (None, None);
+        for (id, of, answer) in answers {
+            let words = match answer {
+                Ok(words) => Some(words),
+                Err(error) if passes(&error) => {
+                    lost = Some(error);
+                    continue;
+                }
+                Err(error) => {
+                    refused = Some(error);
+                    None
+                }
+            };
+            if shown {
+                self.done.insert((chat, id), Done { to: to.into(), of, words });
+            }
+        }
+        self.rest = lost.as_ref().map(|error| Instant::now() + pause(error, self.tries));
+        self.tries = if lost.is_some() { self.tries + 1 } else { 0 };
+        // The same trouble is told only once.
+        lost.filter(|_| self.tries == 1).or(refused).filter(|_| shown)
+    }
 }
 
 /// TranslateTracker::checkRecognized: the language most of the messages are
@@ -134,23 +197,33 @@ fn may_offer(chat: &Chat) -> bool {
 impl Rustgram {
     /// TranslateTracker::trackingLanguage
     fn translates(&self, chat: &Chat) -> bool {
-        self.may_have_status() && !self.layout.no_translate_chat && may_offer(chat)
+        let may = self.may_have_status() || self.talks.auto.contains(&chat.id);
+        may && !self.layout.no_translate_chat && may_offer(chat)
     }
 
     /// The language that a chat is offered to be translated from
     fn translate_from(&self, chat: &Chat) -> Option<String> {
-        let messages = chat.messages.iter().rev().filter(|message| may_go(message)).take(LOOK);
+        let messages = chat.messages.iter().rev().filter(|message| self.talks.may_go(chat.id, message)).take(LOOK);
         let told: Vec<_> = messages.map(|message| self.talks.tongue(chat.id, message)).collect();
         offered(&told, &translate::skipped(&self.layout), chat.complete)
     }
 
+    fn translated_words(&self, chat: &Chat, message: &Message) -> Option<&Written> {
+        self.talks.words(chat.id, message).filter(|_| chat.translatable && self.translates(chat))
+    }
+
     /// The message as it is shown
     pub fn translated_message(&self, chat: &Chat, message: &Message) -> Message {
-        let mut message = message.clone();
-        if let Some(Written { text, entities }) = self.talks.words(chat.id, &message).filter(|_| chat.translatable && self.translates(chat)) {
-            (message.text, message.entities) = (text.clone(), entities.clone());
+        let mut shown = message.clone();
+        if let Some(Written { text, entities }) = self.translated_words(chat, message) {
+            (shown.text, shown.entities) = (text.clone(), entities.clone());
         }
-        message
+        shown
+    }
+
+    /// What stands on the screen in place of the text of a message
+    pub fn translated_text(&self, chat: i64, message: &Message) -> Option<&str> {
+        self.translated_words(self.chat(chat)?, message).map(|words| words.text.as_str())
     }
 
     /// The bar above a chat in another language
@@ -234,6 +307,9 @@ impl Rustgram {
     /// Asks Telegram for the messages in sight, the newest first.
     fn translate_rows(&mut self, id: i64, cx: &mut Context<Self>) {
         let (Some(to), false) = (self.talks.shown.get(&id).cloned(), self.talks.busy) else { return };
+        if self.talks.rest.is_some_and(|rest| Instant::now() < rest) {
+            return;
+        }
         let Some(chat) = self.chat(id).filter(|chat| self.selected == Some(id) && chat.translatable && self.translates(chat)) else {
             return;
         };
@@ -245,7 +321,9 @@ impl Rustgram {
         });
         let messages = seen.filter_map(|id| chat.messages.iter().find(|message| message.id == id));
         let wanted = messages.filter(|message| self.talks.wants(id, message)).take(AT_ONCE);
-        let wanted: Vec<(i64, String)> = wanted.map(|message| (message.id, message.text.clone())).collect();
+        let wanted: Vec<(i64, Written)> = wanted
+            .map(|message| (message.id, Written { text: message.text.clone(), entities: message.entities.clone() }))
+            .collect();
         drop(spots);
         if wanted.is_empty() {
             return;
@@ -254,38 +332,36 @@ impl Rustgram {
         let Some(client) = self.client() else {
             let name = tongue::name(&to);
             let words = crate::kit::lang::say("own_the_translation_by_telegram", &[("value", &name)]);
-            let answers = wanted.into_iter().map(|(id, of)| (id, of, Some(words.clone().into()))).collect();
+            let answers = wanted.into_iter().map(|(id, of)| (id, of, Ok(words.clone().into()))).collect();
             self.talks.take(id, &to, answers);
             self.refresh();
             return cx.notify();
         };
         cx.spawn(async move |this, cx| {
             let asked = wanted.iter().map(|(message, _)| functions::translate_message_text(id, *message, to.clone(), client));
-            let (mut failed, mut answers) = (None, Vec::new());
-            for ((message, of), answer) in wanted.iter().zip(join_all(asked).await) {
-                let words = match answer {
-                    Ok(FormattedText::FormattedText(text)) => Some(Written { entities: requests::entities(&text), text: text.text }),
-                    Err(error) => {
-                        eprintln!("TDLib: {} {}", error.code, error.message);
-                        failed = Some(error);
-                        None
-                    }
-                };
-                answers.push((*message, of.clone(), words));
-            }
-            let _ = this.update(cx, |this, cx| {
-                this.talks.take(id, &to, answers);
-                if let Some(error) = failed.filter(|_| this.talks.shown.contains_key(&id)) {
-                    // Too many at once: the next ones would only be refused too.
-                    if error.code == 429 {
-                        this.talks.shown.remove(&id);
-                    }
+            let answers = join_all(asked).await;
+            let answers = wanted.into_iter().zip(answers).map(|((message, of), answer)| {
+                let words = answer.map(|FormattedText::FormattedText(text)| Written { entities: requests::entities(&text), text: text.text });
+                if let Err(error) = &words {
+                    eprintln!("TDLib: {} {}", error.code, error.message);
+                }
+                (message, of, words)
+            });
+            let answers = answers.collect();
+            let rest = this.update(cx, |this, cx| {
+                if let Some(error) = this.talks.take(id, &to, answers) {
                     let why = explain(&error.message);
                     this.notify_user(crate::kit::lang::say("own_could_not_translate", &[("message", &why)]), cx);
                 }
                 this.refresh();
                 cx.notify();
+                this.talks.rest
             });
+            // The bar asks again when it is drawn after the pause.
+            if let Ok(Some(rest)) = rest {
+                cx.background_executor().timer(rest.saturating_duration_since(Instant::now())).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            }
         })
         .detach();
     }
@@ -416,6 +492,8 @@ mod tests {
         // What disappears, what the user has written, and what is no text stay.
         for other in [
             Message { vanishes: true, ..english.clone() },
+            // The timer of the chat was on when it came, and may be off now.
+            Message { deletes: true, ..english.clone() },
             Message { out: true, ..english.clone() },
             Message { service: Some(0), ..english.clone() },
             message(1, "👍 2027"),
@@ -434,7 +512,7 @@ mod tests {
     fn a_late_translation_does_not_come_back() {
         let mut state = State::default();
         let english = message(1, "How are you doing today, my friend?");
-        let answer = |to: &str| vec![(1, english.text.clone(), Some(to.to_string().into()))];
+        let answer = |to: &str| vec![(1, english.text.clone().into(), Ok(to.to_string().into()))];
         state.shown.insert(7, "ru".into());
         state.take(7, "ru", answer("ru"));
         assert_eq!(state.words(7, &english).unwrap().text, "ru");
@@ -442,6 +520,16 @@ mod tests {
         // It was edited, so the old words are not its own.
         let edited = message(1, "How are you doing today, my friends?");
         assert!(state.words(7, &edited).is_none() && state.wants(7, &edited));
+        // Neither are they if only a link in it leads elsewhere now.
+        let linked = |url: &str| {
+            let kind = crate::messages::rich::Kind::Link(crate::messages::rich::Link::Hidden(url.into()));
+            Message { entities: vec![crate::messages::rich::Entity { range: 0..3, kind }], ..english.clone() }
+        };
+        let old = linked("https://a.example");
+        let of = Written { text: old.text.clone(), entities: old.entities.clone() };
+        state.take(7, "ru", vec![(1, of, Ok("ru".to_string().into()))]);
+        let edited = linked("https://b.example");
+        assert!(state.words(7, &old).is_some() && state.words(7, &edited).is_none() && state.wants(7, &edited));
         // Another language was chosen while the answer was on its way.
         state.shown.insert(7, "de".into());
         state.take(7, "ru", answer("ru"));
@@ -450,5 +538,38 @@ mod tests {
         state.shown.remove(&7);
         state.take(7, "de", answer("de"));
         assert!(state.words(7, &english).is_none());
+    }
+
+    #[test]
+    fn what_was_lost_is_asked_again_after_a_pause() {
+        let mut state = State::default();
+        let english = message(1, "How are you doing today, my friend?");
+        let error = |code, message: &str| Error { code, message: message.into() };
+        let answer = |code, message: &str| vec![(1, english.text.clone().into(), Err(error(code, message)))];
+        state.shown.insert(7, "ru".into());
+        for (at, (code, message)) in [(500, "Request aborted"), (429, "Too Many Requests: retry after 14"), (-503, "Timeout")].into_iter().enumerate() {
+            let told = state.take(7, "ru", answer(code, message));
+            // Told once, and asked again, but not at once.
+            assert_eq!(told.is_some(), at == 0, "{code}");
+            assert!(state.wants(7, &english) && state.rest.is_some_and(|rest| rest > Instant::now()), "{code}");
+        }
+        let seconds = |code, message: &str, tries| pause(&error(code, message), tries).as_secs();
+        assert_eq!([seconds(500, "", 0), seconds(500, "", 1), seconds(500, "", 90)], [5, 10, 320]);
+        assert_eq!([seconds(429, "Too Many Requests: retry after 14", 0), seconds(429, "Too Many Requests: retry after 14", 2)], [14, 20]);
+        // What Telegram refuses for good is not asked again.
+        assert!(state.take(7, "ru", answer(400, "MSG_ID_INVALID")).is_some());
+        assert!(!state.wants(7, &english) && state.rest.is_none() && state.tries == 0);
+    }
+
+    #[test]
+    fn a_channel_may_pay_for_the_translation_itself() {
+        let mut state = State::default();
+        let post = Message { out: true, ..message(1, "How are you doing today, my friend?") };
+        state.shown.insert(7, "ru".into());
+        assert!(!state.wants(7, &post));
+        state.note_auto(7, true);
+        assert!(state.auto.contains(&7) && state.wants(7, &post));
+        state.note_auto(7, false);
+        assert!(state.auto.is_empty());
     }
 }

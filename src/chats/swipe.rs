@@ -438,7 +438,9 @@ impl Rustgram {
         if !self.can_write() {
             return self.passing_answer(message, window, cx);
         }
-        let picked = self.selecting.borrow().picked_range((chat, id), &message.text);
+        // What is selected in a translation is no quote: Message::selectedQuote.
+        let own = self.translated_text(chat, &message).is_none();
+        let picked = self.selecting.borrow().picked_range((chat, id), &message.text).filter(|_| own);
         match picked.and_then(|range| Quoted::new(&message, range)) {
             Some(quoted) => {
                 self.start_quote(message, quoted, window, cx);

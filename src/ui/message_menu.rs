@@ -29,9 +29,12 @@ impl Rustgram {
         menu.picked = menu.picked.or_else(|| self.speech_picked());
         let range = self.selecting.borrow().picked_range(key, &menu.message.text);
         let secret = self.chat(key.0).is_some_and(|chat| chat.secret.is_some());
+        // selectedQuote: words of a translation are no words of the message.
+        let own = self.message(key.0, key.1).is_none_or(|message| self.translated_text(key.0, message).is_none());
         menu.quoted = range
-            .filter(|_| !secret)
+            .filter(|_| !secret && own)
             .and_then(|range| crate::messages::quotes::Quoted::new(&menu.message, range));
+        let secret = secret || menu.message.vanishes || menu.message.deletes;
         let whole = Some(&menu.message.text).filter(|_| menu.message.service.is_none());
         menu.foreign = menu.picked.as_ref().or(whole).filter(|_| !secret).cloned();
         menu.foreign = menu.foreign.filter(|text| crate::messages::translate::is_foreign(text));
