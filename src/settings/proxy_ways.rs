@@ -74,6 +74,10 @@ fn named(servers: &str) -> Option<types::Proxy> {
 enum System {
     Off,
     On(types::Proxy),
+    /// Windows was to look for a script in the network, nobody has answered, and
+    /// nothing else is set. So it is at most homes, and in an office whose
+    /// network is down.
+    Missing,
     /// It could not be read or understood: then nothing may be changed, or
     /// the user would go straight to the net without knowing it.
     Unknown,
@@ -91,7 +95,8 @@ fn understood(detect: bool, script: &str, servers: &str, ask: impl Fn(Option<&st
     let found = found.or_else(|| (!script.is_empty()).then(|| ask(Some(script))).flatten());
     found.unwrap_or_else(|| match servers {
         // Nobody knows what it would have said: that is not the same as «none».
-        "" if detect || !script.is_empty() => System::Unknown,
+        "" if !script.is_empty() => System::Unknown,
+        "" if detect => System::Missing,
         "" => System::Off,
         servers => named(servers).map_or(System::Unknown, System::On),
     })
@@ -361,7 +366,12 @@ impl Rustgram {
             return;
         }
         cx.spawn(async move |this, cx| {
-            let wanted = cx.background_executor().spawn(async { of_windows() }).await;
+            let wanted = match cx.background_executor().spawn(async { of_windows() }).await {
+                // Right after the choice it is what it is for every other program.
+                // Later it may be a break, and a proxy that was found stays.
+                System::Missing if chosen => System::Off,
+                wanted => wanted,
+            };
             let clients = this.update(cx, |this, cx| {
                 // The user may have chosen something else meanwhile, here and below.
                 if !this.layout.proxy_system {
@@ -375,7 +385,7 @@ impl Rustgram {
                     System::Off if chosen => this.notify_user(t("own_proxy_no_system").into(), cx),
                     _ => {}
                 }
-                if wanted == System::Unknown {
+                if matches!(wanted, System::Unknown | System::Missing) {
                     return Vec::new();
                 }
                 SAID.store(false, Ordering::Relaxed);
@@ -522,7 +532,7 @@ mod tests {
         assert_eq!(of(false, "", "", Some("n:1"), Some("p:1")), "Off");
         assert_eq!(of(true, "", "", Some(""), None), "Off");
         // Windows was to look for something, and it has not worked.
-        assert_eq!(of(true, "", "", None, None), "Unknown");
+        assert_eq!(of(true, "", "", None, None), "Missing");
         assert_eq!(of(true, pac, "", None, None), "Unknown");
         // The network, then the script, then the address
         assert_eq!(of(true, pac, "s:1", Some("n:1"), Some("p:1")), "n");
