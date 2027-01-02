@@ -1471,3 +1471,4 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_business_away_order" = "The end has to be later than the start.";
 "own_business_bad_name" = "Letters, digits and underscores, up to {count}.";
 "own_business_file_unread" = "Some of the files could not be read.";
+"own_business_random_sticker" = "Use a random sticker";

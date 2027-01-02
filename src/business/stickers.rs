@@ -14,6 +14,7 @@ use gpui::{Context, Div, FontWeight, ListAlignment, ListState, Window, div, list
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum For {
     Reply,
+    Intro,
 }
 
 /// A cell and a title in the box; five cells stand in a row of the panel.
@@ -36,6 +37,7 @@ impl Rustgram {
         self.close_dialog(window, cx);
         match goal {
             For::Reply => self.business_reply_sticker(item, cx),
+            For::Intro => self.business_intro_sticker(Some(item.clone()), cx),
         }
         cx.notify();
     }

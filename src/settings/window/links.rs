@@ -104,6 +104,8 @@ const LINKS: &[(&str, Page, &str)] = &[
     ("business/greeting", Page::Business(Area::Hello), ""),
     ("business/away", Page::Business(Area::Away), ""),
     ("business/replies", Page::Business(Area::Replies), ""),
+    ("business/links", Page::Business(Area::Links), ""),
+    ("business/intro", Page::Business(Area::Intro), ""),
     ("business/hours", Page::Business(Area::Hours), ""),
     ("business/location", Page::Business(Area::Place), ""),
     ("folders", Page::Folders, ""),

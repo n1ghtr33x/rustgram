@@ -36,8 +36,23 @@ impl Rustgram {
             next_close_in: 0,
             greeting_message_settings: hello.greeting_wire(1),
             away_message_settings: away.away_wire(0),
-            start_page: None,
+            start_page: Some(types::BusinessStartPage {
+                title: "Мастерская".into(),
+                message: "Напишите, что нужно починить, и мы ответим.".into(),
+                sticker: None,
+            }),
         };
         self.business_told(Some(&info), cx);
+        let link = |link: &str, title: &str, text: &str, view_count| types::BusinessChatLink {
+            link: format!("https://t.me/m/{link}"),
+            text: types::FormattedText { text: text.into(), entities: Vec::new() },
+            title: title.into(),
+            view_count,
+        };
+        let links = vec![
+            link("example1", "", "Здравствуйте! Хочу заказать доставку", 0),
+            link("example0", "Вывеска", "Сколько стоит ремонт?", 42),
+        ];
+        self.business_links_told(links, cx);
     }
 }

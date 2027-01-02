@@ -10,6 +10,8 @@
 mod auto;
 mod demo;
 mod hours;
+mod intro;
+mod links;
 mod place;
 mod recipients;
 mod replies;
@@ -33,6 +35,7 @@ use gpui::{
     prelude::*, px,
 };
 use hours::{Hours, Time};
+pub use intro::Intro;
 use place::Place;
 pub use replies::Kind;
 use std::collections::HashMap;
@@ -50,6 +53,8 @@ pub enum Area {
     Reply(Kind),
     Hours,
     Place,
+    Links,
+    Intro,
 }
 
 impl Area {
@@ -61,6 +66,8 @@ impl Area {
             Self::Replies | Self::Reply(Kind::Own) => "lng_replies_title",
             Self::Hours => "lng_hours_title",
             Self::Place => "lng_location_title",
+            Self::Links => "lng_chat_links_title",
+            Self::Intro => "lng_chat_intro_title",
         })
     }
 
@@ -81,10 +88,11 @@ impl Area {
 }
 
 /// What a page is filled in with
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 enum Form {
     Auto(Auto),
     Hours(Hours),
+    Intro(Intro),
     Place(Place),
 }
 
@@ -95,6 +103,7 @@ impl Form {
         match (self, other) {
             (Self::Auto(a), Self::Auto(b)) => a.same(b),
             (Self::Hours(a), Self::Hours(b)) => a.wire() == b.wire(),
+            (Self::Intro(a), Self::Intro(b)) => a.wire() == b.wire(),
             (Self::Place(a), Self::Place(b)) => a.wire() == b.wire() && a.wrong() == b.wrong(),
             _ => false,
         }
@@ -136,6 +145,7 @@ pub struct State {
     trouble: Option<String>,
     zones: Vec<types::TimeZone>,
     pub replies: replies::Replies,
+    links: links::Links,
 }
 
 /// What a menu over the pages is about
@@ -145,6 +155,8 @@ pub enum Menu {
     Message(i64),
     /// The open quick reply itself
     Reply,
+    /// A link to the chat
+    Link(String),
 }
 
 /// What a box is about. All of them are `Dialog::Business`.
@@ -163,6 +175,9 @@ pub enum Ask {
     Name { old: Option<i32>, field: Entity<TextInput>, error: Option<String> },
     DeleteReply(i32),
     DeleteMessage(i64),
+    /// A link to the chat that is made or changed
+    Link(links::Writing),
+    DeleteLink(String),
     Stickers { goal: stickers::For, list: ListState },
 }
 
@@ -170,6 +185,7 @@ impl Ask {
     pub fn focus(&self, cx: &gpui::App) -> Option<FocusHandle> {
         match self {
             Self::Name { field, .. } => Some(field.focus_handle(cx)),
+            Self::Link(writing) => Some(writing.text.focus_handle(cx)),
             _ => self.find().map(|field| field.focus_handle(cx)),
         }
     }
@@ -224,6 +240,8 @@ impl Rustgram {
         self.business_want_replies(cx);
         match area {
             Area::Hours => self.business_zones(cx),
+            Area::Links => self.business_want_links(cx),
+            Area::Intro => self.want_greeting_stickers(cx),
             Area::Reply(_) => self.business_reply_begin(cx),
             _ => {}
         }
@@ -252,7 +270,19 @@ impl Rustgram {
         known.insert(Area::Away, Form::Auto(away));
         known.insert(Area::Hours, Form::Hours(Hours::read(info.and_then(|info| info.opening_hours.as_ref()))));
         known.insert(Area::Place, Form::Place(Place::read(info.and_then(|info| info.location.as_ref()))));
+        known.insert(Area::Intro, Form::Intro(Intro::read(info.and_then(|info| info.start_page.as_ref()))));
         self.business_begin(cx);
+    }
+
+    /// The same of anybody: what somebody else shows in an empty chat may change.
+    pub fn business_full_told(&mut self, user: i64, full: &types::UserFullInfo, cx: &mut Context<Self>) {
+        let info = full.business_info.as_ref();
+        if user == self.me {
+            return self.business_told(info, cx);
+        }
+        if let Some(chat) = self.people_chat(user) {
+            self.greeting_told(chat, Intro::read(info.and_then(|info| info.start_page.as_ref())), cx);
+        }
     }
 
     fn business_failed(&mut self, words: String, cx: &mut Context<Self>) {
@@ -283,7 +313,15 @@ impl Rustgram {
             self.business_zones(cx);
         }
         self.business_want_map(cx);
+        self.business_intro_files(cx);
         cx.notify();
+    }
+
+    /// Puts a text into a field of the page, as if it was typed.
+    fn business_field(&mut self, at: usize, text: &str, cx: &mut Context<Self>) {
+        if let Some(field) = self.business.draft.as_ref().and_then(|draft| draft.fields.get(at)).cloned() {
+            field.update(cx, |field, cx| field.set(text, cx));
+        }
     }
 
     fn business_fields(&self, form: &Form, cx: &mut Context<Self>) -> Vec<Entity<TextInput>> {
@@ -302,6 +340,18 @@ impl Rustgram {
         };
         match form {
             Form::Auto(_) | Form::Hours(_) => Vec::new(),
+            Form::Intro(intro) => vec![
+                field(t("lng_chat_intro_enter_title"), &intro.title, |form, text| {
+                    if let Form::Intro(intro) = form {
+                        intro.title = text;
+                    }
+                }),
+                field(t("lng_chat_intro_enter_message"), &intro.message, |form, text| {
+                    if let Form::Intro(intro) = form {
+                        intro.message = text;
+                    }
+                }),
+            ],
             Form::Place(place) => vec![
                 field(t("lng_location_address"), &place.address, |form, text| {
                     if let Form::Place(place) = form {
@@ -331,6 +381,7 @@ impl Rustgram {
         match form {
             Form::Auto(auto) => auto.wrong(self.business_reply_count(auto.kind().name())).map(Into::into),
             Form::Hours(_) => None,
+            Form::Intro(intro) => intro.wrong(self.business_intro_most()),
             Form::Place(place) => place.wrong(),
         }
     }
@@ -361,6 +412,7 @@ impl Rustgram {
                     functions::set_business_greeting_message_settings(auto.greeting_wire(shortcut), client).await
                 }
                 Form::Hours(hours) => functions::set_business_opening_hours(hours.wire(), client).await,
+                Form::Intro(intro) => functions::set_business_start_page(intro.wire(), client).await,
                 Form::Place(place) => functions::set_business_location(place.wire(), client).await,
             };
             let _ = this.update_in(cx, |this, window, cx| this.business_saved(area, sent, result, window, cx));
@@ -435,6 +487,7 @@ impl Rustgram {
         match area {
             Area::Home => return self.business_home(cx),
             Area::Replies => return self.business_reply_list(cx),
+            Area::Links => return self.business_links_page(cx),
             _ => {}
         }
         let Some(draft) = self.business.draft.as_ref().filter(|draft| draft.area == area) else {
@@ -445,6 +498,7 @@ impl Rustgram {
             Form::Auto(_) if !self.business.replies.are_known() && self.client().is_some() => self.business_waiting(area, cx),
             Form::Auto(auto) => self.business_auto_page(auto, cx),
             Form::Hours(hours) => self.business_hours_page(hours, cx),
+            Form::Intro(intro) => self.business_intro_page(draft, intro, cx),
             Form::Place(place) => self.business_place_page(draft, place, cx),
         }
     }
@@ -469,7 +523,7 @@ impl Rustgram {
         let on = self.may_have_status();
         let about = t(if on { "lng_business_unlocked" } else { "lng_business_about" });
         let mut rows = vec![cover(t("lng_business_title"), about).into_any_element()];
-        const ROWS: [(&str, Area, &str, &str, &str); 5] = [
+        const ROWS: [(&str, Area, &str, &str, &str); 7] = [
             (
                 "business-greeting",
                 Area::Hello,
@@ -504,6 +558,20 @@ impl Rustgram {
                 "settings_business_location",
                 "lng_business_subtitle_location",
                 "lng_business_about_location",
+            ),
+            (
+                "business-links",
+                Area::Links,
+                "settings_business_links",
+                "lng_business_subtitle_chat_links",
+                "lng_business_about_chat_links",
+            ),
+            (
+                "business-intro",
+                Area::Intro,
+                "settings_business_intro",
+                "lng_business_subtitle_chat_intro",
+                "lng_business_about_chat_intro",
             ),
         ];
         for (at, (id, area, sign, title, about)) in ROWS.into_iter().enumerate() {
@@ -587,6 +655,8 @@ impl Rustgram {
             Ask::DeleteMessage(_) => {
                 ("", label(t("lng_selected_delete_sure_this")), t("lng_box_delete"), "attentionButtonFg")
             }
+            Ask::Link(writing) => (writing.title(), self.business_link_box(writing), save, usual),
+            Ask::DeleteLink(_) => ("", label(t("lng_chat_link_delete_sure")), t("lng_box_delete"), "attentionButtonFg"),
             Ask::Stickers { list, .. } => (t("lng_chat_intro_choose_sticker"), self.business_sticker_box(list, cx), "", usual),
         }
     }
@@ -596,6 +666,7 @@ impl Rustgram {
         match menu {
             Menu::Message(id) => self.business_message_menu(*id, scale, cx),
             Menu::Reply => self.business_reply_menu(scale, cx),
+            Menu::Link(link) => self.business_link_menu(link, scale, cx),
         }
     }
 
@@ -616,6 +687,12 @@ impl Rustgram {
                 let id = *id;
                 self.close_dialog(window, cx);
                 self.business_reply_gone(id, window, cx)
+            }
+            Ask::Link(_) => self.business_link_save(window, cx),
+            Ask::DeleteLink(link) => {
+                let link = link.clone();
+                self.close_dialog(window, cx);
+                self.business_link_gone(link, cx)
             }
             Ask::DeleteMessage(id) => {
                 let id = *id;

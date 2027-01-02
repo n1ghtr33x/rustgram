@@ -86,6 +86,8 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("business-greeting", "приветствие привет новые клиенты greeting hello welcome"),
     ("business-away", "отсутствие нет на месте автоответ отпуск away absence auto reply"),
     ("business-replies", "быстрые ответы шаблоны команды quick replies templates shortcuts"),
+    ("business-links", "ссылка на чат переходы qr chat link clicks"),
+    ("business-intro", "вступление начальная страница пустой чат стикер start page intro empty chat"),
     ("business-hours", "расписание график открыто закрыто часовой пояс schedule open closed time zone"),
     ("business-location", "адрес карта место address map place"),
     ("settings-system", "продвинутые автозапуск трей advanced system startup tray windows"),
