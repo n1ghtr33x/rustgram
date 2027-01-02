@@ -72,7 +72,7 @@ pub fn date_name(day: i64) -> String {
 
 /// When the days begin and end, for Telegram
 pub fn day_bounds(from: i64, to: i64) -> (i64, i64) {
-    let start = |day: i64| day * DAY - model::utc_offset();
+    let start = |day: i64| model::from_local(day * DAY);
     (start(from), start(to + 1) - 1)
 }
 
@@ -336,7 +336,7 @@ impl Rustgram {
             }
             return;
         };
-        let start = day * DAY - model::utc_offset();
+        let start = model::from_local(day * DAY);
         if let Some(place) = place {
             self.go_to_thread_day(place, start, client, cx);
             return;
