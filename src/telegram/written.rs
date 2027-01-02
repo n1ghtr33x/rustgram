@@ -87,6 +87,19 @@ impl Written {
         self.cut(0, self.text.trim_end())
     }
 
+    /// This text with another one in the lines under it
+    pub fn over(mut self, below: &Self) -> Self {
+        if self.text.is_empty() {
+            return below.clone();
+        }
+        if !below.text.is_empty() {
+            self.text.push('\n');
+            insert(&mut self.entities, self.text.len(), &below.entities);
+            self.text += &below.text;
+        }
+        self
+    }
+
     /// The part between two places, with its formatting
     pub fn part(&self, range: &Range<usize>) -> Self {
         self.cut(range.start, &self.text[range.clone()])

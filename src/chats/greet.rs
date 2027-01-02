@@ -2,6 +2,7 @@
 
 use crate::kit::lang::{say, t};
 use crate::{
+    business::Intro,
     kit::boxes::Dialog,
     kit::emoji,
     telegram::model::{Chat, ChatKind, StickerItem, demo_stickers, fit, list_date},
@@ -9,7 +10,7 @@ use crate::{
     kit::theme::c,
     ui::Rustgram,
 };
-use gpui::{Context, Div, FontWeight, div, img, prelude::*, px};
+use gpui::{Context, Div, FontWeight, Img, Stateful, div, img, prelude::*, px};
 use tdlib_rs::{
     enums::{MessageContent, ReactionNotificationSource as Source, Stickers},
     functions, types,
@@ -21,13 +22,13 @@ const SIDE: f32 = 160.;
 pub struct Greeting {
     asked: bool,
     stickers: Vec<StickerItem>,
-    /// What companies say in an empty chat: a title and a text
-    pages: std::collections::HashMap<i64, (String, String)>,
+    /// What companies say in an empty chat; nothing of their own for the others
+    pages: std::collections::HashMap<i64, Intro>,
 }
 
 impl Greeting {
     /// Every chat keeps its own sticker.
-    fn of(&self, chat: i64) -> Option<&StickerItem> {
+    pub fn of(&self, chat: i64) -> Option<&StickerItem> {
         let count = self.stickers.len() as i64;
         self.stickers.get(chat.checked_rem_euclid(count)? as usize)
     }
@@ -79,6 +80,11 @@ impl Rustgram {
         if let Some(sticker) = self.greeting.of(chat).cloned() {
             return self.want_files(&[sticker.file, sticker.thumbnail], cx);
         }
+        self.want_greeting_stickers(cx);
+    }
+
+    /// Asks for those of Telegram, once.
+    pub fn want_greeting_stickers(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.greeting.asked, true) {
             return;
         }
@@ -94,6 +100,7 @@ impl Rustgram {
                     if let Some(open) = this.selected.filter(|_| !this.greeting.stickers.is_empty()) {
                         this.want_greeting(open, cx);
                     }
+                    this.business_intro_files(cx);
                     cx.notify();
                 }
                 Err(error) => {
@@ -116,13 +123,18 @@ impl Rustgram {
             else {
                 return;
             };
-            let Some(page) = full.business_info.and_then(|info| info.start_page) else { return };
-            let _ = this.update(cx, |this, cx| {
-                this.greeting.pages.insert(chat, (page.title, page.message));
-                cx.notify();
-            });
+            let _ = this.update(cx, |this, cx| this.business_full_told(user, &full, cx));
         })
         .detach();
+    }
+
+    /// What a company shows in an empty chat with it
+    pub fn greeting_told(&mut self, chat: i64, page: Intro, cx: &mut Context<Self>) {
+        if let Some(sticker) = page.sticker.as_ref().filter(|_| self.selected == Some(chat)) {
+            self.want_files(&[sticker.file, sticker.thumbnail], cx);
+        }
+        self.greeting.pages.insert(chat, page);
+        cx.notify();
     }
 
     pub fn render_greeting(&self, scale: f32, cx: &mut Context<Self>) -> Option<Div> {
@@ -131,53 +143,50 @@ impl Rustgram {
         if self.people.get(&chat.peer).is_some_and(|person| person.bot) {
             return None;
         }
-        let sticker = self.greeting.of(id);
-        let picture = sticker.and_then(|item| {
-            let (w, h) = fit(item.width, item.height, SIDE, SIDE);
-            let moving = self.files.get(&item.file).filter(|_| item.animated);
-            let frame = moving
-                .and_then(|path| self.motions.of(crate::media::power::STICKERS_CHAT).show(item.file, path, (w * scale, h * scale)))
-                .map(img);
-            let still = || self.files.get(&item.thumbnail).map(|path| img(path.clone()));
-            Some(frame.or_else(still)?.w(px(w)).h(px(h)))
-        });
+        let usual = Intro::default();
+        let page = self.greeting.pages.get(&id).unwrap_or(&usual);
+        // The one of the company, or one of those of Telegram
+        let sticker = page.sticker.as_ref().or(self.greeting.of(id));
+        let picture = sticker.and_then(|item| self.greeting_picture(item, scale));
         let sent = sticker.cloned();
-        let (title, words) = self.greeting.pages.get(&id).cloned().unwrap_or_default();
-        let or = |text: String, usual: &str| if text.is_empty() { usual.to_string() } else { text };
-        let title = or(title, t("own_nothing_here_yet"));
-        let words = or(words, t("own_write_a_message_or"));
-        Some(
-            div().absolute().inset_0().flex().items_center().justify_center().child(
-                div()
-                    .id("greeting")
-                    .w(px(240.))
-                    .px(px(18.))
-                    .py(px(14.))
-                    .rounded(px(14.))
-                    .bg(crate::kit::backdrop::service_at(&self.room_wall()))
-                    .text_color(c("msgServiceFg"))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(6.))
-                    .cursor_pointer()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(emoji::text(&title)))
-                    .child(div().text_center().child(emoji::text(&words)))
-                    .child(
-                        div()
-                            .size(px(SIDE))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .children(picture),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(sticker) = &sent {
-                            this.send_sticker(sticker, cx);
-                        }
-                    })),
-            ),
-        )
+        let (title, words) = page.words();
+        let plate = self.greeting_plate(title, words, picture).on_click(cx.listener(move |this, _, _, cx| {
+            if let Some(sticker) = &sent {
+                this.send_sticker(sticker, cx);
+            }
+        }));
+        Some(div().absolute().inset_0().flex().items_center().justify_center().child(plate))
+    }
+
+    pub fn greeting_picture(&self, item: &StickerItem, scale: f32) -> Option<Img> {
+        let (w, h) = fit(item.width, item.height, SIDE, SIDE);
+        let moving = self.files.get(&item.file).filter(|_| item.animated);
+        let frame = moving
+            .and_then(|path| self.motions.of(crate::media::power::STICKERS_CHAT).show(item.file, path, (w * scale, h * scale)))
+            .map(img);
+        let still = || self.files.get(&item.thumbnail).map(|path| img(path.clone()));
+        Some(frame.or_else(still)?.w(px(w)).h(px(h)))
+    }
+
+    /// AboutView::makeIntro
+    pub fn greeting_plate(&self, title: &str, words: &str, picture: Option<Img>) -> Stateful<Div> {
+        let line = |words: &str| (!words.is_empty()).then(|| div().text_center().child(emoji::text(words)));
+        div()
+            .id("greeting")
+            .w(px(240.))
+            .px(px(18.))
+            .py(px(14.))
+            .rounded(px(14.))
+            .bg(crate::kit::backdrop::service_at(&self.room_wall()))
+            .text_color(c("msgServiceFg"))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(6.))
+            .cursor_pointer()
+            .children(line(title).map(|el| el.font_weight(FontWeight::SEMIBOLD)))
+            .children(line(words))
+            .child(div().size(px(SIDE)).flex().items_center().justify_center().children(picture))
     }
 
     /// Shows a box unless something else is open.

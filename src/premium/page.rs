@@ -293,41 +293,10 @@ impl Rustgram {
 
     /// TopBar of premium_top_bar.cpp: the star, and what Premium is
     fn premium_cover(&self, offer: Option<&Offer>) -> Div {
-        let light = c("windowBg").l > 0.5;
         let on = self.has_premium();
         let title = t(if on { "lng_premium_summary_title_subscribed" } else { "lng_premium_summary_title" });
         let told = offer.map(|offer| offer.told.as_str()).filter(|told| on && !told.is_empty());
-        let about = told.unwrap_or(t("lng_premium_summary_top_about"));
-        div()
-            .relative()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .items_center()
-            .pt(px(37.)) // starTopSkip
-            .pb(px(18.))
-            .when(light, |el| el.child(draw::gradient(0.)))
-            .child(div().relative().child(draw::star(light)))
-            .child(
-                div()
-                    .relative()
-                    .mt(px(18.))
-                    .mb(px(11.))
-                    .text_size(px(16.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(c(if light { "premiumButtonFg" } else { "windowBoldFg" }))
-                    .child(title),
-            )
-            .child(
-                div()
-                    .relative()
-                    .px(px(40.))
-                    .text_center()
-                    .text_size(px(12.))
-                    .line_height(px(18.))
-                    .text_color(c(if light { "premiumButtonFg" } else { "windowSubTextFg" }))
-                    .child(emoji::rich(about)),
-            )
+        cover(title, told.unwrap_or(t("lng_premium_summary_top_about")))
     }
 
     pub fn premium_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -551,9 +520,48 @@ fn plan_row(plan: &Plan, on: bool) -> Stateful<Div> {
         )
 }
 
-/// AddPremiumSummaryRow
+/// The head of a page about what Premium gives: Ui::Premium::TopBar
+pub fn cover(title: &'static str, about: &str) -> Div {
+    let light = c("windowBg").l > 0.5;
+    div()
+        .relative()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .items_center()
+        .pt(px(37.)) // starTopSkip
+        .pb(px(18.))
+        .when(light, |el| el.child(draw::gradient(0.)))
+        .child(div().relative().child(draw::star(light)))
+        .child(
+            div()
+                .relative()
+                .mt(px(18.))
+                .mb(px(11.))
+                .text_size(px(16.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(c(if light { "premiumButtonFg" } else { "windowBoldFg" }))
+                .child(title),
+        )
+        .child(
+            div()
+                .relative()
+                .px(px(40.))
+                .text_center()
+                .text_size(px(12.))
+                .line_height(px(18.))
+                .text_color(c(if light { "premiumButtonFg" } else { "windowSubTextFg" }))
+                .child(emoji::rich(about)),
+        )
+}
+
 fn feature_row(feature: &Feature, color: gpui::Hsla) -> Stateful<Div> {
-    plain_row(format!("premium-{}", feature.name))
+    feature_line(format!("premium-{}", feature.name), feature.sign, feature.title(), feature.about(), color)
+}
+
+/// AddPremiumSummaryRow, also for what a company gets
+pub fn feature_line(id: String, sign: &'static str, title: &'static str, about: &'static str, color: gpui::Hsla) -> Stateful<Div> {
+    plain_row(id)
         .items_start()
         .pl(px(59.)) // settingsPremiumRowTitlePadding
         .pr(px(46.))
@@ -568,13 +576,13 @@ fn feature_row(feature: &Feature, color: gpui::Hsla) -> Stateful<Div> {
                 .rounded(px(6.))
                 .overflow_hidden()
                 .bg(color)
-                .child(icon(feature.sign, c("settingsIconFg"), pixels())),
+                .child(icon(sign, c("settingsIconFg"), pixels())),
         )
         .child(
             div()
                 .min_w_0()
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(feature.title()))
-                .child(div().text_size(px(12.)).line_height(px(18.)).text_color(c("windowSubTextFg")).child(feature.about())),
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                .child(div().text_size(px(12.)).line_height(px(18.)).text_color(c("windowSubTextFg")).child(about)),
         )
         .child(icon("settings_premium_arrow", c("menuIconFg"), pixels()).absolute().right(px(13.)).top(px(18.)))
 }

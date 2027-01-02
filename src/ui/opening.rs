@@ -235,6 +235,8 @@ impl Rustgram {
         if let Some(id) = to {
             self.want_speakers(id, cx);
             self.want_slow(id, cx);
+            // They have to be there before the first `/`.
+            self.business_want_replies(cx);
         }
         self.cancel_recording(cx);
         self.cancel_edit(cx);
@@ -250,6 +252,7 @@ impl Rustgram {
         self.link_bar_anew(cx);
         self.menu = None;
         self.chat_menu = None;
+        self.business.bars.menu = None;
         self.close_corner_menu();
         self.panel.open = false;
         self.photos.clear();

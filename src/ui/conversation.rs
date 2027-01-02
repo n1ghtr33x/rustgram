@@ -115,7 +115,7 @@ impl Rustgram {
             );
         };
         if self.log_shown().is_some() {
-            let context = self.plain_context(chat, width, scale, cx);
+            let context = self.plain_context(chat.id, width, scale, cx);
             return self.journal_view(base, context, window, cx);
         }
         let (id, kind, muted) = (chat.id, chat.kind, chat.muted);
@@ -572,6 +572,12 @@ impl Rustgram {
             self.stranger_bar(scale, cx).filter(|_| !pins),
         ))
         .child(anim::fold(
+            ("business-in", id as u64),
+            crate::messages::pinned::HEIGHT,
+            c("topBarBg"),
+            self.business_bar(id, cx).filter(|_| !pins),
+        ))
+        .child(anim::fold(
             ("translate-in", id as u64),
             crate::messages::translate_chat::HEIGHT,
             c("historyComposeButtonBg"),
@@ -894,6 +900,7 @@ impl Rustgram {
         }))
         .children(self.passing_menu(scale, cx))
         .children(self.pins_menu(scale, cx))
+        .children(self.business_bar_menu(scale, cx))
         .children(self.translate_menu(scale, cx))
         .children(self.link_menu(scale, cx))
         .children(self.attach_menu(scale, window, cx))

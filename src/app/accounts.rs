@@ -669,7 +669,7 @@ impl Rustgram {
         self.drawer = false;
         self.panel_away(cx);
         (self.menu, self.chat_menu, self.folder_menu) = (None, None, None);
-        self.account_menu = None;
+        (self.account_menu, self.business.bars.menu) = (None, None);
         (self.member_menu, self.send_menu, self.profile_menu) = (None, None, None);
         self.filter_menu = None;
         self.sections.leave(window);
@@ -684,6 +684,12 @@ impl Rustgram {
         crate::kit::anim::looks_forget(window);
         self.shown = false;
         self.set_active(false, cx);
+    }
+
+    /// Whether the window shows this account and no passcode is asked for. An
+    /// answer that comes at another time leaves the focus where it is.
+    pub fn is_in_front(&self) -> bool {
+        self.shown && !crate::app::lock::on()
     }
 
     fn other_accounts(&self) -> Vec<Entity<Rustgram>> {
