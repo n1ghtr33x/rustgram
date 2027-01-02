@@ -1419,6 +1419,10 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_star_card_failed" = "Не удалось проверить карту: платёжный сервис не ответил. Деньги не списаны.";
 "own_star_dice" = "Игра в кости";
 "own_star_gift_details" = "Удаление сведений о подарке";
+"own_gift_is_gone" = "Такого подарка больше нет.";
+"own_gift_no_ton" = "Не хватает TON на балансе. Пополнить его можно на Fragment.";
+"own_gift_unknown" = "Связь оборвалась, и чем это кончилось, неизвестно. Прежде чем повторять, проверьте, на месте ли подарок.";
+"own_gift_collection_name" = "В названии может быть от 1 до 12 символов.";
 "own_star_joined" = "Вы подписались на канал «{title}»";
 "own_star_messages_refunded" = "Вы вернули {total} за сообщения";
 "own_star_needs_votes" = "Чтобы отключить рекламу, каналу нужен более высокий уровень: голосов пока не хватает.";
