@@ -53,18 +53,28 @@ pub fn ads(chat: i64) -> (Vec<Ad>, usize) {
     };
     match chat {
         101 => (vec![Ad { photo: None, media: Some(demo_media(MediaKind::Photo)), ..school() }], 0),
-        120 => (vec![school()], 0),
+        120 => {
+            // So long that the bar over a narrow chat has to be scrolled
+            let text = format!(
+                "{} Занятия идут вечером, записи остаются насовсем, а на вопросы отвечают те, кто пишет на Rust каждый \
+                 день. В конце каждый собирает свою программу и показывает её остальным. Следующий набор в феврале.",
+                school().text
+            );
+            (vec![Ad { text, ..school() }], 0)
+        }
         CHAT => (vec![school(), film()], 20),
         _ => (Vec::new(), 0),
     }
 }
 
 pub fn found() -> Vec<Found> {
-    vec![Found { id: 7, chat: SCHOOL, payer: vec!["ООО «Пример», ИНН 0000000000".into()], seen: false }]
+    vec![Found { id: 7, chat: SCHOOL, payer: vec!["ООО «Пример», ИНН 0000000000".into()] }]
 }
 
 impl Rustgram {
     pub fn ad_demo(&mut self) {
+        // The user of the example has Premium and keeps the ads.
+        self.ads.wanted = Some(true);
         let mut chat = Chat::new(CHAT, ChatKind::Channel, "Погода и чай");
         (chat.loaded, chat.complete, chat.start, chat.joined) = (true, true, 0, true);
         chat.status = "4 812 подписчиков".into();

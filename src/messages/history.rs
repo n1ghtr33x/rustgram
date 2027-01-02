@@ -243,6 +243,15 @@ fn changed(old: usize, new: usize, same: impl Fn(usize, usize) -> bool) -> (Rang
     (before..old - after, new - after - before)
 }
 
+/// The row of a message, if there are messages below it
+fn before_newer(rows: &[Row], last: i64) -> Option<usize> {
+    let at = rows.iter().rposition(|row| match row {
+        Row::Message { message, album, .. } => message.id == last || album.iter().any(|part| part.id == last),
+        _ => false,
+    })?;
+    rows[at + 1..].iter().any(|row| matches!(row, Row::Message { .. })).then_some(at)
+}
+
 fn same(a: &Row, b: &Row) -> bool {
     match (a, b) {
         (Row::Day(a), Row::Day(b)) => a == b,
@@ -594,10 +603,21 @@ impl Rustgram {
     fn show_newer(&mut self) {
         let count = self.rows.len();
         let at_end = self.list.logical_scroll_top().item_ix >= count;
+        let last = self.rows.iter().rev().find_map(|row| match row {
+            Row::Message { message, .. } => Some(message.id),
+            _ => None,
+        });
+        let place = self.ad_place();
         self.refresh();
+        if !at_end || self.rows.len() <= count {
+            return;
+        }
         // The list would follow the end and skip everything new.
-        if at_end && self.rows.len() > count && count > 0 {
-            self.list.scroll_to(ListOffset { item_ix: count - 1, offset_in_item: px(0.) });
+        match (last.and_then(|last| before_newer(&self.rows, last)), place) {
+            (Some(item_ix), _) => self.list.scroll_to(ListOffset { item_ix, offset_in_item: px(0.) }),
+            // An ad below the messages is nothing new.
+            (None, Some(place)) => self.ad_keep(&place),
+            _ => {}
         }
     }
 
@@ -999,7 +1019,24 @@ pub fn round_button(id: &'static str, name: &'static str, scale: f32) -> gpui::S
 
 #[cfg(test)]
 mod tests {
-    use super::{Quote, changed, lead, marked_at, quoted_part, rest, start_for};
+    use super::{Message, Quote, Row, before_newer, changed, lead, marked_at, quoted_part, rest, start_for};
+
+    #[test]
+    fn an_ad_is_no_newer_message() {
+        let row = |id: i64| Row::Message {
+            message: Message { id, ..Message::default() },
+            album: Vec::new(),
+            first: true,
+            last: true,
+            read: true,
+            face: None,
+        };
+        let ad = || Row::Ad(Default::default());
+        assert_eq!(before_newer(&[row(1), row(2), ad()], 2), None);
+        assert_eq!(before_newer(&[row(1), row(2), row(3), ad()], 2), Some(1));
+        assert_eq!(before_newer(&[row(1), ad(), Row::Day("1 января".into()), row(3)], 1), Some(0));
+        assert_eq!(before_newer(&[ad()], 1), None);
+    }
 
     fn quote(text: &str, at: i32) -> Quote {
         Quote { text: text.into(), at }

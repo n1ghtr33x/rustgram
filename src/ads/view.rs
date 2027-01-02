@@ -1,6 +1,6 @@
 //! How an ad looks: under the messages of a channel, and over the chat with a bot.
 
-use super::{Ad, Menu, Which, whole};
+use super::{Ad, Menu, Which};
 use crate::{
     kit::{
         anim, emoji,
@@ -16,7 +16,7 @@ use gpui::{
     AnyElement, App, Div, FontWeight, Hsla, MouseButton, MouseDownEvent, ObjectFit, Stateful, WeakEntity, Window,
     canvas, div, img, prelude::*, px,
 };
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 /// historyFastCloseSize
 const ROUND: f32 = 30.;
@@ -57,15 +57,25 @@ fn pressed(part: Stateful<Div>, chat: i64, ad: &Rc<Ad>, media: bool, view: &Weak
         })
 }
 
-/// Tells when the whole of what it lies over is on the screen.
-fn watch(chat: i64, ad: &Rc<Ad>, view: &WeakEntity<Rustgram>) -> impl IntoElement + use<> {
+fn heights(bounds: gpui::Bounds<gpui::Pixels>) -> (f32, f32) {
+    (bounds.top().as_f32(), bounds.bottom().as_f32())
+}
+
+/// Notes what can be seen at all where it lies, which has to be outside of
+/// everything that cuts the ad itself.
+fn sight() -> (Rc<Cell<(f32, f32)>>, impl IntoElement + use<>) {
+    let seen = Rc::new(Cell::default());
+    let note = seen.clone();
+    let look = move |_, window: &mut Window, _: &mut App| note.set(heights(window.content_mask().bounds));
+    (seen, canvas(look, |_, _, _, _| {}).absolute().size_0())
+}
+
+/// Tells how much of the text that it lies over is in `sight`, which is drawn
+/// before it.
+fn watch(chat: i64, ad: &Rc<Ad>, sight: Rc<Cell<(f32, f32)>>, view: &WeakEntity<Rustgram>) -> impl IntoElement + use<> {
     let (view, ad) = (view.clone(), ad.clone());
-    let look = move |bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, cx: &mut App| {
-        let seen = window.content_mask().bounds;
-        let ends = |bounds: gpui::Bounds<gpui::Pixels>| (bounds.top().as_f32(), bounds.bottom().as_f32());
-        if !ad.seen.get() && whole(ends(bounds), ends(seen)) {
-            let _ = view.update(cx, |this, cx| this.ad_seen(chat, &ad, cx));
-        }
+    let look = move |bounds: gpui::Bounds<gpui::Pixels>, _: &mut Window, cx: &mut App| {
+        let _ = view.update(cx, |this, cx| this.ad_seen(chat, &ad, heights(bounds), sight.get(), cx));
     };
     canvas(look, |_, _, _, _| {}).absolute().inset_0()
 }
@@ -190,6 +200,7 @@ pub fn row(ad: &Rc<Ad>, context: &RowContext) -> AnyElement {
         .when(outside, |el| {
             el.child(icon("inline_button_url", accent, scale).absolute().right_0().top(px(5.)))
         });
+    let (seen, sight) = sight();
     let frame = div()
         .id("ad-frame")
         .relative()
@@ -203,7 +214,7 @@ pub fn row(ad: &Rc<Ad>, context: &RowContext) -> AnyElement {
         .children(large)
         .child(
             // Telegram wants to know of the text, and not of the button.
-            div().relative().flex().gap(px(8.)).child(text).children(photo).child(watch(chat, ad, view)),
+            div().relative().flex().gap(px(8.)).child(text).children(photo).child(watch(chat, ad, seen, view)),
         )
         .when(!ad.button.is_empty(), |el| el.child(pressed(button, chat, ad, false, view)))
         .when(ad.button.is_empty(), |el| el.pb(px(7.)));
@@ -229,6 +240,7 @@ pub fn row(ad: &Rc<Ad>, context: &RowContext) -> AnyElement {
         .flex()
         .items_end()
         .gap(px(6.))
+        .child(sight)
         .child(bubble)
         .child(rounds(ad, which, view, scale))
         .into_any_element()
@@ -265,13 +277,10 @@ impl Rustgram {
     /// The ad over the open chat with a bot, and how high its bar is:
     /// FillSponsoredMessageBar.
     pub fn ad_bar(&self, width: f32, scale: f32, window: &Window, cx: &mut gpui::Context<Self>) -> (f32, Option<Stateful<Div>>) {
-        if self.ads.waits(self.selected) {
-            // The rows of the chat are drawn only after this.
-            let view = cx.weak_entity();
-            cx.defer(move |cx| drop(view.update(cx, |this, cx| this.ad_settle(false, cx))));
-        }
-        let chat = self.selected.filter(|_| self.thread.is_none() && !self.rows.is_empty());
-        let Some((chat, ad)) = chat.and_then(|chat| Some((chat, self.ads.first(chat).filter(|_| self.ad_of_bot(chat))?))) else {
+        self.ad_watch(cx);
+        let (chat, premium) = (self.selected, self.has_premium());
+        let chat = chat.filter(|_| self.thread.is_none() && !self.rows.is_empty());
+        let Some((chat, ad)) = chat.and_then(|chat| Some((chat, self.ads.first(chat, premium).filter(|_| self.ad_of_bot(chat))?))) else {
             return (BAR_MOST, None);
         };
         let view = cx.weak_entity();
@@ -279,9 +288,10 @@ impl Rustgram {
         let side = 3. * LINE;
         let right = if ad.photo.is_some() { side + BAR_SIDE } else { 40. };
         let room = rich::measure(KEY, &ad.text, &ad.entities, width - 2. * BAR_SIDE - right, &self.selecting, window);
-        // A longer text is cut, and only whole lines of it are shown.
+        // A longer text is scrolled, and whole lines of it are shown at first.
         let line = rich::line_height();
         let most = ((BAR_MOST - 2. * BAR_SKIP - LINE) / line).floor();
+        let longer = room.lines as f32 > most;
         let high = 2. * BAR_SKIP + (LINE + (room.lines as f32).clamp(1., most) * line).max(side);
         let accent = c("windowActiveTextFg");
         // BadgeButton: what can be complained of is explained, the rest is hidden.
@@ -330,6 +340,15 @@ impl Rustgram {
         });
         let colors = (c("windowFg"), c("windowActiveTextFg"));
         let text = words(chat, ad, pictures.collect(), colors, scale, (&self.selecting, &view));
+        let (seen, sight) = sight();
+        // `sight` is in the part that scrolls, which is all that is ever seen of the text.
+        let part = div()
+            .id("ad-bar-part")
+            .max_h(px(high - 2. * BAR_SKIP))
+            .overflow_y_scroll()
+            .when(longer, |el| el.pr(px(10.))) // clear of the scroll bar
+            .child(sight)
+            .child(div().relative().child(head).child(text).child(watch(chat, ad, seen, &view)));
         let photo = square(ad, &self.files, side, 6.);
         let none = photo.is_none();
         let bar = div()
@@ -345,17 +364,11 @@ impl Rustgram {
             .border_b_1()
             .border_color(c("shadowFg"))
             .text_color(c("windowFg"))
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_w_0()
-                    .max_h(px(high - 2. * BAR_SKIP))
-                    .overflow_hidden()
-                    .child(head)
-                    .child(text)
-                    .child(watch(chat, ad, &view)),
-            )
+            .child(div().flex_1().min_w_0().child(if longer {
+                crate::kit::scroll::scrolled("ad-bar-scroll", part, |bar| bar.solid()).into_any_element()
+            } else {
+                part.into_any_element()
+            }))
             .children(photo)
             .when(none, |el| el.child(hide()));
         (high, Some(pressed(bar, chat, ad, false, &view)))

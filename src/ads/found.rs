@@ -1,7 +1,7 @@
 //! Chats that were paid for among those that are found:
 //! api_peer_search.cpp and dialogs_inner_widget.cpp
 
-use super::{Menu, Which, payer, whole};
+use super::{Menu, Which, ends, first_look, payer};
 use crate::{
     kit::{emoji, lang::t, theme::c},
     search::global::{found_row, hashtag},
@@ -20,8 +20,6 @@ pub struct Found {
     pub id: i64,
     pub chat: i64,
     pub payer: Vec<String>,
-    /// Telegram is told once that it was on the screen.
-    pub seen: bool,
 }
 
 #[derive(Default)]
@@ -62,7 +60,6 @@ impl Rustgram {
                         id: ad.unique_id,
                         chat: ad.chat_id,
                         payer: payer(&ad.sponsor_info, &ad.additional_info),
-                        seen: false,
                     };
                     this.ads.found.list = found.chats.iter().map(read).collect();
                     cx.notify();
@@ -92,8 +89,8 @@ impl Rustgram {
         };
         let look = move |bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, cx: &mut App| {
             let seen = window.content_mask().bounds;
-            let ends = |bounds: gpui::Bounds<gpui::Pixels>| (bounds.top().as_f32(), bounds.bottom().as_f32());
-            if whole(ends(bounds), ends(seen)) {
+            let heights = |bounds: gpui::Bounds<gpui::Pixels>| (bounds.top().as_f32(), bounds.bottom().as_f32());
+            if ends(heights(bounds), heights(seen), (false, false)) == (true, true) {
                 let _ = view.update(cx, |this, cx| this.ad_found_seen(ad, cx));
             }
         };
@@ -132,11 +129,9 @@ impl Rustgram {
 
     /// The whole row is on the screen.
     fn ad_found_seen(&mut self, ad: i64, cx: &mut Context<Self>) {
-        if !self.ad_visible() {
+        if !self.ad_visible() || !first_look(self.client().unwrap_or(0), Which::Found(ad)) {
             return;
         }
-        let Some(found) = self.ads.found.list.iter_mut().find(|found| found.id == ad && !found.seen) else { return };
-        found.seen = true;
         if let Some(client) = self.client() {
             cx.spawn(async move |_, _| functions::view_sponsored_chat(ad, client).await).detach();
         }

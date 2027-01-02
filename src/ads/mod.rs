@@ -22,10 +22,15 @@ use crate::{
     },
     kit::lang::{t, tf},
     settings::window::{gap, head, note_link, toggle},
-    ui::{Row, Rustgram},
+    ui::{LINE, Row, Rustgram},
 };
 use gpui::{AnyElement, Context, ListOffset, Window, prelude::*, px};
-use std::{cell::Cell, collections::HashMap, rc::Rc, time::{Duration, Instant}};
+use std::{
+    cell::{Cell, RefCell},
+    collections::{HashMap, HashSet},
+    rc::Rc,
+    time::{Duration, Instant},
+};
 use tdlib_rs::{
     enums::{MessageContent, MessageSource, SponsoredMessages, UserFullInfo},
     functions, types,
@@ -34,8 +39,19 @@ use tdlib_rs::{
 /// kRequestTimeLimit: how long an answer about the ads of a chat is good for
 const KEEP: Duration = Duration::from_secs(5 * 60);
 
+thread_local! {
+    /// The ads that Telegram has heard of, by client. Another window of the
+    /// account gets the same ads, and each of them is told of once.
+    static SEEN: RefCell<HashSet<(i32, Which)>> = RefCell::default();
+}
+
+/// Whether Telegram has not heard yet that an ad was seen. Now it does.
+fn first_look(client: i32, which: Which) -> bool {
+    SEEN.with_borrow_mut(|seen| seen.insert((client, which)))
+}
+
 /// Which ad it is, as Telegram wants to be told
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Which {
     /// Over a film
     Film(i64),
@@ -62,8 +78,8 @@ pub struct Ad {
     pub photo: Option<i32>,
     pub media: Option<Media>,
     pub color: i32,
-    /// Telegram is told once that the whole of it was on the screen
-    pub seen: Cell<bool>,
+    /// Whether the beginning and the end of it were on the screen
+    pub ends: Cell<(bool, bool)>,
 }
 
 impl Ad {
@@ -99,7 +115,7 @@ impl Ad {
             photo,
             media,
             color: ad.accent_color_id,
-            seen: Cell::new(false),
+            ends: Cell::default(),
         };
         (ad, files)
     }
@@ -113,7 +129,8 @@ fn payer(info: &str, more: &str) -> Vec<String> {
 /// What Telegram has answered about the ads of a chat
 struct Told {
     at: Instant,
-    /// Whether the user had Premium then, for whom there are others or none
+    /// Whether the user had Premium when it was asked, for whom there are
+    /// others or none
     premium: bool,
     list: Vec<Rc<Ad>>,
     /// At least how many messages lie between two of them; zero is one ad
@@ -121,17 +138,27 @@ struct Told {
     between: usize,
 }
 
+impl Told {
+    /// Whether it can still be shown
+    fn good(&self, premium: bool) -> bool {
+        self.premium == premium && self.at.elapsed() < KEEP
+    }
+}
+
 /// All of it belongs to one account and goes with it.
 #[derive(Default)]
 pub struct State {
     known: HashMap<i64, Told>,
+    /// The requests on their way, by chat, and how many there have been
+    asked: HashMap<i64, u64>,
+    requests: u64,
     /// After which messages of the open channel the ads stand, where zero is
     /// after all of them. Nothing while none of them is among the rows.
     placed: Vec<(i64, Rc<Ad>)>,
     pub menu: Option<Menu>,
     pub found: found::State,
-    /// The user has Premium and wants to see ads anyway
-    wanted: bool,
+    /// Whether somebody with Premium wants to see ads anyway, once that is known
+    wanted: Option<bool>,
 }
 
 impl State {
@@ -146,14 +173,25 @@ impl State {
         self.placed.iter().filter(move |(after, _)| ids(*after)).map(|(_, ad)| Row::Ad(ad.clone()))
     }
 
-    /// Whether there are ads for the open chat that no row shows yet
-    fn waits(&self, chat: Option<i64>) -> bool {
-        self.placed.is_empty() && chat.and_then(|chat| self.known.get(&chat)).is_some_and(|told| !told.list.is_empty())
+    /// What is known about the ads of a chat and can still be shown
+    fn good(&self, chat: i64, premium: bool) -> Option<&Told> {
+        self.known.get(&chat).filter(|told| told.good(premium))
+    }
+
+    /// Whether what is known about a chat is too old by now, or for somebody
+    /// without Premium when the user has it
+    fn stale(&self, chat: i64, premium: bool) -> bool {
+        self.known.get(&chat).is_some_and(|told| !told.good(premium))
+    }
+
+    /// Whether there are ads for a chat that no row shows yet
+    fn waits(&self, chat: i64, premium: bool) -> bool {
+        self.placed.is_empty() && self.good(chat, premium).is_some_and(|told| !told.list.is_empty())
     }
 
     /// The ad over the chat with a bot: the first one
-    fn first(&self, chat: i64) -> Option<&Rc<Ad>> {
-        self.known.get(&chat)?.list.first()
+    fn first(&self, chat: i64, premium: bool) -> Option<&Rc<Ad>> {
+        self.good(chat, premium)?.list.first()
     }
 
     /// An ad goes for good, by the wish of the user.
@@ -191,11 +229,27 @@ fn places(ids: &[i64], between: usize, count: usize, seen: impl Fn(i64) -> bool)
     places
 }
 
-/// Whether the whole of a text is on the screen. One that is higher than the
-/// view was read to its end.
-fn whole(text: (f32, f32), view: (f32, f32)) -> bool {
-    let higher = text.1 - text.0 > view.1 - view.0;
-    text.1 <= view.1 + 0.5 && text.1 > view.0 && (higher || text.0 >= view.0 - 0.5)
+/// Whether the first and the last line of a text are in the view. Those of a
+/// text that is higher than the view cannot be there at once, so it counts that
+/// they were: `before`.
+fn ends(text: (f32, f32), view: (f32, f32), before: (bool, bool)) -> (bool, bool) {
+    let high = text.1 - text.0;
+    let line = LINE.min(high);
+    let inside = |from: f32| high > 0. && from >= view.0 - 0.5 && from + line <= view.1 + 0.5;
+    let now = (inside(text.0), inside(text.1 - line));
+    if high > view.1 - view.0 { (before.0 || now.0, before.1 || now.1) } else { now }
+}
+
+/// The first message on the screen and where it stands, to keep it there when
+/// an ad comes below
+pub struct Place {
+    /// The first row on the screen, and how far its top is from that of the view
+    first: usize,
+    top: gpui::Pixels,
+    row: usize,
+    message: i64,
+    /// The whole chat is on the screen, and nothing has to be kept.
+    fits: bool,
 }
 
 impl Rustgram {
@@ -212,21 +266,38 @@ impl Rustgram {
             return;
         }
         let premium = self.has_premium();
-        let good = self.ads.known.get(&chat);
-        if good.is_some_and(|told| told.premium == premium && told.at.elapsed() < KEEP) {
+        if self.ads.good(chat, premium).is_some() {
             return self.ad_settle(false, cx);
         }
         self.ads.known.remove(&chat);
+        if self.may_have_status() && self.ads.wanted != Some(true) {
+            // Somebody with Premium has none, unless they are wanted.
+            if self.ads.wanted.is_none() {
+                self.ad_read_wish(cx);
+            }
+            return;
+        }
+        // The answer to the same question is on its way.
+        if self.ads.asked.contains_key(&chat) {
+            return;
+        }
         let Some(client) = self.client() else {
             let (list, between) = demo::ads(chat);
-            return self.ad_come(chat, list, between, cx);
+            return self.ad_come(chat, premium, list, between, cx);
         };
+        self.ads.requests += 1;
+        let number = self.ads.requests;
+        self.ads.asked.insert(chat, number);
         cx.spawn(async move |this, cx| {
-            // No answer is as good as no ads. The next opening asks again.
-            let Ok(SponsoredMessages::SponsoredMessages(found)) = functions::get_chat_sponsored_messages(chat, client).await else {
-                return;
-            };
+            let found = functions::get_chat_sponsored_messages(chat, client).await;
             let _ = this.update(cx, |this, cx| {
+                // What is wanted may have changed since.
+                if this.ads.asked.get(&chat) != Some(&number) {
+                    return;
+                }
+                this.ads.asked.remove(&chat);
+                // No answer is as good as no ads. The next opening asks again.
+                let Ok(SponsoredMessages::SponsoredMessages(found)) = found else { return };
                 let (list, files): (Vec<_>, Vec<_>) = found.messages.iter().map(Ad::read).unzip();
                 this.want_files(&files.concat(), cx);
                 let marks = list.iter().flat_map(|ad| &ad.entities).filter_map(|entity| match entity.kind {
@@ -234,18 +305,74 @@ impl Rustgram {
                     _ => None,
                 });
                 this.want_marks(&marks.collect::<Vec<_>>(), cx);
-                this.ad_come(chat, list, found.messages_between.max(0) as usize, cx);
+                this.ad_come(chat, premium, list, found.messages_between.max(0) as usize, cx);
             });
         })
         .detach();
     }
 
-    fn ad_come(&mut self, chat: i64, list: Vec<Ad>, between: usize, cx: &mut Context<Self>) {
+    fn ad_come(&mut self, chat: i64, premium: bool, list: Vec<Ad>, between: usize, cx: &mut Context<Self>) {
         let list = list.into_iter().map(Rc::new).collect();
-        let told = Told { at: Instant::now(), premium: self.has_premium(), list, between };
-        self.ads.known.insert(chat, told);
+        self.ads.known.insert(chat, Told { at: Instant::now(), premium, list, between });
         self.ad_settle(false, cx);
         cx.notify();
+    }
+
+    /// Whatever is known about ads is wrong now, and none of them stays.
+    fn ad_forget(&mut self, cx: &mut Context<Self>) {
+        self.ads.known.clear();
+        self.ads.asked.clear();
+        self.ads.placed.clear();
+        self.refresh();
+        cx.notify();
+    }
+
+    /// Looks after the ads of the open chat each time it is drawn: those that
+    /// are too old, or that the user has no more with Premium, go at once, and
+    /// others are asked for. No timer runs for that.
+    fn ad_watch(&self, cx: &mut Context<Self>) {
+        let (Some(chat), premium) = (self.selected, self.has_premium()) else { return };
+        let stale = self.ads.stale(chat, premium);
+        if !stale && !self.ads.waits(chat, premium) {
+            return;
+        }
+        // The rows of the chat are drawn only after this.
+        let view = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = view.update(cx, |this, cx| {
+                if !stale {
+                    return this.ad_settle(false, cx);
+                }
+                if this.selected == Some(chat) && !this.ads.placed.is_empty() {
+                    this.ads.placed.clear();
+                    this.refresh();
+                }
+                this.ad_load(chat, cx);
+                cx.notify();
+            });
+        });
+    }
+
+    /// Where the open chat stands. Nothing before it is drawn.
+    pub fn ad_place(&self) -> Option<Place> {
+        let spots = self.bar.shown.spots.borrow();
+        let view = self.list.viewport_bounds();
+        let (first, top) = spots.iter().next().map(|(ix, spot)| (*ix, spot.top() - view.top()))?;
+        let (row, message) = spots.keys().find_map(|ix| match self.rows.get(*ix) {
+            Some(Row::Message { message, .. }) => Some((*ix, message.id)),
+            _ => None,
+        })?;
+        let fits = spots.len() == self.rows.len() && top >= px(0.);
+        Some(Place { first, top, row, message, fits })
+    }
+
+    /// The list would follow its end, which is an ad now.
+    pub fn ad_keep(&mut self, place: &Place) {
+        let same = |row: &Row| matches!(row, Row::Message { message, .. } if message.id == place.message);
+        if let Some(now) = self.rows.iter().position(same).filter(|_| !place.fits) {
+            let (item_ix, offset_in_item) = (place.first + now - place.row, (-place.top).max(px(0.)));
+            self.list.scroll_to(ListOffset { item_ix, offset_in_item });
+        }
     }
 
     /// Puts the ads among the messages of the open channel. Whoever is at the
@@ -256,22 +383,14 @@ impl Rustgram {
         let Some(chat) = here.and_then(|id| self.chat(id)).filter(|chat| chat.kind == ChatKind::Channel && chat.loaded) else {
             return;
         };
-        let Some(told) = self.ads.known.get(&chat.id).filter(|told| !told.list.is_empty()) else { return };
-        let spots = self.bar.shown.spots.borrow();
-        let view = self.list.viewport_bounds();
-        let Some((first, top)) = spots.iter().next().map(|(ix, spot)| (*ix, spot.top() - view.top())) else { return };
-        let message_at = |rows: &[Row], of: i64| rows.iter().position(|row| matches!(row, Row::Message { message, .. } if message.id == of));
-        let held = spots.keys().find_map(|ix| match self.rows.get(*ix) {
-            Some(Row::Message { message, .. }) => Some((*ix, message.id)),
-            _ => None,
-        });
-        let Some((held_at, held)) = held else { return };
+        let told = self.ads.good(chat.id, self.has_premium()).filter(|told| !told.list.is_empty());
+        let (Some(told), Some(place)) = (told, self.ad_place()) else { return };
         // A chat that fits into the view has nothing to be scrolled.
-        let fits = spots.len() == self.rows.len() && top >= px(0.);
         let at_end = self.list.logical_scroll_top().item_ix >= self.rows.len();
-        if at_end && !scrolled && !fits {
+        if at_end && !scrolled && !place.fits {
             return;
         }
+        let spots = self.bar.shown.spots.borrow();
         let ids: Vec<i64> = chat.messages.iter().filter(|m| (chat.start..=chat.end).contains(&m.id)).map(|m| m.id).collect();
         let on_screen = |id: i64| {
             spots.keys().any(|ix| match self.rows.get(*ix) {
@@ -284,23 +403,29 @@ impl Rustgram {
         drop(spots);
         self.ads.placed = placed;
         self.refresh();
-        // The list would follow its end, which is the ad now.
-        if let Some(now) = message_at(&self.rows, held).filter(|_| at_end && !fits) {
-            self.list.scroll_to(ListOffset { item_ix: first + now - held_at, offset_in_item: (-top).max(px(0.)) });
+        if at_end {
+            self.ad_keep(&place);
         }
         cx.notify();
     }
 
-    /// The whole text of an ad is drawn. Telegram is told of it once, and only
-    /// if somebody can have seen it.
-    pub fn ad_seen(&mut self, chat: i64, ad: &Ad, cx: &mut Context<Self>) {
-        if ad.seen.get() || !self.ad_visible() {
+    /// The text of an ad is drawn in a view. Telegram is told once that the
+    /// whole of it was seen, and only if somebody can have done that.
+    fn ad_seen(&mut self, chat: i64, ad: &Ad, text: (f32, f32), view: (f32, f32), cx: &mut Context<Self>) {
+        if !self.ad_visible() || self.ads.good(chat, self.has_premium()).is_none() {
             return;
         }
-        ad.seen.set(true);
-        if let Some(client) = self.client() {
-            let seen = functions::view_messages(chat, vec![ad.id], Some(MessageSource::ChatHistory), false, client);
-            cx.spawn(async move |_, _| seen.await).detach();
+        ad.ends.set(ends(text, view, ad.ends.get()));
+        if ad.ends.get() != (true, true) || !first_look(self.client().unwrap_or(0), Which::Post { chat, id: ad.id }) {
+            return;
+        }
+        match self.client() {
+            Some(client) => {
+                let seen = functions::view_messages(chat, vec![ad.id], Some(MessageSource::ChatHistory), false, client);
+                cx.spawn(async move |_, _| seen.await).detach();
+            }
+            // That is how the example is looked at: nothing is sent there.
+            None => eprintln!("The ad {} of the chat {chat} was seen", ad.id),
         }
     }
 
@@ -315,12 +440,25 @@ impl Rustgram {
         let (Some(client), me) = (self.client(), self.me) else { return };
         cx.spawn(async move |this, cx| {
             let Ok(UserFullInfo::UserFullInfo(info)) = functions::get_user_full_info(me, client).await else { return };
-            let _ = this.update(cx, |this, cx| {
-                this.ads.wanted = info.has_sponsored_messages_enabled;
-                cx.notify();
-            });
+            let _ = this.update(cx, |this, cx| this.ad_wish(info.has_sponsored_messages_enabled, cx));
         })
         .detach();
+    }
+
+    fn ad_wish(&mut self, wanted: bool, cx: &mut Context<Self>) {
+        let other = self.ads.wanted.replace(wanted) != Some(wanted);
+        // Without Premium it changes nothing.
+        if other && self.may_have_status() {
+            self.ad_forget(cx);
+            self.ad_load_open(cx);
+        }
+        cx.notify();
+    }
+
+    fn ad_load_open(&mut self, cx: &mut Context<Self>) {
+        if let Some(chat) = self.selected {
+            self.ad_load(chat, cx);
+        }
     }
 
     /// SetupSponsored: a switch for people with Premium, who have no ads
@@ -332,26 +470,28 @@ impl Rustgram {
         let words = tf("lng_business_about_sponsored", &[("link", &link)]);
         let open = cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.open_address(t("lng_business_about_sponsored_url"), cx));
         let press = cx.listener(|this, _, _, cx| {
-            let wanted = !this.ads.wanted;
-            this.ads.wanted = wanted;
-            // The answers so far were for the other way.
-            this.ads.known.clear();
-            cx.notify();
-            let Some(client) = this.client() else { return };
+            let wanted = this.ads.wanted != Some(true);
+            this.ads.wanted = Some(wanted);
+            // The answers so far were for the other way, and so are the ads on
+            // the screen. New ones are there only after Telegram knows of it.
+            this.ad_forget(cx);
+            let Some(client) = this.client() else { return this.ad_load_open(cx) };
             cx.spawn(async move |this, cx| {
-                if let Err(error) = functions::toggle_has_sponsored_messages_enabled(wanted, client).await {
-                    let _ = this.update(cx, |this, cx| {
-                        this.ads.wanted = !wanted;
+                let turned = functions::toggle_has_sponsored_messages_enabled(wanted, client).await;
+                let _ = this.update(cx, |this, cx| match turned {
+                    Ok(_) => this.ad_load_open(cx),
+                    Err(error) => {
+                        this.ad_wish(!wanted, cx);
                         this.notify_user(tf("own_did_not_work", &[("reason", &error.message)]), cx);
-                    });
-                }
+                    }
+                });
             })
             .detach();
         });
         vec![
             gap().into_any_element(),
             head(t("lng_business_subtitle_sponsored")).into_any_element(),
-            toggle("ads-wanted", t("lng_business_button_sponsored"), self.ads.wanted).on_click(press).into_any_element(),
+            toggle("ads-wanted", t("lng_business_button_sponsored"), self.ads.wanted == Some(true)).on_click(press).into_any_element(),
             note_link("ads-platform", words, &link, open).into_any_element(),
         ]
     }
@@ -395,11 +535,45 @@ mod tests {
     #[test]
     fn only_a_whole_text_is_seen() {
         let view = (100., 500.);
-        assert!(whole((100., 200.), view) && whole((450., 500.), view));
-        assert!(!whole((450., 520.), view) && !whole((90., 200.), view));
-        // Higher than the view: its end counts.
-        assert!(whole((0., 490.), view) && !whole((0., 510.), view));
-        assert!(!whole((-900., 50.), view));
+        let now = |text| ends(text, view, (false, false));
+        assert!(now((100., 200.)) == (true, true) && now((450., 500.)) == (true, true));
+        // One line is missing, at the bottom or at the top. What was there a
+        // moment ago does not help.
+        assert_eq!(ends((450., 520.), view, (true, true)), (true, false));
+        assert_eq!(ends((90., 200.), view, (true, true)), (false, true));
+        assert!(now((500., 560.)) == (false, false) && now((40., 100.)) == (false, false));
+        // Higher than the view: its end alone is not enough, nor is its beginning.
+        assert_eq!(now((0., 490.)), (false, true));
+        let begun = now((110., 600.));
+        assert_eq!(begun, (true, false));
+        assert_eq!(ends((50., 540.), view, begun), (true, false));
+        assert_eq!(ends((0., 490.), view, begun), (true, true));
+        // Nothing is laid out yet.
+        assert_eq!(now((200., 200.)), (false, false));
+    }
+
+    #[test]
+    fn an_ad_is_told_of_once_by_all_windows() {
+        let ad = Which::Post { chat: -7, id: 3 };
+        assert!(first_look(-1, ad) && !first_look(-1, ad));
+        // Another ad, or the same one of another account
+        assert!(first_look(-1, Which::Post { chat: -7, id: 4 }) && first_look(-2, ad));
+    }
+
+    #[test]
+    fn old_ads_are_not_shown() {
+        let told = |at, premium| Told { at, premium, list: vec![Rc::default()], between: 0 };
+        let now = Instant::now();
+        // A computer that has just been started has no such past.
+        let Some(past) = now.checked_sub(KEEP) else { return };
+        let known = HashMap::from([(1, told(now, false)), (2, told(past, false))]);
+        let state = State { known, ..State::default() };
+        assert!(state.waits(1, false) && state.first(1, false).is_some() && !state.stale(1, false));
+        assert!(!state.waits(2, false) && state.first(2, false).is_none() && state.stale(2, false));
+        // The user has Premium by now.
+        assert!(!state.waits(1, true) && state.first(1, true).is_none() && state.stale(1, true));
+        // Nothing is known, so nothing is old.
+        assert!(!state.stale(3, false) && !state.waits(3, false));
     }
 
     #[test]
