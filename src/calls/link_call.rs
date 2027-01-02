@@ -66,6 +66,8 @@ pub enum Step {
     As(Selves),
     /// Begins one in a chat.
     Start { chat: i64 },
+    /// Closes the panel of a planned one, and takes it away too if that is `also`.
+    Close { room: i32, also: bool },
     /// Where another program has to broadcast
     Stream(Stream),
     /// What of a video chat to record, and how to name that
@@ -182,7 +184,8 @@ impl Rustgram {
 
     /// Panel::addPeople: a call of two becomes one of many.
     pub fn ask_more_people(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.call.as_ref().is_some_and(|call| call.stage == Stage::Talking) {
+        if let Some(call) = self.call.as_ref().filter(|call| call.stage == Stage::Talking) {
+            self.calling.grows = call.number;
             self.ask_whom(GROWN, String::new(), window, cx);
         } else {
             self.notify_user(t("lng_call_error_add_not_started").into(), cx);
@@ -191,7 +194,12 @@ impl Rustgram {
 
     /// Makes the call of many, and sends the other one over there: migrating.
     fn grow_call(&mut self, guests: Vec<i64>, cx: &mut Context<Self>) {
-        let Some(number) = self.call.as_ref().map(|call| call.number) else { return };
+        // It may be over by now, and another one may go on.
+        let number = self.calling.grows;
+        let goes = move |call: &crate::calls::call::Call| call.number == number && call.stage == Stage::Talking;
+        if !self.call.as_ref().is_some_and(goes) {
+            return self.notify_user(t("own_it_has_already_ended").into(), cx);
+        }
         let Some(client) = self.link_client() else {
             self.add_demo_link();
             self.carry_call(guests, cx);
@@ -205,7 +213,7 @@ impl Rustgram {
             };
             let made = made.await;
             let _ = this.update(cx, |this, cx| {
-                if this.call.as_ref().is_none_or(|call| call.number != number) {
+                if !this.call.as_ref().is_some_and(goes) {
                     return;
                 }
                 match made {
@@ -217,6 +225,10 @@ impl Rustgram {
                         }
                         this.carry_call(guests, cx);
                         this.join_link_call(InputGroupCall::Link(types::InputGroupCallLink { link }), cx);
+                        // Whatever keeps the user out, the next call is not that one.
+                        if this.group.is_none() {
+                            this.calling.carried = None;
+                        }
                     }
                     Err(error) => {
                         this.notify_user(say("own_could_not_create_the_call", &[("message", &error.message)]), cx)
@@ -408,6 +420,15 @@ impl Rustgram {
             Step::Sure { then, .. } => then(self, cx),
             Step::As(selves) => self.join_as(selves, cx),
             Step::Start { chat } => self.start_room(chat, cx),
+            Step::Close { room, also } => {
+                // It may have begun since, and nobody was asked about that one.
+                if self.group.as_ref().is_some_and(|group| group.room == room && group.waits) {
+                    if also {
+                        self.end_room(room, cx);
+                    }
+                    self.leave_room(None, cx);
+                }
+            }
             Step::Stream(stream) => self.use_stream(stream, cx),
             Step::Record { room, filmed, upright } => self.ask_record_name(room, filmed, upright, cx),
             Step::RecordName { room, filmed, upright, name } => {
@@ -497,6 +518,9 @@ impl Rustgram {
                     let to: Vec<_> = to.into_iter().filter(|id| !refused.contains(id)).collect();
                     if !to.is_empty() {
                         this.invite_members(room, to, cx);
+                    }
+                    if !refused.is_empty() {
+                        this.call_with(move |this, window, cx| this.offer_link(chat, refused, window, cx), cx);
                     }
                 }
                 Err(error) => this.notify_user(format!("{}: {}", t("own_could_not_invite"), error.message), cx),
@@ -730,6 +754,7 @@ impl Rustgram {
             }
             Step::As(selves) => self.join_as_box(selves, cx),
             Step::Start { chat } => self.start_box(*chat, cx),
+            Step::Close { room, also } => self.close_planned_box(*room, *also, scale, cx),
             Step::Stream(stream) => self.stream_box(stream, scale, cx),
             Step::Record { filmed, upright, .. } => self.record_box(*filmed, *upright, scale, cx),
             Step::RecordName { name, .. } => self.record_name_box(name),
@@ -784,7 +809,6 @@ impl Rustgram {
 
     pub fn end_invitation(&mut self, chat: i64, messages: &[i64], cx: &mut Context<Self>) {
         self.end_ring(chat, messages, cx);
-        self.forget_talks(chat, messages, cx);
         if self.invited.as_ref().is_some_and(|i| i.chat == chat && messages.contains(&i.message)) {
             self.invited = None;
             cx.notify();

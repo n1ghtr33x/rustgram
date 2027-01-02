@@ -212,7 +212,9 @@ impl Rustgram {
                     this.send_in_room(emoji::symbol(index).into(), cx)
                 }))
             });
-            div().flex().px(px(10.)).children(cells)
+            // The field keeps the focus, or the row would be gone before the click.
+            let row = div().flex().px(px(10.)).children(cells);
+            row.on_mouse_down(gpui::MouseButton::Left, |_, window, _| window.prevent_default())
         });
         let open = group.smiles.is_some();
         Some(

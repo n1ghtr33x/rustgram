@@ -1,19 +1,24 @@
 //! The passcode of this computer: a page in front of all accounts. It keeps
-//! others from looking at the chats, but the files on the disk stay as they are.
+//! others from looking at the chats. The bases on the disk are encrypted only
+//! if the user wants that: `vault` has the key, and the passcode opens it.
 
 use crate::kit::lang::{say, t, tf};
 use crate::{
-    settings::account::Step,
+    settings::account::{Step, explain},
     app::accounts::Shell,
+    app::{hello, hidden, safety::{GRACE, What}, vault},
+    kit::anim,
     kit::field::field,
+    kit::icons::icon,
     kit::input::{InputEvent, TextInput},
-    settings::window::{Wheel, choice, gap, head, note, plain_row},
+    kit::tooltip::tip,
+    settings::window::{Wheel, choice, gap, head, note, plain_row, toggle},
     kit::theme::c,
-    ui::{Rustgram, active_button, title_bar},
+    ui::{Rustgram, active_button, key_stop, title_bar},
     bots::webapp::Kind,
 };
 use gpui::{
-    AnyElement, Context, Div, Entity, Focusable, FontWeight, Window, div, prelude::*, px,
+    AnyElement, AsyncApp, Context, Div, Entity, Focusable, FontWeight, Window, div, prelude::*, px,
 };
 use pbkdf2::{pbkdf2_hmac_array, sha2::Sha256};
 use std::{
@@ -24,6 +29,8 @@ use tdlib_rs::functions;
 
 /// The same work as OWASP asks for, so that a stolen file says little.
 const ROUNDS: u32 = 600_000;
+/// Stands for the code while the settings could not be read. Nothing fits it.
+pub const UNREAD: &str = "";
 /// Minutes without a touch; zero means never.
 const USUAL: u32 = 60;
 /// kDefaultCustom of auto_lock_box.cpp
@@ -31,7 +38,14 @@ const FIRST: u32 = 10 * 60;
 pub const WAITS: [(u32, &str); 5] =
     [(1, "own_1_minute"), (5, "own_5_minutes"), (60, "own_1_hour"), (300, "own_5_hours"), (0, "lng_local_storage_limit_never")];
 
+/// These three are of the computer and not of an account: there is one
+/// passcode, and the page for it is in front of all accounts and windows.
 static LOCKED: AtomicBool = AtomicBool::new(false);
+/// The passcode was entered since the start. Before that Windows Hello is not
+/// asked: PasscodeLockWidget, `Core::App().domain().started()`
+static ENTERED: AtomicBool = AtomicBool::new(false);
+/// Windows Hello is set up here
+static HELLO: AtomicBool = AtomicBool::new(false);
 
 /// Whether nothing may be seen now, in notifications either.
 pub fn on() -> bool {
@@ -87,6 +101,26 @@ fn idle() -> Duration {
     Duration::from_millis(ticks.into())
 }
 
+/// What Windows Hello is on the page
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Hello {
+    /// It is turned off, or this computer has none.
+    No,
+    /// Only once the passcode was entered: lng_passcode_winhello
+    Later,
+    Ready,
+}
+
+impl Hello {
+    fn of(on: bool, there: bool, entered: bool) -> Self {
+        match (on && there, entered) {
+            (false, _) => Self::No,
+            (_, false) => Self::Later,
+            (_, true) => Self::Ready,
+        }
+    }
+}
+
 /// The page that asks for the code
 pub struct Lock {
     field: Entity<TextInput>,
@@ -94,14 +128,29 @@ pub struct Lock {
     wrong: u32,
     until: Instant,
     busy: bool,
-    /// The user has forgotten the code and is asked once more.
-    forgot: bool,
+    /// The user has forgotten the code and is asked once more, since when
+    forgot: Option<Instant>,
+    hello: Hello,
+    /// The question of Windows is open, or not to be asked before this moment
+    asking: bool,
+    after: Instant,
+    /// Whether the window had the keys when it was drawn last, and whether
+    /// Windows was asked because they came back
+    awake: bool,
+    offered: bool,
+    /// Tells the answers for this page from late ones.
+    since: Instant,
 }
 
 impl Shell {
     /// After the settings are known: locked from the start if there is a code.
     pub fn start_lock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.lock(window, cx);
+        if crate::app::outside::is_demo() {
+            HELLO.store(true, Ordering::Relaxed);
+        } else {
+            cx.spawn(async move |_, _| HELLO.store(hello::there().await, Ordering::Relaxed)).detach();
+        }
         cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(5)).await;
@@ -123,9 +172,14 @@ impl Shell {
 
     pub fn lock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let view = self.view();
-        if self.lock.is_some() || view.read(cx).layout.lock.is_none() {
+        // The key asks for the passcode even if the settings were lost.
+        if self.lock.is_some() || view.read(cx).layout.lock.is_none() && !vault::there() {
             return;
         }
+        let on = view.read(cx).layout.hello;
+        // At the start it is not known yet, and the passcode comes first then.
+        let entered = ENTERED.load(Ordering::Relaxed);
+        let hello = Hello::of(on, !entered || HELLO.load(Ordering::Relaxed), entered);
         LOCKED.store(true, Ordering::Relaxed);
         view.update(cx, |this, cx| {
             this.step_back(window, cx);
@@ -151,13 +205,26 @@ impl Shell {
         })
         .detach();
         window.focus(&field.focus_handle(cx), cx);
+        let why = match view.read(cx).layout.lock.as_deref() {
+            // There is a key, but the settings know of no passcode: one of the
+            // bases was not made plain after all, or the settings are lost.
+            None => Some(t("own_some_chats_are_still_encrypted")),
+            Some(UNREAD) => Some(t("own_could_not_read_the_settings")),
+            Some(_) => None,
+        };
         self.lock = Some(Lock {
             field,
-            error: None,
+            error: why.map(Into::into),
             wrong: 0,
             until: Instant::now(),
             busy: false,
-            forgot: false,
+            forgot: None,
+            hello,
+            asking: false,
+            after: Instant::now(),
+            awake: true,
+            offered: false,
+            since: Instant::now(),
         });
         cx.notify();
     }
@@ -166,10 +233,46 @@ impl Shell {
         self.lock = None;
         LOCKED.store(false, Ordering::Relaxed);
         self.bring(window, cx);
+        // The bases have waited for the key.
         for view in self.views().cloned().collect::<Vec<_>>() {
-            view.update(cx, |this, cx| this.star_unlocked(window, cx));
+            view.update(cx, |this, cx| {
+                if this.safety.shut { this.open_base(cx) } else { this.give_key(cx) }
+                this.star_unlocked(window, cx)
+            });
         }
         cx.notify();
+    }
+
+    /// PasscodeLockWidget::suggestSystemUnlock. The field for the passcode
+    /// stays as it is meanwhile.
+    fn ask_hello(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let demo = self.view().read(cx).client().is_none();
+        let ready = |lock: &&mut Lock| {
+            lock.hello == Hello::Ready && !lock.busy && !lock.asking && lock.after <= Instant::now()
+        };
+        let Some(lock) = self.lock.as_mut().filter(ready) else { return };
+        if demo {
+            // The example never asks Windows.
+            return self.unlock(window, cx);
+        }
+        let Some(handle) = hidden::handle(window).filter(|_| !hidden::on()) else { return };
+        (lock.asking, lock.error) = (true, None);
+        let since = lock.since;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = hello::ask(handle).await;
+            let _ = this.update_in(cx, |shell, window, cx| {
+                let Some(lock) = shell.lock.as_mut().filter(|lock| lock.since == since) else { return };
+                if answer == hello::Answer::Yes {
+                    return shell.unlock(window, cx);
+                }
+                // kSystemUnlockDelay
+                (lock.asking, lock.after) = (false, Instant::now() + Duration::from_secs(1));
+                lock.error = answer.words().map(Into::into);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn try_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -187,14 +290,31 @@ impl Shell {
             return;
         }
         lock.busy = true;
+        let since = lock.since;
         cx.notify();
         let work = cx.background_executor().spawn(async move {
-            sealed.is_none_or(|sealed| fits(&code, &sealed))
+            let old = |sealed: Option<String>| sealed.is_some_and(|sealed| fits(&code, &sealed));
+            if !vault::there() {
+                return (sealed.is_none() || old(sealed), None);
+            }
+            // The file with the key is what counts. The settings may be older
+            // than that, if the power went between the two, or lost.
+            let right = vault::enter(&code);
+            let fresh = (right && !old(sealed)).then(|| seal(&code)).flatten();
+            (right, fresh)
         });
         cx.spawn_in(window, async move |this, cx| {
-            let right = work.await;
+            let (right, fresh) = work.await;
             let _ = this.update_in(cx, |shell, window, cx| {
+                // Windows Hello may have been faster, and the window locked again.
+                if shell.lock.as_ref().is_none_or(|lock| lock.since != since) {
+                    return;
+                }
                 if right {
+                    ENTERED.store(true, Ordering::Relaxed);
+                    if fresh.is_some() {
+                        shell.view().update(cx, |this, cx| this.change_layout(|layout| layout.lock = fresh, cx));
+                    }
                     shell.unlock(window, cx);
                 } else if let Some(lock) = &mut shell.lock {
                     lock.busy = false;
@@ -208,58 +328,101 @@ impl Shell {
         .detach();
     }
 
-    /// Without the code the only way in is to sign in anew.
+    /// Without the code the only way in is to sign in anew: the accounts sign
+    /// out, and those whose bases are not open leave nothing here.
     fn give_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let clients: Vec<i32> = self
-            .views()
-            .filter_map(|view| view.read(cx).td.as_ref().map(|td| td.client))
-            .collect();
+        let (mut clients, mut shut) = (Vec::new(), Vec::new());
+        for view in self.views() {
+            let view = view.read(cx);
+            match view.safety.shut {
+                true => shut.push(view.number),
+                false => clients.extend(view.td.as_ref().map(|td| td.client)),
+            }
+        }
         let Some(lock) = self.lock.as_mut().filter(|lock| !lock.busy) else { return };
-        if !lock.forgot {
-            lock.forgot = true;
-            cx.notify();
+        let Some(asked) = lock.forgot else {
+            lock.forgot = Some(Instant::now());
+            return cx.notify();
+        };
+        // Whoever clicks twice has not read the warning.
+        if asked.elapsed() < GRACE {
             return;
         }
-        if clients.is_empty() {
+        let Some(claim) = vault::claim() else {
+            lock.error = Some(t("own_wait_until_it_is_done").into());
+            return cx.notify();
+        };
+        if clients.is_empty() && shut.is_empty() {
             lock.error = Some(t("own_these_chats_are_made").into());
-            cx.notify();
-            return;
+            return cx.notify();
         }
         (lock.busy, lock.error) = (true, None);
         cx.notify();
+        // Whoever signs in after that has a base without the key.
+        vault::leave(true);
         cx.spawn_in(window, async move |this, cx| {
-            let mut failed = false;
+            let _claim = claim;
+            let mut failed = None;
             for client in clients {
                 if let Err(error) = functions::log_out(client).await {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    failed = true;
+                    failed = Some(t("own_could_not_log_out"));
                 }
             }
-            let _ = this.update_in(cx, |shell, window, cx| {
+            if failed.is_none() {
+                let work = cx.background_executor().spawn(async move { vault::wipe(&shut) });
+                if let Err(error) = work.await {
+                    eprintln!("the folders of the accounts: {error}");
+                    failed = Some(t("own_could_not_delete_the_chats"));
+                } else if let Err(error) = vault::drop_file() {
+                    eprintln!("the file of the key: {error}");
+                    failed = Some(t("own_could_not_delete_the_chats"));
+                }
+            }
+            vault::leave(false);
+            let _ = this.update_in(cx, |shell, window, cx| match failed {
+                None => shell.forget_code(window, cx),
                 // The chats must not open to somebody without the code.
-                if failed {
+                Some(words) => {
                     if let Some(lock) = &mut shell.lock {
-                        lock.busy = false;
-                        lock.error = Some(t("own_could_not_log_out").into());
+                        (lock.busy, lock.error) = (false, Some(words.into()));
                     }
                     cx.notify();
-                    return;
                 }
-                for view in shell.views().cloned().collect::<Vec<_>>() {
-                    view.update(cx, |this, cx| {
-                        // The page of the bank is not for whoever came without the code.
-                        this.stars.verify = None;
-                        this.change_layout(|layout| layout.lock = None, cx)
-                    });
-                }
-                shell.unlock(window, cx);
             });
         })
         .detach();
     }
 
-    pub fn lock_page(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+    /// Nobody needs the code any more: there is nothing behind it.
+    fn forget_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for view in self.views().cloned().collect::<Vec<_>>() {
+            view.update(cx, |this, cx| {
+                // The page of the bank is not for whoever came without the code.
+                this.stars.verify = None;
+                this.change_layout(|layout| (layout.lock, layout.hello) = (None, false), cx)
+            });
+        }
+        self.unlock(window, cx);
+    }
+
+    pub fn lock_page(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        // Nobody can sign out of a base that does not open.
+        let shut = self.views().any(|view| view.read(cx).safety.shut);
+        let (lose, warning) = match shut {
+            true => (t("own_delete_the_chats_here"), t("own_without_the_code_nobody")),
+            false => (t("own_log_out_of_all"), t("own_without_the_code_you")),
+        };
+        let lock = self.lock.as_mut()?;
+        // It is offered once by itself, when the user comes back to the window.
+        let came = window.is_window_active() && !std::mem::replace(&mut lock.awake, window.is_window_active());
+        if came && lock.hello == Hello::Ready && !std::mem::replace(&mut lock.offered, true) {
+            cx.defer_in(window, |shell, window, cx| shell.ask_hello(window, cx));
+        }
         let lock = self.lock.as_ref()?;
+        // There may be no code at all then, and the next start tells.
+        let unread = self.view().read(cx).layout.lock.as_deref() == Some(UNREAD);
+        let scale = window.scale_factor();
         let quiet = |text: &'static str| {
             div()
                 .max_w(px(320.))
@@ -271,7 +434,6 @@ impl Shell {
         let link = |label: &'static str, color: &str| {
             div().id("lock-forgot").cursor_pointer().text_color(c(color)).child(label)
         };
-        let scale = window.scale_factor();
         let page = div()
             .flex_1()
             .min_h_0()
@@ -290,7 +452,29 @@ impl Shell {
                     .child(t("lng_passcode_enter_first")),
             )
             .child(
-                div().w(px(260.)).child(field(&lock.field).intro(3.).wrong(lock.error.is_some())),
+                div()
+                    .w(px(260.))
+                    .relative()
+                    .child(field(&lock.field).intro(3.).wrong(lock.error.is_some()))
+                    .children((lock.hello == Hello::Ready).then(|| {
+                        // passcodeSystemUnlock at the right end of the field
+                        let button = div()
+                            .id("lock-hello")
+                            .absolute()
+                            .right_0()
+                            .bottom(px(4.))
+                            .size(px(32.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            // A long code ends under it.
+                            .bg(c("introBg"))
+                            .child(anim::ripple_of("ripple", anim::Shape::Circle(16.), "lightButtonBgOver"))
+                            .child(icon("menu_passcode_winhello", c("lightButtonFg"), scale));
+                        let button = tip(key_stop(button, "lightButtonBgOver"), t("lng_settings_use_winhello"));
+                        button.on_click(cx.listener(|shell, _, window, cx| shell.ask_hello(window, cx)))
+                    })),
             )
             .child(
                 div()
@@ -303,18 +487,15 @@ impl Shell {
                     .w(px(260.))
                     .on_click(cx.listener(|shell, _, window, cx| shell.try_code(window, cx))),
             )
-            .children(lock.forgot.then(|| {
-                quiet(
-                    t("own_without_the_code_you"),
-                )
-            }))
-            .child(
-                match lock.forgot {
-                    true => link(t("own_log_out_of_all"), "attentionButtonFg"),
+            .children((lock.hello == Hello::Later).then(|| quiet(t("lng_passcode_winhello"))))
+            .children(lock.forgot.is_some().then(|| quiet(warning)))
+            .children((!unread).then(|| {
+                match lock.forgot.is_some() {
+                    true => link(lose, "attentionButtonFg"),
                     false => link(t("own_forgot_the_code"), "windowActiveTextFg"),
                 }
-                .on_click(cx.listener(|shell, _, window, cx| shell.give_up(window, cx))),
-            );
+                .on_click(cx.listener(|shell, _, window, cx| shell.give_up(window, cx)))
+            }));
         Some(
             div()
                 .size_full()
@@ -360,6 +541,11 @@ impl Rustgram {
         texts: &[String],
         cx: &mut Context<Self>,
     ) -> Result<&'static str, String> {
+        // Without the file of the key a new code would be good for nothing:
+        // `crypt_code` and `crypt` know how to change both.
+        if self.encrypted() {
+            return Err(t("own_could_not_save_the").into());
+        }
         let old = self.layout.lock.clone();
         if let Some(old) = &old
             && !fits(texts.first().map_or("", String::as_str), old)
@@ -367,23 +553,194 @@ impl Rustgram {
             return Err(t("own_the_current_code_is").into());
         }
         if *step == Step::DropCode {
-            self.change_layout(|layout| layout.lock = None, cx);
+            self.keep_code(None, false, cx)?;
             return Ok(t("own_the_passcode_is_off"));
         }
         let new = texts.get(old.is_some() as usize).filter(|text| !text.is_empty());
         let sealed = new.and_then(|new| seal(new)).ok_or(t("own_could_not_save_the"))?;
-        self.change_layout(|layout| layout.lock = Some(sealed), cx);
+        self.keep_code(Some(sealed), self.layout.hello, cx)?;
+        ENTERED.store(true, Ordering::Relaxed);
         Ok(t("own_the_passcode_is_saved"))
     }
 
+    /// The settings get the code, or stay as they were if the disk does not
+    /// take them: a code that is gone after the next start guards nothing.
+    fn keep_code(&mut self, code: Option<String>, hello: bool, cx: &mut Context<Self>) -> Result<(), String> {
+        let before = (self.layout.lock.clone(), self.layout.hello);
+        (self.layout.lock, self.layout.hello) = (code, hello);
+        if !self.layout.save_code() {
+            (self.layout.lock, self.layout.hello) = before;
+            return Err(t("own_could_not_save_the").into());
+        }
+        // The disk has it; the other windows and the pages follow.
+        self.change_layout(|_| (), cx);
+        Ok(())
+    }
+
+    /// The clients of all accounts that are signed in, with the numbers of
+    /// these, and whether there is no other one. TDLib changes the key of a
+    /// base only for these. This may be a window beside the main one, so all
+    /// windows are asked.
+    fn bases(&self, cx: &Context<Self>) -> (Vec<(i32, u32)>, bool) {
+        let signed = |view: &Self| Some((view.client().filter(|_| view.login.is_none())?, view.number));
+        let mut all: Vec<_> = self.room_others(cx).iter().map(|view| signed(view.read(cx))).collect();
+        all.push(signed(self));
+        let mut bases: Vec<(i32, u32)> = all.iter().flatten().copied().collect();
+        bases.sort();
+        bases.dedup();
+        (bases, all.iter().all(Option::is_some))
+    }
+
+    /// Encrypts the bases of all accounts, or makes them plain again and,
+    /// with `off`, takes the code away after that. `number` is the box.
+    pub fn crypt(
+        &mut self,
+        on: bool,
+        off: bool,
+        code: String,
+        number: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let sealed = self.layout.lock.clone();
+        let demo = self.client().is_none();
+        // The box that began the first one may be closed already.
+        let Some(claim) = vault::claim() else {
+            return self.safety_result(number, Err(t("own_wait_until_it_is_done").into()), window, cx);
+        };
+        self.safety_wait(cx);
+        let tried = code.clone();
+        let check = cx.background_executor().spawn(async move {
+            match on || demo {
+                true => sealed.is_some_and(|sealed| fits(&tried, &sealed)),
+                false => vault::enter(&tried),
+            }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let _claim = claim;
+            let mut count = 0;
+            let result = match check.await {
+                false => Err(t("own_the_current_code_is").to_string()),
+                true if demo => {
+                    let done = this.update(cx, |this, _| this.safety.encrypted = on);
+                    done.map(|()| Vec::new()).map_err(|_| String::new())
+                }
+                true => {
+                    // From here on a base that is opened gets no key, so that
+                    // none is left behind with it.
+                    let begun = this.update(cx, |this, cx| {
+                        vault::leave(!on);
+                        let (bases, all) = this.bases(cx);
+                        // One of them may still need the last key.
+                        let wait = on && vault::unsure() && this.all_plain(cx).is_none();
+                        // Without the file of the key the settings count, and
+                        // they may still have the code before the last one.
+                        let saved = on || this.layout.save_code();
+                        (bases, all, wait, saved)
+                    });
+                    match begun {
+                        Ok((_, false, ..)) if !on => Err(t("own_sign_in_everywhere_first").into()),
+                        Ok((.., true, _)) => Err(t("own_wait_until_it_is_done").into()),
+                        Ok((.., false)) => Err(t("own_could_not_save_the").into()),
+                        Ok((bases, ..)) => {
+                            count = bases.len();
+                            run(on, &bases, code, cx).await
+                        }
+                        Err(_) => Err(String::new()),
+                    }
+                }
+            };
+            vault::leave(false);
+            let _ = this.update_in(cx, |this, window, cx| {
+                let given = result.as_deref().unwrap_or_default();
+                // What has opened without the key meanwhile, or has not got
+                // it, gets it now or as soon as it can.
+                for view in this.room_others(cx) {
+                    view.update(cx, |view, cx| view.got_key(given, cx));
+                }
+                this.got_key(given, cx);
+                let words = match (on, off) {
+                    (true, _) if given.len() < count => t("own_the_rest_is_encrypted_later"),
+                    (true, _) => t("own_the_chats_are_encrypted"),
+                    (_, true) => t("own_the_passcode_is_off"),
+                    _ => t("own_the_chats_are_not_encrypted"),
+                };
+                // The code goes last: until then it opens what is there.
+                let result = match result {
+                    Ok(_) if off => this.keep_code(None, false, cx),
+                    result => result.map(drop),
+                };
+                this.safety_result(number, result.map(|()| words), window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// These clients have the key. One that has none, although it should, is
+    /// asked once more.
+    fn got_key(&mut self, given: &[i32], cx: &mut Context<Self>) {
+        self.safety.plain &= !self.client().is_some_and(|client| given.contains(&client));
+        self.give_key(cx);
+    }
+
+    /// Another code while the bases are encrypted. They keep their key, and
+    /// only the file with it is written anew, before the settings.
+    pub fn crypt_code(
+        &mut self,
+        old: String,
+        new: String,
+        number: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let sealed = self.layout.lock.clone();
+        let demo = self.client().is_none();
+        let Some(claim) = vault::claim() else {
+            return self.safety_result(number, Err(t("own_wait_until_it_is_done").into()), window, cx);
+        };
+        self.safety_wait(cx);
+        let work = cx.background_executor().spawn(async move {
+            let _claim = claim;
+            let right = if demo { sealed.is_some_and(|sealed| fits(&old, &sealed)) } else { vault::enter(&old) };
+            if !right {
+                return Err(t("own_the_current_code_is"));
+            }
+            // The file counts, whatever went wrong after it was written.
+            if !demo && let Err(error) = vault::keep(&new) && !vault::enter(&new) {
+                eprintln!("the file of the key: {error}");
+                return Err(t("own_could_not_save_the"));
+            }
+            seal(&new).ok_or(t("own_could_not_save_the"))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = work.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let result = result.map(|sealed| {
+                    this.change_layout(|layout| layout.lock = Some(sealed), cx);
+                    t("own_the_passcode_is_saved")
+                });
+                this.safety_result(number, result.map_err(Into::into), window, cx);
+            });
+        })
+        .detach();
+    }
+
     pub fn code_page(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let set = self.layout.lock.is_some();
+        let encrypted = self.encrypted();
+        let set = self.layout.lock.is_some() || encrypted;
         let ask = |id: &'static str, label: &'static str, step: Step, cx: &mut Context<Self>| {
             plain_row(id)
                 .child(label)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.ask_form(step.clone(), window, cx)
                 }))
+                .into_any_element()
+        };
+        // While the chats are encrypted, the code is more than a page.
+        let guard = |id: &'static str, label: &'static str, what: What, cx: &mut Context<Self>| {
+            plain_row(id)
+                .child(label)
+                .on_click(cx.listener(move |this, _, window, cx| this.safety_ask(what.clone(), window, cx)))
                 .into_any_element()
         };
         let words = note(
@@ -399,12 +756,31 @@ impl Rustgram {
             plain_row("code-now").child(t("own_lock_now_ctrl_l"))
                 .on_click(cx.listener(|this, _, _, cx| this.ask_lock(cx)))
                 .into_any_element(),
-            ask("code-change", t("own_change_the_code"), Step::Code { old: true }, cx),
-            ask("code-off", t("own_turn_the_passcode_off"), Step::DropCode, cx),
+            match encrypted {
+                true => guard("code-change", t("own_change_the_code"), What::NewCode, cx),
+                false => ask("code-change", t("own_change_the_code"), Step::Code { old: true }, cx),
+            },
+            match encrypted {
+                true => guard("code-off", t("own_turn_the_passcode_off"), What::NoCode, cx),
+                false => ask("code-off", t("own_turn_the_passcode_off"), Step::DropCode, cx),
+            },
             words.into_any_element(),
+            gap().into_any_element(),
+            toggle("code-encrypt", t("own_encrypt_the_chats"), encrypted)
+                .on_click(cx.listener(move |this, _, window, cx| this.safety_ask(What::Crypt(!encrypted), window, cx)))
+                .into_any_element(),
+            note(t("own_encrypt_the_chats_about")).into_any_element(),
             gap().into_any_element(),
             head(t("own_lock_when_the_computer")).into_any_element(),
         ];
+        if HELLO.load(Ordering::Relaxed) {
+            let on = self.layout.hello;
+            let hello = toggle("code-hello", t("lng_settings_use_winhello"), on)
+                .on_click(cx.listener(move |this, _, _, cx| this.change_layout(|layout| layout.hello = !on, cx)));
+            let rows = [hello.into_any_element(), note(t("lng_settings_use_winhello_about")).into_any_element()];
+            let at = page.len() - 2;
+            page.splice(at..at, [gap().into_any_element()].into_iter().chain(rows));
+        }
         let now = self.layout.lock_after.unwrap_or(USUAL);
         for (minutes, name) in WAITS {
             page.push(
@@ -436,9 +812,70 @@ impl Rustgram {
     }
 }
 
+/// Goes through the steps, each after the one before it is done, and says
+/// which clients have the key now. Whatever stops it, the bases open with the
+/// file that is there: vault::plan
+async fn run(on: bool, bases: &[(i32, u32)], code: String, cx: &AsyncApp) -> Result<Vec<i32>, String> {
+    let set = |key: String, base: usize| async move {
+        let (client, number) = bases[base];
+        vault::rekey(key, client, number).await.map_err(|error| {
+            // TDLib never says the key in its words.
+            eprintln!("TDLib: {} {}", error.code, error.message);
+            explain(&error.message)
+        })
+    };
+    let said = |error: std::io::Error| {
+        eprintln!("the file of the key: {error}");
+        t("own_could_not_save_the").to_string()
+    };
+    let (mut plain, mut given) = (Vec::new(), Vec::new());
+    for step in vault::plan(on, bases.len()) {
+        let done = match step {
+            vault::Step::Keep => {
+                let code = code.clone();
+                cx.background_executor().spawn(async move { vault::keep(&code) }).await.map(drop).map_err(said)
+            }
+            vault::Step::Set(base, true) => {
+                // A base that stays plain now is encrypted later: `give_key`
+                if let Some(key) = vault::key()
+                    && set(key.word(), base).await.is_ok()
+                {
+                    given.push(bases[base].0);
+                }
+                Ok(())
+            }
+            vault::Step::Set(base, false) => {
+                plain.push(base);
+                set(String::new(), base).await
+            }
+            vault::Step::Drop => vault::drop_file().map_err(said),
+        };
+        if let Err(error) = done {
+            // The file stays, so what is plain already gets the key back.
+            if let Some(key) = vault::key() {
+                for base in plain {
+                    let _ = set(key.word(), base).await;
+                }
+            }
+            return Err(error);
+        }
+    }
+    Ok(given)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_hello_comes_after_the_code() {
+        assert_eq!(Hello::of(true, true, false), Hello::Later);
+        assert_eq!(Hello::of(true, true, true), Hello::Ready);
+        for entered in [false, true] {
+            assert_eq!(Hello::of(false, true, entered), Hello::No);
+            assert_eq!(Hello::of(true, false, entered), Hello::No);
+        }
+    }
 
     #[test]
     fn only_the_right_code_fits() {

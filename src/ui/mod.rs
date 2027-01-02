@@ -368,6 +368,7 @@ pub struct Rustgram {
     /// Whether the main menu is open
     pub drawer: bool,
     pub settings: Option<crate::settings::window::Settings>,
+    pub safety: crate::app::safety::State,
     /// How many boxes for the account have been opened
     pub forms: u64,
     pub viewer: Option<Viewer>,
@@ -470,8 +471,8 @@ pub struct Rustgram {
     /// Whether the pictures are sent covered
     pub veil: bool,
     pub caption: Entity<TextInput>,
-    /// A short message at the bottom of the window, with its number.
-    notice: Option<(String, u64)>,
+    /// The last short message, its number and when it was first drawn
+    notice: Option<(String, u64, std::cell::Cell<Option<Instant>>)>,
     pub composer: Entity<TextInput>,
     pub search: Entity<TextInput>,
     pub layout: Layout,
@@ -649,6 +650,7 @@ impl Rustgram {
             friends: Vec::new(),
             counted: Default::default(),
             effects: Default::default(),
+            safety: Default::default(),
             articles: Vec::new(),
             tunes: Default::default(),
             saved: Vec::new(),
@@ -936,8 +938,8 @@ impl Rustgram {
     /// Shows a message for a moment: the toast of `frame.rs` times itself.
     pub fn notify_user(&mut self, text: String, cx: &mut Context<Self>) {
         // Every message has its own number, so each is shown from its start.
-        let number = self.notice.as_ref().map_or(0, |(_, n)| n + 1);
-        self.notice = Some((text, number));
+        let number = self.notice.as_ref().map_or(0, |(_, n, _)| n + 1);
+        self.notice = Some((text, number, Default::default()));
         cx.notify();
     }
 

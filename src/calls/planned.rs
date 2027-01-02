@@ -142,7 +142,10 @@ impl Rustgram {
                     },
                     window,
                     cx,
-                )
+                );
+                if let Some(Dialog::When(when)) = &mut this.dialog {
+                    when.longest = LATEST;
+                }
             },
             cx,
         );
@@ -225,16 +228,33 @@ impl Rustgram {
     /// Whoever may cancel it is asked whether to, the others only close the panel.
     pub fn leave_planned(&mut self, cx: &mut Context<Self>) {
         self.close_room_menus();
-        let Some((room, chat)) = self.group.as_ref().map(|group| (group.room, group.chat)) else { return };
+        let Some(room) = self.group.as_ref().map(|group| group.room) else { return };
         if !self.rooms.get(&room).is_some_and(|info| info.manages) {
             return self.leave_room(None, cx);
         }
-        let words = self.room_words_of(chat, "lng_group_call_close_sure").into();
-        let action = self.room_words_of(chat, "lng_group_call_cancel");
-        self.call_sure("", words, action, "attentionButtonFg", move |this, cx| {
-            this.end_room(room, cx);
-            this.leave_room(None, cx)
-        }, cx);
+        let step = Step::Close { room, also: false };
+        self.call_with(|this, window, cx| this.ask(Dialog::LinkCall(step), window, cx), cx);
+    }
+
+    /// LeaveBox
+    pub fn close_planned_box(
+        &self,
+        room: i32,
+        also: bool,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> (&'static str, Div, &'static str, &'static str) {
+        let chat = self.group.as_ref().filter(|group| group.room == room).map_or(0, |group| group.chat);
+        let words = self.room_words_of(chat, "lng_group_call_also_cancel").into();
+        let body = label(self.room_words_of(chat, "lng_group_call_close_sure")).child(
+            checkbox("room-also", words, also, scale).on_click(cx.listener(|this, _, _, cx| {
+                if let Some(Dialog::LinkCall(Step::Close { also, .. })) = &mut this.dialog {
+                    *also = !*also;
+                }
+                cx.notify();
+            })),
+        );
+        ("", body, t("lng_group_call_close"), "lightButtonFg")
     }
 
     // ---- Recording ----

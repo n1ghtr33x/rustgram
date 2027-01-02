@@ -362,6 +362,9 @@ impl Rustgram {
     /// The button that closes a box. A no to the phone number is no refusal
     /// to sign in, while any other way out of that box is.
     pub fn refuse_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.dialog, Some(Dialog::Safety(_))) {
+            return self.safety_refuse(window, cx);
+        }
         let login = match &self.dialog {
             Some(Dialog::Login(login)) if login.sure && login.since.elapsed() >= GRACE => Some(login.clone()),
             _ => None,

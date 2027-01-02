@@ -52,6 +52,8 @@ impl Rustgram {
                 functions::get_video_chat_rtmp_url(chat, client).await
             };
             let _ = this.update(cx, |this, cx| match found {
+                // The user has left it, and is busy with something else.
+                Ok(_) if room != 0 && this.group.as_ref().is_none_or(|group| group.room != room) => {}
                 Ok(enums::RtmpUrl::RtmpUrl(types::RtmpUrl { url, stream_key })) => show(this, url, stream_key, cx),
                 Err(error) => this.notify_user(say("own_could_not_get_the", &[("message", &error.message)]), cx),
             });

@@ -628,6 +628,7 @@ impl Rustgram {
             }
             Update::DeleteMessages(u) if u.is_permanent => {
                 self.end_invitation(u.chat_id, &u.message_ids, cx);
+                self.forget_talks(u.chat_id, &u.message_ids, cx);
                 let gone = self
                     .playing
                     .borrow()
@@ -673,6 +674,7 @@ impl Rustgram {
             Update::ChatBackground(u) => self.on_wall(u.chat_id, u.background.as_ref(), cx),
             Update::FreezeState(u) => self.on_freeze(u, cx),
             Update::TermsOfService(u) => self.on_terms(u, cx),
+            Update::SuggestedActions(u) => self.on_suggestions(u, cx),
             Update::ReactionNotificationSettings(u) => {
                 self.reaction_alerts = Some(u.notification_settings)
             }

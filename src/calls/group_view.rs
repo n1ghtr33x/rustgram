@@ -233,7 +233,7 @@ impl Rustgram {
                 .flex()
                 .items_center()
                 .cursor_pointer()
-                .child(small("room-strip-mute", microphone, cx, Self::toggle_room_microphone))
+                .children((!group.waits).then(|| small("room-strip-mute", microphone, cx, Self::toggle_room_microphone)))
                 .children(faces)
                 .child(
                     div()
@@ -926,20 +926,20 @@ impl Rustgram {
                 }
             }
             // A video chat of a group: whoever may take people out of the group
-            let bans = self.chat(group.chat).is_some_and(|chat| chat.power.ban);
-            let owned = self.rooms.get(&group.room).is_some_and(|info| info.owned) || bans && id != group.chat;
+            let bans = group.chat != 0 && id != group.chat && self.may_limit(group.chat, id);
+            let owned = self.rooms.get(&group.room).is_some_and(|info| info.owned) || bans;
             let (me, room) = (member.me, group.room);
             add("room-profile", "menu_profile", t("lng_context_view_profile"), Box::new(move |this, cx| {
                 this.close_room_menus();
                 this.call_forward(cx);
                 this.open_profile(id, cx)
             }));
-            if !me {
+            if !me && self.is_person(id) {
                 let words = t("lng_context_send_message");
                 add("room-write", "menu_reply", words, Box::new(move |this, cx| {
                     this.close_room_menus();
                     this.call_forward(cx);
-                    this.call_main(move |this, window, cx| this.open(id, window, cx), cx);
+                    this.call_main(move |this, window, cx| this.open_peer(id, window, cx), cx);
                 }));
             }
             if owned && !me {

@@ -37,6 +37,22 @@ pub fn write_whole(path: &Path, bytes: impl AsRef<[u8]>) -> io::Result<()> {
     fs::rename(fresh, path)
 }
 
+/// The words of a file of ours, none if there is no such file. Another program
+/// may hold it for a moment, and what is in it must not be taken for lost.
+pub fn read_whole(path: &Path) -> io::Result<String> {
+    let read = || match fs::read(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        read => read.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()),
+    };
+    for _ in 0..10 {
+        match read() {
+            Err(_) => std::thread::sleep(Duration::from_millis(100)),
+            text => return text,
+        }
+    }
+    read()
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Layout {
     /// Chosen by the user; otherwise it follows the window
@@ -182,6 +198,8 @@ pub struct Layout {
     pub lock: Option<String>,
     /// Minutes without a touch before it is asked for
     pub lock_after: Option<u32>,
+    /// Whether Windows Hello may open what the passcode has locked
+    pub hello: bool,
     /// The button that lets a recording be played only once was used before
     pub once_known: bool,
     /// Changes with every move of the window
@@ -287,8 +305,15 @@ impl Layout {
     }
 
     pub fn load() -> Self {
-        let text = fs::read_to_string(Self::path()).unwrap_or_default();
-        let mut layout = Self { kept: true, ..Self::parse(&text) };
+        let read = read_whole(&Self::path());
+        let text = read.as_deref().unwrap_or_default();
+        let mut layout = Self { kept: true, ..Self::parse(text) };
+        if let Err(error) = &read {
+            // Nobody knows whether there is a passcode, so nothing is shown,
+            // and what could not be read is not written over.
+            eprintln!("layout.txt: {error}");
+            (layout.kept, layout.lock) = (false, Some(crate::app::lock::UNREAD.into()));
+        }
         // Copies of wallpapers that the settings no longer name. A file that
         // could not be read names none, and then none is removed.
         // Every window reads the settings, and a wallpaper may be tried on by then.
@@ -346,7 +371,7 @@ impl Layout {
     }
 
     /// The settings that are only written down when they are on
-    fn flags(&mut self) -> [(&'static str, &mut bool); 48] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 49] {
         let [day, night] = &mut self.themes.files;
         [
             ("use_system_proxy", &mut self.proxy_system),
@@ -397,6 +422,7 @@ impl Layout {
             ("windows_restore", &mut self.rooms_come),
             ("windows_restore_asked", &mut self.rooms_asked),
             ("viewer_apart", &mut self.viewer_apart),
+            ("passcode_hello", &mut self.hello),
         ]
     }
 
@@ -623,13 +649,35 @@ impl Layout {
         format!("{width}chats_collapsed = {collapsed}\n{window}{quiet}{language}{devices}{size}{theme}{back}{recent}{mutes}{action}{look}{lock}{after}{player}{flags}")
     }
 
-    pub fn save(&self) {
-        if self.kept
-            && !self.second
-            && let Err(error) = write_whole(&Self::path(), self.text())
-        {
-            eprintln!("layout.txt: {error}");
+    /// Whether the disk has what there is to keep. The example keeps nothing,
+    /// and settings that could not be read are not written over.
+    pub fn save(&self) -> bool {
+        if !self.kept {
+            return crate::app::outside::is_demo();
         }
+        let done = if self.second { Ok(()) } else { write_whole(&Self::path(), self.text()) };
+        done.inspect_err(|error| eprintln!("layout.txt: {error}")).is_ok()
+    }
+
+    /// Whether the disk has the passcode. A window beside the main one leaves
+    /// the rest of the settings to that one, which writes them a little later
+    /// and tells nobody if it could not.
+    pub fn save_code(&self) -> bool {
+        if !self.second || !self.kept {
+            return self.save();
+        }
+        match read_whole(&Self::path()) {
+            Ok(text) => self.with_code(&text).save(),
+            Err(error) => {
+                eprintln!("layout.txt: {error}");
+                false
+            }
+        }
+    }
+
+    /// These settings with the passcode of this window
+    fn with_code(&self, text: &str) -> Self {
+        Self { kept: true, lock: self.lock.clone(), hello: self.hello, ..Self::parse(text) }
     }
 
     /// Puts a new window where the last one was.
@@ -902,6 +950,11 @@ mod tests {
         let mut back = main.clone();
         assert!(back.follow(&other));
         assert_eq!((back.spot(), back.second, back.collapsed), (main.spot(), false, false));
+        // The passcode is written down by either of them, and nothing but that.
+        other.lock = Some("salt:seal".into());
+        let text = other.with_code(&main.text());
+        assert_eq!(text, Layout { kept: true, lock: other.lock.clone(), ..Layout::parse(&main.text()) });
+        assert_eq!((text.spot(), text.second), (main.spot(), false));
     }
 
     #[test]

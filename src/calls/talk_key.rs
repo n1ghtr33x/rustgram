@@ -89,6 +89,17 @@ fn may_ask(talk: &Talk, in_room: bool, locked: bool) -> bool {
     talk.on && !talk.keys.is_empty() && in_room && !locked
 }
 
+/// Whether the keys are held to speak. They are once they were let go after
+/// they had been chosen, be they the same as before.
+fn heard(held: bool, chooses: bool, keys: &[u16], ready: &mut Vec<u16>) -> bool {
+    if chooses {
+        ready.clear();
+    } else if !held {
+        *ready = keys.to_vec();
+    }
+    held && ready == keys
+}
+
 /// Begins with the key, and ends so long after it was let go: pushToTalk
 fn turn(held: bool, begun: &mut bool, last: &mut Instant, delay: Duration, now: Instant) -> Option<bool> {
     if held {
@@ -121,6 +132,8 @@ impl Rustgram {
         }
         cx.spawn(async move |this, cx| {
             let (mut begun, mut last) = (false, Instant::now());
+            // The keys that were seen let go: those that are being chosen are down.
+            let mut ready = Vec::new();
             loop {
                 cx.background_executor().timer(Duration::from_millis(30)).await;
                 let goes = this.update(cx, |this, cx| {
@@ -128,6 +141,7 @@ impl Rustgram {
                     // SAFETY: a plain question about a key.
                     let down = |code: &u16| unsafe { GetAsyncKeyState(*code as i32) < 0 };
                     let held = may_ask(talk, this.in_room(), lock::on()) && talk.keys.iter().all(down);
+                    let held = heard(held, this.calling.records.is_some(), &talk.keys, &mut ready);
                     // Nobody is heard from behind the passcode.
                     let delay = if lock::on() { Duration::ZERO } else { Duration::from_millis(talk.delay.into()) };
                     let speaks = turn(held, &mut begun, &mut last, delay, Instant::now());
@@ -246,6 +260,19 @@ mod tests {
         assert!(!may_ask(&talk, false, false) && !may_ask(&talk, true, true));
         assert!(!may_ask(&Talk { on: false, ..talk.clone() }, true, false));
         assert!(!may_ask(&Talk { keys: Vec::new(), ..talk }, true, false));
+    }
+
+    #[test]
+    fn a_key_that_is_being_chosen_is_not_speaking() {
+        let mut ready = Vec::new();
+        let mut heard = |held, chooses, keys: &[u16]| heard(held, chooses, keys, &mut ready);
+        assert!(!heard(true, false, &[0x77]) && !heard(true, false, &[0x77]));
+        assert!(!heard(false, false, &[0x77]) && heard(true, false, &[0x77]));
+        // Another one is chosen, and is still down.
+        assert!(!heard(true, false, &[0x78]) && !heard(false, false, &[0x78]) && heard(true, false, &[0x78]));
+        // The same one is chosen once more.
+        assert!(!heard(false, true, &[0x78]) && !heard(true, false, &[0x78]));
+        assert!(!heard(false, false, &[0x78]) && heard(true, false, &[0x78]));
     }
 
     #[test]

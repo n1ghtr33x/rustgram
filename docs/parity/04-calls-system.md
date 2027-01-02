@@ -273,7 +273,7 @@
 | Список прокси с проверкой и временем ответа | boxes/connection_box.cpp:1016 | settings/proxies.rs:156; settings/proxies.rs:310 | есть | – | – | повседневное |
 | Добавить SOCKS5, HTTP или MTProto | boxes/connection_box.cpp:1873 | settings/proxies.rs:235; settings/proxies.rs:65 | есть | – | – | повседневное |
 | Включить, выключить, удалить прокси | boxes/connection_box.cpp:1377; boxes/connection_box.cpp:1239 | settings/proxies.rs:191; settings/proxies.rs:208 | есть | – | – | повседневное |
-| Прокси доступен ещё до входа в аккаунт | window/window_connecting_widget.cpp:132 | app/login.rs:248 | есть | – | – | повседневное |
+| Прокси доступен ещё до входа в аккаунт | window/window_connecting_widget.cpp:132 | app/login.rs:250 | есть | – | – | повседневное |
 | Изменить сохранённый прокси | boxes/connection_box.cpp:1213 | settings/proxies.rs:383; settings/proxies.rs:410 | есть | – | – | редкое |
 | Вернуть только что удалённый | boxes/connection_box.cpp:1235 | – | нет | Удаление сразу | S | редкое |
 | Поделиться прокси: ссылка, QR, весь список | boxes/connection_box.cpp:1227; boxes/connection_box.cpp:262; boxes/connection_box.cpp:1493 | settings/proxies.rs:255; settings/proxies.rs:274 | есть | – | – | редкое |
@@ -288,18 +288,18 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Включить, сменить, выключить код-пароль | settings/sections/settings_local_passcode.cpp:458; settings/sections/settings_local_passcode.cpp:1322 | app/lock.rs:350; app/lock.rs:372 | есть | – | – | повседневное |
-| Страница блокировки с полем кода | window/window_lock_widgets.cpp:120 | app/lock.rs:252 | есть | – | – | повседневное |
-| Заблокировать сейчас: Ctrl+L | core/shortcuts.cpp:564 | app/keys.rs:25; app/lock.rs:337 | есть | – | – | повседневное |
+| Включить, сменить, выключить код-пароль | settings/sections/settings_local_passcode.cpp:458; settings/sections/settings_local_passcode.cpp:1322 | app/lock.rs:535; app/lock.rs:692 | есть | – | – | повседневное |
+| Страница блокировки с полем кода | window/window_lock_widgets.cpp:120 | app/lock.rs:368 | есть | – | – | повседневное |
+| Заблокировать сейчас: Ctrl+L | core/shortcuts.cpp:564 | app/keys.rs:25; app/lock.rs:518 | есть | – | – | повседневное |
 | Значок замка над списком чатов | dialogs/dialogs_widget.cpp:250; dialogs/dialogs_widget.cpp:540 | ui/chat_list.rs:529, 605 | есть | – | S | вид |
-| Автоблокировка при простое: 1 и 5 минут, 1 и 5 часов | boxes/auto_lock_box.cpp:22; core/application.cpp:1558 | app/lock.rs:27; app/lock.rs:108 | есть | – | – | повседневное |
-| Своё время автоблокировки | boxes/auto_lock_box.cpp:21 | app/lock.rs:27 | нет | Только готовые сроки (зато есть «Никогда») | S | редкое |
-| Заблокировано с самого запуска | window/window_controller.cpp:396 | app/lock.rs:99 | есть | – | – | повседневное |
-| Задержка после неверных попыток | window/window_lock_widgets.cpp:40; window/window_lock_widgets.cpp:297 | app/lock.rs:62; app/lock.rs:171 | есть | – | – | редкое |
-| Выход из аккаунтов со страницы блокировки | window/window_lock_widgets.cpp:126 | app/lock.rs:205 | есть | – | – | редкое |
-| Под блокировкой закрываются медиа, уведомления, окна ботов; звонок не прерывается | core/application.cpp:1432 | app/lock.rs:120; app/lock.rs:333 | есть | – | – | повседневное |
-| Разблокировка через Windows Hello | window/window_lock_widgets.cpp:187; settings/sections/settings_local_passcode.cpp:1619 | – | нет | Нет (в эталоне сама проверка в подмодуле lib_base, не скачан) | M | редкое |
-| Код-пароль шифрует данные на диске | storage/storage_domain.cpp:914 | telegram/td/signing.rs:43; app/lock.rs:1 | нет | Ключ базы TDLib пустой, код закрывает только окно | M | повседневное |
+| Автоблокировка при простое: 1 и 5 минут, 1 и 5 часов | boxes/auto_lock_box.cpp:22; core/application.cpp:1558 | app/lock.rs:32; app/lock.rs:155 | есть | – | – | повседневное |
+| Своё время автоблокировки | boxes/auto_lock_box.cpp:21 | app/lock.rs:32 | нет | Только готовые сроки (зато есть «Никогда») | S | редкое |
+| Заблокировано с самого запуска | window/window_controller.cpp:396 | app/lock.rs:141 | есть | – | – | повседневное |
+| Задержка после неверных попыток | window/window_lock_widgets.cpp:40; window/window_lock_widgets.cpp:297 | app/lock.rs:74; app/lock.rs:265 | есть | – | – | редкое |
+| Выход из аккаунтов со страницы блокировки | window/window_lock_widgets.cpp:126 | app/lock.rs:311 | есть | – | – | редкое |
+| Под блокировкой закрываются медиа, уведомления, окна ботов; звонок не прерывается | core/application.cpp:1432 | app/lock.rs:167; app/lock.rs:514 | есть | – | – | повседневное |
+| Разблокировка через Windows Hello | window/window_lock_widgets.cpp:187; settings/sections/settings_local_passcode.cpp:1619 | app/lock.rs:236; app/hello.rs:56 | есть | Живьём не проверено: настоящее окно Windows вызывать было нельзя | – | редкое |
+| Код-пароль шифрует данные на диске | storage/storage_domain.cpp:914 | app/vault.rs:123; app/lock.rs:578; telegram/td/signing.rs:49 | частично | Включается отдельным вопросом. Скачанные файлы не шифрует сам TDLib; на настоящей базе не проверено | S | повседневное |
 | Оценка надёжности кода при вводе | ui/widgets/passcode_strength_meter.cpp:80 | – | нет | Нет подсказки | S | вид |
 
 ## Сомнения

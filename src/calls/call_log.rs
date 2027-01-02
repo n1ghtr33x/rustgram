@@ -101,9 +101,12 @@ impl Rustgram {
             Dialog::Calls(log) => Some(log),
             _ => None,
         }) {
+            let count = log.talks.len();
             log.talks.retain(|talk| talk.chat != chat || !messages.contains(&talk.message));
-            log.menu = None;
-            cx.notify();
+            if log.talks.len() < count {
+                log.menu = None;
+                cx.notify();
+            }
         }
     }
 

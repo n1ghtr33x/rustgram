@@ -3,13 +3,13 @@
 
 use crate::{
     calls::{
-        group_call::{sender, sender_of},
+        group_call::{failure, sender, sender_of},
         link_call::Step,
     },
     kit::{
         boxes::{Dialog, label},
         emoji,
-        lang::{t, tf},
+        lang::{say, t, tf},
         theme::c,
         toggles,
     },
@@ -54,12 +54,16 @@ impl Rustgram {
             let known = (chat == 12).then_some(self.me);
             return self.join_as_known(room, chat, ids, known, cx);
         };
-        let me = self.me;
         cx.spawn(async move |this, cx| {
             let found = functions::get_video_chat_available_participants(chat, client).await;
             let ids = match found {
                 Ok(enums::MessageSenders::MessageSenders(found)) => found.senders.iter().map(sender).collect(),
-                Err(_) => vec![me],
+                // Nobody is let in under a name that they have not chosen.
+                Err(error) => {
+                    let words = say("own_could_not_sign_in", &[("value", &failure(&error.message))]);
+                    let _ = this.update(cx, |this, cx| this.notify_user(words, cx));
+                    return;
+                }
             };
             let known = functions::get_chat(chat, client).await.ok();
             let known = known.and_then(|enums::Chat::Chat(chat)| chat.video_chat.default_participant_id);

@@ -31,8 +31,10 @@ pub struct Extra {
     /// The call of two becomes one of many: whether the user is muted, what
     /// they show and who is asked in once it goes on
     carried: Option<Carried>,
-    /// What a link to the video chat of a chat has with it
-    hash: (i64, String),
+    /// The call of two that people are chosen for
+    grows: u64,
+    /// The video chat that a link led to, and what the link has with it
+    hash: (i32, String),
     /// The picture of the chosen camera, for the settings
     camera: Option<Arc<RenderImage>>,
     /// Whether the time that is left until a video chat is drawn once more soon

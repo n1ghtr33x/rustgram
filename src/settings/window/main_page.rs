@@ -220,6 +220,7 @@ impl Rustgram {
             Page::Sessions => self.sessions_page(settings, cx),
             Page::Sites => self.sites_page(settings, cx),
             Page::Password => self.password_page(settings, cx),
+            Page::Passkeys => self.passkeys_page(scale, cx),
             Page::Code => self.code_page(cx),
             Page::Chats => self.chats_page(scale, cx),
             Page::Stickers => self.stickers_page(cx),
@@ -453,6 +454,8 @@ impl Rustgram {
                     .child(icon("menu_qr_code", c("windowActiveTextFg"), scale))
                     .on_click(cx.listener(move |this, _, window, cx| this.ask(Dialog::Qr(link.clone()), window, cx)))
             }));
+        let mut body = vec![face.into_any_element(), gap().into_any_element()];
+        body.extend(self.suggestion_card(cx));
         let link = |id, name, label, value: String, page: Page| {
             page_row(id, name, label, value, scale)
                 .on_click(cx.listener(move |this, _, window, cx| this.turn_to(page, window, cx)))
@@ -461,7 +464,6 @@ impl Rustgram {
         let quiet = if self.layout.quiet { t("own_off_2") } else { "" };
         let folders = self.folders.iter().filter(|folder| folder.id != model::ALL).count();
         let folders = if folders > 0 { folders.to_string() } else { String::new() };
-        let mut body = vec![face.into_any_element(), gap().into_any_element()];
         body.extend([
             link("settings-account", "menu_profile", t("lng_settings_my_account"), String::new(), Page::Account),
             link(

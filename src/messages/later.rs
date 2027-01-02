@@ -78,6 +78,8 @@ pub struct When {
     pub month: Option<(i64, u32)>,
     /// What else gets the time, with the title of the box
     then: Option<(&'static str, Then)>,
+    /// So many seconds ahead it may be
+    pub longest: i64,
 }
 
 type Then = Rc<dyn Fn(&mut Rustgram, i64, &mut Window, &mut Context<Rustgram>)>;
@@ -133,19 +135,19 @@ fn texts(at: i64) -> (String, String) {
 }
 
 /// The wheel over the day or the time: never into the past or past a year.
-fn turned(at: i64, by: i64, now: i64) -> i64 {
+fn turned(at: i64, by: i64, now: i64, longest: i64) -> i64 {
     // The clock shows no seconds, so a minute is to spare.
-    (at + by).clamp(now + 2 * SOONEST, now + LONGEST)
+    (at + by).clamp(now + 2 * SOONEST, now + longest)
 }
 
 /// The calendar, where the scale of the screen is not at hand
 #[derive(IntoElement)]
-struct Calendar(WeakEntity<Rustgram>, (i64, u32), i64);
+struct Calendar(WeakEntity<Rustgram>, (i64, u32), i64, i64);
 
 impl RenderOnce for Calendar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (scale, now) = (window.scale_factor(), model::now());
-        let page = Page { shown: self.1, days: (model::day(now), model::day(now + LONGEST)) };
+        let page = Page { shown: self.1, days: (model::day(now), model::day(now + self.3)) };
         self.0.update(cx, |this, cx| this.calendar(page, self.2, None, scale, cx)).unwrap_or_else(|_| div())
     }
 }
@@ -250,7 +252,7 @@ impl Rustgram {
         let (day, time) = texts(at);
         let day = self.box_field(t("lng_date_input_day"), &day, window, cx);
         let time = self.box_field(t("own_time"), &time, window, cx);
-        self.ask(Dialog::When(When { chat, message, day, time, month: None, then: None }), window, cx);
+        self.ask(Dialog::When(When { chat, message, day, time, month: None, then: None, longest: LONGEST }), window, cx);
     }
 
     /// Asks for a time for something else, an hour from now at first.
@@ -291,7 +293,7 @@ impl Rustgram {
             Some(_) => None,
             None => {
                 let now = model::now();
-                let (first, last) = (model::day(now), model::day(now + LONGEST));
+                let (first, last) = (model::day(now), model::day(now + when.longest));
                 let day = day_of(when.day.read(cx).text(), now).unwrap_or(first);
                 let (year, month, _) = model::civil(day.clamp(first, last));
                 Some((year, month))
@@ -302,13 +304,13 @@ impl Rustgram {
 
     fn when_wheel(&mut self, step: i64, event: &ScrollEvent, cx: &mut Context<Self>) {
         let Some(Dialog::When(when)) = &self.dialog else { return };
-        let (day, time, now) = (when.day.clone(), when.time.clone(), model::now());
+        let (day, time, now, longest) = (when.day.clone(), when.time.clone(), model::now(), when.longest);
         let by = event.delta.pixel_delta(px(1.)).y.as_f32();
         let Ok(at) = moment(day.read(cx).text(), time.read(cx).text(), now) else { return };
         if by == 0. {
             return;
         }
-        let texts = texts(turned(at, step * by.signum() as i64, now));
+        let texts = texts(turned(at, step * by.signum() as i64, now, longest));
         day.update(cx, |field, cx| field.set(&texts.0, cx));
         time.update(cx, |field, cx| field.set(&texts.1, cx));
         cx.stop_propagation();
@@ -327,7 +329,7 @@ impl Rustgram {
         let time = field(&when.time).on_scroll(cx.listener(|this, event, _, cx| this.when_wheel(600, event, cx)));
         let calendar = when.month.map(|month| {
             let day = day_of(when.day.read(cx).text(), model::now()).unwrap_or_default();
-            div().mt(px(12.)).flex().justify_center().child(Calendar(cx.weak_entity(), month, day))
+            div().mt(px(12.)).flex().justify_center().child(Calendar(cx.weak_entity(), month, day, when.longest))
         });
         let now = model::now();
         // Nine in the morning by the clock here
@@ -361,6 +363,10 @@ impl Rustgram {
         let Some(Dialog::When(when)) = self.dialog.clone() else { return };
         let (day, time) = (when.day.read(cx).text(), when.time.read(cx).text());
         let at = match moment(day, time, model::now()) {
+            Ok(at) if at - model::now() > when.longest => {
+                let days = (when.longest / 86400).to_string();
+                return self.notify_user(say("own_you_can_plan_no_more", &[("count", &days)]), cx);
+            }
             Ok(at) => at,
             Err(text) => return self.notify_user(text.into(), cx),
         };
@@ -561,9 +567,9 @@ mod tests {
     #[test]
     fn the_wheel_stays_within_a_year() {
         let now = 1_800_000_000;
-        assert_eq!(turned(now + 3600, 600, now), now + 4200);
+        assert_eq!(turned(now + 3600, 600, now, LONGEST), now + 4200);
         for by in [-86400, 400 * 86400] {
-            let (day, time) = texts(turned(now + 3600, by, now));
+            let (day, time) = texts(turned(now + 3600, by, now, LONGEST));
             assert!(moment(&day, &time, now).is_ok());
         }
     }
