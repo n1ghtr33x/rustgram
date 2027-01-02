@@ -61,7 +61,8 @@ impl Paying {
     /// The same for what has no invoice, by a name of its own
     pub fn of(client: i32, what: String) -> Option<Self> {
         let key = (client, what);
-        PAYING.with_borrow_mut(|all| all.insert(key.clone())).then_some(Self(key))
+        // Made only when it is held: one that is dropped here would let go what another holds.
+        PAYING.with_borrow_mut(|all| all.insert(key.clone())).then(|| Self(key))
     }
 }
 
@@ -666,6 +667,8 @@ mod tests {
         };
         let first = Paying::begin(1, &invoice("a"));
         assert!(first.is_some() && Paying::begin(1, &invoice("a")).is_none());
+        // The second press has let nothing go, so the third one fails too.
+        assert!(Paying::begin(1, &invoice("a")).is_none());
         // Another invoice, and the same one for another account
         assert!(Paying::begin(1, &invoice("b")).is_some() && Paying::begin(2, &invoice("a")).is_some());
         drop(first);
