@@ -27,7 +27,7 @@ use tdlib_rs::{enums, functions, types};
 /// What a code is for
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Gift {
-    slug: String,
+    pub slug: String,
     /// Zero when Telegram does not tell
     from: i64,
     /// Zero when nobody has got it
@@ -143,11 +143,12 @@ impl Rustgram {
             let gift = example(slug, self.me, model::now());
             return self.premium_open(Sheet::Code(gift), window, cx);
         };
+        let was = self.box_on_top();
         cx.spawn_in(window, async move |this, cx| {
             let found = functions::check_premium_gift_code(slug.clone(), client).await;
             let _ = this.update_in(cx, |this, window, cx| match found {
                 // Something else was opened meanwhile, and stays.
-                Ok(_) if this.dialog.is_some() => {}
+                Ok(_) if this.box_on_top() != was => {}
                 Ok(enums::PremiumGiftCodeInfo::PremiumGiftCodeInfo(info)) => {
                     this.premium_open(Sheet::Code(Gift::read(&slug, info)), window, cx)
                 }
@@ -178,14 +179,14 @@ impl Rustgram {
         let slug = gift.slug;
         // PLACE OF PAYMENT: the code is spent on this account.
         let request = functions::apply_premium_gift_code(slug.clone(), client);
-        self.star_wait(serial, request, window, cx, move |this, answer, window, cx| match answer {
+        self.star_wait(serial, request, window, cx, move |this, answer, _, cx| match answer {
             Ok(_) => this.premium_code_used(serial, model::now(), cx),
             Err(error) => {
                 if let Some(until) = active_until(&error.message) {
                     return this.premium_already(serial, until, cx);
                 }
                 if this.premium_failed(serial, &error, cx) {
-                    this.premium_read_code(serial, slug, client, window, cx);
+                    this.premium_read_code(serial, slug, cx);
                 }
             }
         });
@@ -211,18 +212,23 @@ impl Rustgram {
     }
 
     /// After a lost answer: whether the code was used all the same.
-    fn premium_read_code(&mut self, serial: u64, slug: String, client: i32, window: &mut Window, cx: &mut Context<Self>) {
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(found) = functions::check_premium_gift_code(slug, client).await else { return };
-            let enums::PremiumGiftCodeInfo::PremiumGiftCodeInfo(info) = found;
-            if info.use_date != 0 {
-                let _ = this.update(cx, |this, cx| {
-                    if let Some(bill) = this.star_bill(serial) {
-                        bill.told = None;
-                        this.premium_code_used(serial, info.use_date.into(), cx);
-                    }
-                });
-            }
+    pub fn premium_read_code(&mut self, serial: u64, slug: String, cx: &mut Context<Self>) {
+        let (Some(client), Some(bill)) = (self.client(), self.star_bill(serial)) else { return };
+        bill.lose(t("own_premium_unknown").into());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let found = functions::check_premium_gift_code(slug, client).await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(bill) = this.star_bill(serial) else { return };
+                bill.found(found.is_ok());
+                if let Ok(enums::PremiumGiftCodeInfo::PremiumGiftCodeInfo(info)) = found
+                    && info.use_date != 0
+                {
+                    bill.told = None;
+                    this.premium_code_used(serial, info.use_date.into(), cx);
+                }
+                cx.notify();
+            });
         })
         .detach();
     }
@@ -274,7 +280,7 @@ impl Rustgram {
 }
 
 /// What the example finds behind any code
-fn example(slug: String, me: i64, now: i64) -> Gift {
+pub fn example(slug: String, me: i64, now: i64) -> Gift {
     let used = if slug.starts_with("used") { now - 7_200 } else { 0 };
     Gift { slug, from: 9300, to: me, prize: true, post: 1, months: 6, days: 0, made: now - 86_400, used }
 }

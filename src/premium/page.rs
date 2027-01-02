@@ -180,6 +180,13 @@ impl Offer {
     fn plan(&self) -> Option<&Plan> {
         self.plans.get(self.chosen)
     }
+
+    /// Where the button leads. A price is promised only with the link of its
+    /// own plan: behind the common one there may be another.
+    fn way(&self) -> Option<(Option<&Plan>, &InternalLinkType)> {
+        let own = self.plan().and_then(|plan| Some((Some(plan), plan.link.as_ref()?)));
+        own.or(self.link.as_ref().map(|link| (None, link)))
+    }
 }
 
 impl Rustgram {
@@ -190,6 +197,18 @@ impl Rustgram {
             self.open_settings(window, cx);
         }
         self.turn_to(Page::Premium, window, cx);
+    }
+
+    /// The same page in a box, for what leads to it from another one
+    pub fn premium_over(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.premium_load(cx);
+        self.premium_open(Sheet::Page, window, cx);
+    }
+
+    pub fn premium_page_box(&self, bill: &Bill, cx: &mut Context<Self>) -> Div {
+        let list = div().id("premium-page").max_h(px(560.)).overflow_y_scroll().children(self.premium_rows(cx));
+        let sheet = self.star_plain(bill, t("lng_premium_summary_title"), cx);
+        sheet.child(crate::kit::scroll::scrolled("premium-page-scroll", list, |bar| bar.solid()))
     }
 
     /// Asks anew every time: the prices may have changed.
@@ -249,10 +268,14 @@ impl Rustgram {
             let invoice = InputInvoice::Telegram(types::InputInvoiceTelegram { purpose });
             return self.load_bill(invoice, None, window, cx);
         };
-        let Some(link) = offer.plan().and_then(|plan| plan.link.clone()).or(offer.link) else {
+        let Some((_, link)) = offer.way() else {
             return self.notify_user(t("own_premium_no_way").into(), cx);
         };
+        let link = link.clone();
         cx.spawn(async move |_, _| functions::click_premium_subscription_button(client).await).detach();
+        if !matches!(link, InternalLinkType::Invoice(_)) {
+            self.drop_boxes();
+        }
         match link {
             InternalLinkType::Invoice(link) => self.open_invoice(link.invoice_name, false, window, cx),
             InternalLinkType::BotStart(link) => {
@@ -355,7 +378,7 @@ impl Rustgram {
 
     /// The words of the button, with the price by the month if it is known
     fn premium_price(&self) -> String {
-        match self.premium.offer.as_ref().and_then(Offer::plan) {
+        match self.premium.offer.as_ref().and_then(|offer| offer.way()?.0) {
             Some(plan) => tf("lng_premium_subscribe_button", &[("cost", &plan.by_month())]),
             None => t("own_premium_subscribe").into(),
         }
@@ -558,7 +581,8 @@ fn feature_row(feature: &Feature, color: gpui::Hsla) -> Stateful<Div> {
 
 /// What the example is told
 fn made_up(on: bool) -> Offer {
-    let plan = |months, amount, discount| Plan { months, currency: "EUR".into(), amount, discount, link: None };
+    let link = || Some(InternalLinkType::Invoice(types::InternalLinkTypeInvoice { invoice_name: "example".into() }));
+    let plan = |months, amount, discount| Plan { months, currency: "EUR".into(), amount, discount, link: link() };
     Offer {
         told: if on { t("own_premium_goes_on").into() } else { String::new() },
         plans: vec![plan(12, 3_599, 40), plan(6, 2_399, 20), plan(1, 499, 0)],
@@ -593,6 +617,15 @@ mod tests {
         let one = Plan { months: 1, amount: 499, ..plan };
         assert_eq!((one.by_month(), one.by_year()), (price(499, "EUR"), None));
         assert_eq!([share(0, 12), share(5, 2), share(7, 0)], [0, 3, 7]);
+        // A price is promised only where its own link leads.
+        let mut offer = made_up(false);
+        let common = InternalLinkType::PremiumFeaturesPage(Default::default());
+        offer.link = Some(common.clone());
+        assert_eq!(offer.way().map(|(plan, _)| plan.map(|plan| plan.months)), Some(Some(12)));
+        offer.plans[0].link = None;
+        assert!(matches!(offer.way(), Some((None, link)) if *link == common));
+        offer.link = None;
+        assert!(offer.way().is_none());
         // Nothing is offered for nothing.
         let nothing = types::PremiumPaymentOption { month_count: 12, ..Default::default() };
         assert!(Plan::read(nothing).is_none());

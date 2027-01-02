@@ -562,7 +562,10 @@ impl Rustgram {
             // The window that it was opened from may be gone already.
             AsyncApp::update(cx, |cx| panel::close(panel_window, cx));
             if kind == Kind::Check && !crate::app::lock::on() {
-                let _ = this.update(cx, |this, _| this.stars.verify = None);
+                let _ = this.update(cx, |this, cx| {
+                    this.stars.verify = None;
+                    this.boosters_verified(cx);
+                });
             }
         })
         .detach();

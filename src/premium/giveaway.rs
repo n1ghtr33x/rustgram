@@ -258,7 +258,12 @@ fn about(raffle: &Raffle, info: &GiveawayInfo, name: &str, group: bool, admin: O
             tn(key, drawn, &[("channel", &first), ("start_date", &bold(&model::exact(began.into())))])
         }
     };
-    let until = bold(&model::day_label(raffle.until));
+    // The winners may have been drawn later than it was promised.
+    let ended = match info {
+        GiveawayInfo::Completed(info) if info.actual_winners_selection_date > 0 => info.actual_winners_selection_date.into(),
+        _ => raffle.until,
+    };
+    let until = bold(&model::day_label(ended));
     text += "\n\n";
     let key = if over { "lng_prizes_end_when_finish" } else { "lng_prizes_how_when_finish" };
     text += &tf(key, &[("date", &until), ("winners", &winners)]);
@@ -630,6 +635,9 @@ mod tests {
         assert!(lost.won.is_some_and(|(_, won)| !won) && lost.code.is_empty() && lost.refunded.is_none());
         let won = told(&GiveawayInfo::Completed(types::GiveawayInfoCompleted { gift_code: "abc".into(), ..done.clone() }));
         assert!(won.won.is_some_and(|(_, won)| won) && won.code == "abc");
+        // The day on which they were drawn, and not the one that was promised
+        let late = types::GiveawayInfoCompleted { actual_winners_selection_date: 1_700_000_000, ..done.clone() };
+        assert!(told(&GiveawayInfo::Completed(late)).text.contains(&model::day_label(1_700_000_000)));
         // The money went back: nobody has won or lost.
         let back = told(&GiveawayInfo::Completed(types::GiveawayInfoCompleted { was_refunded: true, ..done }));
         assert!(back.won.is_none() && back.refunded.is_some());

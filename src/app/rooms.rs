@@ -170,6 +170,11 @@ impl State {
         self.mains.borrow().iter().find(|(account, _)| *account == number).map(|(_, view)| view.clone())
     }
 
+    /// The windows of an account beside the main one
+    pub fn beside(&self, number: u32) -> Vec<WeakEntity<Rustgram>> {
+        self.all.borrow().iter().filter(|open| open.number == number).map(|open| open.view.clone()).collect()
+    }
+
     /// Whether the window is for one chat and has no list of them
     pub fn is_alone(&self) -> bool {
         self.kind.is_some_and(|kind| !kind.has_list())

@@ -1453,4 +1453,5 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_premium_no_way" = "Telegram has not told how to subscribe. Try again later.";
 "own_premium_subscribe" = "Subscribe";
 "own_premium_goes_on" = "Your subscription goes on until the end of the year, and then renews itself. This is an example.";
+"own_giveaway_other_sum" = "Telegram asks for another sum: {sum}, and the giveaway box has shown {seen}. You will pay {sum}.";
 "own_premium_unknown" = "Telegram did not answer, so it is not known whether this went through. Look at how things stand before you press again.";

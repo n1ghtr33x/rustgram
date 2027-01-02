@@ -38,6 +38,8 @@ pub struct Boosters {
     link: String,
     /// All of them, and those of gift codes and giveaways
     books: [Book; 2],
+    /// Which reading of all that this is: an answer to an older one is late.
+    turn: u32,
     gifts: bool,
     failed: Option<String>,
 }
@@ -137,16 +139,21 @@ impl Rustgram {
     }
 
     fn boosters_read(&mut self, serial: u64, chat: i64, client: i32, cx: &mut Context<Self>) {
+        let Some(page) = self.boosters(serial) else { return };
+        let turn = page.begin();
         cx.spawn(async move |this, cx| {
             let status = functions::get_chat_boost_status(chat, client).await;
             let link = functions::get_chat_boost_link(chat, client).await;
             let _ = this.update(cx, |this, cx| {
-                let Some(page) = this.boosters(serial) else { return };
+                let Some(page) = this.boosters(serial).filter(|page| page.turn == turn) else { return };
                 match status {
                     Ok(enums::ChatBoostStatus::ChatBoostStatus(status)) => page.status = Some(status),
-                    Err(error) => page.failed = Some(explain(&error.message)),
+                    Err(error) => {
+                        page.failed = Some(explain(&error.message));
+                        this.star_unread(serial, &error, cx);
+                    }
                 }
-                if let Ok(enums::ChatBoostLink::ChatBoostLink(found)) = link {
+                if let (Some(page), Ok(enums::ChatBoostLink::ChatBoostLink(found))) = (this.boosters(serial), link) {
                     page.link = found.link;
                 }
                 cx.notify();
@@ -161,7 +168,7 @@ impl Rustgram {
     fn boosters_more(&mut self, serial: u64, gifts: bool, cx: &mut Context<Self>) {
         let client = self.client();
         let Some(page) = self.boosters(serial) else { return };
-        let (chat, book) = (page.chat, &mut page.books[usize::from(gifts)]);
+        let (chat, turn, book) = (page.chat, page.turn, &mut page.books[usize::from(gifts)]);
         let (Some(client), false) = (client, book.busy) else { return };
         book.busy = true;
         let from = book.next.clone();
@@ -170,14 +177,9 @@ impl Rustgram {
             let found = functions::get_chat_boosts(chat, gifts, from, PART, client).await;
             let _ = this.update(cx, |this, cx| {
                 let Some(page) = this.boosters(serial) else { return };
-                let book = &mut page.books[usize::from(gifts)];
-                book.busy = false;
-                match found {
-                    Ok(enums::FoundChatBoosts::FoundChatBoosts(found)) => {
-                        (book.total, book.next) = (found.total_count, found.next_offset);
-                        book.rows.extend(found.boosts);
-                    }
-                    Err(error) => this.star_tell(serial, explain(&error.message), cx),
+                let found = found.map(|enums::FoundChatBoosts::FoundChatBoosts(found)| found);
+                if let Err(error) = page.add(turn, gifts, found) {
+                    this.star_unread(serial, &error, cx);
                 }
                 cx.notify();
             });
@@ -279,10 +281,29 @@ impl Rustgram {
             _ => None,
         });
         let (Some(serial), Some(client)) = (serial.copied(), self.client()) else { return };
-        if let Some(page) = self.boosters(serial) {
-            page.books = Default::default();
-        }
         self.boosters_read(serial, chat, client, cx);
+    }
+
+    /// The page of a bank is closed, and only Telegram knows whether what was
+    /// paid there has begun. The page of boosts may be open in any window.
+    pub fn boosters_verified(&mut self, cx: &mut Context<Self>) {
+        for view in self.windows.beside(self.number) {
+            cx.defer(move |cx| _ = view.update(cx, |this, cx| this.boosters_fresh(cx)));
+        }
+        self.boosters_fresh(cx);
+    }
+
+    fn boosters_fresh(&mut self, cx: &mut Context<Self>) {
+        let chat = self.star_page_of(|page| match page {
+            Page::Premium(sheet) => match &mut **sheet {
+                Sheet::Boosters(page) => Some(page),
+                _ => None,
+            },
+            _ => None,
+        });
+        if let Some(chat) = chat.map(|page| page.chat) {
+            self.boosters_again(chat, cx);
+        }
     }
 
     /// AddBoostsList, with tabs if there are gifts among them
@@ -418,6 +439,26 @@ pub fn badge(count: i32) -> Div {
 }
 
 impl Boosters {
+    /// All of it is read from the start.
+    fn begin(&mut self) -> u32 {
+        (self.turn, self.books) = (self.turn + 1, Default::default());
+        self.turn
+    }
+
+    /// A part of a list has come. One that an older reading has asked for
+    /// would stand there twice.
+    fn add(&mut self, turn: u32, gifts: bool, found: Result<types::FoundChatBoosts, types::Error>) -> Result<(), types::Error> {
+        if self.turn != turn {
+            return Ok(());
+        }
+        let book = &mut self.books[usize::from(gifts)];
+        book.busy = false;
+        let found = found?;
+        (book.total, book.next) = (found.total_count, found.next_offset);
+        book.rows.extend(found.boosts);
+        Ok(())
+    }
+
     fn make_up(&mut self) {
         let boost = |count, days: i64, source| types::ChatBoost {
             id: String::new(),
@@ -459,6 +500,21 @@ mod tests {
         assert_eq!(givers[3].gift, Some(true));
         assert!(givers[4].words().is_some_and(|words| words.contains("000")));
         assert_eq!(givers[5].words().as_deref(), Some(t("lng_boosts_list_unclaimed")));
+    }
+
+    #[test]
+    fn a_late_part_of_an_older_reading_does_not_double_the_list() {
+        let mut page = Boosters::default();
+        let part = || {
+            let boosts = vec![types::ChatBoost { id: "a".into(), count: 1, source: Source::Premium(Default::default()), start_date: 0, expiration_date: 0 }];
+            Ok(types::FoundChatBoosts { total_count: 1, boosts, next_offset: String::new() })
+        };
+        let old = page.begin();
+        let new = page.begin();
+        for turn in [new, old] {
+            page.add(turn, false, part()).unwrap();
+        }
+        assert_eq!((page.books[0].rows.len(), page.books[1].rows.len()), (1, 0));
     }
 
     #[test]

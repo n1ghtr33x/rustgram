@@ -77,6 +77,9 @@ pub struct Bill {
     pub busy: Option<Instant>,
     /// What went wrong, or that nothing is known
     pub told: Option<String>,
+    /// Nobody knows how the last payment has ended. Nothing more is paid from
+    /// here before Telegram has told how things stand.
+    pub lost: bool,
     /// The window of the mini app that has asked, and how it calls the invoice
     pub slug: Option<(u64, String)>,
 }
@@ -164,6 +167,52 @@ impl Bill {
     pub fn is_invoice(&self) -> bool {
         matches!(self.page, Page::Invoice(_))
     }
+
+    pub fn new(serial: u64, page: Page) -> Self {
+        Self { serial, page, since: Instant::now(), busy: None, told: None, lost: false, slug: None }
+    }
+
+    /// Whether the main button may do its work now. A page or a message may
+    /// have opened the box under the mouse, so the first moment does not
+    /// count, and neither does a press before the last one is answered.
+    pub fn may_press(&mut self) -> bool {
+        if self.busy.is_some() {
+            return false;
+        }
+        if self.since.elapsed() < GRACE {
+            // Whoever clicks without a pause has not read it yet.
+            self.since = Instant::now();
+            return false;
+        }
+        if !self.lost {
+            self.told = None;
+        }
+        true
+    }
+
+    /// What was sent is answered.
+    fn tell(&mut self, text: String) {
+        (self.told, self.busy) = (Some(text), None);
+        // The words are read before the button can be pressed again.
+        self.since = Instant::now();
+    }
+
+    /// Something could not be read. What is on its way to Telegram goes on,
+    /// and words about how that has ended stay.
+    pub fn tell_unread(&mut self, text: String) {
+        self.told.get_or_insert(text);
+    }
+
+    /// The answer to a payment was lost: how things stand is asked now, and
+    /// until that is known the button pays nothing.
+    pub fn lose(&mut self, text: String) {
+        (self.told, self.lost, self.busy) = (Some(text), true, Some(Instant::now()));
+    }
+
+    /// That question was answered, or not.
+    pub fn found(&mut self, known: bool) {
+        (self.lost, self.busy, self.since) = (self.lost && !known, None, Instant::now());
+    }
 }
 
 /// What an error says about the money
@@ -218,7 +267,7 @@ impl Rustgram {
             return 0;
         }
         let serial = SERIAL.fetch_add(1, Ordering::Relaxed) + 1;
-        let bill = Bill { serial, page, since: Instant::now(), busy: None, told: None, slug };
+        let bill = Bill { slug, ..Bill::new(serial, page) };
         self.ask(Dialog::Pay(Box::new(bill)), window, cx);
         serial
     }
@@ -286,31 +335,27 @@ impl Rustgram {
     pub fn star_tell(&mut self, serial: u64, text: String, cx: &mut Context<Self>) {
         match self.star_bill(serial) {
             Some(bill) => {
-                (bill.told, bill.busy) = (Some(text), None);
-                // The words are read before the button can be pressed again.
-                bill.since = Instant::now();
+                bill.tell(text);
                 cx.notify();
             }
             None => self.notify_user(text, cx),
         }
     }
 
-    /// Whether the main button of a box may do its work now. A page or a
-    /// message may have opened the box under the mouse, so the first moment
-    /// does not count, and neither does a press before the last one is answered.
+    /// The same for what was only to be read for the box
+    pub fn star_unread(&mut self, serial: u64, error: &Error, cx: &mut Context<Self>) {
+        if let Some(bill) = self.star_bill(serial) {
+            bill.tell_unread(crate::settings::account::explain(&error.message));
+            cx.notify();
+        }
+    }
+
     fn star_may_press(&mut self, serial: u64, cx: &mut Context<Self>) -> bool {
-        let Some(bill) = self.star_bill(serial) else { return false };
-        if bill.busy.is_some() {
-            return false;
+        let may = self.star_bill(serial).is_some_and(Bill::may_press);
+        if may {
+            cx.notify();
         }
-        if bill.since.elapsed() < GRACE {
-            // Whoever clicks without a pause has not read it yet.
-            bill.since = Instant::now();
-            return false;
-        }
-        bill.told = None;
-        cx.notify();
-        true
+        may
     }
 
     /// The main button of a box was pressed.
@@ -410,6 +455,11 @@ impl Rustgram {
     /// the new one, and it takes another press to pay that.
     fn star_renew(&mut self, serial: u64, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         let invoice = match &page {
+            Page::Invoice(check) if check.draft != 0 => {
+                self.star_close(serial, window, cx);
+                self.raffle_new_bill(check.draft, check.invoice(), window, cx);
+                return self.notify_user(t("own_star_stale").into(), cx);
+            }
             Page::Spend(Spend { what: What::Form { invoice, .. }, .. }) => invoice.clone(),
             Page::Invoice(check) => check.invoice(),
             _ => return self.star_tell(serial, t("own_star_stale").into(), cx),
@@ -676,6 +726,38 @@ mod tests {
         assert!(Paying::begin(1, &invoice("b")).is_some() && Paying::begin(2, &invoice("a")).is_some());
         drop(first);
         assert!(Paying::begin(1, &invoice("a")).is_some());
+    }
+
+    /// A box that is open for a while already
+    fn read(serial: u64) -> Bill {
+        let since = Instant::now().checked_sub(GRACE * 2).unwrap();
+        Bill { since, ..Bill::new(serial, Page::Premium(Box::new(crate::premium::Sheet::Boost(Default::default())))) }
+    }
+
+    #[test]
+    fn what_could_not_be_read_says_nothing_about_a_payment() {
+        let mut bill = read(1);
+        bill.busy = Some(Instant::now());
+        bill.tell_unread("offline".into());
+        // The request goes on, and its button still waits.
+        assert!(bill.busy.is_some() && !bill.may_press());
+        bill.tell("unknown".into());
+        assert!(bill.busy.is_none());
+        bill.tell_unread("offline".into());
+        assert_eq!(bill.told.as_deref(), Some("unknown"));
+    }
+
+    #[test]
+    fn a_lost_payment_is_looked_at_before_the_next_one() {
+        let mut bill = read(1);
+        bill.lose("unknown".into());
+        assert!(!bill.may_press());
+        bill.found(false);
+        bill.since = read(1).since;
+        // The press asks again, and the words stay.
+        assert!(bill.may_press() && bill.lost && bill.told.is_some());
+        bill.found(true);
+        assert!(!bill.lost && bill.busy.is_none() && bill.told.is_some() && !bill.may_press());
     }
 
     #[test]

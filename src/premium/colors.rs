@@ -28,7 +28,7 @@ use gpui::{
     AnyElement, Background, Context, Div, FontWeight, Hsla, PathBuilder, Window, canvas, div, linear_color_stop,
     linear_gradient, point, prelude::*, px, rgb,
 };
-use std::sync::RwLock;
+use std::{future::Future, sync::RwLock};
 use tdlib_rs::{
     enums::{self, EmojiStatusCustomEmojis, EmojiStatusType, Stickers},
     functions, types,
@@ -173,8 +173,23 @@ fn lacks(level: i32, look: &Look, sent: &[Change], group: bool, features: &types
     all.into_iter().find(|(needed, _)| level < *needed).map(|(_, need)| need)
 }
 
-async fn send(chat: Option<i64>, look: Look, sent: Vec<Change>, client: i32) -> Result<(), types::Error> {
+/// Sends one change after another. One that Telegram has already is no reason
+/// to leave out the next.
+async fn each<F: Future<Output = Result<(), types::Error>>>(
+    sent: Vec<Change>,
+    send: impl Fn(Change) -> F,
+) -> Result<(), types::Error> {
     for change in sent {
+        match send(change).await {
+            Err(error) if error.message != "CHAT_NOT_MODIFIED" => return Err(error),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+async fn send(chat: Option<i64>, look: Look, sent: Vec<Change>, client: i32) -> Result<(), types::Error> {
+    each(sent, async |change| {
         match (change, chat) {
             (Change::Name, None) => functions::set_accent_color(look.name, look.reply, client).await?,
             (Change::Name, Some(chat)) => functions::set_chat_accent_color(chat, look.name, look.reply, client).await?,
@@ -192,8 +207,9 @@ async fn send(chat: Option<i64>, look: Look, sent: Vec<Change>, client: i32) -> 
                 functions::set_chat_emoji_status(chat, status, client).await?
             }
         }
-    }
-    Ok(())
+        Ok(())
+    })
+    .await
 }
 
 async fn read(chat: Option<i64>, client: i32) -> Result<Look, types::Error> {
@@ -248,8 +264,8 @@ pub struct Colors {
 enum End {
     Done,
     Lacks(Need),
-    /// Whether something may have been sent
-    Failed(types::Error, bool),
+    /// What Telegram has now, if something may have been sent
+    Failed(types::Error, Option<Look>),
 }
 
 /// The circle of ColorSample: of one colour, of two halves, or of two halves
@@ -352,7 +368,7 @@ impl Rustgram {
                             (colors.level, colors.features) = (level, features);
                         }
                     }
-                    Err(error) => this.star_tell(serial, crate::settings::account::explain(&error.message), cx),
+                    Err(error) => this.star_unread(serial, &error, cx),
                 }
                 cx.notify();
                 this.colors(serial).is_some()
@@ -409,7 +425,7 @@ impl Rustgram {
             async move {
                 if let Some(chat) = chat {
                     let Some(features) = &colors.features else {
-                        return End::Failed(types::Error { code: 400, message: t("own_could_not_change_the_color").into() }, false);
+                        return End::Failed(types::Error { code: 400, message: t("own_could_not_change_the_color").into() }, None);
                     };
                     match functions::get_chat_boost_status(chat, client).await {
                         Ok(enums::ChatBoostStatus::ChatBoostStatus(status)) => {
@@ -417,13 +433,13 @@ impl Rustgram {
                                 return End::Lacks(need);
                             }
                         }
-                        Err(error) => return End::Failed(error, false),
+                        Err(error) => return End::Failed(error, None),
                     }
                 }
                 match send(chat, look, sent, client).await {
                     Ok(()) => End::Done,
-                    Err(error) if error.message == "CHAT_NOT_MODIFIED" => End::Done,
-                    Err(error) => End::Failed(error, true),
+                    // The button waits for what has become of it.
+                    Err(error) => End::Failed(error, read(chat, client).await.ok()),
                 }
             }
         };
@@ -466,17 +482,22 @@ impl Rustgram {
                     self.boost_need(chat, need, window, cx);
                 }
             }
-            End::Failed(error, sent) => {
+            // The choice stays, and the next press sends what is still missing.
+            End::Failed(error, now) => {
                 self.premium_failed(serial, &error, cx);
-                if let (true, Some(client)) = (sent, self.client()) {
-                    self.colors_load(serial, chat, client, cx);
+                if let (Some(colors), Some(now)) = (self.colors(serial), now) {
+                    colors.was = Some(now);
                 }
             }
         }
         cx.notify();
     }
 
+    /// What is on its way does not change any more.
     fn colors_change(&mut self, serial: u64, cx: &mut Context<Self>, change: impl FnOnce(&mut Colors)) {
+        if self.star_bill(serial).is_none_or(|bill| bill.busy.is_some()) {
+            return;
+        }
         if let Some(colors) = self.colors(serial) {
             change(colors);
         }
@@ -846,6 +867,21 @@ mod tests {
     use super::*;
 
     const LOOK: Look = Look { name: 3, reply: 0, profile: -1, logo: 0, status: 0 };
+
+    #[test]
+    fn what_telegram_has_already_does_not_stop_the_rest() {
+        let run = |answers: [&'static str; 3]| {
+            let asked = std::cell::RefCell::new(Vec::new());
+            let end = futures::executor::block_on(each(vec![Change::Name, Change::Profile, Change::Status], |change| {
+                asked.borrow_mut().push(change);
+                let message = answers[asked.borrow().len() - 1].to_string();
+                async move { if message.is_empty() { Ok(()) } else { Err(types::Error { code: 400, message }) } }
+            }));
+            (asked.into_inner().len(), end.map_err(|error| error.message))
+        };
+        assert_eq!(run(["CHAT_NOT_MODIFIED", "", ""]), (3, Ok(())));
+        assert_eq!(run(["CHAT_NOT_MODIFIED", "FLOOD", ""]), (2, Err("FLOOD".into())));
+    }
 
     #[test]
     fn only_what_differs_is_sent() {

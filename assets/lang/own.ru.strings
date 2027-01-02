@@ -1447,4 +1447,5 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_premium_no_way" = "Telegram не сказал, как оформить подписку. Попробуй позже.";
 "own_premium_subscribe" = "Подписаться";
 "own_premium_goes_on" = "Подписка действует до конца года, а потом продлится сама. Это пример.";
+"own_giveaway_other_sum" = "Telegram просит другую сумму: {sum}, а в окне розыгрыша было {seen}. Оплатится {sum}.";
 "own_premium_unknown" = "Telegram не ответил, и неизвестно, получилось ли. Посмотри, что изменилось, прежде чем нажимать ещё раз.";

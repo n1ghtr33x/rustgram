@@ -44,6 +44,8 @@ pub enum Sheet {
     Boosters(boosters::Boosters),
     Colors(colors::Colors),
     Create(create::Making),
+    /// The page of the settings about Premium, over another box
+    Page,
 }
 
 /// GiftDuration: for how long Premium is given, by its months or its days
@@ -92,6 +94,13 @@ pub fn link_field(id: &'static str, link: String, cx: &mut Context<Rustgram>) ->
         .on_click(cx.listener(move |this, _, _, cx| this.premium_copy(link.clone(), cx)))
 }
 
+/// Which options of TDLib are kept: the limits, and how many boosts come with
+/// what is given
+pub fn knows(option: &str) -> bool {
+    let boosts = ["premium_gift_boost_count", "giveaway_boost_count_per_premium"];
+    option == "is_premium_available" || option.ends_with("_max") || boosts.contains(&option)
+}
+
 impl State {
     pub fn note_option(&mut self, name: String, value: &OptionValue) {
         match value {
@@ -137,18 +146,24 @@ impl Rustgram {
             Sheet::Boosters(page) => self.boosters_box(bill, page, cx),
             Sheet::Colors(colors) => self.colors_box(bill, colors, cx),
             Sheet::Create(making) => self.raffle_new_box(bill, making, cx),
+            Sheet::Page => self.premium_page_box(bill, cx),
         }
     }
 
     /// The main button of a box, when it may be pressed
     pub fn premium_press(&mut self, serial: u64, sheet: Sheet, window: &mut Window, cx: &mut Context<Self>) {
+        // Nothing is paid again before it is known how things stand.
+        let lost = self.star_bill(serial).is_some_and(|bill| bill.lost);
         match sheet {
+            Sheet::Boost(boosts) if lost => self.boost_reread(serial, &boosts, window, cx),
+            Sheet::Code(gift) if lost => self.premium_read_code(serial, gift.slug, cx),
+            Sheet::Create(making) if lost => self.raffle_new_reread(serial, making.chat, window, cx),
             Sheet::Limit(_) | Sheet::Feature(_) if self.premium_offered() => self.premium_page(window, cx),
             Sheet::Limit(_) | Sheet::Feature(_) => self.star_close(serial, window, cx),
             Sheet::Code(gift) => self.premium_use_code(serial, gift, window, cx),
             Sheet::Raffle(about) => self.premium_view_prize(serial, about, window, cx),
             // Its buttons stand on the page.
-            Sheet::Boosters(_) => {}
+            Sheet::Boosters(_) | Sheet::Page => {}
             Sheet::Boost(boosts) => self.premium_boost(serial, boosts, window, cx),
             Sheet::Colors(colors) => self.premium_color(serial, colors, window, cx),
             Sheet::Create(making) => self.premium_make(serial, making, window, cx),
@@ -169,6 +184,49 @@ impl Rustgram {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_second_press_pays_nothing_in_any_box() {
+        let sheets = [
+            Sheet::Code(code::example("a".into(), 1, 0)),
+            Sheet::Boost(Default::default()),
+            Sheet::Boosters(Default::default()),
+        ];
+        for sheet in sheets {
+            let mut bill = Bill::new(1, Page::Premium(Box::new(sheet)));
+            let long_ago = Instant::now().checked_sub(Duration::from_secs(5)).unwrap();
+            // The second of two quick presses finds a box that was not read yet.
+            assert!(!bill.may_press());
+            bill.since = long_ago;
+            assert!(bill.may_press());
+            (bill.busy, bill.since) = (Some(Instant::now()), long_ago);
+            assert!(!bill.may_press());
+        }
+        // All that is paid in these boxes, each in one place, and there the
+        // box is busy from the press to the answer.
+        let sources = [
+            include_str!("boost.rs"),
+            include_str!("boosters.rs"),
+            include_str!("code.rs"),
+            include_str!("colors.rs"),
+            include_str!("create.rs"),
+            include_str!("giveaway.rs"),
+            include_str!("limits.rs"),
+            include_str!("page.rs"),
+            include_str!("../bots/pay.rs"),
+        ];
+        let names = ["boost_chat", "apply_premium_gift_code", "launch_prepaid_giveaway", "send_payment_form"];
+        for name in names {
+            let call = format!("functions::{name}(");
+            let places: Vec<_> = sources.iter().flat_map(|source| source.split(&call).collect::<Vec<_>>().windows(2).map(|two| [two[0], two[1]]).collect::<Vec<_>>()).collect();
+            let [[before, after]] = places[..] else { panic!("{name}: {} places", places.len()) };
+            let last = before.rsplit_once("PLACE OF PAYMENT").unwrap().1;
+            assert!(!last.contains("\n    }"), "{name}");
+            let (wait, end) = (after.find("self.star_wait(serial, request"), after.replace('\r', "").find("\n    }\n"));
+            assert!(wait.is_some() && wait < end, "{name}");
+        }
+    }
 
     #[test]
     fn a_time_is_told_in_its_largest_units() {

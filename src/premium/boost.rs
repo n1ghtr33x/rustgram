@@ -244,6 +244,34 @@ enum End {
     Failed(types::Error, bool),
 }
 
+impl End {
+    /// What has become of the boosts has to be read before the next press.
+    fn sent(&self) -> bool {
+        matches!(self, Self::Given | Self::Failed(_, true))
+    }
+}
+
+async fn status_of(chat: i64, client: i32) -> Result<types::ChatBoostStatus, types::Error> {
+    functions::get_chat_boost_status(chat, client).await.map(|enums::ChatBoostStatus::ChatBoostStatus(status)| status)
+}
+
+/// The box has the new state, or pays nothing more before it has it.
+fn learn(bill: &mut Bill, now: Result<types::ChatBoostStatus, types::Error>) {
+    bill.found(now.is_ok());
+    match (&mut bill.page, now) {
+        (Page::Premium(sheet), Ok(status)) => {
+            if let Sheet::Boost(boosts) = &mut **sheet {
+                boosts.status = Some(status);
+            }
+        }
+        (_, Ok(_)) => {}
+        (_, Err(error)) => {
+            bill.lost = true;
+            bill.tell_unread(explain(&error.message));
+        }
+    }
+}
+
 impl Rustgram {
     fn boosts(&mut self, serial: u64) -> Option<&mut Boosts> {
         match &mut self.star_bill(serial)?.page {
@@ -322,17 +350,17 @@ impl Rustgram {
     fn boost_load(&mut self, serial: u64, chat: i64, client: i32, cx: &mut Context<Self>) {
         let channel = self.is_channel(chat);
         cx.spawn(async move |this, cx| {
-            let status = functions::get_chat_boost_status(chat, client).await;
+            let status = status_of(chat, client).await;
             let features = functions::get_chat_boost_features(channel, client).await;
             let link = functions::get_chat_boost_link(chat, client).await;
             let _ = this.update(cx, |this, cx| {
                 match status {
-                    Ok(enums::ChatBoostStatus::ChatBoostStatus(status)) => {
+                    Ok(status) => {
                         if let Some(boosts) = this.boosts(serial) {
                             boosts.status = Some(status);
                         }
                     }
-                    Err(error) => this.star_tell(serial, explain(&error.message), cx),
+                    Err(error) => this.star_unread(serial, &error, cx),
                 }
                 if let Some(boosts) = this.boosts(serial) {
                     if let Ok(enums::ChatBoostFeatures::ChatBoostFeatures(found)) = features {
@@ -389,7 +417,7 @@ impl Rustgram {
             };
             return self.boost_ended(serial, &boosts, end, cx);
         };
-        let request = async move {
+        let give = async move {
             let found = match slots(client).await {
                 Ok(found) => found,
                 Err(error) => return End::Failed(error, false),
@@ -414,9 +442,29 @@ impl Rustgram {
                 Err(error) => End::Failed(error, true),
             }
         };
-        self.star_wait(serial, request, window, cx, move |this, end, _, cx| {
+        // The button waits for the new state too: one more press before that
+        // would give one more boost.
+        let request = async move {
+            let end = give.await;
+            let now = if end.sent() { Some(status_of(chat, client).await) } else { None };
+            (end, now)
+        };
+        self.star_wait(serial, request, window, cx, move |this, (end, now), _, cx| {
             this.boost_ended(serial, &boosts, end, cx);
-            this.boost_load(serial, chat, client, cx);
+            if let (Some(bill), Some(now)) = (this.star_bill(serial), now) {
+                learn(bill, now);
+            }
+        });
+    }
+
+    /// The state could not be read after a boost. The press asks for it, and
+    /// gives nothing.
+    pub fn boost_reread(&mut self, serial: u64, boosts: &Boosts, window: &mut Window, cx: &mut Context<Self>) {
+        let (chat, Some(client)) = (boosts.chat, self.client()) else { return };
+        self.star_wait(serial, status_of(chat, client), window, cx, move |this, now, _, _| {
+            if let Some(bill) = this.star_bill(serial) {
+                learn(bill, now);
+            }
         });
     }
 
@@ -608,6 +656,10 @@ impl Rustgram {
                 )
                 .child(crate::kit::toggles::check(one.chosen, pixels()))
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    // What is on its way does not change any more.
+                    if this.star_bill(serial).is_none_or(|bill| bill.busy.is_some()) {
+                        return;
+                    }
                     let Some(Ask::Take(from)) = this.boosts(serial).and_then(|boosts| boosts.ask.as_mut()) else { return };
                     match from.get_mut(at) {
                         Some(one) if one.wait == 0 => one.chosen = !one.chosen,
@@ -803,6 +855,23 @@ mod tests {
         assert_eq!(next(&[slot(1, 5, 0)], 5, 100, true), Err(Ask::Tell(Why::Already)));
         assert_eq!(next(&[], 5, 100, false), Err(Ask::Tell(Why::Premium)));
         assert_eq!(next(&[], 5, 100, true), Err(Ask::Tell(Why::Gifted)));
+    }
+
+    #[test]
+    fn the_button_waits_for_the_new_state() {
+        let sent = [End::Given, End::Failed(types::Error { code: 500, message: String::new() }, true)];
+        assert!(sent.iter().all(End::sent));
+        let early = End::Failed(types::Error { code: 400, message: String::new() }, false);
+        assert!(!early.sent() && !End::Asks(Ask::Tell(Why::Gifted)).sent());
+
+        let mut bill = Bill::new(1, Page::Premium(Box::new(Sheet::Boost(Boosts::default()))));
+        bill.busy = Some(std::time::Instant::now());
+        learn(&mut bill, Err(types::Error { code: 500, message: "offline".into() }));
+        // Nothing more is given before the state is there.
+        assert!(bill.lost && bill.busy.is_none() && bill.told.is_some());
+        learn(&mut bill, Ok(types::ChatBoostStatus { level: 3, ..Default::default() }));
+        let Page::Premium(sheet) = &bill.page else { panic!() };
+        assert!(!bill.lost && matches!(&**sheet, Sheet::Boost(boosts) if boosts.status.as_ref().is_some_and(|status| status.level == 3)));
     }
 
     #[test]

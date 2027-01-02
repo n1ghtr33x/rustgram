@@ -4,9 +4,12 @@
 
 use super::{Sheet, boosters::badge, draw, giveaway::flag, lasting};
 use crate::{
-    bots::{pay::price, webapp::theme},
+    bots::{
+        pay::{Checkout, price},
+        webapp::theme,
+    },
     kit::{
-        boxes::heading,
+        boxes::{Dialog, heading},
         emoji,
         field::{field, search},
         icons::icon,
@@ -23,7 +26,7 @@ use crate::{
     },
     stars::{
         STAR,
-        sheet::{Bill, Page, WIDE, big_button, cross, cross_sign},
+        sheet::{Bill, Page, Verdict, WIDE, big_button, cross, cross_sign, verdict},
     },
     telegram::model::{self, ChatKind},
     ui::Rustgram,
@@ -36,6 +39,25 @@ use tdlib_rs::{
 };
 
 const DAY: i64 = 86_400;
+
+/// How the bill of a giveaway has ended
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ended {
+    Paid,
+    /// The bank asks for something first.
+    Pending,
+    /// Nobody knows.
+    Lost,
+    Refused,
+}
+
+impl Ended {
+    /// Whether the box goes that has asked for the bill. It is known by its
+    /// number: by now there may be another one for the same chat.
+    fn closes(self, draft: u64, bill: &Bill) -> bool {
+        bill.serial == draft && matches!(self, Self::Paid | Self::Pending)
+    }
+}
 /// kAdditionalPrizeLengthMax, and what Telegram takes
 const PRIZE: usize = 128;
 
@@ -71,15 +93,15 @@ enum Place {
 
 #[derive(Clone)]
 pub struct Making {
-    chat: i64,
+    pub chat: i64,
     prepaid: Option<types::PrepaidGiveaway>,
     ready: bool,
     choice: Choice,
     place: Place,
     prize: Entity<TextInput>,
     find: Entity<TextInput>,
-    /// It is asked whether what was paid before should begin
-    sure: bool,
+    /// It is asked whether what was paid before should begin, with this prize
+    sure: Option<String>,
     /// All packs of stars are shown
     more: bool,
 }
@@ -237,7 +259,7 @@ impl Rustgram {
         }
         let ready = client.is_none() || prepaid.is_some();
         let asks = !ready;
-        let making = Making { chat, prepaid, ready, choice, place: Place::Main, prize, find, sure: false, more: false };
+        let making = Making { chat, prepaid, ready, choice, place: Place::Main, prize, find, sure: None, more: false };
         let serial = self.star_open(Page::Premium(Box::new(Sheet::Create(making))), window, cx);
         self.star_learn_countries(cx);
         let (Some(client), true) = (client, asks) else { return };
@@ -271,7 +293,7 @@ impl Rustgram {
         }
         if let Some(making) = self.raffle_new(serial) {
             change(making);
-            making.sure = false;
+            making.sure = None;
             making.choice.settle_unless(making.prepaid.is_some());
         }
         cx.notify();
@@ -299,38 +321,48 @@ impl Rustgram {
             let invoice = InputInvoice::Telegram(types::InputInvoiceTelegram { purpose });
             return self.raffle_new_bill(serial, invoice, window, cx);
         };
-        if !making.sure {
+        // Other words than those that were asked about are asked about anew.
+        if making.sure.as_ref() != Some(&prize) {
             if let Some(bill) = self.star_bill(serial) {
                 // The question came under the mouse: it is read before it is answered.
                 bill.since = Instant::now();
             }
             if let Some(making) = self.raffle_new(serial) {
-                making.sure = true;
+                making.sure = Some(prize);
             }
             return cx.notify();
         }
-        let Some(client) = self.client() else { return self.giveaway_made(chat, window, cx) };
+        let Some(client) = self.client() else { return self.giveaway_ended(serial, chat, Ended::Paid, window, cx) };
         let stars = if let GiveawayPrize::Stars(prize) = &prepaid.prize { prize.star_count } else { 0 };
         let parameters = choice.parameters(chat, &prize);
         // PLACE OF PAYMENT: a giveaway that is paid already begins, and cannot be taken back.
         let request = functions::launch_prepaid_giveaway(prepaid.id, parameters, prepaid.winner_count, stars, client);
         self.star_wait(serial, request, window, cx, move |this, answer, window, cx| match answer {
-            Ok(_) => this.giveaway_made(chat, window, cx),
+            Ok(_) => this.giveaway_ended(serial, chat, Ended::Paid, window, cx),
+            Err(error) if verdict(&error, true) == Verdict::Unknown => {
+                this.giveaway_ended(serial, chat, Ended::Lost, window, cx)
+            }
             Err(error) => {
                 if let Some(making) = this.raffle_new(serial) {
-                    making.sure = false;
+                    making.sure = None;
                 }
-                if this.premium_failed(serial, &error, cx) {
-                    this.boosters_again(chat, cx);
-                }
+                this.premium_failed(serial, &error, cx);
             }
         });
     }
 
     /// Asks for the form of the payment. Nothing is paid by this, and nothing
     /// in the box changes until the bill lies over it.
-    fn raffle_new_bill(&mut self, serial: u64, invoice: InputInvoice, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(client) = self.client() else { return self.load_bill(invoice, None, window, cx) };
+    pub fn raffle_new_bill(&mut self, serial: u64, invoice: InputInvoice, window: &mut Window, cx: &mut Context<Self>) {
+        let of_this = move |page| match page {
+            Page::Invoice(check) => Page::Invoice(Box::new(check.asked_by(serial))),
+            page => page,
+        };
+        let Some(client) = self.client() else {
+            let page = crate::stars::demo::bill(self, invoice, cx);
+            self.star_open(of_this(page), window, cx);
+            return;
+        };
         if let Some(bill) = self.star_bill(serial) {
             bill.busy = Some(Instant::now());
         }
@@ -345,7 +377,7 @@ impl Rustgram {
                     Err(error) => Err(explain(&error.message)),
                 };
                 match page {
-                    Ok(page) => _ = this.star_open(page, window, cx),
+                    Ok(page) => _ = this.star_open(of_this(page), window, cx),
                     Err(text) => this.star_tell(serial, text, cx),
                 }
             });
@@ -353,25 +385,79 @@ impl Rustgram {
         .detach();
     }
 
-    /// An invoice was paid: if it was for a giveaway, its box goes too.
-    pub fn giveaway_paid(&mut self, invoice: &InputInvoice, window: &mut Window, cx: &mut Context<Self>) {
-        let InputInvoice::Telegram(types::InputInvoiceTelegram { purpose }) = invoice else { return };
-        match purpose {
-            TelegramPaymentPurpose::PremiumGiveaway(paid) => {
-                self.giveaway_made(paid.parameters.boosted_chat_id, window, cx)
-            }
-            TelegramPaymentPurpose::StarGiveaway(paid) => self.giveaway_made(paid.parameters.boosted_chat_id, window, cx),
-            _ => {}
+    /// The bill is being paid. The box that has asked for it waits too: the
+    /// bill can be closed before the answer comes.
+    pub fn giveaway_sent(&mut self, check: &Checkout, cx: &mut Context<Self>) {
+        if let Some(bill) = check.giveaway().and_then(|(draft, _)| self.star_bill(draft)) {
+            (bill.busy, bill.told) = (Some(Instant::now()), Some(t("own_star_no_answer").into()));
+            cx.notify();
         }
     }
 
-    fn giveaway_made(&mut self, chat: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let of = |page: &Page| matches!(page, Page::Premium(sheet) if matches!(&**sheet, Sheet::Create(making) if making.chat == chat));
-        self.close_box(|dialog| matches!(dialog, crate::kit::boxes::Dialog::Pay(bill) if of(&bill.page)), window, cx);
-        let body = if self.is_channel(chat) { "lng_giveaway_created_body" } else { "lng_giveaway_created_body_group" };
-        let body = tf(body, &[("link", t("lng_giveaway_created_link"))]);
-        self.notify_user(format!("{}\n{body}", t("lng_giveaway_created_title")), cx);
-        self.boosters_again(chat, cx);
+    /// A bill was answered. If it was for a giveaway, its box hears of that.
+    pub fn giveaway_answered(&mut self, check: &Checkout, end: Ended, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((draft, chat)) = check.giveaway() {
+            self.giveaway_ended(draft, chat, end, window, cx);
+        }
+    }
+
+    fn giveaway_ended(&mut self, draft: u64, chat: i64, end: Ended, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_box(|dialog| matches!(dialog, Dialog::Pay(bill) if end.closes(draft, bill)), window, cx);
+        match end {
+            Ended::Paid => {
+                let body = if self.is_channel(chat) { "lng_giveaway_created_body" } else { "lng_giveaway_created_body_group" };
+                let body = tf(body, &[("link", t("lng_giveaway_created_link"))]);
+                self.notify_user(format!("{}\n{body}", t("lng_giveaway_created_title")), cx);
+                self.boosters_again(chat, cx);
+            }
+            // The boosts are read anew when the page of the bank is closed.
+            Ended::Pending => {}
+            Ended::Lost => {
+                self.boosters_again(chat, cx);
+                match self.star_bill(draft) {
+                    Some(_) => self.raffle_new_reread(draft, chat, window, cx),
+                    None => self.notify_user(t("own_premium_unknown").into(), cx),
+                }
+            }
+            Ended::Refused => {
+                if let Some(bill) = self.star_bill(draft) {
+                    bill.told = None;
+                    bill.found(true);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// The answer to a payment was lost. Until Telegram has told how things
+    /// stand, nothing is paid from the box. What was paid before is in the
+    /// list for as long as it has not begun.
+    pub fn raffle_new_reread(&mut self, serial: u64, chat: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(client) = self.client() else { return };
+        if let Some(bill) = self.star_bill(serial) {
+            bill.lose(t("own_premium_unknown").into());
+        }
+        if let Some(making) = self.raffle_new(serial) {
+            making.sure = None;
+        }
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let status = functions::get_chat_boost_status(chat, client).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let id = this.raffle_new(serial).and_then(|making| making.prepaid.as_ref()).map(|prepaid| prepaid.id);
+                let known = status.map(|enums::ChatBoostStatus::ChatBoostStatus(status)| {
+                    id.is_some_and(|id| status.prepaid_giveaways.iter().all(|one| one.id != id))
+                });
+                if known == Ok(true) {
+                    return this.giveaway_ended(serial, chat, Ended::Paid, window, cx);
+                }
+                if let Some(bill) = this.star_bill(serial) {
+                    bill.found(known.is_ok());
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub fn raffle_new_box(&self, bill: &Bill, making: &Making, cx: &mut Context<Self>) -> Div {
@@ -457,7 +543,8 @@ impl Rustgram {
         }
         body.extend(self.raffle_new_rest(serial, making, group, cx));
         let list = div().id("giveaway-new").max_h(px(400.)).overflow_y_scroll().children(body);
-        let words = if making.sure { t("lng_giveaway_start_sure") } else { "" };
+        let asked = making.sure.as_deref() == Some(making.prize.read(cx).text());
+        let words = if asked { t("lng_giveaway_start_sure") } else { "" };
         let button = big_button("star-ok", t("lng_giveaway_start"), bill.busy.is_some())
             .gap(px(8.))
             .when(bill.busy.is_none() && boosts > 0, |el| el.child(badge(boosts as i32)))
@@ -625,7 +712,8 @@ impl Rustgram {
         }));
         let link = t("lng_premium_gift_terms_link");
         let terms = note_link("giveaway-terms", tf("lng_premium_gift_terms", &[("link", link)]), link, cx.listener(
-            move |this, _: &gpui::ClickEvent, window, cx| this.premium_page(window, cx),
+            // Over this box, where the choice stays as it is
+            |this, _: &gpui::ClickEvent, window, cx| this.premium_over(window, cx),
         ));
         rows.extend([terms.into_any_element(), gap().into_any_element()]);
         rows
@@ -669,12 +757,12 @@ impl Rustgram {
         });
         let date = row("giveaway-date", t("lng_giveaway_date"), model::exact(choice.until)).on_click(cx.listener(
             move |this, _, window, cx| {
+                let Some(until) = this.raffle_new(serial).map(|making| making.choice.until) else { return };
+                let most = this.raffle_new_most("giveaway_duration_max", 7 * DAY);
                 let then = move |this: &mut Self, until: i64, _: &mut Window, cx: &mut Context<Self>| {
-                    let most = this.raffle_new_most("giveaway_duration_max", 7 * DAY);
-                    let now = model::now();
-                    this.raffle_new_change(serial, cx, |making| making.choice.until = until.clamp(now + 120, now + most));
+                    this.raffle_new_change(serial, cx, |making| making.choice.until = until);
                 };
-                this.ask_when_then(t("lng_giveaway_date_select"), then, window, cx)
+                this.ask_when_near(t("lng_giveaway_date_select"), (until, most), then, window, cx)
             },
         ));
         let when = if group { "lng_giveaway_date_about_group" } else { "lng_giveaway_date_about" };
@@ -914,6 +1002,17 @@ mod tests {
         choice.stars = false;
         choice.settle();
         assert_eq!((choice.winners, choice.boosts(4)), (5, 20));
+    }
+
+    #[test]
+    fn an_old_bill_closes_only_its_own_box() {
+        let bill = |serial| Bill::new(serial, Page::Premium(Box::new(Sheet::Boost(Default::default()))));
+        let (old, new) = (bill(7), bill(9));
+        for end in [Ended::Paid, Ended::Pending] {
+            assert!(end.closes(7, &old) && !end.closes(7, &new));
+        }
+        // What was refused or lost is told in the box.
+        assert!(!Ended::Lost.closes(7, &old) && !Ended::Refused.closes(7, &old));
     }
 
     #[test]

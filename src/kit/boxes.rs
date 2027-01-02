@@ -386,6 +386,13 @@ impl Rustgram {
         cx.notify();
     }
 
+    /// Which box is on top, to see whether it is still the same when an
+    /// answer comes
+    pub fn box_on_top(&self) -> Option<(std::mem::Discriminant<Dialog>, u64)> {
+        let serial = |dialog: &Dialog| if let Dialog::Pay(bill) = dialog { bill.serial } else { 0 };
+        self.dialog.as_ref().map(|dialog| (std::mem::discriminant(dialog), serial(dialog)))
+    }
+
     /// A box that is open, the top one or one that another lies over: what
     /// comes for a box reaches it there too.
     pub fn open_box<T>(&mut self, pick: impl Fn(&mut Dialog) -> Option<&mut T>) -> Option<&mut T> {
