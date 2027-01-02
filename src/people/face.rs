@@ -56,6 +56,8 @@ const MADE_UP: i32 = 1;
 pub struct Whose {
     /// A group, a channel or another person; zero for the user
     pub chat: i64,
+    /// It is a group or a channel.
+    pub group: bool,
     /// The person is only asked to take it.
     pub suggest: bool,
     /// It is for those from whom the own photo is hidden.
@@ -67,6 +69,10 @@ pub struct Whose {
 impl Whose {
     pub fn of(chat: i64) -> Self {
         Self { chat, ..Self::default() }
+    }
+
+    pub fn group(chat: i64) -> Self {
+        Self { group: true, ..Self::of(chat) }
     }
 }
 
@@ -161,8 +167,8 @@ fn prepare(source: &Source) -> Result<PathBuf> {
 
 /// Sends the photo to Telegram. Returns what is told about it.
 pub async fn set(photo: Photo, whose: Whose, client: i32) -> Result<&'static str, types::Error> {
-    let (photo, Whose { chat, suggest, public, .. }) = (photo.input(), whose);
-    if chat > 0 {
+    let (photo, Whose { chat, group, suggest, public, .. }) = (photo.input(), whose);
+    if chat != 0 && !group {
         if suggest {
             functions::suggest_user_profile_photo(chat, photo, client).await?;
             return Ok(t("own_the_photo_is_suggested"));
@@ -189,9 +195,9 @@ pub fn done(whose: Whose) -> &'static str {
     match whose {
         Whose { suggest: true, .. } => t("own_the_photo_is_suggested"),
         Whose { public: true, .. } => t("own_public_photo_set"),
+        Whose { group: true, .. } => t("own_the_photo_is_changed"),
         Whose { chat: 0, .. } => t("own_the_profile_photo_is"),
-        Whose { chat: 1.., .. } => t("own_you_see_this_photo"),
-        _ => t("own_the_photo_is_changed"),
+        _ => t("own_you_see_this_photo"),
     }
 }
 
@@ -204,7 +210,7 @@ impl Rustgram {
             None => self.files.get(&MADE_UP).cloned().map(Source::File),
         };
         self.faces.menu = Some((whose, at));
-        self.face_offers(whose.chat < 0 || whose.making, cx);
+        self.face_offers(whose.group || whose.making, cx);
         if self.client().is_some() {
             let cameras = cx.background_spawn(async { crate::media::record::cameras() });
             cx.spawn(async move |this, cx| {
@@ -223,7 +229,7 @@ impl Rustgram {
         let (whose, at) = self.faces.menu?;
         let entry = |id: &'static str, icon: &'static str, words: &'static str| menu_item(id, icon, t(words), scale);
         // Nobody else can be taken with the camera, and a call may have it.
-        let camera = whose.chat <= 0 && !self.faces.blind && !self.in_call();
+        let camera = (whose.chat == 0 || whose.group) && !self.faces.blind && !self.in_call();
         // Nothing can be asked of Telegram before there is an account.
         let emoji = self.login.is_none();
         let films = if whose.making { "lng_attach_photo" } else { "lng_attach_photo_or_video" };
@@ -333,7 +339,7 @@ impl Rustgram {
 
     /// What a photo for another person means. One's own bot gets it for everybody.
     pub fn face_about(&self, whose: Whose) -> String {
-        let person = self.people.get(&whose.chat).filter(|_| whose.chat > 0);
+        let person = self.people.get(&whose.chat).filter(|_| !whose.group);
         let Some(person) = person.filter(|person| whose.suggest || !person.bot) else { return String::new() };
         let name = if person.first.is_empty() { &person.name } else { &person.first };
         let words = if whose.suggest { "lng_profile_suggest_sure" } else { "lng_profile_set_personal_sure" };
@@ -583,14 +589,18 @@ mod tests {
             panic!()
         };
         assert_eq!(file.path, "a.mp4");
-        let sticker = Photo { sticker: Some(Box::default()), ..plain };
+        let sticker = types::ChatPhotoSticker {
+            r#type: tdlib_rs::enums::ChatPhotoStickerType::CustomEmoji(types::ChatPhotoStickerTypeCustomEmoji { custom_emoji_id: 7 }),
+            background_fill: tdlib_rs::enums::BackgroundFill::Solid(types::BackgroundFillSolid { color: 0 }),
+        };
+        let sticker = Photo { sticker: Some(Box::new(sticker)), ..plain };
         assert!(matches!(sticker.input(), InputChatPhoto::Sticker(_)));
     }
 
     #[test]
     fn what_is_told_fits_to_whose_it_is() {
         let own = Whose::default();
-        let all = [own, Whose { public: true, ..own }, Whose::of(5), Whose { suggest: true, ..Whose::of(5) }, Whose::of(-5)];
+        let all = [own, Whose { public: true, ..own }, Whose::of(5), Whose { suggest: true, ..Whose::of(5) }, Whose::group(-5)];
         let words = all.map(done);
         assert!((0..words.len()).all(|at| !words[..at].contains(&words[at])), "{words:?}");
     }

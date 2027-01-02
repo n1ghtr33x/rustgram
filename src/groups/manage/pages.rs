@@ -329,7 +329,7 @@ impl Rustgram {
             let label = t("lng_attach_photo");
             page_row("photo", "menu_image", label, String::new(), scale)
                 .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                    this.face_ask(Whose::of(chat), event.position(), cx)
+                    this.face_ask(Whose::group(chat), event.position(), cx)
                 }))
         });
         let fields = power.info.then(|| {

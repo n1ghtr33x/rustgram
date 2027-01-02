@@ -284,7 +284,8 @@ impl Rustgram {
         };
         let mut items: Vec<_> = menu.list.iter().enumerate().map(item).collect();
         let line = div().absolute().left_0().right_0().top(px(-6.)).h(px(1.)).bg(c("menuSeparatorFg"));
-        let other = menu_item("program-other", "", t("lng_wnd_choose_program_menu"), scale).mt(px(11.)).child(line);
+        let words = t("lng_wnd_choose_program_menu");
+        let other = menu_item("program-other", "", words, scale).mt(px(11.)).child(line);
         items.push(other.on_click(cx.listener(|this, _, _, cx| {
             let path = this.programs.as_ref().map(|menu| menu.path.clone());
             this.programs_shut(cx);

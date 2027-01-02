@@ -152,7 +152,7 @@ impl Rustgram {
 
     /// ShowLayer: the box opens with one of the emoji that are offered.
     pub fn face_make(&mut self, whose: Whose, window: &mut Window, cx: &mut Context<Self>) {
-        let group = whose.chat < 0 || whose.making;
+        let group = whose.group || whose.making;
         self.face_offers(group, cx);
         self.panel_load(cx);
         let chosen = self.faces.offered[usize::from(group)].as_ref().and_then(|items| items.first().cloned());
@@ -297,7 +297,7 @@ impl Rustgram {
             };
             return self.panel.sticker_rows.iter().map(known).collect();
         }
-        let group = maker.whose.chat < 0 || maker.whose.making;
+        let group = maker.whose.group || maker.whose.making;
         let offered = self.faces.offered[usize::from(group)].as_deref().unwrap_or_default();
         let cells = |items: &[StickerItem]| items.chunks(EMOJI_COLUMNS).map(|row| StickerRow::Cells(row.to_vec())).collect::<Vec<_>>();
         let mut rows = cells(offered);
@@ -431,7 +431,7 @@ mod tests {
 
     #[test]
     fn a_photo_has_the_colours_and_the_sticker() {
-        let folder = std::env::temp_dir().join(format!("rustgram-face-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("rustgram-face-maker-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let sticker = folder.join("a.png");
         RgbaImage::from_fn(4, 2, |x, _| image::Rgba([0, 0, 0, if x < 2 { 255 } else { 0 }])).save(&sticker).unwrap();

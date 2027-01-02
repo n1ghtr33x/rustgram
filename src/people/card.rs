@@ -221,7 +221,8 @@ impl Rustgram {
         let card = self.card.as_ref().filter(|_| matches!(self.dialog, Some(Dialog::Card)))?;
         let (at, peer) = (card.menu?, card.profile.peer);
         self.chat(peer)?;
-        let item = crate::ui::menu_item("card-window", "menu_new_window", t("lng_context_new_window"), scale);
+        let words = t("lng_context_new_window");
+        let item = crate::ui::menu_item("card-window", "menu_new_window", words, scale);
         let item = item.on_click(cx.listener(move |this, _, window, cx| {
             this.card_menu_shut();
             this.room_ask_chat(peer, window, cx);
