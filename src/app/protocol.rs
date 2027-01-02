@@ -12,12 +12,12 @@ use windows::{
     Win32::{
         Foundation::{ERROR_FILE_NOT_FOUND, WIN32_ERROR},
         System::Registry::{
-            HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW,
+            HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW,
             RegSetKeyValueW,
         },
         UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, SHDeleteEmptyKeyW},
     },
-    core::HSTRING,
+    core::{HSTRING, PCWSTR},
 };
 
 const TG: &str = r"Software\Classes\tg";
@@ -137,6 +137,15 @@ fn read(key: &str, name: &str) -> Option<String> {
     };
     let length = text.iter().position(|c| *c == 0)?;
     found.is_ok().then(|| String::from_utf16_lossy(&text[..length]))
+}
+
+/// A number that Windows or the user keeps for this user
+pub fn number(key: PCWSTR, name: PCWSTR) -> Option<u32> {
+    let (mut number, mut size) = (0u32, 4);
+    let to = Some((&raw mut number).cast());
+    // SAFETY: the size is that of the number.
+    let found = unsafe { RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, None, to, Some(&mut size)) };
+    found.is_ok().then_some(number)
 }
 
 /// The bytes of a text as the registry keeps them, with the zero at the end

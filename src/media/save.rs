@@ -1,6 +1,7 @@
 //! Saving a file of a message where the user wants it, and copying pictures.
 
 use crate::{
+    app::files,
     kit::lang::t,
     messages::batch::file_kept,
     telegram::model::{CardKind, MediaKind, Message},
@@ -242,7 +243,7 @@ fn copy_beside(from: &Path, dir: &Path, name: PathBuf) -> io::Result<PathBuf> {
                 if done.is_err() {
                     let _ = fs::remove_file(&to);
                 }
-                return done.map(|_| to);
+                return done.map(|_| to).inspect(|to| files::mark(to, ""));
             }
             // A folder of that name is refused in another way.
             Err(error) if error.kind() != io::ErrorKind::AlreadyExists && !to.exists() => return Err(error),
@@ -255,7 +256,7 @@ fn copy_beside(from: &Path, dir: &Path, name: PathBuf) -> io::Result<PathBuf> {
 fn put(from: &Path, to: Target) -> io::Result<PathBuf> {
     match to {
         Target::Folder(folder) => copy_free(from, &folder),
-        Target::File(to, true) => copy(from, &to).map(|_| to),
+        Target::File(to, true) => copy(from, &to).map(|_| to).inspect(|to| files::mark(to, "")),
         Target::File(to, false) => match (to.parent(), to.file_name()) {
             // Somebody else may have made a file there since it was chosen.
             (Some(folder), Some(name)) => copy_beside(from, folder, name.into()),
@@ -381,8 +382,13 @@ impl Rustgram {
         .detach();
     }
 
-    /// Asks where to put the file.
+    /// Asks where to put a file that has come from Telegram.
     pub fn save_as(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.save_to(path, true, cx);
+    }
+
+    /// Asks where to put the file. It gets a mark if it has come from the net.
+    pub fn save_to(&mut self, path: PathBuf, came: bool, cx: &mut Context<Self>) {
         let home = || std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default();
         let folder = downloads().unwrap_or_else(home);
         let name = path.file_name().map(|name| name.to_string_lossy().into_owned());
@@ -390,7 +396,8 @@ impl Rustgram {
         cx.spawn(async move |this, cx| {
             let done = match answer.await {
                 Ok(Ok(Some(to))) => {
-                    cx.background_executor().spawn(async move { copy(&path, &to) }).await
+                    let copied = async move { copy(&path, &to).inspect(|_| if came { files::mark(&to, "") }) };
+                    cx.background_executor().spawn(copied).await
                 }
                 Ok(Err(error)) => Err(io::Error::other(error.to_string())),
                 // The user has changed their mind.

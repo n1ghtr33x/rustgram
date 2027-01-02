@@ -378,7 +378,7 @@ impl Rustgram {
             Act::ToMessage => self.viewer_to_message(window, cx),
             Act::Folder => {
                 if let Some(path) = self.shot_file() {
-                    cx.reveal_path(&path);
+                    crate::app::files::reveal(&path, cx);
                     if self.viewer_covers() {
                         self.close_viewer(window, cx);
                     }

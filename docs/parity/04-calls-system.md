@@ -181,7 +181,7 @@
 | Громкость звука уведомлений | settings/sections/settings_notifications.cpp:995; settings/sections/settings_notifications_type.cpp:404 | settings/window/notifications.rs:382; app/layout.rs:200 | есть | – | – | редкое |
 | Личные чаты, группы, каналы: включить или выключить | settings/sections/settings_notifications_type.cpp:433 | settings/window/notifications.rs:123; settings/window/notifications.rs:67 | есть | – | – | повседневное |
 | Звук для каждого вида чатов, свой загруженный звук | settings/sections/settings_notifications_type.cpp:521; boxes/ringtones_box.cpp:117; boxes/ringtones_box.cpp:286 | settings/window/notifications.rs:141; settings/tunes.rs:92; settings/tunes.rs:175 | есть | – | – | повседневное |
-| Удалить загруженный звук | boxes/ringtones_box.cpp:199 | – | нет | Нельзя убрать звук из сохранённых | S | редкое |
+| Удалить загруженный звук | boxes/ringtones_box.cpp:199 | settings/tunes.rs:125, 176 | есть | – | – | редкое |
 | Исключения: список, убрать одно, сбросить все | settings/sections/settings_notifications_type.cpp:351; settings/sections/settings_notifications_type.cpp:631 | settings/window/notifications.rs:497; settings/window/notifications.rs:553-585 | есть | – | – | повседневное |
 | Реакции: от кого уведомлять | settings/sections/settings_notifications_reactions.cpp:141 | settings/window/notifications.rs:187-199 | частично | Осталась только невозможная часть (нет в TDLib 1.8.61): пункт «голоса в опросах»: такого поля нет в reactionNotificationSettings (api.tl:3054) | – | редкое |
 | События: «контакт появился в Telegram», «закреплённые сообщения» | settings/sections/settings_notifications.cpp:1248; settings/sections/settings_notifications.cpp:1265 | settings/window/notifications.rs:204-214 | есть | – | – | редкое |
@@ -229,7 +229,7 @@
 | Восстановление открытых окон при запуске | settings/sections/settings_advanced.cpp:785; window/window_saved_windows.cpp:533 | app/rooms.rs:463, :504, :531; app/tray.rs:828 | есть | – | – | редкое |
 | Закрыть другие окна, вернуть закрытое (Ctrl+Shift+W, Ctrl+Shift+T) | core/shortcuts.cpp:567 | app/keys.rs:1051; app/rooms.rs:708; app/rooms.rs:729 | есть | – | – | редкое |
 | Клавиши окна: Ctrl+W закрыть, Ctrl+M свернуть, Ctrl+Q выйти | core/shortcuts.cpp:562 | app/keys.rs:302-306, 988-1006 | есть | – | S | вид |
-| Просмотр медиа отдельным окном | media/view/media_view_overlay_widget.cpp:662 | media/viewer_window.rs:165 | частично | Окно двигается только за заголовок, а в эталоне за любое место без кнопок; остальное есть: место и размер помнятся, кнопка заголовка переводит на весь экран и обратно | S | вид |
+| Просмотр медиа отдельным окном | media/view/media_view_overlay_widget.cpp:662 | media/viewer_window.rs:165; media/viewer.rs:1458; app/native.rs:167 | есть | – | – | вид |
 | Видео поверх всех окон (картинка в картинке) | media/view/media_view_pip.cpp:910 | media/pip.rs:267 | есть | – | – | повседневное |
 | Индикатор «Соединение…» с отсчётом, «Повторить сейчас» и входом в прокси | window/window_connecting_widget.cpp:462; window/window_connecting_widget.cpp:483 | ui/chat_list.rs:1105; app/tray.rs:856 | частично | «Повторить» рядом со словами есть, вход в прокси есть; отсчёт секунд невозможен: в TDLib 1.8.61 ConnectionState не несёт времени следующей попытки (api.tl:9025-9036, updateConnectionState api.tl:10015) | – | повседневное |
 | Вопрос перед выходом, если идёт отправка, загрузка или экспорт | core/application.cpp:1237 | app/tray.rs:892 | есть | – | – | редкое |
@@ -245,7 +245,7 @@
 | Запуск свёрнутым в трей | settings/sections/settings_advanced.cpp:721; core/launcher.cpp:608 | app/tray.rs:466; main.rs:112 | есть | – | – | повседневное |
 | Протокол tg:// зарегистрирован в Windows | core/application.cpp:2266; core/application.cpp:508 | app/protocol.rs:75; app/protocol.rs:105; app/protocol.rs:184 | есть | – | – | повседневное |
 | Ссылка в аргументах запуска передаётся работающей копии | core/sandbox.cpp:400; core/application.cpp:1278 | app/outside.rs:37; app/outside.rs:63; app/tray.rs:113; app/tray.rs:167; main.rs:71 | есть | – | – | повседневное |
-| Разбор ссылок tg:// и t.me внутри программы | core/local_url_handlers.cpp:1871 | telegram/requests.rs:647; telegram/deep.rs:50; telegram/deep.rs:161 | частично | Нет passport, confirmphone, premium_offer, stars, ton, nft, oauth. Невозможная часть (нет в TDLib 1.8.61): темы addtheme (api.tl:8757 «TDLib has no theme support yet»), о них говорит окошко | S | повседневное |
+| Разбор ссылок tg:// и t.me внутри программы | core/local_url_handlers.cpp:1871 | telegram/requests.rs:647; telegram/deep.rs:50; telegram/deep.rs:170 | частично | Нет passport, premium_offer, stars, ton, nft, oauth. Невозможная часть (нет в TDLib 1.8.61): темы addtheme (api.tl:8757 «TDLib has no theme support yet»), о них говорит окошко | S | повседневное |
 | Один экземпляр программы | core/sandbox.cpp:127; core/sandbox.cpp:386 | app/tray.rs:104; app/tray.rs:167 | есть | – | – | повседневное |
 | Ключ запуска «выйти» для работающей копии | core/launcher.cpp:609; core/sandbox.cpp:223 | main.rs:57; app/tray.rs:172 | есть | – | – | редкое |
 | Ключи -workdir (несколько установок) и -scale | core/launcher.cpp:610; core/launcher.cpp:612 | kit/scale.rs:62 | частично | Ключ -scale есть, -workdir нет: папка данных ключом не задаётся | S | редкое |
@@ -262,8 +262,8 @@
 | Ввод через IME | platform/win/main_window_win.cpp:570 | kit/input.rs:533 | есть | – | – | повседневное |
 | Сон компьютера и смена времени: переподключение | platform/win/integration_win.cpp:224; platform/win/integration_win.cpp:238 | app/tray.rs:856 | есть | – | – | редкое |
 | AppUserModelID и проверка закреплённого ярлыка | platform/win/windows_app_user_model_id.cpp:469; platform/win/windows_app_user_model_id.cpp:354 | app/taskbar.rs (introduce, name_link) | есть | – | – | редкое |
-| Меню «Открыть с помощью» для файла | platform/win/file_utilities_win.cpp:171 | ui/message_menu.rs:230 | частично | Открывает только программой по умолчанию | S | редкое |
-| Пометка «файл из интернета» у скачанного | platform/win/file_utilities_win.cpp:306 | bots/files.rs:177 | частично | Помечаются только файлы мини-приложений, остальные скачанные файлы нет | S | редкое |
+| Меню «Открыть с помощью» для файла | platform/win/file_utilities_win.cpp:171 | ui/message_menu.rs:364; app/files.rs:51 | частично | Вместо своего списка программ сразу открывается окно выбора Windows, в эталоне это запасной путь | S | редкое |
+| Пометка «файл из интернета» у скачанного | platform/win/file_utilities_win.cpp:306 | app/files.rs:22; media/save.rs:246, 259, 399; ui/message_menu.rs:356; bots/files.rs:161 | есть | – | – | редкое |
 | Окно сбоя и отправка отчёта | core/crash_report_window.cpp:292 | app/tray.rs:504 | нет | Ошибки только пишутся в rustgram.log | M | редкое |
 
 ## Прокси и соединение
@@ -275,13 +275,13 @@
 | Включить, выключить, удалить прокси | boxes/connection_box.cpp:1377; boxes/connection_box.cpp:1239 | settings/proxies.rs:191; settings/proxies.rs:208 | есть | – | – | повседневное |
 | Прокси доступен ещё до входа в аккаунт | window/window_connecting_widget.cpp:132 | app/login.rs:250 | есть | – | – | повседневное |
 | Изменить сохранённый прокси | boxes/connection_box.cpp:1213 | settings/proxies.rs:383; settings/proxies.rs:410 | есть | – | – | редкое |
-| Вернуть только что удалённый | boxes/connection_box.cpp:1235 | – | нет | Удаление сразу | S | редкое |
+| Вернуть только что удалённый | boxes/connection_box.cpp:1235 | settings/proxies.rs:86, 406, 582 | есть | – | – | редкое |
 | Поделиться прокси: ссылка, QR, весь список | boxes/connection_box.cpp:1227; boxes/connection_box.cpp:262; boxes/connection_box.cpp:1493 | settings/proxies.rs:255; settings/proxies.rs:274 | есть | – | – | редкое |
 | Добавить прокси из буфера обмена | boxes/connection_box.cpp:1328 | settings/proxies.rs:290 | есть | – | – | редкое |
-| Системные настройки прокси | boxes/connection_box.cpp:1384 | settings/proxies.rs:248; settings/proxy_ways.rs:124 | частично | Читается только явный адрес прокси Windows; сценарий настройки (PAC) не выполняется, тогда соединение остаётся прежним и об этом сказано | S | редкое |
+| Системные настройки прокси | boxes/connection_box.cpp:1384 | settings/proxies.rs:248; settings/proxy_ways.rs:78, 114, 158 | есть | – | – | редкое |
 | Автопереключение между прокси | boxes/connection_box.cpp:1398 | settings/proxy_ways.rs:181 | есть | – | – | редкое |
 | Пробовать IPv6 | boxes/connection_box.cpp:1366 | settings/proxies.rs:346 | есть | – | – | редкое |
-| Ссылка на прокси открывает окно «Подключить» | core/local_url_handlers.cpp:388; core/local_url_handlers.cpp:405; boxes/connection_box.cpp:2510 | telegram/requests.rs:708; kit/boxes.rs:967 | частично | В окне нет проверки доступности и времени ответа | S | редкое |
+| Ссылка на прокси открывает окно «Подключить» | core/local_url_handlers.cpp:388; core/local_url_handlers.cpp:405; boxes/connection_box.cpp:2510 | telegram/requests.rs:708; kit/boxes.rs:967; settings/proxy_ways.rs:210, 229 | есть | – | – | редкое |
 | Строка «Тип соединения» (какой транспорт используется) | settings/sections/settings_advanced.cpp:124 | – | невозможно | нет в TDLib 1.8.61: TDLib не сообщает транспорт: есть только ConnectionState (api.tl:9025-9037); эталон: mtp().dctransport() (settings/sections/settings_advanced.cpp:119-130) | – | редкое |
 
 ## Код-пароль и автоблокировка

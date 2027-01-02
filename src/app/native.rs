@@ -22,6 +22,7 @@ use windows::{
         },
         UI::{
             HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow},
+            Input::KeyboardAndMouse::ReleaseCapture,
             Shell::{DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass, THBN_CLICKED},
             WindowsAndMessaging::*,
         },
@@ -157,6 +158,22 @@ fn put(window: HWND, [left, top, width, height]: [i32; 4], cx: &App) {
         let flags = SWP_NOACTIVATE | SWP_NOZORDER;
         // SAFETY: a window that is gone is an error, nothing more.
         let _ = unsafe { SetWindowPos(HWND(window as *mut _), None, left, top, width, height, flags) };
+    })
+    .detach();
+}
+
+/// Windows moves the window with the mouse, whose button is down, as if it
+/// had been pressed on the title: startSystemMove.
+pub fn drag(window: &Window, cx: &App) {
+    let Some(window) = hidden::handle(window).filter(|_| !hidden::on()) else { return };
+    // Windows answers at once, when GPUI must not be busy.
+    cx.spawn(async move |_| {
+        // SAFETY: the mouse is this thread's own, and a window that is gone is an error.
+        unsafe {
+            let _ = ReleaseCapture();
+            let way = WPARAM(SC_MOVE as usize | HTCAPTION as usize);
+            let _ = PostMessageW(Some(HWND(window as *mut _)), WM_SYSCOMMAND, way, LPARAM(0));
+        }
     })
     .detach();
 }

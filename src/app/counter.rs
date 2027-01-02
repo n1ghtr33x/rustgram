@@ -11,7 +11,6 @@ use windows::{
         System::{
             Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
             LibraryLoader::GetModuleHandleW,
-            Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW},
         },
         UI::{
             Shell::{ITaskbarList3, TaskbarList},
@@ -251,15 +250,7 @@ fn side() -> i32 {
 /// ReadDarkTaskbarValue; an older Windows has no such choice.
 pub(super) fn dark_taskbar() -> Option<bool> {
     let key = w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-    let (mut light, mut size) = (0u32, 4);
-    // SAFETY: the size is that of the number.
-    unsafe {
-        let to = Some(&mut light as *mut u32 as *mut _);
-        RegGetValueW(HKEY_CURRENT_USER, key, w!("SystemUsesLightTheme"), RRF_RT_REG_DWORD, None, to, Some(&mut size))
-    }
-    .ok()
-    .ok()?;
-    Some(light == 0)
+    Some(crate::app::protocol::number(key, w!("SystemUsesLightTheme"))? == 0)
 }
 
 /// CreateThumbIcon: one of our icons as white or as black as the words of the

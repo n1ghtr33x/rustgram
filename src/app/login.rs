@@ -802,6 +802,8 @@ impl Rustgram {
             .children((cover_shown > 0.).then(|| cover(width, cover_shown, !covered(&page), scale)))
             .children(steps)
             .child(next)
+            // introNextButton is 42 high, and the link stands its own height below.
+            .children((foot.is_none() && label.is_some()).then(|| self.interface_offer(next_top + 266. + 42. + 18., cx)).flatten())
             .children(foot)
             .children(back.map(|back| key_stop(back, "windowBgOver")))
             .children(settings)

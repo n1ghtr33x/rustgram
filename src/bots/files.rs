@@ -158,23 +158,13 @@ fn fetch(url: &str, to: &Path, state: Arc<State>) -> Result<()> {
         done.ok()
     };
     let done = done.map_err(anyhow::Error::from).and_then(|()| {
-        mark(&part, url);
+        crate::app::files::mark(&part, url);
         Ok(std::fs::rename(&part, to)?)
     });
     if done.is_err() {
         let _ = std::fs::remove_file(&part);
     }
     done
-}
-
-/// Windows warns before it runs what has come from the net, and this is how
-/// it knows. The mark goes with the file when that is moved.
-fn mark(path: &Path, url: &str) {
-    let mut stream = path.as_os_str().to_os_string();
-    stream.push(":Zone.Identifier");
-    // An address ends at a line in this file.
-    let url: String = url.chars().filter(|ch| !ch.is_control()).collect();
-    let _ = std::fs::write(stream, format!("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl={url}\r\n"));
 }
 
 impl Rustgram {
@@ -307,7 +297,7 @@ impl Rustgram {
         match file.stage() {
             Stage::Loading(_) => file.state.stop.store(true, Relaxed),
             Stage::Done if hidden::on() || self.client_id().is_none() => {}
-            Stage::Done => cx.reveal_path(&file.path),
+            Stage::Done => crate::app::files::reveal(&file.path, cx),
             Stage::Failed => {
                 let (bot, name, url, path) = (file.bot, file.name.clone(), file.url.clone(), file.path.clone());
                 self.fetch_app_file(bot, name, url, path, cx);

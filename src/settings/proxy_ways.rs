@@ -3,9 +3,16 @@
 //! boxes/connection_box.cpp, core/proxy_rotation_manager.cpp
 
 use super::proxies::{Kind, made};
-use crate::{kit::lang::t, ui::Rustgram};
+use crate::{
+    kit::{
+        boxes::Dialog,
+        lang::{say, t},
+        theme::c,
+    },
+    ui::Rustgram,
+};
 use futures::future::{join, select_ok};
-use gpui::Context;
+use gpui::{Context, Div, div, prelude::*, px};
 use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
@@ -36,6 +43,7 @@ pub fn candidates(text: &str) -> Vec<String> {
 
 /// What `ProxyServer` of Windows names: one address for everything, or one for
 /// each protocol. As Qt does it, SOCKS goes first, and then what carries HTTPS.
+/// A setup script answers with a list, of which the first counts.
 fn named(servers: &str) -> Option<types::Proxy> {
     let of = |name: &str| {
         let mut parts = servers.split([';', ' ']).filter_map(|part| part.split_once('='));
@@ -43,7 +51,7 @@ fn named(servers: &str) -> Option<types::Proxy> {
     };
     let (kind, address) = match servers.contains('=') {
         true => of("socks").map(|at| (Kind::Socks, at)).or_else(|| Some((Kind::Http, of("https").or_else(|| of("http"))?)))?,
-        false => (Kind::Http, servers),
+        false => (Kind::Http, servers.split([';', ' ']).find(|part| !part.is_empty())?),
     };
     let address = address.trim().rsplit("://").next()?.trim_end_matches('/');
     let (server, port) = address.rsplit_once(':')?;
@@ -63,52 +71,184 @@ enum System {
 /// That the settings of Windows are not understood is said once, not with every break.
 static SAID: AtomicBool = AtomicBool::new(false);
 
-/// `ProxyEnable`, `ProxyServer` and `AutoConfigURL`. A value that is not there
-/// is zero or empty, and nothing if it could not be read.
-/// ponytail: a setup script (PAC) is not run, only an address that is written
-/// down counts; WinHttpGetProxyForUrl if somebody needs the script.
-fn understood(on: Option<u32>, servers: Option<&str>, script: Option<&str>) -> System {
-    match (on, servers, script) {
-        (Some(0), _, Some("")) => System::Off,
-        (Some(on), Some(servers), _) if on != 0 => named(servers).map_or(System::Unknown, System::On),
-        _ => System::Unknown,
+/// As Windows does it: what it finds in the network goes first, then the setup
+/// script, and then the address that is written down. `ask` has a script run,
+/// that of the network without an address, and returns what it says: servers,
+/// an empty line for none, or nothing if it has failed.
+fn understood(detect: bool, script: &str, servers: &str, ask: impl Fn(Option<&str>) -> Option<String>) -> System {
+    let found = detect.then(|| ask(None)).flatten();
+    let found = found.or_else(|| (!script.is_empty()).then(|| ask(Some(script))).flatten());
+    match found.as_deref().unwrap_or(servers) {
+        // The script is there, but nobody knows what it would have said.
+        "" if found.is_none() && !script.is_empty() => System::Unknown,
+        "" => System::Off,
+        servers => named(servers).map_or(System::Unknown, System::On),
+    }
+}
+
+/// A line that WinHTTP has made, which has to be given back to Windows
+struct Line(windows::core::PWSTR);
+
+impl Line {
+    fn text(&self) -> String {
+        if self.0.is_null() {
+            return String::new();
+        }
+        // SAFETY: WinHTTP ends its lines with a zero, and this one is freed only in `drop`.
+        unsafe { String::from_utf16_lossy(self.0.as_wide()).trim().to_string() }
+    }
+}
+
+impl Drop for Line {
+    fn drop(&mut self) {
+        use windows::Win32::Foundation::{GlobalFree, HGLOBAL};
+        if !self.0.is_null() {
+            // SAFETY: WinHTTP wants its lines freed in this way, and nobody else has this one.
+            let _ = unsafe { GlobalFree(Some(HGLOBAL(self.0.0.cast()))) };
+        }
+    }
+}
+
+/// Has Windows run a setup script (PAC), its own way and not in this process.
+/// Without an address it looks for one in the network.
+fn by_script(script: Option<&str>) -> Option<String> {
+    use windows::{
+        Win32::Networking::WinHttp::*,
+        core::{HSTRING, PCWSTR, w},
+    };
+    // The same address as in queries of the program itself
+    let site = w!("https://telegram.org/");
+    let address = script.map(HSTRING::from);
+    // A server that asks who the user is gets no answer: fAutoLogonIfChallenged stays off.
+    let mut asked = match &address {
+        Some(address) => WINHTTP_AUTOPROXY_OPTIONS {
+            dwFlags: WINHTTP_AUTOPROXY_CONFIG_URL,
+            lpszAutoConfigUrl: PCWSTR(address.as_ptr()),
+            ..Default::default()
+        },
+        None => WINHTTP_AUTOPROXY_OPTIONS {
+            dwFlags: WINHTTP_AUTOPROXY_AUTO_DETECT,
+            dwAutoDetectFlags: WINHTTP_AUTO_DETECT_TYPE_DHCP | WINHTTP_AUTO_DETECT_TYPE_DNS_A,
+            ..Default::default()
+        },
+    };
+    let mut found = WINHTTP_PROXY_INFO::default();
+    // SAFETY: the addresses live until the end of this function, both structures
+    // are ours, and the session is closed whatever comes out.
+    let done = unsafe {
+        let session = WinHttpOpen(w!("Rustgram"), WINHTTP_ACCESS_TYPE_NO_PROXY, PCWSTR::null(), PCWSTR::null(), 0);
+        if session.is_null() {
+            return None;
+        }
+        let done = WinHttpGetProxyForUrl(session, site, &mut asked, &mut found);
+        let _ = WinHttpCloseHandle(session);
+        done
+    };
+    let (servers, _past) = (Line(found.lpszProxy), Line(found.lpszProxyBypass));
+    done.ok()?;
+    match found.dwAccessType {
+        WINHTTP_ACCESS_TYPE_NO_PROXY => Some(String::new()),
+        // Servers without a name are no answer, and not «no proxy».
+        _ => Some(servers.text()).filter(|servers| !servers.is_empty()),
     }
 }
 
 /// The proxy that Windows has been told to use. The settings are only read.
+/// It may take some seconds.
 fn of_windows() -> System {
-    use windows::{
-        Win32::{
-            Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS},
-            System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW},
-        },
-        core::{PCWSTR, w},
-    };
-    let key = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings");
-    let (mut on, mut size) = (0u32, 4u32);
-    let to = Some((&raw mut on).cast());
-    // SAFETY: the size is that of the place that is written to.
-    let read = unsafe { RegGetValueW(HKEY_CURRENT_USER, key, w!("ProxyEnable"), RRF_RT_REG_DWORD, None, to, Some(&mut size)) };
-    let on = match read {
-        ERROR_SUCCESS => Some(on),
-        ERROR_FILE_NOT_FOUND => Some(0),
-        _ => None,
-    };
-    let text = |name: PCWSTR| {
-        let mut text = [0u16; 1024];
-        let mut long = size_of_val(&text) as u32;
-        let to = Some(text.as_mut_ptr().cast());
-        // SAFETY: the same.
-        match unsafe { RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_SZ, None, to, Some(&mut long)) } {
-            ERROR_SUCCESS => {
-                let text = String::from_utf16_lossy(&text[..(long as usize / 2).min(text.len())]);
-                Some(text.trim_end_matches('\0').trim().to_string())
+    use windows::Win32::{Foundation::ERROR_FILE_NOT_FOUND, Networking::WinHttp::*};
+    let mut set = WINHTTP_CURRENT_USER_IE_PROXY_CONFIG::default();
+    // SAFETY: the structure is ours, and its lines are given to `Line` at once.
+    let read = unsafe { WinHttpGetIEProxyConfigForCurrentUser(&mut set) };
+    let (script, servers, _past) = (Line(set.lpszAutoConfigUrl), Line(set.lpszProxy), Line(set.lpszProxyBypass));
+    match read {
+        Ok(()) => understood(set.fAutoDetect.as_bool(), &script.text(), &servers.text(), by_script),
+        Err(error) if error.code() == ERROR_FILE_NOT_FOUND.to_hresult() => System::Off,
+        Err(_) => System::Unknown,
+    }
+}
+
+/// The proxy of a link, and how it answers once the user has asked for that:
+/// ProxyApplyBox
+#[derive(Clone)]
+pub struct Offer {
+    pub proxy: types::Proxy,
+    check: Check,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Check {
+    Not,
+    Runs,
+    /// In seconds, or nothing if there is no answer
+    Done(Option<f64>),
+}
+
+impl From<types::Proxy> for Offer {
+    fn from(proxy: types::Proxy) -> Self {
+        Self { proxy, check: Check::Not }
+    }
+}
+
+impl Check {
+    fn words(self) -> (String, &'static str) {
+        match self {
+            Self::Not => (t("lng_proxy_box_check_status").into(), "windowActiveTextFg"),
+            Self::Runs => (t("lng_proxy_box_table_checking").into(), "windowSubTextFg"),
+            Self::Done(None) => (t("lng_proxy_box_table_unavailable").into(), "boxTextFgError"),
+            Self::Done(Some(time)) => {
+                let ping = (time * 1000.).round();
+                (say("lng_proxy_box_table_available", &[("ping", &ping)]), "boxTextFgGood")
             }
-            ERROR_FILE_NOT_FOUND => Some(String::new()),
-            _ => None,
         }
-    };
-    understood(on, text(w!("ProxyServer")).as_deref(), text(w!("AutoConfigURL")).as_deref())
+    }
+}
+
+impl Rustgram {
+    /// What the box of a link to a proxy says. That its owner sees the address
+    /// of the user is said there before the check.
+    pub fn offer_box(&self, offer: &Offer, cx: &mut Context<Self>) -> Div {
+        let server = &offer.proxy;
+        let note = say("own_connect_to_telegram_through", &[("server", &server.server), ("port", &server.port)]);
+        let (words, color) = offer.check.words();
+        let status = div().id("proxy-check").text_color(c(color)).child(words).when(offer.check != Check::Runs, |el| {
+            let el = el.px(px(4.)).mx(px(-4.)).rounded(px(4.)).cursor_pointer();
+            crate::ui::key_stop(el, "windowBgOver").on_click(cx.listener(|this, _, _, cx| this.check_offer(cx)))
+        });
+        let status = div().mt(px(12.)).flex().gap(px(8.)).child(format!("{}:", t("lng_proxy_box_status"))).child(status);
+        div().child(note).child(status)
+    }
+
+    fn offer(&mut self) -> Option<&mut Offer> {
+        self.open_box(|dialog| match dialog {
+            Dialog::UseProxy(offer) => Some(offer),
+            _ => None,
+        })
+    }
+
+    fn check_offer(&mut self, cx: &mut Context<Self>) {
+        let client = self.client();
+        let Some(offer) = self.offer() else { return };
+        cx.notify();
+        let Some(client) = client else {
+            offer.check = Check::Done(Some(0.084));
+            return;
+        };
+        offer.check = Check::Runs;
+        let proxy = offer.proxy.clone();
+        cx.spawn(async move |this, cx| {
+            let found = functions::ping_proxy(Some(proxy.clone()), client).await;
+            let time = found.ok().map(|Seconds::Seconds(time)| time.seconds);
+            let _ = this.update(cx, |this, cx| {
+                // Another link may have come meanwhile.
+                if let Some(offer) = this.offer().filter(|offer| offer.proxy == proxy) {
+                    offer.check = Check::Done(time);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
 }
 
 async fn list(client: i32) -> Option<Vec<types::AddedProxy>> {
@@ -262,6 +402,9 @@ mod tests {
         assert_eq!(read("http=a:1;https=b:2;ftp=c:3"), is(Kind::Http, "b", 2));
         assert_eq!(read("http=a:1;socks=s:1080"), is(Kind::Socks, "s", 1080));
         assert_eq!(read("[::1]:9"), is(Kind::Http, "::1", 9));
+        // What a script says
+        assert_eq!(read("a.b:80;c.d:81"), is(Kind::Http, "a.b", 80));
+        assert_eq!(read(" a.b:80 c.d:81"), is(Kind::Http, "a.b", 80));
         for nothing in ["", "a.b", "ftp=c:3", "a:0", "a:99999", ":80", "=", "http=;https="] {
             assert_eq!(read(nothing), None, "{nothing}");
         }
@@ -270,19 +413,35 @@ mod tests {
     /// Only a plain «no» of Windows turns a proxy off.
     #[test]
     fn what_is_not_understood_is_not_taken_for_off() {
-        let off = |on, servers, script| understood(on, servers, script) == System::Off;
-        assert!(off(Some(0), Some(""), Some("")) && off(Some(0), Some("a:1"), Some("")) && off(Some(0), None, Some("")));
-        assert!(matches!(understood(Some(1), Some("a:1"), Some("http://pac")), System::On(proxy) if proxy.server == "a"));
-        for (on, servers, script) in [
-            (None, Some(""), Some("")),
-            (Some(0), Some(""), Some("http://a/proxy.pac")),
-            (Some(0), Some(""), None),
-            (Some(1), Some(""), Some("")),
-            (Some(1), Some("a b c"), Some("")),
-            (Some(1), None, Some("")),
-        ] {
-            assert_eq!(understood(on, servers, script), System::Unknown, "{on:?} {servers:?} {script:?}");
-        }
+        // The network says `net`, and the script `pac`; nothing is a failure.
+        let of = |detect, script, servers, net: Option<&str>, pac: Option<&str>| {
+            let ask = |script: Option<&str>| script.map_or(net, |_| pac).map(str::to_string);
+            match understood(detect, script, servers, ask) {
+                System::On(proxy) => proxy.server,
+                other => format!("{other:?}"),
+            }
+        };
+        let pac = "http://a/proxy.pac";
+        // Nothing is set, or Windows looks for something and there is nothing.
+        assert_eq!(of(false, "", "", Some("n:1"), Some("p:1")), "Off");
+        assert_eq!(of(true, "", "", None, None), "Off");
+        // The network, then the script, then the address
+        assert_eq!(of(true, pac, "s:1", Some("n:1"), Some("p:1")), "n");
+        assert_eq!(of(true, pac, "s:1", None, Some("p:1;q:2")), "p");
+        assert_eq!(of(true, pac, "s:1", None, None), "s");
+        assert_eq!(of(false, "", "s:1", Some("n:1"), None), "s");
+        // The script says that there is none.
+        assert_eq!(of(false, pac, "s:1", None, Some("")), "Off");
+        // It has failed, or nobody understands it.
+        assert_eq!(of(false, pac, "", None, None), "Unknown");
+        assert_eq!(of(false, pac, "s:1", None, Some("a b c")), "Unknown");
+        assert_eq!(of(false, "", "a b c", None, None), "Unknown");
+    }
+
+    /// No server is asked: the address is none.
+    #[test]
+    fn a_script_that_is_not_there_says_nothing() {
+        assert_eq!(by_script(Some("nonsense")), None);
     }
 
     #[test]

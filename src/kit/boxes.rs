@@ -180,7 +180,7 @@ pub enum Dialog {
     /// Signing out of a site, or of all with zero
     LeaveSite { id: i64, name: String },
     /// Whether to connect through the proxy of a link
-    UseProxy(tdlib_rs::types::Proxy),
+    UseProxy(crate::settings::proxy_ways::Offer),
     /// Whether to take the language of a link, English or Russian
     Language(crate::settings::window::interface::Tongue),
     /// The program has to start anew for a language: lng_sure_save_language
@@ -845,7 +845,7 @@ impl Rustgram {
             Dialog::Names | Dialog::OfferBirthday { .. } => {}
             Dialog::Login(login) => self.do_login(login, window, cx),
             Dialog::Crowd(_) | Dialog::Report(_) | Dialog::Proxies(_) => {}
-            Dialog::UseProxy(proxy) => self.use_proxy(proxy, cx),
+            Dialog::UseProxy(offer) => self.use_proxy(offer.proxy, cx),
             Dialog::Language(tongue) => self.interface_choose(tongue, true, window, cx),
             Dialog::Restart(switch) => self.interface_restart(switch, window, cx),
             Dialog::Contacts(_) | Dialog::Idle(_) => {}
@@ -1288,7 +1288,7 @@ impl Rustgram {
                 let (title, body) = self.crowd_box(crowd, cx);
                 (title, body, "", "lightButtonFg")
             }
-            Dialog::Tune(whose) => (t("lng_ringtones_box_title"), self.tune_box(*whose, cx), "", "lightButtonFg"),
+            Dialog::Tune(whose) => (t("lng_ringtones_box_title"), self.tune_box(*whose, scale, cx), "", "lightButtonFg"),
             Dialog::Saved => (t("own_sections_of_saved_messages"), self.saved_box(scale, cx), "", "lightButtonFg"),
             Dialog::Contacts(contacts) => {
                 let (title, body, action) = self.contacts_box(contacts, cx);
@@ -1418,10 +1418,7 @@ impl Rustgram {
                 let (body, action) = self.proxies_box(proxies, scale, cx);
                 (t("own_proxy"), body, action, "lightButtonFg")
             }
-            Dialog::UseProxy(proxy) => {
-                let note = say("own_connect_to_telegram_through", &[("server", &proxy.server), ("port", &proxy.port)]);
-                (t("own_proxy"), text(note), t("own_connect"), "lightButtonFg")
-            }
+            Dialog::UseProxy(offer) => (t("own_proxy"), self.offer_box(offer, cx), t("own_connect"), "lightButtonFg"),
             Dialog::Language(tongue) => {
                 use crate::kit::lang::t;
                 let words = self.interface_box(tongue);

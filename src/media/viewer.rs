@@ -1394,7 +1394,7 @@ impl Rustgram {
             return;
         };
         let Some(folder) = crate::media::save::downloads() else {
-            cx.reveal_path(&path);
+            crate::app::files::reveal(&path, cx);
             return;
         };
         let copy = cx.background_executor().spawn(async move { crate::media::save::copy_free(&path, &folder) });
@@ -1457,6 +1457,7 @@ impl Rustgram {
 
     fn viewer_moved(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some((room, size, _)) = self.viewer_lie(window) else { return };
+        let apart = !self.viewer_covers();
         let Some(viewer) = &mut self.viewer else { return };
         let far = |from: Point<Pixels>| {
             (event.position.x - from.x).as_f32().abs() + (event.position.y - from.y).as_f32().abs()
@@ -1472,7 +1473,12 @@ impl Rustgram {
             viewer.press = None;
         } else if let Some(press) = viewer.press.as_mut().filter(|press| !press.film) {
             press.moved |= far(press.from) >= DRAG;
-            if press.moved && press.inside {
+            let (_, _, w, h) = room.rect(size, press.place);
+            if press.moved && press.inside && apart && !viewer.full && w <= room.view.0 && h <= room.view.1 {
+                // A picture that is seen whole moves its window: setBodyTitleArea
+                viewer.press = None;
+                crate::app::native::drag(window, cx);
+            } else if press.moved && press.inside {
                 let x = press.place.x + (event.position.x - press.from.x).as_f32();
                 let y = press.place.y + (event.position.y - press.from.y).as_f32();
                 viewer.place = Some(room.kept(size, Place { x, y, ..press.place }));
@@ -1856,7 +1862,7 @@ impl Rustgram {
                                 .cursor_pointer()
                                 .text_color(c("mediaviewTextLinkFg"))
                                 .child(t("lng_mediaview_downloads"))
-                                .on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(&path))),
+                                .on_click(cx.listener(move |_, _, _, cx| crate::app::files::reveal(&path, cx))),
                         )
                         .child(after.to_string()),
                 )
@@ -2139,8 +2145,8 @@ impl Rustgram {
         } else {
             overlay
         };
-        // ponytail: the picture itself drags nothing, in Telegram one that
-        // fits the window does too; Windows would take the clicks on it.
+        // A picture that fits the window drags it too, but Windows would take
+        // the clicks on it: `viewer_moved`.
         let handles = empty_places((vw, vh), (left, top, w, h), caption_top.min(if film { panel_top } else { vh - strip }));
         let handles = handles.into_iter().map(|[x, y, wide, tall]| {
             let place = div().absolute().left(px(x)).top(px(y)).w(px(wide)).h(px(tall));

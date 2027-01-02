@@ -108,7 +108,7 @@ impl Rustgram {
             // Made-up chats ask for no place.
             return self.notify_user(t("own_palette_demo").into(), cx);
         }
-        self.save_as(own::file(&self.layout.folder(), self.layout.themes.dark), cx);
+        self.save_to(own::file(&self.layout.folder(), self.layout.themes.dark), false, cx);
     }
 }
 

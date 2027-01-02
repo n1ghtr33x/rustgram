@@ -3,6 +3,7 @@
 pub mod accounts;
 mod counter;
 pub mod entry;
+pub mod files;
 pub mod hello;
 pub mod hidden;
 pub mod keys;
