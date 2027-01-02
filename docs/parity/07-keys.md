@@ -78,7 +78,7 @@
 | Ctrl+Alt+Home, Ctrl+Alt+End | Первый и последний чат | главное окно | core/shortcuts.cpp:586-587; dialogs/dialogs_inner_widget.cpp:6954-6959 | app/keys.rs:1283 | есть | работает (проверено в латинской и русской раскладке) | – | – |
 | Ctrl+Tab, Ctrl+Shift+Tab (Ctrl удерживается) | Быстрый переключатель: сетка недавних чатов, отпускание Ctrl открывает выбранный | главное окно | core/shortcuts.cpp:990-1070; window/window_chat_switch_process.cpp:243-282; boxes/keys_legend.cpp:251-252 | app/switcher.rs:141, 195, 246 | есть | работает (проверено в латинской и русской раскладке) | – | – |
 | В переключателе: ← → ↑ ↓, Enter, Esc, Ctrl+Q | Перемещение, выбор, отмена, убрать чат из недавних | переключатель чатов | window/window_chat_switch_process.cpp:246-281; core/shortcuts.cpp:32-38 | app/switcher.rs:222 | есть | работает (не буквы; Ctrl+Q по месту клавиши) | – | – |
-| Ctrl+Tab, Ctrl+Shift+Tab | Следующая и предыдущая папка | окно «Переслать» и «Поделиться» | ui/widgets/chat_filters_tabs_strip.cpp:601-619; boxes/share_box.cpp:477 | messages/passing.rs:475 | есть | работает (не буква) | – | – |
+| Ctrl+Tab, Ctrl+Shift+Tab | Следующая и предыдущая папка | окно «Переслать» и «Поделиться» | ui/widgets/chat_filters_tabs_strip.cpp:601-619; boxes/share_box.cpp:477 | messages/passing.rs:497 | есть | работает (не буква) | – | – |
 | Ctrl+0 | «Избранное» | главное окно | core/shortcuts.cpp:615; dialogs/dialogs_inner_widget.cpp:6960-6966 | app/keys.rs:49-50 | есть | работает (цифра) | | – |
 | Ctrl+1…Ctrl+8 | Закреплённый чат по номеру | главное окно, когда сочетание не занято папками | core/shortcuts.cpp:595-602; dialogs/dialogs_inner_widget.cpp:7008-7037 | app/keys.rs:1032, 1243 (когда папок нет) | есть | работает (проверено в латинской и русской раскладке) | – | – |
 | Ctrl+1, Ctrl+2…Ctrl+7 | «Все чаты» и папки 1–6 | главное окно, есть папки | core/shortcuts.cpp:604-610; dialogs/dialogs_inner_widget.cpp:6976-7005 | app/keys.rs:51-59 | есть | работает (цифра) | | – |
@@ -100,7 +100,7 @@
 | Esc | Сбросить поиск, выйти из темы-форума и архива | список чатов | dialogs/dialogs_widget.cpp:4969-4970 | ui/frame.rs:356-452 | есть | работает (не буква) | – | – |
 | Backspace или Tab в пустом поле поиска | Закрыть поиск | поле поиска | dialogs/dialogs_widget.cpp:4978-4983 | ui/chat_list.rs:99 | есть | работает (не буква) | – | – |
 | Ctrl+F без открытого чата | Фокус в поле поиска по чатам | главное окно | core/shortcuts.cpp:577; dialogs/dialogs_widget.cpp:1859-1880 | app/keys.rs:1020 | есть | работает (проверено в латинской и русской раскладке) | – | – |
-| ↑ ↓ ← → | Перемещение по подсказкам поиска: недавние, частые контакты | открыт пустой поиск | dialogs/dialogs_widget.cpp:4986-4991; dialogs/ui/dialogs_suggestions.cpp:2156-2254; dialogs/ui/top_peers_strip.cpp:548-585 | chats/recent.rs:220; ui/chat_list.rs | есть | работает (не буква) | – | – |
+| ↑ ↓ ← → | Перемещение по подсказкам поиска: недавние, частые контакты | открыт пустой поиск | dialogs/dialogs_widget.cpp:4986-4991; dialogs/ui/dialogs_suggestions.cpp:2156-2254; dialogs/ui/top_peers_strip.cpp:548-585 | chats/recent.rs:221; ui/chat_list.rs | есть | работает (не буква) | – | – |
 | PgUp, PgDn | Подсказки поиска на страницу | открыт пустой поиск | dialogs/dialogs_widget.cpp:4992-4997 | app/keys.rs:1314; ui/chat_list.rs:96, :108 | есть | работает (не буква) | – | – |
 
 ### История сообщений (открытый чат)
@@ -109,7 +109,7 @@
 |---|---|---|---|---|---|---|---|---|
 | Ctrl+F | Поиск в открытом чате | чат | core/shortcuts.cpp:577; history/history_widget.cpp:2909-2912 | ui/frame.rs:254-258; search/finder.rs:126-135 | есть | работает (буква по VK латинская; ветка «а» лишняя) | | – |
 | Клавиши Search и Find | Поиск | чат | core/shortcuts.cpp:578-579 | — | невозможно | — | GPUI 0.3.0 таких клавиш не отдаёт: `VK_BROWSER_SEARCH` нет в таблице `parse_immutable` (gpui_platform_windows-0.3.0/src/events.rs:1593-1642), знака у них нет, поэтому `get_key_from_vkey` (keyboard.rs:162-173) возвращает `None`, и нажатие теряется; своего перехвата сообщений главного окна в программе нет | – |
-| Ctrl+F | Поиск в журнале действий, в закреплённых, в профиле (участники, медиа) | разделы | history/admin_log/history_admin_log_section.cpp:541; history/view/history_view_pinned_section.cpp:359; info/info_wrap_widget.cpp:281 | app/keys.rs:1440; search/finder.rs:233; people/media.rs:254 | есть | работает (не буква) | профиль своего фокуса не имеет: клавиша относится к нему, когда он закрывает чат или мышь над ним | – |
+| Ctrl+F | Поиск в журнале действий, в закреплённых, в профиле (участники, медиа) | разделы | history/admin_log/history_admin_log_section.cpp:541; history/view/history_view_pinned_section.cpp:359; info/info_wrap_widget.cpp:281 | app/keys.rs:1473; search/finder.rs:233; people/media.rs:254 | есть | работает (не буква) | профиль своего фокуса не имеет: клавиша относится к нему, когда он закрывает чат или мышь над ним; если искать там нечего, открывается поиск по чату | – |
 | Esc | По очереди: закрыть поиск, снять выбор сообщений, отменить inline-бота, отменить правку (с вопросом, если текст изменён), убрать пересылку, закрыть подсказки, убрать ответ, спросить про отмену записи, выйти из чата | чат | history/history_widget.cpp:11750-11796 | ui/frame.rs:356-452 (вопрос при отмене изменённой правки: 413) | есть | работает (не буква) | – | – |
 | PgUp, PgDn | Прокрутка истории на страницу | чат, в том числе из поля ввода | history/history_widget.cpp:9932-9935; history/view/controls/history_view_compose_controls.cpp:3361-3366 | app/keys.rs:1226 | есть | работает (не буква) | – | – |
 | ↑, ↓ | Прокрутка истории на строку | чат, поле непустое или фокус на истории | history/history_widget.cpp:9936-9945 | app/keys.rs:1226 (пока фокус не в поле) | есть | работает (не буква) | – | – |
@@ -121,10 +121,10 @@
 | Ctrl+C | Копировать выделенный текст или выбранные сообщения | чат | history/history_inner_widget.cpp:4486-4488 | ui/frame.rs:304-317 | есть | работает | – | – |
 | Ctrl+Shift+C | Копировать вместе с текстом, распознанным на картинках | чат | history/history_inner_widget.cpp:4489-4491; history/view/history_view_copy_selection.cpp:361-370 | — | нет | — | распознавание текста на изображениях | L |
 | Delete, Backspace | Удалить выбранные сообщения (с подтверждением) | чат, есть выбор | history/history_inner_widget.cpp:4498-4503 | app/keys.rs:1198 | есть | работает (не буква) | – | – |
-| Shift+← / →, Shift+Home / End | Расширить выделение текста в сообщении | чат, есть выделение | history/history_inner_widget.cpp:4504-4520; history/view/history_view_keyboard_text_selection.cpp:17-67; boxes/keys_legend.cpp:359-360 | app/keys.rs:1453; messages/rich.rs:198 | есть | работает (не буква) | – | – |
+| Shift+← / →, Shift+Home / End | Расширить выделение текста в сообщении | чат, есть выделение | history/history_inner_widget.cpp:4504-4520; history/view/history_view_keyboard_text_selection.cpp:17-67; boxes/keys_legend.cpp:359-360 | app/keys.rs:1486; messages/rich.rs:198 | есть | работает (не буква) | – | – |
 | Ctrl+Space | Меню подсвеченного сообщения | чат | core/shortcuts.cpp:620; history/view/history_view_context_menu.cpp:1837-1839; history/view/history_view_list_widget.cpp:4588-4590 | ui/message_menu.rs:106 | есть | работает (не буква) | – | – |
 | Ctrl+R | Начать запись голосового с фиксацией | фокус в чате | core/shortcuts.cpp:626; history/history_widget.cpp:2961-2979 | app/keys.rs:1084; media/record_bar.rs:440 | есть | работает (проверено в латинской и русской раскладке) | – | – |
-| Ctrl+S | Отложить набранное сообщение и вернуть его | чат | core/shortcuts.cpp:628; history/history_widget.cpp:2954-2960; boxes/send_files_box.cpp:1002 | app/keys.rs:1596, app/keys.rs:1616; кнопка: messages/history.rs:944 | есть | работает (проверено в латинской и русской раскладке) | у кнопки нет меню по правой кнопке (удалить, отправить не доставая) и анимации стрелки | – |
+| Ctrl+S | Отложить набранное сообщение и вернуть его | чат | core/shortcuts.cpp:628; history/history_widget.cpp:2954-2960; boxes/send_files_box.cpp:1002 | app/keys.rs:1630, app/keys.rs:1649; кнопка: messages/history.rs:944 | есть | работает (проверено в латинской и русской раскладке) | у кнопки нет меню по правой кнопке (удалить, отправить не доставая) и анимации стрелки | – |
 | Команда «Scheduled messages» (без сочетания) | Открыть отложенные | чат | history/history_widget.cpp:2918-2925 | app/keys.rs:1059 (без сочетания по умолчанию) | есть | работает | – | – |
 | Команды «Just send», «Silent send», «Schedule» (без сочетаний) | Отправить, без звука, позже | поле ввода | menu/menu_send.cpp:946-975 | app/keys.rs:1066-1078 (без сочетаний по умолчанию) | есть | работает | – | – |
 | Команда «Toggle link preview» (без сочетания) | Включить или убрать превью ссылки | поле ввода | history/history_widget.cpp:2939-2953 | app/keys.rs:1079; messages/link_bar.rs:82 (без сочетания по умолчанию) | есть | работает | – | – |
@@ -178,8 +178,8 @@
 | Tab | Принять подсказку; команду бота вписать без отправки | открыты подсказки | chat_helpers/emoji_suggestions_widget.cpp:484-488; chat_helpers/field_autocomplete.cpp:2069, 2105 | ui/conversation.rs:514-518; messages/hints.rs:270-292 | есть | работает (не буква) | | – |
 | Esc | Закрыть подсказки | открыты подсказки | history/history_widget.cpp:11778-11779; chat_helpers/emoji_suggestions_widget.cpp:1117 | ui/frame.rs:264 | есть | работает (не буква) | | – |
 | Space; Enter | Прослушать запись и пауза; отправить запись | записанное голосовое до отправки | history/view/controls/history_view_voice_record_bar.cpp:4052-4070 | media/record_bar.rs:845 | есть | работает (не буква) | – | – |
-| Ctrl+E; Ctrl+O | Открыть редактор фото; заменить файл | окно правки подписи | boxes/edit_caption_box.cpp:1416-1424 | app/keys.rs:1155 | есть | работает (буква по VK латинская) | – | – |
-| Enter; Ctrl+O; Esc | Отправить; добавить файл; снять выделение | окно отправки файлов | boxes/send_files_box.cpp:2827-2843 | app/keys.rs:1155, app/keys.rs:1378 | есть | работает (буква по VK латинская) | снимать выделение нечему: файлы в окне отправки не выделяются | – |
+| Ctrl+E; Ctrl+O | Открыть редактор фото; заменить файл | окно правки подписи | boxes/edit_caption_box.cpp:1416-1424 | app/keys.rs:1185 | есть | работает (буква по VK латинская) | – | – |
+| Enter; Ctrl+O; Esc | Отправить; добавить файл; снять выделение | окно отправки файлов | boxes/send_files_box.cpp:2827-2843 | app/keys.rs:1185, app/keys.rs:1411 | есть | работает (буква по VK латинская) | снимать выделение нечему: файлы в окне отправки не выделяются | – |
 
 ### Просмотр медиа
 
@@ -245,7 +245,7 @@
 
 | Сочетание | Действие | Контекст | Эталон | Rustgram | Статус | Русская раскладка в Rustgram | Чего не хватает | Объём |
 |---|---|---|---|---|---|---|---|---|
-| ↑, ↓, Enter, Space, ←, →, Esc | Ходить по пунктам (по кругу, пропуская выключенные), выбрать, открыть и закрыть подменю | любое выпадающее меню | lib_ui/ui/widgets/menu/menu.cpp:332-361 (↑ ↓), lib_ui/ui/widgets/menu/menu_action.cpp:223-233 (Enter, Space), lib_ui/ui/widgets/popup_menu.cpp:680-703 (Esc, ←, →), lib_ui/ui/widgets/dropdown_menu.cpp:157-170 | ui/widgets.rs:320, ui/widgets.rs:227; прокрутка: kit/scroll.rs:537 | есть | работает (не буква) | вложенное меню открывается на месте внешнего; после ← фокус в начале списка, а не на пункте, из которого вышли | – |
+| ↑, ↓, Enter, Space, ←, →, Esc | Ходить по пунктам (по кругу, пропуская выключенные), выбрать, открыть и закрыть подменю | любое выпадающее меню | lib_ui/ui/widgets/menu/menu.cpp:332-361 (↑ ↓), lib_ui/ui/widgets/menu/menu_action.cpp:223-233 (Enter, Space), lib_ui/ui/widgets/popup_menu.cpp:680-703 (Esc, ←, →), lib_ui/ui/widgets/dropdown_menu.cpp:157-170 | ui/widgets.rs:320, ui/widgets.rs:227; прокрутка: kit/scroll.rs:545 | есть | работает (не буква) | вложенное меню открывается на месте внешнего; после ← фокус в начале списка, а не на пункте, из которого вышли | – |
 | ←, →, Enter, Space | Оценить расшифровку голосового | пункт меню с оценкой | menu/menu_item_rate_transcribe.cpp:171-199 | — | нет | — | самого пункта с оценкой нет: расшифровка показывается отдельным окном (media/speech.rs), а не в сообщении | S |
 
 ### Панель эмодзи, стикеров и реакций
@@ -260,10 +260,10 @@
 
 | Сочетание | Действие | Контекст | Эталон | Rustgram | Статус | Русская раскладка в Rustgram | Чего не хватает | Объём |
 |---|---|---|---|---|---|---|---|---|
-| ↑, ↓, PgUp, PgDn, ←, →, Enter, Space | Ходить по пунктам настроек и нажимать их | настройки | settings/settings_key_navigation.cpp:107-240 | ui/frame.rs:616; kit/scroll.rs:555, kit/scroll.rs:537; окошки памяти, батареи и автозагрузки: media/boxes.rs:149 | есть | работает (не буква) | – | – |
+| ↑, ↓, PgUp, PgDn, ←, →, Enter, Space | Ходить по пунктам настроек и нажимать их | настройки | settings/settings_key_navigation.cpp:107-240 | ui/frame.rs:616; kit/scroll.rs:563, kit/scroll.rs:545; окошки памяти, батареи и автозагрузки: media/boxes.rs:149 | есть | работает (не буква) | – | – |
 | ↑, ↓, PgUp, PgDn | Результаты поиска по настройкам | поиск в настройках | settings/settings_search.cpp:180-183, 357-368 | settings/window/search.rs:312, :484; ui/frame.rs:607 | есть | работает (не буква) | – | – |
 | Esc | Назад в настройках и профиле | настройки, профиль | info/info_wrap_widget.cpp:1155 | ui/frame.rs:281-282, 308 | есть | работает (не буква) | | – |
-| ↑, ↓, PgUp, PgDn | Прокрутка содержимого профиля | профиль | info/info_content_widget.cpp:490-493 | app/keys.rs:1434; kit/scroll.rs:628 | есть | работает (не буква) | профиль своего фокуса не имеет: клавиши его, когда он закрывает чат или мышь над ним | – |
+| ↑, ↓, PgUp, PgDn | Прокрутка содержимого профиля | профиль | info/info_content_widget.cpp:490-493 | app/keys.rs:1467; kit/scroll.rs:636 | есть | работает (не буква) | профиль своего фокуса не имеет: клавиши его, когда он закрывает чат или мышь над ним | – |
 | Ctrl и «+», «=»; Ctrl и «−» | Размер плиток в общих медиа | профиль, медиа | info/media/info_media_widget.cpp:198-208 | — | нет | — | изменение размера плиток | S |
 
 ### Код-пароль и вход
@@ -422,7 +422,7 @@
 | Колесо над кнопкой громкости | Изменить громкость | полоса плеера | media/player/media_player_widget.cpp:199-204 | media/player_bar.rs:805 | есть | – | – |
 | Свайп «назад» | Назад в профиле и настройках | профиль, настройки | info/info_content_widget.cpp:574-635; info/profile/info_profile_top_bar.cpp:2013-2052 | chats/swipe.rs:581 (`swipe_area`, цель `Back`); people/profile.rs:372, 408; settings/window/main_page.rs:177: на шаг назад, а с первой страницы закрывает, как в эталоне | частично | нужна короткая остановка пальцев, как у свайпа по чату; проверено на подставленных событиях, без настоящего тачпада | S |
 | Свайп по главному меню | Закрыть боковое меню | главное меню | window/window_main_menu.cpp:1084-1112 | chats/swipe.rs:581 (цель `Shut`); people/profile.rs:1407 | частично | то же | S |
-| Средняя кнопка по строке участника | Открыть в новом окне | списки людей | boxes/peer_list_box.cpp:2026 | people/contacts.rs:396; chats/recent.rs:297; search/global.rs:463 | есть | в эталоне её слушают только контакты и предложения поиска (contacts_box.cpp:188, dialogs_suggestions.cpp:905); в списке участников она ничего не делает | – |
+| Средняя кнопка по строке участника | Открыть в новом окне | списки людей | boxes/peer_list_box.cpp:2026 | people/contacts.rs:396; chats/recent.rs:298; search/global.rs:463 | есть | в эталоне её слушают только контакты и предложения поиска (contacts_box.cpp:188, dialogs_suggestions.cpp:905); в списке участников она ничего не делает | – |
 | Правая кнопка по участнику | Меню участника | профиль группы | boxes/peer_list_box.cpp:2092-2096 | people/profile.rs:719 | есть | | – |
 | Протяжка и двойной клик в общих медиа | Выбрать несколько; перетащить для порядка | профиль, медиа | info/media/info_media_list_widget.cpp:1445-1459, 2249-2438 | — | нет | выбор протяжкой в сетке медиа | M |
 | Наведение и протяжка по графику | Значения точки; сдвиг окна обзора | статистика | statistics/chart_widget.cpp:248-254 | groups/stats.rs:800, groups/stats.rs:1043 | есть | | – |
