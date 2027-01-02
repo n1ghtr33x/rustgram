@@ -204,6 +204,12 @@ pub fn bill(this: &Rustgram, invoice: InputInvoice, _: &mut Context<Rustgram>) -
             let (title, about) = (t("lng_premium_summary_title"), t("lng_premium_summary_user_about"));
             Page::Invoice(Box::new(demo_checkout(invoice, title, about, (0, "Telegram".into()))))
         }
+        InputInvoice::Telegram(types::InputInvoiceTelegram {
+            purpose: TelegramPaymentPurpose::PremiumGiveaway(_) | TelegramPaymentPurpose::StarGiveaway(_),
+        }) => {
+            let (title, about) = (t("lng_boosts_get_boosts"), t("lng_boosts_get_boosts_subtext"));
+            Page::Invoice(Box::new(demo_checkout(invoice, title, about, (0, "Telegram".into()))))
+        }
         InputInvoice::Telegram(_) => {
             let check = demo_checkout(invoice, "Звёзды Telegram", "Пополнение баланса", (0, "Telegram".into()));
             Page::Invoice(Box::new(check))

@@ -600,6 +600,10 @@ pub fn cross(serial: u64, cx: &mut Context<Rustgram>) -> Stateful<Div> {
 
 /// The same over a colour of its own
 pub fn cross_of(serial: u64, color: &'static str, cx: &mut Context<Rustgram>) -> Stateful<Div> {
+    cross_sign(color).on_click(cx.listener(move |this, _, window, cx| this.star_close(serial, window, cx)))
+}
+
+pub fn cross_sign(color: &'static str) -> Stateful<Div> {
     div()
         .id("star-cross")
         .absolute()
@@ -613,7 +617,6 @@ pub fn cross_of(serial: u64, color: &'static str, cx: &mut Context<Rustgram>) ->
         .cursor_pointer()
         .hover(|s| s.bg(c("windowBgOver")))
         .child(icon("box_button_close", c(color), pixels()))
-        .on_click(cx.listener(move |this, _, window, cx| this.star_close(serial, window, cx)))
 }
 
 /// boostCenteredTitle

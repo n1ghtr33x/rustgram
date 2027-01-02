@@ -8,6 +8,7 @@ pub mod boost;
 mod boosters;
 pub mod code;
 pub mod colors;
+pub mod create;
 pub mod demo;
 pub mod draw;
 pub mod giveaway;
@@ -42,6 +43,7 @@ pub enum Sheet {
     Boost(boost::Boosts),
     Boosters(boosters::Boosters),
     Colors(colors::Colors),
+    Create(create::Making),
 }
 
 /// GiftDuration: for how long Premium is given, by its months or its days
@@ -134,6 +136,7 @@ impl Rustgram {
             Sheet::Boost(boosts) => self.boost_box(bill, boosts, cx),
             Sheet::Boosters(page) => self.boosters_box(bill, page, cx),
             Sheet::Colors(colors) => self.colors_box(bill, colors, cx),
+            Sheet::Create(making) => self.raffle_new_box(bill, making, cx),
         }
     }
 
@@ -148,6 +151,7 @@ impl Rustgram {
             Sheet::Boosters(_) => {}
             Sheet::Boost(boosts) => self.premium_boost(serial, boosts, window, cx),
             Sheet::Colors(colors) => self.premium_color(serial, colors, window, cx),
+            Sheet::Create(making) => self.premium_make(serial, making, window, cx),
         }
     }
 

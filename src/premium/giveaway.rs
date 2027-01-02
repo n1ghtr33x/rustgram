@@ -195,7 +195,7 @@ impl Raffle {
 }
 
 /// The flag of a country as an emoji, by its two letters
-fn flag(code: &str) -> String {
+pub fn flag(code: &str) -> String {
     let letter = |letter: char| char::from_u32(0x1F1E6 + (letter.to_ascii_uppercase() as u32 - 'A' as u32));
     code.chars().filter(char::is_ascii_alphabetic).filter_map(letter).collect()
 }

@@ -1,8 +1,9 @@
 //! The boosts of a chat for those who run it: how far it is, who has boosted
-//! it and for how long, and the link. Nothing here changes anything.
+//! it and for how long, and the link. Nothing here changes anything; a
+//! giveaway is made in a box of its own.
 //! info/channel_statistics/boosts/info_boosts_inner_widget.cpp
 
-use super::{Sheet, draw, link_field};
+use super::{Sheet, create::prepaid_row, link_field};
 use crate::{
     kit::{
         boxes::Dialog,
@@ -128,6 +129,10 @@ impl Rustgram {
             return self.premium_open(Sheet::Boosters(page), window, cx);
         };
         let serial = self.star_open(Page::Premium(Box::new(Sheet::Boosters(page))), window, cx);
+        self.boosters_read(serial, chat, client, cx);
+    }
+
+    fn boosters_read(&mut self, serial: u64, chat: i64, client: i32, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let status = functions::get_chat_boost_status(chat, client).await;
             let link = functions::get_chat_boost_link(chat, client).await;
@@ -204,7 +209,7 @@ impl Rustgram {
             div().px(px(22.)).flex().flex_wrap().children(numbers).into_any_element(),
             gap().into_any_element(),
         ];
-        body.extend(prepaid(status));
+        body.extend(self.boosters_prepaid(page.chat, status, cx));
         body.extend(self.boosters_lists(serial, page, group, cx));
         if !page.link.is_empty() {
             let (copied, shared) = (page.link.clone(), page.link.clone());
@@ -222,9 +227,57 @@ impl Rustgram {
                 note(t(about)).into_any_element(),
             ]);
         }
+        // FillGetBoostsButton
+        if self.chat(page.chat).is_some_and(|chat| chat.power.owner || chat.power.post || group) {
+            let chat = page.chat;
+            let about = if group { "lng_boosts_get_boosts_subtext_group" } else { "lng_boosts_get_boosts_subtext" };
+            let sign = icon("settings_gift", c("lightButtonFg"), pixels());
+            let get = plain_row("boosters-get").justify_start().gap(px(18.)).text_color(c("lightButtonFg"));
+            let get = get.child(sign).child(t("lng_boosts_get_boosts"));
+            body.extend([
+                gap().into_any_element(),
+                get.on_click(cx.listener(move |this, _, window, cx| this.giveaway_make(chat, None, window, cx))).into_any_element(),
+                note(t(about)).into_any_element(),
+            ]);
+        }
         let told = self.star_told(bill).map(|told| told.pt(px(10.)));
         let list = div().id("boosters").max_h(px(560.)).overflow_y_scroll().children(body);
         sheet.child(scroll::scrolled("boosters-scroll", list, |bar| bar.solid())).children(told)
+    }
+
+    /// The giveaways that are paid for and have not begun
+    fn boosters_prepaid(&self, chat: i64, status: &types::ChatBoostStatus, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if status.prepaid_giveaways.is_empty() {
+            return Vec::new();
+        }
+        let rows = status.prepaid_giveaways.iter().enumerate().map(|(at, one)| {
+            let made = one.clone();
+            prepaid_row(one, at).on_click(cx.listener(move |this, _, window, cx| {
+                this.giveaway_make(chat, Some(made.clone()), window, cx)
+            }))
+        });
+        vec![
+            head(t("lng_boosts_prepaid_giveaway_title")).into_any_element(),
+            div().children(rows).into_any_element(),
+            note(t("lng_boosts_prepaid_giveaway_title_subtext")).into_any_element(),
+            gap().into_any_element(),
+        ]
+    }
+
+    /// Reads the page of a chat anew, if it is open: something has changed.
+    pub fn boosters_again(&mut self, chat: i64, cx: &mut Context<Self>) {
+        let serial = self.open_box(|dialog| match dialog {
+            Dialog::Pay(bill) => match &bill.page {
+                Page::Premium(sheet) if matches!(&**sheet, Sheet::Boosters(page) if page.chat == chat) => Some(&mut bill.serial),
+                _ => None,
+            },
+            _ => None,
+        });
+        let (Some(serial), Some(client)) = (serial.copied(), self.client()) else { return };
+        if let Some(page) = self.boosters(serial) {
+            page.books = Default::default();
+        }
+        self.boosters_read(serial, chat, client, cx);
     }
 
     /// AddBoostsList, with tabs if there are gifts among them
@@ -343,7 +396,7 @@ impl Rustgram {
 }
 
 /// How many boosts, on a pill with the sign: boostsListBadge…
-fn badge(count: i32) -> Div {
+pub fn badge(count: i32) -> Div {
     div()
         .flex_none()
         .h(px(16.))
@@ -357,46 +410,6 @@ fn badge(count: i32) -> Div {
         .text_size(px(11.))
         .child(icon("stories_boost_mini", c("premiumButtonFg"), pixels()))
         .child(count.to_string())
-}
-
-/// The giveaways that are paid for and have not begun
-fn prepaid(status: &types::ChatBoostStatus) -> Vec<AnyElement> {
-    if status.prepaid_giveaways.is_empty() {
-        return Vec::new();
-    }
-    let rows = status.prepaid_giveaways.iter().map(|one| {
-        let winners = i64::from(one.winner_count);
-        let (name, about, boosts) = match &one.prize {
-            enums::GiveawayPrize::Premium(prize) => (
-                tn("lng_boosts_prepaid_giveaway_quantity", winners, &[]),
-                tn("lng_boosts_prepaid_giveaway_moths", prize.month_count.into(), &[]),
-                one.boost_count,
-            ),
-            enums::GiveawayPrize::Stars(prize) => {
-                let amount = tn("lng_prize_credits_amount", prize.star_count, &[]);
-                (
-                    t("lng_boosts_prepaid_giveaway_single").to_string(),
-                    tn("lng_boosts_prepaid_giveaway_credits_status", winners, &[("amount", &amount)]),
-                    one.boost_count,
-                )
-            }
-        };
-        let round = div().flex_none().size(px(42.)).rounded_full().flex().items_center().justify_center().relative();
-        let face = round.child(draw::gradient(21.)).child(div().relative().child(icon("settings_gift", c("premiumButtonFg"), pixels())));
-        div().h(px(52.)).pl(px(18.)).pr(px(22.)).flex().items_center().gap(px(10.)).child(face).child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(name))
-                .child(div().text_color(c("windowSubTextFg")).truncate().child(about)),
-        ).when(boosts > 0, |el| el.child(badge(boosts)))
-    });
-    vec![
-        head(t("lng_boosts_prepaid_giveaway_title")).into_any_element(),
-        div().children(rows).into_any_element(),
-        div().h(px(7.)).into_any_element(),
-        gap().into_any_element(),
-    ]
 }
 
 impl Boosters {

@@ -488,7 +488,7 @@ impl Rustgram {
     }
 
     /// Makes a box of the form that Telegram has given.
-    fn bill_page(
+    pub fn bill_page(
         &mut self,
         form: types::PaymentForm,
         invoice: InputInvoice,
@@ -1056,6 +1056,7 @@ impl Rustgram {
         self.notify_user(tf("lng_payments_success", &values).replace("**", ""), cx);
         if matches!(check.invoice, InputInvoice::Telegram(_)) {
             self.star_packed(window, cx);
+            self.giveaway_paid(&check.invoice, window, cx);
         }
     }
 
@@ -1392,6 +1393,12 @@ pub fn demo_checkout(invoice: InputInvoice, title: &str, about: &str, seller: (i
         }
         InputInvoice::Telegram(types::InputInvoiceTelegram { purpose: TelegramPaymentPurpose::PremiumGift(gift) }) => {
             (gift.currency.clone(), gift.amount)
+        }
+        InputInvoice::Telegram(types::InputInvoiceTelegram { purpose: TelegramPaymentPurpose::PremiumGiveaway(plan) }) => {
+            (plan.currency.clone(), plan.amount)
+        }
+        InputInvoice::Telegram(types::InputInvoiceTelegram { purpose: TelegramPaymentPurpose::StarGiveaway(pack) }) => {
+            (pack.currency.clone(), pack.amount)
         }
         _ => ("RUB".into(), 249_000),
     };

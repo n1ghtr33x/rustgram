@@ -176,6 +176,7 @@ impl Rustgram {
             };
         };
         let slug = gift.slug;
+        // PLACE OF PAYMENT: the code is spent on this account.
         let request = functions::apply_premium_gift_code(slug.clone(), client);
         self.star_wait(serial, request, window, cx, move |this, answer, window, cx| match answer {
             Ok(_) => this.premium_code_used(serial, model::now(), cx),

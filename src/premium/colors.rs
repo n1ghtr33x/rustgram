@@ -625,7 +625,7 @@ impl Rustgram {
         let view = cx.weak_entity();
         want(Some(&EmojiRow::Custom(items.clone())), &self.files, &view, cx);
         let motions = self.motions.of(crate::media::power::EMOJI_PANEL);
-        let side = (WIDE - 2. * MARGIN) / 8.;
+        let side = ((WIDE - 2. * MARGIN) / 8.).floor();
         let put = move |id: i64| {
             move |this: &mut Self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
                 if !this.panel_looked() {
@@ -650,6 +650,10 @@ impl Rustgram {
                 .on_click(cx.listener(put(item.custom)))
         });
         let grid = div().px(px(MARGIN)).pb(px(8.)).flex().flex_wrap().child(off).children(cells);
+        // One that is held is shown large until the mouse lets go.
+        let grid = grid
+            .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.panel_release(cx)))
+            .on_mouse_up_out(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| this.panel_release(cx)));
         rows.push(grid.into_any_element());
         rows
     }

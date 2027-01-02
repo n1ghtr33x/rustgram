@@ -19,6 +19,7 @@ impl Rustgram {
                 let about = crate::kit::lang::maybe(&format!("lng_premium_summary_about_{name}")).unwrap_or_default();
                 self.premium_needed(name, about.into(), cx)
             }
+            Some(("giveaway", chat)) => self.giveaway_make(chat.parse().unwrap_or(9300), None, window, cx),
             Some(("colors", chat)) => self.ask_colors(chat.parse().ok(), window, cx),
             Some(("limit", kind)) => {
                 use super::limits::Kind;
