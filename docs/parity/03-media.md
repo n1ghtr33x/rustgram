@@ -23,17 +23,17 @@
 | Удалить из просмотра | media/view/media_view_overlay_widget.cpp:3834 | media/viewer_menu.rs:333 | есть | – | – | повседневное |
 | «Показать все фото/файлы» (переход в общие медиа) | media/view/media_view_overlay_widget.cpp:3896 | media/viewer_menu.rs:349; people/media.rs:280 | есть | – | – | редкое |
 | «Показать в папке» из просмотра | media/view/media_view_overlay_widget.cpp:3803 | media/viewer_menu.rs:319 | есть | – | – | редкое |
-| Поделиться видео с отметкой времени | media/view/media_view_overlay_widget.cpp:3670 | media/viewer_more.rs:251; messages/forward.rs:320 | есть | – | – | редкое |
-| Стикеры, прикреплённые к фото | media/view/media_view_overlay_widget.cpp:4027 | media/viewer_more.rs:268, :300 | есть | – | – | редкое |
-| Создать стикер из открытого фото | media/view/media_view_overlay_widget.cpp:2456, boxes/sticker_creator_box.cpp:912 | media/viewer_more.rs:444; stickers/sticker_maker.rs:130 | частично | стикер делается из всей картинки: нет редактора перед созданием с обрезкой по форме и рисованием (эталон: boxes/sticker_creator_box.cpp:173, :932) | M | редкое |
-| Подпись под медиа | media/view/media_view_overlay_widget.cpp:4484, :7701 | media/viewer.rs:1680; media/viewer_more.rs:104 | есть | – | – | повседневное |
+| Поделиться видео с отметкой времени | media/view/media_view_overlay_widget.cpp:3670 | media/viewer_more.rs:252; messages/forward.rs:320 | есть | – | – | редкое |
+| Стикеры, прикреплённые к фото | media/view/media_view_overlay_widget.cpp:4027 | media/viewer_more.rs:276, :317 | есть | – | – | редкое |
+| Создать стикер из открытого фото | media/view/media_view_overlay_widget.cpp:2456, boxes/sticker_creator_box.cpp:912 | media/viewer_more.rs:464; stickers/sticker_maker.rs:130 | частично | стикер делается из всей картинки: нет редактора перед созданием с обрезкой по форме и рисованием (эталон: boxes/sticker_creator_box.cpp:173, :932) | M | редкое |
+| Подпись под медиа | media/view/media_view_overlay_widget.cpp:4484, :7701 | media/viewer.rs:1707; media/viewer_more.rs:104 | есть | – | – | повседневное |
 | Имя отправителя и дата внизу; клик по ним | media/view/media_view_overlay_widget.cpp:1865, :1881, :4466 | media/viewer.rs:1815, :1836, :1850 | есть | – | – | вид |
 | Полоса миниатюр альбома | media/view/media_view_group_thumbs.cpp:40, media/view/media_view_overlay_widget.cpp:4634 | media/viewer_thumbs.rs:76, :137, :154 | есть | – | – | вид |
-| Просмотр фото профиля с листанием | media/view/media_view_overlay_widget.cpp:4284 | media/viewer_more.rs:339, :390, :432, :403; messages/about.rs:551 | есть | – | – | повседневное |
-| Фото из превью ссылки и Instant View в просмотре | media/view/media_view_overlay_widget.cpp:4343, :4416 | media/viewer_more.rs:202, :215; messages/previews.rs:44 | частично | видео из альбома за ссылкой не листаются (linkPreviewAlbumMediaVideo, api.tl:3930), они открываются вместе со страницей | S | редкое |
-| Картинка, отправленная файлом, открывается в просмотре | media/view/media_view_overlay_widget.cpp:5058 | media/viewer.rs:353; media/viewer_more.rs:221; media/viewer_list.rs:96; media/playback.rs:60 | есть | – | – | повседневное |
+| Просмотр фото профиля с листанием | media/view/media_view_overlay_widget.cpp:4284 | media/viewer_more.rs:356, :410, :452, :423; messages/about.rs:551 | есть | – | – | повседневное |
+| Фото из превью ссылки и Instant View в просмотре | media/view/media_view_overlay_widget.cpp:4343, :4416 | media/viewer_more.rs:203, :216; messages/previews.rs:44 | частично | видео из альбома за ссылкой не листаются (linkPreviewAlbumMediaVideo, api.tl:3930), они открываются вместе со страницей | S | редкое |
+| Картинка, отправленная файлом, открывается в просмотре | media/view/media_view_overlay_widget.cpp:5058 | media/viewer.rs:353; media/viewer_more.rs:222; media/viewer_list.rs:55; media/playback.rs:61 | есть | – | – | повседневное |
 | GIF во весь экран | media/view/media_view_overlay_widget.cpp:5058 | media/viewer.rs:269, :423, :1078; media/playback.rs:551 | есть | – | – | редкое |
-| Исчезающие фото и видео (с таймером) | media/view/media_view_overlay_widget.cpp:1331, :1408 | media/viewer.rs:1949; media/viewer_more.rs:120 | есть | – | – | редкое |
+| Исчезающие фото и видео (с таймером) | media/view/media_view_overlay_widget.cpp:1331, :1408 | media/viewer.rs:1976; media/viewer_more.rs:120 | есть | – | – | редкое |
 | Индикатор загрузки (кольцо) | media/view/media_view_overlay_widget.cpp:6976 | media/viewer.rs:1679; media/playback.rs:616 | есть | – | – | вид |
 | Автоскрытие элементов управления при бездействии | media/view/media_view_overlay_widget.cpp:990, :3400 | media/viewer.rs:741, :756 | есть | – | – | вид |
 | Отдельное окно просмотра: оконный режим, свернуть, другой монитор | media/view/media_view_overlay_widget.cpp:1051, :1170, :3342 | media/viewer_window.rs | есть | на весь экран или в своём окне, кнопка заголовка переводит туда и обратно; второй монитор вживую не проверен | M | вид |
@@ -75,8 +75,8 @@
 | Голосовые и кружки играют подряд | media/player/media_player_instance.cpp:544, :599 | media/playback.rs:186, media/playback.rs:237 | есть | – | – | повседневное |
 | Обычное видео в ленте само играет без звука | data/data_auto_download.cpp:356, history/view/media/history_view_gif.cpp:674 | media/autoplay.rs:99, :184, :204 | есть | – | – | вид |
 | Голосовое: волна, пуск/пауза, перемотка по волне, точка «не прослушано» | history/view/media/history_view_document.cpp:36, :2231 | media/playback.rs:708, media/playback.rs:273, media/playback.rs:855, media/voice.rs:100 | есть | – | – | повседневное |
-| Расшифровка голосовых и кружков | history/view/history_view_transcribe_button.cpp:77 | media/speech.rs:106, :120, :225 | есть | – | – | платное |
-| Одноразовые голосовые и кружки | chat_helpers/ttl_media_layer_widget.cpp:507 | media/once.rs:66, :34, :145 | есть | – | – | редкое |
+| Расшифровка голосовых и кружков | history/view/history_view_transcribe_button.cpp:77 | media/speech.rs:122, :136, :241 | есть | – | – | платное |
+| Одноразовые голосовые и кружки | chat_helpers/ttl_media_layer_widget.cpp:507 | media/once.rs:74, :34, :148 | есть | – | – | редкое |
 | Музыка: карточка с обложкой, длительностью и размером | history/view/media/history_view_document.cpp:546 | media/playback.rs:625, :636, :671 | есть | – | – | повседневное |
 | Спойлер на фото и видео | history/view/media/history_view_media_spoiler.h:19 | ui/pictures.rs:114, 173, kit/particles.rs:170, ui/message_menu.rs:106 | есть | – | – | вид |
 | Альбом мозаикой | history/view/media/history_view_media_grouped.cpp:72 | media/album.rs:181 | есть | – | – | повседневное |
@@ -138,7 +138,7 @@
 | Стикеры и эмодзи на фото | editor/controllers/stickers_panel_controller.cpp:107, editor/scene/scene_item_sticker.cpp:24 | editor/stickers.rs:377, :345, :485 | частично | движущийся стикер ложится на фото одним кадром (эталон: editor/scene/scene_item_sticker.cpp:24) | S | редкое |
 | Отмена и повтор действий | editor/controllers/undo_controller.cpp:15, editor/photo_editor_controls.cpp:911 | editor/scene.rs:167, :229, :237; editor/paint.rs:309 | есть | – | – | редкое |
 | Улучшение фото (Enhance) | editor/editor_enhance.cpp:37 | editor/enhance.rs:38; editor/mod.rs:234, :583 (только у фото для истории, как в эталоне) | есть | – | – | редкое |
-| Видео: обрезка по времени, качество, без звука, в GIF | editor/video/video_editor.cpp:203, editor/editor_trim_timeline.cpp:29, editor/editor_audio_menu.cpp:37, editor/editor_gif.cpp:21 | editor/film.rs:134, :404, :478; media/recode.rs:76; media/attach.rs:460 | частично | нет обрезки кадра, поворота и отражения (editor/video/video_editor.cpp:554-569) и увеличения полосы времени (editor/editor_trim_timeline.cpp:535); у обложки берётся середина картинки, без редактора (boxes/send_files_box.cpp:1840); видео готовится по «Готово» в редакторе, а не в сообщении | M | редкое |
+| Видео: обрезка по времени, качество, без звука, в GIF | editor/video/video_editor.cpp:203, editor/editor_trim_timeline.cpp:29, editor/editor_audio_menu.cpp:37, editor/editor_gif.cpp:21 | editor/film.rs:134, :407, :481; media/recode.rs:76; media/attach.rs:465 | частично | нет обрезки кадра, поворота и отражения (editor/video/video_editor.cpp:554-569) и увеличения полосы времени (editor/editor_trim_timeline.cpp:535); у обложки берётся середина картинки, без редактора (boxes/send_files_box.cpp:1840); видео готовится по «Готово» в редакторе, а не в сообщении | M | редкое |
 | Памятка по клавишам редактора | editor/editor_keys_legend.cpp:67 | editor/legend.rs:69; editor/mod.rs:978 | есть | – | – | редкое |
 
 ## Общие медиа в профиле
@@ -150,7 +150,7 @@
 | Сетка фото и видео, клик открывает просмотр с листанием | overview/overview_layout.cpp:404 | people/media.rs:486, :601 | есть | – | – | повседневное |
 | Подгрузка при прокрутке | info/media/info_media_list_widget.cpp:180 | people/media.rs:190, :561 | есть | – | – | вид |
 | Заголовки месяцев | info/media/info_media_list_section.cpp:27 | people/media.rs:79, :486 | есть | – | – | вид |
-| Масштаб сетки | info/media/info_media_grid_zoom.cpp:8 | people/media.rs:426, :852 | частично | плитки встают на новые места сразу, а в эталоне проступают за 200 мс (info/media/info_media_grid_zoom.cpp:24, :173) | S | редкое |
+| Масштаб сетки | info/media/info_media_grid_zoom.cpp:8 | people/media.rs:426, :861 | частично | плитки встают на новые места сразу, а в эталоне проступают за 200 мс (info/media/info_media_grid_zoom.cpp:24, :173) | S | редкое |
 | Поиск внутри раздела | info/media/info_media_widget.cpp:104 | people/media.rs:114, :244 | есть | – | – | повседневное |
 | Выделение нескольких, переслать и удалить | info/media/info_media_list_widget.cpp:598, :1660, :1669 | people/media.rs:275, :319, :331, :428 | есть | – | – | повседневное |
 | Меню элемента: в чат, переслать, показать в папке, отменить загрузку | info/media/info_media_list_widget.cpp:1464, :1555, :1583, :1609 | people/media.rs:346 | есть | – | – | повседневное |
