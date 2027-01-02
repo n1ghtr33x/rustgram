@@ -295,8 +295,12 @@ impl Rustgram {
             (editor.face, editor.ratio) = (Some(Face { whose, about, round }), crop::SQUARE);
             editor.load(seen, window, cx)
         });
-        self.editor.came = window.focused(cx);
-        window.focus(&editor.focus_handle(cx), cx);
+        // The photo may come after the lock or another account.
+        let front = self.is_in_front();
+        self.editor.came = window.focused(cx).filter(|_| front).or(Some(self.root_focus.clone()));
+        if front {
+            window.focus(&editor.focus_handle(cx), cx);
+        }
         self.editor.open = Some(Open::Photo(editor));
         cx.notify();
     }
@@ -362,11 +366,10 @@ impl Rustgram {
                 self.layout.save();
             }
         }
+        let came = self.editor.came.take();
         // A photo may be done after the lock or another account has come.
-        if self.shown && !crate::app::lock::on() {
-            window.focus(&self.caption.focus_handle(cx), cx);
-        } else if let Some(came) = self.editor.came.take().filter(|_| !crate::app::lock::on()) {
-            window.focus(&came, cx);
+        if self.is_in_front() {
+            window.focus(&came.unwrap_or_else(|| self.caption.focus_handle(cx)), cx);
         }
         cx.notify();
     }
@@ -388,7 +391,7 @@ impl Rustgram {
 
     /// The box is gone, and the editor goes with it.
     pub fn editor_forget(&mut self) {
-        (self.editor.open, self.editor.offer) = (None, None);
+        (self.editor.open, self.editor.offer, self.editor.came) = (None, None, None);
         self.editor.ghost.take();
     }
 
