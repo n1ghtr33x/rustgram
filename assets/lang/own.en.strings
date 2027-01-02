@@ -1472,3 +1472,5 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_encrypting" = "Encrypting the chats";
 "own_delete_the_chats_here" = "Delete the chats from this computer";
 "own_without_the_code_nobody" = "These chats are encrypted, and without the code nobody can open them. You can delete them from this computer, with all files that Telegram has downloaded, and sign in again. Secret chats will be gone, the others are still in Telegram. End the old sessions on another device: Settings > Devices.";
+"own_star_price_off" = "The price is off: only photos and videos can be sold, and a GIF only alone";
+"own_star_not_sold" = "Not sent: only photos and videos can be sold, and a GIF only alone";

@@ -14,6 +14,7 @@ use crate::{
         lang::{t, tf, tn},
         theme::c,
     },
+    media::attach::Attachment,
     settings::window::{head, note_link, plain_row},
     ui::Rustgram,
 };
@@ -51,16 +52,21 @@ fn counted(photos: usize, films: usize) -> String {
     }
 }
 
-/// The photos and videos of an album as one post with a price
-pub fn pack(contents: Vec<InputMessageContent>, price: i64) -> Vec<InputMessageContent> {
-    let fits = |content: &InputMessageContent| {
-        matches!(content, InputMessageContent::InputMessagePhoto(_) | InputMessageContent::InputMessageVideo(_))
-    };
-    if price <= 0 || contents.is_empty() || !contents.iter().all(fits) {
-        return contents;
+/// PreparedList::canChangePrice: whether a price may stand on what is in the
+/// box. A GIF is sold only alone, and what goes as a file is never sold.
+pub fn sellable(photos: &[Attachment], as_files: bool) -> bool {
+    let fits = |photo: &Attachment| !photo.plain && photo.spoken.is_none() && (photos.len() == 1 || !photo.gif());
+    !photos.is_empty() && !as_files && photos.iter().all(fits)
+}
+
+/// The photos and videos of an album as one post with a price. There is none
+/// if something among them cannot be sold: it must not go for nothing.
+pub fn pack(contents: Vec<InputMessageContent>, price: i64) -> Option<InputMessageContent> {
+    if price <= 0 || contents.is_empty() {
+        return None;
     }
-    let mut words = None;
-    let parts = contents.into_iter().filter_map(|content| match content {
+    let (mut words, alone) = (None, contents.len() == 1);
+    let parts = contents.into_iter().map(|content| match content {
         InputMessageContent::InputMessagePhoto(photo) => {
             words = words.take().or(photo.caption);
             Some(types::InputPaidMedia {
@@ -88,26 +94,61 @@ pub fn pack(contents: Vec<InputMessageContent>, price: i64) -> Vec<InputMessageC
                 height: video.height,
             })
         }
+        InputMessageContent::InputMessageAnimation(gif) if alone => {
+            words = gif.caption;
+            Some(types::InputPaidMedia {
+                r#type: InputPaidMediaType::Video(types::InputPaidMediaTypeVideo {
+                    cover: None,
+                    start_timestamp: 0,
+                    duration: gif.duration,
+                    // The editor of films makes every GIF, with its index first.
+                    supports_streaming: true,
+                }),
+                media: gif.animation,
+                thumbnail: gif.thumbnail,
+                added_sticker_file_ids: gif.added_sticker_file_ids,
+                width: gif.width,
+                height: gif.height,
+            })
+        }
         _ => None,
     });
-    let paid_media = parts.collect();
-    vec![InputMessageContent::InputMessagePaidMedia(types::InputMessagePaidMedia {
+    let paid_media = parts.collect::<Option<Vec<_>>>()?;
+    Some(InputMessageContent::InputMessagePaidMedia(types::InputMessagePaidMedia {
         star_count: price,
         paid_media,
         caption: words,
         show_caption_above_media: false,
         payload: String::new(),
-    })]
+    }))
 }
 
 impl Rustgram {
+    /// SendFilesBox::canChangePrice: whether what is in the box may be sold here
+    fn star_sells_these(&self) -> bool {
+        let here = self.selected.is_some_and(|chat| self.stars.sells.contains(&chat) && !self.letters.holds(chat));
+        here && self.story.is_none() && self.editing.is_none() && sellable(&self.photos, self.as_files)
+    }
+
+    /// Takes the price away as soon as something in the box cannot be sold, and
+    /// says so: nothing that had a price goes for nothing unseen. It is called
+    /// for every frame, whatever has changed the box, and before the sending.
+    /// Returns whether there was a price.
+    pub fn star_price_falls(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.stars.price == 0 || self.star_sells_these() {
+            return false;
+        }
+        self.stars.price = 0;
+        // With the last file the box is gone, and there is nothing to tell.
+        if !self.photos.is_empty() {
+            self.notify_user(t("own_star_price_off").into(), cx);
+        }
+        true
+    }
+
     /// In the box with what is about to be sent: how much it costs to see it
     pub fn star_price_row(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let chat = self.selected.filter(|chat| self.stars.sells.contains(chat))?;
-        let fits = |photo: &crate::media::attach::Attachment| !photo.plain && photo.spoken.is_none();
-        if self.as_files || self.editing.is_some() || !self.photos.iter().all(fits) || self.letters.holds(chat) {
-            return None;
-        }
+        self.star_sells_these().then_some(())?;
         let price = self.stars.price;
         let (words, value) = match price {
             0 => ("lng_context_make_paid", String::new()),
@@ -155,6 +196,8 @@ impl Rustgram {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::media::recode::Cut;
+    use std::sync::Arc;
 
     #[test]
     fn an_album_becomes_one_post_with_a_price() {
@@ -162,17 +205,69 @@ mod tests {
         let photo = |text| {
             InputMessageContent::InputMessagePhoto(types::InputMessagePhoto { caption: words(text), ..photo_of() })
         };
-        let made = pack(vec![photo("first"), photo("")], 25);
-        let [InputMessageContent::InputMessagePaidMedia(post)] = &made[..] else { panic!("{made:?}") };
+        let sold = |contents| match pack(contents, 25) {
+            Some(InputMessageContent::InputMessagePaidMedia(post)) => Some(post),
+            other => {
+                assert_eq!(other, None);
+                None
+            }
+        };
+        let post = sold(vec![photo("first"), photo("")]).unwrap();
         assert_eq!((post.star_count, post.paid_media.len()), (25, 2));
         assert_eq!(post.caption, words("first"));
-        // Without a price nothing changes.
-        assert_eq!(pack(vec![photo("first"), photo("")], 0).len(), 2);
+        // A GIF is sold as a film, and only alone.
+        let gif = || InputMessageContent::InputMessageAnimation(gif_of(words("moves")));
+        let post = sold(vec![gif()]).unwrap();
+        assert!(matches!(&post.paid_media[0].r#type, InputPaidMediaType::Video(film) if film.duration == 3));
+        assert_eq!((post.paid_media.len(), post.caption), (1, words("moves")));
+        assert_eq!(sold(vec![photo(""), gif()]), None);
+        // What cannot be sold stops the whole post: nothing goes for nothing.
+        let file = InputMessageContent::InputMessageDocument(types::InputMessageDocument {
+            document: file_of(),
+            thumbnail: None,
+            disable_content_type_detection: true,
+            caption: None,
+        });
+        assert_eq!(sold(vec![photo(""), file.clone()]), None);
+        assert_eq!(sold(vec![file]), None);
+        assert_eq!(sold(Vec::new()), None);
+        assert_eq!(pack(vec![photo("")], 0), None);
+    }
+
+    #[test]
+    fn a_price_stands_only_on_what_can_be_sold() {
+        let photo = || Attachment { plain: false, ..Attachment::plain("photo.jpg".into()) };
+        let gif = || {
+            let cut = Cut { gif: true, ..Cut::default() };
+            Attachment { cut: Some(Arc::new(("film.mp4".into(), cut))), ..photo() }
+        };
+        let (file, voice) = (Attachment::plain("list.txt".into()), Attachment { spoken: Some((3, Vec::new())), ..photo() });
+        assert!(sellable(&[photo()], false) && sellable(&[photo(), photo()], false) && sellable(&[gif()], false));
+        assert!(!sellable(&[], false) && !sellable(&[photo()], true) && !sellable(&[photo(), gif()], false));
+        assert!(!sellable(&[photo(), file], false) && !sellable(&[voice], false));
+    }
+
+    fn file_of() -> tdlib_rs::enums::InputFile {
+        tdlib_rs::enums::InputFile::Id(types::InputFileId { id: 1 })
+    }
+
+    fn gif_of(caption: Option<types::FormattedText>) -> types::InputMessageAnimation {
+        types::InputMessageAnimation {
+            animation: file_of(),
+            thumbnail: None,
+            added_sticker_file_ids: Vec::new(),
+            duration: 3,
+            width: 1,
+            height: 1,
+            caption,
+            show_caption_above_media: false,
+            has_spoiler: false,
+        }
     }
 
     fn photo_of() -> types::InputMessagePhoto {
         types::InputMessagePhoto {
-            photo: tdlib_rs::enums::InputFile::Id(types::InputFileId { id: 1 }),
+            photo: file_of(),
             thumbnail: None,
             added_sticker_file_ids: Vec::new(),
             width: 1,

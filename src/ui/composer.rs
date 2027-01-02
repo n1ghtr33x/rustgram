@@ -71,6 +71,10 @@ impl Rustgram {
         if self.editor_focus(cx).is_some() {
             return;
         }
+        // The user sees first that it would go without the price.
+        if self.star_price_falls(cx) {
+            return;
+        }
         // An answer to a story goes to its author, whatever is open under it.
         let story = |this: &Self| this.story.as_ref().map(|watching| watching.now());
         let (count, over) = (self.photos.len(), story(self));

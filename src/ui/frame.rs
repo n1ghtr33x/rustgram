@@ -175,6 +175,7 @@ impl Render for Rustgram {
         let profile_menu = draw!(self.profile_menu, profile, {
             self.profile_menu.and_then(|at| self.render_profile_menu(at, scale, cx))
         });
+        self.star_price_falls(cx);
         let mut photos = {
             let current = Some(&self.photos).filter(|photos| !photos.is_empty());
             let last = self.ghosts.photos.step(current, now);

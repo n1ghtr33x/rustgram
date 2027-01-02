@@ -187,8 +187,8 @@ thread_local! {
 /// What was not sent yet when a window had to close
 struct Unsent {
     photos: Vec<Attachment>,
-    /// Whether they go as files, and covered
-    how: (bool, bool),
+    /// Whether they go as files, and covered, and what they cost
+    how: (bool, bool, i64),
     caption: Written,
     edit: Option<(Message, Written)>,
 }
@@ -1017,7 +1017,7 @@ impl Rustgram {
         let photos = std::mem::take(&mut self.photos);
         (edit.is_some() || !photos.is_empty()).then(|| Unsent {
             photos,
-            how: (self.as_files, self.veil),
+            how: (self.as_files, self.veil, std::mem::take(&mut self.stars.price)),
             caption: self.caption.read(cx).written(),
             edit,
         })
@@ -1030,7 +1030,9 @@ impl Rustgram {
         }
         if !photos.is_empty() {
             self.photos = photos;
-            (self.as_files, self.veil) = how;
+            (self.as_files, self.veil, self.stars.price) = how;
+            // It could be sold there; what Telegram says of the chat comes later.
+            self.stars.sells.extend(self.selected.filter(|_| how.2 > 0));
             self.caption.update(cx, |field, cx| field.put(&caption, cx));
             window.focus(&self.caption.read(cx).focus_handle(cx), cx);
         }
