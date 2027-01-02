@@ -22,7 +22,7 @@
 | Раздел Telegram Premium | settings/sections/settings_main.cpp:511; settings/sections/settings_premium.cpp | — | нет | Весь раздел; подробности у агента 6 | L | платное |
 | «Мои звёзды» и баланс TON | settings/sections/settings_main.cpp:522; settings/sections/settings_main.cpp:540 | settings/window/main_page.rs:489, stars/ledger.rs:700 | есть | – | – | платное |
 | Telegram Business | settings/sections/settings_main.cpp:557; settings/sections/settings_business.cpp; settings/business/* | — | нет | Приветствие, «нет на месте», быстрые ответы, часы работы, адрес, ссылки на чат, вступление, чат-боты (они же «Автоматизация чатов», settings/sections/settings_information.cpp:501). В Rustgram есть только показ чужих данных компании (groups/boosts.rs:101). Подробности у агента 6 | L | платное |
-| «Отправить подарок» | settings/sections/settings_main.cpp:566 | — | нет | Выбор получателя и подарка; подробности у агента 6 | L | платное |
+| «Отправить подарок» | settings/sections/settings_main.cpp:566 | settings/window/main_page.rs, gifts/shop.rs:208 | есть | – | – | платное |
 | Ссылки tg://settings/… на конкретные разделы | core/deep_links/deep_links_settings.cpp:166 | settings/window/links.rs:147; telegram/deep.rs:165 | есть | – | – | редкое |
 | Версия программы | settings/sections/settings_advanced.cpp:1159 | settings/window/main_page.rs:213 | есть | – | – | редкое |
 
@@ -39,7 +39,7 @@
 | Личный канал в профиле | settings/sections/settings_information.cpp:537 | people/looks.rs:55 | есть | – | – | редкое |
 | Цвет имени | settings/sections/settings_information.cpp:1232; boxes/peers/edit_peer_color_box.cpp:2459 | people/looks.rs:33 | частично | Только 7 базовых цветов; нет превью сообщения, расширенных цветов, выбора эмодзи-узора для ответов, коллекционных оформлений | M | платное |
 | Цвет профиля | boxes/peers/edit_peer_color_box.cpp:2458 | people/tints.rs:67 | частично | Нет превью профиля, выбора эмодзи-узора (уже стоящий узор сохраняется: people/tints.rs:107), оформления из подарка | M | платное |
-| Эмодзи-статус | window/window_main_menu.cpp:115 | people/status.rs:72; settings/window/account_page.rs:249 | частично | Нет срока действия, поиска и полной панели эмодзи; статусы из подарков отбрасываются (people/status.rs:85); нет кнопки в главном меню | M | платное |
+| Эмодзи-статус | window/window_main_menu.cpp:115 | people/status.rs:72; settings/window/account_page.rs:249 | частично | Свои подарки стоят первыми в списке (stickers/status.rs:82); нет кнопки в главном меню | S | платное |
 | Фото профиля из файла с кадрированием | settings/sections/settings_information.cpp:288 | settings/account.rs:1247; settings/account.rs:1112 | есть | – | – | повседневное |
 | Видео как фото профиля | settings/sections/settings_information.cpp:309 | settings/account.rs:217; settings/account.rs:414 | есть | – | – | редкое |
 | Фото с веб-камеры | ui/controls/userpic_button.cpp:458 | — | нет | Окно камеры со снимком | M | редкое |
