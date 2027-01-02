@@ -277,7 +277,7 @@ pub struct Rustgram {
     /// Signing in with a phone number instead of the QR code
     pub by_phone: bool,
     /// A chat that is being saved to the disk
-    pub export: crate::chats::export::Export,
+    pub export: crate::export::Export,
     pub chats: Vec<Chat>,
     pub login: Option<Login>,
     pub td: Option<Td>,

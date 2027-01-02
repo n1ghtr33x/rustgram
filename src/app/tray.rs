@@ -1173,6 +1173,13 @@ impl Rustgram {
             gap().into_any_element(),
         ]);
         page.extend(self.links_rows(cx));
+        // BuildExportSection
+        page.extend([
+            gap().into_any_element(),
+            crate::settings::window::row("export-data", t("lng_settings_export_data"), String::new())
+                .on_click(cx.listener(|this, _, window, cx| this.export_ask(crate::export::What::Account, window, cx)))
+                .into_any_element(),
+        ]);
         page
     }
 }

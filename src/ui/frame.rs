@@ -106,6 +106,7 @@ impl Render for Rustgram {
                             c("mediaPlayerBg"),
                             self.player_bar(main, scale, cx),
                         ))
+                        .child(anim::fold("export-in", crate::export::BAR, c("mediaPlayerBg"), self.export_bar(main, cx)))
                         .child(
                             div()
                                 .flex_1()

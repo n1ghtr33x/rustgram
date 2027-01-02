@@ -18,7 +18,7 @@ use tdlib_rs::{
 };
 
 /// Telegram began in August 2013.
-const FIRST: (i64, u32) = (2013, 8);
+pub const FIRST: (i64, u32) = (2013, 8);
 const DAY: i64 = 86400;
 /// TDLib shifts the numbers of messages by 20 bits.
 const FIRST_ID: i64 = 1 << 20;
@@ -110,6 +110,7 @@ impl Rustgram {
         match &mut self.dialog {
             Some(Dialog::Dates { year, month, .. }) => (*year, *month) = to,
             Some(Dialog::When(when)) => when.month = Some(to),
+            Some(Dialog::Export) => self.export.month = to,
             _ => {}
         }
         cx.notify();
@@ -123,6 +124,7 @@ impl Rustgram {
                 cx.notify();
             }
             Some(Dialog::When(_)) => self.when_day(day, window, cx),
+            Some(Dialog::Export) => self.export_day(Some(day), cx),
             _ => {
                 self.close_dialog(window, cx);
                 self.go_to_day(day, cx);

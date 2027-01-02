@@ -1270,6 +1270,15 @@ impl Rustgram {
             };
             add("topic-close", name, label, Self::close_topic);
         }
+        if self.may_export(forum) {
+            let words = t("lng_profile_export_topic");
+            items.push(menu_item("topic-export", "menu_export", words, scale).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    this.forums.menu = None;
+                    this.export_ask(crate::export::What::Chat { chat: forum, topic: Some(id) }, window, cx)
+                },
+            )));
+        }
         if chat.manages || topic.own {
             let words = t("lng_forum_topic_edit");
             items.push(menu_item("topic-name", "menu_edit", words, scale).on_click(cx.listener(

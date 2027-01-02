@@ -393,7 +393,9 @@ impl Rustgram {
         }
         if self.may_export(peer) {
             let words = either("lng_profile_export_channel", "lng_profile_export_chat");
-            add("menu-export", "menu_export", words, ask(Dialog::Export { chat: peer }));
+            let what = crate::export::What::Chat { chat: peer, topic: None };
+            let press: Press = Box::new(move |this, window, cx| this.export_ask(what, window, cx));
+            add("menu-export", "menu_export", words, press);
         }
         if chat.is_some_and(|chat| !chat.lists.is_empty()) && !self.folders.is_empty() {
             add("menu-folder", "menu_add_to_folder", t("lng_filters_menu_add"), ask(Dialog::ToFolder { chat: peer }));

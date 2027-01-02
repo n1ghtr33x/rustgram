@@ -28,7 +28,8 @@ opus-pure = "0.2.6"
 windows-core = "0.62"
 # Mini apps of bots are web pages; nothing else uses it.
 webview2-com = "0.39.1"
-serde_json = "1"
+# The fields of an exported message stand in the order of Telegram Desktop.
+serde_json = { version = "1", features = ["preserve_order"] }
 # The sound of calls; its library is in vendor/ntgcalls, see README.md.
 ntgcalls = "=4.0.0-rc02"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
