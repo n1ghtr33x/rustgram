@@ -483,12 +483,16 @@ impl Rustgram {
         });
     }
 
+    /// The digits that stand there were written for the other currency: as many
+    /// Toncoins are far more than as many stars. So the sum is written anew.
     fn gift_price_in(&mut self, serial: u64, ton: bool, cx: &mut Context<Self>) {
-        self.gift_turn(serial, cx, |page| {
-            if let Page::Price(page) = page {
-                page.ton = ton;
-            }
-        })
+        let Some(Page::Price(page)) = self.gift_page(serial) else { return };
+        if page.ton == ton {
+            return;
+        }
+        page.ton = ton;
+        page.field.clone().update(cx, |field, cx| field.set("", cx));
+        cx.notify();
     }
 
     pub(super) fn gift_price_box(&self, bill: &Bill, page: &Price, cx: &mut Context<Self>) -> Div {
@@ -593,7 +597,7 @@ mod tests {
         assert_eq!(typed("12.5", true), Some(Sum::Ton(1_250)));
         assert_eq!(typed("12,05", true), Some(Sum::Ton(1_205)));
         assert_eq!(typed("12", true), Some(Sum::Ton(1_200)));
-        for (text, ton) in [("", false), ("12.5", false), ("-5", false), ("+5", false), ("1e3", true), ("1.234", true), (".5", true), ("1.2.3", true)] {
+        for (text, ton) in [("", false), ("", true), ("12.5", false), ("-5", false), ("+5", false), ("1e3", true), ("1.234", true), (".5", true), ("1.2.3", true)] {
             assert_eq!(typed(text, ton), None, "{text}");
         }
         // Nothing that does not fit becomes another number.
