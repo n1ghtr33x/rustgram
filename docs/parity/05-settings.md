@@ -39,7 +39,7 @@
 | Личный канал в профиле | settings/sections/settings_information.cpp:537 | people/looks.rs:55 | есть | – | – | редкое |
 | Цвет имени | settings/sections/settings_information.cpp:1232; boxes/peers/edit_peer_color_box.cpp:2459 | premium/colors.rs:549, premium/colors.rs:406 | частично | нет оформлений из коллекционных подарков (boxes/peers/edit_peer_color_box.cpp:2278); узор в ответах других людей в чате не рисуется | S | платное |
 | Цвет профиля | boxes/peers/edit_peer_color_box.cpp:2458 | premium/colors.rs:567, premium/colors.rs:727 | частично | нет оформления из подарка; узор виден в превью, а в профилях других людей не рисуется | S | платное |
-| Эмодзи-статус | window/window_main_menu.cpp:115 | stickers/status.rs:80, settings/window/account_page.rs:502 | частично | нет кнопки в главном меню; свои подарки стоят первыми в списке, на настоящем аккаунте не проверено | S | платное |
+| Эмодзи-статус | window/window_main_menu.cpp:115 | stickers/status.rs:82, settings/window/account_page.rs:502 | частично | нет кнопки в главном меню; свои подарки стоят первыми в списке, на настоящем аккаунте не проверено | S | платное |
 | Фото профиля из файла с кадрированием | settings/sections/settings_information.cpp:288 | settings/account.rs:1247; settings/account.rs:1112 | есть | – | – | повседневное |
 | Видео как фото профиля | settings/sections/settings_information.cpp:309 | settings/account.rs:217; settings/account.rs:414 | есть | – | – | редкое |
 | Фото с веб-камеры | ui/controls/userpic_button.cpp:458 | — | нет | Окно камеры со снимком | M | редкое |

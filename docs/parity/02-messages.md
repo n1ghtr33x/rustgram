@@ -77,7 +77,7 @@
 | Трансляция геопозиции: статус «обновляется до…», остановка своей | history/view/media/history_view_location.cpp:36 | messages/places.rs:98, messages/about.rs:136 | есть | – | – | редкое |
 | Контакт карточкой с кнопками | history/view/media/history_view_contact.cpp:258 | messages/places.rs:253, 294, 348 | есть | – | – | повседневное |
 | Игра бота: картинка, описание, запуск | history/view/media/history_view_game.cpp:31 | telegram/td/content.rs:249, telegram/events.rs:278, messages/interact.rs:173 | есть | – | – | редкое |
-| Счёт (invoice): карточка и оплата | history/view/media/history_view_invoice.cpp:48 | telegram/td/content.rs:282, stars/post.rs:154, bots/pay.rs:437 | есть | – | – | платное |
+| Счёт (invoice): карточка и оплата | history/view/media/history_view_invoice.cpp:48 | telegram/td/content.rs:282, stars/post.rs:154, bots/pay.rs:472 | есть | – | – | платное |
 | Розыгрыш и его итоги карточкой | history/view/media/history_view_giveaway.cpp:77, :223 | telegram/events.rs:298, telegram/td/content.rs:683 | частично | текст без оформления: нет стикера, списка каналов-ссылок, списка победителей | M | платное |
 | Подарки (звёзды, Premium, код, обычный и уникальный подарок) карточкой с кнопкой | history/view/media/history_view_premium_gift.cpp:70, history/view/media/history_view_unique_gift.cpp:98 | gifts/card.rs:19, gifts/words.rs, telegram/td/content.rs | есть | – | – | платное |
 | Пересланная история и упоминание в истории | history/view/media/history_view_story_mention.cpp:42 | telegram/td/content.rs:545, stories/story.rs:144 | частично | упоминание в истории показано как обычная пересылка, без круглой карточки «вас упомянули» | S | редкое |
