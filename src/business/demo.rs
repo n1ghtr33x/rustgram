@@ -75,8 +75,8 @@ impl Rustgram {
             view_count,
         };
         let links = vec![
-            link("example1", "", "Здравствуйте! Хочу заказать доставку", 0),
             link("example0", "Вывеска", "Сколько стоит ремонт?", 42),
+            link("example1", "", "Здравствуйте! Хочу заказать доставку", 0),
         ];
         self.business_links_told(links, cx);
         // `--demo=9500`: nobody has written to this company yet.

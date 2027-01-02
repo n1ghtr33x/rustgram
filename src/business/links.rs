@@ -15,7 +15,7 @@ use crate::{
     telegram::written::{Written, markdown},
     ui::{Rustgram, menu_item},
 };
-use gpui::{AnyElement, ClickEvent, ClipboardItem, Context, Div, Entity, Focusable, Stateful, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Entity, Focusable, Stateful, Window, div, prelude::*, px};
 use tdlib_rs::{
     enums::{BusinessChatLink, BusinessChatLinks},
     functions, types,
@@ -40,9 +40,31 @@ pub struct Writing {
     error: Option<String>,
 }
 
+impl Links {
+    /// LinksController::prepare: Telegram has the newest one at the end.
+    fn told(&mut self, mut links: Vec<Link>) {
+        links.reverse();
+        self.list = Some(links);
+    }
+
+    /// The link was made, or `old` was changed.
+    fn saved(&mut self, old: Option<&str>, link: Link) {
+        let list = self.list.get_or_insert_default();
+        match list.iter_mut().find(|one| Some(one.link.as_str()) == old) {
+            Some(one) => *one = link,
+            None => list.insert(0, link),
+        }
+    }
+}
+
 impl Writing {
     pub fn title(&self) -> &'static str {
         t(if self.old.is_some() { "lng_chat_link_edit_title" } else { "lng_chat_link_new_title" })
+    }
+
+    /// What is written now: the words and the name
+    fn words(&self, cx: &App) -> (types::FormattedText, String) {
+        (self.text.read(cx).written().trim().write(), self.name.read(cx).text().trim().into())
     }
 }
 
@@ -77,7 +99,7 @@ impl Rustgram {
     }
 
     pub fn business_links_told(&mut self, links: Vec<Link>, cx: &mut Context<Self>) {
-        self.business.links.list = Some(links);
+        self.business.links.told(links);
         cx.notify();
     }
 
@@ -217,14 +239,14 @@ impl Rustgram {
             return;
         }
         writing.error = None;
-        let (old, text, name) = (writing.old.clone(), writing.text.clone(), writing.name.clone());
-        let text = text.read(cx).written().trim().write();
-        let title = name.read(cx).text().trim().to_string();
+        // The answer finds the box by its field: there may be another one by then.
+        let (old, field, sent) = (writing.old.clone(), writing.text.clone(), writing.words(cx));
+        let (text, title) = sent.clone();
         let Some(client) = client else {
             let number = self.business.links.list.as_ref().map_or(0, Vec::len);
             let link = old.clone().unwrap_or_else(|| format!("https://t.me/m/example{number}"));
             let clicks = self.business.links.list.iter().flatten().find(|one| one.link == link).map_or(0, |one| one.view_count);
-            return self.business_link_saved(old, Ok(Link { link, text, title, view_count: clicks }), window, cx);
+            return self.business_link_saved(old, (field, sent), Ok(Link { link, text, title, view_count: clicks }), window, cx);
         };
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
@@ -236,7 +258,7 @@ impl Rustgram {
                 None => functions::create_business_chat_link(info, client).await,
             };
             let result = result.map(|BusinessChatLink::BusinessChatLink(link)| link);
-            let _ = this.update_in(cx, |this, window, cx| this.business_link_saved(old, result, window, cx));
+            let _ = this.update_in(cx, |this, window, cx| this.business_link_saved(old, (field, sent), result, window, cx));
         })
         .detach();
     }
@@ -244,29 +266,34 @@ impl Rustgram {
     fn business_link_saved(
         &mut self,
         old: Option<String>,
+        (field, sent): (Entity<TextInput>, (types::FormattedText, String)),
         result: Result<Link, types::Error>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         // The box may be closed by now, or be about another link.
-        let open = matches!(self.business_ask(), Some(Ask::Link(writing)) if writing.old == old);
+        let writing = match self.business_ask() {
+            Some(Ask::Link(writing)) if writing.text == field => Some(writing),
+            _ => None,
+        };
         match result {
             Ok(link) => {
-                let list = self.business.links.list.get_or_insert_default();
-                match list.iter_mut().find(|one| Some(&one.link) == old.as_ref()) {
-                    Some(one) => *one = link,
-                    None => list.insert(0, link),
-                }
-                if open {
+                let done = writing.is_some_and(|writing| {
+                    // What was written meanwhile is for the same link.
+                    (writing.busy, writing.old) = (false, Some(link.link.clone()));
+                    writing.words(cx) == sent
+                });
+                self.business.links.saved(old.as_deref(), link);
+                if done {
                     self.close_dialog(window, cx);
                 }
                 self.notify_user(t("lng_chat_link_saved").into(), cx);
             }
             Err(error) => {
                 let words = explained(&error);
-                match self.business_ask() {
-                    Some(Ask::Link(writing)) if open => (writing.busy, writing.error) = (false, Some(words)),
-                    _ => self.notify_user(words, cx),
+                match writing {
+                    Some(writing) => (writing.busy, writing.error) = (false, Some(words)),
+                    None => self.notify_user(words, cx),
                 }
                 // A link may have been made before the line broke.
                 self.business_want_links(cx);
@@ -297,6 +324,22 @@ impl Rustgram {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_newest_link_stands_first() {
+        let link = |link: &str, title: &str| {
+            let text = types::FormattedText::default();
+            Link { link: link.into(), text, title: title.into(), view_count: 0 }
+        };
+        let names = |links: &Links| links.list.iter().flatten().map(|link| link.title.clone()).collect::<Vec<_>>();
+        let mut links = Links::default();
+        links.told(vec![link("a", "old"), link("b", "new")]);
+        assert_eq!(names(&links), ["new", "old"]);
+        links.saved(None, link("c", "newest"));
+        // It changes where it stands.
+        links.saved(Some("a"), link("a", "other"));
+        assert_eq!(names(&links), ["newest", "new", "other"]);
+    }
 
     #[test]
     fn a_link_is_called_by_its_name_or_by_itself() {
