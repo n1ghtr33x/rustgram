@@ -756,7 +756,12 @@ impl Rustgram {
     pub fn business_reply_page(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(name) = self.business_reply_name() else { return Vec::new() };
         let context = self.plain_context(self.me, WIDTH, window.scale_factor(), cx);
-        let items = self.business_reply_open().and_then(|reply| reply.items.as_ref()).map(Vec::as_slice).unwrap_or_default();
+        let open = self.business_reply_open();
+        let items = open.and_then(|reply| reply.items.as_ref()).map(Vec::as_slice).unwrap_or_default();
+        // They are on their way.
+        if items.is_empty() && open.is_some_and(|reply| reply.count > 0) {
+            return self.business_waiting(Area::Replies, cx);
+        }
         let rows = items.iter().map(|item| {
             let id = item.message.id;
             let sent = match item.message.way {

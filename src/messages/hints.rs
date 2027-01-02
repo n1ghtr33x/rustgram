@@ -225,9 +225,11 @@ impl Rustgram {
         .detach();
     }
 
-    /// Whether quick replies are for this chat: they are for people only.
+    /// Whether quick replies are for this chat: they are for people only, and
+    /// not for those who take stars for a message.
     fn has_replies(&self, chat: i64) -> bool {
         let chat = self.chat(chat).filter(|chat| chat.kind == ChatKind::Private && chat.secret.is_none());
+        let chat = chat.filter(|chat| self.stars.fee(chat.id) == Some(0));
         chat.is_some_and(|chat| chat.peer != self.me && self.people.get(&chat.peer).is_some_and(|person| !person.bot))
     }
 

@@ -1,15 +1,31 @@
 //! The company of the example
 
-use super::{auto::{Auto, When}, bots::Bot, hours::DAY, recipients::{Chats, Who}, replies::made_up_item};
-use crate::ui::Rustgram;
-use gpui::Context;
+use super::{Area, auto::{Auto, When}, bots::Bot, hours::DAY, recipients::{Chats, Who}, replies::made_up_item};
+use crate::{settings::window::Page, ui::Rustgram};
+use gpui::{Context, Window};
 use tdlib_rs::types;
 
 /// The bot of the company
 const HELPER: i64 = 130;
 
 impl Rustgram {
-    /// `--premium=tg://settings/business/hours` and the like open its pages.
+    /// `--premium=business:hours` and the like
+    pub fn business_demo_open(&mut self, page: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let area = match page {
+            "greeting" => Area::Hello,
+            "away" => Area::Away,
+            "replies" => Area::Replies,
+            "hours" => Area::Hours,
+            "location" => Area::Place,
+            "links" => Area::Links,
+            "intro" => Area::Intro,
+            "bots" => Area::Bots,
+            _ => Area::Home,
+        };
+        self.open_settings(window, cx);
+        self.turn_to(Page::Business(area), window, cx);
+    }
+
     pub fn business_demo(&mut self, cx: &mut Context<Self>) {
         let span = |day: i32, from: i32, to: i32| types::BusinessOpeningHoursInterval {
             start_minute: day * DAY + from * 60,
@@ -66,7 +82,7 @@ impl Rustgram {
             ..Default::default()
         };
         self.people.insert(HELPER, helper);
-        self.business_knows(super::Area::Bots, super::Form::Bot(Bot::nobody()), cx);
+        self.business_knows(Area::Bots, super::Form::Bot(Bot::nobody()), cx);
         let bar = types::BusinessBotManageBar {
             bot_user_id: HELPER,
             manage_url: "https://example.com/manage".into(),

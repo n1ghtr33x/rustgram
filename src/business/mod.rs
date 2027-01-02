@@ -320,6 +320,8 @@ impl Rustgram {
         let Some(form) = self.business.known.get(&area).cloned() else { return };
         match &mut self.business.draft {
             Some(draft) if draft.busy => return,
+            // Nothing new: what is typed and not chosen yet stays too.
+            Some(draft) if draft.first.same(&form) => {}
             Some(draft) if draft.is_changed() => draft.first = form,
             _ => {
                 let fields = self.business_fields(&form, cx);
