@@ -83,6 +83,11 @@ pub struct Done {
 }
 
 impl Done {
+    /// How the end is told
+    pub fn words(&self) -> &'static str {
+        t(if self.gaps(0).is_empty() { "lng_export_finished" } else { "own_export_partly" })
+    }
+
     /// What is not there although the work was done to its end, with at most
     /// `names` of the chats
     pub fn gaps(&self, names: usize) -> Vec<String> {

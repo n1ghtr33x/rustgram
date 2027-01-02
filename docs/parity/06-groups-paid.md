@@ -23,7 +23,7 @@
 | Кнопка «Добавить в контакты» | info/profile/info_profile_actions.cpp:2368 | people/profile.rs:598 | есть | – | – | повседневное |
 | Поделиться контактом | info/profile/info_profile_actions.cpp:2992 | people/profile.rs:639 | есть | – | – | повседневное |
 | Изменить контакт: имя, заметка, фото | info/profile/info_profile_actions.cpp:3002, boxes/peers/edit_contact_box.cpp:284 | people/contacts.rs:126, :164 | есть | – (заметка и фото в отдельных окнах) | – | повседневное |
-| Предложить фото и день рождения контакту | boxes/peers/edit_contact_box.cpp:578, boxes/peers/edit_contact_box.cpp:623 | people/names.rs:114, people/face.rs:538 | есть | – | – | редкое |
+| Предложить фото и день рождения контакту | boxes/peers/edit_contact_box.cpp:578, boxes/peers/edit_contact_box.cpp:623 | people/names.rs:114, people/face.rs:543 | есть | – | – | редкое |
 | Удалить контакт | info/profile/info_profile_actions.cpp:3018 | people/profile.rs:774, telegram/td/people.rs:75 | есть | – | – | повседневное |
 | Заблокировать и разблокировать | info/profile/info_profile_actions.cpp:3159 | people/actions.rs:189, :227, :256 | есть | – | – | повседневное |
 | Пожаловаться из профиля | info/profile/info_profile_actions.cpp:3144 | people/actions.rs:113, :297 | есть | – | – | редкое |

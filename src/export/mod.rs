@@ -394,8 +394,7 @@ impl Rustgram {
         if !matches!(self.dialog, Some(Dialog::Export)) {
             // The line over the chat stays until somebody looks at it.
             let words = match &end {
-                End::Done(done, _) if !done.gaps(0).is_empty() => t("own_export_partly").to_string(),
-                End::Done(..) => t("lng_export_finished").to_string(),
+                End::Done(done, _) => done.words().to_string(),
                 End::Broken(words, _) => words.clone(),
             };
             self.notify_user(words, cx);
@@ -629,7 +628,7 @@ impl Rustgram {
     pub fn export_bar(&self, width: f32, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let export = &self.export;
         let (words, info, part) = match (&export.end, export.is_running()) {
-            (Some(End::Done(..)), _) => (t("lng_export_finished").to_string(), String::new(), 1.),
+            (Some(End::Done(done, _)), _) => (done.words().to_string(), String::new(), 1.),
             (Some(End::Broken(words, _)), _) => (words.clone(), String::new(), 0.),
             (None, false) => return None,
             (None, true) => {
@@ -674,7 +673,7 @@ fn export_ended(end: &End) -> Div {
                 tf("lng_export_total_size", &[("size", &model::file_size(done.bytes as i64))]),
             ];
             div()
-                .child(label(t("lng_export_finished")).font_weight(FontWeight::SEMIBOLD))
+                .child(label(done.words()).font_weight(FontWeight::SEMIBOLD))
                 .children(total.map(|text| label(&text)))
                 // A long list would be higher than the window.
                 .children(done.gaps(10).into_iter().map(|text| label(&text).pt(px(8.)).text_color(c("attentionButtonFg"))))
