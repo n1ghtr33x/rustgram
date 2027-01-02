@@ -84,11 +84,17 @@ pub fn line(content: &Content, scene: &Scene) -> Option<String> {
         Content::MessageUpgradedGift(m) => unique(m, me, from, &called),
         Content::MessageRefundedUpgradedGift(_) => plain(t("lng_action_gift_refunded").into()),
         Content::MessageGiftedPremium(m) => received(&price(m.amount, &m.currency)),
-        Content::MessagePremiumGiftCode(m) => match &m.creator_id {
-            Some(MessageSender::Chat(from)) => plain(tf(prize(m)[0], &[("channel", &called(from.chat_id))])),
-            _ if m.amount == 0 => t("lng_prize_title").into(),
-            _ => received(&price(m.amount, &m.currency)),
-        },
+        Content::MessagePremiumGiftCode(m) => {
+            let channel = match &m.creator_id {
+                Some(MessageSender::Chat(from)) => (scene.names)(from.chat_id),
+                _ => None,
+            };
+            match channel {
+                Some(channel) => plain(tf(prize(m)[0], &[("channel", &channel)])),
+                None if m.is_from_giveaway || m.amount == 0 => t("lng_prize_title").into(),
+                None => received(&price(m.amount, &m.currency)),
+            }
+        }
         Content::MessageGiftedStars(m) => received(&price(m.amount, &m.currency)),
         _ => return None,
     })
@@ -166,6 +172,20 @@ pub struct Card {
     pub asks: bool,
 }
 
+/// Premium from somebody, whether it came by itself or with a link
+fn premium(months: i32, days: i32, text: &types::FormattedText) -> Card {
+    Card {
+        title: match months {
+            0 => format!("Telegram Premium, {}", term(0, days)),
+            months => tn("lng_action_gift_premium_months", months.into(), &[]),
+        },
+        about: if text.text.is_empty() { t("lng_action_gift_premium_about").into() } else { text.text.clone() },
+        button: t("lng_sticker_premium_view"),
+        ribbon: None,
+        asks: false,
+    }
+}
+
 pub fn term(months: i32, days: i32) -> String {
     match months {
         0 => tn("lng_days", days.into(), &[]),
@@ -222,19 +242,12 @@ pub fn card(told: &Told, out: bool) -> Option<Card> {
             ribbon: Some(t(if m.gift.is_burned { "lng_gift_burned_tag" } else { "lng_gift_collectible_tag" }).into()),
             asks: false,
         },
-        Content::MessageGiftedPremium(m) => Card {
-            title: match m.month_count {
-                0 => format!("Telegram Premium, {}", term(0, m.day_count)),
-                months => tn("lng_action_gift_premium_months", months.into(), &[]),
-            },
-            about: match m.text.text.is_empty() {
-                true => t("lng_action_gift_premium_about").into(),
-                false => m.text.text.clone(),
-            },
-            button: view,
-            ribbon: None,
-            asks: false,
-        },
+        Content::MessageGiftedPremium(m) => premium(m.month_count, m.day_count, &m.text),
+        // Only what a channel gives is a prize.
+        Content::MessagePremiumGiftCode(m) if !matches!(m.creator_id, Some(MessageSender::Chat(_))) => {
+            let card = premium(m.month_count, m.day_count, &m.text);
+            Card { button: if m.is_unclaimed && !out { t("lng_prize_open") } else { card.button }, ..card }
+        }
         Content::MessagePremiumGiftCode(m) => {
             let [about, lasts] = prize(m);
             let lasts = tf(lasts, &[("duration", &format!("**{}**", term(m.month_count, m.day_count)))]);
@@ -389,7 +402,12 @@ mod tests {
             assert!(words.iter().all(|words| words.contains("News") && !words.contains('{')), "{words:?}");
         }
         assert!(said(&all[0]) != said(&all[1]) && said(&all[0]) != said(&all[2]));
-        // Somebody has paid for it, and that is no prize.
+        assert_eq!(said(&code(crate::stars::sender(-6, false), (true, false), 0)), t("lng_prize_title"));
+        // Somebody has paid for it, and that is no prize for either of the two.
+        for out in [false, true] {
+            let card = card(&told(Content::MessagePremiumGiftCode(code(friend.clone(), (false, false), 1_199)), "Даша"), out).unwrap();
+            assert_eq!((card.title, card.button), (tn("lng_action_gift_premium_months", 3, &[]), t("lng_sticker_premium_view")));
+        }
         assert_eq!(said(&code(friend, (false, false), 1_199)), "Даша отправил(а) Вам подарок стоимостью 11,99\u{a0}$");
     }
 

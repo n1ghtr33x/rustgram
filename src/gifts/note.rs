@@ -42,6 +42,7 @@ impl Rustgram {
     ) {
         use MessageContent::*;
         // A link that gives Premium has the box of Premium, which asks about it.
+        // Whoever has given the link sees what it was.
         if let (MessagePremiumGiftCode(m), false) = (&*told.content, out) {
             return self.premium_code(m.code.clone(), window, cx);
         }
@@ -59,12 +60,7 @@ impl Rustgram {
             true => card.title.clone(),
             false => tf("lng_gift_link_gift_premium", &[("duration", &what)]),
         };
-        // Whoever has given a link with Premium sees what it was.
-        let (title, words) = match &*told.content {
-            MessagePremiumGiftCode(_) => (what.clone(), t("lng_action_gift_premium_about").into()),
-            _ => (card.title, card.about),
-        };
-        let note = Note { sticker: sticker.clone(), title, words, from, to, what, date };
+        let note = Note { sticker: sticker.clone(), title: card.title, words: card.about, from, to, what, date };
         if let Some(sticker) = sticker {
             self.gift_fetch(sticker, cx);
         }

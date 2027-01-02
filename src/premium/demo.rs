@@ -57,9 +57,9 @@ impl Rustgram {
         };
         let (code, title) = (MessageContent::MessagePremiumGiftCode(code), chat.title.clone());
         let scene = Scene { name: &title, id: CHAT, out: false, channel: true, names: &|_| Some(title.clone()), said: &|_| None };
-        let text = gifts::words::line(&code, &scene).unwrap_or_default();
-        let mut prize = Message { text, service: Some(0), ..Message::default() };
+        let mut prize = Message { service: Some(0), ..Message::default() };
         td::fill(&mut prize, &code);
+        prize.text = gifts::words::line(&code, &scene).unwrap_or_default();
         if let Some(told) = &mut prize.gift {
             told.with = title.clone();
         }

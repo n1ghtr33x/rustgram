@@ -481,6 +481,7 @@ impl Rustgram {
             })
         };
         let told = [
+            (false, Content::MessagePremiumGiftCode(code(crate::stars::sender(FRIEND, true)))),
             (true, Content::MessagePremiumGiftCode(code(crate::stars::sender(self.me, true)))),
             (false, Content::MessageGiftedPremium(premium)),
             (true, Content::MessageGiftedStars(stars)),
