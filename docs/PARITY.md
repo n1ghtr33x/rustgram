@@ -26,7 +26,7 @@
 
 | Ветка | Что в ней |
 |---|---|
-| `worktree-agent-a12c120d8d793a6d7` | Подарки: [gifts.md](parity/tasks/gifts.md). Пишется, никем не прочитано |
+| `worktree-agent-a12c120d8d793a6d7` | Подарки: [gifts.md](parity/tasks/gifts.md). Написано, прочитано агентом и Codex, автор исправляет 21 замечание |
 | `worktree-agent-a84a0b7e32c8f20d2` | Windows, окна, остатки настроек: [system.md](parity/tasks/system.md). Написано, прочитано агентом и Codex, автор исправляет 18 замечаний |
 | `worktree-agent-acbeb52cc40ccfc39` | Premium, пункты 1, 2 и 6: [premium.md](parity/tasks/premium.md). Написано, прочитано агентом и Codex, автор исправляет 25 замечаний |
 
