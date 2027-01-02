@@ -150,6 +150,8 @@ pub struct Layout {
     pub no_button: bool,
     pub plain_icon: bool,
     pub to_taskbar: bool,
+    /// Where the program goes has been told: seenTrayTooltip
+    pub tray_told: bool,
     pub start_open: bool,
     /// WindowTitleContent: what the title of the window does not name
     pub no_title_chat: bool,
@@ -371,7 +373,7 @@ impl Layout {
     }
 
     /// The settings that are only written down when they are on
-    fn flags(&mut self) -> [(&'static str, &mut bool); 49] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 50] {
         let [day, night] = &mut self.themes.files;
         [
             ("use_system_proxy", &mut self.proxy_system),
@@ -411,6 +413,7 @@ impl Layout {
             ("taskbar_button_off", &mut self.no_button),
             ("clock_icon_plain", &mut self.plain_icon),
             ("close_to_taskbar", &mut self.to_taskbar),
+            ("tray_tip_shown", &mut self.tray_told),
             ("start_in_tray_off", &mut self.start_open),
             ("caption_chat_off", &mut self.no_title_chat),
             ("caption_account_off", &mut self.no_title_account),

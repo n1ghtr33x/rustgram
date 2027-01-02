@@ -204,7 +204,7 @@
 | Крестик прячет окно в трей | window/main_window.cpp:504; mainwindow.cpp:746 | app/tray.rs:651 | есть | – | – | повседневное |
 | Что делает крестик: в трей, на панель задач или выход | settings/sections/settings_advanced.cpp:450 | app/tray.rs:839 | есть | – | – | редкое |
 | Только значок в трее без кнопки на панели задач, и наоборот | settings/sections/settings_advanced.cpp:519; settings/sections/settings_advanced.cpp:532; platform/win/main_window_win.cpp:514 | app/tray.rs:860 | есть | – | – | редкое |
-| Подсказка «программа ещё работает» при сворачивании | platform/win/tray_win.cpp:271 | – | нет | Нет всплывающей подсказки | S | редкое |
+| Подсказка «программа ещё работает» при сворачивании | platform/win/tray_win.cpp:271 | app/tray.rs (still_here) | есть | – | – | редкое |
 | Пункт «уведомления» пропадает из меню под код-паролем | tray.cpp:98 | app/tray.rs:219 | есть | – | – | редкое |
 | Счётчик поверх значка на панели задач | platform/win/main_window_win.cpp:592; platform/win/main_window_win.cpp:652 | app/counter.rs:241; app/tray.rs:327 | есть | – | – | повседневное |
 | Jump list с задачей «Выйти» | platform/win/integration_win.cpp:116 | – | нет | Нет списка переходов | S | редкое |

@@ -56,6 +56,7 @@ const TOUCHED: u32 = WM_APP + 1;
 const OPEN: u32 = WM_APP + 2;
 const FINISH: u32 = WM_APP + 3;
 const REFRESH: u32 = WM_APP + 4;
+const STILL_HERE: u32 = WM_APP + 5;
 /// `dwData` of a link that another copy hands over
 const LINK: usize = 0x5247_4C31;
 
@@ -202,10 +203,29 @@ fn icon_data(window: HWND, unread: u32, icon: Option<HICON>) -> NOTIFYICONDATAW 
         hIcon: icon.unwrap_or_default(),
         ..Default::default()
     };
-    let text = tip(unread);
-    for (to, from) in data.szTip.iter_mut().zip(text.encode_utf16().take(127)) {
+    put(&mut data.szTip, &tip(unread));
+    data
+}
+
+/// Writes as much of a text as there is room for, and a zero after it.
+pub fn put<const N: usize>(to: &mut [u16; N], text: &str) {
+    for (to, from) in to[..N - 1].iter_mut().zip(text.encode_utf16()) {
         *to = from;
     }
+}
+
+/// Tray::showTrayMessage: where the program has gone
+fn still_here(window: HWND) -> NOTIFYICONDATAW {
+    let mut data = NOTIFYICONDATAW {
+        cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: window,
+        uID: 1,
+        uFlags: NIF_INFO,
+        dwInfoFlags: NIIF_INFO,
+        ..Default::default()
+    };
+    put(&mut data.szInfoTitle, "Rustgram");
+    put(&mut data.szInfo, &t("lng_tray_icon_text").replace("Telegram", "Rustgram"));
     data
 }
 
@@ -297,6 +317,8 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
             WM_RBUTTONUP => menu(window),
             _ => {}
         },
+        // SAFETY: the data is complete, and Windows copies it.
+        STILL_HERE if !hidden::on() => _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &still_here(window)) },
         OPEN => tell(Event::Open),
         FINISH => tell(Event::Quit),
         WM_COPYDATA => {
@@ -484,6 +506,15 @@ fn keep_button(window: isize, wanted: bool) {
     }
 }
 
+/// Says something to the thread of the icon, if there is one.
+fn post(message: u32) {
+    let window = WINDOW.load(Ordering::Relaxed);
+    if window != 0 {
+        // SAFETY: the window lives as long as the program.
+        let _ = unsafe { PostMessageW(Some(HWND(window as *mut _)), message, WPARAM(0), LPARAM(0)) };
+    }
+}
+
 /// Leaves only the icon near the clock.
 fn hide(window: &Window, cx: &gpui::App) {
     let Some(handle) = hidden::handle(window) else { return };
@@ -619,7 +650,10 @@ impl Shell {
             while let Some(event) = events.next().await {
                 let done = this.update_in(cx, |shell, window, cx| match event {
                     Event::Open => show(window, cx),
-                    Event::Hide => hide(window, cx),
+                    Event::Hide => {
+                        shell.view().update(cx, |this, cx| this.tray_tip(cx));
+                        hide(window, cx)
+                    }
                     // tray_accounts_menu.cpp: with Ctrl it opens in a window of its own.
                     // SAFETY: takes a number and gives one.
                     Event::Account(number) if unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) < 0 } => {
@@ -667,14 +701,9 @@ impl Shell {
                 });
                 let Ok(known) = known else { break };
                 keep_button(known.window, known.button);
-                let window = WINDOW.load(Ordering::Relaxed);
-                if window != 0 && *KNOWN.lock().unwrap() != known {
+                if WINDOW.load(Ordering::Relaxed) != 0 && *KNOWN.lock().unwrap() != known {
                     *KNOWN.lock().unwrap() = known;
-                    // SAFETY: the window lives as long as the program.
-                    unsafe {
-                        let window = Some(HWND(window as *mut _));
-                        let _ = PostMessageW(window, REFRESH, WPARAM(0), LPARAM(0));
-                    }
+                    post(REFRESH);
                 }
                 cx.background_executor().timer(Duration::from_secs(1)).await;
             }
@@ -767,8 +796,17 @@ impl Rustgram {
             self.quit(window, cx);
             return false;
         }
+        self.tray_tip(cx);
         hide(window, cx);
         false
+    }
+
+    /// Once and never again: seenTrayTooltip
+    fn tray_tip(&mut self, cx: &mut Context<Self>) {
+        if ADDED.load(Ordering::Relaxed) && !self.layout.tray_told {
+            self.change_layout(|layout| layout.tray_told = true, cx);
+            post(STILL_HERE);
+        }
     }
 
     fn toggle_send_to(&mut self, cx: &mut Context<Self>) {
@@ -993,6 +1031,19 @@ mod tests {
         assert_eq!(title(chat(0), "", 0), "Паша");
         assert_eq!(title(chat(2), "", 7), "(2) Паша – (7)");
         assert_eq!(title(chat(2), "Анна", 7), "(2) Паша @ Анна (7)");
+    }
+
+    #[test]
+    fn where_the_program_has_gone_fits_the_balloon() {
+        let data = still_here(HWND::default());
+        let words = String::from_utf16_lossy(&data.szInfo);
+        assert!(words.starts_with("Rustgram ") && !words.contains("Telegram"));
+        // All of it is there, and a zero behind it.
+        let whole: Vec<u16> = t("lng_tray_icon_text").encode_utf16().collect();
+        assert_eq!(words.trim_end_matches('\0').encode_utf16().count(), whole.len());
+        let mut short = [7u16; 4];
+        put(&mut short, "abcdef");
+        assert_eq!(short, [97, 98, 99, 7]);
     }
 
     #[test]
