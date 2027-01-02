@@ -94,6 +94,8 @@ impl Rustgram {
                     .min_w_0()
                     .truncate()
                     .text_size(px(16.)) // boxTitleFont
+                    // The usual line is for smaller letters and cuts the ends of these off.
+                    .line_height(px(22.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(self.business_reply_title().unwrap_or_else(|| page.title().into())),
             )
