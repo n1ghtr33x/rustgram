@@ -109,6 +109,7 @@ const LINKS: &[(&str, Page, &str)] = &[
     ("business/bots", Page::Business(Area::Bots), ""),
     ("business/hours", Page::Business(Area::Hours), ""),
     ("business/location", Page::Business(Area::Place), ""),
+    ("business/do-not-hide-ads", Page::Business(Area::Home), "ads-wanted"),
     ("folders", Page::Folders, ""),
     ("folders/create", Page::Folders, "settings-new-folder"),
     ("folders/show-tags", Page::Folders, "folder-tags"),

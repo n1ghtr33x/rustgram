@@ -461,7 +461,7 @@ impl Rustgram {
         }
     }
 
-    /// SetupSponsored: a switch for people with Premium, who have no ads
+    /// BuildSponsoredSection: a switch for people with Premium, who have no ads
     pub fn ad_switch(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         if !self.may_have_status() {
             return Vec::new();

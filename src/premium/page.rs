@@ -213,7 +213,6 @@ impl Rustgram {
 
     /// Asks anew every time: the prices may have changed.
     pub fn premium_load(&mut self, cx: &mut Context<Self>) {
-        self.ad_read_wish(cx);
         let Some(client) = self.client() else {
             self.premium.offer = Some(made_up(self.has_premium()));
             return cx.notify();
@@ -343,7 +342,6 @@ impl Rustgram {
             // settingsPremiumButtonPadding
             rows.push(div().p(px(11.)).child(button).into_any_element());
         }
-        rows.extend(self.ad_switch(cx));
         rows
     }
 
