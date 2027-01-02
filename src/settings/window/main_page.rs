@@ -671,6 +671,11 @@ impl Rustgram {
                     this.change_layout(|layout| layout.no_wide = !layout.no_wide, cx)
                 }))
                 .into_any_element(),
+            toggle("corner-reply", t("lng_settings_chat_corner_reply"), !layout.no_corner_reply)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.change_layout(|layout| layout.no_corner_reply = !layout.no_corner_reply, cx)
+                }))
+                .into_any_element(),
             toggle("corner-reaction", t("lng_settings_chat_corner_reaction"), !layout.no_corner)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.change_layout(|layout| layout.no_corner = !layout.no_corner, cx)

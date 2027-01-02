@@ -10,7 +10,7 @@ use crate::{
     messages::quick::{CHOICES, plain},
     telegram::model::ReactionKind,
 };
-use gpui::{AnyElement, div};
+use gpui::{AnyElement, Div, div, px};
 use tdlib_rs::{enums::EmojiReaction, functions};
 
 /// Reactions with their names
@@ -28,7 +28,36 @@ const NAMES: [&str; 16] = [
     "Star-Struck", "Folded Hands", "OK Hand",
 ];
 
+/// reactStripHeight, reactStripSize, reactStripImage and reactStripSkip, and how
+/// many of them there are at most: StripPreview::MaxSlotCount
+const STRIP: (f32, f32, f32, f32, usize) = (40., 32., 26., 7., 9);
+
+/// What the strip over a message shows: the chosen one and then the others
+fn strip(now: &ReactionKind, all: Vec<String>) -> Vec<ReactionKind> {
+    let others = all.into_iter().map(ReactionKind::Emoji).filter(|kind| kind != now);
+    std::iter::once(now.clone()).chain(others).take(STRIP.4).collect()
+}
+
 impl Rustgram {
+    /// StripPreview: the strip that comes up over a message, on the background of
+    /// the chats. What follows the chosen one is pale there.
+    fn quick_strip(&self, scale: f32) -> Div {
+        let (high, step, side, skip, _) = STRIP;
+        let kinds = strip(&self.quick_reaction(), self.quick_all());
+        let wide = 2. * skip + step * kinds.len() as f32;
+        let cells = kinds.iter().enumerate().map(|(i, kind)| {
+            let cell = div().size(px(step)).flex().items_center().justify_center();
+            cell.when(i > 0, |el| el.opacity(0.4)).children(self.reaction_icon(kind, side, false, scale))
+        });
+        let drops = [("chat_reactions_bubble_shadow", "windowShadowFg"), ("chat_reactions_bubble", "emojiPanBg")]
+            .map(|(name, color)| icon(name, c(color), scale).absolute().right(px(20.)).top(px(high)));
+        let pill = div().relative().w(px(wide)).h(px(high)).px(px(skip)).flex().items_center().rounded_full();
+        let pill = pill.bg(c("emojiPanBg")).shadow(crate::kit::shadow::menu()).children(drops).children(cells);
+        // settingsReactionsIslandPadding with the shadow of the strip
+        let island = self.over_paper("quick-strip", 90.).mx(px(12.)).mt(px(10.)).rounded(px(12.));
+        island.child(div().relative().size_full().pt(px(20.)).flex().justify_center().items_start().child(pill))
+    }
+
     fn quick_all(&self) -> Vec<String> {
         match self.reactions.active.is_empty() {
             true => CHOICES.iter().map(|emoji| plain(emoji)).collect(),
@@ -73,8 +102,26 @@ impl Rustgram {
                 .on_click(cx.listener(move |this, _, _, cx| this.choose_quick(kind.clone(), cx)));
             Some(row.into_any_element())
         });
-        let mut body = vec![head(t("lng_settings_chat_reactions_subtitle")).into_any_element()];
+        // settingsReactionsAboutLabel
+        let about = div().px(px(22.)).pt(px(9.)).pb(px(12.)).text_center().text_color(c("windowSubTextFg"));
+        let about = about.child(t("lng_settings_chat_reactions_subtitle"));
+        let mut body = vec![self.quick_strip(scale).into_any_element(), about.into_any_element()];
         body.extend(rows);
         body
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_strip_begins_with_the_chosen_one() {
+        let emoji = |symbol: &str| ReactionKind::Emoji(symbol.into());
+        let all = || ('a'..='m').map(String::from).collect::<Vec<_>>();
+        let shown = strip(&emoji("c"), all());
+        assert_eq!((shown.len(), &shown[..4]), (9, &["c", "a", "b", "d"].map(emoji)[..]));
+        // One of the user's own comes before all of Telegram's.
+        assert_eq!(strip(&ReactionKind::Custom(5), all())[..2], [ReactionKind::Custom(5), emoji("a")]);
     }
 }

@@ -143,6 +143,8 @@ pub struct Layout {
     pub no_wide: bool,
     /// No button of reactions at the corner of a message under the mouse
     pub no_corner: bool,
+    /// Nor words that answer it: Core::Settings::cornerReply
+    pub no_corner_reply: bool,
     /// What the middle button and a swipe do with a chat of the list
     pub quick_action: crate::chats::quick::Quick,
     /// No animations
@@ -386,7 +388,7 @@ impl Layout {
     }
 
     /// The settings that are only written down when they are on
-    fn flags(&mut self) -> [(&'static str, &mut bool); 51] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 52] {
         let [day, night] = &mut self.themes.files;
         [
             ("use_system_proxy", &mut self.proxy_system),
@@ -417,6 +419,7 @@ impl Layout {
             ("double_click_reacts", &mut self.quick),
             ("adaptive_wide_off", &mut self.no_wide),
             ("corner_reaction_off", &mut self.no_corner),
+            ("corner_reply_off", &mut self.no_corner_reply),
             ("animations_off", &mut self.still),
             ("echo_cancellation", &mut self.echo_goes),
             ("noise_suppression_off", &mut self.noise_stays),
@@ -426,7 +429,7 @@ impl Layout {
             ("taskbar_button_off", &mut self.no_button),
             ("clock_icon_plain", &mut self.plain_icon),
             ("close_to_taskbar", &mut self.to_taskbar),
-            ("tray_tip_shown", &mut self.tray_told),
+            ("told_of_tray", &mut self.tray_told),
             ("native_frame", &mut self.native_frame),
             ("start_in_tray_off", &mut self.start_open),
             ("caption_chat_off", &mut self.no_title_chat),
