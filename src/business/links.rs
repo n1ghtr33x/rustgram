@@ -11,7 +11,7 @@ use crate::{
         lang::{t, tf, tn},
         theme::c,
     },
-    settings::window::{gap, note, note_link, person_row, plain_row},
+    settings::window::{gap, note, note_links, person_row, plain_row},
     telegram::written::{Written, markdown},
     ui::{Rustgram, menu_item},
 };
@@ -128,28 +128,20 @@ impl Rustgram {
         let phone = self.people.get(&self.me).map(|me| format!("t.me/+{}", me.phone.trim_start_matches('+')));
         let phone = phone.filter(|phone| !phone.ends_with('+'));
         let names = self.names.active.first().map(|name| format!("t.me/{name}"));
-        let copy = |link: &str| {
-            let link = format!("https://{link}");
-            cx.listener(move |this, _: &ClickEvent, _, cx| this.business_copy_link(&link, cx))
+        let links: Vec<_> = names.into_iter().chain(phone).collect();
+        let words = match links.as_slice() {
+            [] => return div().into_any_element(),
+            [one] => one.clone(),
+            [name, phone, ..] => tf("lng_chat_links_footer_both", &[("username", name), ("link", phone)]),
         };
-        match (names, phone) {
-            (Some(name), Some(phone)) => {
-                let both = tf("lng_chat_links_footer_both", &[("username", &name), ("link", &phone)]);
-                let words = tf("lng_chat_links_footer", &[("links", &both)]);
-                // ponytail: the username is pressed in the sentence and the number in a
-                // line of its own, because a note knows one link.
-                let (first, second) = (copy(&name), copy(&phone));
-                div()
-                    .child(note_link("business-link-name", words, &name, first))
-                    .child(note_link("business-link-phone", phone.clone(), &phone, second))
-                    .into_any_element()
-            }
-            (Some(one), None) | (None, Some(one)) => {
-                let press = copy(&one);
-                note_link("business-link-name", tf("lng_chat_links_footer", &[("links", &one)]), &one, press).into_any_element()
-            }
-            (None, None) => div().into_any_element(),
-        }
+        let words = tf("lng_chat_links_footer", &[("links", &words)]);
+        let shown: Vec<_> = links.iter().map(String::as_str).collect();
+        let view = cx.entity();
+        note_links("business-own-links", words, &shown, {
+            let links = links.clone();
+            move |at, _, cx| view.update(cx, |this, cx| this.business_copy_link(&format!("https://{}", links[at]), cx))
+        })
+        .into_any_element()
     }
 
     fn business_copy_link(&mut self, link: &str, cx: &mut Context<Self>) {

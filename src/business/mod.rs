@@ -152,7 +152,7 @@ pub struct State {
     zones: Vec<types::TimeZone>,
     pub replies: replies::Replies,
     links: links::Links,
-    bars: bots::Bars,
+    pub bars: bots::Bars,
 }
 
 /// What a menu over the pages is about
@@ -772,5 +772,46 @@ impl Rustgram {
         if let Some(Ask::Time(time)) = self.business_ask() {
             time.turn(which, change);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn draft(area: Area, form: Form) -> Draft {
+        Draft { area, first: form.clone(), now: form, fields: Vec::new(), busy: false, error: None }
+    }
+
+    #[test]
+    fn a_page_is_changed_when_others_would_see_it() {
+        let mut page = draft(Area::Place, Form::Place(Place::default()));
+        assert!(!page.is_changed());
+        let Form::Place(place) = &mut page.now else { unreachable!() };
+        // The map without an address: nothing to send, and it was chosen.
+        place.mapped = true;
+        assert!(page.is_changed());
+        let mut page = draft(Area::Away, Form::Auto(Auto::away(None)));
+        let Form::Auto(away) = &mut page.now else { unreachable!() };
+        away.offline = true;
+        // Nobody is answered anyway.
+        assert!(!page.is_changed());
+        let Form::Auto(away) = &mut page.now else { unreachable!() };
+        away.on = true;
+        assert!(page.is_changed());
+        let mut page = draft(Area::Bots, Form::Bot(Bot::nobody()));
+        let Form::Bot(bot) = &mut page.now else { unreachable!() };
+        bot.typed = "@shop".into();
+        assert!(!page.is_changed());
+        let Form::Bot(bot) = &mut page.now else { unreachable!() };
+        bot.user = Some(7);
+        assert!(page.is_changed());
+    }
+
+    #[test]
+    fn a_page_waits_while_its_messages_are_open() {
+        let page = draft(Area::Hello, Form::Auto(Auto::greeting(None)));
+        assert!(page.covers(Area::Hello) && page.covers(Area::Reply(Kind::Hello)));
+        assert!(!page.covers(Area::Reply(Kind::Away)) && !page.covers(Area::Home) && !page.covers(Area::Away));
     }
 }

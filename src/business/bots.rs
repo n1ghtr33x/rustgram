@@ -154,7 +154,7 @@ pub struct Bars {
     pub known: HashMap<i64, types::BusinessBotManageBar>,
     /// Chats with a request on its way: one at a time
     busy: HashSet<i64>,
-    menu: Option<(i64, Point<Pixels>)>,
+    pub menu: Option<(i64, Point<Pixels>)>,
 }
 
 async fn look(name: String, client: i32) -> Found {
@@ -343,7 +343,10 @@ impl Rustgram {
     pub fn business_bar_told(&mut self, chat: i64, bar: Option<types::BusinessBotManageBar>, cx: &mut Context<Self>) {
         match bar {
             Some(bar) => drop(self.business.bars.known.insert(chat, bar)),
-            None => drop(self.business.bars.known.remove(&chat)),
+            None => {
+                self.business.bars.known.remove(&chat);
+                self.business.bars.menu.take_if(|menu| menu.0 == chat);
+            }
         }
         cx.notify();
     }

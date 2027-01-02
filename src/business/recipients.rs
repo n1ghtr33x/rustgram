@@ -128,8 +128,9 @@ pub struct Choosing {
 }
 
 impl Choosing {
+    /// The words of Telegram Desktop speak of a folder in some languages.
     pub fn title(&self) -> &'static str {
-        t(if self.include { "lng_filters_include_title" } else { "lng_filters_exclude_title" })
+        t(if self.include { "lng_chatbots_included_title" } else { "lng_chatbots_excluded_title" })
     }
 }
 
