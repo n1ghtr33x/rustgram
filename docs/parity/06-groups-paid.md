@@ -287,7 +287,7 @@
 | Переход по бизнес-ссылке с готовым текстом | core/local_url_handlers.cpp:1726 | telegram/deep.rs:58 | есть | – | – | платное |
 | Вступление в пустом чате: настройка | settings/business/settings_chat_intro.cpp:515 | business/intro.rs:82, business/intro.rs:47 | есть | с Telegram не проверялось | – | платное |
 | Вступление компании в пустом чате: показ | history/view/history_view_about_view.cpp:275 | chats/greet.rs:140, chats/greet.rs:172, chats/greet.rs:132 | есть | – | – | платное |
-| Реклама в чатах: выключатель для Business | settings/sections/settings_business.cpp:307 | ads/mod.rs:327, premium/page.rs:377 | есть | стоит на странице Premium, а не Business; с настоящим клиентом не проверялось, только в примере | – | платное |
+| Реклама в чатах: выключатель для Business | settings/sections/settings_business.cpp:307 | ads/mod.rs:465, business/mod.rs:781 | есть | с настоящим клиентом не проверялось, только в примере | – | платное |
 
 ## Предложенные посты и личные сообщения каналов
 
@@ -295,17 +295,17 @@
 |---|---|---|---|---|---|---|
 | Написать каналу (читатель) | window/window_peer_menu.cpp:1102, history/history_widget.cpp:3171 | groups/letters.rs:108, chats/chat_menu.rs:164 | есть | – | – | редкое |
 | Диалоги с читателями для админа канала | history/view/history_view_chat_section.cpp:1617, history/view/history_view_subsection_tabs.cpp:1 | groups/letters.rs:116, groups/letters.rs:162 | частично | окно со списком вместо вкладок сбоку; нет блокировки автора (window/window_peer_menu.cpp:1041), отметки непрочитанным, удаления диалога | M | редкое |
-| Предложить пост: цена и дата | history/view/controls/history_view_suggest_options.cpp:353, 935 | suggest/sheet.rs:142, :372, suggest/mod.rs:373 | есть | с настоящим клиентом не проверялось, только в примере | – | платное |
-| Принять, отклонить, изменить предложенный пост | api/api_suggest_post.cpp:156, 324, 636 | suggest/sheet.rs:267, :312, suggest/mod.rs:417, :534 | есть | с настоящим клиентом не проверялось, только в примере | – | платное |
-| Сообщения о решении по предложенному посту | history/view/media/history_view_suggest_decision.cpp:146 | suggest/said.rs:24, suggest/view.rs:28 | есть | с настоящим клиентом не проверялось, только в примере | – | платное |
+| Предложить пост: цена и дата | history/view/controls/history_view_suggest_options.cpp:353, 935 | suggest/sheet.rs:146, :406, suggest/mod.rs:406 | есть | с настоящим клиентом не проверялось, только в примере | – | платное |
+| Принять, отклонить, изменить предложенный пост | api/api_suggest_post.cpp:156, 324, 636 | suggest/sheet.rs:297, :346, suggest/mod.rs:455, :567 | есть | с настоящим клиентом не проверялось, только в примере | – | платное |
+| Сообщения о решении по предложенному посту | history/view/media/history_view_suggest_decision.cpp:146 | suggest/said.rs:25, suggest/view.rs:28 | есть | с настоящим клиентом не проверялось, только в примере | – | платное |
 
 ## Реклама и партнёрские программы
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Рекламные сообщения в каналах и ботах | data/components/sponsored_messages.cpp:338, 752 | ads/mod.rs:209, ads/view.rs:135, :267 | есть | нет узора из эмодзи на фоне; с настоящим клиентом не проверялось, только в примере | – | платное |
-| Меню рекламы: о рекламе, пожаловаться, скрыть | menu/menu_sponsored.cpp:506, boxes/about_sponsored_box.cpp:27 | ads/menu.rs:70, :177 | есть | с настоящим клиентом не проверялось, только в примере | – | платное |
-| Реклама в поиске и в видео | data/components/sponsored_messages.cpp:362, 498 | ads/found.rs:47, media/viewer_ads.rs:131 | есть | с настоящим клиентом не проверялось, только в примере | – | редкое |
+| Рекламные сообщения в каналах и ботах | data/components/sponsored_messages.cpp:338, 752 | ads/mod.rs:263, ads/view.rs:145, :279 | есть | нет узора из эмодзи на фоне; с настоящим клиентом не проверялось, только в примере | – | платное |
+| Меню рекламы: о рекламе, пожаловаться, скрыть | menu/menu_sponsored.cpp:506, boxes/about_sponsored_box.cpp:27 | ads/menu.rs:70, :181 | есть | с настоящим клиентом не проверялось, только в примере | – | платное |
+| Реклама в поиске и в видео | data/components/sponsored_messages.cpp:362, 498 | ads/found.rs:45, media/viewer_ads.rs:131 | есть | с настоящим клиентом не проверялось, только в примере | – | редкое |
 | Партнёрская программа: настройка владельцем | info/bot/starref/info_bot_starref_setup_widget.cpp:542 | — | нет | – | M | платное |
 | Партнёрские программы: каталог, участие, своя ссылка | info/bot/starref/info_bot_starref_join_widget.cpp:344, info/bot/starref/info_bot_starref_common.cpp:428 | — | нет | – | M | платное |
 
