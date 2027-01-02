@@ -309,8 +309,8 @@ impl Rustgram {
             });
             return Some(popup(menu.at, items.collect(), close));
         }
-        let into = menu_item("translate-into", "menu_translate", "", scale)
-            .child(t("lng_translate_menu_to"))
+        let words = t("lng_translate_menu_to");
+        let into = menu_item("translate-into", "menu_translate", words, scale)
             .child(div().text_size(px(12.)).text_color(c("windowSubTextFg")).child(tongue::name(&to)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.talks.menu = Some(Menu { tongues: true, ..menu });
