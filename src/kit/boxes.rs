@@ -61,6 +61,8 @@ pub enum Dialog {
     RemoveContact { user: i64 },
     /// Leaving the program would break off what these words tell of.
     Quit(crate::app::tray::Breaks),
+    /// What has broken off the last run
+    Crashed(String),
     /// Making a link of a part of a text field
     Link {
         field: Entity<TextInput>,
@@ -800,6 +802,7 @@ impl Rustgram {
             }
             Dialog::RemoveContact { user } => self.remove_contact(user, cx),
             Dialog::Quit(_) => self.leave(window, cx),
+            Dialog::Crashed(told) => Self::copy_crash(told, cx),
             Dialog::Share { user, to } => self.share_contact(user, to, cx),
             Dialog::Open(url) => self.open_address(&url, cx),
             Dialog::Phone { bot } => self.share_contact(self.me, bot, cx),
@@ -1051,6 +1054,7 @@ impl Rustgram {
                 let (note, action) = breaks.words();
                 ("", text(note.into()), action, "attentionButtonFg")
             }
+            Dialog::Crashed(told) => (t("own_crash_title"), Self::crash_box(told), t("lng_context_copy_text"), "lightButtonFg"),
             Dialog::SendText(written) => {
                 let sent = written.clone();
                 let list = self.chat_picker("", &[], cx, move |this, to, window, cx| {
@@ -1478,6 +1482,7 @@ impl Rustgram {
             Dialog::ThemeKeep(_) => t("lng_theme_revert"),
             Dialog::Login(login) => Self::login_no(login),
             Dialog::Safety(safety) if !action.is_empty() => Self::safety_no(safety),
+            Dialog::Crashed(_) => t("lng_close"),
             _ if action.is_empty() => t("lng_close"),
             _ => t("lng_cancel"),
         };

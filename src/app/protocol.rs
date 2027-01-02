@@ -3,6 +3,7 @@
 //! and gives the links back to the one that had them before.
 
 use crate::{
+    app::home,
     kit::lang::t,
     settings::window::{head, note, toggle},
     ui::Rustgram,
@@ -58,7 +59,7 @@ fn about(exe: &str) -> [(&'static str, &'static str, String); 4] {
         ("", "URL Protocol", String::new()),
         (r"\DefaultIcon", "", format!("\"{exe}\",0")),
         // Everything behind `--` is somebody else's word, see `outside`.
-        (r"\shell\open\command", "", format!("\"{exe}\" -- \"%1\"")),
+        (r"\shell\open\command", "", format!("\"{exe}\" {}-- \"%1\"", home::words())),
     ]
 }
 

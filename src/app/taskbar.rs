@@ -4,7 +4,7 @@
 //! all of it belongs to one program.
 
 use crate::{
-    app::{counter, hidden, lock, outside, tray},
+    app::{counter, hidden, home, lock, outside, tray},
     kit::{lang::t, theme::c},
 };
 use gpui::{App, Rgba, Window};
@@ -13,7 +13,7 @@ use std::{
     cell::RefCell,
     path::{Path, PathBuf},
     sync::{
-        Mutex,
+        LazyLock, Mutex,
         atomic::{AtomicBool, Ordering::Relaxed},
     },
 };
@@ -55,9 +55,11 @@ use windows::{
 const ID: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3), pid: 5 };
 const TITLE: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0xf29f85e0_4ff9_1068_ab91_08002b27b3d9), pid: 2 };
 
-/// What Windows calls the program: AppUserModelId::Id
+/// What Windows calls the program: AppUserModelId::Id. A copy with a folder of
+/// its own has a button, a list and notifications of its own.
 pub fn name() -> &'static str {
-    "Rustgram.Desktop"
+    static NAME: LazyLock<String> = LazyLock::new(|| format!("Rustgram.Desktop{}", home::mark()));
+    &NAME
 }
 
 /// Tells Windows who we are, before the first window is there, and lets the
@@ -67,6 +69,10 @@ pub fn introduce(cx: &App) {
         return;
     }
     cx.set_app_identity(name(), "Rustgram");
+    if home::told().is_some() {
+        // The shortcuts lead to the usual copy.
+        return;
+    }
     std::thread::spawn(|| {
         let Ok(exe) = std::env::current_exe() else { return };
         // SAFETY: COM is begun and ended on this thread, and nothing of it is left by then.
@@ -134,7 +140,7 @@ fn quit_link(exe: &Path, dark: bool) -> Result<IShellLinkW> {
     unsafe {
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
         link.SetPath(&HSTRING::from(exe.as_os_str()))?;
-        link.SetArguments(&HSTRING::from(tray::QUIT))?;
+        link.SetArguments(&HSTRING::from(home::words() + tray::QUIT))?;
         link.SetIconLocation(&HSTRING::from(exe.as_os_str()), if dark { -3 } else { -4 })?;
         let store: IPropertyStore = link.cast()?;
         store.SetValue(&ID, &PROPVARIANT::from(name()))?;

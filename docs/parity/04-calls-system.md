@@ -144,7 +144,7 @@
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
 | Свои окна-уведомления в углу экрана | window/notifications_manager_default.cpp:74; window/notifications_manager_default.cpp:666 | app/notify.rs:282 | есть | – | – | повседневное |
-| Системные уведомления Windows (тосты и центр уведомлений) | platform/win/notifications_manager_win.cpp:484; platform/win/notifications_manager_win.cpp:768; settings/sections/settings_notifications.cpp:1398 | app/system_notes.rs:52; app/system_notes.rs:138; app/system_notes.rs:230; app/notify.rs:581 | частично | Включаются переключателем, по умолчанию свои окна. Нет активатора: нажатие на уведомление слышно, только пока программа запущена | M | повседневное |
+| Системные уведомления Windows (тосты и центр уведомлений) | platform/win/notifications_manager_win.cpp:484; platform/win/notifications_manager_win.cpp:768; settings/sections/settings_notifications.cpp:1398 | app/system_notes.rs:52; app/system_notes.rs:90; app/system_notes.rs:138; app/system_notes.rs:230; app/notify.rs:581 | есть | – | – | повседневное |
 | Выбор угла экрана | settings/sections/settings_notifications.cpp:1548; window/notifications_manager_default.cpp:61 | app/notify.rs:80; settings/window/notifications.rs:313 | есть | – | – | вид |
 | Сколько уведомлений показывать сразу (1–5) | settings/sections/settings_notifications.cpp:1555; settings/settings_notifications_common.h:37 | app/notify.rs:107; settings/window/notifications.rs:300 | есть | – | – | вид |
 | Выбор монитора для уведомлений | settings/sections/settings_notifications.cpp:1477 | app/notify.rs:173; app/notify.rs:186; settings/window/notifications.rs:260 | есть | – | – | редкое |
@@ -248,13 +248,13 @@
 | Разбор ссылок tg:// и t.me внутри программы | core/local_url_handlers.cpp:1871 | telegram/requests.rs:647; telegram/deep.rs:50; telegram/deep.rs:170 | частично | Нет passport, premium_offer, stars, ton, nft, oauth. Невозможная часть (нет в TDLib 1.8.61): темы addtheme (api.tl:8757 «TDLib has no theme support yet»), о них говорит окошко | S | повседневное |
 | Один экземпляр программы | core/sandbox.cpp:127; core/sandbox.cpp:386 | app/tray.rs:104; app/tray.rs:167 | есть | – | – | повседневное |
 | Ключ запуска «выйти» для работающей копии | core/launcher.cpp:609; core/sandbox.cpp:223 | main.rs:57; app/tray.rs:172 | есть | – | – | редкое |
-| Ключи -workdir (несколько установок) и -scale | core/launcher.cpp:610; core/launcher.cpp:612 | kit/scale.rs:62 | частично | Ключ -scale есть, -workdir нет: папка данных ключом не задаётся | S | редкое |
+| Ключи -workdir (несколько установок) и -scale | core/launcher.cpp:610; core/launcher.cpp:612 | app/home.rs:17; telegram/td/mod.rs:73; app/restart.rs; app/tray.rs:134; app/taskbar.rs; kit/scale.rs:62 | есть | – | – | редкое |
 | Отправка файлов через «Отправить» в Проводнике | platform/win/specific_win.cpp:834; settings/sections/settings_advanced.cpp:808 | app/tray.rs:549, :888; app/outside.rs:59 | есть | – | – | редкое |
 | Файлы в аргументах запуска открывают окно отправки | mainwindow.cpp:801; core/application.cpp:1319 | app/outside.rs:59, :107; main.rs:73 | есть | – | – | редкое |
 | Перетаскивание файлов из Проводника в окно | history/history_widget.cpp:739 | messages/dropping.rs:47, 72, 90, ui/frame.rs:325 | есть | – | – | вид |
 | Перетаскивание фото и файлов из чата в Проводник | window/main_window.cpp:1309; history/history_inner_widget.cpp:2508 | – | нет | GPUI не умеет отдавать файлы наружу, нужен свой источник перетаскивания | M | повседневное |
-| Автообновление программы | core/update_checker.cpp:2050; core/update_checker.cpp:2378; settings/sections/settings_advanced.cpp:1178 | settings/window/main_page.rs:213 | нет | Только номер версии; нет проверки, загрузки и установки | L | повседневное |
-| «Проверить обновления», бета-версии, кнопка «Обновить» в списке чатов | settings/sections/settings_advanced.cpp:1230; settings/sections/settings_advanced.cpp:1222; dialogs/dialogs_widget.cpp:2677 | – | нет | Зависит от автообновления | S | редкое |
+| Автообновление программы | core/update_checker.cpp:2050; core/update_checker.cpp:2378; settings/sections/settings_advanced.cpp:1178 | settings/window/main_page.rs:213 | не применимо | У Rustgram нет места выпуска, откуда брать обновления; где его завести, решает пользователь. Новая версия ставится через install.ps1 | – | повседневное |
+| «Проверить обновления», бета-версии, кнопка «Обновить» в списке чатов | settings/sections/settings_advanced.cpp:1230; settings/sections/settings_advanced.cpp:1222; dialogs/dialogs_widget.cpp:2677 | – | не применимо | Зависит от автообновления: выпускать пока некуда | – | редкое |
 | Тёмный системный заголовок окна | platform/win/main_window_win.cpp:685 | ui/frame.rs:374 | не применимо | Системного заголовка у главного окна нет, он рисуется самой программой; у окна мини-приложений тёмный заголовок есть (bots/webview.rs:181) | – | вид |
 | Следовать тёмной теме Windows | platform/win/specific_win.cpp:380; core/application.cpp:588; settings/sections/settings_chat.cpp:779 | main.rs:128-130; settings/window/themes.rs:209, 274-277; kit/theme.rs:228-231 (режим «Авто-ночной») | есть | – | S | вид |
 | Высокое DPI и смена масштаба между мониторами | core/launcher.cpp:361; core/sandbox.cpp:319 | kit/icons.rs:1; app/notify.rs:166 (WM_DPICHANGED ведёт GPUI: gpui_platform_windows-0.3.0/src/events.rs:107) | есть | – | – | вид |
@@ -264,7 +264,7 @@
 | AppUserModelID и проверка закреплённого ярлыка | platform/win/windows_app_user_model_id.cpp:469; platform/win/windows_app_user_model_id.cpp:354 | app/taskbar.rs (introduce, name_link) | есть | – | – | редкое |
 | Меню «Открыть с помощью» для файла | platform/win/file_utilities_win.cpp:171 | ui/message_menu.rs:364; app/files.rs:51 | частично | Вместо своего списка программ сразу открывается окно выбора Windows, в эталоне это запасной путь | S | редкое |
 | Пометка «файл из интернета» у скачанного | platform/win/file_utilities_win.cpp:306 | app/files.rs:22; media/save.rs:246, 259, 399; ui/message_menu.rs:356; bots/files.rs:161 | есть | – | – | редкое |
-| Окно сбоя и отправка отчёта | core/crash_report_window.cpp:292 | app/tray.rs:504 | нет | Ошибки только пишутся в rustgram.log | M | редкое |
+| Окно сбоя и отправка отчёта | core/crash_report_window.cpp:292 | app/crash.rs:42, 68, 117, 131; app/tray.rs:706; main.rs; kit/boxes.rs:1057 | частично | Отчёт никуда не отправляется, намеренно: окно показывает конец журнала прошлого запуска без слов в кавычках и даёт скопировать | – | редкое |
 
 ## Прокси и соединение
 

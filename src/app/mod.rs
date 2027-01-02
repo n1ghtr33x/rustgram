@@ -2,9 +2,11 @@
 
 pub mod accounts;
 mod counter;
+pub mod crash;
 pub mod entry;
 pub mod files;
 pub mod hello;
+pub mod home;
 pub mod hidden;
 pub mod keys;
 pub mod layout;

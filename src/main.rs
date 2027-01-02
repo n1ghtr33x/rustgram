@@ -208,6 +208,9 @@ fn main() {
                     shell.start_tray(window, cx);
                 }
                 shell.start_lock(window, cx);
+                // `--crashed` shows what is told after a run that has broken off.
+                let made_up = demo.is_some() && said("--crashed");
+                shell.view().clone().update(cx, |app, cx| app.tell_crash(made_up, window, cx));
                 shell.follow_outside(window, cx);
                 shell
             })
@@ -235,4 +238,5 @@ fn main() {
             cx.activate(true);
         }
     });
+    app::crash::ended();
 }

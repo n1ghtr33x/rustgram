@@ -5,7 +5,7 @@ use crate::kit::lang::say;
 use crate::{
     app::accounts::{Ask, Shell},
     app::counter::{self, Badge},
-    app::{hidden, layout::Layout, lock, outside, system_notes, taskbar},
+    app::{hidden, home, layout::Layout, lock, outside, system_notes, taskbar},
     kit::boxes::Dialog,
     media::system_media,
     kit::lang::{t, tn},
@@ -17,7 +17,7 @@ use gpui::{AnyElement, Context, EntityId, Window, prelude::*};
 use std::{
     os::windows::ffi::OsStrExt,
     sync::{
-        Mutex, OnceLock,
+        LazyLock, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering},
     },
     time::{Duration, Instant},
@@ -132,6 +132,14 @@ static UNPLACED: AtomicBool = AtomicBool::new(false);
 /// The mutex and the class of the window that copies find each other by. The
 /// made-up chats have their own, so a check never speaks to the program of the user.
 fn names() -> (PCWSTR, PCWSTR) {
+    /// Those of a copy with a folder of its own
+    static OWN: LazyLock<Option<[HSTRING; 2]>> = LazyLock::new(|| {
+        let own = |name: &str| HSTRING::from(format!("{name}{}", home::mark()));
+        home::told().map(|_| [own("Local\\Rustgram"), own("RustgramTray")])
+    });
+    if let Some([mutex, class]) = &*OWN {
+        return (PCWSTR(mutex.as_ptr()), PCWSTR(class.as_ptr()));
+    }
     match outside::is_demo() {
         true => (w!("Local\\Rustgram-demo"), w!("RustgramTray-demo")),
         false => (w!("Local\\Rustgram"), w!("RustgramTray")),
@@ -617,7 +625,7 @@ fn title(chat: Option<(String, i32)>, user: &str, unread: u32) -> String {
 }
 
 fn command() -> Option<String> {
-    Some(format!("\"{}\" {BY_WINDOWS}", std::env::current_exe().ok()?.display()))
+    Some(format!("\"{}\" {}{BY_WINDOWS}", std::env::current_exe().ok()?.display(), home::words()))
 }
 
 fn read(key: PCWSTR) -> Option<String> {
@@ -659,7 +667,7 @@ fn keep_send_to(on: bool) -> windows::core::Result<()> {
     unsafe {
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
         link.SetPath(&HSTRING::from(program.as_os_str()))?;
-        link.SetArguments(&HSTRING::from(outside::SEND))?;
+        link.SetArguments(&HSTRING::from(home::words() + outside::SEND))?;
         link.cast::<IPersistFile>()?.Save(&HSTRING::from(place.as_os_str()), true)
     }
 }
@@ -698,11 +706,14 @@ fn start_with_windows(on: bool) -> windows::core::Result<()> {
 pub fn keep_errors() {
     use std::os::windows::io::IntoRawHandle;
     use windows::Win32::{Foundation::HANDLE, System::Console::{STD_ERROR_HANDLE, SetStdHandle}};
-    if let Ok(file) = std::fs::File::create(crate::telegram::td::root().join("rustgram.log")) {
+    let log = crate::telegram::td::root().join("rustgram.log");
+    crate::app::crash::remember(&log);
+    if let Ok(file) = std::fs::File::create(log) {
         // SAFETY: the file stays open until the end.
         unsafe {
             let _ = SetStdHandle(STD_ERROR_HANDLE, HANDLE(file.into_raw_handle()));
         }
+        crate::app::crash::listen();
     }
 }
 
