@@ -49,7 +49,7 @@ const DEMO_LINK: &str = "https://t.me/call/primer";
 const PATIENCE: i64 = 60;
 
 /// Telegram itself, Replies and Verification Codes: nobody to call
-const SERVICES: [i64; 3] = [777000, 1271266957, 489000];
+pub const SERVICES: [i64; 3] = [777000, 1271266957, 489000];
 
 /// What a box asks about such a call
 #[derive(Clone)]

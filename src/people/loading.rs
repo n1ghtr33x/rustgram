@@ -83,6 +83,8 @@ struct Page {
     about: Vec<Entity>,
     names: Vec<String>,
     gifts: i32,
+    /// A channel that takes gifts
+    giftable: bool,
     blocked: bool,
     personal: i64,
     post: Option<types::Message>,
@@ -222,6 +224,7 @@ async fn group(id: i64, client: i32) -> Page {
         if let Ok(SupergroupFullInfo::SupergroupFullInfo(info)) =
             functions::get_supergroup_full_info(group, client).await
         {
+            (page.gifts, page.giftable) = (info.gift_count, info.can_send_gift);
             page.describe(info.description, client).await;
             page.photos.extend(info.photo);
             if info.can_get_members
@@ -305,6 +308,7 @@ impl Rustgram {
                 profile.about = page.about;
                 profile.names = page.names;
                 profile.gifts = page.gifts;
+                profile.giftable = page.giftable;
                 profile.blocked = page.blocked;
                 profile.personal = page.personal;
                 profile.post = page.post.as_ref().map(|post| convert(post, &this.chats, &this.people));

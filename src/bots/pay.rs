@@ -1054,8 +1054,12 @@ impl Rustgram {
         let values = [("amount", check.sum()), ("title", check.title.clone())];
         let values = values.each_ref().map(|(name, value)| (*name, value.as_str()));
         self.notify_user(tf("lng_payments_success", &values).replace("**", ""), cx);
-        if matches!(check.invoice, InputInvoice::Telegram(_)) {
-            self.star_packed(window, cx);
+        match &check.invoice {
+            InputInvoice::Telegram(types::InputInvoiceTelegram { purpose: TelegramPaymentPurpose::PremiumGift(_) }) => {
+                self.gift_sent(window, cx)
+            }
+            InputInvoice::Telegram(_) => self.star_packed(window, cx),
+            _ => {}
         }
     }
 
@@ -1388,6 +1392,9 @@ pub fn demo_checkout(invoice: InputInvoice, title: &str, about: &str, seller: (i
             (pack.currency.clone(), pack.amount)
         }
         InputInvoice::Telegram(types::InputInvoiceTelegram { purpose: TelegramPaymentPurpose::GiftedStars(pack) }) => {
+            (pack.currency.clone(), pack.amount)
+        }
+        InputInvoice::Telegram(types::InputInvoiceTelegram { purpose: TelegramPaymentPurpose::PremiumGift(pack) }) => {
             (pack.currency.clone(), pack.amount)
         }
         _ => ("RUB".into(), 249_000),

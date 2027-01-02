@@ -521,6 +521,11 @@ impl Rustgram {
         if let Some(ton) = ton {
             body.push(link("settings-ton", "menu_earn", t("lng_settings_currency"), ton.text(), Page::Stars { ton: true }));
         }
+        body.push(
+            page_row("settings-gift", "menu_gift_premium", t("lng_settings_gift_premium"), String::new(), scale)
+                .on_click(cx.listener(|this, _, window, cx| this.gift_choose(crate::gifts::shop::For::Shop, window, cx)))
+                .into_any_element(),
+        );
         body.push(gap().into_any_element());
         body.extend(self.scale_rows(scale, cx));
         body.push(gap().into_any_element());

@@ -279,6 +279,21 @@ impl Rustgram {
 
     /// Contacts, of which one gets the stars
     pub fn friends_box(&self, bill: &Bill, query: &Entity<TextInput>, cx: &mut Context<Self>) -> Div {
+        self.star_people(bill, t("lng_credits_gift_title"), query, None, |this, _, id, window, cx| this.star_gift(id, window, cx), cx)
+    }
+
+    /// The same for everything else that is meant for somebody. With `own`
+    /// the user is at the top, and that is said of them.
+    pub fn star_people(
+        &self,
+        bill: &Bill,
+        name: &'static str,
+        query: &Entity<TextInput>,
+        own: Option<&str>,
+        pick: fn(&mut Self, u64, i64, &mut Window, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let serial = bill.serial;
         let typed = query.read(cx).text().trim().to_lowercase();
         let mut found: Vec<_> = self
             .people
@@ -288,14 +303,15 @@ impl Rustgram {
             .collect();
         found.sort_by_key(|(_, person)| person.name.to_lowercase());
         // ponytail: the first two hundred; the field above narrows them
-        let rows = found.into_iter().take(200).map(|(id, person)| {
-            let id = *id;
+        let mut row = |id: i64, person: &crate::people::profile::Person, status: String| {
             let face = avatar(id, &person.name, self.files.get(&person.photo), 42.);
-            person_row(format!("star-friend-{id}"), face, &person.name, person.status.clone())
-                .on_click(cx.listener(move |this, _, window, cx| this.star_gift(id, window, cx)))
-        });
-        let list = div().id("star-friends").h(px(380.)).overflow_y_scroll().children(rows);
-        self.star_plain(bill, t("lng_credits_gift_title"), cx)
+            person_row(format!("star-friend-{id}"), face, &person.name, status)
+                .on_click(cx.listener(move |this, _, window, cx| pick(this, serial, id, window, cx)))
+        };
+        let own = own.filter(|_| typed.is_empty()).zip(self.people.get(&self.me)).map(|(words, me)| row(self.me, me, words.into()));
+        let rows: Vec<_> = found.into_iter().take(200).map(|(id, person)| row(*id, person, person.status.clone())).collect();
+        let list = div().id("star-friends").h(px(380.)).overflow_y_scroll().children(own).children(rows);
+        self.star_plain(bill, name, cx)
             .child(search(query))
             .child(scroll::scrolled("star-friends-scroll", list, |bar| bar.solid()))
     }

@@ -194,6 +194,8 @@ pub struct Profile {
     /// The person, or the chat itself for groups and channels
     pub user: i64,
     pub gifts: i32,
+    /// A channel that takes gifts
+    pub giftable: bool,
     pub blocked: bool,
     /// The channel that a person shows in the profile, or zero
     pub personal: i64,
@@ -304,6 +306,7 @@ impl Rustgram {
             since: Instant::now(),
             user,
             gifts: if self.td.is_none() { self.gift_demo_count(user) } else { 0 },
+            giftable: self.td.is_none(),
             blocked: false,
             personal: 0,
             lines: Vec::new(),
