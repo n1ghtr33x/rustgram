@@ -469,7 +469,7 @@ impl Rustgram {
                 Some(path) => gpui::img(path).size_full().rounded_full().into_any_element(),
                 None => icon("settings_photo", c("activeButtonFg"), scale).into_any_element(),
             })
-            .on_click(cx.listener(|this, _, window, cx| this.entry_picture(window, cx)));
+            .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| this.entry_picture(event.position(), cx)));
         // introStepFieldTop, and introPhoneTop under the first name
         div()
             .child(circle)

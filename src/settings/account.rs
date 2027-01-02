@@ -20,11 +20,12 @@ use crate::{
     kit::theme::c,
     ui::{Rustgram, avatar},
     media::video,
+    people::face::{self, Photo, SIDE, Whose},
 };
 use anyhow::{Context as _, Result, ensure};
 use gpui::{
     AnyElement, App, Context, Div, Entity, Focusable, MouseButton, MouseDownEvent, MouseMoveEvent,
-    PathPromptOptions, RenderOnce, ScrollEvent, Window, canvas, div, img, prelude::*, px,
+    RenderOnce, ScrollEvent, Window, canvas, div, img, prelude::*, px,
 };
 use image::{RgbImage, imageops};
 use std::{
@@ -35,14 +36,12 @@ use std::{
 };
 use tdlib_rs::{
     enums::{
-        self, AuthenticationCodeType, InputChatPhoto, InputFile, PhoneNumberCodeType,
+        self, AuthenticationCodeType, PhoneNumberCodeType,
         UserFullInfo,
     },
     functions, types,
 };
 
-/// Telegram keeps profile pictures as squares of this size.
-const SIDE: u32 = 640;
 /// Smaller ones are refused.
 const SMALLEST: u32 = 160;
 /// The square in the box
@@ -50,17 +49,13 @@ const SHOWN: f32 = 260.;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
-    /// Choosing the part of a picture. `at` goes from 0 to 1 along both sides.
+    /// Choosing the part of a film for a photo. `at` goes from 0 to 1 along
+    /// both sides. A picture has the editor for that.
     Picture {
-        /// A group or channel, a contact, or zero for the user
-        chat: i64,
-        /// Only suggested to the contact
-        suggest: bool,
-        /// For those from whom the user hides the others
-        public: bool,
+        whose: Whose,
+        /// The first picture of the film
         path: PathBuf,
-        /// The film, when `path` is only its first picture
-        film: Option<PathBuf>,
+        film: PathBuf,
         size: (u32, u32),
         at: (f32, f32),
         /// How many times smaller the part is than the largest one
@@ -70,6 +65,8 @@ pub enum Step {
     },
     DropPicture,
     DropPublic,
+    /// A contact is seen with their own photo again.
+    DropFace { user: i64 },
     Phone,
     /// The code for a new number, or for one whose account somebody wants to
     /// delete: then it only confirms that the user still has the number.
@@ -271,17 +268,6 @@ fn prepare_film(path: &Path) -> Result<(PathBuf, (u32, u32))> {
     Ok((attach::store(&frame, &attach::outgoing())?, size))
 }
 
-/// Turns the picture upright and keeps a copy that is not larger than needed.
-fn prepare(path: &Path) -> Result<(PathBuf, (u32, u32))> {
-    let picture = attach::upright(std::fs::read(path)?, |w, h| {
-        let scale = (SIDE as f32 * 3. / w.min(h).max(1) as f32).min(1.);
-        ((w as f32 * scale).ceil() as u32, (h as f32 * scale).ceil() as u32)
-    })?;
-    let size = picture.dimensions();
-    ensure!(size.0.min(size.1) >= SMALLEST, "too small");
-    Ok((attach::store(&picture, &attach::outgoing())?, size))
-}
-
 /// Where the code can be found.
 pub fn describe(kind: &AuthenticationCodeType) -> String {
     use AuthenticationCodeType as Kind;
@@ -434,40 +420,13 @@ async fn send(step: Step, texts: Vec<String>, me: i64, client: i32) -> Result<Ou
         Outcome::Password(state)
     };
     Ok(match step {
-        // The picture has been cut out before.
-        Step::Picture { path, film, chat, suggest, public, .. } => {
-            let moving = film.is_some();
-            let photo = InputFile::Local(types::InputFileLocal {
-                path: film.unwrap_or(path).to_string_lossy().into_owned(),
-            });
-            let photo = if moving {
-                InputChatPhoto::Animation(types::InputChatPhotoAnimation {
-                    animation: photo,
-                    main_frame_timestamp: 0.,
-                })
-            } else {
-                InputChatPhoto::Static(types::InputChatPhotoStatic { photo })
-            };
-            if chat > 0 {
-                if suggest {
-                    functions::suggest_user_profile_photo(chat, photo, client).await?;
-                    return Ok(Outcome::Done(t("own_the_photo_is_suggested")));
-                }
-                // A bot of the user gets it for everybody.
-                let enums::User::User(user) = functions::get_user(chat, client).await?;
-                if matches!(user.r#type, enums::UserType::Bot(bot) if bot.can_be_edited) {
-                    functions::set_bot_profile_photo(chat, Some(photo), client).await?;
-                    return Ok(Outcome::Done(t("own_the_photo_is_changed")));
-                }
-                functions::set_user_personal_profile_photo(chat, Some(photo), client).await?;
-                return Ok(Outcome::Done(t("own_you_see_this_photo")));
-            }
-            if chat != 0 {
-                functions::set_chat_photo(chat, Some(photo), client).await?;
-                return Ok(Outcome::Done(t("own_the_photo_is_changed")));
-            }
-            functions::set_profile_photo(photo, public, client).await?;
-            Outcome::Done(if public { t("own_public_photo_set") } else { t("own_the_profile_photo_is") })
+        // The film has been cut before.
+        Step::Picture { path, film, whose, .. } => {
+            Outcome::Done(face::set(Photo { film: Some(film), ..Photo::of(path) }, whose, client).await?)
+        }
+        Step::DropFace { user } => {
+            functions::set_user_personal_profile_photo(user, None, client).await?;
+            Outcome::Done(t("own_the_photo_is_changed"))
         }
         Step::DropPublic => {
             let UserFullInfo::UserFullInfo(info) = functions::get_user_full_info(me, client).await?;
@@ -598,8 +557,8 @@ fn pretend(
         Some(types::EmailAddressAuthenticationCodeInfo { email_address_pattern: pattern, length: 5 })
     };
     Ok(match step {
-        Step::Picture { public: true, .. } => Outcome::Done(t("own_public_photo_set")),
-        Step::Picture { .. } => Outcome::Done(t("own_the_profile_photo_is")),
+        Step::Picture { whose, .. } => Outcome::Done(face::done(whose)),
+        Step::DropFace { .. } => Outcome::Done(t("own_the_photo_is_changed")),
         Step::DropPublic => Outcome::Done(t("own_public_photo_gone")),
         Step::Forget { shipping, payment, sure: false } => {
             Outcome::Next(Step::Forget { shipping, payment, sure: true })
@@ -673,8 +632,7 @@ fn pretend(
 /// The title, and the main button with its colour.
 pub fn form_words(form: &Form) -> (&'static str, &'static str, &'static str) {
     let (title, action, color) = match &form.step {
-        Step::Picture { suggest: true, .. } => (t("own_suggest_a_photo"), t("lng_about_random_send"), "lightButtonFg"),
-        Step::Picture { .. } => (t("lng_mediaview_profile_photo"), t("own_set"), "lightButtonFg"),
+        Step::Picture { whose, .. } => (t("lng_mediaview_profile_photo"), Rustgram::face_button(*whose), "lightButtonFg"),
         Step::DropPicture => (t("own_deleting_a_photo"), t("lng_box_delete"), "attentionButtonFg"),
         Step::Phone => (t("own_changing_the_number"), t("own_get_the_code"), "lightButtonFg"),
         Step::PhoneCode { keep: true, .. } => (t("lng_confirm_phone_title"), t("lng_confirm_phone_send"), "lightButtonFg"),
@@ -696,6 +654,7 @@ pub fn form_words(form: &Form) -> (&'static str, &'static str, &'static str) {
         Step::Note { .. } => (t("lng_contact_add_notes"), t("lng_ai_compose_tone_save"), "lightButtonFg"),
         Step::DropCode => (t("own_turn_the_passcode_off"), t("own_turn_off"), "attentionButtonFg"),
         Step::DropPublic => (t("lng_edit_privacy_profile_photo_public_remove"), t("lng_box_delete"), "attentionButtonFg"),
+        Step::DropFace { .. } => (t("lng_profile_photo_reset"), t("lng_profile_photo_reset_button"), "lightButtonFg"),
         Step::Timer { .. } => (t("lng_settings_ttl_title"), t("lng_sure_enable"), "lightButtonFg"),
         Step::Away { .. } => (t("lng_passcode_autolock"), t("lng_settings_save"), "lightButtonFg"),
         Step::About => ("Rustgram", "", "lightButtonFg"),
@@ -803,7 +762,7 @@ impl Rustgram {
             fields.push(field);
         };
         match &step {
-            Step::Picture { .. } | Step::DropPicture | Step::DropPublic => {}
+            Step::Picture { .. } | Step::DropPicture | Step::DropPublic | Step::DropFace { .. } => {}
             Step::Timer { .. } | Step::Period { .. } | Step::Birthday { .. } | Step::Forget { .. } => {}
             Step::Scope { .. } | Step::ClearAlerts { .. } => {}
             Step::Away { .. } | Step::About | Step::Support => {}
@@ -1017,15 +976,9 @@ impl Rustgram {
             if let Step::Picture { path, film, at, zoom, .. } = &mut step {
                 let (from, moving, place, zoom) = (path.clone(), film.clone(), *at, *zoom);
                 let work = cx.background_executor().spawn(async move {
-                    let moving = moving.map(|film| cut_film(&film, place, zoom)).transpose()?;
-                    anyhow::Ok((cut(&from, place, zoom)?, moving))
+                    anyhow::Ok((cut(&from, place, zoom)?, cut_film(&moving, place, zoom)?))
                 });
                 match work.await {
-                    // A new account gets it once there is one.
-                    Ok((ready, None)) if this.update(cx, |this, cx| this.entry_keeps(ready.clone(), cx)).unwrap_or(false) => {
-                        let _ = this.update_in(cx, |this, window, cx| this.close_dialog(window, cx));
-                        return;
-                    }
                     Ok(ready) => (*path, *film) = ready,
                     Err(error) => {
                         eprintln!("profile picture: {error:#}");
@@ -1050,7 +1003,7 @@ impl Rustgram {
                             }
                         }
                         (Step::Tag { kind }, Some(label)) => this.tag_named(kind, label),
-                        (Step::Picture { public: true, .. } | Step::DropPublic, _) => this.load_guests(cx),
+                        (Step::Picture { whose: Whose { public: true, .. }, .. } | Step::DropPublic, _) => this.load_guests(cx),
                         _ => {}
                     }
                     if client.is_none() {
@@ -1068,30 +1021,20 @@ impl Rustgram {
     }
 
     fn pretend_changed(&mut self, step: &Step) {
-        const PICTURE: i32 = -77;
-        let me = self.me;
-        if let Step::Picture { public: true, path, .. } = step {
-            std::rc::Rc::make_mut(&mut self.files).insert(PICTURE - 1, path.clone());
+        if let Step::Picture { whose, path, .. } = step {
+            return self.face_pretend(Photo::of(path.clone()), *whose);
         }
-        if matches!(step, Step::Picture { public: true, .. } | Step::DropPublic) {
-            let there = !matches!(step, Step::DropPublic);
-            if let Some(settings) = &mut self.settings {
-                settings.public_photo = Some(there.then_some((1, PICTURE - 1)));
-            }
-            return;
+        if let (Step::DropPublic, Some(settings)) = (step, &mut self.settings) {
+            settings.public_photo = Some(None);
         }
-        if let Step::Picture { path, chat, .. } = step
-            && let Some(chat) = self.chat_mut(*chat)
+        if let Step::DropFace { user } = step
+            && let Some(chat) = self.chat_mut(*user)
         {
-            chat.photo = Some(path.clone());
-            return;
+            chat.photo = None;
         }
+        let me = self.me;
         let Some(person) = self.people.get_mut(&me) else { return };
         match step {
-            Step::Picture { path, .. } => {
-                person.photo = PICTURE;
-                std::rc::Rc::make_mut(&mut self.files).insert(PICTURE, path.clone());
-            }
             Step::DropPicture => person.photo = 0,
             Step::PhoneCode { phone, keep: false, .. } => person.phone = phone.trim_start_matches('+').into(),
             _ => {}
@@ -1216,16 +1159,10 @@ impl Rustgram {
     pub fn form_box(&self, form: &Form, cx: &mut Context<Self>) -> Div {
         let quiet = |text: String| div().text_color(c("windowSubTextFg")).child(text);
         let words = match &form.step {
-            Step::Picture { film: Some(_), .. } => {
-                t("own_choose_a_part_the")
-                    .into()
-            }
-            Step::Picture { size, .. } => match (most(*size) > 1., size.0 == size.1) {
-                (true, _) => t("own_zoom_the_photo_with"),
-                (_, false) => t("own_drag_the_photo_to"),
-                _ => "",
-            }
-            .into(),
+            Step::Picture { whose, .. } => match self.face_about(*whose) {
+                about if about.is_empty() => t("own_choose_a_part_the").into(),
+                about => format!("{}\n\n{}", about.replace("**", ""), t("own_choose_a_part_the")),
+            },
             Step::DropPicture => {
                 t("own_delete_the_current_profile").into()
             }
@@ -1255,6 +1192,13 @@ impl Rustgram {
             Step::Session { .. } | Step::Device | Step::Site { .. } => String::new(),
             Step::LeaveSite { domain, .. } => tf("lng_settings_disconnect_sure", &[("domain", domain)]),
             Step::DropPublic => t("lng_edit_privacy_profile_photo_public_about").into(),
+            Step::DropFace { user } => {
+                let name = self.people.get(user).map_or_else(|| self.chat_name(*user), |person| match person.first.is_empty() {
+                    true => person.name.clone(),
+                    false => person.first.clone(),
+                });
+                tf("lng_profile_photo_reset_sure", &[("user", &name)]).replace("**", "")
+            }
             Step::Timer { seconds } => tf("lng_settings_ttl_after_sure", &[("after_duration", &after(*seconds))]),
             Step::Scope { kind, count } => {
                 let key = match kind {
@@ -1531,48 +1475,21 @@ impl Rustgram {
         div().flex().flex_col().items_center().pb(px(10.)).child(picture).children(line)
     }
 
-    pub fn pick_picture(&mut self, chat: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(t("lng_story_choose_media").into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = picked.await
-                && let Some(path) = paths.into_iter().next()
-            {
-                let _ = this.update_in(cx, |this, window, cx| this.use_picture(path, chat, window, cx));
-            }
-        })
-        .detach();
-    }
-
-    pub fn use_picture(
-        &mut self,
-        path: PathBuf,
-        chat: i64,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let film = Some(path.clone()).filter(|path| video::is_video(path));
-        let moving = film.is_some();
-        let work = cx.background_executor().spawn(async move {
-            if moving { prepare_film(&path) } else { prepare(&path) }
+    /// The box where a part of a film is chosen
+    pub fn use_film(&mut self, film: PathBuf, whose: Whose, window: &mut Window, cx: &mut Context<Self>) {
+        let work = cx.background_executor().spawn({
+            let film = film.clone();
+            async move { prepare_film(&film) }
         });
         cx.spawn_in(window, async move |this, cx| {
             let ready = work.await;
             let _ = this.update_in(cx, |this, window, cx| match ready {
                 Ok((path, size)) => {
-                    let suggest = std::mem::take(&mut this.suggesting) && chat > 0;
-                    let next = this.settings.as_mut().filter(|_| chat == 0);
-                    let public = next.is_some_and(|settings| std::mem::take(&mut settings.public_next));
-                    this.ask_form(Step::Picture { chat, suggest, public, path, film, size, at: (0.5, 0.5), zoom: 1., grabbed: None }, window, cx)
+                    this.ask_form(Step::Picture { whose, path, film, size, at: (0.5, 0.5), zoom: 1., grabbed: None }, window, cx)
                 }
                 Err(error) => {
-                    eprintln!("profile picture: {error:#}");
-                    let text = t("own_a_jpg_png_or_webp");
-                    this.notify_user(text.into(), cx);
+                    eprintln!("profile film: {error:#}");
+                    this.notify_user(t("lng_bad_photo").into(), cx);
                 }
             });
         })
@@ -1972,9 +1889,8 @@ impl Rustgram {
                         .child(
                             button("picture-new", "settings_photo", t("own_choose_a_photo"))
                                 .right(px(-8.))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.change_settings(|settings| settings.public_next = false, cx);
-                                    this.pick_picture(0, window, cx)
+                                .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
+                                    this.face_ask(Whose::default(), event.position(), cx)
                                 })),
                         )
                         // Telegram Desktop has this in the menu of the viewer.
@@ -2096,9 +2012,7 @@ mod tests {
     #[test]
     fn a_picture_is_cut_to_a_square() {
         let photo = crate::telegram::td::root().join("assets/demo/photo.jpg");
-        let (path, size) = prepare(&photo).unwrap();
-        assert!(size.0 != size.1);
-        let made = image::open(cut(&path, (1., 1.), 1.).unwrap()).unwrap();
+        let made = image::open(cut(&photo, (1., 1.), 1.).unwrap()).unwrap();
         assert_eq!(made.width(), made.height());
         assert!((SMALLEST..=SIDE).contains(&made.width()));
     }

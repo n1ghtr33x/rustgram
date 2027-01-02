@@ -729,10 +729,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_the_site_will_learn" = "Сайт узнает ваше имя, имя пользователя и фото, но не номер телефона.";
 "own_could_not_sign_in_2" = "Не удалось войти: {message}";
 "own_only_you_see_your" = "Ваше фото для контакта видите только вы. Предложенное фото человек получит сообщением и сам решит, ставить ли его.";
-"own_set_your_own_photo" = "Поставить своё фото";
-"own_suggest_a_photo" = "Предложить фото";
-"own_bring_back_the_photo" = "Вернуть фото контакта";
-"own_could_not_bring_the" = "Не удалось вернуть фото";
 "own_code" = "код";
 "own_who_has_read_2" = "Кто прочитал...";
 "own_nobody_has_read_it" = "Пока никто не прочитал";
@@ -795,7 +791,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_could_not_add" = "Не удалось добавить: {message}";
 "own_could_not_send_the_link" = "Не удалось отправить ссылку: {message}";
 "own_choose_a_photo" = "Выбрать фото";
-"own_a_jpg_png_or" = "Подойдёт фото JPG, PNG или WebP, не меньше 160 точек";
 "own_with_topics" = "С темами";
 "own_chosen" = "Выбрано: {count}";
 "own_could_not_load_2" = "Не удалось загрузить: {message}";
@@ -921,7 +916,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_the_name_is_changed" = "Название изменено";
 "own_the_note_is_saved" = "Заметка сохранена";
 "own_the_bot_has_got" = "Бот получил нажатие";
-"own_set" = "Поставить";
 "own_deleting_a_photo" = "Удаление фото";
 "own_changing_the_number" = "Смена номера";
 "own_get_the_code" = "Получить код";
@@ -954,8 +948,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_the_code_in_the" = "Код в примере всегда 12345";
 "own_the_code_is_sent" = "Код отправлен ещё раз";
 "own_choose_a_part_the" = "Выберите нужную часть. Видео будет без звука, берутся первые 10 секунд.";
-"own_zoom_the_photo_with" = "Приблизьте фото колесом мыши и потяните, чтобы выбрать нужную часть.";
-"own_drag_the_photo_to" = "Потяните фото, чтобы выбрать нужную часть.";
 "own_delete_the_current_profile" = "Удалить текущее фото профиля? Если раньше были другие, покажется предыдущее.";
 "own_the_account_chats_and" = "Аккаунт, чаты и контакты перейдут на новый номер. Для сторонних программ Telegram не всегда присылает SMS, код может прийти в сам Telegram.";
 "own_the_new_number" = "Новый номер: {phone}. {how}";
@@ -973,7 +965,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_all_participants_will_see_it" = "Его увидят все участники. Без названия будет имя чата.";
 "own_will_become_the_owner" = "{value} станет владельцем «{value2}». Вы останетесь админом. Вернуть права сможет только новый владелец.";
 "own_only_you_see_the" = "{value}: заметку видите только вы.";
-"own_a_jpg_png_or_webp" = "Подойдёт фото JPG, PNG, WebP или видео, не меньше 160 точек";
 "own_the_cloud_password_is" = "Облачный пароль спрашивают при входе на новом устройстве, вместе с кодом. Он защищает аккаунт, если кто-то получит ваш код.";
 "own_the_email_waits_for" = "Почта ждёт подтверждения";
 "own_enter_the_code_from" = "Ввести код из письма";

@@ -255,8 +255,8 @@ pub struct Rustgram {
     /// The reaction of a double click, once Telegram has told it
     pub quick: Option<model::ReactionKind>,
     pub reactions: crate::settings::window::Reactions,
-    /// Whether the picture being chosen is only suggested to its person
-    pub suggesting: bool,
+    /// The photos of profiles that are being chosen
+    pub faces: crate::people::face::Faces,
     /// Whether chats show which folders they are in
     pub folder_tags: bool,
     pub looks: Vec<crate::chats::wall::Look>,
@@ -606,7 +606,7 @@ impl Rustgram {
             tales: Default::default(),
             quick: None,
             reactions: Default::default(),
-            suggesting: false,
+            faces: Default::default(),
             folder_tags: false,
             looks: Vec::new(),
             reaction_alerts: None,

@@ -550,7 +550,7 @@ impl Cutter {
         let done = edge_button("film-done", t("lng_box_done"), "mediaviewTextLinkFg")
             .when(self.work.is_some(), |el| el.opacity(0.35))
             .on_click(cx.listener(|this, _, window, cx| this.done(window, cx)));
-        bar(cancel, vec![sound.into_any_element(), gif.into_any_element()], done, window)
+        bar(cancel, vec![sound.into_any_element(), gif.into_any_element()], (t("lng_box_done"), done), window)
     }
 
     /// The film itself, with a sign over it while it stands

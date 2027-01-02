@@ -404,6 +404,17 @@ fn stretched(small: &Rgb32FImage, x: f32, y: f32) -> [f32; 3] {
     })
 }
 
+/// GenerateGradient for a square, turned by 45 degrees as PreviewPainter of a
+/// photo has it
+pub fn gradient(colors: &[u32], side: u32) -> RgbImage {
+    // A free gradient stands so after that many messages.
+    let small = fill(colors, 45, 14);
+    let place = |at: u32| (at as f32 + 0.5) / side as f32;
+    RgbImage::from_fn(side, side, |x, y| {
+        Rgb(stretched(&small, place(x), place(y)).map(|value| (value + grain(x, y)).round().clamp(0., 255.) as u8))
+    })
+}
+
 /// Less than a step of brightness, different at every point. Added before a
 /// colour is rounded it leaves no bands in a gradient, which is what
 /// DitherImage is for; that one moves points about instead.

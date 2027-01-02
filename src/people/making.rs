@@ -13,8 +13,7 @@ use crate::{
         lang::{t, tf, tn},
         theme::c,
     },
-    media::attach,
-    people::contacts::{Contacts, toggle},
+    people::{contacts::{Contacts, toggle}, face::{Photo, Whose}},
     telegram::{
         model::{self, ChatKind},
         td::CHANNELS,
@@ -22,16 +21,13 @@ use crate::{
     ui::Rustgram,
 };
 use gpui::{
-    ClipboardItem, Context, Div, Entity, Focusable, ObjectFit, PathPromptOptions, Stateful, Window, div, img,
+    ClipboardItem, Context, Div, Entity, Focusable, ObjectFit, Stateful, Window, div, img,
     prelude::*, px,
 };
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::time::Duration;
 use tdlib_rs::{
     enums::{
-        self, ChatMemberStatus, CreatedBasicGroupChat, InputChatPhoto, InputFile, InputMessageContent, Users,
+        self, ChatMemberStatus, CreatedBasicGroupChat, InputMessageContent, Users,
     },
     functions, types,
 };
@@ -64,7 +60,7 @@ pub struct New {
     channel: bool,
     name: Entity<TextInput>,
     about: Entity<TextInput>,
-    photo: Option<PathBuf>,
+    photo: Option<Photo>,
     span: i32,
     topics: bool,
     busy: bool,
@@ -93,19 +89,6 @@ pub struct Public {
     /// The link of a private channel
     link: String,
     busy: bool,
-}
-
-/// The middle square of a picture, ready to be sent
-fn square(path: &Path) -> anyhow::Result<PathBuf> {
-    let picture = attach::upright(std::fs::read(path)?, |w, h| {
-        let scale = (640. / w.min(h).max(1) as f32).min(1.);
-        ((w as f32 * scale).ceil() as u32, (h as f32 * scale).ceil() as u32)
-    })?;
-    let (w, h) = picture.dimensions();
-    let side = w.min(h);
-    anyhow::ensure!(side >= 160, "too small");
-    let part = image::imageops::crop_imm(&picture, (w - side) / 2, (h - side) / 2, side, side).to_image();
-    attach::store(&part, &attach::outgoing())
 }
 
 /// The link that lets people in, made if there is none yet
@@ -303,7 +286,7 @@ impl Rustgram {
             let mut chat = model::Chat::new(id, if channel { ChatKind::Channel } else { ChatKind::Group }, name);
             chat.status = crate::telegram::td::members(people.len() as i32 + 1, channel);
             (chat.manages, chat.power, chat.forum) = (true, Power::ALL, topics);
-            (chat.joined, chat.loaded, chat.complete, chat.photo) = (true, true, true, photo);
+            (chat.joined, chat.loaded, chat.complete, chat.photo) = (true, true, true, photo.map(|photo| photo.path));
             chat.place(model::ALL, model::now(), false);
             self.chats.push(chat);
             return self.made_chat(id, channel, people, Vec::new(), window, cx);
@@ -327,9 +310,7 @@ impl Rustgram {
                     (chat.id, add_people(chat.id, people, 0, client).await.unwrap_or(everyone))
                 };
                 if let Some(photo) = photo {
-                    let photo = InputFile::Local(types::InputFileLocal { path: photo.display().to_string() });
-                    let photo = InputChatPhoto::Static(types::InputChatPhotoStatic { photo });
-                    if let Err(error) = functions::set_chat_photo(id, Some(photo), client).await {
+                    if let Err(error) = functions::set_chat_photo(id, Some(photo.input()), client).await {
                         eprintln!("TDLib: {} {}", error.code, error.message);
                     }
                 }
@@ -606,47 +587,24 @@ impl Rustgram {
         .detach();
     }
 
-    /// The next step may be open already, with a copy of the first one.
-    fn making_pictured(&mut self, name: &Entity<TextInput>, photo: PathBuf, cx: &mut Context<Self>) {
+    /// The photo is chosen. The next step may be open already, with a copy of
+    /// the first one.
+    pub fn making_pictured(&mut self, photo: Photo, cx: &mut Context<Self>) {
         let first = self.open_box(|dialog| match dialog {
-            Dialog::Contacts(Contacts::Making(Making::New(new))) if new.name == *name => Some(new),
+            Dialog::Contacts(Contacts::Making(Making::New(new))) => Some(new),
             _ => None,
         });
         if let Some(first) = first {
             first.photo = Some(photo.clone());
         }
         let second = self.open_box(|dialog| match dialog {
-            Dialog::Contacts(Contacts::Making(Making::People(Adding { new: Some(new), .. }))) if new.name == *name => Some(new),
+            Dialog::Contacts(Contacts::Making(Making::People(Adding { new: Some(new), .. }))) => Some(new),
             _ => None,
         });
         if let Some(second) = second {
             second.photo = Some(photo);
         }
         cx.notify();
-    }
-
-    fn making_photo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Making::New(new)) = self.making_page() else { return };
-        let name = new.name.clone();
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(t("own_choose_a_photo").into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = picked.await else { return };
-            let Some(path) = paths.into_iter().next() else { return };
-            let ready = cx.background_executor().spawn(async move { square(&path) }).await;
-            let _ = this.update(cx, |this, cx| match ready {
-                Ok(path) => this.making_pictured(&name, path, cx),
-                Err(error) => {
-                    eprintln!("chat picture: {error:#}");
-                    this.notify_user(t("own_a_jpg_png_or").into(), cx);
-                }
-            });
-        })
-        .detach();
     }
 
     // How it looks
@@ -713,10 +671,12 @@ impl Rustgram {
             .items_center()
             .justify_center()
             .map(|el| match &new.photo {
-                Some(path) => el.child(img(path.clone()).size_full().object_fit(ObjectFit::Cover)),
+                Some(photo) => el.child(img(photo.path.clone()).size_full().rounded_full().object_fit(ObjectFit::Cover)),
                 None => el.child(icon("settings_photo", c("activeButtonFg"), new.scale)),
             })
-            .on_click(cx.listener(|this, _, window, cx| this.making_photo(window, cx)));
+            .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
+                this.face_ask(Whose { making: true, ..Whose::default() }, event.position(), cx)
+            }));
         let top = div()
             .flex()
             .items_center()

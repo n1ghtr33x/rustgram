@@ -50,6 +50,9 @@ pub enum Dialog {
     Status(crate::stickers::status::Statuses),
     /// Saving a chat or the whole account to the disk
     Export,
+    /// A photo of a profile from the camera, and one of an emoji
+    FaceCamera,
+    FaceMaker,
     /// Ending the call of a group for everybody
     EndRoom { chat: i64, room: i32 },
     LinkCall(Step),
@@ -724,6 +727,8 @@ impl Rustgram {
             Some(Dialog::Rate(rating)) if rating.stars == 0 => return,
             Some(Dialog::Story(post)) if post.is_busy() => return,
             Some(Dialog::Export) => return self.export_submit(window, cx),
+            Some(Dialog::FaceCamera) => return self.face_snap(window, cx),
+            Some(Dialog::FaceMaker) => return self.face_submit(window, cx),
             Some(Dialog::Proxies(_)) => {
                 self.submit_proxy(window, cx);
                 return;
@@ -778,11 +783,11 @@ impl Rustgram {
         // An answer ends what the boxes were about, so those under this one
         // are closed with it. A box that only tells something closes alone,
         // and what a mini app waits for under it goes on waiting. So does the
-        // box of a story, when it is chosen who may see it, and the list of
-        // those who ask to be let in.
+        // box of a story, when it is chosen who may see it, the list of those
+        // who ask to be let in, and the photo whose colours are mixed.
         let tells = matches!(dialog, Dialog::Alert(_) | Dialog::Notice(_) | Dialog::Qr(_) | Dialog::Open(_))
             || matches!(dialog, Dialog::Sure(crate::groups::manage::Sure::Everybody { .. }))
-            || self.boxes.under.iter().any(|(under, _)| matches!(under, Dialog::Story(_) | Dialog::Calls(_)));
+            || self.boxes.under.iter().any(|(under, _)| matches!(under, Dialog::Story(_) | Dialog::Calls(_) | Dialog::FaceMaker));
         if !tells {
             self.web_pending = None;
             self.boxes.under.clear();
@@ -865,7 +870,7 @@ impl Rustgram {
             Dialog::Safety(_) => {}
             Dialog::Devices | Dialog::ShowScreen | Dialog::Later { .. } => {}
             Dialog::When(_) | Dialog::Poll(_) | Dialog::Manage(_) | Dialog::Forward { .. } | Dialog::Topic { .. } => {}
-            Dialog::Seen { .. } | Dialog::Export => {}
+            Dialog::Seen { .. } | Dialog::Export | Dialog::FaceCamera | Dialog::FaceMaker => {}
             Dialog::Status(_) | Dialog::Calls(_) => {}
             Dialog::OwnChannel(_) | Dialog::AttachedSets(_) | Dialog::NewStickers(_) => {}
             Dialog::Dates { .. } | Dialog::Sender { .. } => {}
@@ -1346,6 +1351,8 @@ impl Rustgram {
                 (title, body, action, hand.color())
             }
             Dialog::Export => self.export_box(scale, cx),
+            Dialog::FaceCamera => self.face_camera_box(),
+            Dialog::FaceMaker => self.face_maker_box(scale, cx),
             Dialog::Idle(idle) => (idle.title(), self.idle_box(*idle, cx), "", "lightButtonFg"),
             Dialog::Talks { chat } => (t("lng_manage_monoforum"), self.talks_box(*chat, cx), "", "lightButtonFg"),
             Dialog::Login(login) => {
@@ -1392,6 +1399,10 @@ impl Rustgram {
                 use crate::kit::lang::t;
                 let mut body = self.accent_box(editor, scale, cx);
                 let mut title = t("lng_settings_theme_accent_title");
+                if let Some(line) = self.accent_line(editor, scale, cx) {
+                    title = t("lng_chat_theme_change");
+                    body = div().child(line).child(body);
+                }
                 if let Some(name) = &editor.name {
                     title = t("lng_theme_editor_title");
                     body = div().child(div().mb(px(8.)).text_color(c("windowSubTextFg")).child(name.clone())).child(body);
@@ -1501,7 +1512,8 @@ impl Rustgram {
             .w(px(match dialog {
                 Dialog::Stats(_) => crate::groups::stats::WIDTH,
                 Dialog::Manage(_) | Dialog::Journal(_) => crate::groups::manage::WIDTH,
-                Dialog::Wallpaper(_) | Dialog::Export => 364.,
+                Dialog::Wallpaper(_) | Dialog::Export | Dialog::FaceCamera => 364.,
+                Dialog::FaceMaker => crate::stickers::face_maker::WIDTH,
                 _ if has_details => 364.,
                 // colorEditWidth
                 Dialog::Accent(_) | Dialog::ThemeFile(_) => 390.,

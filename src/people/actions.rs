@@ -10,6 +10,7 @@ use crate::{
         lang::{t, tf},
     },
     people::contacts::Contacts,
+    people::face::Whose,
     people::profile::Profile,
     telegram::model::ChatKind,
     ui::{Rustgram, menu_item, popup},
@@ -151,7 +152,7 @@ impl Rustgram {
                 self.forums.menu = topic.map(|topic| (peer, topic, at));
                 self.mute_open((peer, topic), at, cx);
             }
-            Act::Photo => self.pick_picture(0, window, cx),
+            Act::Photo => self.face_ask(Whose::default(), event.position(), cx),
             Act::Story => self.new_story(window, cx),
             Act::Edit => self.profile_edit(window, cx),
             Act::Message => {

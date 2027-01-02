@@ -8,14 +8,15 @@ use crate::{
     kit::icons::icon,
     kit::input::{InputEvent, TextInput},
     kit::theme::c,
+    stickers::face_maker::{MOST, swatch},
     ui::Rustgram,
 };
 use gpui::{
     Bounds, Context, CursorStyle, Div, Entity, Focusable, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent,
-    Pixels, Point, ScrollDelta, ScrollEvent, Stateful, Window, canvas, div, fill, linear_color_stop, linear_gradient,
+    Pixels, Point, RenderImage, ScrollDelta, ScrollEvent, Stateful, Window, canvas, div, fill, linear_color_stop, linear_gradient,
     point, prelude::*, px, rgb, size,
 };
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
 /// colorEditSkip, colorPickerSize, colorSliderWidth, colorSliderSkip,
 /// colorSampleSize, colorFieldSkip and heightMin of colorValueInput
@@ -117,10 +118,32 @@ fn corrected(at: usize, text: &str) -> String {
     if digits.parse::<i32>().is_ok_and(|number| number > *limit) { limit.to_string() } else { digits }
 }
 
+/// The colours of a gradient, which one of them is made now, and how they look
+#[derive(Clone)]
+struct Many {
+    colors: Vec<u32>,
+    at: usize,
+    shown: Arc<RenderImage>,
+}
+
+/// RandomColor: another hue, not pale, and as light as the one before
+fn another(color: u32) -> u32 {
+    let mut random = [0; 2];
+    // Without it the colour only repeats.
+    let _ = getrandom::fill(&mut random);
+    let [hue, saturation] = random.map(i32::from);
+    let [_, r, g, b] = color.to_be_bytes();
+    let [_, _, lightness] = hsl([r, g, b]);
+    let [r, g, b] = of_hsl([hue % 100 * 360 / 100, 128 + saturation % 50 * 255 / 100, lightness]);
+    u32::from_be_bytes([0, r, g, b])
+}
+
 #[derive(Clone)]
 pub struct Editor {
     /// The name of a colour of the palette, or nothing for the accent
     pub name: Option<String>,
+    /// It makes the colours of a photo of an emoji, and not one.
+    many: Option<Many>,
     /// The colour that the box opened with: the lower sample
     was: ([u8; 3], u8),
     /// How much of a colour of the palette is seen. The accent hides all.
@@ -190,15 +213,83 @@ impl Rustgram {
             .detach();
             input
         });
-        let editor = Editor { name, was: ([r, g, b], opacity), opacity, made, limits, inputs, held: None };
+        let editor = Editor { name, many: None, was: ([r, g, b], opacity), opacity, made, limits, inputs, held: None };
         editor.first().update(cx, |input, cx| input.select_all(cx));
         self.ask(Dialog::Accent(editor), window, cx);
+    }
+
+    /// CreateGradientEditor: the colours of a photo, one after the other
+    pub fn accent_ask_many(&mut self, colors: Vec<u32>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(last) = colors.last().copied() else { return };
+        self.accent_ask(last, (0, 255), None, window, cx);
+        if let Some(editor) = self.accent_editor() {
+            editor.many = Some(Many { at: colors.len() - 1, shown: swatch(&colors), colors });
+        }
+    }
+
+    /// Another of the colours is made now. `change` may add one or take one away.
+    fn accent_turn(&mut self, at: usize, change: impl Fn(&mut Vec<u32>), cx: &mut Context<Self>) {
+        let Some(editor) = self.accent_editor() else { return };
+        let limits = editor.limits;
+        let Some(many) = &mut editor.many else { return };
+        change(&mut many.colors);
+        many.at = at.min(many.colors.len() - 1);
+        let [_, r, g, b] = many.colors[many.at].to_be_bytes();
+        editor.was = ([r, g, b], 255);
+        self.accent_made(Made::of([r, g, b], limits), 0..7, cx);
+    }
+
+    /// ColorsLine and the photo over it: a circle for each colour, and buttons
+    /// that take the last one away or add one
+    pub fn accent_line(&self, editor: &Editor, scale: f32, cx: &mut Context<Self>) -> Option<Div> {
+        let Many { colors, at, shown } = editor.many.as_ref()?;
+        let (count, last) = (colors.len(), colors[colors.len() - 1]);
+        let button = |id: &'static str, name: &'static str| {
+            let button = div().id(id).size(px(30.)).rounded_full().flex().items_center().justify_center().cursor_pointer();
+            crate::ui::key_stop(button, "windowBgOver").hover(|s| s.bg(c("windowBgOver"))).child(icon(name, c("menuIconFg"), scale))
+        };
+        let room = || div().size(px(30.)).into_any_element();
+        let minus = match count > 1 {
+            true => button("accent-less", "info_colors_remove")
+                .on_click(cx.listener(move |this, _, _, cx| this.accent_turn(count, |colors| _ = colors.pop(), cx)))
+                .into_any_element(),
+            false => room(),
+        };
+        let plus = match count < MOST {
+            true => button("accent-more", "info_colors_add")
+                .on_click(cx.listener(move |this, _, _, cx| this.accent_turn(count, |colors| colors.push(another(last)), cx)))
+                .into_any_element(),
+            false => room(),
+        };
+        let circles = colors.iter().enumerate().map(|(index, color)| {
+            let ring = (index == *at).then(|| {
+                div().absolute().inset(px(2.5)).rounded_full().border(px(3.)).border_color(c("boxBg"))
+            });
+            let circle = div().id(("accent-of", index)).relative().size(px(30.)).rounded_full().bg(rgb(*color)).cursor_pointer();
+            crate::ui::key_stop(circle, "windowBgOver")
+                .focus_visible(|s| s.opacity(0.6))
+                .children(ring)
+                .on_click(cx.listener(move |this, _, _, cx| this.accent_turn(index, |_| {}, cx)))
+                .into_any_element()
+        });
+        let line = div().flex().justify_center().gap(px(30.)).child(minus).children(circles).child(plus);
+        // A low window has no room for the photo: the box under it shows it.
+        let high = crate::ui::list_room(0., f32::MAX) > 580.;
+        let photo = div().flex().justify_center().child(self.face_look(shown.clone(), 76., scale));
+        let border = || div().h(px(1.)).my(px(10.)).bg(c("shadowFg"));
+        Some(div().children(high.then(|| photo)).child(border()).child(line).child(border()))
     }
 
     /// The colour has changed: the inputs at `others` say what it is now.
     fn accent_made(&mut self, made: Made, others: impl Iterator<Item = usize>, cx: &mut Context<Self>) {
         let Some(editor) = self.accent_editor() else { return };
         editor.made = made;
+        let now = editor.color();
+        if let Some(many) = &mut editor.many {
+            many.colors[many.at] = now;
+            cx.drop_image(std::mem::replace(&mut many.shown, swatch(&many.colors)), None);
+        }
+        let Some(editor) = self.accent_editor() else { return };
         let (texts, inputs) = (editor.texts(), editor.inputs.clone());
         for at in others {
             if *inputs[at].read(cx).text() != texts[at] {
@@ -256,6 +347,9 @@ impl Rustgram {
 
     /// «Save»: the colour goes to where the box was opened for.
     pub fn accent_save(&mut self, editor: &Editor, cx: &mut Context<Self>) {
+        if let Some(many) = &editor.many {
+            return self.face_mixed(many.colors.clone(), cx);
+        }
         match &editor.name {
             Some(name) => self.palette_change(name, editor.color(), editor.opacity, cx),
             None => self.theme_accent_choose(editor.color(), cx),

@@ -39,7 +39,7 @@ const MARGINS: f32 = 14. + 11.; // defaultEmojiPan margin and padding
 pub const INNER: f32 = WIDTH - MARGINS;
 pub const EMOJI_COLUMNS: usize = 8; // desiredSize 37
 pub const EMOJI_HEIGHT: f32 = 36.; // desiredSize - verticalSizeSub
-const STICKER_COLUMNS: usize = 5; // stickerPanWidthMin 64
+pub(super) const STICKER_COLUMNS: usize = 5; // stickerPanWidthMin 64
 
 pub const CATEGORIES: [(&str, &str); 8] = [
     ("emoji_emoji_recent", "lng_recent_stickers"),

@@ -19,8 +19,9 @@ pub use scene::{Edits, Scene};
 
 use crate::{
     app::{hidden, keys},
-    kit::{anim, grab, icons::icon, lang::t, theme::c, tooltip::tip},
+    kit::{anim, emoji, grab, icons::icon, lang::t, theme::c, tooltip::tip},
     media::{attach::{self, Attachment, Source, outgoing}, motion::opaque_bgra},
+    people::face::{self, Photo, Whose},
     ui::{Rustgram, title_height, key_stop, menu_item, popup, step_focus},
 };
 use frame::{Drag, Pt, Rect, Turn, View};
@@ -51,6 +52,8 @@ const CONTROLS: f32 = 146.;
 const BETWEEN: f32 = 6.;
 const BAR: f32 = 48.;
 const BAR_WIDTH: f32 = 422.;
+/// Two lines of words over the photo of a profile, with the room around them
+const ABOUT: f32 = 58.;
 /// photoEditorBarAnimationDuration
 const SWITCH: u64 = 100;
 /// The layers with pictures: the photo and what is drawn on it
@@ -69,6 +72,17 @@ pub struct State {
     ghost: RefCell<anim::Ghost<Open>>,
     /// The menu of a photo in the box
     offer: Option<(usize, Point<Pixels>)>,
+    /// Where the keys went before the editor of a photo for a profile
+    came: Option<FocusHandle>,
+}
+
+/// What the photo is for when it is one of a profile
+struct Face {
+    whose: Whose,
+    /// What it means to set it
+    about: String,
+    /// How round it is seen: a part of its side
+    round: f32,
 }
 
 /// The editor of a photo or of a film
@@ -156,6 +170,7 @@ pub struct Editor {
     photo: Option<Arc<RgbImage>>,
     /// A photo for a story: only that one is improved with the wheel (_storyPhoto).
     story: bool,
+    face: Option<Face>,
     /// How much it is improved, the photo after that, and when it was changed
     enhance: u8,
     enhanced: Option<(u8, Arc<RgbImage>)>,
@@ -261,6 +276,31 @@ impl Rustgram {
         cx.notify();
     }
 
+    /// PrepareProfilePhoto: the editor for the photo of a profile, a square
+    /// that is seen as a circle, or rounded for a group with topics. Its
+    /// button sets the photo.
+    pub fn editor_open_face(
+        &mut self,
+        source: PathBuf,
+        (whose, about, forum): (Whose, String, bool),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let seen = hidden::handle(window).and_then(grab::grab);
+        let (owner, brushes) = (cx.weak_entity(), Brushes::read(&self.layout.brushes).unwrap_or_default());
+        let editor = cx.new(|cx| Editor::new(owner, 0, source, Edits::default(), Scene::default(), brushes, cx));
+        editor.update(cx, |editor, cx| {
+            // ForumUserpicRadiusMultiplier
+            let round = if forum { 0.3 } else { 0.5 };
+            (editor.face, editor.ratio) = (Some(Face { whose, about, round }), crop::SQUARE);
+            editor.load(seen, window, cx)
+        });
+        self.editor.came = window.focused(cx);
+        window.focus(&editor.focus_handle(cx), cx);
+        self.editor.open = Some(Open::Photo(editor));
+        cx.notify();
+    }
+
     /// The menu of a photo in the box, with "Edit Image" in it, or of a file
     /// that may be a voice message
     pub fn editor_offer(&mut self, index: usize, at: Point<Pixels>, cx: &mut Context<Self>) {
@@ -325,6 +365,8 @@ impl Rustgram {
         // A photo may be done after the lock or another account has come.
         if self.shown && !crate::app::lock::on() {
             window.focus(&self.caption.focus_handle(cx), cx);
+        } else if let Some(came) = self.editor.came.take().filter(|_| !crate::app::lock::on()) {
+            window.focus(&came, cx);
         }
         cx.notify();
     }
@@ -431,6 +473,12 @@ fn leave(owner: WeakEntity<Rustgram>, tell: Option<&'static str>, window: &mut W
     });
 }
 
+/// The photo of a profile after the editor, as large as Telegram keeps it
+fn cut(photo: &RgbImage, edits: &Edits) -> anyhow::Result<PathBuf> {
+    let photo = draw::bake(photo, edits)?;
+    attach::store(&imageops::resize(&photo, face::SIDE, face::SIDE, imageops::FilterType::CatmullRom), &outgoing())
+}
+
 /// What goes into the box after the editor
 fn finished(photo: &RgbImage, source: PathBuf, edits: Edits, scene: Scene) -> anyhow::Result<Attachment> {
     let dir = outgoing();
@@ -472,6 +520,7 @@ impl Editor {
             source,
             photo: None,
             story: false,
+            face: None,
             enhance: before.enhance,
             enhanced: None,
             enhancing: false,
@@ -538,7 +587,10 @@ impl Editor {
                 Ok((fill, photo)) => {
                     this.fill = fill.map(|[r, g, b]| gpui::Rgba { r: r / 255., g: g / 255., b: b / 255., a: 1. }.into());
                     this.size = (photo.width() as f32, photo.height() as f32);
-                    this.crop = this.before.crop.unwrap_or(this.whole());
+                    let (w, h) = this.size;
+                    let side = if this.face.is_some() { (w.min(h), w.min(h)) } else { (w, h) };
+                    let middle = Rect::new(((w - side.0) / 2.).floor(), ((h - side.1) / 2.).floor(), side.0, side.1);
+                    this.crop = this.before.crop.unwrap_or(middle);
                     this.photo = Some(Arc::new(photo));
                     cx.notify();
                 }
@@ -580,6 +632,10 @@ impl Editor {
             return self.switch(false, cx);
         }
         let edits = self.edits();
+        if let (Some(face), Some(photo)) = (&self.face, self.photo.clone()) {
+            let whose = face.whose;
+            return self.set_face(photo, edits, whose, window, cx);
+        }
         let Some(photo) = self.photo.clone().filter(|_| edits != self.before) else {
             return self.leave(None, window, cx);
         };
@@ -611,6 +667,39 @@ impl Editor {
             });
         })
         .detach();
+    }
+
+    /// Done with the photo of a profile: it is what the button says.
+    fn set_face(&mut self, photo: Arc<RgbImage>, edits: Edits, whose: Whose, window: &mut Window, cx: &mut Context<Self>) {
+        self.saving = true;
+        cx.notify();
+        let work = cx.background_executor().spawn(async move { cut(&photo, &edits) });
+        let owner = self.owner.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let ready = work.await;
+            let _ = this.update_in(cx, |this, window, cx| match ready {
+                Ok(path) => {
+                    this.leave(None, window, cx);
+                    window.defer(cx, move |window, cx| {
+                        let _ = owner.update(cx, |app, cx| app.face_ready(Photo::of(path), whose, window, cx));
+                    });
+                }
+                Err(error) => {
+                    eprintln!("photo editor: {error:#}");
+                    this.saving = false;
+                    let _ = owner.update(cx, |app, cx| app.notify_user(t("own_editor_not_saved").into(), cx));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// What it means to set the photo, over it
+    fn face_over(&self) -> Option<Div> {
+        let face = self.face.as_ref().filter(|face| !self.paints && !face.about.is_empty())?;
+        let words = div().max_w(px(460.)).text_center().text_color(c("mediaviewCaptionFg")).child(emoji::rich(&face.about));
+        Some(div().absolute().top(px(22.)).left(px(22.)).right(px(22.)).flex().justify_center().child(words))
     }
 
     fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1041,10 +1130,17 @@ impl Editor {
     }
 
     fn done_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        edge_button("editor-done", t("lng_box_done"), "mediaviewTextLinkFg")
+        edge_button("editor-done", self.done_words(), "mediaviewTextLinkFg")
             // photoEditorButtonDisabledOpacity
             .when(self.saving || self.waits(), |el| el.opacity(0.35))
             .on_click(cx.listener(|this, _, window, cx| this.done(window, cx)))
+    }
+
+    fn done_words(&self) -> &'static str {
+        match self.face.as_ref().filter(|_| !self.paints) {
+            Some(face) if !face.whose.making => Rustgram::face_button(face.whose),
+            _ => t("lng_box_done"),
+        }
     }
 
     fn cancel_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -1146,10 +1242,10 @@ fn edge_button(id: &'static str, label: &'static str, color: &'static str) -> St
 
 /// ButtonBar: the buttons with the same room between them, and what is at
 /// one end takes as much as what is at the other
-fn bar(first: Stateful<Div>, middle: Vec<AnyElement>, last: Stateful<Div>, window: &Window) -> Div {
+fn bar(first: Stateful<Div>, middle: Vec<AnyElement>, (done, last): (&str, Stateful<Div>), window: &Window) -> Div {
     // Both words in the font of these buttons, with their paddings
     let wide = |text| crate::ui::measure(text, 1000., FontWeight::SEMIBOLD, window).0 / 13. * 14. + 44.;
-    let end = wide(t("lng_cancel")).max(wide(t("lng_box_done"))).ceil();
+    let end = wide(t("lng_cancel")).max(wide(done)).ceil();
     let cell = || div().h_full().w(px(end)).flex();
     pill(SKIP, window)
         .justify_between()
@@ -1223,7 +1319,9 @@ impl Render for Editor {
         let whole = window.viewport_size();
         let (width, height) = (whole.width.as_f32(), whole.height.as_f32());
         // photoEditorContentMargins
-        self.place = Rect::new(SKIP, title_height() + SKIP, (width - SKIP * 2.).max(1.), (height - title_height() - SKIP - CONTROLS).max(1.));
+        let told = if self.face.as_ref().is_some_and(|face| !face.about.is_empty()) { ABOUT } else { 0. };
+        let top = title_height() + SKIP + told;
+        self.place = Rect::new(SKIP, top, (width - SKIP * 2.).max(1.), (height - top - CONTROLS).max(1.));
         let target = self.target(window.modifiers().control);
         let ms = anim::since(std::mem::replace(&mut self.drawn_at, now));
         let view = match self.view {
@@ -1272,6 +1370,7 @@ impl Render for Editor {
             .child(behind(self.back.clone(), whole))
             .child(stage)
             .children(told)
+            .children(self.face_over())
             .child(div().absolute().size_full().top(px(away)).child(bars).children(keys))
             .children(menu)
             // What is changed now would not be in the picture that is being made.

@@ -173,7 +173,7 @@ fn main() {
                         std::env::args().find_map(|arg| Some(arg.strip_prefix("--picture=")?.into()));
                     if let Some(path) = picture {
                         app.open_settings(window, cx);
-                        app.use_picture(path, 0, window, cx);
+                        app.use_picture(path, Default::default(), window, cx);
                     }
                     // `--room` joins a made-up group call, `--room=list` without a film.
                     let quiet = std::env::args().any(|arg| arg == "--room=list");
