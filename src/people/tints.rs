@@ -66,7 +66,7 @@ pub fn make_up(friend: i64) {
         (3, [(0x9f55a6, 0xd45393), (0x6a4470, 0x8f5f94)]),
     ];
     let known = pairs.map(|(id, tints)| (id, tints.map(|(from, to)| (rgb(from).into(), rgb(to).into()))));
-    *TINTS.write().unwrap() = known.into_iter().collect();
+    TINTS.write().unwrap().extend(known);
     wear(friend, 2);
 }
 
