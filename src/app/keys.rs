@@ -9,7 +9,7 @@ use crate::{
     kit::input,
     kit::lang::{t, tf},
     media::attach::Attachment,
-    messages::later::How,
+    messages::{later::How, passing::Waiting, quotes::Quoted},
     telegram::model::{self, ARCHIVE, Message},
     telegram::written::Written,
     ui::{Rustgram, TITLE, TOP_BAR},
@@ -21,7 +21,7 @@ use gpui::{
 use std::{
     collections::HashMap,
     fs,
-    mem::swap,
+    mem::{swap, take},
     path::PathBuf,
     rc::Rc,
     time::{Duration, Instant},
@@ -772,12 +772,42 @@ const REPEAT: Duration = Duration::from_millis(1100);
 /// kEnterGuardQuiet
 const QUIET: Duration = Duration::from_millis(1500);
 
-/// A message that was put aside, maybe with the files of the box and with how
-/// they go: Data::ComposeStash
+/// The files of the box, how they go (as files, covered) and what they cost
+#[derive(Default)]
+pub struct Boxed {
+    pub photos: Vec<Attachment>,
+    how: (bool, bool),
+    price: i64,
+}
+
+impl Boxed {
+    /// The price goes with the files, and not to what is sent meanwhile.
+    fn take(photos: &mut Vec<Attachment>, how: (&mut bool, &mut bool), price: &mut i64) -> Self {
+        Self { photos: take(photos), how: (take(how.0), take(how.1)), price: take(price) }
+    }
+
+    fn put(self, photos: &mut Vec<Attachment>, how: (&mut bool, &mut bool), price: &mut i64) {
+        (*photos, (*how.0, *how.1), *price) = (self.photos, self.how, self.price);
+    }
+}
+
+/// A message that was put aside, with what it answers and passes on, and maybe
+/// with the files of the box: Data::ComposeStash
 struct Stashed {
     text: Written,
     reply: Option<Message>,
-    files: Option<(Vec<Attachment>, (bool, bool))>,
+    quoted: Option<Quoted>,
+    /// The same as in `Passing`
+    away: Option<(i64, Message)>,
+    passed: Option<Waiting>,
+    files: Option<Boxed>,
+}
+
+impl Stashed {
+    fn is_empty(&self) -> bool {
+        let answers = self.reply.is_some() || self.away.is_some();
+        self.text.text.is_empty() && !answers && self.passed.is_none() && self.files.is_none()
+    }
 }
 
 /// What the keys remember. It belongs to the window and not to an account.
@@ -1598,13 +1628,12 @@ impl Rustgram {
         let Some(place) = self.stash_place() else { return false };
         let written = self.composer.read(cx).written();
         let kept = self.stash_take(place, cx);
-        if kept.is_none() && written.text.is_empty() {
-            return false;
-        }
-        if !written.text.is_empty() {
+        let now = self.stash_now(written, None);
+        if !now.is_empty() {
             self.composer.update(cx, |field, cx| field.take(cx));
-            let now = Stashed { text: written, reply: self.reply_to.take(), files: None };
             cx.global_mut::<Keys>().stash.entry(place).or_default().push(now);
+        } else if kept.is_none() {
+            return false;
         }
         if let Some(kept) = kept {
             self.stash_put(kept, window, cx);
@@ -1618,8 +1647,8 @@ impl Rustgram {
         let busy = self.dialog.is_some() || self.editor_focus(cx).is_some();
         let Some(place) = self.stash_place().filter(|_| !busy) else { return false };
         let kept = self.stash_take(place, cx);
-        let files = Some((std::mem::take(&mut self.photos), (self.as_files, self.veil)));
-        let now = Stashed { text: self.caption.read(cx).written(), reply: self.reply_to.take(), files };
+        let (files, caption) = (self.box_take(), self.caption.read(cx).written());
+        let now = self.stash_now(caption, Some(files));
         self.cancel_photos(window, cx);
         let empty = self.composer.read(cx).text().is_empty();
         let (back, older) = if empty { (kept, None) } else { (None, kept) };
@@ -1630,6 +1659,23 @@ impl Rustgram {
         true
     }
 
+    /// The files of the box, which goes without them
+    pub fn box_take(&mut self) -> Boxed {
+        Boxed::take(&mut self.photos, (&mut self.as_files, &mut self.veil), &mut self.stars.price)
+    }
+
+    pub fn box_put(&mut self, files: Boxed) {
+        files.put(&mut self.photos, (&mut self.as_files, &mut self.veil), &mut self.stars.price);
+    }
+
+    /// Takes all that the message has, so that nothing of it goes with the next
+    /// one: HistoryWidget::takeComposeStash.
+    fn stash_now(&mut self, text: Written, files: Option<Boxed>) -> Stashed {
+        let reply = self.reply_to.take();
+        let quoted = reply.as_ref().and_then(|message| self.take_quoted(message.id));
+        Stashed { text, reply, quoted, away: self.passing_away_take(), passed: self.passing_take(), files }
+    }
+
     fn stash_take(&self, place: (u32, i64, i64), cx: &mut App) -> Option<Stashed> {
         let stash = &mut cx.global_mut::<Keys>().stash;
         let last = stash.get_mut(&place)?.pop();
@@ -1638,12 +1684,15 @@ impl Rustgram {
     }
 
     fn stash_put(&mut self, kept: Stashed, window: &mut Window, cx: &mut Context<Self>) {
-        self.reply_to = kept.reply.or(self.reply_to.take());
+        (self.reply_to, self.quoted) = (kept.reply, kept.quoted);
+        if let Some(key) = self.passing_key() {
+            self.passing.away.extend(kept.away.map(|away| (key, away)));
+            self.passing.waiting.extend(kept.passed.map(|passed| (key, passed)));
+        }
         let field = match kept.files {
             None => self.composer.clone(),
-            Some((photos, how)) => {
-                self.photos = photos;
-                (self.as_files, self.veil) = how;
+            Some(files) => {
+                self.box_put(files);
                 self.caption.clone()
             }
         };
@@ -1656,6 +1705,30 @@ impl Rustgram {
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn a_price_is_put_aside_with_its_photos() {
+        let photo = Attachment {
+            path: "1.jpg".into(),
+            original: "1.jpg".into(),
+            width: 1,
+            height: 1,
+            film: None,
+            still: None,
+            size: 1,
+            plain: false,
+            voice: false,
+            spoken: None,
+            edits: None,
+        };
+        let (mut photos, mut price) = (vec![photo], 25);
+        let (mut as_files, mut veil) = (false, true);
+        let kept = Boxed::take(&mut photos, (&mut as_files, &mut veil), &mut price);
+        // What goes meanwhile costs nothing.
+        assert_eq!((photos.len(), as_files, veil, price), (0, false, false, 0));
+        kept.put(&mut photos, (&mut as_files, &mut veil), &mut price);
+        assert_eq!((photos.len(), as_files, veil, price), (1, false, true, 25));
+    }
 
     #[test]
     fn the_list_of_chats_has_two_ends() {
