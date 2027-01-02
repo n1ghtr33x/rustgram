@@ -3,7 +3,7 @@
 
 use super::{
     Told,
-    deal::{Act, Ask, Sum},
+    deal::{Act, Ask, Own, Sum},
     words,
 };
 use crate::{
@@ -520,8 +520,8 @@ impl Rustgram {
     pub(super) fn gift_demo_did(&mut self, ask: &Ask) {
         match &ask.act {
             Act::Sell { id } => _ = self.demo_gift_gone(id),
-            Act::Transfer { id, to } => {
-                if let Some(mut gift) = self.demo_gift_gone(id) {
+            Act::Transfer { gift, to } => {
+                if let Some(mut gift) = self.demo_gift_gone(&gift.id) {
                     if let SentGift::Upgraded(gift) = &mut gift.gift {
                         gift.gift.owner_id = Some(crate::stars::sender(*to, *to > 0));
                     }
@@ -579,8 +579,8 @@ impl Rustgram {
     }
 
     /// Two and more make a made-up one; one alone is lost.
-    pub(super) fn gift_demo_craft(&mut self, ids: &[String]) -> Option<types::ReceivedGift> {
-        let first = ids.iter().filter_map(|id| self.demo_gift_gone(id)).collect::<Vec<_>>().into_iter().next()?;
+    pub(super) fn gift_demo_craft(&mut self, gifts: &[Own]) -> Option<types::ReceivedGift> {
+        let first = gifts.iter().filter_map(|gift| self.demo_gift_gone(&gift.id)).collect::<Vec<_>>().into_iter().next()?;
         let mut gift = unique(5_001);
         gift.owner_id = Some(crate::stars::sender(self.me, true));
         gift.is_crafted = true;
@@ -593,7 +593,7 @@ impl Rustgram {
             gift: SentGift::Upgraded(types::SentGiftUpgraded { gift }),
             ..first
         };
-        let all = self.gifts.demo.gifts.get_mut(&self.me).filter(|_| ids.len() > 1)?;
+        let all = self.gifts.demo.gifts.get_mut(&self.me).filter(|_| gifts.len() > 1)?;
         all.insert(0, made.clone());
         Some(made)
     }

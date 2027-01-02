@@ -61,6 +61,25 @@ impl Sum {
     }
 }
 
+/// A collectible gift of the user. `id` tells it among the received ones, and
+/// an offer for it knows only its `name`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Own {
+    pub id: String,
+    name: String,
+}
+
+impl Own {
+    pub fn of(gift: &types::ReceivedGift) -> Self {
+        let name = super::view::unique(gift).map(|gift| gift.name.clone()).unwrap_or_default();
+        Self { id: gift.received_gift_id.clone(), name }
+    }
+
+    pub fn named(id: String, gift: &types::UpgradedGift) -> Self {
+        Self { id, name: gift.name.clone() }
+    }
+}
+
 /// What is done with a gift
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
@@ -72,7 +91,7 @@ pub enum Act {
     Upgrade { gift: i64, owner: i64, id: String, keep: bool },
     /// The upgrade of a gift that somebody else has
     Prepay { gift: i64, owner: i64, hash: String },
-    Transfer { id: String, to: i64 },
+    Transfer { gift: Own, to: i64 },
     /// One from the market
     Buy { gift: Box<types::UpgradedGift>, to: i64 },
     /// `fee` is what the owner wants for a message, always in stars.
@@ -80,16 +99,16 @@ pub enum Act {
     /// The answer to the offer in a message, which has to be there still
     Answer { chat: i64, message: i64, offer: Box<types::MessageUpgradedGiftPurchaseOffer>, accept: bool },
     /// The names and the words of who gave it first
-    Forget { id: String },
+    Forget { gift: Own },
     /// It is put on sale, or taken from there.
-    Price { id: String, price: Sum },
+    Price { gift: Own, price: Sum },
     /// So many stars in all are put on a gift of an auction that `to` gets.
     /// `mine` is the bid that the box has shown: its stars and whoever it is
     /// for. `letter` is the words and whether the name is hidden; without it
     /// that bid is raised.
     Bid { auction: String, gift: i64, total: i64, to: i64, mine: Option<(i64, i64)>, letter: Option<(types::FormattedText, bool)> },
     /// All of them are burned, and a rarer one may come of it.
-    Craft { ids: Vec<String> },
+    Craft { gifts: Vec<Own> },
     /// A chat looks like it.
     Theme { gift: Box<types::UpgradedGift>, chat: i64 },
 }
@@ -104,22 +123,26 @@ pub fn resale(gift: &types::UpgradedGift) -> Option<Sum> {
 impl Act {
     /// What must not be done twice at the same time. Another sum or another
     /// text is no reason to do it once more meanwhile. Of several gifts that
-    /// are burned together none may be sold or given away.
+    /// are burned together none may be sold or given away, and neither may one
+    /// that goes to whoever has made an offer.
     fn keys(&self) -> Vec<String> {
-        let own = |id: &String| format!("gift own {id}");
+        let id = |id: &String| format!("gift own {id}");
+        let name = |name: &String| format!("gift name {name}");
+        let own = |gift: &Own| [id(&gift.id), name(&gift.name)];
         vec![match self {
             Self::Send { gift, to, .. } => format!("gift send {gift} {to}"),
-            Self::Sell { id }
-            | Self::Upgrade { id, .. }
-            | Self::Transfer { id, .. }
-            | Self::Forget { id }
-            | Self::Price { id, .. } => own(id),
+            // These have no name yet.
+            Self::Sell { id: gift } | Self::Upgrade { id: gift, .. } => id(gift),
+            Self::Transfer { gift, .. } | Self::Forget { gift } | Self::Price { gift, .. } => return own(gift).into(),
             Self::Prepay { owner, hash, .. } => format!("gift prepay {owner} {hash}"),
-            Self::Offer { name, .. } => format!("gift name {name}"),
-            Self::Buy { gift, .. } => format!("gift name {}", gift.name),
-            Self::Answer { chat, message, .. } => format!("gift offer {chat} {message}"),
+            Self::Offer { name: gift, .. } => name(gift),
+            Self::Buy { gift, .. } => name(&gift.name),
+            Self::Answer { chat, message, offer, accept } => {
+                let answer = format!("gift offer {chat} {message}");
+                return if *accept { vec![answer, name(&offer.gift.name)] } else { vec![answer] };
+            }
             Self::Bid { gift, .. } => format!("gift bid {gift}"),
-            Self::Craft { ids } => return ids.iter().map(own).collect(),
+            Self::Craft { gifts } => return gifts.iter().flat_map(own).collect(),
             Self::Theme { gift, .. } => format!("gift theme {}", gift.name),
         }]
     }
@@ -285,9 +308,9 @@ async fn carry(act: Act, price: Sum, client: i32) -> Result<Outcome, Fault> {
                 return cheaper(error, gift, None, client).await;
             }
         }
-        Act::Transfer { id, to } => {
+        Act::Transfer { gift, to } => {
             // PLACE OF PAYMENT and of no return: the gift gets another owner
-            functions::transfer_gift(id, sender(to, to > 0), stars, client).await.map_err(fault(true))?
+            functions::transfer_gift(gift.id, sender(to, to > 0), stars, client).await.map_err(fault(true))?
         }
         Act::Buy { gift, to } => {
             let Some(shown) = price.price() else { return Ok(Outcome::Done) };
@@ -318,9 +341,9 @@ async fn carry(act: Act, price: Sum, client: i32) -> Result<Outcome, Fault> {
             functions::process_gift_purchase_offer(message, accept, client).await.map_err(fault(true))?
         }
         // PLACE OF PAYMENT and of no return: who gave it is forgotten
-        Act::Forget { id } => functions::drop_gift_original_details(id, stars, client).await.map_err(fault(true))?,
-        Act::Price { id, price } => {
-            functions::set_gift_resale_price(id, price.price(), client).await.map_err(fault(false))?
+        Act::Forget { gift } => functions::drop_gift_original_details(gift.id, stars, client).await.map_err(fault(true))?,
+        Act::Price { gift, price } => {
+            functions::set_gift_resale_price(gift.id, price.price(), client).await.map_err(fault(false))?
         }
         Act::Bid { auction, gift, total, to, mine, letter } => {
             // The bid may have been raised on another device, or be for
@@ -338,7 +361,8 @@ async fn carry(act: Act, price: Sum, client: i32) -> Result<Outcome, Fault> {
                 None => functions::increase_gift_auction_bid(gift, total, client).await.map_err(fault(true))?,
             }
         }
-        Act::Craft { ids } => {
+        Act::Craft { gifts } => {
+            let ids = gifts.into_iter().map(|gift| gift.id).collect();
             // PLACE OF NO RETURN: all these gifts are burned, whatever comes of it
             let found = match functions::craft_gift(ids, client).await.map_err(fault(true))? {
                 CraftGiftResult::Success(found) => found,
@@ -415,7 +439,7 @@ impl Rustgram {
         let from = self.gift_chain(serial);
         let Some(client) = self.client() else {
             let outcome = match &ask.act {
-                Act::Craft { ids } => self.gift_demo_craft(ids).map_or(Outcome::Lost, |gift| Outcome::Now(Box::new(gift))),
+                Act::Craft { gifts } => self.gift_demo_craft(gifts).map_or(Outcome::Lost, |gift| Outcome::Now(Box::new(gift))),
                 Act::Upgrade { id, keep, .. } => {
                     self.gift_demo_rise(id, *keep).map_or(Outcome::Done, |gift| Outcome::Now(Box::new(gift)))
                 }
@@ -454,7 +478,7 @@ impl Rustgram {
         if !ask.done.is_empty() {
             self.notify_user(ask.done.replace("**", ""), cx);
         }
-        let burned = if let Act::Craft { ids } = &ask.act { ids.len() } else { 0 };
+        let burned = if let Act::Craft { gifts } = &ask.act { gifts.len() } else { 0 };
         if outcome == Outcome::Lost {
             self.notify_user(super::craft::lost(burned), cx);
         }
@@ -650,11 +674,12 @@ mod tests {
         assert_eq!(send(1, 2, false).keys(), send(1, 2, true).keys());
         assert_ne!(send(1, 2, false).keys(), send(1, 3, false).keys());
         let id = || "7_1".to_string();
+        let gift = || Own { id: id(), name: "Cat-1".into() };
         let own = [
             Act::Sell { id: id() },
             Act::Upgrade { gift: 1, owner: 1, id: id(), keep: true },
-            Act::Transfer { id: id(), to: 4 },
-            Act::Forget { id: id() },
+            Act::Transfer { gift: gift(), to: 4 },
+            Act::Forget { gift: gift() },
         ];
         let first = own[0].hold(-5);
         assert!(first.is_some());
@@ -666,8 +691,45 @@ mod tests {
     }
 
     #[test]
+    fn a_gift_goes_one_way_at_a_time_also_by_an_offer() {
+        let answer = |message, accept| {
+            let offer = types::MessageUpgradedGiftPurchaseOffer {
+                gift: demo::unique(42),
+                state: tdlib_rs::enums::GiftPurchaseOfferState::Pending,
+                price: Sum::Stars(4_000).price().unwrap(),
+                expiration_date: 0,
+            };
+            Act::Answer { chat: 3, message, offer: Box::new(offer), accept }
+        };
+        let received = |number| types::ReceivedGift {
+            received_gift_id: format!("7_{number}"),
+            ..super::super::view::bare(SentGift::Upgraded(types::SentGiftUpgraded { gift: demo::unique(number) }))
+        };
+        let gift = Own::of(&received(42));
+        assert!(gift.id == "7_42" && gift == Own::named("7_42".into(), &demo::unique(42)));
+        let others = [
+            Act::Transfer { gift: gift.clone(), to: 4 },
+            Act::Price { gift: gift.clone(), price: Sum::Stars(5) },
+            Act::Forget { gift: gift.clone() },
+            Act::Craft { gifts: vec![Own::of(&received(7)), gift] },
+            // It is offered for in another chat too.
+            answer(2, true),
+        ];
+        let sold = answer(1, true).hold(-9);
+        assert!(sold.is_some() && others.iter().all(|act| act.hold(-9).is_none()));
+        assert!(Act::Transfer { gift: Own::of(&received(7)), to: 4 }.hold(-9).is_some());
+        drop(sold);
+        for act in &others {
+            let held = act.hold(-9);
+            assert!(held.is_some() && answer(1, true).hold(-9).is_none(), "{act:?}");
+            // To say no changes nothing about the gift.
+            assert!(act == &others[4] || answer(1, false).hold(-9).is_some());
+        }
+    }
+
+    #[test]
     fn a_gift_that_is_burned_is_held_wherever_it_lies_among_the_others() {
-        let craft = |ids: [&str; 3]| Act::Craft { ids: ids.map(String::from).into() };
+        let craft = |ids: [&str; 3]| Act::Craft { gifts: ids.map(|id| Own { id: id.into(), name: format!("Cat-{id}") }).into() };
         let sell = |id: &str| Act::Sell { id: id.into() };
         let burning = craft(["a", "b", "c"]).hold(-8);
         assert!(burning.is_some());

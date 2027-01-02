@@ -4,7 +4,7 @@
 
 use super::{
     Page,
-    deal::{Act, Ask, Sum, resale},
+    deal::{Act, Ask, Own, Sum, resale},
     name,
     shop::For,
     view::{View, unique},
@@ -318,7 +318,7 @@ impl Rustgram {
             words,
             button,
             price,
-            act: Act::Transfer { id: gift.received_gift_id.clone(), to },
+            act: Act::Transfer { gift: Own::of(gift), to },
             done: format!("{}\n{about}", t("lng_gift_transferred_title")),
             note: None,
         };
@@ -391,7 +391,7 @@ impl Rustgram {
         if !page.id.is_empty() {
             let again = page.gift.resale_parameters.is_some();
             let done = tf(if again { "lng_gift_sell_updated" } else { "lng_gift_sell_toast" }, &[("name", &called)]);
-            let act = Act::Price { id: page.id, price: sum };
+            let act = Act::Price { gift: Own::named(page.id, &page.gift), price: sum };
             return self.gift_do(serial, Ask::shown(Sum::Free, act, done), window, cx);
         }
         // ShowOfferConfirmBox: what goes, and for how long
@@ -425,7 +425,7 @@ impl Rustgram {
             words: t("lng_gift_sell_unlist_sure").into(),
             button: t("lng_gift_transfer_unlist").into(),
             price: Sum::Free,
-            act: Act::Price { id: view.gift.received_gift_id.clone(), price: Sum::Free },
+            act: Act::Price { gift: Own::of(&view.gift), price: Sum::Free },
             done: tf("lng_gift_sell_removed", &[("name", &called)]),
             note: None,
         };

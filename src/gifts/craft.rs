@@ -4,7 +4,7 @@
 
 use super::{
     Page,
-    deal::{Act, Ask, Sum},
+    deal::{Act, Ask, Own, Sum},
     name,
     tile::{Tile, grid},
     view::{View, rarity, unique},
@@ -175,8 +175,8 @@ impl Rustgram {
 
     /// The button. Those that the box shows as chosen are burned.
     pub(super) fn gift_crafted(&mut self, serial: u64, craft: Craft, window: &mut Window, cx: &mut Context<Self>) {
-        let ids: Vec<String> = craft.gifts().map(|gift| gift.received_gift_id.clone()).collect();
-        self.gift_do(serial, Ask::shown(Sum::Free, Act::Craft { ids }, String::new()), window, cx);
+        let gifts = craft.gifts().map(Own::of).collect();
+        self.gift_do(serial, Ask::shown(Sum::Free, Act::Craft { gifts }, String::new()), window, cx);
     }
 
     pub(super) fn gift_craft_box(&self, bill: &Bill, craft: &Craft, cx: &mut Context<Self>) -> Div {

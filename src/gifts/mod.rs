@@ -337,19 +337,19 @@ impl Rustgram {
     fn gift_changed(&mut self, act: &deal::Act, from: &[u64], here: bool, window: &mut Window, cx: &mut Context<Self>) {
         use deal::Act;
         match act {
-            Act::Forget { id } => self.gift_each(id, |gift| {
+            Act::Forget { gift } => self.gift_each(&gift.id, |gift| {
                 gift.drop_original_details_star_count = 0;
                 if let tdlib_rs::enums::SentGift::Upgraded(gift) = &mut gift.gift {
                     gift.gift.original_details = None;
                 }
             }),
-            Act::Price { id, price } => {
+            Act::Price { gift, price } => {
                 let price = match *price {
                     deal::Sum::Free => None,
                     deal::Sum::Stars(star_count) => Some((star_count, 0, false)),
                     deal::Sum::Ton(cents) => Some((0, cents, true)),
                 };
-                self.gift_each(id, |gift| {
+                self.gift_each(&gift.id, |gift| {
                     if let tdlib_rs::enums::SentGift::Upgraded(gift) = &mut gift.gift {
                         gift.gift.resale_parameters = price.map(|(star_count, toncoin_cent_count, toncoin_only)| {
                             types::GiftResaleParameters { star_count, toncoin_cent_count, toncoin_only }

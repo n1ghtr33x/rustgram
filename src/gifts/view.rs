@@ -3,7 +3,7 @@
 //! of star_gift_cover_box.cpp and AddStarGiftTable of gift_premium_box.cpp.
 
 use super::{
-    Page, Step, card::attributes, deal::{self, Act, Ask, Sum},
+    Page, Step, card::attributes, deal::{self, Act, Ask, Own, Sum},
     look, name,
     words::worth,
 };
@@ -413,7 +413,7 @@ impl Rustgram {
                     words: t("lng_gift_unique_info_remove_text").into(),
                     button: tf("lng_gift_unique_info_remove_confirm", &[("cost", &price.text().unwrap_or_default())]),
                     price,
-                    act: Act::Forget { id },
+                    act: Act::Forget { gift: Own::of(gift) },
                     done: tf("lng_gift_unique_info_removed", &[("name", &called)]),
                     note: None,
                 };
