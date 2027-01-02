@@ -18,7 +18,8 @@ use tdlib_rs::{
     functions,
 };
 
-/// How often to look whether the words are there, and how many times
+/// How often to look whether the words are there, and how many times while
+/// Telegram does not say that they are on their way
 const PAUSE: Duration = Duration::from_millis(700);
 const TRIES: usize = 60;
 /// historyTranscribeSize, historyTranscribeRadius and historyTranscribeSkip
@@ -38,6 +39,21 @@ struct Said {
     waits: Option<Instant>,
     /// The words, or why there are none
     found: Option<Result<String, String>>,
+    /// They are not all.
+    part: bool,
+}
+
+impl Said {
+    /// Takes in what is told; `more` is on its way. What is there of the words
+    /// stays when the rest does not come.
+    fn take(&mut self, found: Option<Result<String, String>>, more: bool) {
+        self.waits = self.waits.filter(|_| more);
+        if self.part && !matches!(found, Some(Ok(_))) {
+            return;
+        }
+        self.part = more && found.is_some();
+        self.found = found;
+    }
 }
 
 thread_local! {
@@ -49,21 +65,21 @@ fn said(account: EntityId, chat: i64, message: i64) -> Said {
     SAID.with_borrow(|said| said.get(&(account, chat, message)).cloned().unwrap_or_default())
 }
 
-/// What Telegram has heard. The words may come in parts: then the last value
-/// tells that there will be more.
-fn heard(content: &MessageContent) -> Option<(Result<String, String>, bool)> {
+/// What Telegram has heard, if it has begun. The words may come in parts: then
+/// the last value tells that there will be more.
+fn heard(content: &MessageContent) -> Option<(Option<Result<String, String>>, bool)> {
     let found = match content {
         MessageContent::MessageVoiceNote(m) => m.voice_note.speech_recognition_result.as_ref(),
         MessageContent::MessageVideoNote(m) => m.video_note.speech_recognition_result.as_ref(),
         _ => None,
     };
-    match found? {
-        Heard::Text(found) if found.text.trim().is_empty() => Some((Err(t("lng_dictation_no_words").into()), false)),
-        Heard::Text(found) => Some((Ok(found.text.clone()), false)),
-        Heard::Error(found) => Some((Err(explain(&found.error.message)), false)),
-        Heard::Pending(found) if found.partial_text.trim().is_empty() => None,
-        Heard::Pending(found) => Some((Ok(format!("{}...", found.partial_text)), true)),
-    }
+    Some(match found? {
+        Heard::Text(found) if found.text.trim().is_empty() => (Some(Err(t("lng_dictation_no_words").into())), false),
+        Heard::Text(found) => (Some(Ok(found.text.clone())), false),
+        Heard::Error(found) => (Some(Err(explain(&found.error.message))), false),
+        Heard::Pending(found) if found.partial_text.trim().is_empty() => (None, true),
+        Heard::Pending(found) => (Some(Ok(format!("{}...", found.partial_text))), true),
+    })
 }
 
 fn explain(error: &str) -> String {
@@ -280,10 +296,11 @@ impl Rustgram {
         let asks = SAID.with_borrow_mut(|said| {
             let own = said.entry(key).or_default();
             own.shown = !own.shown;
-            // An old mistake is tried again.
-            let asks = own.shown && own.waits.is_none() && !matches!(own.found, Some(Ok(_)));
+            // An old mistake is tried again, and so is what has stopped half-way.
+            let asks = own.shown && own.waits.is_none() && (own.part || !matches!(own.found, Some(Ok(_))));
             if asks {
-                (own.waits, own.found) = (Some(Instant::now()), None);
+                own.waits = Some(Instant::now());
+                own.found.take_if(|found| found.is_err());
             }
             asks
         });
@@ -297,9 +314,8 @@ impl Rustgram {
                     let over = matches!(&found, Some(Err(text)) if text == t("own_the_free_transcriptions_are"));
                     SAID.with_borrow_mut(|said| {
                         let own = said.entry(key).or_default();
-                        own.waits = own.waits.filter(|_| more);
                         own.shown &= !over;
-                        own.found = found.clone().filter(|_| !over);
+                        own.take(found.clone().filter(|_| !over), more);
                     });
                     if let Some(Err(text)) = found.filter(|_| over) {
                         this.notify_user(text, cx);
@@ -313,23 +329,29 @@ impl Rustgram {
             };
             let look = async || match functions::get_message(chat, message, client).await {
                 Ok(enums::Message::Message(found)) => heard(&found.content),
-                Err(error) => Some((Err(explain(&error.message)), false)),
+                Err(error) => Some((Some(Err(explain(&error.message))), false)),
             };
             // It may have been recognized before.
-            if let Some((Ok(text), false)) = look().await {
+            if let Some((Some(Ok(text)), false)) = look().await {
                 return tell(Some(Ok(text)), false, cx);
             }
             if let Err(error) = functions::recognize_speech(chat, message, client).await {
                 eprintln!("TDLib: {} {}", error.code, error.message);
                 return tell(Some(Err(explain(&error.message))), false, cx);
             }
-            for _ in 0..TRIES {
+            // A long message takes its time: TDLib itself gives up when nothing comes.
+            let mut left = TRIES;
+            while left > 0 {
                 cx.background_executor().timer(PAUSE).await;
-                if let Some((found, more)) = look().await {
-                    tell(Some(found), more, cx);
-                    if !more {
-                        return;
+                match look().await {
+                    Some((None, true)) => {}
+                    Some((found, more)) => {
+                        tell(found, more, cx);
+                        if !more {
+                            return;
+                        }
                     }
+                    None => left -= 1,
                 }
             }
             tell(Some(Err(t("own_telegram_does_not_answer").into())), false, cx);
@@ -354,12 +376,29 @@ mod tests {
             Some(Heard::Text(types::SpeechRecognitionResultText { text: text.into() }))
         };
         assert_eq!(voice(None), None);
-        assert_eq!(voice(text("Буду в семь")), Some((Ok("Буду в семь".into()), false)));
-        assert!(voice(text(" ")).is_some_and(|(found, _)| found.is_err()));
+        assert_eq!(voice(text("Буду в семь")), Some((Some(Ok("Буду в семь".into())), false)));
+        assert!(voice(text(" ")).is_some_and(|(found, _)| found.is_some_and(|found| found.is_err())));
         // What has come so far is shown, and more is waited for.
         let part = |text: &str| Some(Heard::Pending(types::SpeechRecognitionResultPending { partial_text: text.into() }));
-        assert_eq!(voice(part("Буду")), Some((Ok("Буду...".into()), true)));
-        assert_eq!(voice(part("")), None);
+        assert_eq!(voice(part("Буду")), Some((Some(Ok("Буду...".into())), true)));
+        // It is on its way, though there is nothing to show yet.
+        assert_eq!(voice(part("")), Some((None, true)));
+    }
+
+    #[test]
+    fn a_part_of_the_words_stays_when_the_rest_does_not_come() {
+        let (words, mistake) = (|text: &str| Some(Ok(text.to_string())), || Some(Err("no answer".to_string())));
+        let mut said = Said { waits: Some(Instant::now()), ..Said::default() };
+        said.take(words("Буду..."), true);
+        assert!(said.part && said.waits.is_some());
+        said.take(mistake(), false);
+        assert!(said.found == words("Буду...") && said.part && said.waits.is_none());
+        said.take(words("Буду в семь"), false);
+        assert!(said.found == words("Буду в семь") && !said.part);
+        // Without any words the reason is told.
+        let mut said = Said::default();
+        said.take(mistake(), false);
+        assert!(said.found == mistake() && !said.part);
     }
 
     #[test]

@@ -26,7 +26,7 @@ use std::{
     rc::Rc,
     sync::{
         Arc,
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicU32, AtomicU64, Ordering},
     },
     time::{Duration, SystemTime},
 };
@@ -41,6 +41,9 @@ const STILL_SIDE: u32 = 320;
 /// A photo converted to JPEG, or a video or file as it is, ready to be sent.
 #[derive(Clone, Debug)]
 pub struct Attachment {
+    /// What it is known by in the box, where one file may lie twice. What the
+    /// editor makes of it has the same.
+    pub number: u64,
     pub path: PathBuf,
     pub width: u32,
     pub height: u32,
@@ -80,8 +83,10 @@ pub struct Still {
 }
 
 impl Attachment {
-    fn plain(path: PathBuf) -> Self {
+    pub fn plain(path: PathBuf) -> Self {
+        static MADE: AtomicU64 = AtomicU64::new(1);
         Self {
+            number: MADE.fetch_add(1, Ordering::Relaxed),
             original: path.clone(),
             path,
             width: 0,
@@ -107,10 +112,10 @@ impl Attachment {
         self.original.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned())
     }
 
-    /// The file with its picture.
+    /// The file with its picture. A GIF goes without the cover of its film.
     pub fn shown(&self) -> Option<&PathBuf> {
         match self.film {
-            Some(_) => self.cover.as_ref().or(self.still.as_ref().map(|still| &still.path)),
+            Some(_) => self.cover.as_ref().filter(|_| !self.gif()).or(self.still.as_ref().map(|still| &still.path)),
             None => Some(&self.path),
         }
     }
@@ -465,7 +470,7 @@ impl Rustgram {
     /// Asks for the picture that a film of the box is to be shown by (editCover).
     pub fn attach_cover(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(photo) = self.photos.get(index) else { return };
-        let (film, fit) = (photo.path.clone(), (SIDE as f32 / photo.width.max(photo.height).max(1) as f32).min(1.));
+        let (film, fit) = (photo.number, (SIDE as f32 / photo.width.max(photo.height).max(1) as f32).min(1.));
         let (width, height) = ((photo.width as f32 * fit) as u32, (photo.height as f32 * fit) as u32);
         // Without an account it is one of the made-up pictures.
         let made_up = self.files.get(&1).filter(|_| self.client().is_none()).cloned();
@@ -490,7 +495,7 @@ impl Rustgram {
             let _ = this.update(cx, |this, cx| {
                 match ready {
                     Ok(cover) => {
-                        this.photos.iter_mut().filter(|photo| photo.path == film).for_each(|photo| photo.cover = Some(cover.clone()))
+                        this.photos.iter_mut().filter(|photo| photo.number == film).for_each(|photo| photo.cover = Some(cover.clone()))
                     }
                     Err(_) => this.notify_user(t("lng_choose_cover_bad").into(), cx),
                 }
@@ -507,8 +512,7 @@ impl Rustgram {
         if photo.spoken.take().is_some() {
             return;
         }
-        let path = photo.original.clone();
-        let file = path.clone();
+        let (number, file) = (photo.number, photo.original.clone());
         let heard = cx.background_executor().spawn(async move { listen(&file) });
         let known = self.selected.and_then(|id| self.chat(id)).map(|chat| (chat.id, chat.peer, chat.kind));
         let (client, me) = (self.client(), self.me);
@@ -532,7 +536,7 @@ impl Rustgram {
             let _ = this.update(cx, |this, cx| {
                 match heard {
                     Ok(heard) => {
-                        if let Some(photo) = this.photos.iter_mut().find(|photo| photo.original == path) {
+                        if let Some(photo) = this.photos.iter_mut().find(|photo| photo.number == number) {
                             photo.spoken = Some(heard);
                         }
                     }

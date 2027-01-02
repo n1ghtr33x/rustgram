@@ -68,8 +68,8 @@ struct Work {
 pub struct Cutter {
     owner: WeakEntity<Rustgram>,
     focus: FocusHandle,
-    /// Which of the files of the box it is, by the file made for it
-    which: PathBuf,
+    /// Which of the files of the box it is
+    which: u64,
     source: PathBuf,
     /// The film as it lies on the disk, in seconds and in bytes
     size: (u32, u32),
@@ -136,7 +136,7 @@ impl Rustgram {
             Some(cut) => (**cut).clone(),
             None => (photo.original.clone(), Cut::default()),
         };
-        let (which, still) = (photo.path.clone(), photo.still.as_ref().map(|still| still.path.clone()));
+        let (which, still) = (photo.number, photo.still.as_ref().map(|still| still.path.clone()));
         let seen = hidden::handle(window).and_then(grab::grab);
         // Two films do not sound at once.
         self.stop_playing(cx);
@@ -341,36 +341,39 @@ impl Cutter {
         }
         cx.notify();
         let (source, cut, halt) = (self.source.clone(), self.cut, stop.clone());
+        let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+        let name = source.file_stem().map_or("video".into(), |name| name.to_string_lossy().into_owned());
+        let made = outgoing().join(format!("{name}-{time}.mp4"));
+        let to = made.clone();
         let work = cx.background_executor().spawn(async move {
             let dir = outgoing();
             if cut == Cut::default() {
                 return attach::prepare(&Source::File(source), &dir);
             }
             std::fs::create_dir_all(&dir)?;
-            let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis();
-            let name = source.file_stem().map_or("video".into(), |name| name.to_string_lossy().into_owned());
-            let made = dir.join(format!("{name}-{time}.mp4"));
-            let ready = recode::recode(&source, &made, cut, &done, &halt)
-                .and_then(|()| attach::prepare(&Source::File(made.clone()), &dir));
-            if ready.is_err() {
-                let _ = std::fs::remove_file(&made);
-            }
-            Ok(Attachment { cut: Some(Arc::new((source, cut))), ..ready? })
+            recode::recode(&source, &to, cut, &done, &halt)?;
+            let ready = attach::prepare(&Source::File(to), &dir)?;
+            Ok(Attachment { cut: Some(Arc::new((source, cut))), ..ready })
         });
-        let (owner, which) = (self.owner.clone(), self.which.clone());
+        let (owner, which) = (self.owner.clone(), self.which);
         cx.spawn_in(window, async move |this, cx| {
             let ready = work.await;
+            // It may have been stopped when all of it was written already, and
+            // then nobody else knows of the file.
+            let stopped = stop.load(Ordering::Relaxed);
+            if stopped || ready.is_err() {
+                let _ = std::fs::remove_file(&made);
+            }
+            if stopped {
+                return;
+            }
             let _ = this.update_in(cx, |this, window, cx| {
-                // It was stopped, or something else was begun since.
-                if stop.load(Ordering::Relaxed) {
-                    return;
-                }
                 this.work = None;
                 match ready {
                     Ok(ready) => {
                         let _ = owner.update(cx, |app, _| {
-                            if let Some(photo) = app.photos.iter_mut().find(|photo| photo.path == which) {
-                                *photo = Attachment { cover: photo.cover.take(), ..ready };
+                            if let Some(photo) = app.photos.iter_mut().find(|photo| photo.number == which) {
+                                *photo = Attachment { number: which, cover: photo.cover.take(), ..ready };
                             }
                         });
                         this.leave(None, window, cx);

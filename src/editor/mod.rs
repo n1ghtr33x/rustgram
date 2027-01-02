@@ -147,9 +147,9 @@ impl Menu {
 pub struct Editor {
     owner: WeakEntity<Rustgram>,
     focus: FocusHandle,
-    /// Which of the photos of the box it is, by the file made for it: its place
-    /// may change. And the file that the user gave
-    which: PathBuf,
+    /// Which of the photos of the box it is, by its number: its place may
+    /// change. And the file that the user gave
+    which: u64,
     source: PathBuf,
     /// What had been done to the photo before
     before: Edits,
@@ -231,7 +231,7 @@ impl Rustgram {
             Some(edited) => (**edited).clone(),
             None => (photo.original.clone(), Edits::default(), Scene::default()),
         };
-        let which = photo.path.clone();
+        let which = photo.number;
         let seen = hidden::handle(window).and_then(grab::grab);
         let (owner, brushes) = (cx.weak_entity(), Brushes::read(&self.layout.brushes).unwrap_or_default());
         let editor = cx.new(|cx| Editor::new(owner, which, source, before, scene, brushes, cx));
@@ -251,7 +251,7 @@ impl Rustgram {
     ) {
         let seen = hidden::handle(window).and_then(grab::grab);
         let (owner, brushes) = (cx.weak_entity(), Brushes::read(&self.layout.brushes).unwrap_or_default());
-        let editor = cx.new(|cx| Editor::new(owner, PathBuf::new(), source, before, scene, brushes, cx));
+        let editor = cx.new(|cx| Editor::new(owner, 0, source, before, scene, brushes, cx));
         editor.update(cx, |editor, cx| {
             editor.story = true;
             editor.load(seen, window, cx)
@@ -458,7 +458,7 @@ impl Focusable for Editor {
 impl Editor {
     fn new(
         owner: WeakEntity<Rustgram>,
-        which: PathBuf,
+        which: u64,
         source: PathBuf,
         before: Edits,
         scene: Scene,
@@ -587,7 +587,7 @@ impl Editor {
         cx.notify();
         let (source, scene) = (self.source.clone(), self.scene.clone());
         let work = cx.background_executor().spawn(async move { finished(&photo, source, edits, scene) });
-        let (owner, which) = (self.owner.clone(), self.which.clone());
+        let (owner, which) = (self.owner.clone(), self.which);
         cx.spawn_in(window, async move |this, cx| {
             let ready = work.await;
             let _ = this.update_in(cx, |this, window, cx| match ready {
@@ -596,8 +596,8 @@ impl Editor {
                     let _ = owner.update(cx, |app, cx| {
                         if story {
                             app.story_edited(ready, cx);
-                        } else if let Some(photo) = app.photos.iter_mut().find(|photo| photo.path == which) {
-                            *photo = ready;
+                        } else if let Some(photo) = app.photos.iter_mut().find(|photo| photo.number == which) {
+                            *photo = Attachment { number: which, ..ready };
                         }
                     });
                     this.leave(None, window, cx);
