@@ -149,11 +149,13 @@ pub struct RowContext {
     pub strangers: std::collections::HashSet<i64>,
     /// Colour of one's own messages if the chat has a theme
     bubble: Option<gpui::Hsla>,
-    selecting: Selected,
+    pub selecting: Selected,
     /// Words to mark while the user searches
     marked: Option<String>,
     /// The chosen messages, while the user chooses
     pub chosen: Option<Rc<BTreeSet<i64>>>,
+    /// The messages whose files may not be saved
+    pub kept: std::collections::HashSet<i64>,
 }
 
 /// What was open a moment ago and still fades.
@@ -372,6 +374,8 @@ pub struct Rustgram {
     /// How many boxes for the account have been opened
     pub forms: u64,
     pub viewer: Option<Viewer>,
+    /// The message that plays only once and has a layer of its own
+    pub once: Option<crate::media::once::Once>,
     pub viewer_focus: FocusHandle,
     pub recordings: Recordings,
     /// Whether what is played has no sound
@@ -660,6 +664,7 @@ impl Rustgram {
             settings: None,
             forms: 0,
             viewer: None,
+            once: None,
             viewer_focus: cx.focus_handle(),
             recordings: Recordings::default(),
             muted: false,
@@ -943,13 +948,12 @@ impl Rustgram {
         cx.notify();
     }
 
-    /// The downloaded film, recording or file of a message.
+    /// The downloaded film, recording or file of a message of the open chat,
+    /// if it may leave the program.
     fn message_file(&self, message: &Message) -> Option<PathBuf> {
-        if message.vanishes {
-            return None;
-        }
         let clip = message.media.as_ref().and_then(|media| media.clip.map(|clip| clip.file));
-        self.files.get(&clip.or(message.card.as_ref().map(|card| card.file))?).cloned()
+        let path = self.files.get(&clip.or(message.card.as_ref().map(|card| card.file))?)?;
+        self.may_reveal(self.selected?, message, path).then(|| path.clone())
     }
 }
 

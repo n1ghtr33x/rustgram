@@ -2,7 +2,8 @@
 
 use crate::{
     kit::lang::t,
-    telegram::model::{MediaKind, Message},
+    messages::batch::file_kept,
+    telegram::model::{CardKind, MediaKind, Message},
     ui::Rustgram,
 };
 use gpui::{ClipboardItem, Context, Image, ImageFormat};
@@ -141,6 +142,17 @@ pub fn copy_of(file: &types::File) -> Option<PathBuf> {
     same.then_some(kept.path)
 }
 
+/// Whether a file may be shown in its folder, or given to another program. Of
+/// what is protected Telegram Desktop has no file at all, unless the user has
+/// clicked it to have it: here the others lie among the files of TDLib. A
+/// click on a picture only shows it.
+pub fn may_reveal(kept: bool, message: &Message, path: &Path) -> bool {
+    let file = message.card.as_ref().is_some_and(|card| matches!(card.kind, CardKind::Document { .. }));
+    let clicked = || file && !message.vanishes && super::viewer::picture_file(message).is_none();
+    let copied = || SAVES.with_borrow(|saves| saves.kept.iter().any(|kept| kept.path == path));
+    !kept || clicked() || copied()
+}
+
 /// Whether a file really lies in one of the folders, whatever links and dots
 /// there are in its path.
 fn inside(path: &Path, folders: &[PathBuf]) -> bool {
@@ -255,13 +267,13 @@ fn put(from: &Path, to: Target) -> io::Result<PathBuf> {
 impl Rustgram {
     pub fn set_place(&mut self, place: Place, cx: &mut Context<Self>) {
         SAVES.with_borrow_mut(|saves| saves.place = place);
-        self.layout.save();
+        self.media_settings_save(cx);
         cx.notify();
     }
 
     pub fn set_ask_place(&mut self, ask: bool, cx: &mut Context<Self>) {
         SAVES.with_borrow_mut(|saves| saves.ask = ask);
-        self.layout.save();
+        self.media_settings_save(cx);
         cx.notify();
     }
 
@@ -293,7 +305,7 @@ impl Rustgram {
                         let old = saves.kept.len().saturating_sub(KEPT);
                         saves.kept.drain(..old);
                     });
-                    this.layout.save();
+                    this.media_settings_save(cx);
                     Rc::make_mut(&mut this.files).insert(file, path);
                     cx.notify();
                 }
@@ -322,7 +334,7 @@ impl Rustgram {
             let (left, gone) = erased.await;
             let _ = this.update(cx, |this, cx| {
                 SAVES.with_borrow_mut(|saves| saves.kept.retain(|kept| !gone.contains(&kept.path)));
-                this.layout.save();
+                this.media_settings_save(cx);
                 let shown = Rc::make_mut(&mut this.files);
                 ids.iter().for_each(|id| drop(shown.remove(id)));
                 if let Some(td) = &mut this.td {
@@ -335,6 +347,11 @@ impl Rustgram {
             });
         })
         .detach();
+    }
+
+    /// The same for a file of a message of a chat
+    pub fn may_reveal(&self, chat: i64, message: &Message, path: &Path) -> bool {
+        may_reveal(file_kept(self.chat(chat).is_some_and(|chat| chat.protected), message), message, path)
     }
 
     /// The downloaded photo of a message.
@@ -395,6 +412,7 @@ impl Rustgram {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::telegram::model::Card;
 
     #[test]
     fn a_file_is_not_emptied_by_saving_it_onto_itself() {
@@ -418,6 +436,20 @@ mod tests {
         assert!(read("saved_file", "abc 6 C:\\c.jpg") && read("saved_file", "without a time"));
         let kept = SAVES.with_borrow(|saves| saves.kept.iter().map(|kept| (kept.time, kept.path.clone())).collect::<Vec<_>>());
         assert_eq!(kept, [(6, PathBuf::from("C:\\c.jpg"))]);
+    }
+
+    #[test]
+    fn what_is_protected_is_shown_in_a_folder_only_if_it_was_clicked() {
+        let card = |kind| Some(Card { file: 8, size: 1, kind });
+        let file = |name: &str| Message { card: card(CardKind::Document { name: name.into(), thumb: None }), ..Message::default() };
+        let song = Message { card: card(CardKind::Song { name: "song".into(), seconds: 3, cover: None }), ..Message::default() };
+        let inside = Path::new("C:\\tdlib\\music\\song.mp3");
+        assert!(may_reveal(false, &song, inside) && !may_reveal(true, &song, inside));
+        // A click on a file saves it, and a click on a picture shows it.
+        assert!(may_reveal(true, &file("list.pdf"), inside) && !may_reveal(true, &file("a.png"), inside));
+        // The user has saved it before.
+        assert!(read("saved_file", "song 5 C:\\music\\song.mp3"));
+        assert!(may_reveal(true, &song, Path::new("C:\\music\\song.mp3")) && !may_reveal(true, &song, inside));
     }
 
     #[test]

@@ -23,6 +23,7 @@ use crate::{
         requests,
         written::Written,
     },
+    people::profile::Section,
     ui::{Rustgram, TITLE, Thread},
 };
 use gpui::{
@@ -53,6 +54,8 @@ pub enum Kind {
     Topic(i64, i32),
     /// A part of «Избранное»
     Saved(i64),
+    /// A section of the shared media of a chat, or of a topic of it
+    Media(i64, i32, Section),
 }
 
 impl Kind {
@@ -70,6 +73,10 @@ impl Kind {
             Self::Chat(id) => format!("chat {id}"),
             Self::Topic(chat, id) => format!("topic {chat} {id}"),
             Self::Saved(id) => format!("saved {id}"),
+            Self::Media(chat, topic, section) => {
+                let section = Section::SHARED.iter().position(|shared| *shared == section);
+                format!("media {chat} {topic} {}", section.unwrap_or(0))
+            }
         }
     }
 
@@ -83,6 +90,10 @@ impl Kind {
             "chat" => Self::Chat(id()?),
             "topic" => Self::Topic(id()?, id()?.try_into().ok()?),
             "saved" => Self::Saved(id()?),
+            "media" => {
+                let (chat, topic, section) = (id()?, id()?.try_into().ok()?, id()?);
+                Self::Media(chat, topic, *Section::SHARED.get(usize::try_from(section).ok()?)?)
+            }
             _ => return None,
         })
     }
@@ -90,7 +101,7 @@ impl Kind {
     /// The chat that has to be there before its window can open
     fn chat(self) -> Option<i64> {
         match self {
-            Self::Forum(id) | Self::Chat(id) | Self::Topic(id, _) => Some(id),
+            Self::Forum(id) | Self::Chat(id) | Self::Topic(id, _) | Self::Media(id, ..) => Some(id),
             _ => None,
         }
     }
@@ -111,6 +122,7 @@ impl Kind {
         match self {
             Self::Account => (800., 600.),
             _ if self.has_list() => (260. + 600., 450.),
+            Self::Media(..) => (419., 450.), // maxWidthSharedMediaWindow
             _ => (600., 450.),
         }
     }
@@ -890,7 +902,12 @@ impl Rustgram {
 
     /// Whether such a window shows what it is for, so that no way leads back
     pub fn room_at_home(&self) -> bool {
-        self.windows.is_alone() && self.room_open_here() == self.windows.kind
+        self.windows.is_alone() && self.room_open_here() == self.windows.kind || self.room_of_media()
+    }
+
+    /// Whether the window has nothing but shared media
+    pub fn room_of_media(&self) -> bool {
+        matches!(self.windows.kind, Some(Kind::Media(..)))
     }
 
     /// showInNewWindow: what is open here moves to a window of its own.
@@ -943,6 +960,7 @@ impl Rustgram {
         let foreign = match self.windows.kind {
             // There is no place for a list of topics.
             Some(Kind::Chat(_) | Kind::Topic(..) | Kind::Saved(_)) if matches!(kind, Some(Kind::Forum(_))) => true,
+            Some(Kind::Media(..)) => true,
             Some(Kind::Chat(own) | Kind::Topic(own, _)) => own != id && own != channel,
             Some(Kind::Saved(_)) => id != self.me,
             _ => false,
@@ -1045,6 +1063,11 @@ impl Rustgram {
                 self.enter_thread(thread, window, cx);
                 self.load_thread(0, cx);
             }
+            // The chat itself is not opened: nothing in it becomes read.
+            Some(Kind::Media(chat, topic, section)) => {
+                self.open_profile_of(chat, topic, cx);
+                self.open_section(section, cx);
+            }
         }
         match std::mem::take(&mut self.windows.first) {
             0 => {}
@@ -1068,7 +1091,7 @@ impl Rustgram {
         }
         // closeCurrent: with its chat the window goes too.
         let gone = match kind {
-            Kind::Forum(id) => self.chat(id).is_none(),
+            Kind::Forum(id) | Kind::Media(id, ..) => self.chat(id).is_none(),
             _ => self.windows.is_alone() && self.selected.is_none(),
         };
         if gone {
@@ -1209,6 +1232,13 @@ impl Rustgram {
     /// MainWindow::updateTitle
     fn room_title(&self) -> String {
         let layout = &self.layout;
+        // TitleFromSeparateSharedMedia
+        if let Some(Kind::Media(chat, topic, section)) = self.windows.kind {
+            let topic = self.forums.topic(chat, topic).map(|topic| topic.name.clone());
+            let name = topic.or_else(|| self.chat(chat).map(|chat| chat.title.clone()));
+            let name = name.filter(|_| !layout.no_title_chat).map(|name| format!("{name} @ "));
+            return name.unwrap_or_default() + section.title();
+        }
         let chat = self.selected.filter(|_| !layout.no_title_chat).and_then(|id| self.chat(id));
         let topic = self.thread.as_ref().and_then(|thread| self.forums.topic(thread.chat, thread.topic?));
         let name = chat.map(|chat| match topic {
@@ -1242,12 +1272,12 @@ mod tests {
 
     #[test]
     fn a_window_is_read_as_it_was_written() {
-        let kinds = [Kind::Account, Kind::Archive, Kind::Forum(-7), Kind::Chat(5), Kind::Topic(-7, 3), Kind::Saved(9)];
+        let kinds = [Kind::Account, Kind::Archive, Kind::Forum(-7), Kind::Chat(5), Kind::Topic(-7, 3), Kind::Saved(9), Kind::Media(5, 0, Section::Files)];
         for kind in kinds {
             let closed = Closed { number: 2, kind, place: [-10., 20.5, 600., 450.] };
             assert_eq!(Closed::read(&closed.text()), Some(closed));
         }
-        for wrong in ["", "1 2 3 4 5", "1 2 3 0 5 chat 5", "1 2 3 4 5 chat", "1 2 3 4 5 window 5", "1 NaN 3 4 5 account"] {
+        for wrong in ["", "1 2 3 4 5", "1 2 3 0 5 chat 5", "1 2 3 4 5 chat", "1 2 3 4 5 window 5", "1 NaN 3 4 5 account", "1 2 3 4 5 media 5 0 9"] {
             assert_eq!(Closed::read(wrong), None, "{wrong}");
         }
     }

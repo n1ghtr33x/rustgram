@@ -265,6 +265,10 @@ fn speed_at(part: f32) -> f32 {
 
 /// The file that plays for a message of the kind that a track is of.
 fn sound(m: &Message, songs: bool) -> Option<(i64, i32)> {
+    // What is played only once is played by a click on it.
+    if m.vanishes {
+        return None;
+    }
     let song = m.card.as_ref().filter(|c| matches!(c.kind, CardKind::Song { .. }));
     if songs {
         return song.map(|card| (m.id, card.file));
@@ -480,7 +484,7 @@ impl Rustgram {
             bar.speed[song as usize] = speed;
         });
         player.rate(speed as f64);
-        self.layout.save();
+        self.media_settings_save(cx);
         cx.notify();
     }
 
@@ -639,7 +643,7 @@ impl Rustgram {
                         bar.order = if chosen { Order::Default } else { order };
                         bar.played.clear();
                     });
-                    this.layout.save();
+                    this.media_settings_save(cx);
                     cx.notify();
                 }))
         };
@@ -659,7 +663,7 @@ impl Rustgram {
             let _ = view.update(cx, |this, cx| {
                 this.player_set_volume(part, done, cx);
                 if done {
-                    this.layout.save();
+                    this.media_settings_save(cx);
                 }
             });
         });
@@ -854,7 +858,7 @@ impl Rustgram {
                         let now = if this.muted { 0. } else { volume() as f32 };
                         if turned != 0. {
                             this.player_set_volume(now + turned.signum() * 0.1, true, cx);
-                            this.layout.save();
+                            this.media_settings_save(cx);
                         }
                     })),
             )
@@ -880,7 +884,7 @@ impl Rustgram {
                             Repeat::All => Repeat::None,
                         }
                     });
-                    this.layout.save();
+                    this.media_settings_save(cx);
                     cx.notify();
                 }));
                 el.child(order).child(repeat)

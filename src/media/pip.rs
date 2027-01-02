@@ -726,7 +726,7 @@ impl Rustgram {
             return false;
         };
         // What may be done with a message is not known here yet.
-        let kept = shot.vanishes || self.chat(shot.chat).is_none_or(|chat| chat.protected);
+        let kept = shot.vanishes || self.chat(shot.chat).is_none() || self.is_file_kept(shot.chat, shot.message);
         let here = self.files.contains_key(&clip.file) || self.streams(shot.chat, shot.message);
         if kept || !here || self.viewer.is_some() || self.pip_plays_this(shot) {
             return false;

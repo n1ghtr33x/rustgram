@@ -1216,6 +1216,7 @@ pub fn demo() -> Vec<Chat> {
             film,
             above: false,
             instant: !large,
+            more: Vec::new(),
         };
         let mut small = msg(false, 13, "Паша", "Почитай: https://www.rust-lang.org/", 200);
         small.page = Some(page("Rust Programming Language", false, false));

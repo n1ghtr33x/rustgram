@@ -55,6 +55,7 @@ impl Render for Rustgram {
         let panel_beside = self.panel_step(main, window, cx);
         let side_end = match &self.profile {
             None if !panel_beside => 0.,
+            _ if self.room_of_media() => main,
             _ if main >= BESIDE => (main - 380.).clamp(NARROW, WIDE),
             _ => main,
         };
@@ -174,6 +175,7 @@ impl Render for Rustgram {
         let profile_menu = draw!(self.profile_menu, profile, {
             self.profile_menu.and_then(|at| self.render_profile_menu(at, scale, cx))
         });
+        self.star_price_falls(cx);
         let mut photos = {
             let current = Some(&self.photos).filter(|photos| !photos.is_empty());
             let last = self.ghosts.photos.step(current, now);
@@ -368,6 +370,7 @@ impl Render for Rustgram {
             .children(folder_menu)
             .children(self.render_set_menu(scale, cx))
             .children(viewer)
+            .children(self.once_layer(window, cx))
             .children(story)
             // What answers a story lies over it.
             .children(photos)

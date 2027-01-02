@@ -1671,6 +1671,8 @@ impl Rustgram {
 
     pub fn box_put(&mut self, files: Boxed) {
         files.put(&mut self.photos, (&mut self.as_files, &mut self.veil), &mut self.stars.price);
+        // It could be sold there; what Telegram says of the chat comes later.
+        self.stars.sells.extend(self.selected.filter(|_| self.stars.price > 0));
     }
 
     /// Takes all that the message has, so that nothing of it goes with the next
@@ -1717,19 +1719,7 @@ mod tests {
 
     #[test]
     fn a_price_is_put_aside_with_its_photos() {
-        let photo = Attachment {
-            path: "1.jpg".into(),
-            original: "1.jpg".into(),
-            width: 1,
-            height: 1,
-            film: None,
-            still: None,
-            size: 1,
-            plain: false,
-            voice: false,
-            spoken: None,
-            edits: None,
-        };
+        let photo = Attachment::plain("1.jpg".into());
         let (mut photos, mut price) = (vec![photo], 25);
         let (mut as_files, mut veil) = (false, true);
         let kept = Boxed::take(&mut photos, (&mut as_files, &mut veil), &mut price);

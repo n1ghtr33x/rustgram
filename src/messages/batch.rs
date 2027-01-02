@@ -195,6 +195,12 @@ fn kept_in(chat: &model::Chat, id: i64) -> bool {
     kept(chat.protected, chat.messages.iter().filter(|message| message.id == id))
 }
 
+/// Whether the file of a message may not be saved: of one that is protected, and
+/// of one that disappears. The words under the latter may be copied.
+pub fn file_kept(protected: bool, message: &Message) -> bool {
+    protected || message.kept || message.vanishes
+}
+
 /// HistoryItem::canBeSelected: not what only tells of an event, and not what
 /// Telegram does not have yet.
 pub fn may_choose(message: &Message) -> bool {
@@ -579,8 +585,9 @@ impl Rustgram {
     /// from the shared media.
     pub fn is_file_kept(&self, chat: i64, id: i64) -> bool {
         let shared = self.profile.as_ref().filter(|profile| profile.peer == chat);
-        let shared = shared.is_some_and(|profile| kept(false, profile.shared.iter().filter(|message| message.id == id)));
-        shared || self.chat(chat).is_some_and(|chat| kept_in(chat, id))
+        let shared = shared.is_some_and(|profile| profile.shared.iter().any(|m| m.id == id && file_kept(false, m)));
+        let loaded = |chat: &model::Chat| chat.messages.iter().any(|m| m.id == id && file_kept(false, m));
+        shared || self.chat(chat).is_some_and(|chat| chat.protected || loaded(chat))
     }
 
     /// Copies code that was clicked in a message, by its chat and number.
@@ -690,7 +697,7 @@ impl Rustgram {
                 return;
             }
             let may_hide = rights.iter().all(|right| right.copy);
-            let parcel = Parcel { from, messages, nameless: false, may_hide };
+            let parcel = Parcel { from, messages, nameless: false, may_hide, at: None };
             this.ask_forward(parcel, window, cx);
         });
     }
@@ -998,6 +1005,10 @@ mod tests {
         let mut chat = model::Chat::new(1, model::ChatKind::Group, "chat");
         chat.messages = vec![Message { id: 1, ..Message::default() }, Message { id: 2, kept: true, ..Message::default() }];
         assert_eq!([1, 2].map(|id| kept_in(&chat, id)), [false, true]);
+        assert_eq!([0, 1].map(|at| file_kept(false, &chat.messages[at])), [false, true]);
+        // A photo with a timer is not saved either, but its words may be copied.
+        let gone = Message { vanishes: true, ..Message::default() };
+        assert!(file_kept(false, &gone) && !kept(false, [&gone].into_iter()));
         chat.protected = true;
         assert_eq!([1, 2].map(|id| kept_in(&chat, id)), [true, true]);
     }

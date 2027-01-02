@@ -9,6 +9,7 @@ use crate::{
     kit::lang::t,
     telegram::model::{self, CardKind, ChatKind, MediaKind, Message},
     kit::theme::c,
+    kit::tooltip::tip,
     ui::{Rustgram, avatar},
     media::viewer::Shot,
 };
@@ -289,7 +290,7 @@ impl Rustgram {
     }
 
     /// The profile of a chat, or of one topic of a forum
-    fn open_profile_of(&mut self, peer: i64, topic: i32, cx: &mut Context<Self>) {
+    pub fn open_profile_of(&mut self, peer: i64, topic: i32, cx: &mut Context<Self>) {
         self.drawer = false;
         let user = self.chat(peer).map_or(peer, |chat| chat.peer);
         let person = self.is_person(peer);
@@ -364,6 +365,9 @@ impl Rustgram {
     pub fn profile_back(&mut self) -> bool {
         if self.crowd_shut() || self.profile.as_mut().is_some_and(|profile| profile.media.back()) {
             return true;
+        }
+        if self.room_of_media() {
+            return false;
         }
         match &mut self.profile {
             Some(profile) if profile.section.is_some() => {
@@ -716,10 +720,24 @@ impl Rustgram {
                 el.child(gap()).child(div().py(px(7.)).children(gifts).children(
                     profile.counts.iter().map(|&(section, count)| {
                         let label = section.counted(count);
-                        clickable(row(section.title(), section.icon(), label, "windowBoldFg"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.open_section(section, cx)
-                            }))
+                        let row = clickable(row(section.title(), section.icon(), label, "windowBoldFg"));
+                        // SeparateAllowed: not for «Избранное» and not for what is no message
+                        let apart = profile.peer != self.me && Section::SHARED.contains(&section);
+                        let row = row.on_click(cx.listener(move |this, _, window, cx| {
+                            match apart && window.modifiers().secondary(cx) {
+                                true => this.media_apart(section, window, cx),
+                                false => this.open_section(section, cx),
+                            }
+                        }));
+                        row.when(apart, |row| {
+                            tip(row, t("lng_new_window_tooltip_ctrl"))
+                                .on_aux_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                                    match event.is_right_click() {
+                                        true => this.media_apart_offer(section, event.position(), cx),
+                                        false => this.media_apart(section, window, cx),
+                                    }
+                                }))
+                        })
                     }),
                 ))
             })

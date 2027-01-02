@@ -182,10 +182,10 @@ impl Rustgram {
                 (message.sender.clone(), photo.cloned())
             });
         }
-        let (rows, view) = (log.rows.clone(), cx.weak_entity());
+        let (rows, view, own) = (log.rows.clone(), cx.weak_entity(), cx.entity_id());
         let more = RowMore::default();
         let messages = list(log.list.clone(), move |ix, window, _| {
-            reactions::note_window(window);
+            reactions::note_window(own, window);
             let Some(row) = rows.get(ix) else { return div().into_any_element() };
             let face = match row {
                 Row::Day(label) => return day_row(label),

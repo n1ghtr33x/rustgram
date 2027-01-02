@@ -148,7 +148,7 @@ impl Editor {
         let ratio = ratio
             .on_click(cx.listener(|this, _, window, cx| this.open_menu(Menu::Ratio, window, cx)));
         let middle = [flip, rotate, paint, ratio].map(|button| button.into_any_element());
-        self.bar(self.cancel_button(cx), middle.into(), self.done_button(cx), window)
+        super::bar(self.cancel_button(cx), middle.into(), self.done_button(cx), window)
     }
 }
 

@@ -603,7 +603,7 @@ impl Rustgram {
                     (None, Some(blurry)) => Some(whole(img(blurry.clone()))),
                     _ => None,
                 };
-                let url = elsewhere.clone();
+                let (url, file) = (elsewhere.clone(), media.full);
                 div()
                     .id(("article-picture", id))
                     .relative()
@@ -617,6 +617,10 @@ impl Rustgram {
                         el
                     })
                     .children(image)
+                    .when(url.is_none(), |el| {
+                        el.cursor_pointer()
+                            .on_click(cx.listener(move |this, _, window, cx| this.view_article_picture(file, window, cx)))
+                    })
                     .when_some(url, |el, url| {
                         let sign = div()
                             .size(px(48.))
@@ -900,6 +904,16 @@ impl Rustgram {
     }
 }
 
+impl Article {
+    /// The pictures of it that can be looked at, in their order
+    pub fn pictures(&self) -> impl Iterator<Item = &Media> {
+        self.blocks.iter().flatten().filter_map(|block| match &block.piece {
+            Piece::Picture(media, None) => Some(media),
+            _ => None,
+        })
+    }
+}
+
 /// An article for the made-up chats
 fn demo() -> Vec<PageBlock> {
     let plain = |text: &str| RichText::Plain(types::RichTextPlain { text: text.into() });
@@ -909,6 +923,13 @@ fn demo() -> Vec<PageBlock> {
         RichText::Url(Box::new(types::RichTextUrl { text: plain(text), url, is_cached: true }))
     };
     let texts = |texts| RichText::RichTexts(types::RichTexts { texts });
+    let photo = |id, (width, height)| {
+        let file = types::File { id, ..types::File::default() };
+        let size = types::PhotoSize { photo: file, width, height, ..types::PhotoSize::default() };
+        let caption = types::PageBlockCaption { text: plain("Снимок к статье"), credit: plain("") };
+        let photo = Some(types::Photo { sizes: vec![size], ..types::Photo::default() });
+        PageBlock::Photo(types::PageBlockPhoto { photo, caption, url: String::new() })
+    };
     let paragraph = |text| PageBlock::Paragraph(types::PageBlockParagraph { text });
     let item = |label: &str, text: &str| types::PageBlockListItem {
         label: label.into(),
@@ -935,6 +956,8 @@ fn demo() -> Vec<PageBlock> {
             link("с учебника"),
             plain(", он бесплатный."),
         ])),
+        photo(1, (800, 534)),
+        photo(5, (640, 360)),
         PageBlock::Header(types::PageBlockHeader { header: plain("Что внутри") }),
         PageBlock::List(types::PageBlockList {
             items: vec![
@@ -989,6 +1012,8 @@ mod tests {
         assert!(reader.blocks.iter().all(|block| block.depth <= 1));
         assert_eq!(reader.blocks.last().unwrap().within, [1]);
         assert!(reader.open.is_empty());
+        let article = Article { blocks: Some(reader.blocks), ..Article::new(String::new()) };
+        assert_eq!(article.pictures().map(|media| media.full).collect::<Vec<_>>(), [1, 5]);
     }
 
     #[test]

@@ -375,11 +375,12 @@ impl Rustgram {
                     found.messages.into_iter().filter_map(photo).collect()
                 };
                 let empty = more.is_empty();
-                let goes_on = Self::update_profile(&this, since, cx, |_, profile, _| {
+                let goes_on = Self::update_profile(&this, since, cx, |this, profile, _| {
                     let same = |shot: &Shot| profile.photos.iter().any(|old| old.media.file == shot.media.file);
                     let new: Vec<Shot> =
                         photo_shots(peer, &title, loaded, &more).into_iter().filter(|shot| !same(shot)).collect();
-                    profile.photos.extend(new);
+                    profile.photos.extend(new.iter().cloned());
+                    this.viewer_adds_photos(peer, new);
                 });
                 loaded += more.len();
                 if !goes_on || empty && user > 0 || user < 0 && from == 0 {
@@ -542,6 +543,7 @@ impl Rustgram {
         let (person, bot) = (self.is_person(peer), self.people.get(&user).is_some_and(|person| person.bot));
         let groups: Vec<i64> = self.chats.iter().filter(|chat| chat.kind == model::ChatKind::Group).map(|c| c.id).collect();
         let post = self.chat(101).and_then(|chat| chat.messages.last().cloned());
+        let title = self.chat(peer).map(|chat| chat.title.clone()).unwrap_or_default();
         let Some(profile) = &mut self.profile else { return };
         if profile.topic != 0 {
             let topic = profile.topic;
@@ -570,6 +572,9 @@ impl Rustgram {
             profile.common = groups.len() as i32;
             profile.counts.push((Section::Groups, profile.common));
             profile.groups = groups;
+        }
+        if person && !bot {
+            profile.photos = crate::media::viewer_more::made_up_photos(peer, &title);
         }
         cx.notify();
     }

@@ -223,7 +223,7 @@ impl Rustgram {
         if moving {
             window.request_animation_frame();
         }
-        crate::messages::reactions::note_window(window);
+        crate::messages::reactions::note_window(cx.entity_id(), window);
         let written = !self.composer.read(cx).text().is_empty();
         let more = Rc::new(RowMore {
             marks: if kind == ChatKind::Group { self.name_marks(id, cx) } else { Default::default() },
@@ -264,6 +264,7 @@ impl Rustgram {
             selecting: self.selecting.clone(),
             marked: self.finder.marked(),
             chosen,
+            kept: self.media_kept(id),
         });
         // Before the list lays out its rows: they write their places down
         // anew, and the chat goes on its way to a message. The rows on that

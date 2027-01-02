@@ -15,7 +15,7 @@ use base64::{Engine, prelude::BASE64_STANDARD};
 use std::{collections::HashMap, sync::Arc};
 use tdlib_rs::{
     enums::{
-        DiceStickers, ChatList, SearchMessagesFilter, InputFile, InputMessageContent, MessageContent, MessageReplyTo, MessageSender,
+        DiceStickers, ChatList, SearchMessagesFilter, InputFile, InputMessageContent, MessageContent, MessageReplyTo, MessageSelfDestructType, MessageSender,
         StickerFormat, StickerFullType, ThumbnailFormat,
         UserStatus,
     }, types,
@@ -149,11 +149,24 @@ pub fn attachment_content(
             caption,
         });
     }
+    if let Some(film) = photo.film.as_ref().filter(|_| photo.gif()) {
+        return InputMessageContent::InputMessageAnimation(types::InputMessageAnimation {
+            animation: local(&photo.path),
+            thumbnail,
+            added_sticker_file_ids: Vec::new(),
+            duration: film.seconds as i32,
+            width: photo.width as i32,
+            height: photo.height as i32,
+            caption,
+            show_caption_above_media: false,
+            has_spoiler: veil,
+        });
+    }
     if let Some(film) = &photo.film {
         return InputMessageContent::InputMessageVideo(types::InputMessageVideo {
             video: local(&photo.path),
             thumbnail,
-            cover: None,
+            cover: photo.cover.as_ref().map(|cover| local(cover)),
             start_timestamp: 0,
             added_sticker_file_ids: Vec::new(),
             duration: film.seconds as i32,
@@ -184,8 +197,28 @@ pub fn vanishes(content: &MessageContent) -> bool {
     match content {
         MessageContent::MessagePhoto(m) => m.is_secret,
         MessageContent::MessageVideo(m) => m.is_secret,
+        MessageContent::MessageAnimation(m) => m.is_secret,
+        MessageContent::MessageVideoNote(m) => m.is_secret,
         _ => false,
     }
+}
+
+/// Whether the message goes soon after it was opened, as TDLib decides what is
+/// secret: of a voice message its contents do not tell it.
+fn goes_soon(way: &Option<MessageSelfDestructType>) -> bool {
+    way.as_ref().is_some_and(|way| match way {
+        MessageSelfDestructType::Timer(timer) => timer.self_destruct_time <= 60,
+        MessageSelfDestructType::Immediately => true,
+    })
+}
+
+/// Whether the contents are something to see or to hear
+fn sees_or_hears(content: &MessageContent) -> bool {
+    use MessageContent::*;
+    matches!(
+        content,
+        MessageAnimation(_) | MessageAudio(_) | MessagePhoto(_) | MessageVideo(_) | MessageVideoNote(_) | MessageVoiceNote(_)
+    )
 }
 
 /// The picture of a message and the files to download for it at once.
@@ -547,7 +580,8 @@ pub fn editable(content: &MessageContent) -> Option<types::FormattedText> {
 /// Puts the content of a message in place.
 pub fn fill(message: &mut Message, content: &MessageContent) {
     message.media = content_media(content).map(|(media, _)| media);
-    message.vanishes = vanishes(content);
+    // What was told when it came stays when it is heard, until it is gone.
+    message.vanishes = vanishes(content) || (message.vanishes && sees_or_hears(content));
     message.lively = lively(content).map(|(media, _)| media);
     message.card = content_card(content).map(|(card, _)| card);
     message.text = bubble_text(content, message.media.is_some() || message.card.is_some());
@@ -666,6 +700,7 @@ pub fn convert(m: &types::Message, chats: &[Chat], people: &HashMap<i64, Person>
             album: m.media_album_id,
             effect: m.effect_id,
             kept: is_kept(m),
+            vanishes: goes_soon(&m.self_destruct_type),
             way: match &m.sending_state {
                 None => crate::telegram::model::Way::Sent,
                 Some(tdlib_rs::enums::MessageSendingState::Pending(_)) => crate::telegram::model::Way::Sending,
@@ -801,6 +836,24 @@ pub fn members(count: i32, channel: bool) -> String {
 mod tests {
     use super::*;
     use tdlib_rs::enums::TextEntityType;
+
+    #[test]
+    fn what_plays_once_is_known_until_it_is_gone() {
+        let voice = || MessageContent::MessageVoiceNote(Default::default());
+        let timer = |time| MessageSelfDestructType::Timer(types::MessageSelfDestructTypeTimer { self_destruct_time: time });
+        assert!(goes_soon(&Some(MessageSelfDestructType::Immediately)) && goes_soon(&Some(timer(60))));
+        assert!(!goes_soon(&None) && !goes_soon(&Some(timer(3600))));
+        let mut message = Message { vanishes: true, ..Message::default() };
+        fill(&mut message, &MessageContent::MessageContactRegistered);
+        assert!(!message.vanishes, "only what is seen or heard goes");
+        message.vanishes = true;
+        // It comes, and then it is heard.
+        fill(&mut message, &voice());
+        fill(&mut message, &voice());
+        assert!(message.vanishes);
+        fill(&mut message, &MessageContent::MessageExpiredVoiceNote);
+        assert!(!message.vanishes);
+    }
 
     #[test]
     fn what_a_caption_hides_stays_hidden_after_the_name_of_the_photo() {

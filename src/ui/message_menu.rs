@@ -26,6 +26,7 @@ impl Rustgram {
     pub fn show_menu(&mut self, mut menu: Menu, cx: &mut Context<Self>) {
         let key = (self.selected.unwrap_or(0), menu.message.id);
         menu.picked = self.selecting.borrow().picked(key, &menu.message.text);
+        menu.picked = menu.picked.or_else(|| self.speech_picked());
         let range = self.selecting.borrow().picked_range(key, &menu.message.text);
         let secret = self.chat(key.0).is_some_and(|chat| chat.secret.is_some());
         menu.quoted = range
@@ -147,7 +148,7 @@ pub fn message_menu(
     let message = &menu.message;
     let close = cx.listener(|this: &mut Rustgram, event: &gpui::MouseDownEvent, _, cx| {
         // The strip of reactions is a part of the menu that lies beside it.
-        if reactions::on_strip(event.position) {
+        if reactions::on_strip(cx.entity_id(), event.position) {
             return;
         }
         this.menu = None;
@@ -308,7 +309,7 @@ pub fn message_menu(
                 let Some(from) = this.selected else { return };
                 let whole = this.chat(from).map(|chat| crate::media::album::members(&chat.messages, message.id));
                 let messages = whole.filter(|m| !m.is_empty() && !part).unwrap_or(vec![message.clone()]);
-                let parcel = Parcel { from, messages, nameless: false, may_hide };
+                let parcel = Parcel { from, messages, nameless: false, may_hide, at: None };
                 this.ask_forward(parcel, window, cx);
             },
         )));
@@ -336,7 +337,8 @@ pub fn message_menu(
             ));
         }
     }
-    if let Some(gif) = message.media.clone().filter(|media| media.kind == MediaKind::Gif && !veiled) {
+    let saves = !veiled && !menu.kept && !message.vanishes;
+    if let Some(gif) = message.media.clone().filter(|media| media.kind == MediaKind::Gif && saves) {
         let words = t("own_save_the_gif");
         items.push(menu_item("save-gif", "menu_gif", words, scale).on_click(cx.listener(
             move |this, _, _, cx| {
@@ -414,7 +416,7 @@ pub fn message_menu(
     if menu.offered.is_empty() {
         return popup(menu.at, items, close);
     }
-    let at = reactions::menu_corner(menu, items.len());
+    let at = reactions::menu_corner(cx.entity_id(), menu, items.len());
     let ([top, bottom], strip) = reactions::strip(menu, cx);
     let items = [top].into_iter().chain(items.into_iter().map(menu_stop)).chain([bottom]);
     div().child(popup_of(at, items.collect(), close)).child(strip).into_any_element()

@@ -7,8 +7,10 @@ use crate::{
     kit::icons::icon,
     kit::lang::t,
     kit::theme::c,
-    media::viewer::{FADE, Fade, SHOW, Shot, Viewer},
+    media::viewer::{FADE, Fade, SHOW, Shot, Sort, Viewer},
+    media::viewer_more::{Offers, moment_words},
     messages::forward::Parcel,
+    people::profile::Section,
     telegram::model::MediaKind,
     ui::{LINE, Rustgram, measure},
 };
@@ -157,17 +159,38 @@ pub(super) enum Act {
     ToMessage,
     Folder,
     Copy,
+    /// To make a sticker of it
+    Sticker,
+    /// The stickers that are on it
+    Stickers,
     Forward,
+    /// To send a film from the moment on that is shown
+    Moment,
     Delete,
     SaveAs,
     All,
+    /// The photo of a profile becomes the main one
+    Main,
+    Report,
+    /// Who pays for an ad, what ads are, and a complaint about it
+    Payer,
+    Ads,
+    Bad,
 }
 
 impl Act {
     /// The picture and the words of the entry: a film has a frame to copy,
     /// and with the pictures sent as files it is among the files of a chat.
-    fn look(self, film: bool, file: bool) -> (&'static str, &'static str) {
-        match self {
+    fn look(self, film: bool, file: bool, offers: &Offers) -> (&'static str, String) {
+        let (name, words) = match self {
+            Self::Moment => return ("menu_share", moment_words(offers.moment.as_deref().unwrap_or_default())),
+            Self::Sticker => ("menu_stickers", t("lng_stickers_create_new")),
+            Self::Stickers => ("menu_stickers", t("lng_context_attached_stickers")),
+            Self::Main => ("menu_profile", t("lng_mediaview_set_userpic")),
+            Self::Report => ("menu_report", t("lng_mediaview_report_profile_photo")),
+            Self::Payer => ("menu_channel", t("lng_sponsored_info_menu")),
+            Self::Ads => ("menu_info", t("lng_sponsored_menu_revenued_about")),
+            Self::Bad => ("menu_block", t("lng_sponsored_menu_revenued_report")),
             Self::Cancel => ("menu_cancel", t("lng_cancel")),
             Self::ToMessage => ("menu_show_in_chat", t("lng_context_to_msg")),
             Self::Folder => ("menu_show_in_folder", t("lng_context_show_in_folder")),
@@ -178,30 +201,43 @@ impl Act {
             Self::SaveAs => ("menu_download", t("lng_mediaview_save_as")),
             Self::All if file => ("menu_all_media", t("lng_mediaview_files_all")),
             Self::All => ("menu_all_media", t("lng_mediaview_photos_all")),
-        }
+        };
+        (name, words.into())
     }
 }
 
 /// What can be done with a picture. `sent` is a message of a chat, `film`
 /// anything that has a file of its own: what plays, and pictures sent as
 /// files; `coming` is being downloaded, `here` has its file, `seen` is on the
-/// screen. Then what Telegram allows: forwarding, saving, deleting.
+/// screen. Then what Telegram allows: forwarding, saving, deleting, and what
+/// only some of the pictures offer.
 pub(super) fn acts(
     (sent, film): (bool, bool),
     (coming, here, seen): (bool, bool, bool),
     vanishes: bool,
     (forward, save, delete): (bool, bool, bool),
+    offers: &Offers,
 ) -> Vec<Act> {
+    if let Some((_, payer, reported)) = &offers.ad {
+        // Menu::FillSponsored
+        let all = [(Act::Payer, !payer.is_empty()), (Act::Ads, *reported), (Act::Bad, *reported)];
+        return all.into_iter().filter_map(|(act, may)| may.then_some(act)).collect();
+    }
     let kept = !vanishes && (save || !sent);
     [
         (Act::Cancel, film && coming),
         (Act::ToMessage, sent),
         (Act::Folder, film && here && kept),
         (Act::Copy, seen && kept),
-        (Act::Forward, sent && forward),
-        (Act::Delete, sent && delete),
+        (Act::Sticker, offers.sticker),
+        (Act::Stickers, offers.stickers),
+        (Act::Forward, sent && forward && !vanishes),
+        (Act::Moment, offers.moment.is_some()),
+        (Act::Delete, if sent { delete } else { offers.delete }),
         (Act::SaveAs, (film || here) && kept),
         (Act::All, sent && !vanishes),
+        (Act::Main, offers.main),
+        (Act::Report, offers.report),
     ]
     .into_iter()
     .filter_map(|(act, may)| may.then_some(act))
@@ -232,6 +268,7 @@ impl Rustgram {
             (coming, here, seen),
             shot.vanishes,
             (rights.forward, rights.save, rights.for_self || rights.for_all),
+            &self.viewer_offers(viewer, here),
         )
     }
 
@@ -310,15 +347,24 @@ impl Rustgram {
 
     /// Shows what the chat has of this kind (showMediaOverview).
     pub(super) fn viewer_show_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(chat) = self.viewer.as_ref().map(|viewer| viewer.shot().chat) else { return };
+        let Some(viewer) = &self.viewer else { return };
+        let chat = viewer.shot().chat;
+        let section = match (viewer.sort, viewer.shot().media.kind) {
+            (Sort::Files, _) => Section::Files,
+            (Sort::Gifs, _) => Section::Gifs,
+            (_, MediaKind::Video) => Section::Videos,
+            _ => Section::Photos,
+        };
         let act = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             this.viewer_make_way(window, cx);
             this.open_profile(chat, cx);
+            this.open_section(section, cx);
         };
         self.viewer_home(act, window, cx);
     }
 
     fn viewer_act(&mut self, act: Act, window: &mut Window, cx: &mut Context<Self>) {
+        let ad = self.viewer.as_ref().and_then(Self::viewer_ad);
         self.viewer_close_menus(cx);
         let Some(viewer) = &self.viewer else { return };
         let (shot, rights) = (viewer.shot().clone(), viewer.rights());
@@ -339,11 +385,26 @@ impl Rustgram {
                 }
             }
             Act::Copy => self.copy_shot(cx),
+            Act::Sticker => self.viewer_make_sticker(window, cx),
+            // Those of a film are known by the film, not by its picture.
+            Act::Stickers => {
+                let file = shot.media.clip.map_or(shot.media.full, |clip| clip.file);
+                self.viewer_stickers(file, window, cx)
+            }
+            Act::Moment => self.viewer_share_moment(&shot, window, cx),
+            Act::Main => self.viewer_set_main(&shot, cx),
+            Act::Report => self.viewer_report_photo(&shot, window, cx),
+            Act::Payer | Act::Ads | Act::Bad => {
+                if let Some((number, payer, _)) = ad {
+                    self.viewer_ad_act(act, number, payer, window, cx);
+                }
+            }
+            Act::Delete if id < 0 => self.viewer_ask_delete_photo(shot, window, cx),
             Act::Forward => {
                 let Some(message) = self.shot_message(&shot).cloned() else { return };
                 self.viewer_make_way(window, cx);
                 let parcel =
-                    Parcel { from: chat, messages: vec![message], nameless: false, may_hide: rights.copy };
+                    Parcel { from: chat, messages: vec![message], nameless: false, may_hide: rights.copy, at: None };
                 self.ask_forward(parcel, window, cx);
             }
             Act::Delete => {
@@ -389,14 +450,15 @@ impl Rustgram {
             let film = viewer.shot().media.kind != MediaKind::Photo;
             let file = film || self.shot_is_file(viewer.shot());
             let acts = self.viewer_acts(viewer, cx);
+            let offers = self.viewer_offers(viewer, true);
             let widest = acts
                 .iter()
-                .map(|act| measure(act.look(film, file).1, 4000., FontWeight::NORMAL, window).0)
+                .map(|act| measure(&act.look(film, file, &offers).1, 4000., FontWeight::NORMAL, window).0)
                 .fold(0f32, f32::max);
             // itemPadding of menuWithIcons, between widthMin and widthMax of defaultMenu
             let size = ((54. + widest.ceil() + 17.).clamp(156., 300.), 2. * EDGE + ENTRY * acts.len() as f32);
             let entries = acts.into_iter().map(|act| {
-                let (name, label) = act.look(film, file);
+                let (name, label) = act.look(film, file, &offers);
                 entry(name, label, scale).when(shown.is_ready(), |el| {
                     el.on_click(cx.listener(move |this, _, window, cx| {
                         this.viewer_home(move |this, window, cx| this.viewer_act(act, window, cx), window, cx)
@@ -431,10 +493,11 @@ impl Rustgram {
     }
 }
 
-/// An entry of mediaviewMenu; its picture names it.
-pub(super) fn entry(name: &'static str, label: &'static str, scale: f32) -> gpui::Stateful<Div> {
+/// An entry of mediaviewMenu. Its words name it: two may have the same picture.
+pub(super) fn entry(name: &'static str, label: impl Into<gpui::SharedString>, scale: f32) -> gpui::Stateful<Div> {
+    let label = label.into();
     div()
-        .id(name)
+        .id(label.clone())
         .relative()
         .h(px(ENTRY))
         .pl(px(54.)) // itemPadding
@@ -454,6 +517,7 @@ mod tests {
     #[test]
     fn the_menu_offers_what_the_picture_allows() {
         let all = (true, true, true);
+        let acts = |what, how, vanishes, may| acts(what, how, vanishes, may, &Offers::default());
         // A photo of a chat that has come
         let photo = acts((true, false), (false, true, true), false, all);
         assert_eq!(photo, [Act::ToMessage, Act::Copy, Act::Forward, Act::Delete, Act::SaveAs, Act::All]);
@@ -473,6 +537,27 @@ mod tests {
         assert_eq!(own, [Act::Copy, Act::SaveAs]);
         // A picture that disappears is only looked at.
         let gone = acts((true, false), (false, true, true), true, all);
-        assert_eq!(gone, [Act::ToMessage, Act::Forward, Act::Delete]);
+        assert_eq!(gone, [Act::ToMessage, Act::Delete]);
+        // The menu of an ad is only about it.
+        let ad = Offers { ad: Some((1, String::new(), true)), ..Offers::default() };
+        assert_eq!(super::acts((true, true), (false, true, true), false, all, &ad), [Act::Ads, Act::Bad]);
+    }
+
+    #[test]
+    fn some_pictures_offer_more() {
+        let none = (false, false, false);
+        // One of the user's own photos, which is not the main one
+        let own = Offers { sticker: true, main: true, delete: true, ..Offers::default() };
+        let found = acts((false, false), (false, true, true), false, none, &own);
+        assert_eq!(found, [Act::Copy, Act::Sticker, Act::Delete, Act::SaveAs, Act::Main]);
+        // The photo of somebody else
+        let other = Offers { report: true, ..Offers::default() };
+        let found = acts((false, false), (false, true, true), false, none, &other);
+        assert_eq!(found, [Act::Copy, Act::SaveAs, Act::Report]);
+        // A film that plays can be sent from where it is.
+        let film = Offers { moment: Some("0:03".into()), ..Offers::default() };
+        let found = acts((true, true), (false, true, true), false, (true, true, true), &film);
+        assert_eq!(found[2..5], [Act::Copy, Act::Forward, Act::Moment]);
+        assert!(Act::Moment.look(true, true, &film).1.contains("0:03"));
     }
 }

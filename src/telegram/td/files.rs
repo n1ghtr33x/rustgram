@@ -34,6 +34,13 @@ impl Rustgram {
         }
     }
 
+    /// The viewer with these has closed: none of them plays once it is here.
+    pub fn play_none_of(&mut self, shots: &[crate::media::viewer::Shot]) {
+        if let Some(td) = &mut self.td {
+            td.to_play.retain(|_, of| shots.iter().all(|shot| (shot.chat, shot.message) != *of));
+        }
+    }
+
     /// The user has gone from what was to be played.
     pub fn play_nothing_later(&mut self) {
         if let Some(td) = &mut self.td {
@@ -138,8 +145,11 @@ impl Rustgram {
             // Only if it is still in front of the user.
             let wanted = match (&self.story, &self.viewer) {
                 (Some(story), _) => story.shows(chat, message),
-                (None, Some(viewer)) => viewer.shows(chat, message),
-                (None, None) => self.selected == Some(chat),
+                (None, Some(viewer)) if self.viewer_covers() || viewer.holds(chat, message) => viewer.shows(chat, message),
+                // Or among the shared media, which have a window of their own too
+                (None, _) => {
+                    self.selected == Some(chat) || self.profile.as_ref().is_some_and(|profile| profile.peer == chat)
+                }
             };
             if wanted && self.shown && !crate::app::lock::on() {
                 self.start_playing(chat, message, id, cx);

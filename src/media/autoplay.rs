@@ -73,11 +73,16 @@ pub fn size_of(file: i32, context: &RowContext) -> i64 {
     progress.unwrap_or_else(|| size(context.view.entity_id(), file))
 }
 
+/// Whether a film goes once it has been looked at: it waits for the user.
+pub fn vanishes(account: EntityId, file: i32) -> bool {
+    with(account, |own| own.files.get(&file).is_some_and(|(_, vanishes)| *vanishes))
+}
+
 /// Whether a GIF or round message plays by itself in such a chat.
 pub fn alone(account: EntityId, chat: (i64, ChatKind), kind: MediaKind, file: i32) -> bool {
     let kind = if kind == MediaKind::Circle { Kind::Round } else { Kind::Gif };
     let size = size(account, file);
-    with(account, |own| options::within(options::limit_in(chat, kind, &own.limits), size))
+    !vanishes(account, file) && with(account, |own| options::within(options::limit_in(chat, kind, &own.limits), size))
 }
 
 /// Whether a click has begun a GIF that would stand
@@ -98,11 +103,10 @@ pub fn begin(account: EntityId, key: (i64, i64)) {
 /// its size in screen pixels.
 pub fn frame(message: i64, media: &Media, context: &RowContext, drawn: (f32, f32)) -> Option<Arc<RenderImage>> {
     let clip = media.clip.filter(|_| media.kind == MediaKind::Video)?;
+    if vanishes(context.view.entity_id(), clip.file) {
+        return None;
+    }
     with(context.view.entity_id(), |own| {
-        // What can be looked at only once waits for the user.
-        if own.files.get(&clip.file).is_some_and(|(_, vanishes)| *vanishes) {
-            return None;
-        }
         let new = || Film { clip, size: drawn, player: None, refused: false, held: false, seen: Instant::now() };
         let film = own.films.entry((context.chat, message)).or_insert_with(new);
         if film.clip != clip {

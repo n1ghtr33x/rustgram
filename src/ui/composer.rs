@@ -71,9 +71,14 @@ impl Rustgram {
         if self.editor_focus(cx).is_some() {
             return;
         }
+        // The user sees first that it would go without the price.
+        if self.star_price_falls(cx) {
+            return;
+        }
         // An answer to a story goes to its author, whatever is open under it.
         let story = |this: &Self| this.story.as_ref().map(|watching| watching.now());
-        let (count, over) = (self.photos.len(), story(self));
+        let (these, over) = (self.photos.iter().map(|photo| photo.number).collect::<Vec<_>>(), story(self));
+        let count = these.len();
         let (view, place) = (cx.entity(), window.window_handle());
         let again = move |this: &mut Self, cx: &mut Context<Self>| {
             // More are being chosen by now, and the box asks about all of them.
@@ -91,7 +96,8 @@ impl Rustgram {
         if let Some(to) = to.filter(|_| count > 0)
             && !self.star_may_send(&[to], count, cx, move |this, window, cx| {
                 let same = story(this) == over && (over.is_some() || this.selected == Some(to));
-                if same && this.photos.len() == count {
+                // Others may lie in the box by then, and nobody has sent them.
+                if same && this.photos.iter().map(|photo| photo.number).eq(these.iter().copied()) {
                     this.send_photos(window, cx);
                 }
             })

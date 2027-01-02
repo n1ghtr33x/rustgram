@@ -28,6 +28,8 @@ pub struct Parcel {
     /// Send them as own messages, without the names of their authors
     pub nameless: bool,
     pub may_hide: bool,
+    /// The moment from which the only one of them, a film, is to begin
+    pub at: Option<i32>,
 }
 
 /// Who wrote a forwarded message first.
@@ -83,7 +85,8 @@ impl Rustgram {
 
     pub fn ask_forward(&mut self, parcel: Parcel, window: &mut Window, cx: &mut Context<Self>) {
         // The menus do not offer it; this is for the ways around them.
-        if parcel.messages.iter().any(|message| message.kept) {
+        let stays = |message: &Message| message.kept || message.vanishes || self.is_file_kept(parcel.from, message.id);
+        if parcel.messages.iter().any(stays) {
             return self.tell_kept(cx);
         }
         let find = finding(cx);
@@ -276,7 +279,7 @@ impl Rustgram {
         let Waiting { parcel, bare } = waiting;
         let how = self.how_for(to);
         let Request { ids, options, copy, bare } = request(&parcel, bare, how);
-        let Parcel { from, messages, .. } = parcel;
+        let Parcel { from, messages, at, .. } = parcel;
         // A story that is passed on is no message yet.
         let story = messages.first().filter(|message| message.id == 0).and_then(|message| message.story);
         let name = self.chat_name(to);
@@ -303,6 +306,24 @@ impl Rustgram {
                 if let Some((story_poster_chat_id, story_id)) = story {
                     let story = types::InputMessageStory { story_poster_chat_id, story_id };
                     let content = InputMessageContent::InputMessageStory(story);
+                    let sent = functions::send_message(to, topic, None, options, content, client).await?;
+                    let tdlib_rs::enums::Message::Message(sent) = sent;
+                    return Ok(Messages::Messages(types::Messages { total_count: 1, messages: vec![Some(sent)] }));
+                }
+                if let (Some(start), [message_id]) = (at, &ids[..]) {
+                    let copy_options = copy.then(|| types::MessageCopyOptions {
+                        send_copy: true,
+                        replace_caption: bare,
+                        ..Default::default()
+                    });
+                    let content = InputMessageContent::InputMessageForwarded(types::InputMessageForwarded {
+                        from_chat_id: from,
+                        message_id: *message_id,
+                        in_game_share: false,
+                        replace_video_start_timestamp: true,
+                        new_video_start_timestamp: start,
+                        copy_options,
+                    });
                     let sent = functions::send_message(to, topic, None, options, content, client).await?;
                     let tdlib_rs::enums::Message::Message(sent) = sent;
                     return Ok(Messages::Messages(types::Messages { total_count: 1, messages: vec![Some(sent)] }));

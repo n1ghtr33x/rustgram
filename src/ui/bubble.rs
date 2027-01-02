@@ -336,6 +336,9 @@ pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut
     if message.service.is_some() {
         return service_row(message, context, window);
     }
+    // A round message whose words are shown is a voice message.
+    let told = crate::media::speech::told_round(message, context);
+    let message = told.as_ref().unwrap_or(message);
     let RowContext { kind, width, view, .. } = context;
     let (kind, width) = (*kind, *width);
     let (first, last, out) = (*first, *last, message.out && kind != ChatKind::Channel);
@@ -393,7 +396,11 @@ pub fn message_row(row: &Row, context: &RowContext, more: &RowMore, window: &mut
         }
         Some(media) if media.kind == MediaKind::Circle => {
             let side = CIRCLE.min(room);
-            let body = veiled(picture(message.id, media, context, (side, side), [side / 2.; 4]), side / 2.);
+            let body = match message.vanishes {
+                true => crate::media::once::covered(message, media, side, context),
+                false => picture(message.id, media, context, (side, side), [side / 2.; 4]),
+            };
+            let body = veiled(body, side / 2.);
             (unwrapped(message, body, side, sent, room, context, window), side, false)
         }
         None if message.card.is_none() && let Some(emoji) = &alone => {
@@ -667,7 +674,8 @@ pub fn bubble(
         text_width = text_width.max(quote_width(reply, window).min(max));
     }
     if let Some(card) = &message.card {
-        text_width = text_width.max(playback::card_width(card, max));
+        let button = crate::media::speech::button_room(message, context.chat);
+        text_width = text_width.max((playback::card_width(card, max) + button).min(max));
         if let CardKind::Document { thumb: Some(_), .. } = card.kind {
             // Document::thumbedLinkMaxWidth: the time stands beside the longest of the links.
             let link = playback::LINKS.map(|key| width_of(&crate::kit::lang::t(key).to_uppercase(), FontWeight::SEMIBOLD));
@@ -852,6 +860,10 @@ pub fn bubble(
         bar: accent,
         selection: c("msgInBgSelected"),
     };
+    // The words of a voice message, with room for the time if it stands there
+    let bare = message.text.is_empty() && message.page.is_none() && !reacted;
+    let said = crate::media::speech::words(message, look, (text_width, bare.then_some(info)), context, window);
+    bubble = bubble.children(said.map(|words| words.when(!bare, |el| el.mb(px(5.)))));
     // Message::draw: a quarter of the colour of links, over the text.
     let link = look.link;
     let framed = |above: bool| {

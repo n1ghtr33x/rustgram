@@ -1403,6 +1403,17 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_kind" = "Type";
 "own_notifications" = "Notifications";
 "own_reactions_to_stories" = "Reactions to stories";
+"own_photo_is_main" = "The photo is the main one now";
+"own_photo_is_deleted" = "The photo is deleted";
+"own_the_ad_can_be_closed" = "The ad can be closed in {seconds} s. With Telegram Premium there are none.";
+"own_ads_are_hidden_with_premium" = "Ads can be hidden with Telegram Premium.";
+"own_about_ads" = "Ads on Telegram do not use your personal information and are based only on the channel in which you see them. Half of the revenue goes to the owner of the channel. They can be turned off with Telegram Premium.";
+"own_quality_as_it_is" = "Original";
+"own_send_as_a_gif" = "Send as a GIF";
+"own_put_the_sound_back" = "Keep the sound";
+"own_take_the_sound_away" = "Remove the sound";
+"own_film_not_made" = "The video could not be processed.";
+"own_the_film_is_made" = "Preparing the video: {percent}%";
 "own_star_bad_amount" = "Enter a whole number of Stars, not more than stated";
 "own_star_bad_field" = "Check the field “{field}”";
 "own_star_card_number" = "The card number is wrong";
@@ -1455,3 +1466,5 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_encrypting" = "Encrypting the chats";
 "own_delete_the_chats_here" = "Delete the chats from this computer";
 "own_without_the_code_nobody" = "These chats are encrypted, and without the code nobody can open them. You can delete them from this computer, with all files that Telegram has downloaded, and sign in again. Secret chats will be gone, the others are still in Telegram. End the old sessions on another device: Settings > Devices.";
+"own_star_price_off" = "The price is off: only photos and videos can be sold, and a GIF only alone";
+"own_star_not_sold" = "Not sent: only photos and videos can be sold, and a GIF only alone";

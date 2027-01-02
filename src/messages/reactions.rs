@@ -9,7 +9,7 @@ use crate::{
     ui::{Menu, RowContext, Rustgram, avatar, custom_picture},
 };
 use gpui::{
-    AnyElement, Bounds, Context, Corners, Div, FontWeight, Hsla, Img, Pixels, Point, RenderImage,
+    AnyElement, Bounds, Context, Corners, Div, EntityId, FontWeight, Hsla, Img, Pixels, Point, RenderImage,
     ScrollHandle, Size, Stateful, Window, canvas, deferred, div, img, point, prelude::*, px, size,
 };
 use std::{
@@ -514,7 +514,7 @@ impl Rustgram {
             _ => "❔".into(),
         };
         let names = kinds.iter().map(name).collect();
-        lay_strip(message, kinds);
+        lay_strip(cx.entity_id(), message, kinds);
         names
     }
 }
@@ -591,20 +591,28 @@ impl Strip {
 }
 
 thread_local! {
-    static STRIP: RefCell<Strip> = RefCell::default();
+    /// That of every window, by what is drawn in it
+    static STRIPS: RefCell<HashMap<EntityId, Strip>> = RefCell::default();
+    /// How many pixels make one in the window that was drawn last
+    static PIXELS: Cell<f32> = const { Cell::new(1.) };
+}
+
+fn with_strip<T>(owner: EntityId, act: impl FnOnce(&mut Strip) -> T) -> T {
+    STRIPS.with_borrow_mut(|strips| act(strips.entry(owner).or_default()))
 }
 
 /// Puts the strip of another message in place of the last one.
-fn lay_strip(message: i64, kinds: Vec<ReactionKind>) {
-    STRIP.with_borrow_mut(|strip| {
+fn lay_strip(owner: EntityId, message: i64, kinds: Vec<ReactionKind>) {
+    with_strip(owner, |strip| {
         *strip = Strip { message, kinds, scale: strip.scale, window: strip.window, ..Strip::default() }
     });
 }
 
 /// Takes note of the size of the window and of its pixels.
-pub fn note_window(window: &Window) {
+pub fn note_window(owner: EntityId, window: &Window) {
     let scale = window.scale_factor();
-    let before = STRIP.with_borrow_mut(|strip| {
+    PIXELS.set(scale);
+    let before = with_strip(owner, |strip| {
         strip.window = window.viewport_size();
         std::mem::replace(&mut strip.scale, scale)
     });
@@ -618,14 +626,14 @@ pub fn note_window(window: &Window) {
     }
 }
 
-/// How many pixels of the window make one of the styles.
+/// How many pixels of the window that is drawn make one of the styles.
 pub fn pixels() -> f32 {
-    STRIP.with_borrow(|strip| strip.scale)
+    PIXELS.get()
 }
 
 /// Whether a point is on the strip, so that a click there is not beside the menu.
-pub fn on_strip(at: Point<Pixels>) -> bool {
-    STRIP.with_borrow(|strip| !strip.kinds.is_empty() && strip.pill.contains(&at))
+pub fn on_strip(owner: EntityId, at: Point<Pixels>) -> bool {
+    with_strip(owner, |strip| !strip.kinds.is_empty() && strip.pill.contains(&at))
 }
 
 /// Where a key of the wide strip leads: MoveEmojiKeyboardSelection. A page has
@@ -649,8 +657,8 @@ fn strip_to(key: &str, now: Option<usize>, count: usize, columns: usize, page: u
 }
 
 /// Whether the keys are in the strip and not in the menu below it
-pub fn strip_led() -> bool {
-    STRIP.with_borrow(|strip| strip.key.is_some())
+pub fn strip_led(owner: EntityId) -> bool {
+    with_strip(owner, |strip| strip.key.is_some())
 }
 
 /// Scrolls the wide strip to a row that the keys have come to.
@@ -686,11 +694,11 @@ impl Rustgram {
     pub fn reactions_for_menu(&mut self, menu: &Menu, cx: &mut Context<Self>) {
         let message = menu.speaker().id;
         if menu.offered.is_empty() {
-            return lay_strip(message, Vec::new());
+            return lay_strip(cx.entity_id(), message, Vec::new());
         }
         // Telegram has been asked before the menu: `reactions_known`.
         let Some(chat) = self.selected.filter(|_| self.client().is_none()) else { return };
-        self.want_reactions(chat, message, cx, move |_, kinds, _| lay_strip(message, kinds));
+        self.want_reactions(chat, message, cx, move |_, kinds, cx| lay_strip(cx.entity_id(), message, kinds));
     }
 
     /// A key for the strip of the menu that is open: Selector::handleMenuKey.
@@ -702,7 +710,7 @@ impl Rustgram {
         // Another menu may be open now, over the same message.
         let mine = self.menu.as_ref().is_some_and(|menu| !menu.offered.is_empty());
         let again = Keys::repeats(cx);
-        let chosen = STRIP.with_borrow_mut(|strip| {
+        let chosen = with_strip(cx.entity_id(), |strip| {
             let count = strip.kinds.len();
             if !mine || count == 0 || !(moves || acts) {
                 return Err(false);
@@ -752,7 +760,7 @@ impl Rustgram {
                 return taken;
             }
         };
-        let (message, kind, from) = STRIP.with_borrow(|strip| {
+        let (message, kind, from) = with_strip(cx.entity_id(), |strip| {
             let (columns, closed) = strip_place(strip.menu, strip.kinds.len(), strip.window);
             let middle = |n: usize| (n as f32 + 0.5) * CELL;
             let at_cell = point(px(STRIP_SKIP + middle(at % columns)), px(4. + middle(at / columns)));
@@ -814,7 +822,7 @@ impl Rustgram {
                 .child(canvas(move |bounds, _, _| note.set(bounds), |_, _, _, _| {}).absolute().inset_0())
                 .child(picture)
                 .on_hover(cx.listener(move |this, on: &bool, _, cx| {
-                    STRIP.with_borrow_mut(|strip| match on {
+                    with_strip(cx.entity_id(), |strip| match on {
                         true => (strip.over, strip.key) = (Some(i), None),
                         false if strip.over == Some(i) => strip.over = None,
                         false => {}
@@ -846,8 +854,10 @@ impl Rustgram {
                 .on_click(cx.listener(|_, _, _, cx| {
                     cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(Duration::from_millis(EXPAND_DELAY)).await;
-                        STRIP.with_borrow_mut(|strip| strip.open = strip.open.or_else(|| Some(Instant::now())));
-                        let _ = this.update(cx, |_, cx| cx.notify());
+                        let _ = this.update(cx, |_, cx| {
+                            with_strip(cx.entity_id(), |strip| strip.open = strip.open.or_else(|| Some(Instant::now())));
+                            cx.notify();
+                        });
                     })
                     .detach();
                 }))
@@ -904,9 +914,10 @@ impl Rustgram {
 pub fn strip(menu: &Menu, cx: &mut Context<Rustgram>) -> ([Stateful<Div>; 2], AnyElement) {
     // The menu is never so narrow that the shortest strip does not fit it.
     let least = 2. * STRIP_SKIP + FEWEST as f32 * CELL - EXTEND.0 - EXTEND.2;
+    let owner = cx.entity_id();
     let lines = ["react-top", "react-bottom"].map(|name| {
         let note = move |line: Bounds<Pixels>, _: &mut Window, _: &mut gpui::App| {
-            STRIP.with_borrow_mut(|strip| match name {
+            with_strip(owner, |strip| match name {
                 // scrollPadding of the menu
                 "react-top" => strip.menu = Bounds::new(line.origin - point(px(0.), px(5.)), line.size),
                 _ => strip.menu.size.height = line.top() + px(5.) - strip.menu.top(),
@@ -920,7 +931,7 @@ pub fn strip(menu: &Menu, cx: &mut Context<Rustgram>) -> ([Stateful<Div>; 2], An
     let pill = canvas(
         move |_, window, cx| {
             // The mouse may come to one of its icons while it is laid out.
-            let strip = STRIP.take();
+            let strip = with_strip(owner, std::mem::take);
             let draw = |this: &mut Rustgram, cx: &mut Context<Rustgram>| {
                 anim::with_seen(leaving.then_some(1.), || this.strip_view(&strip, width.get(), cx))
             };
@@ -929,7 +940,7 @@ pub fn strip(menu: &Menu, cx: &mut Context<Rustgram>) -> ([Stateful<Div>; 2], An
             if strip.open.is_some() && strip.opened() < EXPAND + EXPAND_SCALE {
                 window.request_animation_frame();
             }
-            STRIP.set(Strip { pill: place, ..strip });
+            with_strip(owner, |now| *now = Strip { pill: place, ..strip });
             let (mut pill, _) = drawn?;
             pill.prepaint_as_root(place.origin, place.size.into(), window, cx);
             Some(pill)
@@ -951,12 +962,12 @@ pub fn strip(menu: &Menu, cx: &mut Context<Rustgram>) -> ([Stateful<Div>; 2], An
 }
 
 /// The corner at which the menu of a message opens.
-pub fn menu_corner(menu: &Menu, entries: usize) -> Point<Pixels> {
+pub fn menu_corner(owner: EntityId, menu: &Menu, entries: usize) -> Point<Pixels> {
     if menu.offered.is_empty() {
         return menu.at;
     }
     // An entry is 34 high, and scrollPadding is 5 above and below them.
-    STRIP.with_borrow(|strip| room_above(menu.at, entries as f32 * 34. + 10., strip.window))
+    with_strip(owner, |strip| room_above(menu.at, entries as f32 * 34. + 10., strip.window))
 }
 
 #[cfg(test)]

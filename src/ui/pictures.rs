@@ -177,6 +177,7 @@ pub fn cell(
     };
     let [tl, tr, br, bl] = radii;
     let soft = media.preview.as_ref().map(crate::messages::thumb::soft);
+    let round = media.kind == MediaKind::Circle;
     // It disappears after it was looked at.
     let hidden = media.kind == MediaKind::Photo && media.file == 0;
     div()
@@ -195,7 +196,11 @@ pub fn cell(
                 |_, _, _| (),
                 move |bounds, _, window, cx| {
                     let corners = gpui::Corners { top_left: px(tl), top_right: px(tr), bottom_right: px(br), bottom_left: px(bl) };
-                    particles::cover(&[bounds], bounds.origin, corners, None, window, cx);
+                    let (places, corners) = match round {
+                        true => (crate::media::once::slices(bounds, window.scale_factor()), Default::default()),
+                        false => (vec![bounds], corners),
+                    };
+                    particles::cover(&places, bounds.origin, corners, None, window, cx);
                     if !veiled {
                         window.request_animation_frame();
                     }
@@ -305,14 +310,16 @@ pub fn unwrapped(
     let plate = time_plate(message, time_width, sent, bg, fg, row).bottom_0();
     // Next to an incoming sticker, but over an outgoing one.
     let right = sent.is_some() && !row.wide;
-    let plate = plate.right(px(if right { 0. } else { -time_width - pin_width(message) }));
+    let beside = time_width + pin_width(message);
+    let plate = plate.right(px(if right { 0. } else { -beside }));
     // As under a photo: the time chooses the message and pulls it out of the chat.
     let (view, id) = (row.view.clone(), message.id);
     let plate = plate.id(("stamp-plate", message.id as u64)).on_click(move |_, _, cx| {
         let _ = view.update(cx, |this, cx| this.choose_message(id, false, cx));
     });
     let plate = crate::chats::carry::pulls(plate, std::rc::Rc::new([message.id].into()), row);
-    let body = body.child(plate);
+    let words = crate::media::speech::round_button(message, right, beside, room - body_width, row);
+    let body = body.child(plate).children(words);
     let side = message.reply.as_ref().map(|reply| {
         let width = quote_width(reply, window).min(room - body_width - 6.).max(80.);
         quote(reply, message.id, fg, bg, row).flex_none().w(px(width)).text_color(fg)

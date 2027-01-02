@@ -2,7 +2,7 @@
 //! the chat has not loaded: Telegram is asked for the ones around the shown one.
 
 use crate::{
-    media::viewer::{Shot, kinds},
+    media::viewer::{Shot, Sort, kinds},
     telegram::model::Message,
     telegram::td::convert,
     ui::Rustgram,
@@ -21,6 +21,8 @@ use tdlib_rs::{
 const SIDE: i32 = 48;
 /// kIdsPreloadAfter: more are asked for this close to the end of what is known.
 const NEAR: usize = 28;
+/// How many questions in a row look for the next picture among the files
+const LOOKS: u32 = 10;
 /// Every question has its own number, whichever viewer asks.
 static ASKED: AtomicU64 = AtomicU64::new(0);
 
@@ -38,9 +40,25 @@ pub(super) struct List {
     /// Nothing older, nothing newer is left to ask for
     first: bool,
     last: bool,
+    /// How many questions have gone on by themselves past files without pictures
+    looks: u32,
 }
 
 impl List {
+    /// The message around which more is asked for. Of the files only some are
+    /// pictures: there it goes on from the last one that was looked through on
+    /// that side, or everything beyond many others would never be found.
+    fn next(&self, sort: Sort, shown: i64, (older, newer): (bool, bool)) -> i64 {
+        // On both sides by turns
+        let back = older && (!newer || self.looks % 2 == 0);
+        let edge = match back {
+            _ if sort != Sort::Files => None,
+            true => self.found.first().map(|message| message.id.min(shown)),
+            false => self.found.last().filter(|_| newer).map(|message| message.id.max(shown)),
+        };
+        edge.unwrap_or(shown)
+    }
+
     /// Which one of how many the picture at `at` is, counted from the oldest.
     pub fn counted(&self, at: usize, len: usize) -> (usize, usize) {
         match (self.before, self.total) {
@@ -65,7 +83,7 @@ fn reached(asked: i64, came: &[i64], known: &[Shot]) -> (bool, bool) {
 }
 
 /// Puts found pictures among the known ones, oldest first and each once.
-fn merged(known: &[Shot], found: Vec<Shot>) -> Vec<Shot> {
+pub(super) fn merged(known: &[Shot], found: Vec<Shot>) -> Vec<Shot> {
     let new = found.into_iter().filter(|shot| known.iter().all(|old| old.message != shot.message));
     let mut all: Vec<Shot> = known.iter().cloned().chain(new).collect();
     all.sort_by_key(|shot| shot.message);
@@ -76,23 +94,29 @@ impl Rustgram {
     /// Asks for the pictures around the shown one when it is close to the
     /// end of the known ones (validateSharedMedia).
     pub(super) fn viewer_load(&mut self, cx: &mut Context<Self>) {
+        if let Some(viewer) = &mut self.viewer {
+            viewer.list.looks = 0;
+        }
+        self.viewer_look(cx);
+    }
+
+    fn viewer_look(&mut self, cx: &mut Context<Self>) {
         // The made-up chats are loaded whole.
         let Some(client) = self.client() else { return };
         let Some(viewer) = &mut self.viewer else { return };
         let (at, len, list) = (viewer.at, viewer.shots.len(), &mut viewer.list);
-        let wanted = list.total.is_none()
-            || (at < NEAR && !list.first)
-            || (len - 1 - at < NEAR && !list.last);
-        if !list.whole || list.asked.is_some() || !wanted {
+        let (older, newer) = (at < NEAR && !list.first, len - 1 - at < NEAR && !list.last);
+        if !list.whole || list.asked.is_some() || !(list.total.is_none() || older || newer) {
             return;
         }
         let number = ASKED.fetch_add(1, Ordering::Relaxed);
         list.asked = Some(number);
         let shot = &viewer.shots[at];
-        let (chat, message) = (shot.chat, shot.message);
-        let filter = match viewer.gifs {
-            true => SearchMessagesFilter::Animation,
-            false => SearchMessagesFilter::PhotoAndVideo,
+        let (chat, message) = (shot.chat, list.next(viewer.sort, shot.message, (older, newer)));
+        let filter = match viewer.sort {
+            Sort::Gifs => SearchMessagesFilter::Animation,
+            Sort::Films => SearchMessagesFilter::PhotoAndVideo,
+            Sort::Files => SearchMessagesFilter::Document,
         };
         let topic = self.topic(chat);
         cx.spawn(async move |this, cx| {
@@ -153,7 +177,7 @@ impl Rustgram {
         let shown = viewer.shot().message;
         let chat = viewer.shot().chat;
         let came: Vec<i64> = messages.iter().map(|m| m.id).collect();
-        let mut found = kinds(chat, &messages, viewer.gifs);
+        let mut found = kinds(chat, &messages, viewer.sort);
         found.retain(|shot| !shot.vanishes);
         let all = merged(&viewer.shots, found);
         let (first, last) = reached(message, &came, &all);
@@ -167,6 +191,8 @@ impl Rustgram {
         viewer.at = all.iter().position(|shot| shot.message == shown).unwrap_or(0);
         let asked = all.iter().position(|shot| shot.message == message);
         viewer.shots = Rc::new(all);
+        // Among the files there are others than pictures, which are not leafed through.
+        let place = place.filter(|_| viewer.sort != Sort::Files);
         if let (Some(place), Some(asked), Ok(total)) = (place, asked, usize::try_from(total)) {
             // Older than the asked one are those that are not newer and not itself.
             viewer.list.total = Some(total);
@@ -175,6 +201,13 @@ impl Rustgram {
             // Without a count the list is what it is.
             viewer.list.total = Some(0);
             viewer.list.before = None;
+        }
+        // No picture to leaf to may mean that there are only other files so far.
+        let (at, len, list) = (viewer.at, viewer.shots.len(), &mut viewer.list);
+        let stuck = (at == 0 && !list.first) || (at + 1 == len && !list.last);
+        if viewer.sort == Sort::Files && stuck && list.looks + 1 < LOOKS {
+            list.looks += 1;
+            self.viewer_look(cx);
         }
         self.viewer_index();
         self.viewer_strip_moved(cx);
@@ -213,6 +246,23 @@ mod tests {
         assert_eq!(reached(1600, &page(160 - SIDE as i64, 160), &known), (false, true));
         // A short answer in the middle of what is known is not.
         assert_eq!(reached(1010, &page(100, 102), &known), (false, false));
+    }
+
+    #[test]
+    fn files_without_pictures_are_looked_past() {
+        let message = |id| Message { id, ..Message::default() };
+        let mut list = List { found: Rc::new((3..=9).map(message).collect()), ..List::default() };
+        let (back, on, both) = ((true, false), (false, true), (true, true));
+        assert_eq!((list.next(Sort::Files, 5, back), list.next(Sort::Files, 5, on)), (3, 9));
+        // By turns when there is nothing on both sides
+        assert_eq!(list.next(Sort::Files, 5, both), 3);
+        list.looks = 1;
+        assert_eq!(list.next(Sort::Files, 5, both), 9);
+        // A shown one that lies beyond all of them is asked about itself.
+        assert_eq!((list.next(Sort::Files, 1, back), list.next(Sort::Files, 20, on)), (1, 20));
+        // All that is found of the others is a picture.
+        assert_eq!(list.next(Sort::Films, 5, back), 5);
+        assert_eq!(List::default().next(Sort::Files, 5, both), 5);
     }
 
     #[test]

@@ -258,6 +258,7 @@ impl Rustgram {
             selecting: self.selecting.clone(),
             marked: None,
             chosen: None,
+            kept: self.media_kept(chat.id),
         }
     }
 
@@ -290,11 +291,11 @@ impl Rustgram {
             strangers: Default::default(),
             ..self.plain_context(chat, SIZE.0, scale, cx)
         });
-        let view = cx.weak_entity();
+        let (view, own) = (cx.weak_entity(), cx.entity_id());
         let more = Rc::new(RowMore::default());
         let group = chat.kind == ChatKind::Group;
         let messages = list(preview.list.clone(), move |ix, window, _| {
-            crate::messages::reactions::note_window(window);
+            crate::messages::reactions::note_window(own, window);
             let Some(row) = rows.get(ix) else { return div().into_any_element() };
             let (message, face) = match row {
                 Row::Day(label) => {

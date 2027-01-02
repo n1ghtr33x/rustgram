@@ -2,7 +2,7 @@
 
 use crate::kit::lang::say;
 use crate::{
-    editor::{Edits, Scene, can_edit},
+    editor::{Edits, Scene, can_edit, opens},
     kit::field::field,
     kit::icons::icon,
     kit::lang::{t, tf},
@@ -10,7 +10,7 @@ use crate::{
     telegram::model::{self, ChatKind, fit},
     kit::theme::c,
     ui::{PLAY, Rustgram, length_plate, play_circle},
-    media::{video, voice},
+    media::{recode::Cut, video, voice},
 };
 use anyhow::{Result, ensure};
 use gpui::{
@@ -26,7 +26,7 @@ use std::{
     rc::Rc,
     sync::{
         Arc,
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicU32, AtomicU64, Ordering},
     },
     time::{Duration, SystemTime},
 };
@@ -41,6 +41,9 @@ const STILL_SIDE: u32 = 320;
 /// A photo converted to JPEG, or a video or file as it is, ready to be sent.
 #[derive(Clone, Debug)]
 pub struct Attachment {
+    /// What it is known by in the box, where one file may lie twice. What the
+    /// editor makes of it has the same.
+    pub number: u64,
     pub path: PathBuf,
     pub width: u32,
     pub height: u32,
@@ -48,6 +51,8 @@ pub struct Attachment {
     pub film: Option<Film>,
     /// The first frame of a video, if it could be decoded.
     pub still: Option<Still>,
+    /// The picture that a video is shown by instead of it
+    pub cover: Option<PathBuf>,
     /// The file as it was picked, for sending without compression.
     pub original: PathBuf,
     pub size: i64,
@@ -59,6 +64,8 @@ pub struct Attachment {
     pub spoken: Option<(i32, Vec<u8>)>,
     /// What the editor did to it, to which file, and the steps back from there
     pub edits: Option<Arc<(PathBuf, Edits, Scene)>>,
+    /// The same for a film
+    pub cut: Option<Arc<(PathBuf, Cut)>>,
 }
 
 #[derive(Clone, Debug)]
@@ -76,30 +83,39 @@ pub struct Still {
 }
 
 impl Attachment {
-    fn plain(path: PathBuf) -> Self {
+    pub fn plain(path: PathBuf) -> Self {
+        static MADE: AtomicU64 = AtomicU64::new(1);
         Self {
+            number: MADE.fetch_add(1, Ordering::Relaxed),
             original: path.clone(),
             path,
             width: 0,
             height: 0,
             film: None,
             still: None,
+            cover: None,
             size: 0,
             plain: true,
             voice: false,
             spoken: None,
             edits: None,
+            cut: None,
         }
+    }
+
+    /// A film without any sound goes as a GIF, and never in an album.
+    pub fn gif(&self) -> bool {
+        self.cut.as_ref().is_some_and(|cut| cut.1.gif)
     }
 
     pub fn name(&self) -> String {
         self.original.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned())
     }
 
-    /// The file with its picture.
+    /// The file with its picture. A GIF goes without the cover of its film.
     pub fn shown(&self) -> Option<&PathBuf> {
         match self.film {
-            Some(_) => self.still.as_ref().map(|still| &still.path),
+            Some(_) => self.cover.as_ref().filter(|_| !self.gif()).or(self.still.as_ref().map(|still| &still.path)),
             None => Some(&self.path),
         }
     }
@@ -402,6 +418,7 @@ impl Rustgram {
         }
         // The box belongs to the chat it was opened in, or to the story.
         let place = self.attach_place();
+        let known: Vec<u64> = self.photos.iter().map(|photo| photo.number).collect();
         if let Some(watching) = &mut self.story {
             watching.busy = true;
         }
@@ -419,7 +436,9 @@ impl Rustgram {
                 if let Some(watching) = &mut this.story {
                     watching.busy = false;
                 }
-                if this.attach_place() != place {
+                // Nor does it outlive the box that it was added to.
+                let gone = !known.is_empty() && this.photos.iter().all(|photo| !known.contains(&photo.number));
+                if gone || this.attach_place() != place {
                     return;
                 }
                 for result in results {
@@ -445,6 +464,50 @@ impl Rustgram {
         .detach();
     }
 
+    /// Whether films of the box may have covers: one person gets none (canEditCover).
+    pub fn attach_covers(&self) -> bool {
+        let chat = self.selected.and_then(|id| self.chat(id)).filter(|_| self.story.is_none());
+        chat.is_some_and(|chat| chat.kind != ChatKind::Private || chat.bot || chat.id == self.me)
+    }
+
+    /// Asks for the picture that a film of the box is to be shown by (editCover).
+    pub fn attach_cover(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(photo) = self.photos.get(index) else { return };
+        let (film, fit) = (photo.number, (SIDE as f32 / photo.width.max(photo.height).max(1) as f32).min(1.));
+        let (width, height) = ((photo.width as f32 * fit) as u32, (photo.height as f32 * fit) as u32);
+        // Without an account it is one of the made-up pictures.
+        let made_up = self.files.get(&1).filter(|_| self.client().is_none()).cloned();
+        let picked = made_up.is_none().then(|| {
+            let prompt = Some(t("lng_choose_cover").into());
+            cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt })
+        });
+        cx.spawn(async move |this, cx| {
+            let path = match picked {
+                Some(picked) => picked.await.ok().and_then(Result::ok).flatten().and_then(|paths| paths.into_iter().next()),
+                None => made_up,
+            };
+            let Some(path) = path else { return };
+            // ponytail: the middle of the picture in the shape of the film, in
+            // Telegram the editor opens for choosing that part.
+            let work = cx.background_executor().spawn(async move {
+                let whole = DynamicImage::ImageRgb8(upright(fs::read(path)?, |w, h| (w, h))?);
+                let part = whole.resize_to_fill(width.max(1), height.max(1), image::imageops::FilterType::Triangle);
+                store(&part.to_rgb8(), &outgoing())
+            });
+            let ready = work.await;
+            let _ = this.update(cx, |this, cx| {
+                match ready {
+                    Ok(cover) => {
+                        this.photos.iter_mut().filter(|photo| photo.number == film).for_each(|photo| photo.cover = Some(cover.clone()))
+                    }
+                    Err(_) => this.notify_user(t("lng_choose_cover_bad").into(), cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// sendAsVoice: a file of the box goes as a voice message, or as a file again.
     pub fn mark_voice(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(photo) = self.photos.get_mut(index) else { return };
@@ -452,8 +515,7 @@ impl Rustgram {
         if photo.spoken.take().is_some() {
             return;
         }
-        let path = photo.original.clone();
-        let file = path.clone();
+        let (number, file) = (photo.number, photo.original.clone());
         let heard = cx.background_executor().spawn(async move { listen(&file) });
         let known = self.selected.and_then(|id| self.chat(id)).map(|chat| (chat.id, chat.peer, chat.kind));
         let (client, me) = (self.client(), self.me);
@@ -477,7 +539,7 @@ impl Rustgram {
             let _ = this.update(cx, |this, cx| {
                 match heard {
                     Ok(heard) => {
-                        if let Some(photo) = this.photos.iter_mut().find(|photo| photo.original == path) {
+                        if let Some(photo) = this.photos.iter_mut().find(|photo| photo.number == number) {
                             photo.spoken = Some(heard);
                         }
                     }
@@ -573,8 +635,8 @@ impl Rustgram {
         let preview = |photo: &Attachment, w: f32, h: f32| {
             let index = self.photos.iter().position(|other| std::ptr::eq(other, photo)).unwrap_or(0);
             movable(div().id(("attachment", index)), index, photo)
-                // A photo opens in the editor: canEditPhoto.
-                .when(can_edit(photo), |el| {
+                // It opens in the editor: canEditPhoto and canEditVideo.
+                .when(opens(photo), |el| {
                     el.cursor_pointer()
                         .on_click(cx.listener(move |this, _, window, cx| this.editor_open(index, window, cx)))
                         .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -599,7 +661,10 @@ impl Rustgram {
                 }))
                 .when_some(photo.film.as_ref(), |el, film| {
                     el.child(play_circle("history_file_play", scale).left(px((w - PLAY) / 2.)).top(px((h - PLAY) / 2.)))
-                        .child(length_plate(model::duration(film.seconds as i32)))
+                        .child(length_plate(match photo.gif() {
+                            true => "GIF".into(),
+                            false => model::duration(film.seconds as i32),
+                        }))
                 })
                 // sendBoxAlbumGroupSkip
                 .when(!swap, |el| {

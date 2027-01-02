@@ -303,28 +303,46 @@ impl Rustgram {
 
     /// The photos of one's own profile over the whole window
     fn view_own_photos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(client) = self.client() else { return };
         let (me, title) = (self.me, self.brief_name());
+        let Some(client) = self.client() else {
+            return self.view(crate::media::viewer_more::made_up_photos(me, &title), -1, window, cx);
+        };
+        let place = |this: &Self| (this.whereabouts(), this.settings.as_ref().map(|settings| settings.page));
+        let asked = place(self);
         cx.spawn_in(window, async move |this, cx| {
-            let found = functions::get_user_profile_photos(me, 0, 50, client).await;
-            let Ok(ChatPhotos::ChatPhotos(found)) = found else { return };
-            let shot = |(at, photo): (usize, &tdlib_rs::types::ChatPhoto)| {
-                Some(Shot {
-                    vanishes: false,
-                    chat: me,
-                    message: -(at as i64) - 1,
-                    title: title.clone(),
-                    date: photo.added_date as i64,
-                    caption: String::new(),
-                    media: crate::telegram::td::photo_media(&photo.sizes, &photo.minithumbnail)?.0,
-                })
-            };
-            let shots: Vec<Shot> = found.photos.iter().enumerate().filter_map(shot).collect();
-            let _ = this.update_in(cx, |this, window, cx| {
-                if let Some(first) = shots.first().map(|shot| shot.message) {
-                    this.view(shots, first, window, cx);
+            // All of them, 50 at a time: the first ones are shown at once.
+            let mut from = 0;
+            loop {
+                let found = functions::get_user_profile_photos(me, from as i32, 50, client).await;
+                let Ok(ChatPhotos::ChatPhotos(found)) = found else { return };
+                let shot = |(at, photo): (usize, &tdlib_rs::types::ChatPhoto)| {
+                    Some(Shot {
+                        vanishes: false,
+                        chat: me,
+                        message: -((from + at) as i64) - 1,
+                        title: title.clone(),
+                        date: photo.added_date as i64,
+                        caption: String::new(),
+                        media: crate::telegram::td::photo_media(&photo.sizes, &photo.minithumbnail)?.0,
+                    })
+                };
+                let shots: Vec<Shot> = found.photos.iter().enumerate().filter_map(shot).collect();
+                let goes_on = this.update_in(cx, |this, window, cx| match shots.first().map(|shot| shot.message) {
+                    // The user may be elsewhere by now.
+                    Some(first) if from == 0 => {
+                        let wanted = place(this) == asked;
+                        if wanted {
+                            this.view(shots, first, window, cx);
+                        }
+                        wanted
+                    }
+                    _ => this.viewer_adds_photos(me, shots),
+                });
+                from += found.photos.len();
+                if found.photos.is_empty() || !from.is_multiple_of(50) || !goes_on.unwrap_or(false) {
+                    return;
                 }
-            });
+            }
         })
         .detach();
     }
@@ -403,7 +421,7 @@ impl Rustgram {
                     .absolute()
                     .left(px(22.))
                     .top(px(8.))
-                    .when(me.photo != 0, |el| {
+                    .when(me.photo != 0 || self.client().is_none(), |el| {
                         el.cursor_pointer()
                             .on_click(cx.listener(|this, _, window, cx| this.view_own_photos(window, cx)))
                     }),

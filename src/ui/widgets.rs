@@ -321,7 +321,7 @@ impl Rustgram {
         let menu = menu_focus(cx);
         let inside = menu.contains_focused(window, cx);
         // Whether the strip of reactions had the keys until now
-        let left = crate::messages::reactions::strip_led();
+        let left = crate::messages::reactions::strip_led(cx.entity_id());
         if self.strip_key(key, false, cx) {
             return true;
         }

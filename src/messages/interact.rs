@@ -96,7 +96,7 @@ impl Rustgram {
     pub fn selected_text(&self) -> Option<String> {
         let state = self.selecting.borrow();
         let key = state.key();
-        let message = self.message(key.0, key.1)?;
+        let Some(message) = self.message(key.0, key.1) else { return self.speech_picked() };
         state.picked(key, &message.text)
     }
 
