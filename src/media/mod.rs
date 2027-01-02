@@ -25,7 +25,7 @@ pub mod save;
 pub mod speech;
 pub mod stream;
 mod round_float;
-mod system_media;
+pub mod system_media;
 pub mod video;
 pub mod viewer;
 mod viewer_ads;

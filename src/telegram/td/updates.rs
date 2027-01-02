@@ -69,10 +69,8 @@ impl Rustgram {
                     known.permissions = u.permissions;
                 }
             }
-            Update::AccentColors(u) => crate::kit::theme::learn_accents(
-                u.colors.iter().map(|color| (color.id, color.built_in_accent_color_id)),
-            ),
-            Update::ProfileAccentColors(u) => crate::people::tints::learn(&u.colors),
+            Update::AccentColors(u) => crate::premium::colors::learn_names(&u),
+            Update::ProfileAccentColors(u) => crate::premium::colors::learn_profiles(&u),
             Update::ChatAccentColors(u) => {
                 crate::kit::theme::paint(u.chat_id, u.accent_color_id);
                 crate::people::tints::wear(u.chat_id, u.profile_accent_color_id);
@@ -85,8 +83,6 @@ impl Rustgram {
                 crate::people::tints::wear(user.id, user.profile_accent_color_id);
                 if user.id == self.me {
                     self.names = user.usernames.as_ref().map(crate::people::names::Names::read).unwrap_or_default();
-                    self.own_pattern = user.background_custom_emoji_id;
-                    self.own_backdrop = user.profile_background_custom_emoji_id;
                 }
                 if matches!(user.r#type, UserType::Deleted) {
                     crate::kit::theme::note_gone(user.id);
@@ -163,10 +159,12 @@ impl Rustgram {
                     self.attaching.limits[usize::from(u.name.contains("caption"))] = v.value as usize;
                 }
             }
+            Update::Option(u) if crate::premium::knows(&u.name) => self.premium.note_option(u.name, &u.value),
             Update::Supergroup(u) => {
                 let group = u.supergroup;
                 let id = requests::supergroup(group.id);
                 self.stars.note_group(id, &group);
+                self.talks.note_auto(id, group.is_channel && group.has_automatic_translation);
                 self.badges.entry(id).or_default().update(group.verification_status.as_ref(), false);
                 self.letters.note_group(
                     id,
@@ -353,6 +351,7 @@ impl Rustgram {
                 }
                 self.on_draft(u.chat_id, 0, u.draft_message.as_ref().and_then(Draft::read), cx);
             }
+            Update::ChatIsTranslatable(u) => self.on_translatable(u.chat_id, u.is_translatable, cx),
             Update::ChatHasProtectedContent(u) => self.on_protected(u.chat_id, u.has_protected_content, cx),
             Update::ChatIsMarkedAsUnread(u) => {
                 if let Some(chat) = self.chat_mut(u.chat_id) {
@@ -743,6 +742,7 @@ impl Rustgram {
         chat.draft = raw.draft_message.as_ref().and_then(Draft::read);
         chat.erase = (raw.can_be_deleted_only_for_self, raw.can_be_deleted_for_all_users);
         chat.protected = raw.has_protected_content;
+        chat.translatable = raw.is_translatable;
         chat.last = raw.last_message.as_ref().map(|m| convert(m, &self.chats, &self.people));
         if let Some(last) = &chat.last {
             self.want_message_emoji(last, cx);

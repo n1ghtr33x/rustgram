@@ -214,6 +214,9 @@ impl Rustgram {
             }
             let limit = self.text_limit(message.media.is_some() || message.card.is_some());
             let over = units(&text.text).saturating_sub(limit);
+            if over > 0 && limit == self.text_limit(true) && self.premium_offered() {
+                return self.premium_limit(crate::premium::limits::Kind::Caption, cx);
+            }
             if over > 0 {
                 return self.notify_user(tn("lng_edit_limit_reached", over as i64, &[]), cx);
             }

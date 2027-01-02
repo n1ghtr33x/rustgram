@@ -97,7 +97,7 @@ impl Rustgram {
         let state = self.selecting.borrow();
         let key = state.key();
         let Some(message) = self.message(key.0, key.1) else { return self.speech_picked() };
-        state.picked(key, &message.text)
+        state.picked(key, self.translated_text(key.0, message).unwrap_or(&message.text))
     }
 
     /// A click on a link in a message.
@@ -172,7 +172,7 @@ impl Rustgram {
             // Of the recent actions, where no bot answers
             Press::Callback(data) if message < 0 => self.follow(Link::Hidden(data), window, cx),
             Press::Callback(data) => self.call_back(chat, message, data, cx),
-            Press::Giveaway => self.ask_giveaway(chat, message, cx),
+            Press::Code(slug) => self.premium_code(slug, window, cx),
             Press::Secret(data) => {
                 self.ask_form(crate::settings::account::Step::Press { chat, message, data }, window, cx)
             }
@@ -309,7 +309,7 @@ impl Rustgram {
         let (high, gap, pad) = if fits { (38., 10., 10.) } else { (25., 4., 3.) };
         // computeMaxFieldHeight and what the field leaves of it
         let field = self.composer.read(cx).scroll().bounds().size.height.as_f32().max(18.) + 28.;
-        let most = window.viewport_size().height.as_f32() - crate::ui::TITLE - crate::ui::TOP_BAR - 16. - 49.;
+        let most = window.viewport_size().height.as_f32() - crate::ui::title_height() - crate::ui::TOP_BAR - 16. - 49.;
         let most = (most.min(224.) - field).max(high + 12.);
         let high = crate::bots::keys::key_height(keyboard.rows.len(), high, gap, most - 13., keyboard.tall);
         let last = keyboard.rows.len().saturating_sub(1);

@@ -279,6 +279,11 @@ impl Rustgram {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        use crate::premium::limits::Kind;
+        let made = self.folders.iter().filter(|folder| ![ALL, ARCHIVE].contains(&folder.id)).count();
+        if !self.premium_room(Kind::Folders, made) {
+            return self.premium_limit(Kind::Folders, cx);
+        }
         let mut folder = blank();
         folder.included_chat_ids.extend(chats);
         self.open_editing(None, folder, window, cx);
@@ -482,11 +487,12 @@ impl Rustgram {
                 functions::edit_chat_folder(id, folder, client).await?;
                 Ok(())
             };
-            let text = match done.await {
-                Ok(()) => text,
-                Err(error) => tf("own_folder_failed", &[("error", &error.message)]),
-            };
-            let _ = this.update(cx, |this, cx| this.notify_user(text, cx));
+            let done = done.await;
+            let _ = this.update(cx, |this, cx| match done {
+                Ok(()) => this.notify_user(text, cx),
+                Err(error) if this.premium_limit_met(&error.message, cx) => {}
+                Err(error) => this.notify_user(tf("own_folder_failed", &[("error", &error.message)]), cx),
+            });
         })
         .detach();
     }

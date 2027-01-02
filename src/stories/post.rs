@@ -1015,7 +1015,7 @@ impl Rustgram {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if hours != 24 && !this.may_have_status() {
                         let words = tn("lng_story_period_premium", hours as i64, &[("link", t("lng_story_period_premium_link"))]);
-                        return this.notify_user(words, cx);
+                        return this.premium_needed("stories", words, cx);
                     }
                     if let Some(draft) = this.story_draft() {
                         draft.hours = hours;

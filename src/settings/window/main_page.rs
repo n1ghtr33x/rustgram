@@ -11,7 +11,7 @@ use crate::{
     media::viewer::Shot,
     telegram::model,
     kit::theme::c,
-    ui::{Rustgram, TITLE, active_button, avatar, menu_item, popup},
+    ui::{Rustgram, title_height, active_button, avatar, menu_item, popup},
 };
 use gpui::{
     AnyElement, ClickEvent, ClipboardItem, Context, Div, FontWeight, MouseButton, MouseDownEvent, SharedString,
@@ -60,7 +60,7 @@ impl Rustgram {
         // Info::LayerWidget: MinimalSupportedWidth, and MaxVisibleSize for how
         // far the layer stays away from the edges.
         let whole = area.width.as_f32() < 324. + 2. * 48.;
-        let high = area.height.as_f32() - TITLE;
+        let high = area.height.as_f32() - title_height();
         let top = (high / 24.).clamp(20., 40.);
         let room = high - 2. * top;
         settings.layer.window.set(high);
@@ -189,7 +189,7 @@ impl Rustgram {
                 .flex_col()
                 .items_center()
                 .bg(c("layerBg"))
-                .pt(px(if whole { TITLE } else { TITLE + top }))
+                .pt(px(if whole { title_height() } else { title_height() + top }))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, window, cx| this.close_settings(window, cx)),
@@ -235,6 +235,7 @@ impl Rustgram {
             Page::TranslateSkip => self.tongues_page(true, cx),
             Page::Shortcuts => self.shortcuts_page(scale, cx),
             Page::Stars { ton } => self.star_page(ton, cx),
+            Page::Premium => self.premium_rows(cx),
             Page::Search => self.search_page(scale, cx),
         }
     }
@@ -514,6 +515,10 @@ impl Rustgram {
         let language = self.interface_name();
         body.push(link("settings-language", "menu_translate", t("lng_settings_language"), language, Page::Language));
         body.push(gap().into_any_element());
+        // BuildPremiumSection
+        if self.has_premium() || self.premium_offered() {
+            body.push(link("settings-premium", "menu_star", t("lng_premium_summary_title"), String::new(), Page::Premium));
+        }
         let own = |own: Option<crate::stars::Amount>| own.filter(|own| !own.is_zero());
         let (stars, ton) = (own(self.stars.own), own(self.stars.ton));
         let stars = stars.map(|own| own.text()).unwrap_or_default();
@@ -675,6 +680,11 @@ impl Rustgram {
             toggle("adaptive-wide", t("lng_settings_adaptive_wide"), !layout.no_wide)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.change_layout(|layout| layout.no_wide = !layout.no_wide, cx)
+                }))
+                .into_any_element(),
+            toggle("corner-reply", t("lng_settings_chat_corner_reply"), !layout.no_corner_reply)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.change_layout(|layout| layout.no_corner_reply = !layout.no_corner_reply, cx)
                 }))
                 .into_any_element(),
             toggle("corner-reaction", t("lng_settings_chat_corner_reaction"), !layout.no_corner)

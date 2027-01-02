@@ -791,7 +791,7 @@ impl Rustgram {
         };
         if !self.may_have_status() {
             self.answer_app("emoji_status_failed", json!({ "error": "USER_DECLINED" }));
-            return self.notify_user(t("own_status_premium").into(), cx);
+            return self.premium_needed("emoji_status", t("own_status_premium").into(), cx);
         }
         let Some(client) = self.client_id() else { return ask(self, cx) };
         cx.spawn(async move |this, cx| {

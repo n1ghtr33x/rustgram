@@ -39,7 +39,7 @@ pub struct State {
     /// The bots that the user has let take money, until the program ends
     pub trusted: HashSet<i64>,
     /// The codes and names of the countries, for cards and addresses
-    countries: Vec<(String, String)>,
+    pub countries: Vec<(String, String)>,
     pub books: HashMap<ledger::Book, ledger::Ledger>,
     pub subs: Option<Vec<ledger::Subscription>>,
     /// The list of transactions in the settings

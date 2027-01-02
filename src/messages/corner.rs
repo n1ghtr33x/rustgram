@@ -1,12 +1,14 @@
 //! The button of reactions that comes up at the corner of a message under the
 //! mouse and opens into a column of them: `Reactions::Manager` and
-//! `Reactions::Button` of history_view_reactions_button.cpp.
+//! `Reactions::Button` of history_view_reactions_button.cpp. The words that
+//! answer a message of a group come up at its other corner:
+//! history_view_reply_button.cpp.
 
 use crate::{
     kit::{anim, lang::t, theme::c},
     messages::{interact, reactions::{OVER, OVER_LASTS}},
-    telegram::model::{ChatKind, ReactionKind, Way},
-    ui::{Row, Rustgram, menu_item, popup},
+    telegram::model::{ChatKind, MediaKind, ReactionKind, Way},
+    ui::{Row, Rustgram, lone_emoji, measure, menu_item, popup},
 };
 use gpui::{
     AnyElement, Bounds, BoxShadow, Canvas, Context, DispatchPhase, Hitbox, HitboxBehavior,
@@ -40,6 +42,11 @@ const FADE: f32 = 24.;
 const SHOW: Duration = Duration::from_millis(300);
 const EXPAND: Duration = Duration::from_millis(25);
 const HIDE: Duration = Duration::from_millis(300);
+
+/// replyCornerHeight, replyCornerCenter and replyCornerTextPadding
+const WORDS: f32 = 20.;
+const ABOVE: f32 = -2.;
+const ASIDE: f32 = 6.;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Stage {
@@ -87,8 +94,21 @@ struct Button {
     high: f32,
 }
 
+/// «Ответить» at the upper corner of a message in a group
+struct Words {
+    message: i64,
+    /// No: it is on its way out
+    here: bool,
+    alpha: anim::Tween,
+}
+
 #[derive(Default)]
 pub struct Corner {
+    words: Vec<Words>,
+    /// When the words go, as the mouse has left the message
+    hush: Option<Instant>,
+    /// How wide they are
+    wide: f32,
     /// The message under the mouse that Telegram was asked about, and what it
     /// may be given once that is known. A message that has as many different
     /// reactions as it may takes only those: UniqueReactionsLimitValue.
@@ -121,6 +141,12 @@ fn added(count: usize) -> (f32, f32) {
 fn closed(body: Bounds<Pixels>, out: bool) -> Bounds<Pixels> {
     let x = if out { body.left() - px(CENTER.0) } else { body.right() + px(CENTER.0) };
     Bounds::centered_at(point(x, body.bottom() + px(CENTER.1)), size(px(WIDE), px(HIGH)))
+}
+
+/// Message::replyButtonParameters: where the words are, which are so wide.
+fn worded(body: Bounds<Pixels>, wide: f32) -> Bounds<Pixels> {
+    let x = body.right() + px(CENTER.0 + WIDE / 2. - wide);
+    Bounds::centered_at(point(x, body.top() + px(ABOVE)), size(px(wide), px(WORDS)))
 }
 
 impl Button {
@@ -239,6 +265,33 @@ impl Corner {
         changed
     }
 
+    /// ReplyButton::Manager::updateButton: the words come at once in a bubble and
+    /// go a little after the mouse has left it, or at once in another row.
+    fn speak(&mut self, over: Option<(i64, bool)>, now: Instant) -> bool {
+        let before = self.spoken();
+        if before.is_some() && before != over.map(|(message, _)| message) {
+            self.hush();
+        }
+        let Some((message, inside)) = over else { return before.is_some() };
+        if inside && self.spoken().is_none() {
+            let mut alpha = anim::Tween::default();
+            alpha.step(0., 0, false, now);
+            self.words.push(Words { message, here: true, alpha });
+        }
+        self.hush = (!inside && self.spoken().is_some()).then(|| now + HIDE);
+        before != self.spoken()
+    }
+
+    /// The message that has the words now
+    fn spoken(&self) -> Option<i64> {
+        self.words.iter().find(|words| words.here).map(|words| words.message)
+    }
+
+    fn hush(&mut self) {
+        self.hush = None;
+        self.words.iter_mut().for_each(|words| words.here = false);
+    }
+
     /// The button goes away.
     fn leave(&mut self) -> bool {
         (self.rest, self.show, self.expand, self.hide) = (None, None, None, None);
@@ -254,6 +307,10 @@ impl Corner {
     fn tick(&mut self, now: Instant) -> bool {
         let due = |at: &mut Option<Instant>| at.take_if(|at| *at <= now).is_some();
         let (show, expand, hide) = (due(&mut self.show), due(&mut self.expand), due(&mut self.hide));
+        let hush = due(&mut self.hush);
+        if hush {
+            self.hush();
+        }
         if hide {
             return self.leave();
         }
@@ -266,11 +323,11 @@ impl Corner {
             self.mouse(at, Some(over), now);
             return true;
         }
-        false
+        hush
     }
 
     fn next(&self) -> Option<Instant> {
-        [self.show, self.expand, self.hide].into_iter().flatten().min()
+        [self.show, self.expand, self.hide, self.hush].into_iter().flatten().min()
     }
 
     /// The message to ask about: the mouse has come to another one.
@@ -323,9 +380,13 @@ impl Rustgram {
     /// The mouse has moved over the open chat, or is elsewhere now.
     pub fn corner_mouse(&mut self, at: Option<Point<Pixels>>, on_button: bool, cx: &mut Context<Self>) {
         let free = self.chosen.ids.is_empty() && self.menu.is_none() && !self.viewer_covers();
-        let free = free && !self.layout.no_corner;
         let at = at.filter(|_| free);
         let mut corner = std::mem::take(&mut *self.bar.shown.corner.borrow_mut());
+        let spoken = at.filter(|_| !on_button).and_then(|at| self.spoken_over(at, corner.spoken(), corner.wide));
+        if corner.speak(spoken, Instant::now()) {
+            cx.notify();
+        }
+        let at = at.filter(|_| !self.layout.no_corner);
         if corner.menu.is_none() {
             let over = at.and_then(|at| match &corner.button {
                 Some(button) if on_button => {
@@ -350,6 +411,77 @@ impl Rustgram {
             });
         }
         self.corner_wait(cx);
+    }
+
+    /// The message under a point that has words to answer it, and whether the
+    /// point is in its bubble or on the words: Message::displayFastReply.
+    fn spoken_over(&self, at: Point<Pixels>, spoken: Option<i64>, wide: f32) -> Option<(i64, bool)> {
+        let group = self.chat(self.selected?)?.kind == ChatKind::Group;
+        if self.layout.no_corner_reply || !group || !self.can_write() {
+            return None;
+        }
+        if let Some(message) = spoken {
+            let body = *self.bar.shown.bodies.borrow().get(&message)?;
+            if worded(body, wide).contains(&at) {
+                return Some((message, true));
+            }
+        }
+        let over = self.corner_over(at)?;
+        let message = self.message(self.selected?, over.message)?;
+        // One without a bubble has no place for them.
+        let bare = message.media.as_ref().is_some_and(|media| matches!(media.kind, MediaKind::Sticker | MediaKind::Circle));
+        let bare = bare || message.media.is_none() && message.card.is_none() && lone_emoji(message).is_some();
+        (!over.out && !bare).then_some((over.message, over.inside))
+    }
+
+    /// The words as they are now: Manager::paintButton
+    fn words_view(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<(AnyElement, Bounds<Pixels>, bool)> {
+        let now = Instant::now();
+        let text = t("lng_fast_reply");
+        let wide = measure(text, 400., gpui::FontWeight::NORMAL, window).0 + 2. * ASIDE;
+        let bodies = self.bar.shown.bodies.borrow();
+        let corner = &mut *self.bar.shown.corner.borrow_mut();
+        corner.wide = wide;
+        let mut found = Vec::new();
+        corner.words.retain_mut(|words| {
+            let Some(body) = bodies.get(&words.message) else { return false };
+            let (alpha, moving) = words.alpha.step_as(words.here.into(), words.here.into(), true, now, 120, anim::sine_in_out);
+            if moving {
+                window.request_animation_frame();
+            }
+            let message = words.message;
+            // It grows as it comes, and only fades as it goes.
+            let grown = if words.here { alpha } else { 1. };
+            let back = div().w(px(wide * grown)).h(px(WORDS * grown)).rounded_full().bg(c("windowBg"));
+            let back = back.shadow(vec![BoxShadow::new(px(0.), px(1.), c("shadowFg")).blur_radius(px(2.))]);
+            let pill = div()
+                .id(("corner-words", message as u64))
+                .relative()
+                .size_full()
+                .rounded_full()
+                .overflow_hidden()
+                .opacity(alpha)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(13.))
+                .text_color(c("msgInDateFg"))
+                .cursor_pointer()
+                .child(anim::ripple(("corner-words-press", message as u64), None))
+                .child(div().relative().child(text))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let chat = this.selected.unwrap_or_default();
+                    if let Some(message) = this.message(chat, message).cloned() {
+                        this.start_reply(message, window, cx);
+                    }
+                }));
+            let pill = div().relative().size_full().child(
+                div().absolute().inset_0().flex().items_center().justify_center().opacity(alpha).child(back),
+            ).child(pill);
+            found.push((pill.into_any_element(), worded(*body, wide), words.here));
+            words.here || alpha > 0.
+        });
+        found
     }
 
     /// Waits for the next of the times of the button.
@@ -523,22 +655,30 @@ impl Rustgram {
     }
 
     /// What lies over the list for the button.
-    pub fn corner_layer(&self, cx: &mut Context<Self>) -> Canvas<(Hitbox, Option<Hitbox>, Vec<AnyElement>)> {
+    pub fn corner_layer(&self, cx: &mut Context<Self>) -> Canvas<(Hitbox, [Option<Hitbox>; 2], Vec<AnyElement>)> {
         let (view, mouse) = (cx.weak_entity(), cx.weak_entity());
         let layer = canvas(
             move |bounds, window, cx| {
                 let under = window.insert_hitbox(bounds, HitboxBehavior::Normal);
                 let found = view.update(cx, |this, cx| this.corner_view(bounds, window, cx)).unwrap_or_default();
-                let mut own = None;
+                let words = view.update(cx, |this, cx| this.words_view(window, cx)).unwrap_or_default();
+                let (mut own, mut said) = (None, None);
                 let mut pills = Vec::new();
+                for (mut pill, place, here) in words {
+                    if here {
+                        said = Some(window.insert_hitbox(place, HitboxBehavior::BlockMouse));
+                    }
+                    pill.prepaint_as_root(place.origin, place.size.into(), window, cx);
+                    pills.push(pill);
+                }
                 for (mut pill, place) in found {
                     own = Some(window.insert_hitbox(place, HitboxBehavior::BlockMouse));
                     pill.prepaint_as_root(place.origin, place.size.into(), window, cx);
                     pills.push(pill);
                 }
-                (under, own, pills)
+                (under, [own, said], pills)
             },
-            move |_, (under, own, mut pills), window, cx| {
+            move |_, (under, [own, said], mut pills), window, cx| {
                 for pill in &mut pills {
                     pill.paint(window, cx);
                 }
@@ -547,7 +687,8 @@ impl Rustgram {
                         return;
                     }
                     let on_button = own.as_ref().is_some_and(|own| own.is_hovered(window));
-                    let over = (on_button || under.is_hovered(window)) && event.pressed_button.is_none();
+                    let on_words = said.as_ref().is_some_and(|said| said.is_hovered(window));
+                    let over = (on_button || on_words || under.is_hovered(window)) && event.pressed_button.is_none();
                     let at = over.then_some(event.position);
                     let _ = mouse.update(cx, |this, cx| this.corner_mouse(at, on_button, cx));
                 });
@@ -563,7 +704,7 @@ impl Rustgram {
         let box_menu = self.passing.ways.or(self.passing.mark.map(|(_, at)| at));
         let others = [self.passing.menu, box_menu, self.pins.menu, self.link_bar.menu];
         let corner = self.bar.shown.corner.borrow();
-        self.attaching.open || corner.menu.is_some() || corner.tag.is_some() || others.iter().any(Option::is_some)
+        self.attaching.open || self.talks.menu.is_some() || corner.menu.is_some() || corner.tag.is_some() || others.iter().any(Option::is_some)
     }
 
     pub fn close_corner_menu(&mut self) -> bool {
@@ -573,6 +714,7 @@ impl Rustgram {
         drop(corner);
         (self.passing.menu, self.pins.menu, self.link_bar.menu) = (None, None, None);
         (self.passing.ways, self.passing.mark) = (None, None);
+        self.talks.menu = None;
         self.attach_close();
         had
     }
@@ -645,6 +787,18 @@ mod tests {
         corner.leave();
         corner.mouse(point(px(150.), px(110.)), over(true), after(1000));
         assert_eq!(corner.ask(), Some(5));
+        // The words come at once in a bubble and wait a little before they go;
+        // in another row there are others.
+        let mut corner = Corner::default();
+        assert!(!corner.speak(Some((5, false)), after(0)) && corner.spoken().is_none());
+        assert!(corner.speak(Some((5, true)), after(0)) && corner.spoken() == Some(5));
+        corner.speak(Some((5, false)), after(100));
+        assert!(!corner.tick(after(399)) && corner.tick(after(400)) && corner.spoken().is_none());
+        corner.speak(Some((5, true)), after(500));
+        assert!(corner.speak(Some((6, true)), after(510)) && corner.spoken() == Some(6));
+        assert!(corner.speak(None, after(520)) && corner.spoken().is_none() && corner.next().is_none());
+        // They end 25 beside the bubble less half of their width, 2 above its top.
+        assert_eq!(worded(body, 60.).center(), point(px(265.), px(98.)));
         // Seven of them: six more of 28 and the ends, of which 100 are seen.
         assert_eq!((added(1), added(3), added(7)), ((0., 0.), (60., 60.), (100., 172.)));
     }

@@ -74,7 +74,8 @@ impl Rustgram {
         if boxed == self.photos.is_empty() {
             return;
         }
-        let free = self.can_write()
+        let free = !crate::app::carry_out::own()
+            && self.can_write()
             && self.dialog.is_none()
             && !self.viewer_covers()
             && self.editor_focus(cx).is_none();
@@ -111,7 +112,7 @@ impl Rustgram {
             if let Some(window) = window {
                 if self.photos.is_empty() {
                     let spot = self.list.viewport_bounds();
-                    let top = px(crate::ui::TITLE);
+                    let top = px(crate::ui::title_height());
                     let room = gpui::size(spot.size.width, window.viewport_size().height - top);
                     dropping.room.set(Bounds::new(gpui::point(spot.left(), top), room));
                 }

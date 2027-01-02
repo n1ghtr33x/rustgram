@@ -3,6 +3,7 @@
 
 use crate::kit::lang::t;
 use crate::{
+    app::carry_out::{self, Load},
     chats::{
         moving::{Shift, give_way},
         rows::photo_of,
@@ -10,13 +11,13 @@ use crate::{
     kit::anim,
     kit::theme::c,
     media::attach::Source,
-    messages::forward::Parcel,
-    telegram::model::{ALL, Folder, Message},
+    messages::{batch::transcript, forward::Parcel},
+    telegram::model::{ALL, Folder, MediaKind, Message},
     ui::{RowContext, Rustgram, badge},
 };
 use gpui::{
-    AnyElement, Bounds, Canvas, Context, CursorStyle, Div, DragMoveEvent, Empty, ExternalPaths, Pixels, Point, Stateful,
-    Task, Window, anchored, canvas, deferred, div, point, prelude::*, px,
+    AnyElement, Bounds, Canvas, Context, CursorStyle, Div, DragMoveEvent, Empty, ExternalPaths, MouseButton,
+    MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Point, Stateful, Task, Window, anchored, canvas, deferred, div, point, prelude::*, px,
 };
 use std::{cell::RefCell, collections::{BTreeSet, HashMap}, rc::Rc, time::Duration};
 use tdlib_rs::functions;
@@ -49,12 +50,24 @@ struct Lifted {
 pub struct Pulled(Rc<BTreeSet<i64>>);
 
 /// Lets the mouse pull `ids` by an element of a message: HistoryInner::prepareDrag.
-// ponytail: only into the list of this window, the words of a message do not
-// go to other programs.
 pub fn pulls(el: Stateful<Div>, ids: Rc<BTreeSet<i64>>, row: &RowContext) -> Stateful<Div> {
-    let view = row.view.clone();
-    el.on_drag(Pulled(ids), move |pulled, _, window, cx| {
-        let free = view.update(cx, |this, cx| this.pull_begins(&pulled.0, cx)).unwrap_or(false);
+    let (view, held) = (row.view.clone(), row.view.clone());
+    el.on_mouse_up(MouseButton::Left, move |event, window, cx| {
+        // startDragDistance: for GPUI two pixels are a drag already, and a click
+        // that has slid so far would do nothing.
+        let from = held.update(cx, |this, _| this.chat_list.carry.from.take()).ok().flatten();
+        if cx.has_active_drag() && from.is_some_and(|from| (event.position - from).magnitude() < LIFT.into()) {
+            let &MouseUpEvent { button, position, modifiers, .. } = event;
+            window.defer(cx, move |window, cx| {
+                let down = MouseDownEvent { button, position, modifiers, click_count: 1, first_mouse: false };
+                window.dispatch_event(PlatformInput::MouseDown(down), cx);
+                window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count: 1 }), cx);
+            });
+        }
+    })
+    .on_drag(Pulled(ids), move |pulled, _, window, cx| {
+        let from = window.mouse_position();
+        let free = view.update(cx, |this, cx| this.pull_begins(&pulled.0, from, cx)).unwrap_or(false);
         window.defer(cx, move |window, cx| {
             match free {
                 true => cx.set_active_drag_cursor_style(CursorStyle::OperationNotAllowed, window),
@@ -80,6 +93,8 @@ pub struct Carry {
     over: Option<(i64, Point<Pixels>, Task<()>)>,
     /// Messages are held over the list: `_dragInScroll`
     offered: bool,
+    /// Where the drag of them has begun
+    from: Option<Point<Pixels>>,
 }
 
 /// Whether a pressed chat has gone far enough to be carried away
@@ -322,11 +337,11 @@ impl Rustgram {
 
     /// Whether messages of the open chat may be pulled out of it. A drag that
     /// begins beside the bubble of a chosen message goes on to choose.
-    fn pull_begins(&mut self, ids: &BTreeSet<i64>, cx: &mut Context<Self>) -> bool {
+    fn pull_begins(&mut self, ids: &BTreeSet<i64>, from: Point<Pixels>, cx: &mut Context<Self>) -> bool {
         if ids.iter().any(|id| self.is_kept(*id)) || !self.chosen.held_inside() {
             return false;
         }
-        self.chat_list.carry.offered = false;
+        (self.chat_list.carry.offered, self.chat_list.carry.from) = (false, Some(from));
         self.selecting.borrow_mut().clear();
         self.chosen_cancel(cx);
         true
@@ -342,6 +357,53 @@ impl Rustgram {
                 cx.notify();
             }
         }))
+    }
+
+    /// The messages are pulled out of the window: other programs get their files
+    /// or, if one of them has none, their words.
+    pub fn messages_leave(&mut self, event: &DragMoveEvent<Pulled>, window: &mut Window, cx: &mut Context<Self>) {
+        if Bounds::new(Point::default(), window.viewport_size()).contains(&event.event.position) {
+            return;
+        }
+        let ids = event.drag(cx).0.clone();
+        self.chat_list.carry.offered = false;
+        window.defer(cx, |window, cx| _ = cx.stop_active_drag(window));
+        let Some(from) = self.selected.and_then(|id| self.chat(id)) else { return };
+        // Of what is protected or disappears not even the words go out.
+        if ids.iter().any(|id| self.is_file_kept(from.id, *id)) {
+            return;
+        }
+        let messages = from.messages.iter().filter(|one| ids.contains(&one.id)).cloned().collect();
+        // By the time of the answer the button may be up, or down for something else.
+        let gesture = carry_out::gesture();
+        self.rights_of(messages, window, cx, move |this, chat, messages, rights, window, _| {
+            let files = messages.iter().zip(&rights).map(|(message, rights)| {
+                this.file_outside(message).filter(|_| rights.save)
+            });
+            let files = files.collect::<Option<Vec<_>>>().filter(|files| !files.is_empty());
+            let words = || Some(transcript(&messages)).filter(|words| !words.is_empty() && rights.iter().all(|right| right.copy));
+            if let Some(load) = files.map(Load::Files).or_else(|| words().map(Load::Words)) {
+                carry_out::begin(window, load, carry_out::From { account: this.number, chat, ids }, gesture);
+            }
+        });
+    }
+
+    /// The file of a message for other programs. What is under a spoiler stays here.
+    fn file_outside(&self, message: &Message) -> Option<std::path::PathBuf> {
+        let media = message.media.as_ref();
+        let stays = media.is_some_and(|media| media.veiled || media.kind == MediaKind::Sticker);
+        self.message_file(message).or_else(|| self.picture_file(message)).filter(|_| !stays)
+    }
+
+    /// The selected words are pulled out of their message.
+    pub fn words_leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.chosen_cancel(cx);
+        // The words may be of another chat than the open one.
+        let (chat, message) = self.selecting.borrow().key();
+        let kept = self.is_file_kept(chat, message);
+        if let Some(words) = self.selected_text().filter(|_| !kept) {
+            carry_out::begin(window, Load::Words(words), Default::default(), carry_out::gesture());
+        }
     }
 
     /// Messages can be dropped on the row of a chat or, with `topic`, of a
@@ -413,6 +475,10 @@ impl Rustgram {
         row.drag_over::<ExternalPaths>(|el, _, _, _| el.bg(c("dialogsBgOver")))
             .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<ExternalPaths>, window, cx| {
                 let at = event.event.position;
+                // _dragForward: messages wait for the drop and open nothing.
+                if carry_out::own() {
+                    return;
+                }
                 let over = &mut this.chat_list.carry.over;
                 let same = over.as_ref().is_some_and(|(chat, ..)| *chat == id);
                 if !event.bounds.contains(&at) {
@@ -438,6 +504,12 @@ impl Rustgram {
             .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
                 cx.stop_propagation();
                 this.chat_list.carry.over = None;
+                if carry_out::own() {
+                    if let Some(ids) = carry_out::dropped(this.number, this.selected) {
+                        this.drop_messages(&ids, (id, 0), window, cx);
+                    }
+                    return;
+                }
                 this.open(id, window, cx);
                 this.attach_there(id, paths.paths().iter().cloned().map(Source::File).collect(), window, cx);
                 cx.notify();

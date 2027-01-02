@@ -83,6 +83,9 @@ pub struct Bill {
     pub busy: Option<Instant>,
     /// What went wrong, or that nothing is known
     pub told: Option<String>,
+    /// Nobody knows how the last payment has ended. Nothing more is paid from
+    /// here before Telegram has told how things stand.
+    pub lost: bool,
     /// The window of the mini app that has asked, and how it calls the invoice
     pub slug: Option<(u64, String)>,
 }
@@ -107,6 +110,8 @@ pub enum Page {
     Earn(Box<earn::Earn>),
     Withdraw(earn::Withdraw),
     Gift(Box<crate::gifts::Page>),
+    /// Everything about Telegram Premium: src/premium
+    Premium(Box<crate::premium::Sheet>),
 }
 
 /// A question whether to give stars for something. SendCreditsBox and
@@ -143,8 +148,13 @@ pub enum Then {
 impl Bill {
     /// What makes two of them the same box
     pub fn kind(&self) -> impl PartialEq + use<> {
-        let gift = if let Page::Gift(page) = &self.page { Some(std::mem::discriminant(&**page)) } else { None };
-        (std::mem::discriminant(&self.page), gift)
+        // Which of the pages about gifts or Premium it is
+        let inner = match &self.page {
+            Page::Gift(page) => (Some(std::mem::discriminant(&**page)), None),
+            Page::Premium(sheet) => (None, Some(std::mem::discriminant(&**sheet))),
+            _ => (None, None),
+        };
+        (std::mem::discriminant(&self.page), inner)
     }
 
     /// Where the keys go when it opens
@@ -166,6 +176,52 @@ impl Bill {
 
     pub fn is_invoice(&self) -> bool {
         matches!(self.page, Page::Invoice(_))
+    }
+
+    pub fn new(serial: u64, page: Page) -> Self {
+        Self { serial, page, since: Instant::now(), busy: None, told: None, lost: false, slug: None }
+    }
+
+    /// Whether the main button may do its work now. A page or a message may
+    /// have opened the box under the mouse, so the first moment does not
+    /// count, and neither does a press before the last one is answered.
+    pub fn may_press(&mut self) -> bool {
+        if self.busy.is_some() {
+            return false;
+        }
+        if self.since.elapsed() < GRACE {
+            // Whoever clicks without a pause has not read it yet.
+            self.since = Instant::now();
+            return false;
+        }
+        if !self.lost {
+            self.told = None;
+        }
+        true
+    }
+
+    /// What was sent is answered.
+    fn tell(&mut self, text: String) {
+        (self.told, self.busy) = (Some(text), None);
+        // The words are read before the button can be pressed again.
+        self.since = Instant::now();
+    }
+
+    /// Something could not be read. What is on its way to Telegram goes on,
+    /// and words about how that has ended stay.
+    pub fn tell_unread(&mut self, text: String) {
+        self.told.get_or_insert(text);
+    }
+
+    /// The answer to a payment was lost: how things stand is asked now, and
+    /// until that is known the button pays nothing.
+    pub fn lose(&mut self, text: String) {
+        (self.told, self.lost, self.busy) = (Some(text), true, Some(Instant::now()));
+    }
+
+    /// That question was answered, or not.
+    pub fn found(&mut self, known: bool) {
+        (self.lost, self.busy, self.since) = (self.lost && !known, None, Instant::now());
     }
 }
 
@@ -221,7 +277,7 @@ impl Rustgram {
             return 0;
         }
         let serial = SERIAL.fetch_add(1, Ordering::Relaxed) + 1;
-        let bill = Bill { serial, page, since: Instant::now(), busy: None, told: None, slug };
+        let bill = Bill { slug, ..Bill::new(serial, page) };
         self.ask(Dialog::Pay(Box::new(bill)), window, cx);
         serial
     }
@@ -289,31 +345,27 @@ impl Rustgram {
     pub fn star_tell(&mut self, serial: u64, text: String, cx: &mut Context<Self>) {
         match self.star_bill(serial) {
             Some(bill) => {
-                (bill.told, bill.busy) = (Some(text), None);
-                // The words are read before the button can be pressed again.
-                bill.since = Instant::now();
+                bill.tell(text);
                 cx.notify();
             }
             None => self.notify_user(text, cx),
         }
     }
 
-    /// Whether the main button of a box may do its work now. A page or a
-    /// message may have opened the box under the mouse, so the first moment
-    /// does not count, and neither does a press before the last one is answered.
+    /// The same for what was only to be read for the box
+    pub fn star_unread(&mut self, serial: u64, error: &Error, cx: &mut Context<Self>) {
+        if let Some(bill) = self.star_bill(serial) {
+            bill.tell_unread(crate::settings::account::explain(&error.message));
+            cx.notify();
+        }
+    }
+
     fn star_may_press(&mut self, serial: u64, cx: &mut Context<Self>) -> bool {
-        let Some(bill) = self.star_bill(serial) else { return false };
-        if bill.busy.is_some() {
-            return false;
+        let may = self.star_bill(serial).is_some_and(Bill::may_press);
+        if may {
+            cx.notify();
         }
-        if bill.since.elapsed() < GRACE {
-            // Whoever clicks without a pause has not read it yet.
-            bill.since = Instant::now();
-            return false;
-        }
-        bill.told = None;
-        cx.notify();
-        true
+        may
     }
 
     /// The main button of a box was pressed.
@@ -331,6 +383,7 @@ impl Rustgram {
             Page::Fee(fee) => self.star_drop_fee(serial, fee, window, cx),
             Page::Withdraw(withdraw) => self.star_withdraw(serial, withdraw, window, cx),
             Page::Gift(page) => self.gift_press(serial, *page, window, cx),
+            Page::Premium(sheet) => self.premium_press(serial, *sheet, window, cx),
             Page::TopUp(_) | Page::Friends(_) | Page::Deal(_) | Page::Earn(_) => self.star_close(serial, window, cx),
         }
     }
@@ -354,7 +407,8 @@ impl Rustgram {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PATIENCE).await;
             let _ = this.update(cx, |this, cx| {
-                if let Some(bill) = this.star_bill(serial).filter(|bill| bill.busy == Some(began)) {
+                // What is not known about the last payment is more than that.
+                if let Some(bill) = this.star_bill(serial).filter(|bill| bill.busy == Some(began) && !bill.lost) {
                     bill.told = Some(t("own_star_no_answer").into());
                     cx.notify();
                 }
@@ -365,7 +419,10 @@ impl Rustgram {
             let mut left = Some((request.await, done));
             let _ = this.update_in(cx, |this, window, cx| {
                 if let Some(bill) = this.star_bill(serial) {
-                    (bill.busy, bill.told) = (None, None);
+                    bill.busy = None;
+                    if !bill.lost {
+                        bill.told = None;
+                    }
                 }
                 if let Some((answer, done)) = left.take() {
                     done(this, answer, window, cx);
@@ -413,6 +470,11 @@ impl Rustgram {
     /// the new one, and it takes another press to pay that.
     fn star_renew(&mut self, serial: u64, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         let invoice = match &page {
+            Page::Invoice(check) if check.draft != 0 => {
+                self.star_close(serial, window, cx);
+                self.raffle_new_bill(check.draft, check.invoice(), window, cx);
+                return self.notify_user(t("own_star_stale").into(), cx);
+            }
             Page::Spend(Spend { what: What::Form { invoice, .. }, .. }) => invoice.clone(),
             Page::Invoice(check) => check.invoice(),
             _ => return self.star_tell(serial, t("own_star_stale").into(), cx),
@@ -509,6 +571,7 @@ impl Rustgram {
             Page::Earn(earn) => self.earn_box(bill, earn, cx),
             Page::Withdraw(withdraw) => self.withdraw_box(bill, withdraw, cx),
             Page::Gift(page) => self.gift_box(bill, page, cx),
+            Page::Premium(sheet) => self.premium_box(bill, sheet, cx),
         }
     }
 
@@ -597,7 +660,16 @@ pub fn big_button(id: &'static str, label: &str, busy: bool) -> Stateful<Div> {
 }
 
 /// boxTitleClose
-fn cross(serial: u64, cx: &mut Context<Rustgram>) -> Stateful<Div> {
+pub fn cross(serial: u64, cx: &mut Context<Rustgram>) -> Stateful<Div> {
+    cross_of(serial, "boxTitleCloseFg", cx)
+}
+
+/// The same over a colour of its own
+pub fn cross_of(serial: u64, color: &'static str, cx: &mut Context<Rustgram>) -> Stateful<Div> {
+    cross_sign(color).on_click(cx.listener(move |this, _, window, cx| this.star_close(serial, window, cx)))
+}
+
+pub fn cross_sign(color: &'static str) -> Stateful<Div> {
     div()
         .id("star-cross")
         .absolute()
@@ -610,8 +682,7 @@ fn cross(serial: u64, cx: &mut Context<Rustgram>) -> Stateful<Div> {
         .justify_center()
         .cursor_pointer()
         .hover(|s| s.bg(c("windowBgOver")))
-        .child(icon("box_button_close", c("boxTitleCloseFg"), pixels()))
-        .on_click(cx.listener(move |this, _, window, cx| this.star_close(serial, window, cx)))
+        .child(icon("box_button_close", c(color), pixels()))
 }
 
 /// boostCenteredTitle
@@ -673,6 +744,38 @@ mod tests {
         assert!(Paying::begin(1, &invoice("b")).is_some() && Paying::begin(2, &invoice("a")).is_some());
         drop(first);
         assert!(Paying::begin(1, &invoice("a")).is_some());
+    }
+
+    /// A box that is open for a while already
+    fn read(serial: u64) -> Bill {
+        let since = Instant::now().checked_sub(GRACE * 2).unwrap();
+        Bill { since, ..Bill::new(serial, Page::Premium(Box::new(crate::premium::Sheet::Boost(Default::default())))) }
+    }
+
+    #[test]
+    fn what_could_not_be_read_says_nothing_about_a_payment() {
+        let mut bill = read(1);
+        bill.busy = Some(Instant::now());
+        bill.tell_unread("offline".into());
+        // The request goes on, and its button still waits.
+        assert!(bill.busy.is_some() && !bill.may_press());
+        bill.tell("unknown".into());
+        assert!(bill.busy.is_none());
+        bill.tell_unread("offline".into());
+        assert_eq!(bill.told.as_deref(), Some("unknown"));
+    }
+
+    #[test]
+    fn a_lost_payment_is_looked_at_before_the_next_one() {
+        let mut bill = read(1);
+        bill.lose("unknown".into());
+        assert!(!bill.may_press());
+        bill.found(false);
+        bill.since = read(1).since;
+        // The press asks again, and the words stay.
+        assert!(bill.may_press() && bill.lost && bill.told.is_some());
+        bill.found(true);
+        assert!(!bill.lost && bill.busy.is_none() && bill.told.is_some() && !bill.may_press());
     }
 
     #[test]

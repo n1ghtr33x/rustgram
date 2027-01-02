@@ -65,6 +65,8 @@ pub struct Proxies {
     /// How long an answer takes in seconds, or nothing if there is none
     pings: HashMap<i32, Option<f64>>,
     edit: Option<Edit>,
+    /// Those deleted in this box, and where they stood: they can come back.
+    dropped: Vec<(usize, types::AddedProxy)>,
     /// The one whose buttons are shown: Edit, Share, QR and Delete
     open: Option<i32>,
     /// All of them are deleted with one more click
@@ -78,6 +80,27 @@ impl Proxies {
     /// edited while the old one was asked.
     fn has(&self, asked: &types::AddedProxy) -> bool {
         self.list.iter().flatten().any(|added| added.id == asked.id && added.proxy == asked.proxy)
+    }
+
+    /// The list together with those just deleted, and whether each is there.
+    fn shown(&self) -> Vec<(bool, &types::AddedProxy)> {
+        let mut shown: Vec<_> = self.list.iter().flatten().map(|added| (true, added)).collect();
+        for (at, gone) in &self.dropped {
+            // It may have come back in another way.
+            if !shown.iter().any(|(_, added)| added.proxy == gone.proxy) {
+                shown.insert((*at).min(shown.len()), (false, gone));
+            }
+        }
+        shown
+    }
+
+    fn remove(&mut self, id: i32) {
+        let found = self.shown().iter().position(|(there, added)| *there && added.id == id);
+        let Some((at, list)) = found.zip(self.list.as_mut()) else { return };
+        let gone = list.extract_if(.., |added| added.id == id).next().expect("it has just been found");
+        self.dropped.retain(|(_, old)| old.proxy != gone.proxy);
+        self.dropped.push((at, gone));
+        self.dropped.sort_by_key(|(at, _)| *at);
     }
 }
 
@@ -345,12 +368,15 @@ impl Rustgram {
             return;
         }
         proxies.sure = false;
-        let list = proxies.list.replace(Vec::new()).unwrap_or_default();
+        let list: Vec<_> = proxies.list.iter().flatten().map(|added| added.id).collect();
+        for id in &list {
+            proxies.remove(*id);
+        }
         self.proxy_system(false, cx);
         let Some(client) = self.client() else { return };
         self.change_proxies(cx, async move {
-            for added in list {
-                functions::remove_proxy(added.id, client).await?;
+            for id in list {
+                functions::remove_proxy(id, client).await?;
             }
             Ok(())
         });
@@ -366,13 +392,29 @@ impl Rustgram {
     }
 
     fn drop_proxy(&mut self, id: i32, cx: &mut Context<Self>) {
-        if let Some(list) = self.proxies().and_then(|proxies| proxies.list.as_mut()) {
-            list.retain(|added| added.id != id);
+        if let Some(proxies) = self.proxies() {
+            proxies.remove(id);
         }
         if let Some(client) = self.td.as_ref().map(|td| td.client) {
             self.change_proxies(cx, functions::remove_proxy(id, client));
         }
         cx.notify();
+    }
+
+    /// Puts a proxy back that was deleted in this box: restoreItem. If it was
+    /// on and nothing has taken its place, it is on again.
+    fn restore_proxy(&mut self, id: i32, cx: &mut Context<Self>) {
+        let (client, system) = (self.client(), self.layout.proxy_system);
+        let Some(proxies) = self.proxies() else { return };
+        let Some((at, mut gone)) = proxies.dropped.iter().find(|(_, gone)| gone.id == id).cloned() else { return };
+        let list = proxies.list.get_or_insert_default();
+        gone.is_enabled &= !system && !list.iter().any(|added| added.is_enabled);
+        cx.notify();
+        match client {
+            // The box shows it as deleted until Telegram has it again.
+            Some(client) => self.change_proxies(cx, functions::add_proxy(gone.proxy, gone.is_enabled, client)),
+            None => list.insert(at.min(list.len()), gone),
+        }
     }
 
     /// Saves a proxy and connects through it.
@@ -491,7 +533,7 @@ impl Rustgram {
             let link = div().id(id).px(px(4.)).rounded(px(4.)).cursor_pointer().text_color(c(color)).child(words);
             crate::ui::key_stop(link, "windowBgOver")
         };
-        let rows = list.iter().map(|added| {
+        let rows = proxies.shown().into_iter().map(|(there, added)| {
             let id = added.id;
             // A proxy that is on tells how it goes, the others only whether they answer.
             let state = match proxies.pings.get(&id) {
@@ -502,6 +544,7 @@ impl Rustgram {
                 Some(Some(time)) => say("own_answers_in_ms", &[("round", &(time * 1000.).round())]),
             };
             let about = format!("{}, {state}", Kind::of(&added.proxy.r#type).label());
+            let server = format!("{}:{}", added.proxy.server, added.proxy.port);
             let open = proxies.open == Some(id);
             let key = id as u64;
             let (one, sent) = (added.clone(), added.proxy.clone());
@@ -531,7 +574,18 @@ impl Rustgram {
                             .on_click(cx.listener(move |this, _, _, cx| this.drop_proxy(id, cx))),
                     )
             });
-            let row = line(("proxy", key))
+            let row = line(("proxy", key));
+            if !there {
+                let words = div().flex_1().min_w_0().opacity(0.4); // stickersRowDisabledOpacity
+                let name = div().truncate().font_weight(FontWeight::SEMIBOLD).child(server);
+                let about = div().truncate().text_color(dim).child(Kind::of(&added.proxy.r#type).label());
+                let back = link(("proxy-back", key), t("lng_proxy_menu_restore"), "windowActiveTextFg")
+                    .flex_none()
+                    .on_click(cx.listener(move |this, _, _, cx| this.restore_proxy(id, cx)));
+                // The space of the radio button, so that the names stay in line
+                return div().flex_none().child(row.cursor_default().pl(px(58.)).child(words.child(name).child(about)).child(back));
+            }
+            let row = row
                 .child(crate::kit::toggles::radio("radio", added.is_enabled))
                 .child(
                     div()
@@ -541,7 +595,7 @@ impl Rustgram {
                             div()
                                 .truncate()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(format!("{}:{}", added.proxy.server, added.proxy.port)),
+                                .child(server),
                         )
                         .child(div().truncate().text_color(dim).child(about)),
                 )
@@ -655,6 +709,29 @@ mod tests {
         assert!(proxies.has(&added(1, "a")) && !proxies.has(&added(1, "b")) && !proxies.has(&added(3, "a")));
         proxies.list = Some(vec![added(1, "c")]);
         assert!(!proxies.has(&added(1, "a")));
+    }
+
+    #[test]
+    fn what_was_deleted_is_shown_where_it_stood() {
+        let added = |id: i32| {
+            let proxy = made(Kind::Http, &format!("s{id}"), "1", ("", ""), "").unwrap();
+            types::AddedProxy { id, last_used_date: 0, is_enabled: false, proxy }
+        };
+        let see = |proxies: &Proxies| {
+            proxies.shown().iter().map(|(there, added)| if *there { added.id } else { -added.id }).collect::<Vec<_>>()
+        };
+        let mut proxies = Proxies { list: Some([1, 2, 3].map(added).into()), ..Proxies::default() };
+        proxies.remove(2);
+        proxies.remove(1);
+        assert_eq!(see(&proxies), [-1, -2, 3]);
+        proxies.remove(3);
+        proxies.remove(3);
+        assert_eq!(see(&proxies), [-1, -2, -3]);
+        // It is back under another number, and at the end, where Telegram puts it.
+        proxies.list = Some(vec![types::AddedProxy { id: 9, ..added(2) }]);
+        assert_eq!(see(&proxies), [-1, 9, -3]);
+        proxies.remove(9);
+        assert_eq!(see(&proxies), [-1, -9, -3]);
     }
 
     #[test]

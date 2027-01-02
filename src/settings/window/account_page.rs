@@ -503,18 +503,17 @@ impl Rustgram {
                 t("lng_profile_bot_emoji_status_access"),
                 if self.may_have_status() { t("lng_folder_archive_select") } else { t("own_premium_is_needed") }.into(),
             )
-            .when(self.may_have_status(), |el| {
-                el.on_click(cx.listener(|this, _, window, cx| this.ask_status(window, cx)))
-            })
+            .on_click(cx.listener(|this, _, window, cx| match this.may_have_status() {
+                true => this.ask_status(window, cx),
+                false => this.premium_needed("emoji_status", t("lng_premium_summary_about_emoji_status").into(), cx),
+            }))
             .into_any_element(),
             row(
                 "account-color",
                 t("lng_settings_theme_name_color"),
                 if self.may_have_status() { t("lng_folder_archive_select") } else { t("own_premium_is_needed") }.into(),
             )
-            .when(self.may_have_status(), |el| {
-                el.on_click(cx.listener(|this, _, window, cx| this.ask_color(window, cx)))
-            })
+            .on_click(cx.listener(|this, _, window, cx| this.ask_colors(None, window, cx)))
             .into_any_element(),
             row(
                 "account-channel",

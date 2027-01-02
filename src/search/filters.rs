@@ -168,7 +168,7 @@ impl Filters {
         const DAY: i64 = 86400;
         match self.period {
             Period::Any => 0,
-            Period::Today => model::day(now) * DAY - model::utc_offset(),
+            Period::Today => model::from_local(model::day(now) * DAY),
             Period::Week => now - 7 * DAY,
             Period::Month => now - 30 * DAY,
             Period::Year => now - 365 * DAY,

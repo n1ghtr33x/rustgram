@@ -309,6 +309,10 @@ msgFileThumbLinkInFg: #e08a6d;
 msgFileThumbLinkInFgSelected: #e08a6d;
 msgFileThumbLinkOutFg: #e08a6d;
 msgFileThumbLinkOutFgSelected: #e08a6d;
+// What belongs to Telegram Premium
+premiumButtonBg1: #e0a458;
+premiumButtonBg2: #d97757;
+premiumButtonBg3: #b0568a;
 // The answers and the viewers of a story
 groupCallActiveFg: #d97757;
 groupCallMembersBgRipple: windowBgRipple;

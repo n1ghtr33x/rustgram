@@ -6,6 +6,7 @@ use crate::{
     kit::field::field,
     kit::scroll::scrolled,
     messages::later::small,
+    premium::boost::Need,
     settings::window::{danger, gap, note, page_row, toggle_named},
 };
 use gpui::{SharedString, Stateful};
@@ -253,6 +254,21 @@ impl Rustgram {
                     cx.listener(move |this, _, window, cx| this.set_forum(chat, true, !tabs, window, cx)),
                 ));
             }
+        }
+        if power.info && large {
+            let name = t("lng_edit_channel_color");
+            let row = page_row("colors", "menu_palette", name, String::new(), scale);
+            kinds.push(row.on_click(cx.listener(move |this, _, window, cx| this.ask_colors(Some(chat), window, cx))));
+        }
+        if power.info && channel {
+            let on = extra.translate;
+            let row = switch("extra-translate", "menu_translate", "lng_edit_autotranslate", on);
+            kinds.push(row.on_click(cx.listener(move |this, _, window, cx| match on {
+                true => this.set_extra(chat, Rare::Translate, false, window, cx),
+                false => this.boost_gate(chat, Need::Translate, window, cx, move |this, window, cx| {
+                    this.set_extra(chat, Rare::Translate, true, window, cx)
+                }),
+            })));
         }
         let mut signs = None;
         if power.info && channel {

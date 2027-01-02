@@ -540,8 +540,7 @@ impl Rustgram {
                 let title = t("lng_rights_chat_banned_until_header");
                 this.ask_when_then(
                     title,
-                    |this, until, window, cx| {
-                        this.close_dialog(window, cx);
+                    |this, until, _, cx| {
                         if let Some(manage) = this.manage() {
                             manage.until = until;
                         }

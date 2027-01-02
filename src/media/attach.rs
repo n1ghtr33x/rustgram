@@ -402,6 +402,16 @@ impl Rustgram {
         if sources.is_empty() || !may || self.editor_focus(cx).is_some() {
             return;
         }
+        // FileSizeLimitBox
+        let most = crate::premium::limits::FILE[usize::from(self.has_premium())];
+        let (all, big) = (sources.len(), |path: &PathBuf| fs::metadata(path).is_ok_and(|meta| meta.len() > most));
+        sources.retain(|source| !matches!(source, Source::File(path) if big(path)));
+        if sources.len() < all {
+            self.premium_limit(crate::premium::limits::Kind::File, cx);
+        }
+        if sources.is_empty() {
+            return;
+        }
         let edited = self.editing.as_ref().filter(|_| self.story.is_none());
         let swap = edited.is_some_and(crate::telegram::model::Message::may_swap);
         if swap {

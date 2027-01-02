@@ -206,8 +206,10 @@ impl Shell {
             async {}
         })
         .detach();
+        crate::app::native::listen(window);
         // The passcode closes the other windows at once, drawn or not.
         cx.observe_in(&cx.entity(), window, |shell, _, window, cx| {
+            crate::app::taskbar::cover(window);
             shell.rooms_lock(window, cx);
             for view in shell.views().cloned().collect::<Vec<_>>() {
                 shell.call_window(&view, window, cx);
@@ -314,9 +316,11 @@ impl Shell {
         }
         match ask {
             Ask::Lock => self.lock(window, cx),
-            Ask::Restart => self.view().update(cx, |this, cx| match crate::app::restart::start() {
-                Ok(()) => this.quit(window, cx),
-                Err(error) => this.notify_user(say("own_restart_failed", &[("error", &error)]), cx),
+            Ask::Restart => self.view().update(cx, |this, cx| {
+                // It may be another window that wants it.
+                if this.quit_for(true, window, cx) {
+                    crate::app::tray::show(window, cx);
+                }
             }),
             Ask::Ready => self.signed_in(at, window, cx),
             Ask::Gone => self.gone(at, window, cx),
@@ -617,6 +621,7 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::kit::scale::keep(window, cx);
+        crate::app::native::keep_frame(window, cx);
         match self.lock_page(window, cx) {
             Some(page) => page,
             None => div().size_full().relative().child(self.view()).children(self.rooms_offer(window.scale_factor(), cx)),

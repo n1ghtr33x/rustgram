@@ -9,7 +9,9 @@
 use colorize::{Colorizer, Rgba, Scheme, hex, rgb};
 use gpui::{Hsla, WindowAppearance, rgba};
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet, HashMap},
+    rc::Rc,
     sync::{
         LazyLock, RwLock,
         atomic::{AtomicBool, AtomicU32, Ordering},
@@ -148,16 +150,10 @@ static SYSTEM_ACCENT: LazyLock<AtomicU32> = LazyLock::new(|| AtomicU32::new(read
 
 /// The accent colour of Windows, as its window manager keeps it
 fn read_system_accent() -> u32 {
-    use windows::{
-        Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW},
-        core::w,
-    };
-    let (mut color, mut size) = (0u32, 4u32);
-    let (key, name) = (w!("Software\\Microsoft\\Windows\\DWM"), w!("AccentColor"));
-    let to = Some((&raw mut color).cast());
-    let read = unsafe { RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, None, to, Some(&mut size)) };
+    use windows::core::w;
+    let found = crate::app::protocol::number(w!("Software\\Microsoft\\Windows\\DWM"), w!("AccentColor"));
     // It is kept as opacity, blue, green and red.
-    if read.is_ok() { color.swap_bytes() >> 8 } else { u32::MAX }
+    found.map_or(u32::MAX, |color| color.swap_bytes() >> 8)
 }
 
 /// SystemAccentColor
@@ -360,8 +356,42 @@ fn resolve(base: &Raw, theme: &Raw, name: &str, depth: usize) -> Option<(Rgba, b
     hex(value).map(|color| (color, false)).or_else(|| next(value))
 }
 
+thread_local! {
+    /// The colours of `under`, while something is drawn with them, and the
+    /// last ones that were made for it
+    static UNDER: RefCell<Option<Rc<Colors>>> = const { RefCell::new(None) };
+    static MADE: RefCell<Option<(Themes, Rc<Colors>)>> = const { RefCell::new(None) };
+}
+
+/// Draws with the colours of the day or of the night, whichever is on:
+/// ChatStyle::applyCustomPalette. Only what asks for its colours at once has them.
+pub fn under<T>(dark: bool, draw: impl FnOnce() -> T) -> T {
+    let set = *SET.read().unwrap();
+    if dark == set.dark {
+        return draw();
+    }
+    let themes = Themes { dark, ..set };
+    let colors = MADE.with_borrow_mut(|made| match made {
+        Some((of, colors)) if *of == themes => colors.clone(),
+        _ => made.insert((themes, Rc::new(themes.colors()))).1.clone(),
+    });
+    /// Takes the colours off again, whatever happens while they are on.
+    struct Off;
+    impl Drop for Off {
+        fn drop(&mut self) {
+            UNDER.set(None);
+        }
+    }
+    let _off = Off;
+    UNDER.set(Some(colors));
+    draw()
+}
+
 /// Looks a colour up by its Telegram Desktop name.
 pub fn c(name: &str) -> Hsla {
+    if let Some(color) = UNDER.with_borrow(|under| under.as_ref()?.get(name).copied()) {
+        return color;
+    }
     // Nothing writes while the theme stays, so this lock costs next to nothing.
     let color = COLORS.read().unwrap().get(name).copied();
     color.unwrap_or_else(|| panic!("unknown palette colour {name}"))
@@ -434,7 +464,23 @@ pub fn userpic(id: i64) -> (Hsla, Hsla) {
     )
 }
 
+/// The first colour of those beyond the theme, for the day and for the night
+static EXACT: RwLock<BTreeMap<i32, [Hsla; 2]>> = RwLock::new(BTreeMap::new());
+
+pub fn learn_exact(colors: impl Iterator<Item = (i32, [Hsla; 2])>) {
+    *EXACT.write().unwrap() = colors.collect();
+}
+
+/// Whether the theme is one of the night. A test holds `Theme::is_dark` to this.
+pub fn night() -> bool {
+    c("windowBg").l < 0.5
+}
+
 pub fn peer_name(id: i64) -> Hsla {
+    let color = PAINTED.read().unwrap().get(&id).copied();
+    if let Some(sides) = color.and_then(|color| EXACT.read().unwrap().get(&color).copied()) {
+        return sides[night() as usize];
+    }
     c(&format!("historyPeer{}NameFg", peer_index(id)))
 }
 

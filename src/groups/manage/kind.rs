@@ -227,7 +227,7 @@ impl Rustgram {
             return div().px(px(22.)).text_color(c("windowSubTextFg")).child(t("lng_contacts_loading"));
         };
         let most = if *most == 0 { chats.len() as i64 } else { *most as i64 };
-        let words = format!("{} {}.", tn("lng_links_limit1", most, &[]), t("lng_links_limit2_final"));
+        let (graphic, words) = self.premium_links_head(most, crate::groups::manage::WIDTH - 2. * 22.);
         let rows: Vec<_> = chats
             .iter()
             .map(|&id| {
@@ -245,6 +245,7 @@ impl Rustgram {
             })
             .collect();
         div()
+            .child(div().px(px(22.)).child(graphic))
             .child(div().px(px(22.)).pb(px(12.)).child(marked(&words)))
             .child(gap())
             .child(head(t("lng_links_revoke_title")))

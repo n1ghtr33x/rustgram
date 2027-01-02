@@ -56,7 +56,7 @@ impl Render for Rustgram {
         let side_end = match &self.profile {
             None if !panel_beside => 0.,
             _ if self.room_of_media() => main,
-            _ if main >= BESIDE => (main - 380.).clamp(NARROW, WIDE),
+            _ if main >= BESIDE => self.layout.third.unwrap_or(WIDE).min(main - 380.).clamp(NARROW, WIDE),
             _ => main,
         };
         self.sections_step(self.profile.is_some() && side_end >= main, window);
@@ -141,6 +141,7 @@ impl Render for Rustgram {
                         ),
                 )
                 .when(listed, |el| el.relative().child(self.edge(left, cx)))
+                .when(side_end > 0. && side_end < main, |el| el.relative().child(self.edge_third(side, cx)))
                 .into_any_element(),
         };
         // A profile over the chat takes the keys from the field under it.
@@ -249,7 +250,7 @@ impl Render for Rustgram {
             || settings.is_some();
         let strip = self.call_strip(scale, cx);
         // Under the title and the strips of the calls
-        let waves = self.room_waves(TITLE + STRIP * if strip.is_some() { 2. } else { 1. }, cx);
+        let waves = self.room_waves(title_height() + STRIP * if strip.is_some() { 2. } else { 1. }, cx);
         let frame = div()
             .track_focus(&self.root_focus)
             .size_full()
@@ -314,8 +315,9 @@ impl Render for Rustgram {
                     // copySelectedText: the chosen messages are copied whole.
                     this.copy_chosen(cx);
                 } else if let Some(text) = this.selected_text() {
-                    let (_, message) = this.selecting.borrow().key();
-                    if this.is_kept(message) {
+                    // The words may be of another chat than the open one.
+                    let (chat, message) = this.selecting.borrow().key();
+                    if this.is_kept_in(chat, message) {
                         return this.tell_kept(cx);
                     }
                     crate::app::hidden::copy(cx, ClipboardItem::new_string(text));
@@ -346,7 +348,7 @@ impl Render for Rustgram {
             }))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.release_record(cx)))
             .child(self.mouse_back(cx))
-            .child(title_bar(window, scale))
+            .children((title_height() > 0.).then(|| title_bar(window, scale)))
             .children(strip)
             .children(self.room_strip(scale, cx))
             .child(body)
@@ -394,6 +396,7 @@ impl Rustgram {
     /// Esc closes one thing at a time, from the top.
     pub fn key_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let search = self.search.focus_handle(cx).is_focused(window);
+        crate::app::carry_out::forget();
         if self.menu_back()
             || self.chips_key("escape", window, cx)
             || self.take_hints()
@@ -732,7 +735,7 @@ impl Rustgram {
             .bg(c("toastBg"))
             .text_color(c("toastFg"))
             .child(text.clone());
-        let line = div().absolute().inset_0().top(px(TITLE)).flex().items_center().justify_center();
+        let line = div().absolute().inset_0().top(px(title_height())).flex().items_center().justify_center();
         let steps = vec![Animation::new(come), Animation::new(stay).with_steps(1), Animation::new(go)];
         let shown = line.child(toast).with_animations(("notice-in", *number), steps, |el, step, t| {
             el.opacity(match step {

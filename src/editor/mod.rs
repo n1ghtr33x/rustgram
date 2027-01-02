@@ -21,7 +21,7 @@ use crate::{
     app::{hidden, keys},
     kit::{anim, grab, icons::icon, lang::t, theme::c, tooltip::tip},
     media::{attach::{self, Attachment, Source, outgoing}, motion::opaque_bgra},
-    ui::{Rustgram, TITLE, key_stop, menu_item, popup, step_focus},
+    ui::{Rustgram, title_height, key_stop, menu_item, popup, step_focus},
 };
 use frame::{Drag, Pt, Rect, Turn, View};
 use gpui::{
@@ -377,7 +377,7 @@ impl Rustgram {
                 |_, _, _, _| {},
             );
             // The buttons of the window stay in reach.
-            let layer = div().absolute().top(px(TITLE)).left_0().right_0().bottom_0();
+            let layer = div().absolute().top(px(title_height())).left_0().right_0().bottom_0();
             let layer = layer.child(editor).child(again).children(anim::shield());
             anim::show(id, anim::QUICK, layer, |el, t| el.opacity(t)).into_any_element()
         }))
@@ -1095,7 +1095,7 @@ impl Editor {
                 Menu::Ratio => self.ratio_rows(scale, cx),
                 Menu::Color => self.color_rows(cx),
                 Menu::Shapes => self.shape_rows(scale, cx),
-                Menu::Stickers => self.picker_rows(scale, at.y.as_f32() - TITLE - 10., cx),
+                Menu::Stickers => self.picker_rows(scale, at.y.as_f32() - title_height() - 10., cx),
                 Menu::Legend => self.legend_rows(window),
                 Menu::Thing => self.thing_rows(scale, cx),
                 Menu::Font => self.font_rows(scale, cx),
@@ -1223,7 +1223,7 @@ impl Render for Editor {
         let whole = window.viewport_size();
         let (width, height) = (whole.width.as_f32(), whole.height.as_f32());
         // photoEditorContentMargins
-        self.place = Rect::new(SKIP, TITLE + SKIP, (width - SKIP * 2.).max(1.), (height - TITLE - SKIP - CONTROLS).max(1.));
+        self.place = Rect::new(SKIP, title_height() + SKIP, (width - SKIP * 2.).max(1.), (height - title_height() - SKIP - CONTROLS).max(1.));
         let target = self.target(window.modifiers().control);
         let ms = anim::since(std::mem::replace(&mut self.drawn_at, now));
         let view = match self.view {

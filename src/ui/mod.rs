@@ -60,6 +60,13 @@ pub use widgets::*;
 /// The family of the interface, which the user may change
 pub use crate::kit::theme::font::FONT;
 pub const TITLE: f32 = 24.; // windowTitleHeight
+
+/// How much of the window the bar at the top takes, which is not there when
+/// Windows draws the frame
+pub fn title_height() -> f32 {
+    if crate::app::native::framed() { 0. } else { TITLE }
+}
+
 pub const FOLDERS: f32 = 72.; // windowFiltersWidth
 const ROW: f32 = 62.; // dialogsRowHeight
 pub const LINE: f32 = 18.; // normalFont->height
@@ -254,10 +261,6 @@ pub struct Rustgram {
     pub folder_tags: bool,
     pub looks: Vec<crate::chats::wall::Look>,
     pub reaction_alerts: Option<tdlib_rs::types::ReactionNotificationSettings>,
-    /// The emoji behind the user's quotes, which a new colour must keep
-    pub own_pattern: i64,
-    /// The same for the profile
-    pub own_backdrop: i64,
     /// What the user has written down about contacts
     pub notes: HashMap<i64, String>,
     /// People whose birthday is today
@@ -313,6 +316,8 @@ pub struct Rustgram {
     pub bill: Option<u64>,
     pub stars: crate::stars::State,
     pub gifts: crate::gifts::State,
+    pub premium: crate::premium::State,
+    pub talks: crate::messages::translate_chat::State,
     /// What a link asked to start a bot with
     pub start_param: Option<(i64, String)>,
     pub stories: Vec<Stories>,
@@ -592,8 +597,6 @@ impl Rustgram {
             entrance: None,
             birthdays: Vec::new(),
             notes: HashMap::new(),
-            own_pattern: 0,
-            own_backdrop: 0,
             link_bar: Default::default(),
             greeting: Default::default(),
             letters: Default::default(),
@@ -624,6 +627,8 @@ impl Rustgram {
             bill: None,
             stars: Default::default(),
             gifts: Default::default(),
+            premium: Default::default(),
+            talks: Default::default(),
             start_param: None,
             stories: Vec::new(),
             story: None,
@@ -825,7 +830,7 @@ impl Rustgram {
                 next += count;
                 let mut album = Vec::new();
                 if count > 1 {
-                    album = messages[i..next].iter().map(|m| (*m).clone()).collect();
+                    album = messages[i..next].iter().map(|m| self.translated_message(chat, m)).collect();
                 }
                 if before.is_none_or(|b| model::day(b.date) != model::day(message.date)) {
                     rows.push(Row::Day(model::day_label(message.date)));
@@ -846,7 +851,7 @@ impl Rustgram {
                         .and_then(|person| self.files.get(&person.photo))
                         .cloned(),
                     message: match album.is_empty() {
-                        true => message.clone(),
+                        true => self.translated_message(chat, message),
                         false => crate::media::album::speaker(&album),
                     },
                     album,
@@ -952,7 +957,7 @@ impl Rustgram {
 
     /// The downloaded film, recording or file of a message of the open chat,
     /// if it may leave the program.
-    fn message_file(&self, message: &Message) -> Option<PathBuf> {
+    pub fn message_file(&self, message: &Message) -> Option<PathBuf> {
         let clip = message.media.as_ref().and_then(|media| media.clip.map(|clip| clip.file));
         let path = self.files.get(&clip.or(message.card.as_ref().map(|card| card.file))?)?;
         self.may_reveal(self.selected?, message, path).then(|| path.clone())

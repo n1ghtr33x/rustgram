@@ -119,7 +119,7 @@ fn moment(day: &str, time: &str, now: i64) -> Result<i64, &'static str> {
         Some([h, m]) if (0..24).contains(h) && (0..60).contains(m) => (*h, *m),
         _ => return Err(t("own_time_is_written_like")),
     };
-    let at = days * 86400 + hours * 3600 + minutes * 60 - model::utc_offset();
+    let at = model::from_local(days * 86400 + hours * 3600 + minutes * 60);
     match at - now {
         ..SOONEST => Err(t("own_this_time_has_already")),
         SOONEST..=LONGEST => Ok(at),
@@ -136,8 +136,10 @@ fn texts(at: i64) -> (String, String) {
 
 /// The wheel over the day or the time: never into the past or past a year.
 fn turned(at: i64, by: i64, now: i64, longest: i64) -> i64 {
+    // A day later the clock shows the same, also if it was turned meanwhile.
+    let to = if by % 86400 == 0 { model::from_local(at + model::utc_offset(at) + by) } else { at + by };
     // The clock shows no seconds, so a minute is to spare.
-    (at + by).clamp(now + 2 * SOONEST, now + longest)
+    to.clamp(now + 2 * SOONEST, now + longest)
 }
 
 /// The calendar, where the scale of the screen is not at hand
@@ -263,9 +265,23 @@ impl Rustgram {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.ask_when(0, None, model::now() + 3600, window, cx);
+        self.ask_when_near(title, (model::now() + 3600, LONGEST), then, window, cx);
+    }
+
+    /// The same, with the time that is there at first and how many seconds
+    /// ahead it may be
+    pub fn ask_when_near(
+        &mut self,
+        title: &'static str,
+        (at, longest): (i64, i64),
+        then: impl Fn(&mut Self, i64, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ask_when(0, None, at, window, cx);
         if let Some(Dialog::When(when)) = &mut self.dialog {
             when.then = Some((title, Rc::new(then)));
+            when.longest = longest;
         }
     }
 
@@ -333,7 +349,7 @@ impl Rustgram {
         });
         let now = model::now();
         // Nine in the morning by the clock here
-        let morning = (model::day(now) + 1) * 86400 + 9 * 3600 - model::utc_offset();
+        let morning = model::from_local((model::day(now) + 1) * 86400 + 9 * 3600);
         let quick = [
             ("in-hour", t("own_in_an_hour"), now + 3600),
             ("in-three", t("own_in_3_hours"), now + 3 * 3600),

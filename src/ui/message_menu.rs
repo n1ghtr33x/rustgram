@@ -29,9 +29,12 @@ impl Rustgram {
         menu.picked = menu.picked.or_else(|| self.speech_picked());
         let range = self.selecting.borrow().picked_range(key, &menu.message.text);
         let secret = self.chat(key.0).is_some_and(|chat| chat.secret.is_some());
+        // selectedQuote: words of a translation are no words of the message.
+        let own = self.message(key.0, key.1).is_none_or(|message| self.translated_text(key.0, message).is_none());
         menu.quoted = range
-            .filter(|_| !secret)
+            .filter(|_| !secret && own)
             .and_then(|range| crate::messages::quotes::Quoted::new(&menu.message, range));
+        let secret = secret || menu.message.vanishes || menu.message.deletes;
         let whole = Some(&menu.message.text).filter(|_| menu.message.service.is_none());
         menu.foreign = menu.picked.as_ref().or(whole).filter(|_| !secret).cloned();
         menu.foreign = menu.foreign.filter(|text| crate::messages::translate::is_foreign(text));
@@ -130,6 +133,8 @@ impl Rustgram {
             (_, true) => gpui::point(right, top),
             _ => gpui::point(body.center().x - px(WIDTH / 2.), body.bottom() + px(BELOW)),
         };
+        // As it is on the screen, which may be a translation
+        let message = self.chat(chat).map_or(message.clone(), |chat| self.translated_message(chat, &message));
         self.open_menu(at, message, None, cx);
         true
     }
@@ -353,7 +358,19 @@ pub fn message_menu(
             move |this, _, _, cx| {
                 this.menu = None;
                 this.stop_playing(cx);
+                crate::app::files::mark_if_came(&path);
                 cx.open_with_system(&path);
+                cx.notify();
+            },
+        )));
+    }
+    // What may not be saved goes to no other program either.
+    if let Some(path) = file.clone().filter(|_| menu.may_save && !sticker && !menu.kept && !message.vanishes) {
+        let words = t("lng_media_open_with");
+        items.push(menu_item("open-with", "menu_new_window", words, scale).on_click(cx.listener(
+            move |this, _, _, cx| {
+                this.menu = None;
+                crate::app::files::open_with(path.clone());
                 cx.notify();
             },
         )));
@@ -364,7 +381,7 @@ pub fn message_menu(
             menu_item("reveal", "menu_show_in_folder", words, scale).on_click(
                 cx.listener(move |this, _, _, cx| {
                     this.menu = None;
-                    cx.reveal_path(&path);
+                    crate::app::files::reveal(&path, cx);
                     cx.notify();
                 }),
             ),

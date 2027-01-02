@@ -13,7 +13,7 @@ use crate::{
         record::drawable,
     },
     telegram::model::{duration, file_size, fit},
-    ui::{Rustgram, TITLE, key_stop, step_focus},
+    ui::{Rustgram, title_height, key_stop, step_focus},
 };
 use gpui::{
     AnyElement, Bounds, Context, CursorStyle, Div, FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton,
@@ -597,7 +597,7 @@ impl Render for Cutter {
         let qualities = self.qualities(cx);
         // videoEditorTimelineTop, videoEditorBarSkip
         let below = 10. + STRIP_TOP + STRIP + OVER + 1. + qualities.as_ref().map_or(0., |_| 6. + SLIDER) + 12. + BAR + SKIP;
-        let room = (whole.width.as_f32() - 40., whole.height.as_f32() - TITLE - 40. - below);
+        let room = (whole.width.as_f32() - 40., whole.height.as_f32() - title_height() - 40. - below);
         let stage = self.stage((room.0.max(1.), room.1.max(1.)), scale, cx);
         let (timeline, buttons) = (self.timeline(cx), self.buttons(scale, window, cx));
         div()

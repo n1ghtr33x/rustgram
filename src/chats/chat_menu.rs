@@ -6,7 +6,7 @@ use crate::{
     telegram::model::{ALL, ARCHIVE, Chat, ChatKind},
     chats::secret::{Ask, State},
     kit::{lang::t, theme::c},
-    ui::{Rustgram, TITLE, TOP_BAR, menu_item, popup},
+    ui::{Rustgram, title_height, TOP_BAR, menu_item, popup},
 };
 use gpui::{AnyElement, Context, Pixels, Point, div, prelude::*, px};
 use tdlib_rs::functions;
@@ -58,13 +58,13 @@ impl Rustgram {
         let listed = !chat.lists.is_empty();
         let mut items = Vec::new();
         // addNewWindow: only for a row of the list, not for the menu above the chat
-        if at.y > px(TITLE + TOP_BAR) {
+        if at.y > px(title_height() + TOP_BAR) {
             items.push(room_item("chat-window", scale).on_click(cx.listener(move |this, _, window, cx| {
                 this.room_ask_chat(id, window, cx)
             })));
         }
         // addCreateTopic: not in the menu of a row of the list or of a tab
-        let above = at.y <= px(TITLE + TOP_BAR);
+        let above = at.y <= px(title_height() + TOP_BAR);
         if above && chat.forum && chat.joined && !private {
             let line = div().absolute().left_0().right_0().bottom(px(-6.)).h(px(1.)).bg(c("menuSeparatorFg"));
             let words = t("lng_forum_create_topic");
@@ -108,6 +108,15 @@ impl Rustgram {
                     cx.notify();
                 },
             )));
+        }
+        if self.translate_hidden(chat) {
+            let words = t("lng_context_translate");
+            items.push(menu_item("chat-translate", "menu_translate", words, scale).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    this.chat_menu = None;
+                    this.translate_offer(id, true, cx)
+                }),
+            ));
         }
         let mut add = |key, icon, label, act: fn(&mut Self, i64, &mut Context<Self>)| {
             items.push(menu_item(key, icon, label, scale).on_click(cx.listener(
@@ -275,10 +284,16 @@ impl Rustgram {
         }
         // Small groups have no levels.
         if !private && chat.joined && (self.td.is_none() || id < crate::telegram::td::CHANNELS) {
-            let words = t("lng_boosts_title");
+            let words = if chat.kind == ChatKind::Channel { t("lng_boost_channel_button") } else { t("lng_boost_group_button") };
             items.push(menu_item("chat-boost", "menu_boosts", words, scale).on_click(
                 cx.listener(move |this, _, window, cx| this.ask_boosts(id, window, cx)),
             ));
+            if chat.manages {
+                let words = t("lng_boosts_title");
+                items.push(menu_item("chat-boosters", "menu_stats", words, scale).on_click(
+                    cx.listener(move |this, _, window, cx| this.boost_overview(id, window, cx)),
+                ));
+            }
         }
         if person.is_some_and(|person| person.contact && !person.bot) {
             let user = chat.peer;
@@ -428,6 +443,10 @@ impl Rustgram {
             };
             self.attempt(failed, cx, request);
             return;
+        }
+        let kind = crate::premium::limits::Kind::pins(folder);
+        if pinned && !self.premium_room(kind, self.pinned_here().len()) {
+            return self.premium_limit(kind, cx);
         }
         let top = self.chats.iter().filter_map(|chat| Some(chat.lists.get(&folder)?.0)).max();
         if let Some(chat) = self.chat_mut(id) {

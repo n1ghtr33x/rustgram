@@ -17,9 +17,9 @@ use crate::{
     messages::interact::web_address,
     settings::account::explain,
 };
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 use gpui::{AnyElement, ClipboardItem, Div, HighlightStyle, InteractiveText, PathPromptOptions, Stateful, StyledText, div, px};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tdlib_rs::{enums, functions, types};
 
 /// Which of the choices is the last one: the words of another that come
@@ -74,6 +74,42 @@ impl Switch {
         let key = "lng_sure_save_language";
         format!("{}\n\n{}", t(key), lang::of(&self.code, self.pack.as_deref(), key))
     }
+}
+
+/// What the link to another language says, in that language
+const OFFERS: &str = "lng_switch_to_this";
+
+thread_local! {
+    /// What Telegram suggests to this computer before anybody has signed in
+    static OFFER: RefCell<Option<(Tongue, String)>> = const { RefCell::new(None) };
+}
+static ASKED: AtomicBool = AtomicBool::new(false);
+
+/// CloudManager::suggestedLanguage, with the words of the link. Telegram says
+/// it some time after the connection is there.
+async fn suggested(client: i32, cx: &mut gpui::AsyncApp) -> Option<(Tongue, String)> {
+    let mut code = String::new();
+    for _ in 0..30 {
+        if let Ok(enums::OptionValue::String(found)) = functions::get_option("suggested_language_pack_id".into(), client).await {
+            code = found.value;
+        }
+        if !code.is_empty() {
+            break;
+        }
+        cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+    }
+    if code == "ru" || !valid(&code) {
+        return None;
+    }
+    if let Some(tongue) = own().into_iter().find(|tongue| tongue.code == code) {
+        return Some((tongue, lang::of(&code, None, OFFERS)));
+    }
+    aim(client).await;
+    let enums::LanguagePackInfo::LanguagePackInfo(info) = functions::get_language_pack_info(code.clone(), client).await.ok()?;
+    let enums::LanguagePackStrings::LanguagePackStrings(found) =
+        functions::get_language_pack_strings(code, vec![OFFERS.into()], client).await.ok()?;
+    let (_, words) = words(found.strings).find(|(key, words)| key == OFFERS && !words.is_empty())?;
+    Some((Tongue::of_telegram(info), words))
 }
 
 /// The two languages that are in the program itself
@@ -343,6 +379,37 @@ impl Rustgram {
             });
         })
         .detach();
+    }
+
+    /// The link to another language on the way in, `top` below the title, in
+    /// the words of that language: Widget::createLanguageLink. From Russian it
+    /// leads to what Telegram suggests, and from the others to Russian.
+    pub fn interface_offer(&self, top: f32, cx: &mut Context<Self>) -> Option<Div> {
+        if !self.interface_at_once(cx) {
+            return None;
+        }
+        let [russian, english] = own();
+        let (tongue, words) = match (lang::code(), self.client()) {
+            ("ru", Some(client)) => {
+                if !ASKED.swap(true, Ordering::Relaxed) {
+                    cx.spawn(async move |this, cx| {
+                        let found = suggested(client, cx).await;
+                        OFFER.set(found);
+                        this.update(cx, |_, cx| cx.notify())
+                    })
+                    .detach();
+                }
+                OFFER.with_borrow(Clone::clone)?
+            }
+            ("ru", None) => (english, lang::of("en", None, OFFERS)),
+            _ => (russian, lang::of("ru", None, OFFERS)),
+        };
+        let link = div().id("intro-language").cursor_pointer().text_color(c("windowActiveTextFg")).child(words);
+        let link = link.hover(|s| s.underline()).on_click(cx.listener(move |this, _, window, cx| {
+            this.interface_choose(tongue.clone(), false, window, cx)
+        }));
+        let link = crate::ui::key_stop(link, "introBg");
+        Some(div().absolute().left_0().w_full().top(px(top)).flex().justify_center().child(link))
     }
 
     /// Application::canApplyLangPackWithoutRestart: nobody has signed in yet.

@@ -12,7 +12,7 @@ use crate::{
 };
 use gpui::{
     Bounds, Context, CursorStyle, Div, Entity, Focusable, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent,
-    Pixels, Point, ScrollDelta, ScrollEvent, Window, canvas, div, fill, linear_color_stop, linear_gradient,
+    Pixels, Point, ScrollDelta, ScrollEvent, Stateful, Window, canvas, div, fill, linear_color_stop, linear_gradient,
     point, prelude::*, px, rgb, size,
 };
 use std::{cell::Cell, rc::Rc};
@@ -35,11 +35,27 @@ const INPUTS: [(&str, i32, &str); 6] =
     [("H", 360, "°"), ("S", 100, "%"), ("L", 100, "%"), ("R", 255, ""), ("G", 255, ""), ("B", 255, "")];
 const HEX: usize = 6;
 
-/// What the mouse holds: the field of colours or the slider of the lightness
+/// What the mouse holds: the field of colours, the slider of the lightness or
+/// that of the opacity
 #[derive(Clone, Copy, PartialEq)]
 enum Held {
     Field,
     Slider,
+    Opacity,
+}
+
+/// What the hex digits say about an opacity: nothing when all is seen
+/// (updateResultField), and the two last of eight digits
+fn clear(opacity: u8) -> String {
+    if opacity == 255 { String::new() } else { format!("{opacity:02x}") }
+}
+
+fn opacity(hex: &str) -> Option<u8> {
+    match hex.len() {
+        6 => Some(255),
+        8 => u8::from_str_radix(&hex[6..], 16).ok(),
+        _ => None,
+    }
 }
 
 /// What is made, and where its controls are: the hue of 0 to 360 and the
@@ -106,7 +122,9 @@ pub struct Editor {
     /// The name of a colour of the palette, or nothing for the accent
     pub name: Option<String>,
     /// The colour that the box opened with: the lower sample
-    was: [u8; 3],
+    was: ([u8; 3], u8),
+    /// How much of a colour of the palette is seen. The accent hides all.
+    opacity: u8,
     made: Made,
     /// How dark and how light the colour may be: setLightnessLimits
     limits: (i32, i32),
@@ -120,6 +138,12 @@ impl Editor {
     pub fn color(&self) -> u32 {
         let [r, g, b] = self.made.now;
         u32::from_be_bytes([0, r, g, b])
+    }
+
+    fn texts(&self) -> [String; 7] {
+        let mut texts = self.made.texts();
+        texts[HEX] += &clear(self.opacity);
+        texts
     }
 
     /// The input that has the focus when the box opens: setInnerFocus
@@ -141,18 +165,20 @@ impl Rustgram {
     }
 
     /// The button after the circles: the box opens with the accent that is on.
-    /// The editor of the palette opens it too, with the name of a colour.
+    /// The editor of the palette opens it too, with the name of a colour and its opacity.
     pub fn accent_ask(
         &mut self,
         color: u32,
         limits: (i32, i32),
-        name: Option<String>,
+        name: Option<(String, u8)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let [_, r, g, b] = color.to_be_bytes();
         let made = Made::of([r, g, b], limits);
-        let texts = made.texts();
+        let (name, opacity) = name.map_or((None, 255), |(name, opacity)| (Some(name), opacity));
+        let mut texts = made.texts();
+        texts[HEX] += &clear(opacity);
         let inputs = std::array::from_fn(|at| {
             let input = cx.new(|cx| TextInput::new("", cx));
             input.update(cx, |input, cx| input.set(&texts[at], cx));
@@ -164,7 +190,7 @@ impl Rustgram {
             .detach();
             input
         });
-        let editor = Editor { name, was: [r, g, b], made, limits, inputs, held: None };
+        let editor = Editor { name, was: ([r, g, b], opacity), opacity, made, limits, inputs, held: None };
         editor.first().update(cx, |input, cx| input.select_all(cx));
         self.ask(Dialog::Accent(editor), window, cx);
     }
@@ -173,7 +199,7 @@ impl Rustgram {
     fn accent_made(&mut self, made: Made, others: impl Iterator<Item = usize>, cx: &mut Context<Self>) {
         let Some(editor) = self.accent_editor() else { return };
         editor.made = made;
-        let (texts, inputs) = (made.texts(), editor.inputs.clone());
+        let (texts, inputs) = (editor.texts(), editor.inputs.clone());
         for at in others {
             if *inputs[at].read(cx).text() != texts[at] {
                 inputs[at].update(cx, |input, cx| input.set(&texts[at], cx));
@@ -185,14 +211,20 @@ impl Rustgram {
     /// An input has changed. What the editor wrote there itself changes nothing.
     fn accent_typed(&mut self, at: usize, cx: &mut Context<Self>) {
         let Some(editor) = self.accent_editor() else { return };
-        let (made, limits, inputs) = (editor.made, editor.limits, editor.inputs.clone());
+        let (known, limits, inputs) = (editor.texts(), editor.limits, editor.inputs.clone());
+        let named = editor.name.is_some();
         let texts = inputs.clone().map(|input| input.read(cx).text().to_string());
         let right = corrected(at, &texts[at]);
         if right != texts[at] {
             return inputs[at].update(cx, |input, cx| input.set(&right, cx));
         }
-        if texts[at] == made.texts()[at] {
+        if texts[at] == known[at] {
             return;
+        }
+        if let Some(opacity) = opacity(&texts[at]).filter(|_| at == HEX && named)
+            && let Some(editor) = self.accent_editor()
+        {
+            editor.opacity = opacity;
         }
         // updateFromHSBFields, updateFromRGBFields and updateFromResultField
         // leave the inputs of their own group as they were typed.
@@ -225,7 +257,7 @@ impl Rustgram {
     /// «Save»: the colour goes to where the box was opened for.
     pub fn accent_save(&mut self, editor: &Editor, cx: &mut Context<Self>) {
         match &editor.name {
-            Some(name) => self.palette_change(name, editor.color(), cx),
+            Some(name) => self.palette_change(name, editor.color(), editor.opacity, cx),
             None => self.theme_accent_choose(editor.color(), cx),
         }
     }
@@ -274,6 +306,11 @@ impl Rustgram {
         let made = Made::of_hsl(match which {
             Held::Field => [(x * 360.).round() as i32, ((1. - y) * 255.).round() as i32, lightness],
             Held::Slider => [hue, saturation, darkest + (x * (lightest - darkest) as f32).round() as i32],
+            Held::Opacity => {
+                editor.opacity = (x * 255.).round() as u8;
+                let made = editor.made;
+                return self.accent_made(made, HEX..7, cx);
+            }
         });
         self.accent_made(made, 0..7, cx);
     }
@@ -306,6 +343,30 @@ impl Rustgram {
             editor.held = Some(which);
         }
         self.accent_drag(which, at, area, true, cx);
+    }
+
+    /// A slider `top` below the top of the box, whose arrows are at a part of it
+    fn accent_slider(&self, which: Held, top: f32, at: f32, bar: Div, scale: f32, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (follow, bounds) = self.accent_follow(which, cx);
+        let bar = bar.absolute().left(px(SLIDER_SKIP)).top(px(SLIDER_SKIP)).w(px(FIELD)).h(px(SLIDER)).flex();
+        let bar = bar.shadow(crate::kit::shadow::menu()).child(follow);
+        // colorSliderArrowTop and colorSliderArrowBottom, seven wide
+        let arrows = px(SLIDER_SKIP + (at * FIELD).round() - 3.5);
+        let arrow = |name: &'static str| icon(name, c("sliderBgActive"), scale).absolute().left(arrows);
+        div()
+            .id(("accent-slider", which as usize))
+            .absolute()
+            .left(px(LEFT - SLIDER_SKIP))
+            .top(px(top - SLIDER_SKIP))
+            .w(px(FIELD + SLIDER_SKIP * 2.))
+            .h(px(SLIDER + SLIDER_SKIP * 2.))
+            .cursor_pointer()
+            .child(bar)
+            .child(arrow("color_slider_arrow_vertical").top_0())
+            .child(arrow("color_slider_arrow_vertical_flipped").bottom_0())
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                this.accent_press(which, event.position, bounds.get(), cx)
+            }))
     }
 
     /// ColorEditor: the field of hues and saturations, the slider of the
@@ -366,49 +427,34 @@ impl Rustgram {
                 .bg(linear_gradient(90., linear_color_stop(shade(from), 0.), linear_color_stop(shade(to), 1.)))
         };
         let at = (lightness - darkest) as f32 / (lightest - darkest) as f32;
-        let (follow, bounds) = self.accent_follow(Held::Slider, cx);
-        let bar = div()
-            .absolute()
-            .left(px(SLIDER_SKIP))
-            .top(px(SLIDER_SKIP))
-            .w(px(FIELD))
-            .h(px(SLIDER))
-            .flex()
-            .shadow(shadow())
-            .child(part(darkest, middle))
-            .child(part(middle, lightest))
-            .child(follow);
-        // colorSliderArrowTop and colorSliderArrowBottom, seven wide
-        let arrows = px(SLIDER_SKIP + (at * FIELD).round() - 3.5);
-        let arrow = |name: &'static str| icon(name, c("sliderBgActive"), scale).absolute().left(arrows);
-        let slider = div()
-            .id("accent-lightness")
-            .absolute()
-            .left(px(LEFT - SLIDER_SKIP))
-            .top(px(SKIP + FIELD + SKIP - SLIDER_SKIP))
-            .w(px(FIELD + SLIDER_SKIP * 2.))
-            .h(px(SLIDER + SLIDER_SKIP * 2.))
-            .cursor_pointer()
-            .child(bar)
-            .child(arrow("color_slider_arrow_vertical").top_0())
-            .child(arrow("color_slider_arrow_vertical_flipped").bottom_0())
-            .on_mouse_down(MouseButton::Left, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                this.accent_press(Held::Slider, event.position, bounds.get(), cx)
-            }));
+        let bar = div().child(part(darkest, middle)).child(part(middle, lightest));
+        let below = SKIP + FIELD + SKIP;
+        let slider = self.accent_slider(Held::Slider, below, at, bar, scale, cx);
+        // ponytail: white shows through instead of the squares of transparentBrush.
+        let through = |color: [u8; 3], opacity: u8| seen(color).opacity(opacity as f32 / 255.);
+        let opacity = editor.name.is_some().then(|| {
+            let run = linear_gradient(90., linear_color_stop(through(now, 0), 0.), linear_color_stop(seen(now), 1.));
+            let bar = div().bg(gpui::white()).child(div().size_full().bg(run));
+            self.accent_slider(Held::Opacity, below + SLIDER + SKIP, editor.opacity as f32 / 255., bar, scale, cx)
+        });
         // The new colour over the one that the box opened with; a click on
         // that one brings it back.
         let wide = px(SAMPLE.0 + SKIP);
-        let sample = |color: [u8; 3]| div().w_full().h(px(SAMPLE.1)).bg(seen(color));
-        let was = editor.was;
+        let sample = |color, opacity| {
+            div().w_full().h(px(SAMPLE.1)).bg(gpui::white()).child(div().size_full().bg(through(color, opacity)))
+        };
+        let (was, before) = editor.was;
         let samples = div()
             .absolute()
             .left(px(RIGHT))
             .top(px(SKIP))
             .w(wide)
             .shadow(shadow())
-            .child(sample(now))
-            .child(sample(was).id("accent-was").cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(limits) = this.accent_editor().map(|editor| editor.limits) {
+            .child(sample(now, editor.opacity))
+            .child(sample(was, before).id("accent-was").cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(editor) = this.accent_editor() {
+                    editor.opacity = before;
+                    let limits = editor.limits;
                     this.accent_made(Made::of(was, limits), 0..7, cx);
                 }
             })));
@@ -473,9 +519,10 @@ impl Rustgram {
         let hex = SKIP + FIELD + SKIP + SLIDER - INPUT;
         div()
             .relative()
-            .h(px(SKIP + FIELD + SKIP + SLIDER + SKIP))
+            .h(px(below + SLIDER + SKIP + if opacity.is_some() { SLIDER + SKIP } else { 0. }))
             .child(field)
             .child(slider)
+            .children(opacity)
             .child(samples)
             .children(tops.into_iter().chain(lower).enumerate().map(|(at, top)| input(at, top)))
             .child(input(HEX, hex))
@@ -515,6 +562,9 @@ mod tests {
             assert_eq!(Made::typed(HEX, &typed, (0, 255)).unwrap().now, [255, 128, 0]);
         }
         assert_eq!(Made::typed(HEX, &texts(["", "", "", "", "", "", "ffffff"]), (0, 160)).unwrap().now, [160; 3]);
+        // All of a colour is seen unless its two last digits say less.
+        assert_eq!(["ff8000", "ff800080", "ff80008"].map(opacity), [Some(255), Some(128), None]);
+        assert_eq!((clear(255), clear(7)), (String::new(), "07".into()));
         // What an input lets through
         for (at, text, right) in [(0, "36x1", "360"), (0, "999", "360"), (1, "100", "100"), (1, "101", "100"), (3, "0255", "025"), (5, "", ""), (HEX, "#ff-80zz00112", "ff800011")] {
             assert_eq!(corrected(at, text), right, "{text}");

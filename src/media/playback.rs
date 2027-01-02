@@ -88,7 +88,7 @@ impl Rustgram {
             } else if action == Action::Reveal {
                 // What is not found is in the list of what the user has downloaded.
                 let may = self.found_message(chat, message).is_none_or(|found| self.may_reveal(chat, found, &path));
-                if may { cx.reveal_path(&path) } else { self.tell_kept(cx) }
+                if may { crate::app::files::reveal(&path, cx) } else { self.tell_kept(cx) }
             }
         } else if self.coming(chat, message, file, cx).is_some() {
             self.cancel_download(file, cx);

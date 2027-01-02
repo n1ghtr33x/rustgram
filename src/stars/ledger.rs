@@ -108,6 +108,8 @@ pub enum Cell {
     Peer(i64),
     /// A message, by its chat
     Post(i64, i64),
+    /// The same under a word of its own
+    Said(&'static str, i64, i64),
     Link(String),
     /// How rare something is, after its name
     Tagged(String, String),
@@ -962,9 +964,7 @@ impl Rustgram {
                     })),
                 Cell::Text(text) => value.child(emoji::text(&text)),
                 Cell::Peer(id) => {
-                    // The chat with oneself has another name than the person.
-                    let own = self.people.get(&id).filter(|_| id == self.me).map(|person| person.name.clone());
-                    let name = own.filter(|name| !name.is_empty()).unwrap_or_else(|| self.chat_name(id));
+                    let name = self.name_seen(id);
                     let face = avatar(id, &name, self.star_photo(id).as_ref(), 18.);
                     let value = value.flex().items_center().gap(px(6.)).child(face);
                     let value = value.child(div().min_w_0().truncate().child(emoji::text(&name)));
@@ -975,12 +975,15 @@ impl Rustgram {
                         }
                     }, Cell::Peer(id), cx)
                 }
-                Cell::Post(chat, message) => press(value.child(self.chat_name(chat)), |this, cell, window, cx| {
-                    if let Cell::Post(chat, message) = cell {
-                        this.close_settings(window, cx);
-                        this.show_message(chat, message, window, cx);
-                    }
-                }, Cell::Post(chat, message), cx),
+                Cell::Post(chat, message) | Cell::Said(_, chat, message) => {
+                    let name = if let Cell::Said(word, ..) = cell { word.into() } else { self.chat_name(chat) };
+                    press(value.child(name), |this, cell, window, cx| {
+                        if let Cell::Post(chat, message) = cell {
+                            this.close_settings(window, cx);
+                            this.show_message(chat, message, window, cx);
+                        }
+                    }, Cell::Post(chat, message), cx)
+                }
                 Cell::Link(url) => press(value.truncate().child(url.clone()), |this, cell, _, cx| {
                     if let Cell::Link(url) = cell {
                         this.open_address(&url, cx);

@@ -608,6 +608,9 @@ impl Rustgram {
                     }
                 }
                 Err(error) => {
+                    if this.update(cx, |this, cx| this.premium_limit_met(&error.message, cx)).unwrap_or(true) {
+                        return;
+                    }
                     let text = match error.message.as_str() {
                         "INVITE_REQUEST_SENT" => t("own_the_request_is_sent").to_string(),
                         message => say("own_could_not_join_2", &[("message", &message)]),
@@ -768,7 +771,7 @@ impl Rustgram {
                 }
                 Ok(InternalLinkType::Proxy(link)) => {
                     let _ = this.update_in(cx, |this, window, cx| match link.proxy {
-                        Some(proxy) => this.ask(Dialog::UseProxy(proxy), window, cx),
+                        Some(proxy) => this.ask(Dialog::UseProxy(proxy.into()), window, cx),
                         None => this.notify_user(t("own_the_link_to_the").into(), cx),
                     });
                 }

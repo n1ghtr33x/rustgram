@@ -384,11 +384,10 @@ impl Rustgram {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Instant;
 
     fn open(serial: u64, page: Page) -> Dialog {
         let page = sheet::Page::Gift(Box::new(page));
-        Dialog::Pay(Box::new(Bill { serial, page, since: Instant::now(), busy: None, told: None, slug: None }))
+        Dialog::Pay(Box::new(Bill::new(serial, page)))
     }
 
     fn card() -> Page {

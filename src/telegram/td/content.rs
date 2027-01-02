@@ -109,8 +109,11 @@ pub fn lively(content: &MessageContent) -> Option<(Media, &types::File)> {
         let media = sticker_items(std::slice::from_ref(&m.sticker)).remove(0).media();
         return Some((Media { file: effect.id, motion: Some(effect.id), ..media }, effect));
     }
-    let MessageContent::MessageAnimatedEmoji(m) = content else { return None };
-    let sticker = m.animated_emoji.sticker.as_ref()?;
+    let sticker = match content {
+        MessageContent::MessageAnimatedEmoji(m) => m.animated_emoji.sticker.as_ref()?,
+        MessageContent::MessageGiveaway(m) => m.sticker.as_ref()?,
+        _ => return None,
+    };
     let media = sticker_items(std::slice::from_ref(sticker)).remove(0).media();
     Some((media, &sticker.sticker))
 }
@@ -632,6 +635,10 @@ pub fn fill(message: &mut Message, content: &MessageContent) {
         message.poll = Some(requests::poll(&m.poll));
         message.text.clear();
     }
+    message.raffle = crate::premium::giveaway::Raffle::read(content).map(Box::new);
+    if message.raffle.is_some() {
+        message.text.clear();
+    }
 }
 
 /// HistoryItem::forbidsForward. TDLib also does not let a picture be saved
@@ -711,6 +718,7 @@ pub fn convert(m: &types::Message, chats: &[Chat], people: &HashMap<i64, Person>
             effect: m.effect_id,
             kept: is_kept(m),
             vanishes: goes_soon(&m.self_destruct_type),
+            deletes: m.auto_delete_in > 0.,
             way: match &m.sending_state {
                 None => crate::telegram::model::Way::Sent,
                 Some(tdlib_rs::enums::MessageSendingState::Pending(_)) => crate::telegram::model::Way::Sending,
@@ -775,16 +783,12 @@ pub fn convert(m: &types::Message, chats: &[Chat], people: &HashMap<i64, Person>
                 }]);
             }
         }
-        let giveaway = matches!(
-            m.content,
-            MessageContent::MessageGiveaway(_) | MessageContent::MessageGiveawayWinners(_)
-        );
-        if giveaway && message.buttons.is_empty() {
-            message.buttons.push(vec![crate::telegram::model::Button {
-                text: t("own_am_i_participating").into(),
+        if let MessageContent::MessagePremiumGiftCode(gift) = &m.content {
+            message.buttons = vec![vec![crate::telegram::model::Button {
+                text: t("lng_prize_open").into(),
                 look: crate::telegram::model::ButtonLook::Usual,
-                press: crate::telegram::model::Press::Giveaway,
-            }]);
+                press: crate::telegram::model::Press::Code(gift.code.clone()),
+            }]];
         }
         message
     }

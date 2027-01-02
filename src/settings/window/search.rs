@@ -173,6 +173,7 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("show-taskbar", "кнопка taskbar window button"),
     ("plain-icon", "чёрно-белый монохром monochrome tray icon"),
     ("close-to-taskbar", "закрыть свернуть close minimize taskbar"),
+    ("native-frame", "системная рамка заголовок окна native window frame title bar"),
     ("send-to", "отправить проводник меню send to explorer context menu"),
     ("code-after-own", "автоблокировка время auto lock time custom inactive"),
     ("settings-faq", "помощь вопросы ответы help support questions faq"),

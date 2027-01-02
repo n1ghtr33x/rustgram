@@ -42,5 +42,6 @@ pub mod tasks;
 pub mod thumb;
 pub mod tongue;
 pub mod translate;
+pub mod translate_chat;
 pub mod typing;
 pub mod unread;

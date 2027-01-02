@@ -159,6 +159,7 @@ pub struct Rights {
     all: bool,
     pub forward: bool,
     pub copy: bool,
+    pub save: bool,
 }
 
 /// Whether to delete for everyone, and whether that is for the user to choose.
@@ -170,7 +171,7 @@ fn erasure(rights: &[Rights]) -> Option<(bool, bool)> {
 }
 
 /// The messages as text, with their authors when there are several.
-fn transcript(messages: &[Message]) -> String {
+pub fn transcript(messages: &[Message]) -> String {
     let body = |message: &Message| {
         if message.text.is_empty() { message.preview() } else { message.text.clone() }
     };
@@ -505,6 +506,7 @@ impl Rustgram {
     }
     /// The button is up again: what the drag has taken is chosen.
     fn chosen_release(&mut self, cx: &mut Context<Self>) {
+        crate::app::carry_out::forget();
         self.chosen.press = None;
         self.bar.shown.pull = None;
         if self.chosen.swept.is_none() {
@@ -536,6 +538,7 @@ impl Rustgram {
                     move |event: &MouseDownEvent, phase, window, cx| {
                         if phase.capture() {
                             // Another click has begun, wherever it is.
+                            crate::app::carry_out::forget();
                             let _ = view.update(cx, |this, _| this.chosen.dragged = false);
                         }
                         // What covers the window keeps its clicks to itself.
@@ -578,7 +581,12 @@ impl Rustgram {
 
     /// Whether a message of the open chat may not be copied.
     pub fn is_kept(&self, id: i64) -> bool {
-        self.selected.and_then(|id| self.chat(id)).is_some_and(|chat| kept_in(chat, id))
+        self.selected.is_some_and(|chat| self.is_kept_in(chat, id))
+    }
+
+    /// The same for a message of any chat
+    pub fn is_kept_in(&self, chat: i64, id: i64) -> bool {
+        self.chat(chat).is_some_and(|chat| kept_in(chat, id))
     }
 
     /// Whether the file of a message may not be saved. It may be known only
@@ -593,7 +601,7 @@ impl Rustgram {
     /// Copies code that was clicked in a message, by its chat and number.
     pub fn copy_code(&mut self, key: (i64, i64), code: String, cx: &mut Context<Self>) {
         self.story_pressed(key);
-        if self.chat(key.0).is_some_and(|chat| kept_in(chat, key.1)) {
+        if self.is_kept_in(key.0, key.1) {
             return self.tell_kept(cx);
         }
         self.copy_text(code, cx);
@@ -661,7 +669,7 @@ impl Rustgram {
         let Some(client) = self.td.as_ref().map(|td| td.client) else {
             let own = self.can_write();
             let forward = self.chat(chat).is_some_and(|chat| chat.secret.is_none());
-            let rights = Rights { alone: own, all: own, forward, copy: true };
+            let rights = Rights { alone: own, all: own, forward, copy: true, save: forward };
             let rights = vec![rights; messages.len()];
             then(self, chat, messages, rights, window, cx);
             return;
@@ -676,8 +684,9 @@ impl Rustgram {
                         all: found.can_be_deleted_for_all_users,
                         forward: found.can_be_forwarded,
                         copy: found.can_be_copied,
+                        save: found.can_be_saved,
                     },
-                    Err(_) => Rights { alone: false, all: false, forward: false, copy: false },
+                    Err(_) => Rights { alone: false, all: false, forward: false, copy: false, save: false },
                 });
             }
             let _ = this.update_in(cx, |this, window, cx| {
@@ -1090,7 +1099,7 @@ mod tests {
 
     #[test]
     fn all_are_deleted_in_one_way() {
-        let right = |alone, all| Rights { alone, all, forward: true, copy: true };
+        let right = |alone, all| Rights { alone, all, forward: true, copy: true, save: true };
         assert_eq!(erasure(&[right(true, true), right(true, true)]), Some((false, true)));
         assert_eq!(erasure(&[right(true, true), right(true, false)]), Some((false, false)));
         assert_eq!(erasure(&[right(false, true), right(true, true)]), Some((true, false)));

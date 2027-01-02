@@ -68,8 +68,14 @@ pub struct Config {
     api_hash: String,
 }
 
-/// The folder with `config.toml` and TDLib's database.
+/// The folder with `config.toml` and TDLib's database: the one that the launch
+/// has named, or the usual one.
 pub fn root() -> PathBuf {
+    crate::app::home::told().map_or_else(usual, PathBuf::from)
+}
+
+/// The folder of a launch that names none
+pub fn usual() -> PathBuf {
     // Windows starts programs in any folder, so only their own place counts.
     let exe = std::env::current_exe().unwrap_or_default();
     // A checkout without `config.toml` is a root too: a worktree inside the
@@ -159,7 +165,10 @@ async fn follow(view: &WeakEntity<Rustgram>, rx: &mut mpsc::UnboundedReceiver<Up
 impl Config {
     /// `Ok(None)` when the file is missing or still has its placeholder values.
     pub fn load() -> Result<Option<Self>, String> {
-        match fs::read_to_string(root().join("config.toml")) {
+        // The key belongs to the program, so a folder of its own needs none.
+        let own = root().join("config.toml");
+        let path = if own.exists() { own } else { usual().join("config.toml") };
+        match fs::read_to_string(path) {
             Ok(text) => Self::parse(&text),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(say("own_could_not_read_config", &[("e", &e)])),
@@ -337,7 +346,11 @@ impl Rustgram {
             if let Err(error) = request.await {
                 eprintln!("TDLib: {} {}", error.code, error.message);
                 let text = format!("{failure}: {}", error.message);
-                let _ = this.update(cx, |this, cx| this.notify_user(text, cx));
+                let _ = this.update(cx, |this, cx| {
+                    if !this.premium_limit_met(&error.message, cx) {
+                        this.notify_user(text, cx)
+                    }
+                });
             }
         })
         .detach();

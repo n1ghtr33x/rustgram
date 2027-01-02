@@ -507,8 +507,9 @@ impl Rustgram {
                 .child(words.min_w_0())
                 .child(div().flex_grow(1. - left / 2.))
         };
-        let close = cx.listener(|this, _: &ClickEvent, _, cx| {
+        let close = cx.listener(|this, _: &ClickEvent, window, cx| {
             this.profile = None;
+            this.narrow(window, cx);
             cx.notify();
         });
         let side = between(20., 80.); // kMinScale, infoProfileTopBarPhotoSize
