@@ -144,7 +144,7 @@ impl Rustgram {
     pub fn crash_box(told: &str) -> Div {
         let log = div().id("crash-log").max_h(px(200.)).overflow_y_scroll().p(px(10.)).rounded(px(6.)).bg(c("windowBgOver"));
         let log = log.text_size(px(12.)).line_height(px(17.)).children(told.lines().map(|line| div().child(line.to_string())));
-        div().px(px(24.)).flex().flex_col().gap(px(12.)).child(t("own_crash_about")).child(log)
+        div().flex().flex_col().gap(px(12.)).child(t("own_crash_about")).child(log)
     }
 
     pub fn copy_crash(told: String, cx: &mut Context<Self>) {
