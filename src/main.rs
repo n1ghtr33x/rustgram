@@ -226,6 +226,8 @@ fn main() {
         } else {
             opened.detach_and_log_err(cx);
         }
+        // When Windows ends its session, nothing after `run` is reached.
+        cx.on_app_quit(|_| async { app::crash::ended() }).detach();
         // Notifications have windows too, and they come and go.
         cx.on_window_closed(|cx, _| {
             let main = |window: gpui::AnyWindowHandle| window.downcast::<accounts::Shell>().is_some();

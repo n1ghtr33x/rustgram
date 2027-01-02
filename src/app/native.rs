@@ -249,7 +249,8 @@ unsafe extern "system" fn on_message(
         WM_DWMSENDICONICLIVEPREVIEWBITMAP if lock::on() && taskbar::give_cover(window, None) => return LRESULT(0),
         // SAFETY: this listener, which is not needed any more.
         WM_NCDESTROY => _ = unsafe { RemoveWindowSubclass(window, Some(on_message), id) },
-        _ if message != 0 && message == *MADE => taskbar::button_made(),
+        // The other windows have buttons too, and nothing is put on those.
+        _ if message != 0 && message == *MADE && tray::is_main(window) => taskbar::button_made(),
         _ => {}
     }
     // SAFETY: the same arguments.

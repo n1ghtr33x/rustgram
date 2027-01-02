@@ -399,8 +399,9 @@ impl Rustgram {
     /// The selected words are pulled out of their message.
     pub fn words_leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.chosen_cancel(cx);
-        let (_, message) = self.selecting.borrow().key();
-        let kept = self.selected.is_none_or(|chat| self.is_file_kept(chat, message));
+        // The words may be of another chat than the open one.
+        let (chat, message) = self.selecting.borrow().key();
+        let kept = self.is_file_kept(chat, message);
         if let Some(words) = self.selected_text().filter(|_| !kept) {
             carry_out::begin(window, Load::Words(words));
         }

@@ -316,9 +316,11 @@ impl Shell {
         }
         match ask {
             Ask::Lock => self.lock(window, cx),
-            Ask::Restart => self.view().update(cx, |this, cx| match crate::app::restart::start() {
-                Ok(()) => this.leave(window, cx),
-                Err(error) => this.notify_user(say("own_restart_failed", &[("error", &error)]), cx),
+            Ask::Restart => self.view().update(cx, |this, cx| {
+                // It may be another window that wants it.
+                if this.quit_for(true, window, cx) {
+                    crate::app::tray::show(window, cx);
+                }
             }),
             Ask::Ready => self.signed_in(at, window, cx),
             Ask::Gone => self.gone(at, window, cx),

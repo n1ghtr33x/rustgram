@@ -93,11 +93,7 @@ impl Rustgram {
     }
 
     pub fn tune_box(&self, whose: Whose, scale: f32, cx: &mut Context<Self>) -> Div {
-        let now = match whose {
-            Whose::Kind(kind) => self.scope_sound(kind),
-            Whose::Chat(chat) => self.chat_tune(chat),
-            Whose::Topic(chat, id) => self.topic_tune(chat, id),
-        };
+        let now = self.tune_of(whose);
         let mut offered: Vec<(Option<i64>, String)> = Vec::new();
         if !matches!(whose, Whose::Kind(_)) {
             offered.push((None, t("own_as_in_the_other").into()));
@@ -122,7 +118,7 @@ impl Rustgram {
                             .group_hover(name.clone(), |s| s.visible())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
-                                this.drop_tune(whose, own, id == now, cx);
+                                this.drop_tune(whose, own, cx);
                             }));
                         el.group(name).child(div().flex_1()).child(tip(drop, t("lng_box_delete")))
                     })
@@ -172,26 +168,39 @@ impl Rustgram {
         cx.notify();
     }
 
-    /// Takes a sound out of those that are saved. Whoever had it gets the usual one.
-    fn drop_tune(&mut self, whose: Whose, id: i64, chosen: bool, cx: &mut Context<Self>) {
-        if let Some(saved) = &mut self.tunes.saved {
-            saved.retain(|tune| tune.id != id);
+    fn tune_of(&self, whose: Whose) -> Option<i64> {
+        match whose {
+            Whose::Kind(kind) => self.scope_sound(kind),
+            Whose::Chat(chat) => self.chat_tune(chat),
+            Whose::Topic(chat, id) => self.topic_tune(chat, id),
         }
-        self.tunes.paths.remove(&id);
-        if chosen {
-            self.choose_tune(whose, Some(USUAL), cx);
-        }
-        cx.notify();
-        let Some(client) = self.client() else { return };
+    }
+
+    /// Takes a sound out of those that are saved.
+    fn drop_tune(&mut self, whose: Whose, id: i64, cx: &mut Context<Self>) {
+        let Some(client) = self.client() else { return self.tune_dropped(whose, id, cx) };
         cx.spawn(async move |this, cx| {
-            let Err(error) = functions::remove_saved_notification_sound(id, client).await else { return };
-            eprintln!("TDLib: {} {}", error.code, error.message);
+            let done = functions::remove_saved_notification_sound(id, client).await;
             let _ = this.update(cx, |this, cx| {
+                let Err(error) = done else { return this.tune_dropped(whose, id, cx) };
+                eprintln!("TDLib: {} {}", error.code, error.message);
                 this.notify_user(t("own_tune_drop_failed").into(), cx);
                 this.load_tunes(cx);
             });
         })
         .detach();
+    }
+
+    /// The sound is gone. Whoever still has it gets the usual one.
+    fn tune_dropped(&mut self, whose: Whose, id: i64, cx: &mut Context<Self>) {
+        if let Some(saved) = &mut self.tunes.saved {
+            saved.retain(|tune| tune.id != id);
+        }
+        self.tunes.paths.remove(&id);
+        if self.tune_of(whose) == Some(id) {
+            self.choose_tune(whose, Some(USUAL), cx);
+        }
+        cx.notify();
     }
 
     /// Plays a sound of notifications, so many percent loud; the usual one if

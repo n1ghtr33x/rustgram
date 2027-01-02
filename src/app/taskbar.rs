@@ -266,14 +266,15 @@ pub fn show_buttons(window: HWND) -> Result<()> {
         }
         // SAFETY: COM is ready in this thread. The icons live until others take their place.
         unsafe {
+            // What may fail goes first: the old icons are taken out only to be destroyed.
+            let taskbar: ITaskbarList3 = CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER)?;
+            taskbar.HrInit()?;
             let old = if redrawn { shown.icons.take() } else { None };
             let (icons, _) = shown.icons.get_or_insert_with(|| {
                 let names = ["player_player_backward@3x", "player_player_play@3x", "player_player_pause@3x", "player_player_forward@3x"];
                 (names.map(|name| counter::mask_icon(name, side, look.0).unwrap_or_default()), look)
             });
             let buttons = buttons(plays, *icons);
-            let taskbar: ITaskbarList3 = CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER)?;
-            taskbar.HrInit()?;
             let done = match shown.added {
                 true => taskbar.ThumbBarUpdateButtons(window, &buttons),
                 false => taskbar.ThumbBarAddButtons(window, &buttons),

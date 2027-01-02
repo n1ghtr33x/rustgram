@@ -258,6 +258,11 @@ pub fn screen_is_locked() -> bool {
     SCREEN_LOCKED.load(Ordering::Relaxed)
 }
 
+/// Whether this is the window with the button that the icon near the clock looks after
+pub fn is_main(window: HWND) -> bool {
+    KNOWN.lock().unwrap().window == window.0 as isize
+}
+
 /// A button of the player over the picture of the window
 pub fn press(button: u16) {
     tell(Event::Player(button));
@@ -899,33 +904,47 @@ impl Rustgram {
     }
 
     /// What of this account is on its way: the files that are sent, a story,
-    /// the files that were asked for, and the export of a chat
+    /// the files that were asked for here and in mini apps, and the export of a chat
     fn breaks(&self, account: EntityId) -> [bool; 3] {
+        let downloads = !crate::media::download_bar::waited(account).is_empty() || self.app_files_run();
         let files = |message: &Message| message.way == Way::Sending && (message.media.is_some() || message.card.is_some());
         let uploads = self.chats.iter().any(|chat| chat.messages.iter().any(files) || self.tales.going(chat.id).is_some());
         let uploads = uploads || self.tales.going(self.me).is_some();
-        [self.export.is_running(), uploads, !crate::media::download_bar::waited(account).is_empty()]
+        [self.export.is_running(), uploads, downloads]
     }
 
     /// Application::preventsQuit: leaves, or asks when something would be
     /// broken off. Nothing is asked behind the passcode. Returns whether it asks.
     pub fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.quit_for(false, window, cx)
+    }
+
+    /// The same with `again` for a program that starts anew right after that:
+    /// Core::Restart.
+    pub fn quit_for(&mut self, again: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let mut all = self.breaks(cx.entity_id());
-        let peers = self.peers.borrow().clone();
-        for view in peers.into_iter().filter(|(number, _)| *number != self.number).filter_map(|(_, view)| view.upgrade()) {
+        for view in self.room_others(cx) {
             let theirs = view.read(cx).breaks(view.entity_id());
             all = std::array::from_fn(|at| all[at] || theirs[at]);
         }
         match Breaks::of(all).filter(|_| !lock::on()) {
             Some(breaks) => {
-                self.ask(Dialog::Quit(breaks), window, cx);
+                self.ask(Dialog::Quit(breaks, again), window, cx);
                 true
             }
             None => {
-                self.leave(window, cx);
+                self.quit_now(again, window, cx);
                 false
             }
         }
+    }
+
+    /// There is nothing to ask about any more.
+    pub fn quit_now(&mut self, again: bool, window: &Window, cx: &mut Context<Self>) {
+        if again && let Err(error) = crate::app::restart::start() {
+            return self.notify_user(say("own_restart_failed", &[("error", &error)]), cx);
+        }
+        self.leave(window, cx);
     }
 
     pub fn leave(&mut self, window: &Window, cx: &mut Context<Self>) {

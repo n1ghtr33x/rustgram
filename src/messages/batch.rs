@@ -579,7 +579,12 @@ impl Rustgram {
 
     /// Whether a message of the open chat may not be copied.
     pub fn is_kept(&self, id: i64) -> bool {
-        self.selected.and_then(|id| self.chat(id)).is_some_and(|chat| kept_in(chat, id))
+        self.selected.is_some_and(|chat| self.is_kept_in(chat, id))
+    }
+
+    /// The same for a message of any chat
+    pub fn is_kept_in(&self, chat: i64, id: i64) -> bool {
+        self.chat(chat).is_some_and(|chat| kept_in(chat, id))
     }
 
     /// Whether the file of a message may not be saved. It may be known only
@@ -594,7 +599,7 @@ impl Rustgram {
     /// Copies code that was clicked in a message, by its chat and number.
     pub fn copy_code(&mut self, key: (i64, i64), code: String, cx: &mut Context<Self>) {
         self.story_pressed(key);
-        if self.chat(key.0).is_some_and(|chat| kept_in(chat, key.1)) {
+        if self.is_kept_in(key.0, key.1) {
             return self.tell_kept(cx);
         }
         self.copy_text(code, cx);

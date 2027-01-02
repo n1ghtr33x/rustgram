@@ -290,6 +290,11 @@ impl Rustgram {
         .detach();
     }
 
+    /// Whether a file of a mini app is on its way.
+    pub fn app_files_run(&self) -> bool {
+        self.bots.files.iter().any(|file| matches!(file.stage(), Stage::Loading(_)))
+    }
+
     /// The entry of a file in the menu: stops it, shows it or tries again.
     pub(super) fn press_app_file(&mut self, bot: i64, at: usize, cx: &mut Context<Self>) {
         // The list may have changed since the menu was drawn.
