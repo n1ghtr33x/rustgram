@@ -380,6 +380,7 @@ impl Render for Rustgram {
             .children(self.invited_panel(scale, cx))
             .children(dialog)
             .children(self.face_menu(scale, cx))
+            .children(self.card_menu(scale, cx))
             .children(self.programs_menu(scale, cx))
             // That of a photo to be sent is drawn with its box.
             .children(if self.photos.is_empty() { self.editor_layer() } else { None })
@@ -401,6 +402,7 @@ impl Rustgram {
         let search = self.search.focus_handle(cx).is_focused(window);
         crate::app::carry_out::forget();
         if self.faces.shut()
+            || self.card_menu_shut()
             || self.programs_shut(cx)
             || self.menu_back()
             || self.chips_key("escape", window, cx)

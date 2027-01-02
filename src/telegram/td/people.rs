@@ -108,6 +108,13 @@ impl Rustgram {
         change: impl FnOnce(&mut Self, &mut Profile, &mut Context<Self>),
     ) -> bool {
         this.update(cx, |this, cx| {
+            // The short card is one too.
+            if let Some(mut card) = this.card.take_if(|card| card.profile.since == since) {
+                change(this, &mut card.profile, cx);
+                cx.notify();
+                this.card = Some(card);
+                return true;
+            }
             let Some(mut profile) = this.profile.take() else { return false };
             let same = profile.since == since;
             if same {

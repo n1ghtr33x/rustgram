@@ -441,6 +441,8 @@ pub struct Rustgram {
     pub demo_links: HashMap<i64, String>,
     /// The group, the member and where their menu is open
     pub member_menu: Option<(i64, i64, Point<Pixels>)>,
+    /// The short profile of a person or chat
+    pub card: Option<crate::people::card::Card>,
     /// The programs that a file may be opened with
     pub programs: Option<crate::app::programs::Programs>,
     /// A sticker or GIF of the panel and where its menu is open
@@ -710,6 +712,7 @@ impl Rustgram {
             asks_closed: HashMap::new(),
             demo_links: HashMap::new(),
             member_menu: None,
+            card: None,
             programs: None,
             thing_menu: None,
             sets: Default::default(),

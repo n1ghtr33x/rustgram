@@ -102,6 +102,14 @@ impl Rustgram {
 
     /// A click on a link in a message.
     pub fn follow(&mut self, link: Link, window: &mut Window, cx: &mut Context<Self>) {
+        // What a link of the short card leads to would open under it.
+        let leads = match &link {
+            Link::Url(url) | Link::Hidden(url) => is_telegram(url),
+            link => matches!(link, Link::User(_) | Link::Mention(_) | Link::Tag(_)),
+        };
+        if leads && matches!(self.dialog, Some(Dialog::Card)) {
+            self.close_boxes(window, cx);
+        }
         if self.story.is_some() && self.story_link(&link, window, cx) || self.log_link(&link, cx) {
             return;
         }

@@ -92,6 +92,8 @@ struct Page {
     groups: Vec<i64>,
     common: i32,
     photos: Vec<types::ChatPhoto>,
+    /// The photo that the user has set for the person, and the public one
+    marked: [Option<types::ChatPhoto>; 2],
     members: Vec<types::ChatMember>,
     readers: Vec<i64>,
     more: bool,
@@ -150,6 +152,7 @@ async fn person(user: i64, client: i32) -> Page {
     }
     if let Ok(UserFullInfo::UserFullInfo(info)) = functions::get_user_full_info(user, client).await {
         page.gifts = info.gift_count;
+        page.marked = [info.personal_photo, info.public_photo];
         if info.first_profile_audio.is_some()
             && let Ok(tdlib_rs::enums::Audios::Audios(found)) =
                 functions::get_user_profile_audios(user, 0, 1, client).await
@@ -281,22 +284,29 @@ fn photo_shots(chat: i64, title: &str, from: usize, photos: &[types::ChatPhoto])
 }
 
 impl Rustgram {
-    /// Asks Telegram for everything a profile shows.
-    pub fn load_page(&mut self, peer: i64, cx: &mut Context<Self>) {
-        let Some(client) = self.client() else { return self.demo_page(peer, cx) };
+    /// Asks Telegram for everything a profile shows, or for what the short card does.
+    // ponytail: the card asks for some things that it does not show, such as the groups in common.
+    pub fn load_page(&mut self, peer: i64, brief: bool, cx: &mut Context<Self>) {
+        let Some(client) = self.client() else { return self.demo_page(peer, brief, cx) };
         let user = self.chat(peer).map_or(peer, |chat| chat.peer);
-        let Some((topic, since)) = self.profile.as_ref().map(|profile| (profile.topic, profile.since)) else { return };
+        let shown = if brief { self.card.as_ref().map(|card| &card.profile) } else { self.profile.as_ref() };
+        let Some((topic, since)) = shown.map(|profile| (profile.topic, profile.since)) else { return };
         let title = self.chat(peer).map(|chat| chat.title.clone());
         let title = title.or(self.people.get(&peer).map(|p| p.name.clone())).unwrap_or_default();
         if let Some(person) = self.people.get(&user) {
             self.want_files(&[person.photo], cx);
         }
         cx.spawn(async move |this, cx| {
-            let page = match user {
+            let mut page = match user {
                 _ if topic != 0 => topic_page(user, topic, client).await,
                 1.. => person(user, client).await,
                 _ => group(user, client).await,
             };
+            let marked = page.marked.each_ref().map(Option::is_some);
+            if brief {
+                let [mine, public] = std::mem::take(&mut page.marked);
+                page.photos = mine.into_iter().chain(page.photos).chain(public).collect();
+            }
             let mut loaded = page.photos.len();
             let members: Vec<_> = users(&page.members).collect();
             let goes_on = Self::update_profile(&this, since, cx, |this, profile, cx| {
@@ -319,6 +329,7 @@ impl Rustgram {
                     this.known.entry(peer).or_default().statuses.extend(members);
                 }
                 profile.photos = photo_shots(peer, &title, 0, &page.photos);
+                profile.marked = marked.into();
                 profile.common = page.common.max(page.groups.len() as i32);
                 if profile.common > 0 {
                     profile.counts.push((Section::Groups, profile.common));
@@ -326,12 +337,14 @@ impl Rustgram {
                 }
             });
             let _ = this.update(cx, |this, cx| {
-                if user < 0 && topic == 0 {
+                if brief {
+                    this.card_photos(cx);
+                } else if user < 0 && topic == 0 {
                     this.show_members(peer);
                     cx.notify();
                 }
             });
-            if !goes_on {
+            if !goes_on || brief {
                 return;
             }
             for section in Section::SHARED {
@@ -542,13 +555,14 @@ impl Rustgram {
 
     // Made-up profiles
 
-    fn demo_page(&mut self, peer: i64, cx: &mut Context<Self>) {
+    fn demo_page(&mut self, peer: i64, brief: bool, cx: &mut Context<Self>) {
         let user = self.chat(peer).map_or(peer, |chat| chat.peer);
         let (person, bot) = (self.is_person(peer), self.people.get(&user).is_some_and(|person| person.bot));
         let groups: Vec<i64> = self.chats.iter().filter(|chat| chat.kind == model::ChatKind::Group).map(|c| c.id).collect();
         let post = self.chat(101).and_then(|chat| chat.messages.last().cloned());
         let title = self.chat(peer).map(|chat| chat.title.clone()).unwrap_or_default();
-        let Some(profile) = &mut self.profile else { return };
+        let shown = if brief { self.card.as_mut().map(|card| &mut card.profile) } else { self.profile.as_mut() };
+        let Some(profile) = shown else { return };
         if profile.topic != 0 {
             let topic = profile.topic;
             return profile.lines.push(topic_line(None, peer, topic));
@@ -579,6 +593,7 @@ impl Rustgram {
         }
         if person && !bot {
             profile.photos = crate::media::viewer_more::made_up_photos(peer, &title);
+            profile.marked = (false, brief);
         }
         cx.notify();
     }

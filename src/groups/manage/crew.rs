@@ -441,10 +441,7 @@ impl Rustgram {
                 _ => self.manage_person(Page::Limit(id), window, cx),
             },
             Role::Removed if choose => self.manage_kick(id, cx),
-            _ => {
-                self.close_boxes(window, cx);
-                self.open_profile(id, cx);
-            }
+            _ => self.card_open(id, window, cx),
         }
     }
 

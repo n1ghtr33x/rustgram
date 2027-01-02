@@ -53,6 +53,8 @@ pub enum Dialog {
     /// A photo of a profile from the camera, and one of an emoji
     FaceCamera,
     FaceMaker,
+    /// The short profile of somebody
+    Card,
     /// Ending the call of a group for everybody
     EndRoom { chat: i64, room: i32 },
     LinkCall(Step),
@@ -729,6 +731,7 @@ impl Rustgram {
             Some(Dialog::Export) => return self.export_submit(window, cx),
             Some(Dialog::FaceCamera) => return self.face_snap(window, cx),
             Some(Dialog::FaceMaker) => return self.face_submit(window, cx),
+            Some(Dialog::Card) => return,
             Some(Dialog::Proxies(_)) => {
                 self.submit_proxy(window, cx);
                 return;
@@ -870,7 +873,7 @@ impl Rustgram {
             Dialog::Safety(_) => {}
             Dialog::Devices | Dialog::ShowScreen | Dialog::Later { .. } => {}
             Dialog::When(_) | Dialog::Poll(_) | Dialog::Manage(_) | Dialog::Forward { .. } | Dialog::Topic { .. } => {}
-            Dialog::Seen { .. } | Dialog::Export | Dialog::FaceCamera | Dialog::FaceMaker => {}
+            Dialog::Seen { .. } | Dialog::Export | Dialog::FaceCamera | Dialog::FaceMaker | Dialog::Card => {}
             Dialog::Status(_) | Dialog::Calls(_) => {}
             Dialog::OwnChannel(_) | Dialog::AttachedSets(_) | Dialog::NewStickers(_) => {}
             Dialog::Dates { .. } | Dialog::Sender { .. } => {}
@@ -1353,6 +1356,7 @@ impl Rustgram {
             Dialog::Export => self.export_box(scale, cx),
             Dialog::FaceCamera => self.face_camera_box(),
             Dialog::FaceMaker => self.face_maker_box(scale, cx),
+            Dialog::Card => ("", self.card_box(scale, cx), "", "lightButtonFg"),
             Dialog::Idle(idle) => (idle.title(), self.idle_box(*idle, cx), "", "lightButtonFg"),
             Dialog::Talks { chat } => (t("lng_manage_monoforum"), self.talks_box(*chat, cx), "", "lightButtonFg"),
             Dialog::Login(login) => {
@@ -1495,6 +1499,7 @@ impl Rustgram {
         };
         // boxWideWidth, and nothing around what it shows
         let wallpaper = matches!(dialog, Dialog::Wallpaper(_));
+        let card = matches!(dialog, Dialog::Card);
         let passing = matches!(dialog, Dialog::Forward { .. });
         // Such a box brings its buttons.
         let details = match dialog {
@@ -1514,6 +1519,7 @@ impl Rustgram {
                 Dialog::Manage(_) | Dialog::Journal(_) => crate::groups::manage::WIDTH,
                 Dialog::Wallpaper(_) | Dialog::Export | Dialog::FaceCamera => 364.,
                 Dialog::FaceMaker => crate::stickers::face_maker::WIDTH,
+                Dialog::Card => crate::people::card::SIDE,
                 _ if has_details => 364.,
                 // colorEditWidth
                 Dialog::Accent(_) | Dialog::ThemeFile(_) => 390.,
@@ -1533,7 +1539,7 @@ impl Rustgram {
             // it has 14 above, and boxTopMargin over that.
             .child(match details {
                 Some(details) => details,
-                None if wallpaper => body,
+                None if wallpaper || card => body,
                 None => {
                     let body = div().px(px(24.)).pb(px(8.)).child(body);
                     body.when(title.is_empty(), |el| el.pt(px(14. + 8.)))
@@ -1543,6 +1549,7 @@ impl Rustgram {
                 buttons()
                     // addLeftButton
                     .children(self.wallpaper_share(cx).map(|share| share.mr_auto()))
+                    .children(self.card_button(cx).filter(|_| card).map(|open| open.mr_auto()))
                     .child(
                         button("box-cancel", cancel, "lightButtonFg")
                             .on_click(cx.listener(|this, _, window, cx| this.refuse_box(window, cx))),

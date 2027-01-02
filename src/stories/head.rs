@@ -115,8 +115,7 @@ impl Rustgram {
                 .when_some(source.peer, |el, peer| {
                     el.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
-                        this.close_story(window, cx);
-                        this.open_peer(peer, window, cx);
+                        this.card_open(peer, window, cx);
                     }))
                 })
         });
@@ -147,10 +146,7 @@ impl Rustgram {
                             .children(date.map(|date| div().flex_none().child(date))),
                     ),
             )
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.close_story(window, cx);
-                this.open_peer(chat, window, cx);
-            }));
+            .on_click(cx.listener(move |this, _, window, cx| this.card_open(chat, window, cx)));
         let pause = if watching.paused { "player_player_play" } else { "player_player_pause" };
         let top = if outside { 0. } else { 15. };
         let loud = !self.muted && viewer_film::volume() > 0.;
