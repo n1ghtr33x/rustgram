@@ -8,6 +8,7 @@ use crate::{
     app::{
         accounts::{Ask, Brief, Peers, Shell},
         hidden,
+        keys::Boxed,
         layout::Layout,
         tray,
     },
@@ -17,7 +18,6 @@ use crate::{
         lang::t,
         theme::{c, font::FONT},
     },
-    media::attach::Attachment,
     telegram::{
         model::{ALL, ARCHIVE, Message},
         requests,
@@ -174,9 +174,7 @@ thread_local! {
 
 /// What was not sent yet when a window had to close
 struct Unsent {
-    photos: Vec<Attachment>,
-    /// Whether they go as files, and covered
-    how: (bool, bool),
+    files: Boxed,
     caption: Written,
     edit: Option<(Message, Written)>,
 }
@@ -996,23 +994,21 @@ impl Rustgram {
             return None;
         }
         let edit = self.editing.clone().map(|message| (message, self.composer.read(cx).written()));
-        let photos = std::mem::take(&mut self.photos);
-        (edit.is_some() || !photos.is_empty()).then(|| Unsent {
-            photos,
-            how: (self.as_files, self.veil),
+        let files = self.box_take();
+        (edit.is_some() || !files.photos.is_empty()).then(|| Unsent {
+            files,
             caption: self.caption.read(cx).written(),
             edit,
         })
     }
 
     fn room_resume(&mut self, unsent: Unsent, window: &mut Window, cx: &mut Context<Self>) {
-        let Unsent { photos, how, caption, edit } = unsent;
+        let Unsent { files, caption, edit } = unsent;
         if let Some((message, text)) = edit {
             self.start_edit(message, &text, window, cx);
         }
-        if !photos.is_empty() {
-            self.photos = photos;
-            (self.as_files, self.veil) = how;
+        if !files.photos.is_empty() {
+            self.box_put(files);
             self.caption.update(cx, |field, cx| field.put(&caption, cx));
             window.focus(&self.caption.read(cx).focus_handle(cx), cx);
         }
