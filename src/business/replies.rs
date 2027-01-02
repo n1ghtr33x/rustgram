@@ -351,14 +351,15 @@ impl Rustgram {
     pub fn business_reply_begin(&mut self, cx: &mut Context<Self>) {
         self.business_want_items(cx);
         let Some(name) = self.business_reply_name() else { return };
-        if !self.business.replies.writing.contains_key(&name) {
-            let field = cx.new(|cx| TextInput::new(words(&name).1, cx).multiline().rich());
+        if let std::collections::hash_map::Entry::Vacant(place) = self.business.replies.writing.entry(name) {
+            let hint = words(place.key()).1;
+            let field = cx.new(|cx| TextInput::new(hint, cx).multiline().rich());
             cx.subscribe(&field, |this, _, event, cx| match event {
                 InputEvent::Submitted => this.business_reply_send(cx),
                 _ => cx.notify(),
             })
             .detach();
-            self.business.replies.writing.insert(name, Writing { field, editing: None });
+            place.insert(Writing { field, editing: None });
         }
         let pictures: Vec<_> = self.business_reply_open().iter().flat_map(|reply| reply.items.iter().flatten()).filter_map(|item| item.content.clone()).collect();
         for content in pictures {
@@ -795,7 +796,7 @@ impl Rustgram {
                     .px(px(20.))
                     .py(px(14.))
                     .rounded(px(18.))
-                    .bg(crate::kit::backdrop::service_at(&self.room_wall()))
+                    .bg(crate::kit::backdrop::service_at(&self.business_wall_place()))
                     .text_color(c("msgServiceFg"))
                     .text_center()
                     .line_height(px(19.))
@@ -810,7 +811,7 @@ impl Rustgram {
             .flex()
             .flex_col()
             .justify_end()
-            .children(self.wall_layer(0, &self.layout))
+            .child(self.business_wall())
             .child(div().relative().flex_1().flex().flex_col().justify_end().py(px(8.)).children(empty).children(rows));
         vec![page.into_any_element()]
     }

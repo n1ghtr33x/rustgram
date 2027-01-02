@@ -1,12 +1,18 @@
 //! The company of the example
 
-use super::{Area, auto::{Auto, When}, bots::Bot, hours::DAY, recipients::{Chats, Who}, replies::made_up_item};
-use crate::{settings::window::Page, ui::Rustgram};
+use super::{Area, Intro, auto::{Auto, When}, bots::Bot, hours::DAY, recipients::{Chats, Who}, replies::made_up_item};
+use crate::{
+    settings::window::Page,
+    telegram::model::{self, Chat, ChatKind},
+    ui::Rustgram,
+};
 use gpui::{Context, Window};
 use tdlib_rs::types;
 
 /// The bot of the company
 const HELPER: i64 = 130;
+/// A chat with another one
+const SHOP: i64 = 9500;
 
 impl Rustgram {
     /// `--premium=business:hours` and the like
@@ -73,6 +79,18 @@ impl Rustgram {
             link("example0", "Вывеска", "Сколько стоит ремонт?", 42),
         ];
         self.business_links_told(links, cx);
+        // `--demo=9500`: nobody has written to this company yet.
+        let mut shop = Chat::new(SHOP, ChatKind::Private, "Цветы на углу");
+        (shop.loaded, shop.complete) = (true, true);
+        shop.status = "был(а) недавно".into();
+        shop.place(model::ALL, 1, false);
+        self.chats.push(shop);
+        let page = Intro {
+            title: "Соберём букет за час".into(),
+            message: "Напишите повод и сумму, остальное за нами.".into(),
+            sticker: model::demo_stickers().pop(),
+        };
+        self.greeting_told(SHOP, page, cx);
         // Somebody to be found as «shop_helper_bot» and to manage one chat; the
         // other bot of the example cannot do that.
         let helper = crate::people::profile::Person {

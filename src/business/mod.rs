@@ -20,7 +20,7 @@ mod stickers;
 
 use crate::{
     kit::{
-        anim,
+        anim, backdrop,
         boxes::{Dialog, label, label_rich},
         input::{InputEvent, TextInput},
         lang::{say, t, tf},
@@ -33,8 +33,8 @@ use crate::{
 use auto::Auto;
 use bots::Bot;
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, Entity, FocusHandle, Focusable, ListState, ScrollHandle, Stateful, Window, div,
-    prelude::*, px,
+    AnyElement, ClickEvent, Context, Div, Entity, FocusHandle, Focusable, ListState, ScrollHandle, SharedString, Stateful,
+    Window, div, prelude::*, px,
 };
 use hours::{Hours, Time};
 pub use intro::Intro;
@@ -531,6 +531,19 @@ impl Rustgram {
     }
 
     // The pages
+
+    /// The wallpaper of all chats behind the messages of a page. It has a
+    /// place of its own: the chat under the settings has another size, and two
+    /// of them in one place are never ready.
+    fn business_wall(&self) -> Div {
+        let paper = backdrop::common(&self.layout);
+        let tint = self.layout.has_backdrop();
+        backdrop::layer(self.business_wall_place(), 0, paper.as_ref(), 0, tint, backdrop::Lines::Tall(480))
+    }
+
+    fn business_wall_place(&self) -> SharedString {
+        format!("{}-business", self.room_wall()).into()
+    }
 
     pub fn business_rows(&self, area: Area, cx: &mut Context<Self>) -> Vec<AnyElement> {
         match area {

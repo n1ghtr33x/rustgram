@@ -81,8 +81,13 @@ impl Rustgram {
             .flex()
             .justify_center()
             .py(px(18.))
-            .children(self.wall_layer(0, &self.layout))
-            .child(self.greeting_plate(head, words, picture).relative().cursor_default());
+            .child(self.business_wall())
+            .child(
+                self.greeting_plate(head, words, picture)
+                    .relative()
+                    .cursor_default()
+                    .bg(crate::kit::backdrop::service_at(&self.business_wall_place())),
+            );
         let (long, longer) = self.business_intro_most();
         let wrong = |text: &str, most: i64| text.trim().chars().count() as i64 > most;
         let small = intro.sticker.as_ref().and_then(|item| {

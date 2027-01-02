@@ -727,7 +727,7 @@ impl Rustgram {
                         Some((_, name, count)) => (format!("/{name}"), tn("lng_forum_messages", *count as i64, &[])),
                         None => (t("lng_replies_edit_button").into(), String::new()),
                     };
-                    (Some(face_of(self.me)).filter(|_| reply.is_some()), name, about)
+                    (reply.is_some().then(|| face_of(self.me)), name, about)
                 }
                 // They have a strip of their own.
                 Hint::Emoji { .. } => continue,
