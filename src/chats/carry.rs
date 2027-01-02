@@ -95,8 +95,6 @@ pub struct Carry {
     offered: bool,
     /// Where the drag of them has begun
     from: Option<Point<Pixels>>,
-    /// Those that have left the window, until they come back to a chat
-    out: Option<Rc<BTreeSet<i64>>>,
 }
 
 /// Whether a pressed chat has gone far enough to be carried away
@@ -376,15 +374,16 @@ impl Rustgram {
             return;
         }
         let messages = from.messages.iter().filter(|one| ids.contains(&one.id)).cloned().collect();
-        self.chat_list.carry.out = Some(ids);
-        self.rights_of(messages, window, cx, |this, _, messages, rights, window, _| {
+        // By the time of the answer the button may be up, or down for something else.
+        let gesture = carry_out::gesture();
+        self.rights_of(messages, window, cx, move |this, chat, messages, rights, window, _| {
             let files = messages.iter().zip(&rights).map(|(message, rights)| {
                 this.file_outside(message).filter(|_| rights.save)
             });
             let files = files.collect::<Option<Vec<_>>>().filter(|files| !files.is_empty());
             let words = || Some(transcript(&messages)).filter(|words| !words.is_empty() && rights.iter().all(|right| right.copy));
             if let Some(load) = files.map(Load::Files).or_else(|| words().map(Load::Words)) {
-                carry_out::begin(window, load);
+                carry_out::begin(window, load, carry_out::From { account: this.number, chat, ids }, gesture);
             }
         });
     }
@@ -403,7 +402,7 @@ impl Rustgram {
         let (chat, message) = self.selecting.borrow().key();
         let kept = self.is_file_kept(chat, message);
         if let Some(words) = self.selected_text().filter(|_| !kept) {
-            carry_out::begin(window, Load::Words(words));
+            carry_out::begin(window, Load::Words(words), Default::default(), carry_out::gesture());
         }
     }
 
@@ -506,7 +505,7 @@ impl Rustgram {
                 cx.stop_propagation();
                 this.chat_list.carry.over = None;
                 if carry_out::own() {
-                    if let Some(ids) = this.chat_list.carry.out.take() {
+                    if let Some(ids) = carry_out::dropped(this.number, this.selected) {
                         this.drop_messages(&ids, (id, 0), window, cx);
                     }
                     return;

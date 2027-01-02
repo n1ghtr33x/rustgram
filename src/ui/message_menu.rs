@@ -353,7 +353,7 @@ pub fn message_menu(
             move |this, _, _, cx| {
                 this.menu = None;
                 this.stop_playing(cx);
-                crate::app::files::mark(&path, "");
+                crate::app::files::mark_if_came(&path);
                 cx.open_with_system(&path);
                 cx.notify();
             },

@@ -5,12 +5,13 @@
 use crate::app::{files, hidden};
 use gpui::Window;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
+    collections::BTreeSet,
     mem::ManuallyDrop,
     os::windows::ffi::OsStrExt,
     path::PathBuf,
     ptr::{copy_nonoverlapping, null_mut},
-    sync::atomic::{AtomicBool, Ordering},
+    rc::Rc,
 };
 use windows::{
     Win32::{
@@ -35,21 +36,53 @@ pub enum Load {
     Words(String),
 }
 
+/// Which messages are carried: those with these numbers in a chat of an account
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct From {
+    pub account: u32,
+    pub chat: i64,
+    pub ids: Rc<BTreeSet<i64>>,
+}
+
 thread_local! {
-    /// The drag that is about to begin, and its window
-    static NEXT: RefCell<Option<(isize, Load)>> = const { RefCell::new(None) };
+    /// The drag that is about to begin, its window, and what it carries
+    static NEXT: RefCell<Option<(isize, Load, From)>> = const { RefCell::new(None) };
+    /// What Windows carries now, and nothing once it has ended
+    static OUT: RefCell<Option<From>> = const { RefCell::new(None) };
+    static GESTURE: Cell<u32> = const { Cell::new(0) };
 }
 
-static OUT: AtomicBool = AtomicBool::new(false);
-
-/// Whether what is held over the window has come from it.
+/// Whether what is held over a window has come from this program.
 pub fn own() -> bool {
-    OUT.load(Ordering::Relaxed)
+    OUT.with_borrow(Option::is_some)
 }
 
-/// Lets go of the mouse for Windows to carry `load` on. Files are copied and
-/// never moved, as they belong to TDLib.
-pub fn begin(window: &Window, load: Load) {
+/// The messages that are dropped on a window in which this chat is open. The
+/// numbers mean nothing in another one.
+pub fn dropped(account: u32, chat: Option<i64>) -> Option<Rc<BTreeSet<i64>>> {
+    OUT.with_borrow(|out| out.as_ref().filter(|from| from.account == account && Some(from.chat) == chat).map(|from| from.ids.clone()))
+}
+
+/// The number of what the mouse does now. Who has to wait before a drag can
+/// begin keeps it.
+pub fn gesture() -> u32 {
+    GESTURE.get()
+}
+
+/// A button goes down or comes up, or the user gives up: what has not begun yet
+/// never will.
+pub fn forget() {
+    GESTURE.set(GESTURE.get().wrapping_add(1));
+    NEXT.take();
+}
+
+/// Lets go of the mouse for Windows to carry `load` on, if it still does what
+/// it did when `gesture` was asked. Files are copied and never moved, as they
+/// belong to TDLib or to the user.
+pub fn begin(window: &Window, load: Load, from: From, gesture: u32) {
+    if gesture != GESTURE.get() {
+        return;
+    }
     if hidden::on() {
         // The pointer of the user must not get it, so this is all there is to see.
         let what = match &load {
@@ -60,9 +93,9 @@ pub fn begin(window: &Window, load: Load) {
     }
     let Some(window) = hidden::handle(window) else { return };
     if let Load::Files(all) = &load {
-        all.iter().for_each(|file| files::mark(file, ""));
+        all.iter().for_each(|file| files::mark_if_came(file));
     }
-    NEXT.set(Some((window, load)));
+    NEXT.set(Some((window, load, from)));
     // The drag has a loop of messages of its own. Inside of a task of GPUI no
     // other task would go on until its end, and a timer comes between them.
     // SAFETY: the function is there as long as the program, and is called in this thread.
@@ -74,7 +107,7 @@ pub fn begin(window: &Window, load: Load) {
 unsafe extern "system" fn carry(_: HWND, _: u32, timer: usize, _: u32) {
     // SAFETY: the timer is the one that has called, and it is of this thread.
     let _ = unsafe { KillTimer(None, timer) };
-    let Some((window, load)) = NEXT.take() else { return };
+    let Some((window, load, from)) = NEXT.take() else { return };
     // SAFETY: this only asks. The button may be up by now, and a drag without
     // it would drop at once whatever is under the pointer.
     if unsafe { GetKeyState(VK_LBUTTON.0.into()) } >= 0 {
@@ -85,7 +118,7 @@ unsafe extern "system" fn carry(_: HWND, _: u32, timer: usize, _: u32) {
         Err(error) => return eprintln!("drag: {error}"),
     };
     let window = HWND(window as _);
-    OUT.store(true, Ordering::Relaxed);
+    OUT.set(Some(from));
     // SAFETY: GPUI is not busy, as Windows has called this from its loop. That
     // the button comes up later goes to the other program, so the window hears
     // of it now and beside everything. The object lives until the drag is over,
@@ -94,7 +127,7 @@ unsafe extern "system" fn carry(_: HWND, _: u32, timer: usize, _: u32) {
         SendMessageW(window, WM_LBUTTONUP, None, Some(LPARAM(-1)));
         SHDoDragDrop(Some(window), &object, None, DROPEFFECT_COPY)
     };
-    OUT.store(false, Ordering::Relaxed);
+    OUT.take();
     if let Err(error) = done {
         eprintln!("drag: {error}");
     }
@@ -190,6 +223,27 @@ mod tests {
             ReleaseStgMedium(&mut medium);
             words
         }
+    }
+
+    #[test]
+    fn messages_come_back_only_to_their_own_chat() {
+        assert!(!own() && dropped(1, Some(5)).is_none());
+        let from = From { account: 1, chat: 5, ids: Rc::new([7, 8].into()) };
+        OUT.set(Some(from.clone()));
+        assert!(own());
+        assert_eq!(dropped(1, Some(5)), Some(from.ids));
+        assert_eq!([dropped(2, Some(5)), dropped(1, Some(6)), dropped(1, None)], [None, None, None]);
+        // The next drag begins with nothing of this one.
+        OUT.take();
+        assert!(!own() && dropped(1, Some(5)).is_none());
+    }
+
+    #[test]
+    fn what_has_not_begun_is_forgotten_with_its_gesture() {
+        let before = gesture();
+        NEXT.set(Some((0, Load::Words("a".into()), From::default())));
+        forget();
+        assert!(gesture() != before && NEXT.take().is_none());
     }
 
     #[test]

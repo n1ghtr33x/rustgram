@@ -506,6 +506,7 @@ impl Rustgram {
     }
     /// The button is up again: what the drag has taken is chosen.
     fn chosen_release(&mut self, cx: &mut Context<Self>) {
+        crate::app::carry_out::forget();
         self.chosen.press = None;
         self.bar.shown.pull = None;
         if self.chosen.swept.is_none() {
@@ -537,6 +538,7 @@ impl Rustgram {
                     move |event: &MouseDownEvent, phase, window, cx| {
                         if phase.capture() {
                             // Another click has begun, wherever it is.
+                            crate::app::carry_out::forget();
                             let _ = view.update(cx, |this, _| this.chosen.dragged = false);
                         }
                         // What covers the window keeps its clicks to itself.

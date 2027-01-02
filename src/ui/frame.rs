@@ -396,6 +396,7 @@ impl Rustgram {
     /// Esc closes one thing at a time, from the top.
     pub fn key_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let search = self.search.focus_handle(cx).is_focused(window);
+        crate::app::carry_out::forget();
         if self.menu_back()
             || self.chips_key("escape", window, cx)
             || self.take_hints()

@@ -2,7 +2,11 @@
 //! the folder they are shown in, and the programs they are opened with.
 //! platform/win/file_utilities_win.cpp
 
-use crate::app::{hidden, protocol};
+use crate::{
+    app::{hidden, protocol},
+    media::save,
+    telegram::td,
+};
 use gpui::App;
 use std::{
     fs,
@@ -38,9 +42,33 @@ pub fn mark(path: &Path, url: &str) {
     }
 }
 
-/// Shows a file that has come from the net in its folder.
+/// Whether a file has come from the net: TDLib keeps it, or it is a copy that
+/// was saved. What the user has sent lies where it always was, and Telegram
+/// knows it by that place: nothing is written there.
+pub fn came(path: &Path) -> bool {
+    kept_by_tdlib(path, &td::root()) || save::is_copy(path)
+}
+
+/// Whether a file is in the folder of one of the accounts, whatever links and
+/// dots there are in its path.
+fn kept_by_tdlib(path: &Path, root: &Path) -> bool {
+    let both = |real: fn(&Path) -> std::io::Result<PathBuf>| Some((real(path).ok()?, real(root).ok()?));
+    // Some disks cannot say what a path really is.
+    let Some((path, root)) = both(|path| path.canonicalize()).or_else(|| both(|path| std::path::absolute(path))) else { return false };
+    let first = path.strip_prefix(root).ok().and_then(|rest| rest.components().next());
+    first.is_some_and(|first| first.as_os_str().to_string_lossy().to_lowercase().starts_with("tdlib-data"))
+}
+
+/// Marks a file of a message that goes to Windows, if it is not the user's own.
+pub fn mark_if_came(path: &Path) {
+    if came(path) {
+        mark(path, "");
+    }
+}
+
+/// Shows a file of a message in its folder.
 pub fn reveal(path: &Path, cx: &App) {
-    mark(path, "");
+    mark_if_came(path);
     if !hidden::on() {
         cx.reveal_path(path);
     }
@@ -49,7 +77,7 @@ pub fn reveal(path: &Path, cx: &App) {
 /// «Open with»: UnsafeShowOpenWith. Windows lists the programs itself, and one
 /// of them can be made the usual one there.
 pub fn open_with(path: PathBuf) {
-    mark(&path, "");
+    mark_if_came(&path);
     if hidden::on() {
         return;
     }
@@ -98,5 +126,32 @@ mod tests {
         mark(&path, "");
         assert_eq!(fs::read_to_string(&stream).unwrap(), marked);
         fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn only_what_tdlib_keeps_has_come_from_the_net() {
+        let root = std::env::temp_dir().join(format!("rustgram-came-{}", std::process::id()));
+        let put = |name: &str| {
+            let path = root.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, "text").unwrap();
+            path
+        };
+        for (name, came) in [
+            (r"tdlib-data\files\documents\a.pdf", true),
+            (r"tdlib-data-2\files\photos\b.jpg", true),
+            // What the user has sent from elsewhere, beside the accounts too
+            (r"a.pdf", false),
+            (r"Documents\tdlib-data\a.pdf", false),
+            (r"tdlib-data\..\a.pdf", false),
+            (r"Documents\..\tdlib-data\files\a.pdf", true),
+        ] {
+            let path = put(name);
+            assert_eq!(kept_by_tdlib(&path, &root), came, "{name}");
+        }
+        // The file cannot be looked at.
+        assert!(kept_by_tdlib(&root.join(r"tdlib-data\files\none"), &root) && !kept_by_tdlib(&root.join("none"), &root));
+        assert!(!came(&put("own.txt")));
+        fs::remove_dir_all(&root).unwrap();
     }
 }
