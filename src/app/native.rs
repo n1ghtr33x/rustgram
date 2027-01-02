@@ -94,6 +94,18 @@ fn told_as(whole: RECT, style: u32, looks: u32, dpi: u32) -> RECT {
     }
 }
 
+/// How large a window is with its edges when GPUI is told to make it so large
+pub fn outer(window: &Window, (w, h): (f32, f32)) -> Option<(i32, i32)> {
+    let handle = HWND(hidden::handle(window)? as *mut _);
+    let of = |n: f32| (n * window.scale_factor()).round() as i32;
+    // SAFETY: questions about a window; one that is gone has no style.
+    let whole = unsafe {
+        let [style, looks] = [GWL_STYLE, GWL_EXSTYLE].map(|what| GetWindowLongPtrW(handle, what) as u32);
+        around(RECT { right: of(w), bottom: of(h), ..Default::default() }, style, looks, GetDpiForWindow(handle), false)
+    };
+    Some((whole.right - whole.left, whole.bottom - whole.top))
+}
+
 /// Where a window is, if Windows draws its frame. GPUI measures the edges when
 /// it likes, now with the title and now without it, and what it says of the
 /// place then makes the next window smaller or larger.
