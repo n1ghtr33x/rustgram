@@ -92,9 +92,7 @@ impl Rustgram {
 
     /// The offer of the field goes with a message that is made up.
     pub fn suggest_demo_offer(&mut self, chat: i64) -> Option<Offer> {
-        let terms = self.suggest.terms(chat)?;
-        self.suggest.draft = None;
-        Some(suggested(terms, false))
+        self.suggest.take(chat).map(|terms| suggested(terms, false))
     }
 
     /// A message that is suggested anew. It answers the one it was before.

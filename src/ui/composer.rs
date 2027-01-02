@@ -130,7 +130,7 @@ impl Rustgram {
             }
             return;
         }
-        let reply_to = self.reply_to.take();
+        let reply_to = self.take_reply();
         if self.td.is_some() {
             self.post_photos(id, photos, (as_files, veil), caption, reply_to.map(|m| m.id), cx);
             return;
@@ -176,9 +176,16 @@ impl Rustgram {
         }
     }
 
-    /// What is answered by something that is sent now. Under an edit it waits on.
+    /// What is answered by something that is sent now. Under an edit it waits
+    /// on. Of a draft only the number may be known, as long as Telegram has
+    /// not told the message, and that is enough to answer it.
     pub fn take_reply(&mut self) -> Option<Message> {
-        self.reply_to.take_if(|_| self.editing.is_none())
+        if self.editing.is_some() {
+            return None;
+        }
+        let waits = std::mem::take(&mut self.drafts.reply);
+        let waits = (waits != 0).then(|| Message { id: waits, ..Message::default() });
+        self.reply_to.take().or(waits)
     }
 
     pub fn start_edit(
@@ -264,9 +271,8 @@ impl Rustgram {
         }
         let text = self.composer.read(cx).written().trim();
         self.composer.update(cx, |input, cx| input.take(cx));
-        let reply_to = self.reply_to.take();
+        let reply_to = self.take_reply();
         self.bar.after = 0;
-        self.drafts.reply = 0;
         let passed = self.passing_take();
         if let Some(waiting) = passed {
             if self.td.is_none() {

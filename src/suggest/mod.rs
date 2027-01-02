@@ -322,6 +322,14 @@ impl State {
         self.draft.is_some()
     }
 
+    /// The offer over the field goes with what the user sends or puts aside
+    /// now. Whatever stands there later belongs to something else.
+    pub fn take(&mut self, chat: i64) -> Option<Terms> {
+        let terms = self.terms(chat)?;
+        self.draft = None;
+        Some(terms)
+    }
+
     pub fn put(&mut self, chat: i64, terms: Option<Terms>) {
         if self.change.is_none() {
             self.draft = terms.map(|terms| (chat, terms));
@@ -396,8 +404,7 @@ impl Rustgram {
 
     /// The offer that goes with the message which is sent now
     pub fn suggest_take(&mut self, chat: i64, cx: &mut Context<Self>) -> Option<Terms> {
-        let terms = self.suggest.terms(chat)?;
-        self.suggest.draft = None;
+        let terms = self.suggest.take(chat)?;
         self.save_draft_later(cx);
         Some(terms)
     }
@@ -589,8 +596,8 @@ impl Rustgram {
         let Some(paying) = Paying::of(client, format!("suggested {chat} {message}")) else {
             return self.notify_user(t("own_star_no_answer").into(), cx);
         };
-        // Nothing else is sent with these terms meanwhile.
-        let trace = Trace { chat, after: self.suggest_last(chat), answers: 0, terms, words: None };
+        let (place, after) = ((chat, 0), self.suggest_last(chat));
+        let trace = Trace { place, after, answers: Some(message), terms, sort: None, words: None, same: true };
         cx.spawn(async move |this, cx| {
             // PLACE OF PAYMENT: nothing is paid now, but the one who suggests
             // the post pays this sum as soon as it is accepted.

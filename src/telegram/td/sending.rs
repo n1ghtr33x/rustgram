@@ -8,7 +8,8 @@ use crate::{
         Card, CardKind, Message, StickerItem,
     },
     media::record::{Kind, Recording, SIDE},
-    messages::quotes::Replied,
+    messages::{later::How, quotes::Replied},
+    suggest::Terms,
     telegram::requests,
     ui::Rustgram,
 };
@@ -58,7 +59,7 @@ impl Rustgram {
             clear_draft: false,
         });
         // The quote that is chosen in the open chat is not a part of this answer.
-        self.post_to(chat, topic, vec![content], reply_to.map(|id| Replied::Here(id, None)), true, cx);
+        self.post_to(chat, topic, vec![content], reply_to.map(|id| Replied::Here(id, None)), None, true, cx);
     }
 
     pub fn post_sticker(
@@ -141,41 +142,31 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) {
         let (topic, replied) = (self.topic(chat), self.replied(chat, reply_to));
-        self.post_offered(chat, topic, contents, replied, marks, cx);
-    }
-
-    /// The same from the field, where an offer may wait for what is sent.
-    /// PLACE OF PAYMENT: the sum stands over the field, and is paid once the
-    /// offer is accepted.
-    fn post_offered(
-        &mut self,
-        chat: i64,
-        topic: Option<tdlib_rs::enums::MessageTopic>,
-        contents: Vec<InputMessageContent>,
-        replied: Option<Replied>,
-        marks: bool,
-        cx: &mut Context<Self>,
-    ) {
         let offer = self.suggest_take(chat, cx);
-        if let Some(terms) = offer.filter(|terms| !self.suggest_in_time(*terms)) {
-            let held = self.suggest_hold_sent((chat, requests::thread_of(&topic)), contents, replied, terms);
-            return self.suggest_overdue(held, cx);
-        }
-        let before = std::mem::replace(&mut self.how.offer, offer);
-        self.post_to(chat, topic, contents, replied, marks, cx);
-        self.how.offer = before;
+        self.post_to(chat, topic, contents, replied, offer, marks, cx);
     }
 
+    /// Sends it where it was written. The `offer` is the one that stood over
+    /// the field when the user sent it: whoever waits before this, for a file
+    /// or for an answer, takes it from there first, or it would go with
+    /// something else.
+    /// PLACE OF PAYMENT: the sum of an offer is paid once it is accepted.
+    #[allow(clippy::too_many_arguments)]
     pub fn post_to(
         &mut self,
         chat: i64,
         topic: Option<tdlib_rs::enums::MessageTopic>,
         mut contents: Vec<InputMessageContent>,
         replied: Option<Replied>,
+        offer: Option<Terms>,
         marks: bool,
         cx: &mut Context<Self>,
     ) {
         let Some(client) = self.td.as_ref().map(|td| td.client) else { return };
+        if let Some(terms) = offer.filter(|terms| !self.suggest_in_time(*terms)) {
+            let held = self.suggest_hold_sent((chat, requests::thread_of(&topic)), contents, replied, terms);
+            return self.suggest_overdue(held, cx);
+        }
         if requests::thread_of(&topic) == crate::chats::forum::DRAFT as i64 {
             // It was given up, and what was recorded for it goes with it.
             if self.selected != Some(chat) {
@@ -184,19 +175,19 @@ impl Rustgram {
             // The topic is made with what is sent first.
             self.topic_first(cx, move |this, cx| {
                 let topic = this.topic(chat);
-                this.post_to(chat, topic, contents, replied, marks, cx)
+                this.post_to(chat, topic, contents, replied, offer, marks, cx)
             });
             return;
         }
         let again = (topic.clone(), contents.clone(), replied.clone());
         let again = move |this: &mut Self, _: &mut gpui::Window, cx: &mut Context<Self>| {
             let (topic, contents, replied) = again.clone();
-            this.post_to(chat, topic, contents, replied, marks, cx);
+            this.post_to(chat, topic, contents, replied, offer, marks, cx);
         };
         if !self.star_may_send(&[chat], contents.len(), cx, again) {
             return;
         }
-        let mut options = self.how_for(chat).times(contents.len()).options();
+        let mut options = How { offer, ..self.how_for(chat) }.times(contents.len()).options();
         if crate::stickers::options::options().dynamic
             && matches!(contents[..], [InputMessageContent::InputMessageSticker(_)])
         {
@@ -204,7 +195,6 @@ impl Rustgram {
             options.get_or_insert_default().update_order_of_installed_sticker_sets = true;
         }
         let (reply_to, root) = (replied.as_ref().map(Replied::write), requests::thread_of(&topic));
-        let offer = self.how.offer;
         let held = offer.map(|terms| self.suggest_hold_sent((chat, root), contents.clone(), replied.clone(), terms));
         let written = match &contents[..] {
             [InputMessageContent::InputMessageText(text)] if marks => Some(Written::read(&text.text)),
@@ -409,7 +399,8 @@ impl Rustgram {
         chat: i64,
         recording: Recording,
         topic: Option<tdlib_rs::enums::MessageTopic>,
-        replied: Option<Replied>,
+        // What it answers, and the offer that it goes with
+        (replied, offer): (Option<Replied>, Option<Terms>),
         once: bool,
         cx: &mut Context<Self>,
     ) {
@@ -442,6 +433,6 @@ impl Rustgram {
                 })
             }
         };
-        self.post_offered(chat, topic, vec![content], replied, false, cx);
+        self.post_to(chat, topic, vec![content], replied, offer, false, cx);
     }
 }

@@ -10,15 +10,22 @@ use crate::{
     telegram::{
         model::{self, Message},
         td::editable,
+        requests::thread_of,
         written::{Written, markdown},
     },
     ui::Rustgram,
 };
+use futures::future::{Either, select};
 use gpui::{ClickEvent, Context, Window, prelude::*};
+use std::{pin::pin, time::Duration};
 use tdlib_rs::{
-    enums::{InputMessageContent, InputMessageReplyTo, MessageReplyTo, MessageSendingState, Messages},
+    enums::{InputMessageContent, InputMessageReplyTo, MessageContent, MessageReplyTo, MessageSendingState, Messages},
     functions, types,
 };
+
+/// Telegram says nothing at all while there is no connection: for so long it
+/// is waited for when it has to tell whether it has an offer.
+const ANSWER: Duration = Duration::from_secs(30);
 
 /// Why it waits over the field
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -76,43 +83,134 @@ impl Held {
         }
     }
 
+    fn trace(&self) -> Trace {
+        let answers = match (&self.change, &self.replied) {
+            (Some(message), _) => Some(message.id),
+            (None, Some(Replied::Away(_))) => None,
+            (None, _) => Some(self.answered()),
+        };
+        let sort = match (&self.files[..], &self.change) {
+            ([file], _) => Sort::sent(file),
+            ([], None) => Some(Sort::Words),
+            // A photo is suggested anew as a photo.
+            _ => None,
+        };
+        let words = self.files.is_empty().then(|| self.text.clone());
+        let terms = self.terms.unwrap_or_default();
+        Trace { place: self.place, after: self.after, answers, terms, sort, words, same: false }
+    }
+
     fn line(&self) -> String {
         let words = match self.files.is_empty() {
             true => self.text.text.replace('\n', " "),
             false => t("own_suggest_file").into(),
         };
         match self.terms {
+            // A recording that came to nothing leaves only its offer.
+            Some(terms) if words.trim().is_empty() => bar_words(terms),
             Some(terms) => format!("{} · {words}", bar_words(terms).trim_end_matches('.')),
             None => words,
         }
     }
 }
 
+/// What sort of content there is in a message. Telegram makes one kind of a
+/// file out of another, so all of them are one sort.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Sort {
+    Words,
+    Voice,
+    Round,
+    Sticker,
+    Poll,
+    Place,
+    Person,
+    File,
+}
+
+impl Sort {
+    fn sent(content: &InputMessageContent) -> Option<Self> {
+        Some(match content {
+            InputMessageContent::InputMessageText(_) => Self::Words,
+            InputMessageContent::InputMessageVoiceNote(_) => Self::Voice,
+            InputMessageContent::InputMessageVideoNote(_) => Self::Round,
+            InputMessageContent::InputMessageSticker(_) => Self::Sticker,
+            InputMessageContent::InputMessagePoll(_) => Self::Poll,
+            InputMessageContent::InputMessageLocation(_) | InputMessageContent::InputMessageVenue(_) => Self::Place,
+            InputMessageContent::InputMessageContact(_) => Self::Person,
+            InputMessageContent::InputMessagePhoto(_)
+            | InputMessageContent::InputMessageVideo(_)
+            | InputMessageContent::InputMessageAnimation(_)
+            | InputMessageContent::InputMessageDocument(_)
+            | InputMessageContent::InputMessageAudio(_)
+            | InputMessageContent::InputMessagePaidMedia(_) => Self::File,
+            _ => return None,
+        })
+    }
+
+    fn came(content: &MessageContent) -> Option<Self> {
+        Some(match content {
+            MessageContent::MessageText(_) | MessageContent::MessageAnimatedEmoji(_) => Self::Words,
+            MessageContent::MessageVoiceNote(_) => Self::Voice,
+            MessageContent::MessageVideoNote(_) => Self::Round,
+            MessageContent::MessageSticker(_) => Self::Sticker,
+            MessageContent::MessagePoll(_) => Self::Poll,
+            MessageContent::MessageLocation(_) | MessageContent::MessageVenue(_) => Self::Place,
+            MessageContent::MessageContact(_) => Self::Person,
+            MessageContent::MessagePhoto(_)
+            | MessageContent::MessageVideo(_)
+            | MessageContent::MessageAnimation(_)
+            | MessageContent::MessageDocument(_)
+            | MessageContent::MessageAudio(_)
+            | MessageContent::MessagePaidMedia(_) => Self::File,
+            _ => return None,
+        })
+    }
+}
+
 /// What a message is known by when nobody has told whether it was sent
 pub(super) struct Trace {
-    pub chat: i64,
+    /// The chat and the topic, or zero where there are none
+    pub place: (i64, i64),
     /// It is newer than this one.
     pub after: i64,
-    /// What it answers, or zero if that says nothing
-    pub answers: i64,
+    /// What it answers, or zero if nothing; not known if that is in another chat
+    pub answers: Option<i64>,
     pub terms: Terms,
-    /// Its words, if they are known
+    /// The sort of its content, if that is known
+    pub sort: Option<Sort>,
+    /// Its words. A file has none that would tell it from another one.
     pub words: Option<Written>,
+    /// It is the message that it answers, only with other terms. Nothing else
+    /// has them and answers that.
+    pub same: bool,
 }
 
 impl Trace {
-    fn is(&self, message: &types::Message, words: &[String]) -> bool {
+    /// Whether that is the message, or nothing if it may be another one that
+    /// looks the same
+    fn is(&self, message: &types::Message, words: &[String]) -> Option<bool> {
         let answers = match &message.reply_to {
             Some(MessageReplyTo::Message(reply)) => reply.message_id,
             _ => 0,
         };
-        let said = || editable(&message.content).unwrap_or_default().text;
-        message.is_outgoing
-            && !matches!(message.sending_state, Some(MessageSendingState::Failed(_)))
-            && message.id > self.after
-            && message.suggested_post_info.as_ref().map(Terms::of) == Some(self.terms)
-            && (self.answers == 0 || self.answers == answers)
-            && (words.is_empty() || words.iter().any(|words| words.trim() == said().trim()))
+        // Telegram may set the spaces otherwise.
+        let bare = |text: &str| text.split_whitespace().collect::<String>();
+        let said = bare(&editable(&message.content).unwrap_or_default().text);
+        let other = !message.is_outgoing
+            || matches!(message.sending_state, Some(MessageSendingState::Failed(_)))
+            || message.id <= self.after
+            || message.suggested_post_info.as_ref().map(Terms::of) != Some(self.terms)
+            || (self.place.1 != 0 && self.place.1 != thread_of(&message.topic_id))
+            || (answers != 0 && self.answers.is_some_and(|number| number != answers))
+            || self.sort.zip(Sort::came(&message.content)).is_some_and(|(sent, came)| sent != came)
+            || (self.words.is_some() && !words.iter().any(|words| bare(words) == said));
+        // What was answered may be deleted, and then it is not told.
+        let sure = (self.words.is_some() || self.same) && self.answers.is_none_or(|number| number == answers);
+        match other {
+            true => Some(false),
+            false => sure.then_some(true),
+        }
     }
 
     /// Whether Telegram has the message, or nothing if that cannot be learnt
@@ -125,17 +223,21 @@ impl Trace {
             markdown(&mut text, client).await;
             words.push(text.text);
         }
-        let mut from = 0;
+        let (mut from, mut alike) = (0, false);
         for _ in 0..5 {
-            let page = functions::get_chat_history(self.chat, from, 0, 50, false, client).await.ok()?;
+            let page = functions::get_chat_history(self.place.0, from, 0, 50, false, client).await.ok()?;
             let Messages::Messages(page) = page;
-            if page.messages.iter().flatten().any(|message| self.is(message, &words)) {
-                return Some(true);
+            for message in page.messages.iter().flatten() {
+                match self.is(message, &words) {
+                    Some(true) => return Some(true),
+                    Some(false) => {}
+                    None => alike = true,
+                }
             }
             let oldest = page.messages.iter().flatten().map(|message| message.id).min();
             match oldest.filter(|oldest| *oldest > self.after) {
                 Some(oldest) => from = oldest,
-                None => return Some(false),
+                None => return (!alike).then_some(false),
             }
         }
         None
@@ -185,9 +287,7 @@ impl Rustgram {
         let text = self.composer.read(cx).written();
         self.composer.update(cx, |input, cx| input.take(cx));
         let terms = self.suggest.draft.take().map(|(_, terms)| terms);
-        let waits = std::mem::take(&mut self.drafts.reply);
-        let reply = self.reply_to.take().map(|message| message.id).or((waits != 0).then_some(waits));
-        let replied = match reply {
+        let replied = match self.take_reply().map(|message| message.id) {
             Some(id) => Some(Replied::Here(id, self.take_quoted(id))),
             None => self.passing_away_take().map(Box::new).map(Replied::Away),
         };
@@ -228,6 +328,16 @@ impl Rustgram {
         cx.notify();
     }
 
+    /// Nothing was sent after all. What it was to answer is chosen again, and
+    /// its offer with it.
+    pub fn suggest_unsent(&mut self, place: (i64, i64), replied: Option<Replied>, offer: Option<Terms>, cx: &mut Context<Self>) {
+        if offer.is_none() {
+            return self.answer_back(place.0, place.1, replied, cx);
+        }
+        let held = self.suggest_hold(place, Written::default(), offer);
+        self.suggest_return(Held { replied, ..held }, cx)
+    }
+
     /// An error is the answer to something that was sent with an offer.
     pub fn suggest_back(&mut self, mut held: Held, error: &types::Error, cx: &mut Context<Self>) {
         let (chat, terms) = (held.place.0, held.terms.unwrap_or_default());
@@ -237,9 +347,8 @@ impl Rustgram {
         }
         // It may have gone, so nobody can send it again before that is known.
         held.fate = Fate::Asked;
-        let answers = held.change.as_ref().map_or(0, |message| message.id);
-        let words = held.files.is_empty().then(|| held.text.clone());
-        let (number, trace) = (held.number, Trace { chat, after: held.after, answers, terms, words });
+        let trace = held.trace();
+        let number = held.number;
         self.suggest.waiting.push(held);
         self.suggest_search(trace, cx, move |this, found, cx| {
             // The user may have given it up since.
@@ -275,16 +384,21 @@ impl Rustgram {
     ) {
         let client = self.client();
         cx.spawn(async move |this, cx| {
+            let late = cx.background_executor().timer(ANSWER);
             let found = match client {
-                Some(client) => trace.found(client).await,
+                Some(client) => match select(pin!(trace.found(client)), late).await {
+                    Either::Left((found, _)) => found,
+                    Either::Right(_) => None,
+                },
                 None => None,
             };
             let _ = this.update(cx, |this, cx| {
-                match found {
-                    Some(true) => this.notify_user(t("own_suggest_went").into(), cx),
-                    Some(false) => this.notify_user(t("own_suggest_absent").into(), cx),
-                    None => {}
-                }
+                let text = match found {
+                    Some(true) => "own_suggest_went",
+                    Some(false) => "own_suggest_absent",
+                    None => "own_suggest_unclear",
+                };
+                this.notify_user(t(text).into(), cx);
                 done(this, found, cx);
                 cx.notify();
             });
@@ -338,9 +452,7 @@ impl Rustgram {
         let Held { files, replied, terms, .. } = self.suggest.waiting.remove(at);
         // PLACE OF PAYMENT: the sum stands in the bar that was pressed, and is
         // paid once the offer is accepted.
-        let before = std::mem::replace(&mut self.how.offer, terms);
-        self.post_to(chat, self.topic(chat), files, replied, true, cx);
-        self.how.offer = before;
+        self.post_to(chat, self.topic(chat), files, replied, terms, true, cx);
         cx.notify();
     }
 
@@ -389,9 +501,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn what_went_is_known_by_its_terms_and_words() {
+    fn what_went_is_not_taken_for_another_offer() {
         let terms = Terms { price: Price::Ton(150), at: 2000 };
-        let trace = Trace { chat: -1, after: 10, answers: 0, terms, words: None };
+        let text = Trace {
+            place: (-1, 0),
+            after: 10,
+            answers: Some(0),
+            terms,
+            sort: Some(Sort::Words),
+            words: Some(Written::default()),
+            same: false,
+        };
         let sent = |id: i64, text: &str, terms: Terms| {
             let price = terms.write().price;
             let info = types::SuggestedPostInfo {
@@ -405,11 +525,36 @@ mod tests {
             types::Message { is_outgoing: true, suggested_post_info: Some(info), ..message }
         };
         let words = ["**Чай**".to_string(), "Чай".to_string()];
-        assert!(trace.is(&sent(11, "Чай", terms), &words) && trace.is(&sent(11, "", terms), &[]));
-        // Older, with other words, or for another price
-        assert!(!trace.is(&sent(10, "Чай", terms), &words) && !trace.is(&sent(11, "Кофе", terms), &words));
-        assert!(!trace.is(&sent(11, "Чай", Terms { price: Price::Stars(150), ..terms }), &words));
-        assert!(!trace.is(&types::Message { is_outgoing: false, ..sent(11, "Чай", terms) }, &words));
-        assert!(!Trace { answers: 5, ..trace }.is(&sent(11, "Чай", terms), &words));
+        assert_eq!(text.is(&sent(11, "Чай", terms), &words), Some(true));
+        // Older, with other words, for another price, or from somebody else
+        assert_eq!(text.is(&sent(10, "Чай", terms), &words), Some(false));
+        assert_eq!(text.is(&sent(11, "Кофе", terms), &words), Some(false));
+        assert_eq!(text.is(&sent(11, "Чай", Terms { price: Price::Stars(150), ..terms }), &words), Some(false));
+        assert_eq!(text.is(&types::Message { is_outgoing: false, ..sent(11, "Чай", terms) }, &words), Some(false));
+
+        let to = |number: i64, message: types::Message| {
+            let reply = types::MessageReplyToMessage { chat_id: -1, message_id: number, ..Default::default() };
+            types::Message { reply_to: Some(MessageReplyTo::Message(reply)), ..message }
+        };
+        // It answers another message, or Telegram does not say what
+        let answer = Trace { answers: Some(5), ..text };
+        assert_eq!(answer.is(&to(5, sent(11, "Чай", terms)), &words), Some(true));
+        assert_eq!(answer.is(&to(6, sent(11, "Чай", terms)), &words), Some(false));
+        assert_eq!(answer.is(&sent(11, "Чай", terms), &words), None);
+        // The same terms for two messages
+        let offer = Trace { sort: None, words: None, same: true, ..answer };
+        assert_eq!(offer.is(&to(5, sent(11, "Чай", terms)), &[]), Some(true));
+        assert_eq!(offer.is(&to(6, sent(11, "Чай", terms)), &[]), Some(false));
+        assert_eq!(offer.is(&sent(11, "Чай", terms), &[]), None);
+
+        // Two voice messages with the same terms cannot be told apart.
+        let voice = Trace { answers: Some(0), sort: Some(Sort::Voice), same: false, ..offer };
+        let spoken = MessageContent::MessageVoiceNote(Default::default());
+        assert_eq!(voice.is(&types::Message { content: spoken, ..sent(11, "", terms) }, &[]), None);
+        assert_eq!(voice.is(&sent(11, "Чай", terms), &[]), Some(false));
+        // Nor is what was written in another topic the same.
+        let there = Trace { place: (-1, 7), ..voice };
+        let spoken = MessageContent::MessageVoiceNote(Default::default());
+        assert_eq!(there.is(&types::Message { content: spoken, ..sent(11, "", terms) }, &[]), Some(false));
     }
 }
