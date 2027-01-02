@@ -35,8 +35,8 @@
 | Закрепить окно звонка поверх всех окон | calls/calls_panel.cpp:1249 | calls/window.rs:220 | есть | – | – | вид |
 | Автоскрытие кнопок поверх видео | calls/calls_panel.cpp:1328 | calls/window.rs:34; calls/call_view.rs:533 | есть | – | – | вид |
 | Выбор устройств прямо из звонка | calls/calls_panel.cpp:1099; calls/ui/calls_device_menu.cpp:218 | calls/call_view.rs:366; calls/call.rs:460 | есть | – (окошко вместо выпадающего меню) | – | повседневное |
-| Свернуть звонок в полоску над чатами (микрофон, имя, время, завершить) | calls/calls_top_bar.cpp:228 | calls/call.rs:1065; calls/call_view.rs:371 | есть | – | – | повседневное |
-| Живой фон полоски звонка (волны, градиент по состоянию) | calls/calls_top_bar.cpp:443; calls/calls_top_bar_waves.cpp:1 | calls/call.rs:1423; calls/loudness.rs:463; calls/loudness.rs:438 | есть | – | – | вид |
+| Свернуть звонок в полоску над чатами (микрофон, имя, время, завершить) | calls/calls_top_bar.cpp:228 | calls/call.rs:1397; calls/call_view.rs:371 | есть | полоски уровня связи нет: библиотека звонков его не сообщает | – | повседневное |
+| Живой фон полоски звонка (волны, градиент по состоянию) | calls/calls_top_bar.cpp:443; calls/calls_top_bar_waves.cpp:1 | calls/call.rs:1423; calls/loudness.rs:463; calls/loudness.rs:438 | есть | только у группового звонка, как в эталоне (`initBlobsUnder` начинается с `if (!group)`); у личного ровный цвет по состоянию микрофона | – | вид |
 | Повторный вызов после «занято» или сбоя | calls/calls_call.cpp:786; calls/calls_panel.cpp:1874 | calls/call.rs:300; calls/call.rs:892; calls/call_view.rs:329 | есть | – | – | повседневное |
 | Оценка звонка звёздами | calls/calls_panel.cpp:1158; calls/calls_rate_call.cpp:124 | messages/taps.rs:91; messages/taps.rs:83 | есть | – | – | редкое |
 | Текстовый комментарий к низкой оценке | ui/boxes/rate_call_box.cpp:85 | messages/taps.rs:121; messages/taps.rs:153 | есть | – | – | редкое |
@@ -262,7 +262,7 @@
 | Ввод через IME | platform/win/main_window_win.cpp:570 | kit/input.rs:533 | есть | – | – | повседневное |
 | Сон компьютера и смена времени: переподключение | platform/win/integration_win.cpp:224; platform/win/integration_win.cpp:238 | app/tray.rs:856 | есть | – | – | редкое |
 | AppUserModelID и проверка закреплённого ярлыка | platform/win/windows_app_user_model_id.cpp:469; platform/win/windows_app_user_model_id.cpp:354 | app/taskbar.rs (introduce, name_link) | есть | – | – | редкое |
-| Меню «Открыть с помощью» для файла | platform/win/file_utilities_win.cpp:171 | ui/message_menu.rs:364; app/files.rs:51 | частично | Вместо своего списка программ сразу открывается окно выбора Windows, в эталоне это запасной путь | S | редкое |
+| Меню «Открыть с помощью» для файла | platform/win/file_utilities_win.cpp:171 | app/programs.rs:230; app/programs.rs:80; ui/message_menu.rs:373; media/playback.rs:115 | есть | Запуск программы из меню не проверялся: в примере ничего не открывается | – | редкое |
 | Пометка «файл из интернета» у скачанного | platform/win/file_utilities_win.cpp:306 | app/files.rs:22; media/save.rs:246, 259, 399; ui/message_menu.rs:356; bots/files.rs:161 | есть | – | – | редкое |
 | Окно сбоя и отправка отчёта | core/crash_report_window.cpp:292 | app/crash.rs:74, 100, 149, 163; app/tray.rs:742; main.rs; kit/boxes.rs:1064 | частично | Отчёт никуда не отправляется, намеренно: окно показывает конец журнала прошлого запуска без слов в кавычках и даёт скопировать | – | редкое |
 

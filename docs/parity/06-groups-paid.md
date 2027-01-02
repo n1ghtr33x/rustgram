@@ -23,7 +23,7 @@
 | Кнопка «Добавить в контакты» | info/profile/info_profile_actions.cpp:2368 | people/profile.rs:598 | есть | – | – | повседневное |
 | Поделиться контактом | info/profile/info_profile_actions.cpp:2992 | people/profile.rs:639 | есть | – | – | повседневное |
 | Изменить контакт: имя, заметка, фото | info/profile/info_profile_actions.cpp:3002, boxes/peers/edit_contact_box.cpp:284 | people/contacts.rs:126, :164 | есть | – (заметка и фото в отдельных окнах) | – | повседневное |
-| Предложить фото и день рождения контакту | boxes/peers/edit_contact_box.cpp:578, boxes/peers/edit_contact_box.cpp:623 | people/names.rs:114, settings/account.rs:409 | есть | – | – | редкое |
+| Предложить фото и день рождения контакту | boxes/peers/edit_contact_box.cpp:578, boxes/peers/edit_contact_box.cpp:623 | people/names.rs:114, people/face.rs:534 | есть | – | – | редкое |
 | Удалить контакт | info/profile/info_profile_actions.cpp:3018 | people/profile.rs:774, telegram/td/people.rs:75 | есть | – | – | повседневное |
 | Заблокировать и разблокировать | info/profile/info_profile_actions.cpp:3159 | people/actions.rs:189, :227, :256 | есть | – | – | повседневное |
 | Пожаловаться из профиля | info/profile/info_profile_actions.cpp:3144 | people/actions.rs:113, :297 | есть | – | – | редкое |
@@ -45,10 +45,10 @@
 | Профиль бота: превью-медиа (карусель) | info/profile/info_profile_bot_media_previews.cpp:233 | — | нет | – | M | редкое |
 | Предупреждение «неофициальный» и описание верификации | info/profile/info_profile_inner_widget.cpp:94, info/profile/info_profile_actions.cpp:2391 | — | нет | – | S | редкое |
 | Рейтинг (уровень) звёзд в профиле | ui/controls/stars_rating.cpp:199 | — | нет | – | S | платное |
-| Короткая карточка профиля | boxes/peers/peer_short_info_box.cpp:708 | — | нет | – | M | вид |
+| Короткая карточка профиля | boxes/peers/peer_short_info_box.cpp:708 | people/card.rs:48, people/card.rs:174 | частично | видео-аватар в ней стоит; над историей она в обычных цветах, а не в тёмных; из окон подарков и участников видеочата открывается полный профиль | S | вид |
 | «Мой профиль»: кнопки правки в шапке | info/profile/info_profile_top_bar_my_profile.cpp:44 | people/actions.rs:82, :172 | есть | – | – | вид |
 | Профиль темы форума: ссылка, медиа темы, звук, управление | info/profile/info_profile_actions.cpp:1822, window/window_peer_menu.cpp:2047 | people/profile.rs:263, people/loading.rs:246, people/actions.rs:113 | есть | – | – | повседневное |
-| Аватар из эмодзи (конструктор) | info/userpic/info_userpic_emoji_builder_widget.cpp:429 | — | нет | фото только из файла (settings/account.rs:409) | M | редкое |
+| Аватар из эмодзи (конструктор) | info/userpic/info_userpic_emoji_builder_widget.cpp:429 | stickers/face_maker.rs:311 | есть | – | – | редкое |
 | Коллекционное имя или номер: окно со сведениями | ui/boxes/collectible_info_box.cpp:180, core/local_url_handlers.cpp:2036 | — | нет | `getCollectibleItemInfo` не вызывается | S | редкое |
 | Ссылка на сообщество в профиле | info/profile/info_profile_actions.cpp:2640 | — | невозможно | нет в TDLib 1.8.61: в TDLib нет сообществ; эталон: makeCommunityLink (info/profile/info_profile_actions.cpp:2640) | – | редкое |
 
@@ -58,8 +58,8 @@
 |---|---|---|---|---|---|---|
 | Список контактов с поиском | boxes/contacts_box.cpp:412, boxes/peer_list_controllers.cpp:707 | people/contacts.rs:79, :196, :313 | есть | – | – | повседневное |
 | Новый контакт по номеру телефона | boxes/add_contact_box.cpp:282 | people/contacts.rs:73 | есть | – | – | повседневное |
-| Создание группы | boxes/add_contact_box.cpp:524, boxes/peers/add_participants_box.cpp:819 | people/making.rs:143, :266, :642 | есть | – (фото обрезается по центру само) | – | повседневное |
-| Создание канала | boxes/add_contact_box.cpp:990, boxes/add_contact_box.cpp:1008 | people/making.rs:143, :395, :781 | есть | – (фото обрезается по центру само) | – | повседневное |
+| Создание группы | boxes/add_contact_box.cpp:524, boxes/peers/add_participants_box.cpp:819 | people/making.rs:143, people/making.rs:678 | есть | – | – | повседневное |
+| Создание канала | boxes/add_contact_box.cpp:990, boxes/add_contact_box.cpp:1008 | people/making.rs:143, people/making.rs:678 | есть | – | – | повседневное |
 | Добавление участников в существующий чат | boxes/peers/add_participants_box.cpp:889 | people/making.rs:142, people/making.rs:507, people/making.rs:555, groups/manage/members.rs:43 | есть | – | – | повседневное |
 | Полоса над чатом с незнакомцем | history/view/history_view_contact_status.cpp:319 | people/strangers.rs:151, :197, :325 | частично | нет платы за сообщение (1567); сведения открываются окном по значку слева. Подарка в самой полосе нет и в эталоне: его кнопка стоит у поля ввода (gifts/shop.rs:203) | S | повседневное |
 | Пояснение «вас приняли по заявке» | history/view/history_view_contact_status.cpp:1203 | — | нет | – | S | редкое |
@@ -69,7 +69,7 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Окно управления: название, описание, фото | boxes/peers/edit_peer_info_box.cpp:628, 857 | groups/manage/pages.rs:184, groups/manage/mod.rs:970 | есть | с настоящим клиентом не проверялось, только в примере; выбор фото открывает окно Windows и не нажимался | – | повседневное |
+| Окно управления: название, описание, фото | boxes/peers/edit_peer_info_box.cpp:628, 857 | groups/manage/pages.rs:184, groups/manage/pages.rs:332 | есть | с настоящим клиентом не проверялось, только в примере; фото: меню источников и редактор | – | повседневное |
 | Тип чата и публичная ссылка | boxes/peers/edit_peer_type_box.cpp:582 | groups/manage/kind.rs:298, groups/manage/kind.rs:118, groups/manage/kind.rs:224, groups/manage/kind.rs:508 | есть | с настоящим клиентом не проверялось, только в примере | – | повседневное |
 | Несколько имён канала: включение и порядок | boxes/peers/edit_peer_usernames_list.cpp:262 | groups/manage/kind.rs:390, groups/manage/kind.rs:476 | есть | проверено только по коду: в примере нет чата с несколькими именами | – | редкое |
 | Запрет копирования и пересылки | boxes/peers/edit_peer_type_box.cpp:490 | groups/manage/kind.rs:384, groups/manage/kind.rs:601 | есть | с настоящим клиентом не проверялось, только в примере | – | редкое |
