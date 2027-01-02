@@ -6,11 +6,12 @@ use crate::{
     kit::{
         emoji,
         lang::{t, tf},
+        theme::c,
     },
     stars::{
         ledger::Cell,
         sender_id,
-        sheet::{Bill, centered, title, verdict, Verdict},
+        sheet::{Bill, Paying, centered, title, verdict, Verdict},
     },
     telegram::model::exact,
     ui::Rustgram,
@@ -36,6 +37,26 @@ pub struct Note {
     pub code: String,
     /// When that was done
     pub used: i64,
+    pub link: Link,
+}
+
+/// What Telegram has said about the link. It is used only after that, as the
+/// message alone tells neither whom it is for nor whether it was used.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Link {
+    /// Not yet
+    Asked,
+    Known,
+    /// It did not answer, and may be asked once more.
+    Lost,
+    /// The user has given it: it is for somebody else.
+    Given,
+}
+
+/// Whether Telegram does not know such a link, or its time is over. Anything
+/// else says nothing about the link itself.
+fn expired(error: &types::Error) -> bool {
+    matches!(error.message.as_str(), "GIFT_SLUG_EXPIRED" | "GIFT_SLUG_INVALID" | "Invalid gift code specified")
 }
 
 impl Rustgram {
@@ -74,6 +95,7 @@ impl Rustgram {
             date,
             code,
             used: 0,
+            link: if out { Link::Given } else { Link::Asked },
         };
         if let Some(sticker) = sticker {
             self.gift_fetch(sticker, cx);
@@ -93,6 +115,7 @@ impl Rustgram {
             date: 0,
             code,
             used: 0,
+            link: Link::Asked,
         };
         self.gift_note_open(note, window, cx);
     }
@@ -101,15 +124,37 @@ impl Rustgram {
     fn gift_note_open(&mut self, note: Note, window: &mut Window, cx: &mut Context<Self>) {
         let code = note.code.clone();
         let serial = self.gift_open(Page::Note(note), window, cx);
-        let (Some(client), false) = (self.client(), code.is_empty()) else { return };
+        if !code.is_empty() {
+            self.gift_note_ask(serial, code, window, cx);
+        }
+    }
+
+    fn gift_note_ask(&mut self, serial: u64, code: String, window: &mut Window, cx: &mut Context<Self>) {
+        let (client, me) = (self.client(), self.me);
+        let Some(Page::Note(note)) = self.gift_page(serial) else { return };
+        note.hear(Link::Asked);
+        let Some(client) = client else {
+            if note.link == Link::Asked {
+                (note.link, note.to) = (Link::Known, me);
+            }
+            return;
+        };
         cx.spawn_in(window, async move |this, cx| {
             let found = functions::check_premium_gift_code(code, client).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 let Some(Page::Note(note)) = this.gift_page(serial) else { return };
-                let Ok(PremiumGiftCodeInfo::PremiumGiftCodeInfo(info)) = found else {
-                    this.star_close(serial, window, cx);
-                    return this.notify_user(t("lng_gift_link_expired").into(), cx);
+                let info = match found {
+                    Ok(PremiumGiftCodeInfo::PremiumGiftCodeInfo(info)) => info,
+                    Err(error) if expired(&error) => {
+                        this.star_close(serial, window, cx);
+                        return this.notify_user(t("lng_gift_link_expired").into(), cx);
+                    }
+                    Err(error) => {
+                        note.hear(Link::Lost);
+                        return this.star_tell(serial, tf("own_did_not_work", &[("reason", &error.message)]), cx);
+                    }
                 };
+                note.hear(Link::Known);
                 note.from = info.creator_id.as_ref().map_or(note.from, sender_id);
                 note.to = info.user_id;
                 note.date = info.creation_date.into();
@@ -129,21 +174,34 @@ impl Rustgram {
     /// The link is used for the user: applyPremiumGiftCode. It costs nothing,
     /// but nobody else can use it afterwards.
     pub(super) fn gift_note_press(&mut self, serial: u64, note: Note, window: &mut Window, cx: &mut Context<Self>) {
-        if !note.usable(self.me) {
-            return self.star_close(serial, window, cx);
+        match note.link {
+            Link::Lost => return self.gift_note_ask(serial, note.code, window, cx),
+            _ if !note.usable(self.me) => return self.star_close(serial, window, cx),
+            _ => {}
         }
         let done = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             this.star_close(serial, window, cx);
             this.notify_user(t("lng_premium_success").into(), cx);
         };
         let Some(client) = self.client() else { return done(self, window, cx) };
-        // PLACE OF NO RETURN: a gift code is used up
-        let request = async move { functions::apply_premium_gift_code(note.code, client).await };
+        let Some(paying) = Paying::of(client, format!("gift code {}", note.code)) else {
+            return self.star_tell(serial, t("own_star_no_answer").into(), cx);
+        };
+        let code = note.code.clone();
+        let request = async move {
+            let _paying = paying;
+            // PLACE OF NO RETURN: a gift code is used up
+            functions::apply_premium_gift_code(code, client).await
+        };
         self.star_wait(serial, request, window, cx, move |this, answer: Result<(), types::Error>, window, cx| match answer {
             Ok(()) => done(this, window, cx),
             Err(error) if verdict(&error, true) == Verdict::Unknown => {
-                this.star_tell(serial, t("own_gift_unknown").into(), cx)
+                // Telegram says whether the link was used after all. Until
+                // then it cannot be pressed.
+                this.star_tell(serial, t("own_gift_unknown").into(), cx);
+                this.gift_note_ask(serial, note.code, window, cx);
             }
+            Err(error) if expired(&error) => this.star_tell(serial, t("lng_gift_link_expired").into(), cx),
             Err(error) => this.star_tell(serial, tf("own_did_not_work", &[("reason", &error.message)]), cx),
         });
     }
@@ -162,7 +220,7 @@ impl Rustgram {
         }
         let used = (note.used > 0).then(|| {
             let words = tf("lng_gift_link_used_footer", &[("date", &exact(note.used))]);
-            centered(words).text_color(crate::kit::theme::c("windowSubTextFg"))
+            centered(words).text_color(c("windowSubTextFg"))
         });
         let picture = note.sticker.as_ref().map(|sticker| self.gift_picture(sticker, 120.));
         self.star_sheet(bill, cx)
@@ -171,14 +229,66 @@ impl Rustgram {
             .child(centered(emoji::rich(&note.words)))
             .child(self.star_table(bill.serial, rows, cx))
             .children(used)
-            .child(self.star_button(bill, t(if note.usable(self.me) { "lng_gift_link_use" } else { "lng_box_ok" }), cx))
+            .child(match note.link {
+                // The button waits for what Telegram says.
+                Link::Asked if !note.code.is_empty() => {
+                    let waits = div().text_center().text_color(c("windowSubTextFg")).child(t("lng_contacts_loading"));
+                    div().px(px(22.)).py(px(16.)).children(self.star_told(bill)).child(waits)
+                }
+                Link::Lost => self.star_button(bill, t("lng_bot_download_retry"), cx),
+                _ => self.star_button(bill, t(if note.usable(self.me) { "lng_gift_link_use" } else { "lng_box_ok" }), cx),
+            })
     }
 }
 
 impl Note {
+    /// A link that the user has given stays one.
+    fn hear(&mut self, link: Link) {
+        if self.link != Link::Given {
+            self.link = link;
+        }
+    }
+
     /// Whether the user may still use the link. One that nobody has won is
     /// for everybody.
     fn usable(&self, me: i64) -> bool {
-        !self.code.is_empty() && self.used == 0 && (self.to == me || self.to == 0 && self.date > 0)
+        self.link == Link::Known && !self.code.is_empty() && self.used == 0 && (self.to == me || self.to == 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_link_is_used_only_when_telegram_has_told_about_it() {
+        let note = |link, to, used| Note {
+            sticker: None,
+            title: String::new(),
+            words: String::new(),
+            from: 2,
+            to,
+            what: String::new(),
+            date: 1_000,
+            code: "abc".into(),
+            used,
+            link,
+        };
+        assert!(note(Link::Known, 1, 0).usable(1));
+        // Nobody has won it.
+        assert!(note(Link::Known, 0, 0).usable(1));
+        // It is used, or for somebody else.
+        assert!(!note(Link::Known, 1, 1_500).usable(1) && !note(Link::Known, 3, 0).usable(1));
+        for link in [Link::Asked, Link::Lost, Link::Given] {
+            assert!(!note(link, 1, 0).usable(1) && !note(link, 0, 0).usable(1), "{link:?}");
+        }
+        assert!(!Note { code: String::new(), ..note(Link::Known, 1, 0) }.usable(1));
+    }
+
+    #[test]
+    fn only_telegram_says_that_a_link_has_expired() {
+        let error = |code, message: &str| types::Error { code, message: message.into() };
+        assert!(expired(&error(400, "GIFT_SLUG_EXPIRED")) && expired(&error(400, "Invalid gift code specified")));
+        assert!(!expired(&error(500, "Request aborted")) && !expired(&error(429, "Too Many Requests: retry after 5")));
     }
 }
