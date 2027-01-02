@@ -74,6 +74,13 @@ fn due(active: &types::AuctionStateActive, total: i64) -> Option<i64> {
     total.checked_sub(own(active).map_or(0, |bid| bid.star_count)).filter(|more| *more > 0)
 }
 
+/// Who gets the gift by the bid that is in, when a bid with a letter to `to`
+/// gives it to another. Such a bid has to be higher: the same one changes
+/// nothing, and the box must not look as if it did.
+fn moved(active: &types::AuctionStateActive, letter: bool, to: i64) -> Option<i64> {
+    own(active).map(|bid| sender_id(&bid.owner_id)).filter(|was| letter && *was != to)
+}
+
 /// Which place a bid of `total` takes: AddBidPlaces
 fn place(active: &types::AuctionStateActive, total: i64) -> i32 {
     let mine = own(active).filter(|bid| bid.star_count == total);
@@ -195,7 +202,10 @@ impl Rustgram {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let first = active(&auction.state).map_or(0, |active| own(active).map_or(least(active), |bid| bid.star_count));
+        let first = active(&auction.state).map_or(0, |active| match own(active) {
+            Some(bid) if moved(active, letter.is_some(), auction.to).is_none() => bid.star_count,
+            _ => least(active),
+        });
         let field = self.box_field(t("lng_auction_bid_custom_title"), &first.to_string(), window, cx);
         self.gift_auction_open(Auction { bid: Some(Bid { field, letter }), at: now(), ..auction }, window, cx);
     }
@@ -239,7 +249,9 @@ impl Rustgram {
         let Some(bid) = &auction.bid else {
             return self.gift_write(0, auction.to, Thing::Bid(Box::new(auction)), window, cx);
         };
-        let Some(total) = auction.total(bid, cx).filter(|total| *total >= least(active) || due(active, *total).is_none()) else {
+        let same = moved(active, bid.letter.is_some(), auction.to).is_none();
+        let enough = |total: &i64| *total >= least(active) || same && due(active, *total).is_none();
+        let Some(total) = auction.total(bid, cx).filter(enough) else {
             let least = least(active);
             let words = tn("lng_auction_bid_minimal", least, &[]);
             return self.star_tell(serial, format!("{words}: {} {STAR}", grouped(least.max(0) as u128)), cx);
@@ -498,7 +510,8 @@ impl Rustgram {
         let medals = ["\u{1f947}", "\u{1f948}", "\u{1f949}"];
         let winners = top.into_iter().take(TOP).zip(medals).map(|((user, stars), medal)| self.gift_bid_row(medal.into(), user, stars));
         // Another person would get the gift from now on.
-        let changes = mine.map(|bid| sender_id(&bid.owner_id)).filter(|was| bid.letter.is_some() && *was != auction.to).map(|was| {
+        let was = moved(active, bid.letter.is_some(), auction.to);
+        let changes = was.map(|was| {
             let already = match was == self.me {
                 true => t("lng_auction_change_already_me").to_string(),
                 false => tf("lng_auction_change_already", &[("name", &format!("**{}**", self.gift_peer_name(was)))]),
@@ -511,8 +524,8 @@ impl Rustgram {
         });
         let button = match (mine, due(active, total)) {
             (_, Some(stars)) => put(mine.is_some(), stars),
-            (None, None) => t("lng_auction_join_bid").into(),
-            _ => t("lng_box_ok").into(),
+            (Some(_), None) if was.is_none() => t("lng_box_ok").into(),
+            _ => t("lng_auction_join_bid").into(),
         };
         let note = format!("{} {}", tn("lng_auction_about_bid_about", per_round.into(), &[]), t("lng_auction_about_missed_about"));
         self.star_sheet(bill, cx)
@@ -557,6 +570,18 @@ mod tests {
         // Those stars are back on the balance, so all of it is paid.
         assert_eq!(due(&bids(Some((300, true))), 500), Some(500));
         assert_eq!(due(&bids(Some((i64::MIN, false))), i64::MAX), None);
+    }
+
+    #[test]
+    fn another_person_is_told_about() {
+        let mine = bids(Some((300, false)));
+        let was = sender_id(&own(&mine).unwrap().owner_id);
+        assert_eq!(moved(&mine, true, was + 1), Some(was));
+        assert_eq!(moved(&mine, true, was), None);
+        // A raise keeps whoever it was for, and what came back is no bid.
+        assert_eq!(moved(&mine, false, was + 1), None);
+        assert_eq!(moved(&bids(Some((300, true))), true, was + 1), None);
+        assert_eq!(moved(&bids(None), true, was + 1), None);
     }
 
     #[test]
