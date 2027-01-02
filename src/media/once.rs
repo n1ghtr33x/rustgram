@@ -63,12 +63,12 @@ impl Rustgram {
         shown
     }
 
-    /// Whether the window is kept out of screenshots for the layer: a round
-    /// message is not for them (setupPresenter). The viewer, which is drawn
+    /// Whether the window is kept out of screenshots for the layer: what is
+    /// there once is not for them (addContentReason). The viewer, which is drawn
     /// with every frame, asks it and decides for the whole window.
     // ponytail: the whole window is kept out of them, in Telegram only the message.
     pub(super) fn once_hides(&self) -> bool {
-        self.once.as_ref().is_some_and(|once| once.message.media.is_some())
+        self.once.is_some()
     }
 
     pub fn once_layer(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {

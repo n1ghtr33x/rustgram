@@ -42,7 +42,7 @@ use windows::{
         UI::{
             Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
             Shell::{
-                QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
+                QUNS_BUSY, QUNS_NOT_PRESENT, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
                 SHQueryUserNotificationState,
             },
             WindowsAndMessaging::{
@@ -518,6 +518,14 @@ fn busy() -> bool {
     state.is_ok_and(|state| {
         [QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN].contains(&state)
     })
+}
+
+/// SkipSoundForCustom: nobody is there to hear it, or the screen is shown to others.
+fn is_sound_off() -> bool {
+    // SAFETY: no arguments.
+    let state = unsafe { SHQueryUserNotificationState() };
+    super::tray::screen_is_locked()
+        || state.is_ok_and(|state| [QUNS_NOT_PRESENT, QUNS_PRESENTATION_MODE].contains(&state))
 }
 
 /// Whether the user has touched the mouse or keyboard since then.
@@ -1082,7 +1090,7 @@ impl Rustgram {
         if loud && !self.layout.no_flash {
             self.toaster.flash();
         }
-        if loud && !self.layout.no_sound {
+        if loud && !self.layout.no_sound && !is_sound_off() {
             let volume = self.layout.volume(self.chat(chat).map(|chat| chat.kind));
             self.play_tune(update.notification_sound_id, volume, cx);
         }

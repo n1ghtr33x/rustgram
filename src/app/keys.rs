@@ -12,7 +12,7 @@ use crate::{
     messages::{later::How, passing::Waiting, quotes::Quoted},
     telegram::model::{self, ARCHIVE, Message},
     telegram::written::Written,
-    ui::{Rustgram, TITLE, TOP_BAR},
+    ui::{Rustgram, title_height, TOP_BAR},
 };
 use gpui::{
     Action, App, Context, FocusHandle, Focusable, Global, KeyBinding, KeyBindingContextPredicate,
@@ -1308,9 +1308,9 @@ impl Rustgram {
                 let width = window.viewport_size().width;
                 match (chat.filter(|_| in_chat), cursor) {
                     // Where the menu of the top bar opens in Telegram Desktop
-                    (Some(id), _) => self.open_chat_menu(id, point(width, px(TITLE + TOP_BAR)), cx),
+                    (Some(id), _) => self.open_chat_menu(id, point(width, px(title_height() + TOP_BAR)), cx),
                     (None, Some(id)) => {
-                        let at = self.key_cursor_place(cx).unwrap_or(point(px(0.), px(TITLE + TOP_BAR)));
+                        let at = self.key_cursor_place(cx).unwrap_or(point(px(0.), px(title_height() + TOP_BAR)));
                         self.open_chat_menu(id, at, cx);
                     }
                     (None, None) => return false,

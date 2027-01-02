@@ -8,7 +8,7 @@ use crate::{
     kit::boxes::Dialog,
     kit::icons::icon,
     kit::lang::{t, tf},
-    kit::theme::c,
+    kit::theme::{self, c},
     media::attach,
     telegram::model,
     ui::{Rustgram, plate},
@@ -61,6 +61,8 @@ struct Tried {
     /// the slider of that is held
     dim: i32,
     sliding: bool,
+    /// It is looked at by day or by night, and not as the window is: _boxDarkMode
+    other: bool,
 }
 
 impl Tried {
@@ -222,7 +224,7 @@ impl Rustgram {
         self.want_files(&[wall.file], cx);
         let (blurred, dim) = (wall.paper.blurred, wall.dim);
         if let Some(papers) = self.wallpapers() {
-            papers.tried = Some(Tried { wall, own: None, blurred, dim, sliding: false });
+            papers.tried = Some(Tried { wall, own: None, blurred, dim, sliding: false, other: false });
         }
         cx.notify();
     }
@@ -250,7 +252,7 @@ impl Rustgram {
     pub fn wallpaper_pick(&mut self, chat: Option<i64>, window: &mut Window, cx: &mut Context<Self>) {
         let listed = self.wallpapers().is_some();
         let show = move |this: &mut Self, own: PathBuf, window: &mut Window, cx: &mut Context<Self>| {
-            let tried = Tried { wall: Wall::default(), own: Some(own), blurred: false, dim: 0, sliding: false };
+            let tried = Tried { wall: Wall::default(), own: Some(own), blurred: false, dim: 0, sliding: false, other: false };
             let list = this.wallpapers().and_then(|papers| papers.list.take());
             let papers = Wallpapers { chat, list, tried: Some(tried), listed, removing: None };
             this.ask(Dialog::Wallpaper(papers), window, cx);
@@ -517,7 +519,21 @@ impl Rustgram {
                     Some(_) => t("lng_background_apply_button"),
                     None => t("lng_settings_apply"),
                 };
-                (t("lng_background_header"), self.wallpaper_tried(papers.chat, tried, scale, cx), action, "lightButtonFg")
+                let dark = self.layout.themes.dark != tried.other;
+                let body = theme::under(dark, || self.wallpaper_tried(papers.chat, tried, scale, cx));
+                // backgroundSwitchToDark and ToLight: a top button of the box
+                let name = if dark { "menu_header_mode_day" } else { "menu_header_mode_night" };
+                let switch = div().id("wallpaper-look").size(px(40.)).rounded_full().flex().items_center().justify_center();
+                let switch = crate::ui::key_stop(switch.cursor_pointer(), "windowBgOver")
+                    .child(icon(name, c("boxTitleCloseFg"), scale))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(tried) = this.wallpapers().and_then(|papers| papers.tried.as_mut()) {
+                            tried.other = !tried.other;
+                        }
+                        cx.notify();
+                    }));
+                let body = div().relative().child(body).child(div().absolute().top(px(-44.)).right(px(4.)).child(switch));
+                (t("lng_background_header"), body, action, "lightButtonFg")
             }
             None => (t("lng_backgrounds_header"), self.wallpapers_gallery(papers, scale, cx), "", "lightButtonFg"),
         }
@@ -620,7 +636,7 @@ impl Rustgram {
     /// BackgroundPreviewBox: the wallpaper under two messages, and what can be changed about it
     fn wallpaper_tried(&self, chat: Option<i64>, tried: &Tried, scale: f32, cx: &mut Context<Self>) -> Div {
         const PLACE: &str = "wallpaper-tried";
-        let dark = self.layout.themes.dark;
+        let dark = self.layout.themes.dark != tried.other;
         let paper = tried.paper(&self.files);
         let photo = paper.as_ref().is_some_and(|paper| paper.picture.is_some() && paper.pattern.is_none());
         let slides = tried.dims(chat) && dark;
@@ -858,7 +874,7 @@ mod tests {
         // Every kind is there: a pattern by day and one for the night, colours and a picture.
         assert!(walls[0].paper.pattern == Some(50) && walls[1].paper.pattern.is_some_and(|strong| strong < 0));
         assert!(walls.iter().any(|wall| wall.file != 0) && walls.iter().any(|wall| wall.paper.colors.len() == 1));
-        let tried = |wall: &Wall| Tried { wall: wall.clone(), own: None, blurred: true, dim: 40, sliding: false };
+        let tried = |wall: &Wall| Tried { wall: wall.clone(), own: None, blurred: true, dim: 40, sliding: false, other: false };
         // Colours are whole at once; a picture waits for its file and is the only thing to blur or dim.
         let pattern = tried(&walls[0]);
         assert!(pattern.whole(&files) && !pattern.dims(Some(1)));

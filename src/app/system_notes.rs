@@ -3,7 +3,7 @@
 //! user chooses them in the settings.
 
 use crate::{
-    app::protocol::{self, Change},
+    app::{protocol::{self, Change}, taskbar::name},
     kit::lang::t,
     settings::window::{note, toggle},
     ui::Rustgram,
@@ -26,8 +26,6 @@ use windows::{
     core::{HSTRING, IInspectable, Interface, Ref, Result},
 };
 
-/// What Windows calls the program: AppUserModelId
-const NAME: &str = "Rustgram.Desktop";
 const ANSWER: &str = "answer";
 const READ: &str = "read";
 
@@ -108,14 +106,14 @@ pub struct Words<'a> {
 
 /// What Windows has to know about a program that was not installed by its rules
 fn known(icon: &str) -> Vec<Change> {
-    let key = format!(r"Software\Classes\AppUserModelId\{NAME}");
+    let key = format!(r"Software\Classes\AppUserModelId\{}", name());
     [("DisplayName", "Rustgram"), ("IconUri", icon)]
         .map(|(name, value)| Change::Set(key.clone(), name.into(), value.into()))
         .into()
 }
 
 fn forgotten() -> Vec<Change> {
-    vec![Change::Drop(format!(r"Software\Classes\AppUserModelId\{NAME}"))]
+    vec![Change::Drop(format!(r"Software\Classes\AppUserModelId\{}", name()))]
 }
 
 /// Words of other people between the signs of the markup. What XML does not
@@ -203,13 +201,13 @@ fn put(page: &str, tag: &str, silent: bool, tell: UnboundedSender<Act>) -> Resul
         let _ = fail.unbounded_send(Act::Close);
         Ok(())
     }))?;
-    ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(NAME))?.Show(&toast)?;
+    ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(name()))?.Show(&toast)?;
     Ok(toast)
 }
 
 /// Away from the screen and from the notification centre
 fn take(toast: &ToastNotification, tag: &str) -> Result<()> {
-    let name = HSTRING::from(NAME);
+    let name = HSTRING::from(name());
     let _ = ToastNotificationManager::CreateToastNotifierWithId(&name)?.Hide(toast);
     ToastNotificationManager::History()?.RemoveGroupedTagWithId(&HSTRING::from(tag), &HSTRING::new(), &name)
 }

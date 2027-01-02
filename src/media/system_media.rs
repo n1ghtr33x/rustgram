@@ -3,14 +3,14 @@
 //! back from there (system_media_controls_manager.cpp).
 
 use crate::{
-    app::keys::Command,
+    app::{keys::Command, taskbar},
     media::player::Track,
     media::player_bar::{found_track, voice_date},
     telegram::model::{CardKind, Message},
     ui::Rustgram,
 };
 use futures::{StreamExt, channel::mpsc};
-use gpui::{Context, EntityId, WeakEntity};
+use gpui::{App, Context, EntityId, WeakEntity};
 use std::{
     cell::RefCell,
     os::windows::ffi::OsStrExt,
@@ -147,6 +147,14 @@ fn describe(controls: &SystemMediaTransportControls, shown: &Shown) -> windows::
     display.Update()
 }
 
+/// A button of Windows for whoever plays. The controls outlive the account
+/// that has asked for them.
+pub fn press(command: Command, cx: &mut App) {
+    if let Some(owner) = PANEL.with_borrow(|panel| panel.owner.clone()) {
+        let _ = owner.update(cx, |this, cx| this.run_player(command, cx));
+    }
+}
+
 impl Rustgram {
     /// Tells Windows what plays, if that has changed. `at_once` is for what
     /// has just begun, stopped or paused; the rest is looked at now and then.
@@ -168,6 +176,7 @@ impl Rustgram {
                 return;
             }
             panel.owner = Some(cx.weak_entity());
+            taskbar::tell(shown.as_ref().map(|shown| taskbar::Plays { paused: shown.paused, steps: shown.steps }));
             if panel.shown == shown {
                 return;
             }
@@ -177,10 +186,7 @@ impl Rustgram {
                 panel.controls = controls.map_err(|error| eprintln!("system media: {error}")).ok();
                 cx.spawn(async move |_, cx| {
                     while let Some(command) = presses.next().await {
-                        // The controls outlive the account that has asked for them.
-                        if let Some(owner) = PANEL.with_borrow(|panel| panel.owner.clone()) {
-                            let _ = owner.update(cx, |this, cx| this.run_player(command, cx));
-                        }
+                        cx.update(|cx| press(command, cx));
                     }
                 })
                 .detach();

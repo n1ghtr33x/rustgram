@@ -1455,3 +1455,7 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_premium_goes_on" = "Your subscription goes on until the end of the year, and then renews itself. This is an example.";
 "own_giveaway_other_sum" = "Telegram asks for another sum: {sum}, and the giveaway box has shown {seen}. You will pay {sum}.";
 "own_premium_unknown" = "Telegram did not answer, so it is not known whether this went through. Look at how things stand before you press again.";
+"own_tune_drop_failed" = "The sound could not be deleted";
+"own_crash_title" = "Rustgram closed because of an error";
+"own_crash_about" = "The last run broke off. This is what the log on this computer says about it. It is sent nowhere, and no words of your chats are in it.";
+"own_workdir_failed" = "Could not open the folder of \"-workdir\": {folder}\n\n{error}\n\nThe program has not started, and the usual folder was left alone. If the path ends with \\ before the quote, take that backslash away.";

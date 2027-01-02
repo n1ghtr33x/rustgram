@@ -670,7 +670,7 @@ fn show_cell(strip: &Strip, row: usize) {
 
 /// Moves the corner of a menu so that there is room for the strip over it.
 fn room_above(at: Point<Pixels>, high: f32, window: Size<Pixels>) -> Point<Pixels> {
-    let least = crate::ui::TITLE + 8. + EXTEND.1;
+    let least = crate::ui::title_height() + 8. + EXTEND.1;
     let (y, whole) = (at.y.as_f32(), window.height.as_f32());
     // The menu stands over the pointer when it has no room below.
     let y = if y + high > whole && y - high < least { whole - high - 8. } else { y };

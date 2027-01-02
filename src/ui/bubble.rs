@@ -844,6 +844,7 @@ pub fn bubble(
         let bare = message.text.is_empty() && message.page.is_none() && !reacted && bar.is_none();
         let large = [headless && radii[0] > SMALL, bare && radii[3] > SMALL];
         let row = playback::card_row(message, card, (out, chosen), large, text_width, context);
+        let row = crate::chats::carry::pulls(row, std::rc::Rc::new([message.id].into()), context);
         bubble = bubble.child(row.when(!message.text.is_empty(), |el| el.mb(px(6.))));
     }
     if let Some(poll) = &message.poll {

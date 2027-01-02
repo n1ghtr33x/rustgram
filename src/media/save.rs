@@ -1,6 +1,7 @@
 //! Saving a file of a message where the user wants it, and copying pictures.
 
 use crate::{
+    app::files,
     kit::lang::t,
     messages::batch::file_kept,
     telegram::model::{CardKind, MediaKind, Message},
@@ -14,6 +15,7 @@ use std::{
     os::windows::ffi::OsStringExt,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::atomic::{AtomicUsize, Ordering},
     time::UNIX_EPOCH,
 };
 use tdlib_rs::{enums, functions, types};
@@ -149,8 +151,12 @@ pub fn copy_of(file: &types::File) -> Option<PathBuf> {
 pub fn may_reveal(kept: bool, message: &Message, path: &Path) -> bool {
     let file = message.card.as_ref().is_some_and(|card| matches!(card.kind, CardKind::Document { .. }));
     let clicked = || file && !message.vanishes && super::viewer::picture_file(message).is_none();
-    let copied = || SAVES.with_borrow(|saves| saves.kept.iter().any(|kept| kept.path == path));
-    !kept || clicked() || copied()
+    !kept || clicked() || is_copy(path)
+}
+
+/// Whether a file is one of the copies that were put where the user wants them
+pub fn is_copy(path: &Path) -> bool {
+    SAVES.with_borrow(|saves| saves.kept.iter().any(|kept| kept.path == path))
 }
 
 /// Whether a file really lies in one of the folders, whatever links and dots
@@ -242,7 +248,7 @@ fn copy_beside(from: &Path, dir: &Path, name: PathBuf) -> io::Result<PathBuf> {
                 if done.is_err() {
                     let _ = fs::remove_file(&to);
                 }
-                return done.map(|_| to);
+                return done.map(|_| to).inspect(|to| files::mark(to, ""));
             }
             // A folder of that name is refused in another way.
             Err(error) if error.kind() != io::ErrorKind::AlreadyExists && !to.exists() => return Err(error),
@@ -251,11 +257,37 @@ fn copy_beside(from: &Path, dir: &Path, name: PathBuf) -> io::Result<PathBuf> {
     }
 }
 
-/// Copies a file where the user wants it, and tells where that is now.
-fn put(from: &Path, to: Target) -> io::Result<PathBuf> {
+/// How many copies are being made at this moment
+static COPIES: AtomicUsize = AtomicUsize::new(0);
+
+struct Copying;
+
+impl Copying {
+    fn begin() -> Self {
+        COPIES.fetch_add(1, Ordering::Relaxed);
+        Self
+    }
+}
+
+impl Drop for Copying {
+    fn drop(&mut self) {
+        COPIES.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Whether a file is on its way to where the user wants it: half of it would
+/// stay there if the program ended now.
+pub fn copies() -> bool {
+    COPIES.load(Ordering::Relaxed) > 0
+}
+
+/// Copies a file where the user wants it, and tells where that is now. `came`
+/// is `files::came` of it, which only the thread of the windows can tell.
+fn put(from: &Path, to: Target, came: bool) -> io::Result<PathBuf> {
     match to {
         Target::Folder(folder) => copy_free(from, &folder),
-        Target::File(to, true) => copy(from, &to).map(|_| to),
+        // The user may have chosen the very file that was sent, and that is theirs.
+        Target::File(to, true) => copy(from, &to).map(|_| to).inspect(|to| if came { files::mark(to, "") }),
         Target::File(to, false) => match (to.parent(), to.file_name()) {
             // Somebody else may have made a file there since it was chosen.
             (Some(folder), Some(name)) => copy_beside(from, folder, name.into()),
@@ -285,11 +317,13 @@ impl Rustgram {
     pub fn keep_download(&mut self, file: i32, to: Option<Target>, cx: &mut Context<Self>) {
         let Some(client) = self.client() else { return };
         let Some(from) = self.files.get(&file).cloned() else { return };
-        let kept = SAVES.with_borrow(|saves| saves.kept.iter().any(|kept| kept.path == from));
+        let kept = is_copy(&from);
         let usual = || downloads().filter(|_| place() != Place::Cache && !kept).map(Target::Folder);
         let Some(to) = to.or_else(usual) else { return };
+        let (copying, came) = (Copying::begin(), files::came(&from));
         let copied = cx.background_executor().spawn(async move {
-            let path = put(&from, to)?;
+            let _copying = copying;
+            let path = put(&from, to, came)?;
             let time = written(&fs::metadata(&path)?).ok_or(io::ErrorKind::Unsupported)?;
             io::Result::Ok((path, time))
         });
@@ -381,8 +415,14 @@ impl Rustgram {
         .detach();
     }
 
-    /// Asks where to put the file.
+    /// Asks where to put a file of a message.
     pub fn save_as(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let came = files::came(&path);
+        self.save_to(path, came, cx);
+    }
+
+    /// Asks where to put the file. It gets a mark if it has come from the net.
+    pub fn save_to(&mut self, path: PathBuf, came: bool, cx: &mut Context<Self>) {
         let home = || std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default();
         let folder = downloads().unwrap_or_else(home);
         let name = path.file_name().map(|name| name.to_string_lossy().into_owned());
@@ -390,7 +430,9 @@ impl Rustgram {
         cx.spawn(async move |this, cx| {
             let done = match answer.await {
                 Ok(Ok(Some(to))) => {
-                    cx.background_executor().spawn(async move { copy(&path, &to) }).await
+                    let _copying = Copying::begin();
+                    let copied = async move { copy(&path, &to).inspect(|_| if came { files::mark(&to, "") }) };
+                    cx.background_executor().spawn(copied).await
                 }
                 Ok(Err(error)) => Err(io::Error::other(error.to_string())),
                 // The user has changed their mind.
@@ -478,14 +520,14 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let (from, to) = (dir.join("from.txt"), dir.join("to.txt"));
         fs::write(&from, "new").unwrap();
-        assert_eq!(put(&from, Target::File(to.clone(), false)).unwrap(), to);
+        assert_eq!(put(&from, Target::File(to.clone(), false), true).unwrap(), to);
         // Another file has come there while this one was on its way.
         fs::write(&to, "theirs").unwrap();
-        assert_eq!(put(&from, Target::File(to.clone(), false)).unwrap(), dir.join("to (2).txt"));
+        assert_eq!(put(&from, Target::File(to.clone(), false), true).unwrap(), dir.join("to (2).txt"));
         assert_eq!(fs::read_to_string(&to).unwrap(), "theirs");
-        assert_eq!(put(&from, Target::File(to.clone(), true)).unwrap(), to);
+        assert_eq!(put(&from, Target::File(to.clone(), true), true).unwrap(), to);
         assert_eq!(fs::read_to_string(&to).unwrap(), "new");
-        assert_eq!(put(&from, Target::Folder(dir.clone())).unwrap(), dir.join("from (2).txt"));
+        assert_eq!(put(&from, Target::Folder(dir.clone()), true).unwrap(), dir.join("from (2).txt"));
         fs::remove_dir_all(dir).unwrap();
     }
 

@@ -16,7 +16,7 @@ use std::{
     io::{self, Read as _},
     path::{Path, PathBuf},
     rc::Rc,
-    sync::RwLock,
+    sync::{LazyLock, RwLock},
 };
 
 /// kThemeFileSizeLimit, kThemeSchemeSizeLimit and kThemeBackgroundSizeLimit
@@ -289,6 +289,48 @@ pub fn now() -> BTreeMap<String, Rgba> {
     COLORS.read().unwrap().iter().map(|(name, seen)| (name.clone(), color(*seen))).collect()
 }
 
+/// What a colour of the palette is for, in the words of `colors.palette`. They
+/// are English there in every language.
+pub fn about(name: &str) -> &'static str {
+    static ABOUT: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
+        let line = |line: &'static str| {
+            let (name, rest) = line.split_once(':')?;
+            Some((name.trim(), rest.split_once("//")?.1.trim()))
+        };
+        BASE.lines().filter_map(line).collect()
+    });
+    ABOUT.get(name).copied().unwrap_or_default()
+}
+
+/// PackTheme: the colours and the picture behind the chats in one archive.
+/// Nothing in it is packed, as a picture would not get smaller.
+pub fn pack(colors: &str, (picture, tiled): (&[u8], bool)) -> Vec<u8> {
+    let png = matches!(image::guess_format(picture), Ok(image::ImageFormat::Png));
+    let name = format!("{}.{}", if tiled { "tiled" } else { "background" }, if png { "png" } else { "jpg" });
+    let (mut whole, mut table) = (Vec::new(), Vec::new());
+    let files = [(name.as_str(), picture), ("colors.tdesktop-theme", colors.as_bytes())];
+    for (name, bytes) in files {
+        let mut sum = flate2::Crc::new();
+        sum.update(bytes);
+        let (at, size) = (whole.len() as u32, bytes.len() as u32);
+        // Since version 1.0, as it is, at the first day that this format knows
+        let mut about = vec![10, 0, 0, 0, 0, 0, 0, 0, 0x21, 0];
+        about.extend([sum.sum(), size, size].map(u32::to_le_bytes).concat());
+        about.extend([name.len() as u16, 0].map(u16::to_le_bytes).concat());
+        whole.extend([b"PK\x03\x04", &about[..], name.as_bytes(), bytes].concat());
+        table.extend([b"PK\x01\x02", &[10, 0][..], &about, &[0; 10], &at.to_le_bytes(), name.as_bytes()].concat());
+    }
+    let (at, size, count) = (whole.len() as u32, table.len() as u32, (files.len() as u16).to_le_bytes());
+    whole.extend(table);
+    whole.extend([b"PK\x05\x06", &[0; 4][..], &count, &count, &size.to_le_bytes(), &at.to_le_bytes(), &[0; 2]].concat());
+    whole
+}
+
+/// A picture as it is, if a theme may have such a one
+pub fn taken(path: &Path) -> Option<Vec<u8>> {
+    read(path, PICTURE).filter(|bytes| fits(bytes))
+}
+
 /// The colours as a theme keeps them
 pub fn text(colors: &BTreeMap<String, Rgba>) -> String {
     colors.iter().map(|(name, [r, g, b, a])| format!("{name}: #{r:02x}{g:02x}{b:02x}{a:02x};\n")).collect()
@@ -406,6 +448,22 @@ mod tests {
         for nothing in ["", ";;;", ":", "a:b;b:a;", "/*", "//", "windowBg", "windowBg: windowBg;", "mine: #ffffff;"] {
             assert_eq!(cleaned(nothing), None, "{nothing}");
         }
+    }
+
+    #[test]
+    fn what_is_packed_opens_again() {
+        let lines = cleaned(COLORS).unwrap();
+        for tiled in [false, true] {
+            let whole = pack(&lines, (&picture(), tiled));
+            let own = opened(if tiled { "tiled" } else { "packed" }, &whole).unwrap();
+            assert_eq!((own.colors.as_str(), own.picture), (lines.as_str(), Some((picture(), tiled))));
+        }
+        // The sum that every reader of archives checks
+        let whole = pack("", (b"123456789", false));
+        assert_eq!(whole[14..18], 0xcbf4_3926u32.to_le_bytes());
+        assert_eq!(whole[30..39 + 14], *b"background.jpg123456789");
+        assert_eq!(about("windowBg"), "white: fallback for background");
+        assert_eq!(about("no such colour"), "");
     }
 
     #[test]

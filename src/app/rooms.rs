@@ -24,7 +24,7 @@ use crate::{
         written::Written,
     },
     people::profile::Section,
-    ui::{Rustgram, TITLE, Thread},
+    ui::{Rustgram, title_height, Thread},
 };
 use gpui::{
     AnyElement, App, AppContext, AsyncApp, BoxShadow, ClickEvent, Context, Entity, Focusable, FontWeight, MouseButton, Render,
@@ -306,6 +306,7 @@ impl Room {
         })
         .detach();
         let weak = view.downgrade();
+        crate::app::native::listen(window);
         window.on_window_should_close(cx, move |window, cx| {
             weak.update(cx, |this, cx| this.room_cross(window, cx)).unwrap_or(true)
         });
@@ -334,6 +335,7 @@ impl Room {
 impl Render for Room {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::kit::scale::keep(window, cx);
+        crate::app::native::keep_frame(window, cx);
         let title = self.view.read(cx).room_title();
         if title != self.title {
             window.set_window_title(&title);
@@ -646,7 +648,7 @@ impl Shell {
         let shadow = BoxShadow::new(px(0.), px(1.), c("windowShadowFg").opacity(0.09)).blur_radius(px(1.5));
         let card = div()
             .absolute()
-            .top(px(TITLE + 10.)) // restoreWindowsOfferPosition
+            .top(px(title_height() + 10.)) // restoreWindowsOfferPosition
             .right(px(10.))
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

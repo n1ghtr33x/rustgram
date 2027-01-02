@@ -358,7 +358,19 @@ pub fn message_menu(
             move |this, _, _, cx| {
                 this.menu = None;
                 this.stop_playing(cx);
+                crate::app::files::mark_if_came(&path);
                 cx.open_with_system(&path);
+                cx.notify();
+            },
+        )));
+    }
+    // What may not be saved goes to no other program either.
+    if let Some(path) = file.clone().filter(|_| menu.may_save && !sticker && !menu.kept && !message.vanishes) {
+        let words = t("lng_media_open_with");
+        items.push(menu_item("open-with", "menu_new_window", words, scale).on_click(cx.listener(
+            move |this, _, _, cx| {
+                this.menu = None;
+                crate::app::files::open_with(path.clone());
                 cx.notify();
             },
         )));
@@ -369,7 +381,7 @@ pub fn message_menu(
             menu_item("reveal", "menu_show_in_folder", words, scale).on_click(
                 cx.listener(move |this, _, _, cx| {
                     this.menu = None;
-                    cx.reveal_path(&path);
+                    crate::app::files::reveal(&path, cx);
                     cx.notify();
                 }),
             ),

@@ -5,16 +5,19 @@ use crate::kit::lang::say;
 use crate::{
     app::accounts::{Ask, Shell},
     app::counter::{self, Badge},
-    app::{hidden, layout::Layout, lock, outside, system_notes},
+    app::{hidden, home, layout::Layout, lock, outside, system_notes, taskbar},
+    kit::boxes::Dialog,
+    media::system_media,
     kit::lang::{t, tn},
+    telegram::model::{Message, Way},
     ui::Rustgram,
 };
 use futures::{StreamExt, channel::mpsc};
-use gpui::{AnyElement, Context, Window, prelude::*};
+use gpui::{AnyElement, Context, EntityId, Window, prelude::*};
 use std::{
     os::windows::ffi::OsStrExt,
     sync::{
-        Mutex, OnceLock,
+        LazyLock, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering},
     },
     time::{Duration, Instant},
@@ -26,6 +29,7 @@ use windows::{
             Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, IPersistFile},
             DataExchange::COPYDATASTRUCT,
             LibraryLoader::GetModuleHandleW,
+            RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification},
             Registry::{
                 HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ, RegDeleteKeyValueW,
                 RegGetValueW, RegSetKeyValueW,
@@ -55,7 +59,13 @@ const APPROVED: PCWSTR =
 const TOUCHED: u32 = WM_APP + 1;
 const OPEN: u32 = WM_APP + 2;
 const FINISH: u32 = WM_APP + 3;
-const REFRESH: u32 = WM_APP + 4;
+pub const REFRESH: u32 = WM_APP + 4;
+const STILL_HERE: u32 = WM_APP + 5;
+/// The timer after which the taskbar has its new colours
+const LOOKS: usize = 2;
+/// The timer after the computer has woken up. Windows tells of it twice when
+/// it was the user who has done it: kPowerBroadcastDebounce
+const WOKE: usize = 3;
 /// `dwData` of a link that another copy hands over
 const LINK: usize = 0x5247_4C31;
 
@@ -67,6 +77,12 @@ enum Event {
     Link,
     /// Another account in front
     Account(u32),
+    /// A button over the picture of the window, by its number
+    Player(u16),
+    /// The computer has slept, and its connections are dead.
+    Woke,
+    /// The clock was set.
+    Clock,
     Quiet,
     Quit,
 }
@@ -102,6 +118,7 @@ impl Known {
 }
 
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
+static SCREEN_LOCKED: AtomicBool = AtomicBool::new(false);
 /// Whether there is an icon that can bring the window back
 static ADDED: AtomicBool = AtomicBool::new(false);
 static KNOWN: Mutex<Known> = Mutex::new(Known::NOTHING);
@@ -115,10 +132,28 @@ static UNPLACED: AtomicBool = AtomicBool::new(false);
 /// The mutex and the class of the window that copies find each other by. The
 /// made-up chats have their own, so a check never speaks to the program of the user.
 fn names() -> (PCWSTR, PCWSTR) {
+    /// Those of a copy with a folder of its own
+    static OWN: LazyLock<Option<[HSTRING; 2]>> = LazyLock::new(|| {
+        let own = |name: &str| HSTRING::from(format!("{name}{}", home::mark()));
+        home::told().map(|_| [own("Local\\Rustgram"), own("RustgramTray")])
+    });
+    if let Some([mutex, class]) = &*OWN {
+        return (PCWSTR(mutex.as_ptr()), PCWSTR(class.as_ptr()));
+    }
     match outside::is_demo() {
         true => (w!("Local\\Rustgram-demo"), w!("RustgramTray-demo")),
         false => (w!("Local\\Rustgram"), w!("RustgramTray")),
     }
+}
+
+/// The mutex of the folder with the accounts, which every copy has as long as it
+/// runs. By the names above a copy does not find one of another kind: the usual
+/// one of another build, if `told` has named its folder, or the other way round.
+/// TDLib has to be alone there. Beside it the class of that copy's window.
+fn folder_names(root: &std::path::Path, told: bool) -> [HSTRING; 2] {
+    let mark = home::mark_of(root);
+    let class = if told { "RustgramTray".into() } else { format!("RustgramTray{mark}") };
+    [format!("Local\\Rustgram-data{mark}"), class].map(HSTRING::from)
 }
 
 /// Gives a link to the copy that runs already. Tells whether it was taken: an
@@ -147,10 +182,24 @@ fn given(data: &COPYDATASTRUCT) -> Option<String> {
     outside::checked(text).or_else(|| outside::files(text))
 }
 
-/// Whether another copy is running already. It gets the link or `message` then.
+/// Whether another copy is running already, here or in the same folder. It gets
+/// the link or `message` then.
 fn pass(message: u32, link: Option<&str>) -> bool {
     let (mutex, class) = names();
-    // SAFETY: the names are static; the mutex is kept until the process ends.
+    if hand_over(mutex, class, message, link) {
+        return true;
+    }
+    // Made-up chats have no folder, and --quit is for the copy of this name alone.
+    if message == FINISH || outside::is_demo() {
+        return false;
+    }
+    let [mutex, class] = folder_names(&crate::telegram::td::root(), home::told().is_some());
+    hand_over(PCWSTR(mutex.as_ptr()), PCWSTR(class.as_ptr()), message, link)
+}
+
+/// Takes the mutex, unless another copy has it: that one is told.
+fn hand_over(mutex: PCWSTR, class: PCWSTR, message: u32, link: Option<&str>) -> bool {
+    // SAFETY: the names live longer than the call; the mutex is kept until the process ends.
     unsafe {
         let Ok(mutex) = CreateMutexW(None, false, mutex) else { return false };
         for _ in 0..100 {
@@ -202,11 +251,45 @@ fn icon_data(window: HWND, unread: u32, icon: Option<HICON>) -> NOTIFYICONDATAW 
         hIcon: icon.unwrap_or_default(),
         ..Default::default()
     };
-    let text = tip(unread);
-    for (to, from) in data.szTip.iter_mut().zip(text.encode_utf16().take(127)) {
+    put(&mut data.szTip, &tip(unread));
+    data
+}
+
+/// Writes as much of a text as there is room for, and a zero after it.
+pub fn put<const N: usize>(to: &mut [u16; N], text: &str) {
+    for (to, from) in to[..N - 1].iter_mut().zip(text.encode_utf16()) {
         *to = from;
     }
+}
+
+/// Tray::showTrayMessage: where the program has gone
+fn still_here(window: HWND) -> NOTIFYICONDATAW {
+    let mut data = NOTIFYICONDATAW {
+        cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: window,
+        uID: 1,
+        uFlags: NIF_INFO,
+        dwInfoFlags: NIIF_INFO,
+        ..Default::default()
+    };
+    put(&mut data.szInfoTitle, "Rustgram");
+    put(&mut data.szInfo, &t("lng_tray_icon_text").replace("Telegram", "Rustgram"));
     data
+}
+
+/// Application::screenIsLocked
+pub fn screen_is_locked() -> bool {
+    SCREEN_LOCKED.load(Ordering::Relaxed)
+}
+
+/// Whether this is the window with the button that the icon near the clock looks after
+pub fn is_main(window: HWND) -> bool {
+    KNOWN.lock().unwrap().window == window.0 as isize
+}
+
+/// A button of the player over the picture of the window
+pub fn press(button: u16) {
+    tell(Event::Player(button));
 }
 
 fn tell(event: Event) {
@@ -297,6 +380,8 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
             WM_RBUTTONUP => menu(window),
             _ => {}
         },
+        // SAFETY: the data is complete, and Windows copies it.
+        STILL_HERE if !hidden::on() => _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &still_here(window)) },
         OPEN => tell(Event::Open),
         FINISH => tell(Event::Quit),
         WM_COPYDATA => {
@@ -315,9 +400,17 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
                 (false, _) => remove(),
             }
             count_on_button();
+            show_on_button();
         }
         // The taskbar may have become light or dark.
-        WM_SETTINGCHANGE if ADDED.load(Ordering::Relaxed) => _ = notify_icon(NIM_MODIFY, window),
+        WM_SETTINGCHANGE => {
+            if ADDED.load(Ordering::Relaxed) {
+                notify_icon(NIM_MODIFY, window);
+            }
+            // kThemeApplyDelay: Explorer is busy with it itself until then.
+            // SAFETY: the window belongs to this thread.
+            unsafe { SetTimer(Some(window), LOOKS, 5000, None) };
+        }
         _ if message == RESTARTED.load(Ordering::Relaxed) => {
             if KNOWN.lock().unwrap().icon {
                 add(window);
@@ -326,10 +419,26 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
             // SAFETY: the window belongs to this thread.
             unsafe { SetTimer(Some(window), 1, 3000, None) };
         }
+        WM_POWERBROADCAST if [PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND].contains(&(w.0 as u32)) => {
+            // SAFETY: the window belongs to this thread. The same timer begins anew.
+            unsafe { SetTimer(Some(window), WOKE, 1000, None) };
+            return LRESULT(1);
+        }
+        WM_TIMECHANGE => tell(Event::Clock),
+        WM_WTSSESSION_CHANGE => match w.0 as u32 {
+            WTS_SESSION_LOCK => SCREEN_LOCKED.store(true, Ordering::Relaxed),
+            WTS_SESSION_UNLOCK => SCREEN_LOCKED.store(false, Ordering::Relaxed),
+            _ => {}
+        },
         WM_TIMER => {
             // SAFETY: the same window.
-            let _ = unsafe { KillTimer(Some(window), 1) };
+            let _ = unsafe { KillTimer(Some(window), w.0) };
+            if w.0 == WOKE {
+                tell(Event::Woke);
+                return LRESULT(0);
+            }
             count_on_button();
+            show_on_button();
         }
         // SAFETY: the same arguments.
         _ => return unsafe { DefWindowProcW(window, message, w, l) },
@@ -368,6 +477,24 @@ fn count_on_button() {
     }
 }
 
+/// The list of the right click on the button, once and after its colours have
+/// changed, and the buttons of the player. Made-up chats leave the taskbar alone.
+fn show_on_button() {
+    static LISTED: Mutex<Option<Option<bool>>> = Mutex::new(None);
+    let (main, looks) = (KNOWN.lock().unwrap().window, counter::dark_taskbar());
+    if hidden::on() || outside::is_demo() || main == 0 {
+        return;
+    }
+    if LISTED.lock().unwrap().replace(looks) != Some(looks)
+        && let Err(error) = taskbar::show_list(looks)
+    {
+        eprintln!("taskbar: list: {error}");
+    }
+    if let Err(error) = taskbar::show_buttons(HWND(main as *mut _)) {
+        eprintln!("taskbar: buttons: {error}");
+    }
+}
+
 fn add(window: HWND) {
     ADDED.store(notify_icon(NIM_ADD, window), Ordering::Relaxed);
 }
@@ -395,6 +522,10 @@ fn run() -> windows::core::Result<()> {
         create(class_name, Some(HWND_MESSAGE))?;
         RESTARTED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Ordering::Relaxed);
         let window = create(class_name, None)?;
+        // For WM_WTSSESSION_CHANGE; it ends with the window.
+        if let Err(error) = WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION) {
+            eprintln!("tray: session: {error}");
+        }
         // The icon comes with the first REFRESH, when it is known whether there is one.
         WINDOW.store(window.0 as isize, Ordering::Relaxed);
         let mut message = MSG::default();
@@ -484,6 +615,15 @@ fn keep_button(window: isize, wanted: bool) {
     }
 }
 
+/// Says something to the thread of the icon, if there is one.
+pub fn post(message: u32) {
+    let window = WINDOW.load(Ordering::Relaxed);
+    if window != 0 {
+        // SAFETY: the window lives as long as the program.
+        let _ = unsafe { PostMessageW(Some(HWND(window as *mut _)), message, WPARAM(0), LPARAM(0)) };
+    }
+}
+
 /// Leaves only the icon near the clock.
 fn hide(window: &Window, cx: &gpui::App) {
     let Some(handle) = hidden::handle(window) else { return };
@@ -513,8 +653,14 @@ fn title(chat: Option<(String, i32)>, user: &str, unread: u32) -> String {
     format!("{own}{name}{middle}{all}")
 }
 
+/// What this copy is called among the programs that Windows starts, and in
+/// «Send to». One with a folder of its own leaves the entries of the usual one alone.
+fn entry(mark: &str) -> HSTRING {
+    HSTRING::from(format!("Rustgram{mark}"))
+}
+
 fn command() -> Option<String> {
-    Some(format!("\"{}\" {BY_WINDOWS}", std::env::current_exe().ok()?.display()))
+    Some(format!("\"{}\" {}{BY_WINDOWS}", std::env::current_exe().ok()?.display(), home::words()))
 }
 
 fn read(key: PCWSTR) -> Option<String> {
@@ -523,7 +669,7 @@ fn read(key: PCWSTR) -> Option<String> {
     // SAFETY: the size is that of the buffer.
     let result = unsafe {
         let to = text.as_mut_ptr().cast();
-        RegGetValueW(HKEY_CURRENT_USER, key, NAME, RRF_RT_REG_SZ, None, Some(to), Some(&mut size))
+        RegGetValueW(HKEY_CURRENT_USER, key, &entry(&home::mark()), RRF_RT_REG_SZ, None, Some(to), Some(&mut size))
     };
     let length = text.iter().position(|c| *c == 0)?;
     (result == ERROR_SUCCESS).then(|| String::from_utf16_lossy(&text[..length]))
@@ -534,7 +680,7 @@ fn write(key: PCWSTR, value: &str) -> windows::core::Result<()> {
     let size = size_of_val(&wide[..]) as u32;
     // SAFETY: the size is that of the text with its zero.
     unsafe {
-        RegSetKeyValueW(HKEY_CURRENT_USER, key, NAME, REG_SZ.0, Some(wide.as_ptr().cast()), size)
+        RegSetKeyValueW(HKEY_CURRENT_USER, key, &entry(&home::mark()), REG_SZ.0, Some(wide.as_ptr().cast()), size)
     }
     .ok()
 }
@@ -542,7 +688,8 @@ fn write(key: PCWSTR, value: &str) -> windows::core::Result<()> {
 /// The entry of the program in «Send to» of Explorer
 fn send_to_place() -> Option<std::path::PathBuf> {
     let own = std::env::var_os("APPDATA")?;
-    Some(std::path::Path::new(&own).join(r"Microsoft\Windows\SendTo\Rustgram.lnk"))
+    let name = format!("{}.lnk", entry(&home::mark()));
+    Some(std::path::Path::new(&own).join(r"Microsoft\Windows\SendTo").join(name))
 }
 
 /// psSendToMenu: makes that entry or takes it away.
@@ -556,7 +703,7 @@ fn keep_send_to(on: bool) -> windows::core::Result<()> {
     unsafe {
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
         link.SetPath(&HSTRING::from(program.as_os_str()))?;
-        link.SetArguments(&HSTRING::from(outside::SEND))?;
+        link.SetArguments(&HSTRING::from(home::words() + outside::SEND))?;
         link.cast::<IPersistFile>()?.Save(&HSTRING::from(place.as_os_str()), true)
     }
 }
@@ -569,7 +716,7 @@ fn starts_with_windows() -> bool {
     let found = unsafe {
         let to = switched.as_mut_ptr().cast();
         let key = HKEY_CURRENT_USER;
-        RegGetValueW(key, APPROVED, NAME, RRF_RT_REG_BINARY, None, Some(to), Some(&mut size))
+        RegGetValueW(key, APPROVED, &entry(&home::mark()), RRF_RT_REG_BINARY, None, Some(to), Some(&mut size))
     };
     // An odd number means that the Task Manager has switched it off.
     let off = found == ERROR_SUCCESS && switched[0] % 2 == 1;
@@ -579,15 +726,15 @@ fn starts_with_windows() -> bool {
 fn start_with_windows(on: bool) -> windows::core::Result<()> {
     if on {
         write(RUN, &command().unwrap_or_default())?;
-        // SAFETY: the names are static; there may be nothing to delete.
-        let _ = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, APPROVED, NAME) };
+        // SAFETY: the names live longer than the call; there may be nothing to delete.
+        let _ = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, APPROVED, &entry(&home::mark())) };
         return Ok(());
     }
     if read(RUN).is_none() {
         return Ok(());
     }
-    // SAFETY: the names are static.
-    unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, NAME) }.ok()
+    // SAFETY: as above.
+    unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, &entry(&home::mark())) }.ok()
 }
 
 /// Errors have no terminal to go to, so they are kept in a file.
@@ -595,10 +742,38 @@ fn start_with_windows(on: bool) -> windows::core::Result<()> {
 pub fn keep_errors() {
     use std::os::windows::io::IntoRawHandle;
     use windows::Win32::{Foundation::HANDLE, System::Console::{STD_ERROR_HANDLE, SetStdHandle}};
-    if let Ok(file) = std::fs::File::create(crate::telegram::td::root().join("rustgram.log")) {
+    let log = crate::telegram::td::root().join("rustgram.log");
+    crate::app::crash::remember(&log);
+    if let Ok(file) = std::fs::File::create(log) {
         // SAFETY: the file stays open until the end.
         unsafe {
             let _ = SetStdHandle(STD_ERROR_HANDLE, HANDLE(file.into_raw_handle()));
+        }
+        crate::app::crash::listen();
+    }
+}
+
+/// What the end of the program would break off: exportPreventsQuit,
+/// uploadPreventsQuit with storyPostPreventsQuit, and downloadPreventsQuit
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Breaks {
+    Export,
+    Upload,
+    Download,
+}
+
+impl Breaks {
+    fn of([export, upload, download]: [bool; 3]) -> Option<Self> {
+        let all = [(export, Self::Export), (upload, Self::Upload), (download, Self::Download)];
+        all.into_iter().find(|(on, _)| *on).map(|(_, breaks)| breaks)
+    }
+
+    /// The question, and the button that leaves all the same
+    pub fn words(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Export => (t("lng_export_sure_stop"), t("lng_export_stop")),
+            Self::Upload => (t("lng_upload_sure_stop"), t("lng_selected_upload_stop")),
+            Self::Download => (t("lng_download_sure_stop"), t("lng_selected_upload_stop")),
         }
     }
 }
@@ -619,7 +794,10 @@ impl Shell {
             while let Some(event) = events.next().await {
                 let done = this.update_in(cx, |shell, window, cx| match event {
                     Event::Open => show(window, cx),
-                    Event::Hide => hide(window, cx),
+                    Event::Hide => {
+                        shell.view().update(cx, |this, cx| this.tray_tip(cx));
+                        hide(window, cx)
+                    }
                     // tray_accounts_menu.cpp: with Ctrl it opens in a window of its own.
                     // SAFETY: takes a number and gives one.
                     Event::Account(number) if unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) < 0 } => {
@@ -634,8 +812,19 @@ impl Shell {
                         show(window, cx);
                         shell.follow_outside(window, cx);
                     }
+                    Event::Player(button) => {
+                        taskbar::command(button).into_iter().for_each(|command| system_media::press(command, cx))
+                    }
+                    Event::Woke => shell.views().for_each(|view| view.read(cx).reconnect(cx)),
+                    // What is drawn says «today» and «5 minutes ago».
+                    Event::Clock => cx.refresh_windows(),
                     Event::Quiet => shell.view().update(cx, |this, cx| this.toggle_notifications(cx)),
-                    Event::Quit => shell.view().update(cx, |this, cx| this.quit(window, cx)),
+                    Event::Quit => shell.view().update(cx, |this, cx| {
+                        // The question is asked where the user sees it.
+                        if this.quit(window, cx) {
+                            show(window, cx);
+                        }
+                    }),
                 });
                 if done.is_err() {
                     break;
@@ -667,14 +856,9 @@ impl Shell {
                 });
                 let Ok(known) = known else { break };
                 keep_button(known.window, known.button);
-                let window = WINDOW.load(Ordering::Relaxed);
-                if window != 0 && *KNOWN.lock().unwrap() != known {
+                if WINDOW.load(Ordering::Relaxed) != 0 && *KNOWN.lock().unwrap() != known {
                     *KNOWN.lock().unwrap() = known;
-                    // SAFETY: the window lives as long as the program.
-                    unsafe {
-                        let window = Some(HWND(window as *mut _));
-                        let _ = PostMessageW(window, REFRESH, WPARAM(0), LPARAM(0));
-                    }
+                    post(REFRESH);
                 }
                 cx.background_executor().timer(Duration::from_secs(1)).await;
             }
@@ -714,6 +898,18 @@ impl Shell {
 }
 
 impl Rustgram {
+    /// requestConnectionCheck: TDLib opens all connections anew when it is
+    /// told of the network, be it the same one or not (api.tl, setNetworkType).
+    pub fn reconnect(&self, cx: &gpui::App) {
+        let Some(client) = self.client() else { return };
+        cx.spawn(async move |_| {
+            if let Err(error) = tdlib_rs::functions::set_network_type(None, client).await {
+                eprintln!("setNetworkType: {} {}", error.code, error.message);
+            }
+        })
+        .detach();
+    }
+
     /// The open chat or topic for the title of the window
     fn tray_chat(&self) -> Option<(String, i32)> {
         let chat = self.chat(self.selected?)?;
@@ -738,7 +934,53 @@ impl Rustgram {
         chats.map(|chat| if messages { chat.unread.max(1) as u32 } else { 1 }).sum()
     }
 
-    pub fn quit(&mut self, window: &Window, cx: &mut Context<Self>) {
+    /// What of this account is on its way: the files that are sent, a story,
+    /// the files that were asked for here and in mini apps, and the export of a chat
+    fn breaks(&self, account: EntityId) -> [bool; 3] {
+        let downloads = !crate::media::download_bar::waited(account).is_empty() || self.app_files_run() || crate::media::save::copies();
+        let files = |message: &Message| message.way == Way::Sending && (message.media.is_some() || message.card.is_some());
+        let uploads = self.chats.iter().any(|chat| chat.messages.iter().any(files) || self.tales.going(chat.id).is_some());
+        let uploads = uploads || self.tales.going(self.me).is_some();
+        [self.export.is_running(), uploads, downloads]
+    }
+
+    /// Application::preventsQuit: leaves, or asks when something would be
+    /// broken off. Nothing is asked behind the passcode. Returns whether it asks.
+    pub fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.quit_for(false, window, cx)
+    }
+
+    /// The same with `again` for a program that starts anew right after that:
+    /// Core::Restart.
+    pub fn quit_for(&mut self, again: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // Whoever presses Ctrl+Q over the question still gets the start that was asked for.
+        let again = again || matches!(self.dialog, Some(Dialog::Quit(_, true)));
+        let mut all = self.breaks(cx.entity_id());
+        for view in self.room_others(cx) {
+            let theirs = view.read(cx).breaks(view.entity_id());
+            all = std::array::from_fn(|at| all[at] || theirs[at]);
+        }
+        match Breaks::of(all).filter(|_| !lock::on()) {
+            Some(breaks) => {
+                self.ask(Dialog::Quit(breaks, again), window, cx);
+                true
+            }
+            None => {
+                self.quit_now(again, window, cx);
+                false
+            }
+        }
+    }
+
+    /// There is nothing to ask about any more.
+    pub fn quit_now(&mut self, again: bool, window: &Window, cx: &mut Context<Self>) {
+        if again && let Err(error) = crate::app::restart::start() {
+            return self.notify_user(say("own_restart_failed", &[("error", &error)]), cx);
+        }
+        self.leave(window, cx);
+    }
+
+    pub fn leave(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.note_window(window);
         self.layout.save();
         if self.layout.place.system {
@@ -767,8 +1009,17 @@ impl Rustgram {
             self.quit(window, cx);
             return false;
         }
+        self.tray_tip(cx);
         hide(window, cx);
         false
+    }
+
+    /// Once and never again: seenTrayTooltip
+    fn tray_tip(&mut self, cx: &mut Context<Self>) {
+        if ADDED.load(Ordering::Relaxed) && !self.layout.tray_told {
+            self.change_layout(|layout| layout.tray_told = true, cx);
+            post(STILL_HERE);
+        }
     }
 
     fn toggle_send_to(&mut self, cx: &mut Context<Self>) {
@@ -893,6 +1144,11 @@ impl Rustgram {
         page.extend([
             gap().into_any_element(),
             head(t("lng_settings_window_system")).into_any_element(),
+            toggle("native-frame", t("lng_settings_native_frame"), layout.native_frame)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.change_layout(|layout| layout.native_frame = !layout.native_frame, cx)
+                }))
+                .into_any_element(),
             toggle("title-chat", t("lng_settings_title_chat_name"), !layout.no_title_chat)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.change_layout(|layout| layout.no_title_chat = !layout.no_title_chat, cx)
@@ -962,6 +1218,44 @@ mod tests {
     }
 
     #[test]
+    fn one_folder_is_opened_by_one_copy() {
+        let root = std::path::Path::new(r"Q:\made up\build");
+        let of = |root, told| folder_names(root, told).map(|name| name.to_string());
+        let (usual, other) = (of(root, false), of(std::path::Path::new(r"q:\Made Up\BUILD\"), true));
+        // Both take the same mutex, and each looks for the window of the other.
+        assert_eq!(usual[0], other[0]);
+        assert_eq!((&*other[1], &*usual[1]), ("RustgramTray", &*format!("RustgramTray{}", home::mark_of(root))));
+        assert_ne!(usual[0], of(std::path::Path::new(r"Q:\made up\build 2"), false)[0]);
+        // The usual copy is found by its old names.
+        // SAFETY: both are static.
+        assert_eq!(unsafe { (names().0.to_string().unwrap(), names().1.to_string().unwrap()) }, ("Local\\Rustgram".into(), "RustgramTray".into()));
+        assert_eq!((entry("").to_string(), entry("-1a").to_string()), ("Rustgram".to_string(), "Rustgram-1a".to_string()));
+    }
+
+    /// A mutex and a window of this test, and the other copies are its threads.
+    #[test]
+    fn the_second_copy_wakes_the_first_one() {
+        let class = w!("RustgramTray-test-2");
+        let comes = |message| {
+            // SAFETY: the names are static.
+            let other = move || hand_over(w!("Local\\Rustgram-test-2"), w!("RustgramTray-test-2"), message, None);
+            std::thread::spawn(other).join().unwrap()
+        };
+        // Its thread is over, and so is its right to the mutex.
+        assert!(!comes(OPEN));
+        assert!(!hand_over(w!("Local\\Rustgram-test-2"), class, OPEN, None));
+        // SAFETY: the class and the window belong to this thread.
+        let window = unsafe {
+            let module = GetModuleHandleW(None).unwrap().into();
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(on_message), hInstance: module, lpszClassName: class, ..Default::default() });
+            CreateWindowExW(WINDOW_EX_STYLE(0), class, NAME, WS_POPUP, 0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(module), None)
+        };
+        assert!(comes(OPEN));
+        // SAFETY: the test has made this window itself.
+        unsafe { DestroyWindow(window.unwrap()) }.unwrap();
+    }
+
+    #[test]
     fn the_command_has_quotes() {
         assert!(command().unwrap().starts_with('"'));
         assert!(command().unwrap().ends_with("\" --autostart"));
@@ -993,6 +1287,27 @@ mod tests {
         assert_eq!(title(chat(0), "", 0), "Паша");
         assert_eq!(title(chat(2), "", 7), "(2) Паша – (7)");
         assert_eq!(title(chat(2), "Анна", 7), "(2) Паша @ Анна (7)");
+    }
+
+    #[test]
+    fn where_the_program_has_gone_fits_the_balloon() {
+        let data = still_here(HWND::default());
+        let words = String::from_utf16_lossy(&data.szInfo);
+        assert!(words.starts_with("Rustgram ") && !words.contains("Telegram"));
+        // All of it is there, and a zero behind it.
+        let whole: Vec<u16> = t("lng_tray_icon_text").encode_utf16().collect();
+        assert_eq!(words.trim_end_matches('\0').encode_utf16().count(), whole.len());
+        let mut short = [7u16; 4];
+        put(&mut short, "abcdef");
+        assert_eq!(short, [97, 98, 99, 7]);
+    }
+
+    #[test]
+    fn what_would_be_broken_off_is_asked_about_in_order() {
+        assert_eq!(Breaks::of([false; 3]), None);
+        assert_eq!(Breaks::of([true; 3]), Some(Breaks::Export));
+        assert_eq!(Breaks::of([false, true, true]), Some(Breaks::Upload));
+        assert_eq!(Breaks::of([false, false, true]), Some(Breaks::Download));
     }
 
     #[test]

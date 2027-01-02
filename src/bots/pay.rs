@@ -678,6 +678,15 @@ impl Rustgram {
         self.checkout(serial)
     }
 
+    /// EditCard::sensitiveTextPresent: whether the numbers of a real card are
+    /// in the form. No screenshot has them then.
+    pub fn pay_hides(&self, cx: &gpui::App) -> bool {
+        let Some(Dialog::Pay(bill)) = &self.dialog else { return false };
+        let Page::Invoice(check) = &bill.page else { return false };
+        let Step::Card(CardFields { number, date, cvc, .. }) = &check.step else { return false };
+        !check.test && [number, date, cvc].into_iter().any(|field| !field.read(cx).text().is_empty())
+    }
+
     /// Shows another part of the form.
     fn checkout_step(&mut self, serial: u64, step: Step, window: &mut Window, cx: &mut Context<Self>) {
         let Some(bill) = self.star_bill(serial).filter(|bill| bill.busy.is_none()) else { return };

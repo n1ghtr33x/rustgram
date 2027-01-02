@@ -154,7 +154,12 @@ pub struct Selecting {
     middle: bool,
     /// The link under the last right click
     link: Option<((i64, i64), Link)>,
+    /// Where the button went down on what is selected: MouseAction::PrepareDrag
+    lifted: Option<Point<Pixels>>,
 }
+
+/// startDragDistance: so far selected words are pulled before they leave
+const LIFT: f64 = 10.;
 
 pub type Selected = Rc<RefCell<Selecting>>;
 
@@ -845,6 +850,12 @@ pub fn draw(
                         if event.button != MouseButton::Left {
                             return;
                         }
+                        // isPressInSelectedText: what is selected is there to be pulled.
+                        let held = state.key == key && hit.is_some_and(|at| state.range().contains(&at));
+                        if held && event.click_count < 2 && !event.modifiers.alt {
+                            state.lifted = Some(event.position);
+                            return;
+                        }
                         state.key = key;
                         state.pressed = true;
                         // MouseTextSelectType: with Alt it takes words from
@@ -872,13 +883,25 @@ pub fn draw(
                 });
                 window.on_mouse_event({
                     let (hitbox, laid, entities) = (hitbox.clone(), laid.clone(), entities.clone());
-                    let (selected, text) = (selected.clone(), text.clone());
+                    let (selected, text, rustgram) = (selected.clone(), text.clone(), view.clone());
                     let view = window.content_mask().bounds;
-                    move |event: &MouseMoveEvent, phase, window: &mut Window, _: &mut App| {
+                    move |event: &MouseMoveEvent, phase, window: &mut Window, cx: &mut App| {
                         if phase != DispatchPhase::Bubble {
                             return;
                         }
                         let mut state = selected.borrow_mut();
+                        if let Some(from) = state.lifted.filter(|_| state.key == key) {
+                            let held = event.pressed_button == Some(MouseButton::Left);
+                            let far = (event.position - from).magnitude() >= LIFT;
+                            if !held || far {
+                                state.lifted = None;
+                            }
+                            drop(state);
+                            if held && far {
+                                let _ = rustgram.update(cx, |this, cx| this.words_leave(window, cx));
+                            }
+                            return;
+                        }
                         if state.pressed && state.key == key {
                             if event.pressed_button != Some(MouseButton::Left) {
                                 state.pressed = false;
@@ -920,6 +943,12 @@ pub fn draw(
                             return;
                         }
                         let mut state = selected.borrow_mut();
+                        if state.key == key && state.lifted.take().is_some() {
+                            // It was a click after all, and that selects nothing.
+                            state.clear();
+                            (state.pressed, state.moved) = (true, false);
+                            window.refresh();
+                        }
                         if !state.pressed || state.key != key {
                             return;
                         }

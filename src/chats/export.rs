@@ -53,6 +53,12 @@ pub struct Export {
     running: Option<Running>,
 }
 
+impl Export {
+    pub fn is_running(&self) -> bool {
+        self.running.is_some()
+    }
+}
+
 /// The file of a message, if it is wanted
 struct Wanted {
     file: i32,

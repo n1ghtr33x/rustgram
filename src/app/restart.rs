@@ -1,7 +1,10 @@
 //! The program starts anew by itself, as Core::Restart does after a change of
 //! the language. The new copy waits until the old one has let the chats go.
 
-use crate::{app::outside, kit::scale::{SCALE, told}};
+use crate::{
+    app::{home, outside},
+    kit::scale::{SCALE, told},
+};
 use std::{io, process::Command};
 use windows::Win32::{
     Foundation::CloseHandle,
@@ -14,12 +17,13 @@ const AFTER: &str = "--after";
 /// and the new one only brings it to the front, as any other launch does.
 const LONGEST: u32 = 30_000;
 
-/// The number, if the launch says this and nothing else but the scale. What
-/// others give, a link or files, stands behind other words and never gets here.
+/// The number, if the launch says this and nothing else but the scale and the
+/// folder. What others give, a link or files, stands behind other words and never gets here.
 fn after(words: impl Iterator<Item = String>) -> Option<u32> {
-    let words: Vec<String> = words.skip(1).take(5).collect();
+    let words: Vec<String> = words.skip(1).take(7).collect();
+    let own = |rest: &[String]| rest.chunks(2).all(|pair| matches!(pair, [flag, _] if flag == SCALE || flag == home::FOLDER));
     match &words[..] {
-        [flag, id, rest @ ..] if flag == AFTER && (rest.is_empty() || matches!(rest, [flag, _] if flag == SCALE)) => {
+        [flag, id, rest @ ..] if flag == AFTER && own(rest) => {
             id.parse().ok().filter(|id| *id != 0)
         }
         _ => None,
@@ -49,6 +53,9 @@ pub fn start() -> io::Result<()> {
     if let Some(percent) = told(outside::words()) {
         next.args([SCALE, &percent.to_string()]);
     }
+    if let Some(dir) = home::told() {
+        next.arg(home::FOLDER).arg(dir);
+    }
     next.spawn().map(drop)
 }
 
@@ -61,6 +68,8 @@ mod tests {
         let of = |words: &str| after(words.split(' ').map(String::from));
         assert_eq!(of("rustgram.exe --after 4242"), Some(4242));
         assert_eq!(of("rustgram.exe --after 4242 -scale 150"), Some(4242));
+        assert_eq!(of(r"rustgram.exe --after 4242 -workdir Q:\a"), Some(4242));
+        assert_eq!(of(r"rustgram.exe --after 4242 -scale 150 -workdir Q:\a"), Some(4242));
         for wrong in [
             "rustgram.exe",
             "rustgram.exe --after",
@@ -70,6 +79,8 @@ mod tests {
             "rustgram.exe --after 5 tg://settings",
             "rustgram.exe --after 5 tg://settings 150",
             "rustgram.exe --after 5 -scale 150 tg://settings",
+            r"rustgram.exe --after 5 -scale 150 -workdir Q:\a tg://settings",
+            "rustgram.exe --after 5 -workdir",
             "rustgram.exe -- --after 5",
             "rustgram.exe tg://settings --after 5",
             "rustgram.exe --send-to --after 5",

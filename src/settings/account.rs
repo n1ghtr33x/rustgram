@@ -71,7 +71,9 @@ pub enum Step {
     DropPicture,
     DropPublic,
     Phone,
-    PhoneCode { phone: String, how: String },
+    /// The code for a new number, or for one whose account somebody wants to
+    /// delete: then it only confirms that the user still has the number.
+    PhoneCode { phone: String, how: String, keep: bool },
     /// A new password. The old one is asked for if there is one.
     Password { old: bool },
     DropPassword,
@@ -141,6 +143,8 @@ pub const NOTE: &str = "own_a_note_only_you";
 
 enum Outcome {
     Done(&'static str),
+    /// More than fits into a toast
+    Told(String),
     Next(Step),
     Password(types::PasswordState),
     Bot(types::CallbackQueryAnswer),
@@ -340,6 +344,34 @@ pub fn phone_number(text: &str) -> Option<String> {
     (!odd && (7..=15).contains(&digits.len())).then(|| format!("+{digits}"))
 }
 
+/// The code was right.
+fn confirmed(phone: &str, keep: bool) -> Outcome {
+    match keep {
+        true => Outcome::Told(say("lng_confirm_phone_success", &[("phone", &phone)])),
+        false => Outcome::Done(t("own_the_phone_number_is")),
+    }
+}
+
+/// Asks for a code to the number whose account somebody wants to delete:
+/// ConfirmPhone::resolve. A link that is old or false gives no step.
+pub async fn keep_account(link: types::InternalLinkTypePhoneNumberConfirmation, client: i32) -> Result<Option<Step>, types::Error> {
+    let settings = Some(types::PhoneNumberAuthenticationSettings::default());
+    let kind = PhoneNumberCodeType::ConfirmOwnership(types::PhoneNumberCodeTypeConfirmOwnership { hash: link.hash });
+    let phone = link.phone_number;
+    match functions::send_phone_number_code(phone.clone(), settings, kind, client).await {
+        Ok(enums::AuthenticationCodeInfo::AuthenticationCodeInfo(info)) => {
+            Ok(Some(Step::PhoneCode { phone: shown(&phone), how: describe(&info.r#type), keep: true }))
+        }
+        Err(error) if error.code == 400 => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// A number of a link, which has no sign in front
+fn shown(phone: &str) -> String {
+    format!("+{}", phone.trim_start_matches('+'))
+}
+
 /// Problems that can be seen without asking Telegram.
 fn problem(step: &Step, texts: &[String]) -> Option<&'static str> {
     let text = |i: usize| texts.get(i).map_or("", |text| text.trim());
@@ -469,11 +501,11 @@ async fn send(step: Step, texts: Vec<String>, me: i64, client: i32) -> Result<Ou
             let kind = PhoneNumberCodeType::Change;
             let enums::AuthenticationCodeInfo::AuthenticationCodeInfo(info) =
                 functions::send_phone_number_code(phone.clone(), settings, kind, client).await?;
-            Outcome::Next(Step::PhoneCode { phone, how: describe(&info.r#type) })
+            Outcome::Next(Step::PhoneCode { phone, how: describe(&info.r#type), keep: false })
         }
-        Step::PhoneCode { .. } => {
+        Step::PhoneCode { phone, keep, .. } => {
             functions::check_phone_number_code(text(0), client).await?;
-            Outcome::Done(t("own_the_phone_number_is"))
+            confirmed(&phone, keep)
         }
         Step::Password { old } => {
             let new = old as usize;
@@ -577,9 +609,10 @@ fn pretend(
         Step::Phone => Outcome::Next(Step::PhoneCode {
             phone: phone_number(&texts[0]).unwrap_or_default(),
             how: describe(&AuthenticationCodeType::TelegramMessage(Default::default())),
+            keep: false,
         }),
         Step::PhoneCode { .. } if texts[0].trim() != "12345" => return refuse("PHONE_CODE_INVALID"),
-        Step::PhoneCode { .. } => Outcome::Done(t("own_the_phone_number_is")),
+        Step::PhoneCode { phone, keep, .. } => confirmed(&phone, keep),
         Step::EmailCode { .. } | Step::Recover { .. } if texts[0].trim() != "12345" => {
             return refuse("CODE_INVALID");
         }
@@ -644,6 +677,7 @@ pub fn form_words(form: &Form) -> (&'static str, &'static str, &'static str) {
         Step::Picture { .. } => (t("lng_mediaview_profile_photo"), t("own_set"), "lightButtonFg"),
         Step::DropPicture => (t("own_deleting_a_photo"), t("lng_box_delete"), "attentionButtonFg"),
         Step::Phone => (t("own_changing_the_number"), t("own_get_the_code"), "lightButtonFg"),
+        Step::PhoneCode { keep: true, .. } => (t("lng_confirm_phone_title"), t("lng_confirm_phone_send"), "lightButtonFg"),
         Step::PhoneCode { .. } => (t("own_code_for_the_new"), t("own_change_the_number"), "lightButtonFg"),
         Step::Password { old: false } => (t("own_new_cloud_password"), t("own_turn_on"), "lightButtonFg"),
         Step::Password { old: true } => (t("own_changing_the_password"), t("lng_ai_compose_tone_save"), "lightButtonFg"),
@@ -1059,7 +1093,7 @@ impl Rustgram {
                 std::rc::Rc::make_mut(&mut self.files).insert(PICTURE, path.clone());
             }
             Step::DropPicture => person.photo = 0,
-            Step::PhoneCode { phone, .. } => person.phone = phone.trim_start_matches('+').into(),
+            Step::PhoneCode { phone, keep: false, .. } => person.phone = phone.trim_start_matches('+').into(),
             _ => {}
         }
     }
@@ -1088,6 +1122,12 @@ impl Rustgram {
                 }
                 self.notify_user(text.into(), cx);
             }
+            Outcome::Told(words) => {
+                if open {
+                    self.close_dialog(window, cx);
+                }
+                self.ask(Dialog::Notice(words), window, cx);
+            }
             Outcome::Next(step) if open => self.ask_form(step, window, cx),
             Outcome::Next(_) => {}
             Outcome::Bot(answer) => {
@@ -1114,6 +1154,14 @@ impl Rustgram {
                 }
             }
         }
+    }
+
+    /// tg://login?code: the code of a message, for the box that waits for it.
+    pub fn code_came(&mut self, code: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let waits = self.form().filter(|form| matches!(form.step, Step::PhoneCode { .. }));
+        let Some(field) = waits.and_then(|form| form.fields.first().cloned()) else { return };
+        field.update(cx, |field, cx| field.set(code, cx));
+        self.submit_form(window, cx);
     }
 
     /// Asks for another code.
@@ -1183,7 +1231,10 @@ impl Rustgram {
             }
             Step::Phone => t("own_the_account_chats_and")
                 .into(),
-            Step::PhoneCode { phone, how } => say("own_the_new_number", &[("phone", &phone), ("how", &how)]),
+            Step::PhoneCode { phone, how, keep: true } => {
+                format!("{}\n\n{how}", say("lng_confirm_phone_about", &[("phone", &phone)]))
+            }
+            Step::PhoneCode { phone, how, .. } => say("own_the_new_number", &[("phone", &phone), ("how", &how)]),
             Step::Password { old: false } => {
                 t("own_the_password_will_be")
                     .into()

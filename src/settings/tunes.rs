@@ -3,7 +3,7 @@
 
 use crate::kit::lang::{say, t};
 use crate::{
-    kit::boxes::Dialog,
+    kit::{boxes::Dialog, icons::icon, theme::c, tooltip::tip},
     telegram::model::{self, ChatKind},
     settings::window::{choice, note, row},
     ui::Rustgram,
@@ -92,12 +92,8 @@ impl Rustgram {
         (!settings.use_default_sound).then_some(settings.sound_id)
     }
 
-    pub fn tune_box(&self, whose: Whose, cx: &mut Context<Self>) -> Div {
-        let now = match whose {
-            Whose::Kind(kind) => self.scope_sound(kind),
-            Whose::Chat(chat) => self.chat_tune(chat),
-            Whose::Topic(chat, id) => self.topic_tune(chat, id),
-        };
+    pub fn tune_box(&self, whose: Whose, scale: f32, cx: &mut Context<Self>) -> Div {
+        let now = self.tune_of(whose);
         let mut offered: Vec<(Option<i64>, String)> = Vec::new();
         if !matches!(whose, Whose::Kind(_)) {
             offered.push((None, t("own_as_in_the_other").into()));
@@ -109,8 +105,23 @@ impl Rustgram {
             .into_iter()
             .enumerate()
             .map(|(at, (id, name))| {
+                let own = id.filter(|id| ![USUAL, 0].contains(id));
                 choice(format!("tune-{at}"), name, id == now)
                     .on_click(cx.listener(move |this, _, _, cx| this.choose_tune(whose, id, cx)))
+                    // The menu of a sound has nothing else in Telegram Desktop.
+                    .when_some(own, |el, own| {
+                        let name = gpui::SharedString::from(format!("tune-{at}-row"));
+                        let drop = div().id("tune-drop").flex_none().size(px(24.)).rounded_full().cursor_pointer();
+                        let drop = drop.flex().items_center().justify_center().invisible();
+                        let drop = crate::ui::key_stop(drop, "windowBgRipple")
+                            .child(icon("menu_delete", c("menuIconFg"), scale))
+                            .group_hover(name.clone(), |s| s.visible())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.drop_tune(whose, own, cx);
+                            }));
+                        el.group(name).child(div().flex_1()).child(tip(drop, t("lng_box_delete")))
+                    })
             })
             .collect();
         let hint = if self.tunes.saved.is_none() {
@@ -153,6 +164,41 @@ impl Rustgram {
                 Whose::Chat(chat) | Whose::Topic(chat, _) => self.chat(chat).map(|chat| chat.kind),
             };
             self.play_tune(id, self.layout.volume(kind), cx);
+        }
+        cx.notify();
+    }
+
+    fn tune_of(&self, whose: Whose) -> Option<i64> {
+        match whose {
+            Whose::Kind(kind) => self.scope_sound(kind),
+            Whose::Chat(chat) => self.chat_tune(chat),
+            Whose::Topic(chat, id) => self.topic_tune(chat, id),
+        }
+    }
+
+    /// Takes a sound out of those that are saved.
+    fn drop_tune(&mut self, whose: Whose, id: i64, cx: &mut Context<Self>) {
+        let Some(client) = self.client() else { return self.tune_dropped(whose, id, cx) };
+        cx.spawn(async move |this, cx| {
+            let done = functions::remove_saved_notification_sound(id, client).await;
+            let _ = this.update(cx, |this, cx| {
+                let Err(error) = done else { return this.tune_dropped(whose, id, cx) };
+                eprintln!("TDLib: {} {}", error.code, error.message);
+                this.notify_user(t("own_tune_drop_failed").into(), cx);
+                this.load_tunes(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// The sound is gone. Whoever still has it gets the usual one.
+    fn tune_dropped(&mut self, whose: Whose, id: i64, cx: &mut Context<Self>) {
+        if let Some(saved) = &mut self.tunes.saved {
+            saved.retain(|tune| tune.id != id);
+        }
+        self.tunes.paths.remove(&id);
+        if self.tune_of(whose) == Some(id) {
+            self.choose_tune(whose, Some(USUAL), cx);
         }
         cx.notify();
     }
