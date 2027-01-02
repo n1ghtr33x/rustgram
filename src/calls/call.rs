@@ -1414,6 +1414,20 @@ impl Rustgram {
         };
         let microphone =
             if call.muted { "calls_call_record_muted" } else { "calls_call_record_active" };
+        // The words belong to the button: callBarHangup and callBarRightSkip.
+        let hang_up = div()
+            .id("strip-end")
+            .h_full()
+            .pr(px(12.))
+            .flex()
+            .items_center()
+            .cursor_pointer()
+            .child(div().w(px(41.)).flex().justify_center().child(icon("calls_call_discard", c("windowFgActive"), scale)))
+            .child(t("lng_call_bar_hangup"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.hang_up(cx)
+            }));
         Some(
             div()
                 .id("call-strip")
@@ -1422,21 +1436,23 @@ impl Rustgram {
                 .h(px(38.)) // callBarHeight
                 .bg(c(if call.muted { "callBarBgMuted" } else { "callBarBg" }))
                 .text_color(c("windowFgActive"))
+                .font_weight(FontWeight::SEMIBOLD)
+                .whitespace_nowrap()
                 .flex()
                 .items_center()
                 .cursor_pointer()
-                .child(small("strip-mute", microphone, cx, Self::toggle_microphone))
+                // updateControlsGeometry: the name is in the middle of the
+                // whole bar while both ends leave it the room.
                 .child(
                     div()
                         .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_center()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(emoji::text(&self.chat_name(call.user))),
+                        .flex()
+                        .items_center()
+                        .child(small("strip-mute", microphone, cx, Self::toggle_microphone))
+                        .child(div().pr(px(10.)).child(self.call_status(call))),
                 )
-                .child(div().flex_none().px(px(10.)).child(self.call_status(call)))
-                .child(small("strip-end", "calls_call_discard", cx, Self::hang_up))
+                .child(div().min_w_0().truncate().child(emoji::text(&self.chat_name(call.user))))
+                .child(div().flex_1().flex().justify_end().child(hang_up))
                 .on_click(cx.listener(|this, _, _, cx| this.call_large(cx))),
         )
     }
