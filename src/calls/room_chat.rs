@@ -6,9 +6,18 @@ use crate::{
     kit::icons::icon,
     kit::input::{InputEvent, TextInput},
     kit::theme::{self, c},
+    messages::quick::CHOICES,
+    stickers::{
+        panel::{CATEGORIES, EMOJI_COLUMNS, EMOJI_HEIGHT, EmojiRow},
+        panel_find::all_emoji,
+    },
     ui::Rustgram,
 };
-use gpui::{Context, Div, Entity, Focusable, FontWeight, MouseButton, div, prelude::*, px};
+use gpui::{
+    Context, Div, Entity, Focusable, FontWeight, ListAlignment, ListState, MouseButton, Stateful, Window, div, list,
+    prelude::*, px, relative,
+};
+use std::rc::Rc;
 use tdlib_rs::{enums::MessageSender, functions, types};
 
 /// Older ones go away.
@@ -43,12 +52,18 @@ impl Rustgram {
     }
 
     fn say_in_room(&mut self, cx: &mut Context<Self>) {
+        let Some(group) = &mut self.group else { return };
+        group.smiles = None;
+        let text = group.field.read(cx).text().trim().to_string();
+        if !text.is_empty() {
+            self.send_in_room(text, cx);
+        }
+    }
+
+    /// Sends what was typed, or an emoji alone, which is a reaction there.
+    fn send_in_room(&mut self, text: String, cx: &mut Context<Self>) {
         let Some(group) = &self.group else { return };
         let (room, field) = (group.room, group.field.clone());
-        let text = field.read(cx).text().trim().to_string();
-        if text.is_empty() {
-            return;
-        }
         let Some(client) = self.client() else {
             field.update(cx, |field, cx| field.set("", cx));
             let id = group.words.last().map_or(1, |word| word.id + 1);
@@ -119,8 +134,53 @@ impl Rustgram {
         cx.notify();
     }
 
+    /// The button of the emoji
+    fn toggle_smiles(&mut self, cx: &mut Context<Self>) {
+        let recent = self.recent_emoji();
+        let Some(group) = &mut self.group else { return };
+        group.smiles = match group.smiles.take() {
+            Some(_) => None,
+            None => {
+                let (rows, _) = all_emoji(&recent, &CATEGORIES);
+                let list = ListState::new(rows.len(), ListAlignment::Top, px(200.));
+                group.scroll.scroll_to_bottom();
+                Some((Rc::new(rows), list))
+            }
+        };
+        cx.notify();
+    }
+
+    fn room_smiles(&self, scale: f32, cx: &mut Context<Self>) -> Option<Div> {
+        let (rows, state) = self.group.as_ref()?.smiles.clone()?;
+        let this = cx.weak_entity();
+        let list = list(state, move |at, _, _| match rows.get(at) {
+            Some(EmojiRow::Header(name)) => {
+                let head = div().h(px(33.)).pl(px(7.)).pt(px(10.)).font_weight(FontWeight::SEMIBOLD);
+                head.text_color(c("windowSubTextFg")).child(name.clone()).into_any_element()
+            }
+            Some(EmojiRow::Cells(cells)) => {
+                let cells = cells.iter().map(|&index| {
+                    let this = this.clone();
+                    cell(("room-smile", index as u64), scale, index).w(relative(1. / EMOJI_COLUMNS as f32)).on_click(
+                        move |_, window, cx| {
+                            let _ = this.update(cx, |this, cx| {
+                                let Some(group) = &this.group else { return };
+                                let field = group.field.clone();
+                                field.update(cx, |field, cx| field.insert(emoji::symbol(index), window, cx));
+                                window.focus(&field.focus_handle(cx), cx);
+                            });
+                        },
+                    )
+                });
+                div().w_full().flex().children(cells).into_any_element()
+            }
+            _ => div().into_any_element(),
+        });
+        Some(div().flex_none().h(px(200.)).px(px(10.)).border_t_1().border_color(c("shadowFg")).child(list.size_full()))
+    }
+
     /// The messages and the field under the list of people
-    pub fn room_words(&self, may_write: bool, scale: f32, cx: &mut Context<Self>) -> Option<Div> {
+    pub fn room_words(&self, may_write: bool, scale: f32, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let group = self.group.as_ref()?;
         if group.words.is_empty() && !may_write {
             return None;
@@ -144,6 +204,19 @@ impl Rustgram {
             })
             .collect();
         let empty = group.field.read(cx).text().trim().is_empty();
+        // ReactionPanel: while the field has the focus and nothing in it
+        let quick = (may_write && empty && group.smiles.is_none() && group.field.focus_handle(cx).is_focused(window)).then(|| {
+            let cells = CHOICES.iter().take(EMOJI_COLUMNS).filter_map(|symbol| emoji::isolated(symbol)?.first().copied());
+            let cells = cells.map(|index| {
+                cell(("room-react", index as u64), scale, index).flex_1().on_click(cx.listener(move |this, _, _, cx| {
+                    this.send_in_room(emoji::symbol(index).into(), cx)
+                }))
+            });
+            // The field keeps the focus, or the row would be gone before the click.
+            let row = div().flex().px(px(10.)).children(cells);
+            row.on_mouse_down(gpui::MouseButton::Left, |_, window, _| window.prevent_default())
+        });
+        let open = group.smiles.is_some();
         Some(
             div()
                 .flex_none()
@@ -153,7 +226,7 @@ impl Rustgram {
                     el.child(
                         div()
                             .id("room-words")
-                            .max_h(px(170.))
+                            .max_h(px(if open { 80. } else { 170. }))
                             .py(px(5.))
                             .overflow_y_scroll()
                             .track_scroll(&group.scroll)
@@ -161,6 +234,8 @@ impl Rustgram {
                     )
                     .child(crate::kit::scroll::bar(&group.scroll))
                 })
+                .children(self.room_smiles(scale, cx).filter(|_| may_write))
+                .children(quick)
                 .when(may_write, |el| {
                     el.child(
                         div()
@@ -179,6 +254,26 @@ impl Rustgram {
                                 }),
                             )
                             .child(div().flex_1().min_w_0().child(group.field.clone()))
+                            .child(
+                                div()
+                                    .id("room-smiles")
+                                    .flex_none()
+                                    .size(px(36.))
+                                    .relative()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .child(icon(
+                                        "chat_input_smile_face",
+                                        c(if open { "windowActiveTextFg" } else { "historyComposeIconFg" }),
+                                        scale,
+                                    ))
+                                    .child(div().absolute().size(px(20.)).rounded_full().border(px(1.5)).border_color(c(
+                                        if open { "windowActiveTextFg" } else { "historyComposeIconFg" },
+                                    )))
+                                    .on_click(cx.listener(|this, _, _, cx| this.toggle_smiles(cx))),
+                            )
                             .when(!empty, |el| {
                                 el.child(
                                     div()
@@ -197,6 +292,11 @@ impl Rustgram {
                 }),
         )
     }
+}
+
+fn cell(id: (&'static str, u64), scale: f32, index: u16) -> Stateful<Div> {
+    let cell = div().id(id).h(px(EMOJI_HEIGHT)).flex().items_center().justify_center().rounded(px(6.));
+    cell.cursor_pointer().hover(|s| s.bg(c("windowBgOver"))).child(emoji::picture(index, 24., scale))
 }
 
 #[cfg(test)]

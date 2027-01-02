@@ -2,6 +2,7 @@
 //! `calls`.
 
 use crate::{
+    kit::anim,
     kit::boxes::Dialog,
     calls::call_video::{self, CAMERAS, OWN, Picture, THEIRS},
     calls::call::{Call, Stage, may_redial},
@@ -12,7 +13,7 @@ use crate::{
     ui::{Rustgram, avatar},
 };
 use gpui::{
-    AnyElement, Context, Div, FontWeight, ObjectFit,
+    AnyElement, Context, Div, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels, Point,
     RenderImage, Stateful, Window, div, img, prelude::*, px,
 };
 use std::{
@@ -24,15 +25,47 @@ use std::{
     time::Duration,
 };
 
-/// titleHeight
-const TITLE: f32 = 24.;
-
 /// callWidthMin and callHeightMin
 const CARD: (f32, f32) = (380., 520.);
 /// photoSize of callBodyLayout
 const PHOTO: f32 = 160.;
 /// callButton
 const BUTTON: (f32, f32) = (68., 79.);
+/// callOutgoingDefaultSize and callInnerPadding
+const OWN_SIZE: (f32, f32) = (160., 110.);
+const SKIP: f32 = 12.;
+/// The words in the upper corner stay free.
+const HEAD: f32 = 44.;
+
+/// The whole picture in the middle of its parent. In the flow of the layout an
+/// image would grow out of a place that is wider than it is.
+pub fn whole(image: Arc<RenderImage>) -> gpui::Img {
+    img(image).absolute().left_0().top_0().size_full().object_fit(ObjectFit::Contain)
+}
+
+/// Where the own picture is: VideoBubble::DragMode::SnapToCorners
+#[derive(Default)]
+pub struct Spot {
+    left: bool,
+    top: bool,
+    /// Where the mouse has taken it, and where the mouse is now
+    held: Option<(Point<Pixels>, Point<Pixels>)>,
+}
+
+impl Spot {
+    /// The left upper corner of a picture of this size in such a room
+    fn place(&self, room: (f32, f32), size: (f32, f32)) -> [f32; 2] {
+        let (x, y) = self.held.map_or((0., 0.), |(from, to)| ((to.x - from.x).into(), (to.y - from.y).into()));
+        let at = |near: Option<f32>, by: f32, free: f32| (by + near.unwrap_or(free - SKIP)).min(free).max(0.);
+        [at(self.left.then_some(SKIP), x, room.0 - size.0), at(self.top.then_some(HEAD), y, room.1 - size.1)]
+    }
+
+    /// It goes to the nearest corner.
+    fn let_go(&mut self, room: (f32, f32), size: (f32, f32)) {
+        let [x, y] = self.place(room, size);
+        *self = Self { left: x + size.0 / 2. < room.0 / 2., top: y + size.1 / 2. < room.1 / 2., held: None };
+    }
+}
 
 /// Pictures by the names of their films
 pub type Images = HashMap<String, Arc<RenderImage>>;
@@ -203,6 +236,46 @@ impl Rustgram {
             ]
         };
         self.ask(Dialog::ShowScreen, window, cx);
+        self.look_at_screens(cx);
+    }
+
+    /// Keeps the small pictures new while there is something to choose.
+    fn look_at_screens(&mut self, cx: &mut Context<Self>) {
+        let demo = self.td.is_none();
+        let sources: Vec<_> = self.shareable.iter().flatten().map(|(source, _)| source.clone()).collect();
+        cx.spawn(async move |this, cx| {
+            'open: for step in 0.. {
+                for (at, source) in sources.iter().enumerate() {
+                    let of = source.clone();
+                    let made = cx.background_spawn(async move {
+                        let picture = match demo {
+                            true => Some(Picture::sample((320, 180), step * 2 + at * 9)),
+                            false => call_video::still(&of),
+                        };
+                        picture.map(|picture| picture.image(false))
+                    });
+                    let made = made.await;
+                    let open = this.update(cx, |this, cx| {
+                        let open = matches!(this.dialog, Some(Dialog::ShowScreen));
+                        if let Some(image) = made.filter(|_| open)
+                            && let Some(old) = this.calling.stills.insert(source.clone(), image)
+                        {
+                            cx.drop_image(old, None);
+                        }
+                        cx.notify();
+                        open
+                    });
+                    if !open.unwrap_or(false) {
+                        break 'open;
+                    }
+                }
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.calling.stills.drain().for_each(|(_, old)| cx.drop_image(old, None));
+            });
+        })
+        .detach();
     }
 
     /// What can be shown in a call. Nothing is shown before a click.
@@ -211,19 +284,31 @@ impl Rustgram {
             let rows: Vec<_> = list
                 .iter()
                 .map(|(source, name)| {
+                    let still = self.calling.stills.get(source).cloned();
                     let source = source.clone();
+                    // desktopCaptureSourceSize made smaller, for two in a row
                     div()
                         .id(gpui::SharedString::from(source.clone()))
                         .flex_none()
-                        .h(px(34.))
-                        .mx(px(-10.))
-                        .px(px(10.))
-                        .rounded(px(6.))
-                        .flex()
-                        .items_center()
+                        .w(px(134.))
+                        .rounded(px(6.)) // desktopCapturePadding
+                        .p(px(6.))
                         .cursor_pointer()
                         .hover(|s| s.bg(c("windowBgOver")))
-                        .child(div().min_w_0().truncate().child(emoji::text(name)))
+                        .child(
+                            div()
+                                .relative()
+                                .h(px(76.))
+                                .children(still.map(whole)),
+                        )
+                        .child(
+                            div()
+                                .mt(px(4.))
+                                .truncate()
+                                .text_center()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(emoji::text(name)),
+                        )
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.close_dialog(window, cx);
                             if this.in_room() {
@@ -243,7 +328,7 @@ impl Rustgram {
                         .text_color(c("windowActiveTextFg"))
                         .child(head),
                 )
-                .children(rows)
+                .child(div().mx(px(-2.)).flex().flex_wrap().gap(px(8.)).children(rows))
         };
         let [screens, windows] = &self.shareable;
         let note = div()
@@ -379,6 +464,12 @@ impl Rustgram {
                         round("call-mute", microphone, color(call.muted), label)
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_microphone(cx))),
                     )
+                    .when(call.grows, |el| {
+                        el.child(
+                            round("call-people", "calls_calls_add_people", "windowBgOver", t("lng_call_add_people"))
+                                .on_click(cx.listener(|this, _, window, cx| this.ask_more_people(window, cx))),
+                        )
+                    })
                     .child(end(t("own_end"), cx))
             }
         }
@@ -432,25 +523,25 @@ impl Rustgram {
             .on_click(cx.listener(|this, _, window, cx| this.ask_devices(window, cx)))
     }
 
-    pub fn call_panel(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// Whether the buttons may leave the picture of the other side alone
+    pub fn call_hides(&self) -> bool {
+        self.call.as_ref().is_some_and(|call| call.shown[0].is_some() && call.stage == Stage::Talking)
+    }
+
+    /// It begins `top` below the edge of the window; `awake` is whether the
+    /// buttons over a picture are there.
+    pub fn call_panel(
+        &self,
+        top: f32,
+        awake: bool,
+        scale: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let call = self.call.as_ref().filter(|call| !call.small)?;
-        let picture = |image: &Arc<RenderImage>, fit| img(image.clone()).size_full().object_fit(fit);
         let shape = |image: &Arc<RenderImage>| {
             let size = image.size(0);
             size.width.0 as f32 / size.height.0.max(1) as f32
-        };
-        // A small picture, as wide or as high as `side`
-        let corner = |image: &Arc<RenderImage>, side: f32| {
-            let shape = shape(image);
-            div()
-                .absolute()
-                .w(px(if shape > 1. { side } else { side * shape }))
-                .h(px(if shape > 1. { side / shape } else { side }))
-                .rounded(px(8.))
-                .overflow_hidden()
-                .shadow(crate::kit::shadow::layer())
-                .bg(gpui::black())
-                .child(picture(image, ObjectFit::Contain).rounded(px(8.)))
         };
         let [theirs, own] = &call.shown;
         let (name, photo) = (self.chat_name(call.user), self.chat(call.user));
@@ -489,6 +580,7 @@ impl Rustgram {
         let buttons = self.call_buttons(call, scale, cx);
         let hushed = self.call_hushed(call, scale);
         if filmed {
+            let awake = awake || !self.call_hides();
             let shade = |down| {
                 let (from, to) = (gpui::black().opacity(0.6), gpui::black().opacity(0.));
                 div().absolute().left_0().right_0().bg(gpui::linear_gradient(
@@ -497,6 +589,43 @@ impl Rustgram {
                     gpui::linear_color_stop(to, 1.),
                 ))
             };
+            // showControls and hideControls: what is over the picture leaves by the nearest edge.
+            let moves = |id, of: Div, way: fn(Div, f32) -> Div| {
+                anim::follow(id, [awake as u8 as f32], anim::SLIDE_DURATION, of, move |el, [t]| {
+                    way(el, 1. - t).opacity(t)
+                })
+            };
+            let size = window.viewport_size();
+            let (width, height) = (f32::from(size.width), f32::from(size.height) - top);
+            // In a small window it would lie under the buttons.
+            let narrow = awake && width < BUTTON.0 * 5. + (OWN_SIZE.0 + SKIP) * 2.;
+            let room = (width, height - if narrow { BUTTON.1 } else { 0. });
+            let bubble = own.as_ref().map(|image| {
+                let shape = shape(image);
+                let wide = OWN_SIZE.0.min(OWN_SIZE.1 * shape);
+                let size = (wide, wide / shape);
+                let bubble = div()
+                    .absolute()
+                    .w(px(size.0))
+                    .h(px(size.1))
+                    .rounded(px(8.))
+                    .overflow_hidden()
+                    .shadow(crate::kit::shadow::layer())
+                    .bg(gpui::black())
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, _| {
+                        if let Some(call) = &mut this.call {
+                            call.spot.held = Some((event.position, event.position));
+                        }
+                    }))
+                    .child(whole(image.clone()).rounded(px(8.)));
+                // At the mouse it is at once, and to a corner it glides.
+                let ms = if call.spot.held.is_some() { 1 } else { anim::QUICK };
+                let look = |el: Div, [x, y]: [f32; 2]| el.left(px(x)).top(px(y));
+                (size, anim::follow("call-own", call.spot.place(room, size), ms, bubble, look))
+            });
+            let (size, bubble) = bubble.unzip();
+            let held = call.spot.held.is_some();
             let face = theirs.is_none().then(|| {
                 div()
                     .absolute()
@@ -508,23 +637,37 @@ impl Rustgram {
             });
             let panel = div()
                 .absolute()
-                .top(px(TITLE))
+                .top(px(top))
                 .left_0()
                 .right_0()
                 .bottom_0()
                 .overflow_hidden()
                 .bg(gpui::black())
+                .when(held, |el| {
+                    el.on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                        if let Some((_, to)) = this.call.as_mut().and_then(|call| call.spot.held.as_mut()) {
+                            *to = event.position;
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_up(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                        if let (Some(call), Some(size)) = (&mut this.call, size) {
+                            call.spot.let_go(room, size);
+                            cx.notify();
+                        }
+                    }))
+                })
                 .text_color(c("windowFgActive"))
                 .children(theirs.as_ref().map(|image| {
-                    div().absolute().inset_0().child(picture(image, ObjectFit::Contain))
+                    div().absolute().inset_0().child(whole(image.clone()))
                 }))
                 .children(face)
-                .child(shade(true).top_0().h(px(110.)))
-                .child(shade(false).bottom_0().h(px(140.)))
-                .child(
+                .child(moves("call-shade", shade(true).h(px(110.)), |el, t| el.top(px(-110. * t))))
+                .child(moves("call-shade-low", shade(false).h(px(140.)), |el, t| el.bottom(px(-140. * t))))
+                .child(moves(
+                    "call-head",
                     div()
                         .absolute()
-                        .top(px(12.))
                         .left_0()
                         .right_0()
                         .flex()
@@ -533,21 +676,24 @@ impl Rustgram {
                         .child(title)
                         .child(status)
                         .children(secret.map(|secret| secret.mt(px(8.)))),
-                )
-                .children(own.as_ref().map(|image| corner(image, 200.).right(px(16.)).bottom(px(120.))))
-                .child(
+                    // Under the bar of the window, if that lies over the picture
+                    if top == 0. { |el, t| el.top(px(36. - 110. * t)) } else { |el, t| el.top(px(12. - 110. * t)) },
+                ))
+                .child(moves(
+                    "call-low",
                     div()
                         .absolute()
                         .left_0()
                         .right_0()
-                        .bottom(px(8.))
                         .flex()
                         .flex_col()
                         .items_center()
                         .children(hushed)
                         .child(buttons),
-                )
-                .child(self.call_link("windowFgActive", cx));
+                    |el, t| el.bottom(px(8. - 140. * t)),
+                ))
+                .children(bubble)
+                .when(awake, |el| el.child(self.call_link("windowFgActive", cx).when(top == 0., |el| el.top(px(34.)))));
             return Some(panel.into_any_element());
         }
         let row = |top: f32| div().absolute().top(px(top)).left_0().right_0().flex().justify_center();
@@ -561,7 +707,7 @@ impl Rustgram {
             .child(row(254.).child(status));
         let panel = div()
             .absolute()
-            .top(px(TITLE))
+            .top(px(top))
             .left_0()
             .right_0()
             .bottom_0()
@@ -578,5 +724,26 @@ impl Rustgram {
             .child(buttons.mb(px(8.))) // callBottomControlsHeight
             .child(self.call_link("windowActiveTextFg", cx));
         Some(panel.into_any_element())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::point;
+
+    #[test]
+    fn the_own_picture_goes_to_the_nearest_corner() {
+        let (room, size) = ((700., 500.), (160., 90.));
+        let mut spot = Spot::default();
+        assert_eq!(spot.place(room, size), [528., 398.]);
+        // Over the edge it cannot go.
+        spot.held = Some((point(px(600.), px(450.)), point(px(100.), px(-900.))));
+        assert_eq!(spot.place(room, size), [28., 0.]);
+        spot.let_go(room, size);
+        assert_eq!(spot.place(room, size), [SKIP, HEAD]);
+        spot.held = Some((point(px(20.), px(20.)), point(px(60.), px(300.))));
+        spot.let_go(room, size);
+        assert_eq!(spot.place(room, size), [12., 398.]);
     }
 }

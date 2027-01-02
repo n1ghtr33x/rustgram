@@ -681,13 +681,22 @@ fn behind(section: bool, forum: Option<i64>, archive: bool, stacked: bool, root:
 
 impl Rustgram {
     pub fn notice_number(&self) -> Option<u64> {
-        self.notice.as_ref().map(|(_, number)| *number)
+        self.notice.as_ref().map(|(_, number, _)| *number)
     }
 
     /// toast.cpp: in the middle of the window, where it only fades in and
-    /// out. It times itself and stays behind unseen.
+    /// out. It times itself.
     pub fn render_notice(&self) -> Option<Deferred> {
-        let (text, number) = self.notice.as_ref()?;
+        let (text, number, since) = self.notice.as_ref()?;
+        // durationFadeIn, what is left of kDefaultDuration after it, durationFadeOut
+        let (come, go) = (anim::span(200), anim::span(1000));
+        let stay = Duration::from_millis(1500).saturating_sub(come).max(Duration::from_millis(1));
+        // The window of a call would begin anew with what was told long ago.
+        let begun = since.get().unwrap_or_else(Instant::now);
+        since.set(Some(begun));
+        if begun.elapsed() > come + stay + go {
+            return None;
+        }
         // defaultMultilineToast
         let toast = div()
             .min_w(px(160.))
@@ -700,9 +709,6 @@ impl Rustgram {
             .text_color(c("toastFg"))
             .child(text.clone());
         let line = div().absolute().inset_0().top(px(TITLE)).flex().items_center().justify_center();
-        // durationFadeIn, what is left of kDefaultDuration after it, durationFadeOut
-        let (come, go) = (anim::span(200), anim::span(1000));
-        let stay = Duration::from_millis(1500).saturating_sub(come).max(Duration::from_millis(1));
         let steps = vec![Animation::new(come), Animation::new(stay).with_steps(1), Animation::new(go)];
         let shown = line.child(toast).with_animations(("notice-in", *number), steps, |el, step, t| {
             el.opacity(match step {

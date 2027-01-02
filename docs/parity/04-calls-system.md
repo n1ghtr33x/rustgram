@@ -22,36 +22,36 @@
 | Выключить и включить микрофон | calls/calls_call.cpp:563 | calls/call.rs:832 | есть | – | – | повседневное |
 | Включить и выключить камеру в разговоре | calls/calls_call.cpp:1529 | calls/call_view.rs:135 | есть | – | – | повседневное |
 | Показ экрана или окна собеседнику | calls/calls_call.cpp:1559 | calls/call_view.rs:141; calls/call_video.rs:535 | есть | – | – | повседневное |
-| Выбор источника показа с живыми превью экранов и окон | calls/group/ui/desktop_capture_choose_source.cpp:134 | calls/call_view.rs:165 | частично | Список только из названий, без миниатюр | M | вид |
+| Выбор источника показа с живыми превью экранов и окон | calls/group/ui/desktop_capture_choose_source.cpp:134 | calls/call_view.rs:243; calls/call_video.rs:460 | есть | – | – | вид |
 | Звук компьютера при показе экрана | calls/calls_call.cpp:1607 | calls/call_view.rs:215; calls/computer_sound.rs:1 | есть | – | – | повседневное |
 | Видео собеседника на всю панель, своё в углу | calls/calls_video_incoming.cpp:1164; calls/calls_video_bubble.cpp:18 | calls/call_view.rs:475; calls/call_view.rs:494 | есть | – | – | вид |
-| Перетаскивание окошка своего видео по углам | calls/calls_video_bubble.cpp:95 | – | нет | Окошко стоит на месте | S | вид |
+| Перетаскивание окошка своего видео по углам | calls/calls_video_bubble.cpp:95 | calls/call_view.rs:64; calls/call_view.rs:57 | есть | – | – | вид |
 | Пометка «у собеседника выключен микрофон» | calls/calls_panel.cpp:898 | calls/call_helper.rs:313; calls/call.rs:1162; calls/call_view.rs:389 | есть | – | – | повседневное |
-| Пометка «у собеседника садится батарея» | calls/calls_panel.cpp:935 | – | нет | Невозможно с ntgcalls 4.0.0-rc02: библиотека сообщает состояние только микрофона, динамика, камеры и экрана (src/enums.rs:251), батареи в ней нет | S | редкое |
-| Полоски качества связи | calls/calls_signal_bars.cpp:17; calls/calls_call.cpp:1387 | – | нет | Нет индикатора | S | вид |
+| Пометка «у собеседника садится батарея» | calls/calls_panel.cpp:935 | – | невозможно | нет в ntgcalls 4.0.0-rc02: о собеседнике сообщаются только звук, видео и показ экрана, батареи нет (vendor/ntgcalls/include/ntgcalls.h:269-275); эталон: Panel::createRemoteLowBattery (calls/calls_panel.cpp:935) | – | редкое |
+| Полоски качества связи | calls/calls_signal_bars.cpp:17; calls/calls_call.cpp:1387 | – | невозможно | нет в ntgcalls 4.0.0-rc02: о связи сообщаются только состояние и вид, уровня сигнала нет (vendor/ntgcalls/include/ntgcalls.h:195-198); эталон: Call::handleControllerBarCountChange (calls/calls_call.cpp:1387) | – | вид |
 | Отдельное окно звонка (720×540, двигается и меняет размер само по себе) | calls/calls_window.cpp:88; calls/calls_panel.cpp:275; calls/calls.style:42 | calls/window.rs:135 | есть | – | – | вид |
 | Запоминание места и размера окна звонка | calls/calls_panel.cpp:239 | calls/window.rs:229; app/layout.rs:404 | есть | – | – | вид |
-| Звонок на весь экран | calls/calls_panel.cpp:230; calls/calls_panel.cpp:1310 | – | нет | Полноэкранного режима нет: окно звонка только разворачивается кнопкой заголовка (calls/window.rs:58) | M | вид |
+| Звонок на весь экран | calls/calls_panel.cpp:230; calls/calls_panel.cpp:1310 | calls/window.rs:359 | есть | – | – | вид |
 | Закрепить окно звонка поверх всех окон | calls/calls_panel.cpp:1249 | calls/window.rs:220 | есть | – | – | вид |
-| Автоскрытие кнопок поверх видео | calls/calls_panel.cpp:1328 | – | нет | Кнопки видны всегда | S | вид |
+| Автоскрытие кнопок поверх видео | calls/calls_panel.cpp:1328 | calls/window.rs:34; calls/call_view.rs:533 | есть | – | – | вид |
 | Выбор устройств прямо из звонка | calls/calls_panel.cpp:1099; calls/ui/calls_device_menu.cpp:218 | calls/call_view.rs:366; calls/call.rs:460 | есть | – (окошко вместо выпадающего меню) | – | повседневное |
 | Свернуть звонок в полоску над чатами (микрофон, имя, время, завершить) | calls/calls_top_bar.cpp:228 | calls/call.rs:1065; calls/call_view.rs:371 | есть | – | – | повседневное |
-| Живой фон полоски звонка (волны, градиент по состоянию) | calls/calls_top_bar.cpp:443; calls/calls_top_bar_waves.cpp:1 | calls/call.rs:1090; у группового звонка градиент по состоянию и волны: calls/loudness.rs:438, 463, calls/group_view.rs:148, 207 | частично | Полоска личного звонка залита одним цветом | S | вид |
+| Живой фон полоски звонка (волны, градиент по состоянию) | calls/calls_top_bar.cpp:443; calls/calls_top_bar_waves.cpp:1 | calls/call.rs:1423; calls/loudness.rs:463; calls/loudness.rs:438 | есть | – | – | вид |
 | Повторный вызов после «занято» или сбоя | calls/calls_call.cpp:786; calls/calls_panel.cpp:1874 | calls/call.rs:300; calls/call.rs:892; calls/call_view.rs:329 | есть | – | – | повседневное |
 | Оценка звонка звёздами | calls/calls_panel.cpp:1158; calls/calls_rate_call.cpp:124 | messages/taps.rs:91; messages/taps.rs:83 | есть | – | – | редкое |
-| Текстовый комментарий к низкой оценке | ui/boxes/rate_call_box.cpp:85 | messages/taps.rs:86 | частично | Вместо комментария список проблем; текст не отправляется | S | редкое |
-| «Добавить людей»: перевести личный звонок в групповой | calls/calls_panel.cpp:486; calls/calls_call.cpp:469 | – | нет | Нет перехода из личного звонка в звонок по ссылке | L | редкое |
+| Текстовый комментарий к низкой оценке | ui/boxes/rate_call_box.cpp:85 | messages/taps.rs:121; messages/taps.rs:153 | есть | – | – | редкое |
+| «Добавить людей»: перевести личный звонок в групповой | calls/calls_panel.cpp:486; calls/calls_call.cpp:469 | calls/link_call.rs:184; calls/link_call.rs:193; calls/link_call.rs:231 | есть | – | – | редкое |
 | Сообщения об ошибках: запрет в приватности, старая программа, камера, звук | calls/calls_call.cpp:1755; calls/calls_call.cpp:1780; calls/calls_panel.cpp:863 | calls/call.rs:654; calls/call.rs:937; calls/call_view.rs:60 | есть | – | – | повседневное |
-| Проверка разрешения Windows на микрофон с переходом в параметры | calls/calls_instance.cpp:1205; platform/win/specific_win.cpp:625; settings/sections/settings_calls.cpp:755 | – | нет | Нет проверки и ссылки в параметры | S | редкое |
+| Проверка разрешения Windows на микрофон с переходом в параметры | calls/calls_instance.cpp:1205; platform/win/specific_win.cpp:625; settings/sections/settings_calls.cpp:755 | calls/call.rs:256; calls/call.rs:999 | есть | – | – | редкое |
 | Не давать компьютеру засыпать во время звонка | calls/calls_window.cpp:277 | calls/call.rs:159-176 | есть | – | – | повседневное |
 | Музыка и голосовые ставятся на паузу на время звонка и продолжаются после | media/player/media_player_instance.cpp:223 | calls/call.rs:902; calls/call.rs:918 | есть | – | – | повседневное |
-| Вопрос «завершить текущий звонок и начать другой?» | calls/calls_instance.cpp:404 | calls/call.rs:608; calls/group_call.rs:461 | частично | Только отказ с подсказкой, без предложения завершить текущий | S | редкое |
+| Вопрос «завершить текущий звонок и начать другой?» | calls/calls_instance.cpp:404 | calls/group_call.rs:208; calls/link_call.rs:170 | есть | – | – | редкое |
 | Завершение звонка при выходе из программы | calls/calls_instance.cpp:894 | calls/call.rs:822; ui/mod.rs:519 | есть | – | – | редкое |
 | Карточка звонка в чате, клик перезванивает | history/view/media/history_view_call.cpp:41 | calls/call.rs:262; calls/call.rs:306 | есть | – | – | повседневное |
 | Журнал звонков | calls/calls_box_controller.cpp:556 | calls/call_log.rs:61; calls/call_log.rs:118 | есть | – | – | повседневное |
 | Очистить журнал звонков | calls/calls_box_controller.cpp:975 | calls/call_log.rs:203 | есть | – | – | редкое |
-| Меню записи журнала: удалить запись, перейти к сообщению | calls/calls_box_controller.cpp:644 | calls/call_log.rs:190 | частично | Клик открывает чат; удалить одну запись нельзя | S | редкое |
-| Раздел «Активные видеочаты» в окне звонков | calls/calls_box_controller.cpp:199; calls/calls_box_controller.cpp:921 | – | нет | Нет списка идущих видеочатов | M | редкое |
+| Меню записи журнала: удалить запись, перейти к сообщению | calls/calls_box_controller.cpp:644 | calls/call_log.rs:111 | есть | – | – | редкое |
+| Раздел «Активные видеочаты» в окне звонков | calls/calls_box_controller.cpp:199; calls/calls_box_controller.cpp:921 | calls/call_log.rs:94; calls/call_log.rs:250 | есть | – | – | редкое |
 | «Новый звонок» из окна звонков | calls/calls_box_controller.cpp:848 | people/profile.rs:1213 | есть | – (пункт главного меню) | – | повседневное |
 | «Принимать звонки на этом устройстве» | settings/sections/settings_calls.cpp:418 | settings/window/privacy.rs:646; people/looks.rs:152 | есть | – | – | редкое |
 | Кто может мне звонить | settings/sections/settings_privacy_security.cpp:856 | settings/window/mod.rs:117; settings/window/privacy.rs:347 | есть | – | – | редкое |
@@ -61,58 +61,58 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Полоска видеочата под шапкой чата с кнопкой «Присоединиться» | history/view/history_view_group_call_bar.cpp:104; ui/chat/group_call_bar.cpp:193 | calls/group_view.rs:62; ui/conversation.rs:322 | частично | Нет аватаров участников в полоске | S | вид |
+| Полоска видеочата под шапкой чата с кнопкой «Присоединиться» | history/view/history_view_group_call_bar.cpp:104; ui/chat/group_call_bar.cpp:193 | calls/group_view.rs:113; calls/group_view.rs:181 | есть | – | – | вид |
 | Начать видеочат или трансляцию из меню чата | window/window_peer_menu.cpp:4416 | chats/chat_menu.rs:156; calls/group_call.rs:813 | есть | – | – | повседневное |
 | Кнопка видеочата в шапке группы | history/view/history_view_top_bar_widget.cpp:322 | calls/group_call.rs:566; ui/conversation.rs:402 | есть | – | – | повседневное |
-| Войти от имени канала или от себя | calls/group/calls_choose_join_as.cpp:185; calls/group/calls_group_menu.cpp:109 | calls/group_call.rs:608 | нет | Всегда входит от себя (participant_id не задаётся) | M | редкое |
-| Запланировать видеочат на время | calls/group/calls_choose_join_as.cpp:118; window/window_peer_menu.cpp:4424 | calls/group_call.rs:823 | нет | Дата начала всегда 0 | M | редкое |
+| Войти от имени канала или от себя | calls/group/calls_choose_join_as.cpp:185; calls/group/calls_group_menu.cpp:109 | calls/join_as.rs:44; calls/join_as.rs:109; calls/group_call.rs:735 | есть | – | – | редкое |
+| Запланировать видеочат на время | calls/group/calls_choose_join_as.cpp:118; window/window_peer_menu.cpp:4424 | calls/planned.rs:130; calls/group_call.rs:1144 | есть | – | – | редкое |
 | Запланированный видеочат: «Начать сейчас» и напоминание | calls/group/calls_group_panel.cpp:541; calls/group/calls_group_panel.cpp:911 | calls/group_call.rs:862; calls/group_view.rs:68 | есть | – | – | редкое |
-| Панель запланированного видеочата с обратным отсчётом | calls/group/calls_group_panel.cpp:956; calls/group/ui/calls_group_scheduled_labels.cpp:1 | calls/group_view.rs:68 | частично | Только дата в полоске; панели и отсчёта нет | S | вид |
-| Отменить запланированный видеочат | calls/group/calls_group_menu.cpp:574 | – | нет | В запланированный нельзя войти, значит и отменить | S | редкое |
-| Трансляция из другого приложения: адрес сервера и ключ, отзыв ключа | calls/group/calls_group_rtmp.cpp:41; calls/group/calls_group_rtmp.cpp:227; window/window_peer_menu.cpp:4430 | – | нет | Нет окна «Трансляция через…» | M | редкое |
-| Просмотр трансляции (RTMP) | calls/group/calls_group_stream_join.cpp:92; calls/group/calls_group_panel.cpp:2086; calls/group/calls_group_panel.cpp:2943 | calls/group_call.rs:630; calls/group_view.rs:334 | частично | Нет заглушки «трансляция не идёт», пишет «участников» вместо «зрителей» | S | повседневное |
+| Панель запланированного видеочата с обратным отсчётом | calls/group/calls_group_panel.cpp:956; calls/group/ui/calls_group_scheduled_labels.cpp:1 | calls/planned.rs:178; calls/planned.rs:167 | есть | – | – | вид |
+| Отменить запланированный видеочат | calls/group/calls_group_menu.cpp:574 | calls/planned.rs:226 | есть | – | – | редкое |
+| Трансляция из другого приложения: адрес сервера и ключ, отзыв ключа | calls/group/calls_group_rtmp.cpp:41; calls/group/calls_group_rtmp.cpp:227; window/window_peer_menu.cpp:4430 | calls/stream.rs:38; calls/stream.rs:70 | есть | – | – | редкое |
+| Просмотр трансляции (RTMP) | calls/group/calls_group_stream_join.cpp:92; calls/group/calls_group_panel.cpp:2086; calls/group/calls_group_panel.cpp:2943 | calls/group_view.rs:542; calls/group_view.rs:303; calls/group_call.rs:887 | есть | – | – | повседневное |
 | Отдельное окно видеочата | calls/group/calls_group_panel.cpp:365; calls/calls_window.cpp:88 | calls/window.rs:136 | есть | – | – | вид |
 | Список участников со статусами (говорит, слушает, хочет говорить, «о себе») | calls/group/calls_group_members.cpp:986; calls/group/calls_group_members_row.cpp:26 | calls/group_view.rs:192; calls/group_view.rs:31 | есть | – | – | повседневное |
 | Анимация громкости голоса вокруг аватара | calls/group/calls_group_members_row.cpp:26 | calls/loudness.rs:120; calls/call_helper.rs:247; calls/group_view.rs:250 | есть | – | – | вид |
 | Большая кнопка микрофона: включить, «вы в эфире», «выключен админом» | calls/group/calls_group_panel.cpp:883 | calls/group_view.rs:308; calls/group_call.rs:883 | есть | – | – | повседневное |
 | Поднять и опустить руку | calls/group/calls_group_panel.cpp:920; calls/group/calls_group_call.cpp:2222 | calls/group_call.rs:889 | есть | – | – | повседневное |
 | Пробел: говорить, пока нажат | calls/group/calls_group_panel.cpp:393, 927 | calls/group_call.rs:1105; app/keys.rs:1222; calls/group_view.rs:394 | есть | В эталоне подсказка о пробеле есть в каждом видеочате, а клавишу панель слушает только в трансляции; у нас работает в каждом | – | повседневное |
-| Общесистемная клавиша «говорить» с задержкой отпускания | calls/group/calls_group_settings.cpp:386; calls/group/calls_group_call.cpp:3919 | – | нет | Нет глобальных клавиш (в эталоне они в подмодуле lib_base, не скачан) | M | редкое |
+| Общесистемная клавиша «говорить» с задержкой отпускания | calls/group/calls_group_settings.cpp:386; calls/group/calls_group_call.cpp:3919 | calls/talk_key.rs:117; calls/talk_key.rs:167 | есть | – | – | редкое |
 | Админ: выключить микрофон участнику, разрешить говорить | calls/group/calls_group_members.cpp:1557 | calls/group_view.rs:609; calls/group_call.rs:945 | есть | – | – | повседневное |
-| Админ: отклонить чужую поднятую руку | calls/group/calls_group_members.cpp:1485 | calls/group_view.rs:608 | нет | Есть только «Разрешить говорить» | S | редкое |
+| Админ: отклонить чужую поднятую руку | calls/group/calls_group_members.cpp:1485 | calls/group_call.rs:1360; calls/group_view.rs:454 | есть | – | – | редкое |
 | Не слышать участника (только для себя) | calls/group/calls_group_members.cpp:1566 | calls/group_view.rs:616 | есть | – | – | повседневное |
 | Громкость участника ползунком 0–200% | calls/group/calls_volume_item.cpp:43 | calls/group_view.rs:915; calls/group_call.rs:1148 | есть | – | – | повседневное |
-| Удалить участника из видеочата группы | calls/group/calls_group_panel.cpp:1851 | calls/group_view.rs:645 | частично | Работает только в звонке по ссылке | S | редкое |
-| Меню участника: профиль, написать сообщение | calls/group/calls_group_members.cpp:1515; calls/group/calls_group_members.cpp:1522 | calls/group_view.rs:639 | частично | Нет «Написать сообщение» | S | редкое |
+| Удалить участника из видеочата группы | calls/group/calls_group_panel.cpp:1851 | calls/link_call.rs:439; calls/group_view.rs:946 | есть | – | – | редкое |
+| Меню участника: профиль, написать сообщение | calls/group/calls_group_members.cpp:1515; calls/group/calls_group_members.cpp:1522 | calls/group_view.rs:939 | есть | – | – | редкое |
 | Включить камеру в видеочате | calls/group/calls_group_call.cpp:785 | calls/group_call.rs:1042 | есть | – | – | повседневное |
 | Показ экрана в видеочате отдельным потоком со звуком | calls/group/calls_group_call.cpp:794; calls/group/calls_group_panel.cpp:1667 | calls/group_call.rs:1064 | есть | – | – | повседневное |
-| Сетка из нескольких видео сразу | calls/group/calls_group_viewport.cpp:525; calls/group/calls_group_viewport.cpp:737 | calls/group_view.rs:50; calls/group_view.rs:408; calls/group_call.rs:184; calls/group_call.rs:529 | частично | Не больше четырёх видео сразу; чья картинка чья, проверено только на примере без сети | S | повседневное |
+| Сетка из нескольких видео сразу | calls/group/calls_group_viewport.cpp:525; calls/group/calls_group_viewport.cpp:737 | calls/group_call.rs:189; calls/call_video.rs:221; calls/group_view.rs:525 | частично | Не больше 16 видео сразу (в эталоне предел сервера, 30); чья картинка чья, проверено только на примере без сети | S | повседневное |
 | Закрепить видео или экран участника | calls/group/calls_group_members.cpp:1438; calls/group/calls_group_call.cpp:3705 | calls/group_call.rs:547; calls/group_view.rs:408 | есть | – | – | повседневное |
-| Надпись «видео на паузе» | calls/group/calls_group_viewport_raster.cpp:278 | calls/group_call.rs:94 | частично | Приостановленное видео просто пропадает | S | вид |
+| Надпись «видео на паузе» | calls/group/calls_group_viewport_raster.cpp:278 | calls/group_view.rs:616 | есть | – | – | вид |
 | Широкий и узкий вид панели | calls/group/calls_group_panel.cpp:1995 | calls/group_view.rs:355 | есть | – | – | вид |
 | Скрыть и показать колонку участников в широком виде | calls/group/calls_group_panel.cpp:1577 | calls/group_view.rs:674 | есть | – | – | вид |
-| Видеочат на весь экран | calls/group/calls_group_panel.cpp:680 | – | нет | Полноэкранного режима нет: окно только разворачивается кнопкой заголовка | M | вид |
+| Видеочат на весь экран | calls/group/calls_group_panel.cpp:680 | calls/window.rs:359 | есть | – | – | вид |
 | Закрепить окно видеочата поверх всех окон | calls/group/calls_group_panel.cpp:1471 | calls/window.rs:220 | есть | – | – | вид |
-| Подсказки у кнопок (камера выключена, вы без звука) | calls/group/calls_group_panel.cpp:2349 | – | нет | Нет подсказок | S | вид |
+| Подсказки у кнопок (камера выключена, вы без звука) | calls/group/calls_group_panel.cpp:2349 | calls/group_view.rs:309; calls/group_view.rs:480 | есть | – | – | вид |
 | Название видеочата | calls/group/calls_group_menu.cpp:494; calls/group/ui/calls_group_recording_box.cpp:262 | calls/group_view.rs:667; settings/account.rs:510 | есть | – | – | редкое |
-| Запись видеочата (звук или видео, ориентация, название записи) | calls/group/calls_group_menu.cpp:515; calls/group/calls_group_call.cpp:2911; calls/group/ui/calls_group_recording_box.cpp:290 | – | нет | Нет начала и остановки записи | M | редкое |
+| Запись видеочата (звук или видео, ориентация, название записи) | calls/group/calls_group_menu.cpp:515; calls/group/calls_group_call.cpp:2911; calls/group/ui/calls_group_recording_box.cpp:290 | calls/planned.rs:243; calls/planned.rs:291; calls/planned.rs:271 | есть | – | – | редкое |
 | Пометка «идёт запись» и сообщения о начале и конце записи | calls/group/calls_group_panel.cpp:1359; calls/group/calls_group_panel.cpp:1407 | calls/group_view.rs:474; calls/group_call.rs:198; calls/group_call.rs:418-425 | есть | – | – | повседневное |
 | «Новые участники без звука» | calls/group/calls_group_settings.cpp:303 | calls/group_view.rs:697; calls/group_call.rs:977 | есть | – | – | редкое |
 | Разрешить или запретить сообщения в звонке | calls/group/calls_group_settings.cpp:309 | calls/group_view.rs:708; calls/room_chat.rs:104 | есть | – | – | редкое |
-| Сообщения в звонке | calls/group/calls_group_messages_ui.cpp:376; calls/group/calls_group_message_field.cpp:325 | calls/room_chat.rs:44; calls/room_chat.rs:122 | частично | Только текст: нет эмодзи-панели, реакций, удаления сообщений | M | повседневное |
-| Платные сообщения и реакции звёздами в трансляции | calls/group/calls_group_stars_box.cpp:40 | calls/room_chat.rs:60 | нет | Число звёзд всегда 0 | M | платное |
+| Сообщения в звонке | calls/group/calls_group_messages_ui.cpp:376; calls/group/calls_group_message_field.cpp:325 | calls/room_chat.rs:64; calls/room_chat.rs:153; calls/room_chat.rs:207 | частично | Нет премиум-эмодзи и оформления текста. Удалять сообщения невозможно: в TDLib 1.8.61 `deleteGroupCallMessages` только для историй в прямом эфире (api.tl:13038-13042, 6388) | M | повседневное |
+| Платные сообщения и реакции звёздами в трансляции | calls/group/calls_group_stars_box.cpp:40 | – | невозможно | нет в TDLib 1.8.61: звёзды у сообщения, реакции звёздами и цена есть только у историй в прямом эфире (api.tl:13022, 13028-13030, 13099-13102); эталон: calls/group/calls_group_stars_box.cpp:40 | – | платное |
 | Шумоподавление | calls/group/calls_group_settings.cpp:375; calls/group/calls_group_call.cpp:2210 | calls/call.rs:543; calls/call_clean.rs:35 | есть | – | – | повседневное |
 | Динамик и микрофон из настроек видеочата | calls/group/calls_group_settings.cpp:322; calls/group/calls_group_settings.cpp:342 | calls/group_view.rs:689; calls/call.rs:460 | есть | – | – | повседневное |
 | Проверка уровня микрофона | calls/group/calls_group_settings.cpp:1000; settings/sections/settings_calls.cpp:122 | calls/call.rs:485-491; calls/call.rs:615 | есть | – | – | повседневное |
 | Ссылка-приглашение: скопировать, поделиться | calls/group/calls_group_settings.cpp:691; calls/group/calls_group_settings.cpp:149 | calls/group_call.rs:1200; calls/group_view.rs:832; calls/group_view.rs:837 | есть | – | – | повседневное |
-| Отдельные ссылки «для говорящих» и «для слушателей» | calls/group/calls_group_settings.cpp:238 | calls/group_call.rs:1013 | нет | Всегда ссылка слушателя | S | редкое |
-| Пригласить участников | calls/group/calls_group_invite_controller.cpp:716; calls/group/calls_group_call.cpp:3840 | calls/link_call.rs:184; calls/link_call.rs:324; calls/link_call.rs:222 | частично | Предлагаются первые 200 участников группы; нет предложения добавить в группу того, кого в ней нет | S | повседневное |
+| Отдельные ссылки «для говорящих» и «для слушателей» | calls/group/calls_group_settings.cpp:238 | calls/group_call.rs:1429; calls/group_view.rs:980 | есть | – | – | редкое |
+| Пригласить участников | calls/group/calls_group_invite_controller.cpp:716; calls/group/calls_group_call.cpp:3840 | calls/link_call.rs:347; calls/link_call.rs:491 | есть | – | – | повседневное |
 | Выйти или завершить для всех | calls/group/calls_group_menu.cpp:388 | calls/group_view.rs:341; calls/group_view.rs:715; calls/group_call.rs:850 | есть | – | – | повседневное |
-| Всплывающие сообщения: «можете говорить», название изменено, видео закреплено | calls/group/calls_group_toasts.cpp:34 | calls/group_call.rs:477-481; calls/group_call.rs:425 | частично | Есть «можете говорить», «админ выключил микрофон», начало и конец записи, «завершено»; нет «название изменено» и «видео закреплено» | S | вид |
+| Всплывающие сообщения: «можете говорить», название изменено, видео закреплено | calls/group/calls_group_toasts.cpp:34 | calls/planned.rs:358; calls/group_call.rs:617; calls/group_call.rs:544 | есть | – | – | вид |
 | Звуки видеочата: вход, выход, разрешили говорить, запись | calls/calls_instance.cpp:219 | calls/group_call.rs:652; calls/group_call.rs:898; calls/group_call.rs:941; calls/group_call.rs:480; calls/group_call.rs:421 | есть | – | – | повседневное |
-| Полоска активного видеочата над чатами | calls/calls_top_bar.cpp:242; calls/calls_top_bar.cpp:587 | calls/group_view.rs:127 | частично | Нет аватаров участников и живого фона | S | вид |
+| Полоска активного видеочата над чатами | calls/calls_top_bar.cpp:242; calls/calls_top_bar.cpp:587 | calls/group_view.rs:197; calls/group_view.rs:257; calls/loudness.rs:438 | есть | – | – | вид |
 | Переподключение при обрыве | calls/group/calls_group_call.cpp:1455 | calls/group_call.rs:679 | есть | – | – | повседневное |
-| Ссылка t.me/…?videochat открывает чат со звонком | core/local_url_handlers.cpp:823 | telegram/requests.rs:649 | частично | Открывает чат, но код приглашения «для говорящих» не используется | S | редкое |
+| Ссылка t.me/…?videochat открывает чат со звонком | core/local_url_handlers.cpp:823 | telegram/requests.rs:678; calls/group_call.rs:673 | есть | – | – | редкое |
 
 ## Звонки по ссылке
 
@@ -122,7 +122,7 @@
 | Окно ссылки: скопировать, поделиться, войти | calls/group/calls_group_common.cpp:403; calls/group/calls_group_common.cpp:407 | calls/link_call.rs:347; calls/link_call.rs:222 | есть | – | – | повседневное |
 | Отозвать ссылку | calls/group/calls_group_common.cpp:345 | calls/link_call.rs:251; calls/group_view.rs:681 | есть | – | – | редкое |
 | Вход по ссылке t.me/call/… с показом, кто уже в звонке | core/local_url_handlers.cpp:1774; calls/group/calls_group_common.cpp:135 | telegram/requests.rs:654; calls/link_call.rs:148 | есть | – | – | повседневное |
-| Позвать людей (у них звонит) | calls/group/calls_group_invite_controller.cpp:494 | calls/link_call.rs:232 | частично | Нет выбора «звонок или видео», статусов «приглашён/вызывается» и отмены вызова | M | повседневное |
+| Позвать людей (у них звонит) | calls/group/calls_group_invite_controller.cpp:494 | calls/link_call.rs:509; calls/link_call.rs:554; calls/group_view.rs:320 | есть | – | – | повседневное |
 | Входящее приглашение: звонит, принять или отклонить | calls/calls_instance.cpp:1389; calls/calls_panel.cpp:1912 | calls/link_call.rs:399; calls/link_call.rs:458 | есть | – | – | повседневное |
 | Эмодзи-ключ сквозного шифрования | calls/group/calls_group_members.cpp:2032; calls/calls_emoji_fingerprint.cpp:665 | calls/group_view.rs:436; calls/call_seal.rs:1 | есть | – | – | повседневное |
 | Список «имеют доступ, но не в звонке» | calls/group/calls_group_members.cpp:539 | calls/group_view.rs:421 | есть | – | – | редкое |
@@ -135,9 +135,9 @@
 |---|---|---|---|---|---|---|
 | Выбор динамика, микрофона и камеры в настройках | settings/sections/settings_calls.cpp:162; settings/sections/settings_calls.cpp:199; settings/sections/settings_calls.cpp:357 | calls/call.rs:460; settings/window/main_page.rs:202 | есть | – | – | повседневное |
 | Смена устройства во время звонка без разрыва | calls/calls_call.cpp:597 | calls/call.rs:414 | есть | – | – | повседневное |
-| Свои устройства для звонков, отдельные от воспроизведения | settings/sections/settings_calls.cpp:245 | calls/call.rs:551 | нет | Один набор устройств на всё | S | редкое |
-| Превью камеры в настройках | settings/sections/settings_calls.cpp:777 | – | нет | Нет картинки с выбранной камеры | S | вид |
-| Открыть системные параметры звука | settings/sections/settings_calls.cpp:437 | – | нет | Нет ссылки | S | редкое |
+| Свои устройства для звонков, отдельные от воспроизведения | settings/sections/settings_calls.cpp:245 | calls/mod.rs:89; calls/call.rs:699; app/layout.rs:150 | есть | – | – | редкое |
+| Превью камеры в настройках | settings/sections/settings_calls.cpp:777 | calls/call.rs:501 | есть | – | – | вид |
+| Открыть системные параметры звука | settings/sections/settings_calls.cpp:437 | calls/call.rs:733 | есть | – | – | редкое |
 
 ## Уведомления
 
